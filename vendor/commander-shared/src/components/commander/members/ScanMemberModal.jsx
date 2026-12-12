@@ -7,16 +7,17 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { X, ScanLine, Camera, AlertCircle, CheckCircle2, User, Clock, Star, Loader2 } from 'lucide-react';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { legibleText } from '../../../lib/commander/sdBlue';
 
 const TIER_COLORS = {
-    daily: '#3B82F6',
-    weekly: '#22D3EE',
-    monthly: '#86DAFF',
-    yearly: '#5AA9FF',
+    daily: '#2D53D3',
+    weekly: '#2D53D3',
+    monthly: '#2D53D3',
+    yearly: '#2D53D3',
     standard: '#BDD0E2',
-    gold: '#22D3EE',
+    gold: '#2D53D3',
     platinum: '#A9BDD1',
-    vip: '#5AA9FF',
+    vip: '#2D53D3',
 };
 
 function isPlainObject(v) {
@@ -266,7 +267,7 @@ export default function ScanMemberModal({
                 <div className="sticky top-0 bg-[#0A1829] border-b border-[#445E77] p-4 flex items-center justify-between z-10">
                     <div className="flex items-center gap-3">
                         <div className="w-10 h-10 bg-[#0C55C0]/10 rounded-full flex items-center justify-center">
-                            <ScanLine className="w-5 h-5 text-[#86DAFF]" />
+                            <ScanLine className="w-5 h-5 text-[#F2F7FF]" />
                         </div>
                         <h2 className="text-lg font-bold text-[#F2F7FF]">Scan Member Card</h2>
                     </div>
@@ -274,8 +275,8 @@ export default function ScanMemberModal({
                 </div>
                 <div className="p-4 space-y-4">
                     {error && <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg flex items-center gap-2"><AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" /><p className="text-sm text-[#EF4444]">{error}</p></div>}
-                    {actionNotice && <div className="p-3 bg-[#0C55C0]/10 border border-[#86DAFF]/30 rounded-lg flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-[#86DAFF] flex-shrink-0" /><p className="text-sm text-[#86DAFF]">{actionNotice}</p></div>}
-                    {loading && <div className="text-center py-8"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin mx-auto mb-2" /><p className="text-sm text-[#BDD0E2]">Looking Up Member...</p></div>}
+                    {actionNotice && <div className="p-3 bg-[#0C55C0]/10 border border-[#2D53D3]/30 rounded-lg flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" /><p className="text-sm text-[#F2F7FF]">{actionNotice}</p></div>}
+                    {loading && <div className="text-center py-8"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin mx-auto mb-2" /><p className="text-sm text-[#BDD0E2]">Looking Up Member...</p></div>}
 
                     {member && !loading && (
                         <div className="bg-[#040D18] rounded-xl p-4 space-y-3">
@@ -286,8 +287,8 @@ export default function ScanMemberModal({
                                 <div className="flex-1">
                                     <h3 className="text-lg font-bold text-[#F2F7FF]">{member.first_name} {member.last_name}</h3>
                                     <div className="flex items-center gap-2">
-                                        <span className="text-xs font-mono text-[#86DAFF]">{member.member_number}</span>
-                                        <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: (TIER_COLORS[member.membership_tier] || '#BDD0E2') + '20', color: TIER_COLORS[member.membership_tier] || '#BDD0E2' }}>{member.membership_tier?.toUpperCase()}</span>
+                                        <span className="text-xs font-mono text-[#F2F7FF]">{member.member_number}</span>
+                                        <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: (TIER_COLORS[member.membership_tier] || '#BDD0E2') + '20', color: legibleText(TIER_COLORS[member.membership_tier] || '#BDD0E2') }}>{member.membership_tier?.toUpperCase()}</span>
                                     </div>
                                 </div>
                             </div>
@@ -309,7 +310,7 @@ export default function ScanMemberModal({
                                     Open Cashier
                                 </button>
                             </div>
-                            <button type="button" onClick={() => { setMember(null); setActionNotice(''); startScanning(); }} className="w-full py-2 text-[#86DAFF] text-sm font-medium">Scan Another Card</button>
+                            <button type="button" onClick={() => { setMember(null); setActionNotice(''); startScanning(); }} className="w-full py-2 text-[#F2F7FF] text-sm font-medium">Scan Another Card</button>
                         </div>
                     )}
 
@@ -319,13 +320,13 @@ export default function ScanMemberModal({
                                 <div className="space-y-3">
                                     <div className="relative rounded-xl overflow-hidden bg-black">
                                         <video ref={videoRef} autoPlay playsInline muted className="w-full aspect-[4/3]" />
-                                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none"><div className="w-48 h-48 border-2 border-[#1981EC] rounded-xl animate-pulse" /></div>
+                                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none"><div className="w-48 h-48 border-2 border-[#2D53D3] rounded-xl animate-pulse" /></div>
                                     </div>
                                     <p className="text-center text-sm text-[#BDD0E2]">Hold The Member Card QR Code In View</p>
                                     <button type="button" onClick={stopScanning} className="w-full py-2.5 bg-[#132A42] text-[#BDD0E2] rounded-lg text-sm font-medium">Stop Camera</button>
                                 </div>
                             ) : (
-                                <button type="button" onClick={startScanning} className="w-full py-8 border-2 border-dashed border-[#445E77] rounded-xl flex flex-col items-center gap-3 hover:border-[#1981EC] transition-colors">
+                                <button type="button" onClick={startScanning} className="w-full py-8 border-2 border-dashed border-[#445E77] rounded-xl flex flex-col items-center gap-3 hover:border-[#2D53D3] transition-colors">
                                     <Camera className="w-10 h-10 text-[#BDD0E2]" />
                                     <span className="text-sm font-medium text-[#F2F7FF]">Open Camera To Scan</span>
                                     <span className="text-xs text-[#9FB3C8]">Scan A Member QR Code Card</span>
@@ -334,7 +335,7 @@ export default function ScanMemberModal({
                             <div className="border-t border-[#445E77] pt-4">
                                 <p className="text-xs text-[#BDD0E2] mb-2">Or Enter QR Code Manually:</p>
                                 <div className="flex gap-2">
-                                    <input type="text" value={manualCode} onChange={e => setManualCode(e.target.value)} className="flex-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none" placeholder="CMD-1996-abc12345" onKeyDown={e => e.key === 'Enter' && lookupMember(manualCode.trim())} />
+                                    <input type="text" value={manualCode} onChange={e => setManualCode(e.target.value)} className="flex-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#2D53D3] focus:outline-none" placeholder="CMD-1996-abc12345" onKeyDown={e => e.key === 'Enter' && lookupMember(manualCode.trim())} />
                                     <button type="button" onClick={() => lookupMember(manualCode.trim())} className="px-4 py-2.5 bg-[#0C55C0] text-white rounded-lg text-sm font-medium">Look Up</button>
                                 </div>
                             </div>

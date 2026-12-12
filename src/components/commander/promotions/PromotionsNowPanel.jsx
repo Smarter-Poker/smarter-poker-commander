@@ -225,7 +225,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
     <section aria-label="Promotions Now" data-testid="promotions-now" style={panelStyle}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
         <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Zap size={18} color="#86DAFF" aria-hidden="true" /> Promotions Now
+          <Zap size={18} color="#F2F7FF" aria-hidden="true" /> Promotions Now
         </h2>
         {data && (
           <button
@@ -244,7 +244,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
       </div>
 
       {message && (
-        <p role={message.ok ? 'status' : 'alert'} style={{ margin: '0 0 10px', fontSize: 13, fontWeight: 600, color: message.ok ? '#86DAFF' : '#FCA5A5' }}>{message.text}</p>
+        <p role={message.ok ? 'status' : 'alert'} style={{ margin: '0 0 10px', fontSize: 13, fontWeight: 600, color: message.ok ? '#F2F7FF' : '#FCA5A5' }}>{message.text}</p>
       )}
       {error && !data && (
         <p role="alert" style={{ margin: 0, fontSize: 13, color: '#FCA5A5', display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -266,7 +266,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
               {hh && (
                 <div style={rowStyle} data-testid="now-high-hand">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
-                    <Trophy size={16} color="#86DAFF" aria-hidden="true" /> High Hand {hh.prize_pool > 0 ? money(hh.prize_pool) : ''}
+                    <Trophy size={16} color="#F2F7FF" aria-hidden="true" /> High Hand {hh.prize_pool > 0 ? money(hh.prize_pool) : ''}
                   </div>
                   <div style={{ fontSize: 13, color: 'var(--sd-silver)', marginTop: 4 }}>
                     {hh.leader ? `${hh.state === 'running' ? 'Leader: ' : 'Winner: '}${hh.leader.player_name}${hh.leader.hand ? ` - ${hh.leader.hand}` : ''}` : 'No Verified Hand Yet'}
@@ -308,7 +308,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
             <h3 style={{ margin: '0 0 8px', fontSize: 13, letterSpacing: '.04em', color: 'var(--sd-silver)' }}>Needs Attention</h3>
             {attention.length === 0 ? (
               <p data-testid="now-empty" style={{ ...rowStyle, margin: 0, fontSize: 14, display: 'flex', alignItems: 'center', gap: 8 }}>
-                <CheckCircle size={16} color="#86DAFF" aria-hidden="true" /> Nothing Needs Attention
+                <CheckCircle size={16} color="#F2F7FF" aria-hidden="true" /> Nothing Needs Attention
               </p>
             ) : (
               <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 8 }}>
@@ -317,7 +317,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
                   const navOnly = item.kind === 'drawing_due' || item.kind === 'period_ending';
                   const busy = busyId === item.id;
                   return (
-                    <li key={item.id} data-kind={item.kind} style={{ ...rowStyle, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderLeft: item.kind.startsWith('ready') || item.kind === 'period_ending' ? '3px solid #EF4444' : '3px solid #1981EC' }}>
+                    <li key={item.id} data-kind={item.kind} style={{ ...rowStyle, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderLeft: item.kind.startsWith('ready') || item.kind === 'period_ending' ? '3px solid #EF4444' : '3px solid #2D53D3' }}>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontWeight: 700, fontSize: 14 }}>{item.title}</div>
                         {item.detail && <div style={{ fontSize: 12, color: 'var(--sd-silver)', marginTop: 2 }}>{item.detail}</div>}

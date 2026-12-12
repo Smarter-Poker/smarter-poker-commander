@@ -17,6 +17,7 @@ import { commanderFetch, commanderFetchJSON } from '../../../lib/commander/comma
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 import { playSuccess } from '../../../lib/commander/soundEngine';
+import { legibleText } from '../../../lib/commander/sdBlue';
 
 export function extractApiError(json, fallback = 'Action Failed. Please Try Again.') {
   if (!json) return fallback;
@@ -601,9 +602,9 @@ export default function SeatActionDrawer({
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               <span style={{
                 padding: '4px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700,
-                background: sessionStatus === 'active' ? 'rgba(90,169,255,0.18)' : 'rgba(34,211,238,0.18)',
-                color: sessionStatus === 'active' ? '#5AA9FF' : '#22D3EE',
-                border: `1px solid ${sessionStatus === 'active' ? '#5AA9FF50' : '#22D3EE50'}`,
+                background: sessionStatus === 'active' ? 'rgba(45,83,211,0.18)' : 'rgba(45,83,211,0.18)',
+                color: legibleText(sessionStatus === 'active' ? '#F2F7FF' : '#F2F7FF'),
+                border: `1px solid ${sessionStatus === 'active' ? '#2D53D350' : '#2D53D350'}`,
               }}>
                 {sessionStatus === 'meal_break' ? 'Meal Break' : sessionStatus === 'paused' ? 'Paused' : 'Active'}
               </span>
@@ -618,7 +619,7 @@ export default function SeatActionDrawer({
               {isTournament && (
                 <span style={{
                   padding: '4px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700,
-                  background: 'rgba(25,129,236,0.18)', color: '#86DAFF', border: '1px solid #1981EC50',
+                  background: 'rgba(45,83,211,0.18)', color: '#F2F7FF', border: '1px solid #2D53D350',
                 }}>
                   Tournament Seat
                 </span>
@@ -629,7 +630,7 @@ export default function SeatActionDrawer({
             {!isTournament && !isUntimedSeat && (
               <div style={{ background: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12 }}>
                 <div style={{ fontSize: 12, fontWeight: 700, color: '#9FB3C8', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Clock size={13} color="#86DAFF" /> Add Time
+                  <Clock size={13} color="#F2F7FF" /> Add Time
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>
                   {[30, 60, 120].map((mins) => (
@@ -641,7 +642,7 @@ export default function SeatActionDrawer({
                       style={{
                         flex: 1, minHeight: 44, borderRadius: 8,
                         background: '#132A42', border: '1px solid #2A4560',
-                        color: '#86DAFF', fontWeight: 700, fontSize: 13,
+                        color: '#F2F7FF', fontWeight: 700, fontSize: 13,
                         cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.5 : 1,
                       }}
                     >
@@ -661,7 +662,7 @@ export default function SeatActionDrawer({
                       type="button"
                       disabled={busy}
                       onClick={() => handleSessionAction('pause', {}, `Paused Timer For ${session.player_name || `Seat ${seatNumber}`}`)}
-                      style={actionBtn('#132A42', '#22D3EE', '#22D3EE40', busy)}
+                      style={actionBtn('#132A42', '#F2F7FF', '#2D53D340', busy)}
                     >
                       <Pause size={15} /> Pause Timer
                     </button>
@@ -669,7 +670,7 @@ export default function SeatActionDrawer({
                       type="button"
                       disabled={busy}
                       onClick={() => handleSessionAction('meal_break', {}, `Started Meal Break For ${session.player_name || `Seat ${seatNumber}`}`)}
-                      style={actionBtn('#132A42', '#22D3EE', '#22D3EE40', busy)}
+                      style={actionBtn('#132A42', '#F2F7FF', '#2D53D340', busy)}
                     >
                       <Utensils size={15} /> Meal Break
                     </button>
@@ -679,7 +680,7 @@ export default function SeatActionDrawer({
                     type="button"
                     disabled={busy}
                     onClick={() => handleSessionAction('resume', {}, `Resumed Timer For ${session.player_name || `Seat ${seatNumber}`}`)}
-                    style={{ ...actionBtn('rgba(90,169,255,0.18)', '#5AA9FF', '#5AA9FF50', busy), gridColumn: '1 / -1' }}
+                    style={{ ...actionBtn('rgba(45,83,211,0.18)', '#2D53D3', '#2D53D350', busy), gridColumn: '1 / -1' }}
                   >
                     <Play size={15} /> Resume Timer
                   </button>
@@ -691,7 +692,7 @@ export default function SeatActionDrawer({
                   onClick={() => handleSessionAction('missed_blinds', {}, `Added Missed Blind For ${session.player_name || `Seat ${seatNumber}`}`)}
                   style={actionBtn('#132A42', '#F2F7FF', '#2A4560', busy)}
                 >
-                  <AlertTriangle size={15} color="#22D3EE" /> Missed Blind (+1)
+                  <AlertTriangle size={15} color="#F2F7FF" /> Missed Blind (+1)
                 </button>
 
                 <button
@@ -700,7 +701,7 @@ export default function SeatActionDrawer({
                   onClick={handleRequestTableChange}
                   style={actionBtn('#132A42', '#F2F7FF', '#2A4560', busy)}
                 >
-                  <ArrowRightLeft size={15} color="#86DAFF" /> Table Change
+                  <ArrowRightLeft size={15} color="#F2F7FF" /> Table Change
                 </button>
               </div>
             )}
@@ -719,7 +720,7 @@ export default function SeatActionDrawer({
                 }}
               >
                 <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <ArrowRightLeft size={15} color="#86DAFF" /> Move To Another Seat
+                  <ArrowRightLeft size={15} color="#F2F7FF" /> Move To Another Seat
                 </span>
                 <span style={{ fontSize: 12, color: '#9FB3C8' }}>
                   {emptySeats.length === 0 ? 'Table Full' : `${emptySeats.length} Open`}
@@ -741,7 +742,7 @@ export default function SeatActionDrawer({
                       }
                       style={{
                         minWidth: 56, minHeight: 44, padding: '0 10px', borderRadius: 8,
-                        background: '#0C55C0', border: '1px solid #1981EC',
+                        background: '#0C55C0', border: '1px solid #2D53D3',
                         color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer',
                       }}
                     >
@@ -791,12 +792,12 @@ export default function SeatActionDrawer({
             {/* Existing Hold Banner */}
             {heldInfo && (
               <div style={{
-                background: 'rgba(34,211,238,0.12)', border: '1px solid #22D3EE50',
+                background: 'rgba(45,83,211,0.12)', border: '1px solid #2D53D350',
                 borderRadius: 12, padding: 12,
                 display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
               }}>
                 <div>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: '#22D3EE', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF', display: 'flex', alignItems: 'center', gap: 6 }}>
                     <Lock size={14} /> Held For {heldInfo.player_name || 'Player'}
                   </div>
                   <div style={{ fontSize: 12, color: '#BDD0E2', marginTop: 2 }}>
@@ -809,8 +810,8 @@ export default function SeatActionDrawer({
                   onClick={handleReleaseHold}
                   style={{
                     minHeight: 40, padding: '0 12px', borderRadius: 8,
-                    background: '#132A42', border: '1px solid #22D3EE60',
-                    color: '#22D3EE', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                    background: '#132A42', border: '1px solid #2D53D360',
+                    color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer',
                     display: 'flex', alignItems: 'center', gap: 5,
                   }}
                 >
@@ -825,26 +826,26 @@ export default function SeatActionDrawer({
                 role="status"
                 aria-label="Priority Table Change Match"
                 style={{
-                  background: 'rgba(34, 211, 238, 0.14)',
-                  border: '2px solid #22D3EE',
+                  background: 'rgba(45, 83, 211, 0.14)',
+                  border: '2px solid #2D53D3',
                   borderRadius: 12,
                   padding: 12,
-                  boxShadow: 'var(--sd-panel-depth), 0 0 20px rgba(34, 211, 238, 0.25)',
+                  boxShadow: 'var(--sd-panel-depth), 0 0 20px rgba(45, 83, 211, 0.25)',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
                   <span
                     className="animate-pulse"
                     style={{
-                      fontSize: 13, fontWeight: 800, color: '#22D3EE',
+                      fontSize: 13, fontWeight: 800, color: '#F2F7FF',
                       display: 'inline-flex', alignItems: 'center', gap: 6,
                     }}
                   >
-                    <ArrowRightLeft size={15} color="#22D3EE" /> Priority Table Change Match
+                    <ArrowRightLeft size={15} color="#F2F7FF" /> Priority Table Change Match
                   </span>
                   <span style={{
                     padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 800,
-                    background: '#22D3EE', color: '#040D18',
+                    background: '#2D53D3', color: '#FFFFFF',
                   }}>
                     Ahead Of Waitlist
                   </span>
@@ -868,7 +869,7 @@ export default function SeatActionDrawer({
                         key={tc.id}
                         style={{
                           padding: '9px 10px', borderRadius: 9,
-                          background: '#0A1829', border: '1px solid #22D3EE70',
+                          background: '#0A1829', border: '1px solid #2D53D370',
                           display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
                         }}
                       >
@@ -876,7 +877,7 @@ export default function SeatActionDrawer({
                           <div style={{ fontSize: 14, fontWeight: 800, color: '#F2F7FF', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             #{idx + 1} {tc.player_name}
                           </div>
-                          <div style={{ fontSize: 12, color: '#86DAFF', marginTop: 2 }}>
+                          <div style={{ fontSize: 12, color: '#F2F7FF', marginTop: 2 }}>
                             {originLabel} · {prefLabel}
                           </div>
                         </div>
@@ -886,8 +887,8 @@ export default function SeatActionDrawer({
                           onClick={() => handleCompleteTableChange(tc)}
                           style={{
                             minHeight: 40, padding: '0 12px', borderRadius: 8,
-                            background: '#22D3EE', border: '1px solid #22D3EE',
-                            color: '#040D18', fontSize: 12, fontWeight: 800,
+                            background: '#2D53D3', border: '1px solid #2D53D3',
+                            color: '#FFFFFF', fontSize: 12, fontWeight: 800,
                             cursor: busy ? 'not-allowed' : 'pointer',
                             opacity: busy ? 0.6 : 1,
                             display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0,
@@ -907,23 +908,23 @@ export default function SeatActionDrawer({
             {!heldInfo && (
               <div style={{
                 background: '#040D18',
-                border: '1px solid #5AA9FF60',
+                border: '1px solid #2D53D360',
                 borderRadius: 12,
                 padding: 12,
-                boxShadow: 'var(--sd-panel-depth), 0 0 16px rgba(90, 169, 255, 0.12)',
+                boxShadow: 'var(--sd-panel-depth), 0 0 16px rgba(45, 83, 211, 0.12)',
               }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-                  <span style={{ fontSize: 13, fontWeight: 800, color: '#5AA9FF', display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <Zap size={14} color="#5AA9FF" /> Quick Seat From Waitlist
+                  <span style={{ fontSize: 13, fontWeight: 800, color: '#F2F7FF', display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Zap size={14} color="#F2F7FF" /> Quick Seat From Waitlist
                   </span>
-                  <span style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF' }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}>
                     {tableGameType ? `${tableGameType} ${tableStakes}`.trim() : 'All Waiting'}
                   </span>
                 </div>
 
                 {loadingWaitlist ? (
                   <div style={{ padding: 14, textAlign: 'center', color: '#9FB3C8', fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                    <Loader2 size={14} color="#86DAFF" className="animate-spin" /> Loading Waitlist...
+                    <Loader2 size={14} color="#F2F7FF" className="animate-spin" /> Loading Waitlist...
                   </div>
                 ) : quickSeatList.length === 0 ? (
                   <div style={{ padding: '8px 4px', color: '#9FB3C8', fontSize: 12 }}>
@@ -941,7 +942,7 @@ export default function SeatActionDrawer({
                             padding: '10px 12px',
                             borderRadius: 10,
                             background: '#132A42',
-                            border: `1px solid ${isCalled ? '#22D3EE80' : '#2A4560'}`,
+                            border: `1px solid ${isCalled ? '#2D53D380' : '#2A4560'}`,
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'space-between',
@@ -959,16 +960,16 @@ export default function SeatActionDrawer({
                                   borderRadius: 999,
                                   fontSize: 12,
                                   fontWeight: 700,
-                                  background: 'rgba(34, 211, 238, 0.18)',
-                                  color: '#22D3EE',
-                                  border: '1px solid #22D3EE60',
+                                  background: 'rgba(45, 83, 211, 0.18)',
+                                  color: '#F2F7FF',
+                                  border: '1px solid #2D53D360',
                                 }}>
                                   Called
                                 </span>
                               )}
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, fontSize: 12, color: '#BDD0E2', flexWrap: 'wrap' }}>
-                              <span style={{ color: '#86DAFF', fontWeight: 700 }}>
+                              <span style={{ color: '#F2F7FF', fontWeight: 700 }}>
                                 {`${(w.game_type || '').toUpperCase()} ${w.stakes || ''}`.trim() || 'Cash Game'}
                               </span>
                               <span style={{ color: '#9FB3C8' }}>·</span>
@@ -985,8 +986,8 @@ export default function SeatActionDrawer({
                               minHeight: 44,
                               padding: '0 14px',
                               borderRadius: 8,
-                              background: '#5AA9FF',
-                              border: '1px solid #5AA9FF',
+                              background: '#2D53D3',
+                              border: '1px solid #2D53D3',
                               color: '#040D18',
                               fontSize: 12,
                               fontWeight: 800,
@@ -1013,7 +1014,7 @@ export default function SeatActionDrawer({
             {(heldInfo || remainingWaitlist.length > 0 || otherWaitlist.length > 0) && (
               <div style={{ background: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                  <span style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF', display: 'flex', alignItems: 'center', gap: 6 }}>
                     <UserPlus size={14} /> {heldInfo ? 'Seat From Waitlist' : 'More Waitlist Players'}
                   </span>
                   {otherWaitlist.length > 0 && (
@@ -1053,7 +1054,7 @@ export default function SeatActionDrawer({
                         <span style={{ fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {w.player_name || w.name || 'Player'}
                         </span>
-                        <span style={{ fontSize: 12, color: '#86DAFF', flexShrink: 0 }}>
+                        <span style={{ fontSize: 12, color: '#F2F7FF', flexShrink: 0 }}>
                           {(w.game_type || '').toUpperCase()} {w.stakes || ''}
                         </span>
                       </button>
@@ -1065,7 +1066,7 @@ export default function SeatActionDrawer({
 
             {/* Hold Seat Form */}
             <form onSubmit={handleHoldSeat} style={{ background: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12 }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: '#22D3EE', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
                 <Lock size={14} /> Hold Seat
               </div>
               <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
@@ -1090,7 +1091,7 @@ export default function SeatActionDrawer({
                       style={{
                         minWidth: 40, minHeight: 44, borderRadius: 8,
                         background: holdMinutes === m ? '#0C55C0' : '#132A42',
-                        border: `1px solid ${holdMinutes === m ? '#1981EC' : '#2A4560'}`,
+                        border: `1px solid ${holdMinutes === m ? '#2D53D3' : '#2A4560'}`,
                         color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer',
                       }}
                     >
@@ -1102,7 +1103,7 @@ export default function SeatActionDrawer({
               <button
                 type="submit"
                 disabled={busy}
-                style={{ ...actionBtn('#132A42', '#22D3EE', '#22D3EE50', busy), width: '100%' }}
+                style={{ ...actionBtn('#132A42', '#F2F7FF', '#2D53D350', busy), width: '100%' }}
               >
                 <Lock size={14} /> Hold Seat {seatNumber}
               </button>
@@ -1116,7 +1117,7 @@ export default function SeatActionDrawer({
                   onClose();
                   router.push(`/commander/dealer/${tableNum}`);
                 }}
-                style={actionBtn('#0C55C0', '#fff', '#1981EC', false)}
+                style={actionBtn('#0C55C0', '#fff', '#2D53D3', false)}
               >
                 <ExternalLink size={15} /> Open Dealer Tablet (Table {tableNum})
               </button>

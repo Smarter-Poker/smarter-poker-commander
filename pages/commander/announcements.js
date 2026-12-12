@@ -48,8 +48,8 @@ const QUICK_MESSAGES = [
 
 const PRIORITIES = [
   { value: 'urgent', label: 'Urgent', color: '#EF4444' },
-  { value: 'high', label: 'Important', color: '#00D4FF' },
-  { value: 'normal', label: 'Normal', color: '#1981EC' },
+  { value: 'high', label: 'Important', color: '#F2F7FF' },
+  { value: 'normal', label: 'Normal', color: '#F2F7FF' },
   { value: 'low', label: 'Low', color: '#93A9C0' }
 ];
 
@@ -453,7 +453,7 @@ export default function CommanderAnnouncementsPage() {
     return (
       <CommanderLayout title={`Announcements | ${venue?.name || 'Commander'}`} backHref="/commander/dashboard?card=displays">
         <div className="cmd-page flex items-center justify-center">
-          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+          <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
       </CommanderLayout>
     );
@@ -478,7 +478,7 @@ export default function CommanderAnnouncementsPage() {
             href="/commander/displays/announcements"
             target="_blank"
             rel="noopener noreferrer"
-            className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#00D4FF] text-[#86DAFF] text-xs font-semibold flex items-center gap-1.5 transition-colors"
+            className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#2D53D3] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 transition-colors"
           >
             <Tv className="w-4 h-4" />
             Preview TV Display
@@ -487,7 +487,7 @@ export default function CommanderAnnouncementsPage() {
           <button
             type="button"
             onClick={() => router.push('/commander/notifications')}
-            className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#38BDF8] text-[#BDD0E2] hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+            className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#2D53D3] text-[#BDD0E2] hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
           >
             <Bell className="w-4 h-4" />
             Notification Center
@@ -497,9 +497,9 @@ export default function CommanderAnnouncementsPage() {
         <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
           {/* Alerts */}
           {success && (
-            <div role="status" className="p-4 bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 rounded-xl flex items-center gap-3">
-              <CheckCircle className="w-5 h-5 text-[#5AA9FF] shrink-0" />
-              <p className="text-sm text-[#5AA9FF] font-semibold">{success}</p>
+            <div role="status" className="p-4 bg-[#2D53D3]/15 border border-[#2D53D3]/40 rounded-xl flex items-center gap-3">
+              <CheckCircle className="w-5 h-5 text-[#F2F7FF] shrink-0" />
+              <p className="text-sm text-[#F2F7FF] font-semibold">{success}</p>
             </div>
           )}
           {error && (
@@ -516,11 +516,11 @@ export default function CommanderAnnouncementsPage() {
           <section className="cmd-panel p-5 border border-[#2A4560] space-y-5">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-base font-bold text-white flex items-center gap-2">
-                <Megaphone className="w-5 h-5 text-[#00D4FF]" />
+                <Megaphone className="w-5 h-5 text-[#F2F7FF]" />
                 Unified Broadcast Composer
               </h2>
               {targetPlayers && audiencePreview.count !== null && (
-                <span className="px-3 py-1 rounded-full bg-[#0C55C0]/25 border border-[#38BDF8]/40 text-xs font-semibold text-[#86DAFF]">
+                <span className="px-3 py-1 rounded-full bg-[#0C55C0]/25 border border-[#2D53D3]/40 text-xs font-semibold text-[#F2F7FF]">
                   {audiencePreview.loading
                     ? 'Calculating Reach...'
                     : `Will Reach ~${audiencePreview.count} Player${audiencePreview.count === 1 ? '' : 's'}`}
@@ -540,11 +540,11 @@ export default function CommanderAnnouncementsPage() {
                   onClick={() => setTargetTvKiosk(prev => !prev)}
                   className={`min-h-[48px] px-4 py-2.5 rounded-xl border text-left flex items-center gap-3 transition-colors ${
                     targetTvKiosk
-                      ? 'bg-[#0C55C0]/25 border-[#00D4FF] text-white'
+                      ? 'bg-[#0C55C0]/25 border-[#2D53D3] text-white'
                       : 'bg-[#040D18] border-[#2A4560] text-[#93A9C0] hover:border-[#445E77]'
                   }`}
                 >
-                  <Tv className={`w-5 h-5 shrink-0 ${targetTvKiosk ? 'text-[#00D4FF]' : 'text-[#7F97B0]'}`} />
+                  <Tv className={`w-5 h-5 shrink-0 ${targetTvKiosk ? 'text-[#F2F7FF]' : 'text-[#7F97B0]'}`} />
                   <div>
                     <p className="text-sm font-semibold">Room TVs, Kiosk & Dealer Tablets</p>
                     <p className="text-xs text-[#93A9C0]">Displays Live On Floor Screens</p>
@@ -556,11 +556,11 @@ export default function CommanderAnnouncementsPage() {
                   onClick={() => setTargetPlayers(prev => !prev)}
                   className={`min-h-[48px] px-4 py-2.5 rounded-xl border text-left flex items-center gap-3 transition-colors ${
                     targetPlayers
-                      ? 'bg-[#0C55C0]/25 border-[#00D4FF] text-white'
+                      ? 'bg-[#0C55C0]/25 border-[#2D53D3] text-white'
                       : 'bg-[#040D18] border-[#2A4560] text-[#93A9C0] hover:border-[#445E77]'
                   }`}
                 >
-                  <Users className={`w-5 h-5 shrink-0 ${targetPlayers ? 'text-[#00D4FF]' : 'text-[#7F97B0]'}`} />
+                  <Users className={`w-5 h-5 shrink-0 ${targetPlayers ? 'text-[#F2F7FF]' : 'text-[#7F97B0]'}`} />
                   <div>
                     <p className="text-sm font-semibold">Player Alerts (SMS / Push / In-App)</p>
                     <p className="text-xs text-[#93A9C0]">Direct Reach To Active Players</p>
@@ -589,7 +589,7 @@ export default function CommanderAnnouncementsPage() {
                         onClick={() => setSendTo(value)}
                         className={`min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
                           sendTo === value
-                            ? 'bg-[#0C55C0] text-white border border-[#38BDF8]'
+                            ? 'bg-[#0C55C0] text-white border border-[#2D53D3]'
                             : 'bg-[#132A42] text-[#BDD0E2] border border-[#2A4560] hover:bg-[#1B3753] hover:text-white'
                         }`}
                       >
@@ -616,7 +616,7 @@ export default function CommanderAnnouncementsPage() {
                             onClick={() => toggleChannel(id)}
                             className={`min-h-[44px] px-3 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                               active
-                                ? 'bg-[#0C55C0]/30 border-[#00D4FF] text-[#86DAFF]'
+                                ? 'bg-[#0C55C0]/30 border-[#2D53D3] text-[#F2F7FF]'
                                 : 'bg-[#0A1829] border-[#2A4560] text-[#93A9C0] hover:border-[#445E77]'
                             }`}
                           >
@@ -641,7 +641,7 @@ export default function CommanderAnnouncementsPage() {
                           onClick={() => setGameFilter(g.value)}
                           className={`min-h-[44px] px-3 rounded-lg border text-xs font-semibold transition-colors ${
                             gameFilter === g.value
-                              ? 'bg-[#0C55C0]/30 border-[#00D4FF] text-[#86DAFF]'
+                              ? 'bg-[#0C55C0]/30 border-[#2D53D3] text-[#F2F7FF]'
                               : 'bg-[#0A1829] border-[#2A4560] text-[#93A9C0] hover:border-[#445E77]'
                           }`}
                         >
@@ -665,7 +665,7 @@ export default function CommanderAnnouncementsPage() {
                     key={item.label}
                     type="button"
                     onClick={() => handleQuickMessage(item)}
-                    className="min-h-[44px] px-4 py-2 bg-[#132A42] border border-[#2A4560] text-white text-xs font-semibold rounded-full hover:bg-[#1B3753] hover:border-[#38BDF8] transition-colors"
+                    className="min-h-[44px] px-4 py-2 bg-[#132A42] border border-[#2A4560] text-white text-xs font-semibold rounded-full hover:bg-[#1B3753] hover:border-[#2D53D3] transition-colors"
                   >
                     {item.label}
                   </button>
@@ -713,7 +713,7 @@ export default function CommanderAnnouncementsPage() {
                         onClick={() => setExpiryPreset(exp.value)}
                         className={`min-h-[44px] px-1 rounded-lg border text-xs font-semibold transition-colors ${
                           expiryPreset === exp.value
-                            ? 'bg-[#0C55C0]/30 border-[#00D4FF] text-[#86DAFF]'
+                            ? 'bg-[#0C55C0]/30 border-[#2D53D3] text-[#F2F7FF]'
                             : 'bg-[#040D18] border-[#2A4560] text-[#93A9C0] hover:border-[#445E77]'
                         }`}
                       >
@@ -792,7 +792,7 @@ export default function CommanderAnnouncementsPage() {
           <section className="space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-[#BDD0E2] uppercase tracking-wide flex items-center gap-2">
-                <Tv className="w-4 h-4 text-[#00D4FF]" />
+                <Tv className="w-4 h-4 text-[#F2F7FF]" />
                 TV & Tablet Announcements ({nowMs == null ? tvAnnouncements.length : announcementCountLabel(tvAnnouncements, nowMs, 'Live On TVs')})
               </h2>
               <button
@@ -818,7 +818,7 @@ export default function CommanderAnnouncementsPage() {
                   <div key={ann.id} className="p-4 flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2 mb-1">
-                        <span className="px-2 py-0.5 rounded text-xs font-bold uppercase bg-[#0C55C0]/20 text-[#86DAFF]">
+                        <span className="px-2 py-0.5 rounded text-xs font-bold uppercase bg-[#0C55C0]/20 text-[#F2F7FF]">
                           {ann.priority || 'Normal'}
                         </span>
                         {ann.title && <p className="text-sm font-semibold text-white">{ann.title}</p>}
@@ -834,7 +834,7 @@ export default function CommanderAnnouncementsPage() {
                         type="button"
                         onClick={() => handleReuse(ann)}
                         aria-label="Reuse Announcement"
-                        className="min-h-[44px] px-3 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-xs font-semibold text-[#86DAFF] flex items-center gap-1"
+                        className="min-h-[44px] px-3 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
                       >
                         <Copy className="w-3.5 h-3.5" />
                         Reuse
@@ -857,7 +857,7 @@ export default function CommanderAnnouncementsPage() {
           {/* Persistent Player Broadcast Delivery Log */}
           <section className="space-y-3">
             <h2 className="text-sm font-bold text-[#BDD0E2] uppercase tracking-wide flex items-center gap-2">
-              <Bell className="w-4 h-4 text-[#38BDF8]" />
+              <Bell className="w-4 h-4 text-[#F2F7FF]" />
               Recent Player Broadcast Deliveries ({playerBroadcasts.length})
             </h2>
 
@@ -874,7 +874,7 @@ export default function CommanderAnnouncementsPage() {
                     <div key={item.id} className="p-4 flex items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2 mb-1">
-                          <span className="px-2 py-0.5 rounded bg-[#132A42] text-xs font-semibold text-[#86DAFF] uppercase">
+                          <span className="px-2 py-0.5 rounded bg-[#132A42] text-xs font-semibold text-[#F2F7FF] uppercase">
                             {item.channel || 'in_app'}
                           </span>
                           <span
@@ -882,8 +882,8 @@ export default function CommanderAnnouncementsPage() {
                               isFailed
                                 ? 'bg-[#EF4444]/15 text-[#EF4444]'
                                 : item.status === 'pending'
-                                  ? 'bg-[#38BDF8]/15 text-[#38BDF8]'
-                                  : 'bg-[#5AA9FF]/15 text-[#5AA9FF]'
+                                  ? 'bg-[#2D53D3]/15 text-[#F2F7FF]'
+                                  : 'bg-[#2D53D3]/15 text-[#F2F7FF]'
                             }`}
                           >
                             {item.status || 'sent'}
@@ -918,7 +918,7 @@ export default function CommanderAnnouncementsPage() {
                             type="button"
                             disabled={retryingId === item.id}
                             onClick={() => handleRetryNotification(item.id)}
-                            className="min-h-[44px] px-3 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-xs font-semibold text-white flex items-center gap-1 disabled:opacity-50"
+                            className="min-h-[44px] px-3 rounded-lg bg-[#0C55C0] hover:bg-[#2D53D3] text-xs font-semibold text-white flex items-center gap-1 disabled:opacity-50"
                           >
                             {retryingId === item.id ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />

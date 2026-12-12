@@ -6,11 +6,12 @@
 import React from 'react';
 import { Trophy, Medal, Calendar, Users, Award, ChevronRight } from 'lucide-react';
 import { formatDateKey, isDateKey } from '../../../lib/commander/businessDate';
+import { legibleText } from '../../../lib/commander/sdBlue';
 
 const RANK_STYLES = {
-  1: { bg: '#E0F2FE', text: '#0C4A6E', icon: '#22D3EE' },
+  1: { bg: '#2D53D3', text: '#F2F7FF', icon: '#F2F7FF' },
   2: { bg: '#E5E7EB', text: '#374151', icon: '#9CA3AF' },
-  3: { bg: '#E0F2FE', text: '#1E3A5F', icon: '#7FA6C9' }
+  3: { bg: '#101D51', text: '#F2F7FF', icon: '#BDD0E2' }
 };
 
 function LeaderboardDisplay({
@@ -38,8 +39,8 @@ function LeaderboardDisplay({
 
   const getStatusColor = (status) => {
     switch (status) {
-      case 'active': return '#86DAFF';
-      case 'upcoming': return '#3B82F6';
+      case 'active': return '#2D53D3';
+      case 'upcoming': return '#2D53D3';
       case 'completed': return '#6B7280';
       default: return '#6B7280';
     }
@@ -66,20 +67,20 @@ function LeaderboardDisplay({
   if (compact) {
     return (
       <div
-        className="cmd-panel p-4 cursor-pointer hover:border-[#22D3EE] transition-colors"
+        className="cmd-panel p-4 cursor-pointer hover:border-[#2D53D3] transition-colors"
         onClick={() => onViewDetails?.(leaderboard)}
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-lg flex items-center justify-center bg-[#0D192E]">
-              <Trophy size={20} className="text-cyan-400" />
+              <Trophy size={20} className="text-[#F2F7FF]" />
             </div>
             <div>
               <h3 className="font-medium text-white">{leaderboard.name}</h3>
               <div className="flex items-center gap-2 text-xs text-[#8FA6BE]">
                 <span
                   className="px-2 py-0.5 rounded-full"
-                  style={{ backgroundColor: `${getStatusColor(leaderboard.status)}20`, color: getStatusColor(leaderboard.status) }}
+                  style={{ backgroundColor: `${getStatusColor(leaderboard.status)}20`, color: legibleText(getStatusColor(leaderboard.status)) }}
                 >
                   {leaderboard.status}
                 </span>
@@ -100,7 +101,7 @@ function LeaderboardDisplay({
         <div className="flex items-start justify-between">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-xl flex items-center justify-center bg-[#0D192E]">
-              <Trophy size={24} className="text-cyan-400" />
+              <Trophy size={24} className="text-[#F2F7FF]" />
             </div>
             <div>
               <h2 className="text-lg font-semibold text-white">{leaderboard.name}</h2>
@@ -120,7 +121,7 @@ function LeaderboardDisplay({
             className="px-3 py-1 rounded-full text-sm font-medium"
             style={{
               backgroundColor: `${getStatusColor(leaderboard.status)}20`,
-              color: getStatusColor(leaderboard.status)
+              color: legibleText(getStatusColor(leaderboard.status))
             }}
           >
             {leaderboard.status}
@@ -154,14 +155,14 @@ function LeaderboardDisplay({
 
       {/* User's Position (if logged in and participating) */}
       {userEntry && (
-        <div className="px-4 py-3 flex items-center justify-between bg-[#22D3EE]/10">
+        <div className="px-4 py-3 flex items-center justify-between bg-[#2D53D3]/10">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-full flex items-center justify-center font-bold bg-[#22D3EE] text-white">
+            <div className="w-8 h-8 rounded-full flex items-center justify-center font-bold bg-[#2D53D3] text-white">
               {userEntry.rank || '-'}
             </div>
             <span className="text-white font-medium">Your Position</span>
           </div>
-          <span className="text-[#22D3EE] font-medium">{formatScore(userEntry)}</span>
+          <span className="text-[#F2F7FF] font-medium">{formatScore(userEntry)}</span>
         </div>
       )}
 
@@ -180,7 +181,7 @@ function LeaderboardDisplay({
               <div
                 key={entry.id}
                 className={`px-4 py-3 flex items-center justify-between ${
-                  isCurrentUser ? 'bg-[#22D3EE]/10' : ''
+                  isCurrentUser ? 'bg-[#2D53D3]/10' : ''
                 }`}
               >
                 <div className="flex items-center gap-3">
@@ -189,7 +190,7 @@ function LeaderboardDisplay({
                     className="w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm"
                     style={{
                       backgroundColor: entry.rank <= 3 ? rankStyle.bg : '#0D192E',
-                      color: entry.rank <= 3 ? rankStyle.text : '#9CA3AF'
+                      color: legibleText(entry.rank <= 3 ? rankStyle.text : '#9CA3AF')
                     }}
                   >
                     {entry.rank <= 3 ? (
@@ -212,7 +213,7 @@ function LeaderboardDisplay({
                         {entry.profiles?.display_name?.[0]?.toUpperCase() || '?'}
                       </div>
                     )}
-                    <span className={`font-medium ${isCurrentUser ? 'text-[#22D3EE]' : 'text-white'}`}>
+                    <span className={`font-medium ${isCurrentUser ? 'text-[#F2F7FF]' : 'text-white'}`}>
                       {entry.profiles?.display_name || 'Anonymous'}
                     </span>
                   </div>
@@ -222,7 +223,7 @@ function LeaderboardDisplay({
                 <div className="text-right">
                   <div className="font-medium text-white">{formatScore(entry)}</div>
                   {entry.prize_won && (
-                    <div className="flex items-center gap-1 text-xs text-cyan-400">
+                    <div className="flex items-center gap-1 text-xs text-[#F2F7FF]">
                       <Award size={12} />
                       {entry.prize_won}
                     </div>
@@ -238,7 +239,7 @@ function LeaderboardDisplay({
       {entries.length > 10 && onViewDetails && (
         <button
           onClick={() => onViewDetails(leaderboard)}
-          className="w-full py-3 text-center text-sm font-medium text-[#22D3EE] hover:bg-[#132240] transition-colors border-t border-[#445E77]"
+          className="w-full py-3 text-center text-sm font-medium text-[#F2F7FF] hover:bg-[#132240] transition-colors border-t border-[#445E77]"
         >
           View All {entries.length} Participants
         </button>

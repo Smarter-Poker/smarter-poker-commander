@@ -170,7 +170,7 @@ export default function EliminatePlayerModal({
                 <button
                   onClick={() => setEliminatedBy(null)}
                   className={`w-full p-3 rounded-lg text-left transition-colors ${!eliminatedBy
-                    ? 'bg-[#22D3EE] text-white'
+                    ? 'bg-[#2D53D3] text-white'
                     : 'bg-[#0D192E] text-white hover:bg-[#132240]'
                     }`}
                 >
@@ -183,7 +183,7 @@ export default function EliminatePlayerModal({
                       key={entry.id}
                       onClick={() => setEliminatedBy(entry)}
                       className={`w-full p-3 rounded-lg text-left transition-colors ${eliminatedBy?.id === entry.id
-                        ? 'bg-[#22D3EE] text-white'
+                        ? 'bg-[#2D53D3] text-white'
                         : 'bg-[#0D192E] text-white hover:bg-[#132240]'
                         }`}
                     >

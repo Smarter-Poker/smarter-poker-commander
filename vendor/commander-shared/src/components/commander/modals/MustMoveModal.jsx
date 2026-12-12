@@ -111,7 +111,7 @@ export default function MustMoveModal({
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-[#5AA9FF] rounded-lg flex items-center justify-center">
+            <div className="w-10 h-10 bg-[#2D53D3] rounded-lg flex items-center justify-center">
               <Link2 className="w-5 h-5 text-white" />
             </div>
             <div>
@@ -148,8 +148,8 @@ export default function MustMoveModal({
           {linkedGame ? (
             // Already linked - show unlink option
             <div className="space-y-4">
-              <div className="p-4 bg-[#5AA9FF]/10 rounded-lg">
-                <p className="text-sm font-medium text-[#5AA9FF] mb-2">Currently Linked</p>
+              <div className="p-4 bg-[#2D53D3]/10 rounded-lg">
+                <p className="text-sm font-medium text-[#F2F7FF] mb-2">Currently Linked</p>
                 <div className="flex items-center gap-3">
                   <div className="flex-1 p-3 bg-[#0B1426] rounded-lg border border-[#445E77]">
                     <p className="font-medium text-white">
@@ -157,7 +157,7 @@ export default function MustMoveModal({
                     </p>
                     <p className="text-sm text-[#9FB3C8]">Main Game</p>
                   </div>
-                  <ArrowRight className="w-5 h-5 text-[#5AA9FF]" />
+                  <ArrowRight className="w-5 h-5 text-[#F2F7FF]" />
                   <div className="flex-1 p-3 bg-[#0B1426] rounded-lg border border-[#445E77]">
                     <p className="font-medium text-white">
                       Table {linkedGame.table_number}
@@ -208,7 +208,7 @@ export default function MustMoveModal({
                           key={g.id}
                           onClick={() => setSelectedGameId(g.id)}
                           className={`w-full p-3 rounded-lg text-left transition-colors ${selectedGameId === g.id
-                              ? 'bg-[#5AA9FF] text-white'
+                              ? 'bg-[#2D53D3] text-white'
                               : 'bg-[#0D192E] text-white hover:bg-[#132240]'
                             }`}
                         >
@@ -233,7 +233,7 @@ export default function MustMoveModal({
                   <button
                     onClick={handleLink}
                     disabled={!selectedGameId || submitting}
-                    className="w-full h-12 bg-[#5AA9FF] text-white font-semibold rounded-lg hover:bg-[#3B82F6] transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                    className="w-full h-12 bg-[#2D53D3] text-white font-semibold rounded-lg hover:bg-[#2D53D3] transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                   >
                     {submitting ? (
                       <>

@@ -51,6 +51,7 @@ import {
 import { useBusinessToday } from '../../src/hooks/useVenueTimeZone';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../src/lib/commander/apiShape';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
+import { legibleText } from '../../src/lib/commander/sdBlue';
 
 // ═══════════════════════════════════════════════════════════════
 // HELPERS
@@ -140,26 +141,26 @@ function formatRoleLabel(role) {
 }
 
 const ROLE_FILTERS = [
-  { value: 'all', label: 'All Staff', color: '#1981EC' },
+  { value: 'all', label: 'All Staff', color: '#F2F7FF' },
   { value: 'dealer', label: 'Dealers', color: '#9FB3C8' },
-  { value: 'floor', label: 'Floor', color: '#5AA9FF' },
-  { value: 'cashier', label: 'Cashiers', color: '#22D3EE' },
+  { value: 'floor', label: 'Floor', color: '#F2F7FF' },
+  { value: 'cashier', label: 'Cashiers', color: '#F2F7FF' },
   { value: 'security', label: 'Security', color: '#EF4444' },
-  { value: 'manager', label: 'Managers', color: '#3B82F6' },
-  { value: 'brush', label: 'Brush', color: '#5AA9FF' },
-  { value: 'owner', label: 'Owner', color: '#86DAFF' },
-  { value: 'dualrate', label: 'Dual Rate', color: '#0EA5E9' },
+  { value: 'manager', label: 'Managers', color: '#F2F7FF' },
+  { value: 'brush', label: 'Brush', color: '#F2F7FF' },
+  { value: 'owner', label: 'Owner', color: '#F2F7FF' },
+  { value: 'dualrate', label: 'Dual Rate', color: '#F2F7FF' },
 ];
 
 const ROLE_COLORS = {
-  owner: '#86DAFF',
-  manager: '#3B82F6',
-  floor: '#5AA9FF',
-  cashier: '#22D3EE',
-  brush: '#5AA9FF',
+  owner: '#2D53D3',
+  manager: '#2D53D3',
+  floor: '#2D53D3',
+  cashier: '#2D53D3',
+  brush: '#2D53D3',
   dealer: '#9FB3C8',
   security: '#EF4444',
-  dualrate: '#0EA5E9',
+  dualrate: '#2D53D3',
   staff: '#9FB3C8',
 };
 
@@ -574,7 +575,7 @@ export default function StaffSchedule() {
     return (
       <CommanderLayout title="Staff Schedule" backHref="/commander/dashboard?card=staff">
         <div className="cmd-page flex items-center justify-center min-h-[60vh]">
-          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+          <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
       </CommanderLayout>
     );
@@ -599,27 +600,27 @@ export default function StaffSchedule() {
                 onClick={() => fetchData()}
                 aria-label="Refresh Schedule"
                 title="Refresh Schedule"
-                className="w-11 h-11 rounded-lg bg-[#0A1829] border border-[#445E77] flex items-center justify-center text-[#BDD0E2] hover:text-white hover:border-[#86DAFF]"
+                className="w-11 h-11 rounded-lg bg-[#0A1829] border border-[#445E77] flex items-center justify-center text-[#BDD0E2] hover:text-white hover:border-[#2D53D3]"
               >
                 <RefreshCw className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="h-11 px-3 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] hover:border-[#86DAFF] inline-flex items-center gap-1.5"
+                className="h-11 px-3 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] hover:border-[#2D53D3] inline-flex items-center gap-1.5"
                 title="Print Wall Schedule"
               >
-                <Printer className="w-4 h-4 text-[#86DAFF]" />
+                <Printer className="w-4 h-4 text-[#F2F7FF]" />
                 <span>Print</span>
               </button>
               <button
                 type="button"
                 onClick={handleExportCsv}
                 disabled={weekShifts.length === 0}
-                className="h-11 px-3 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] hover:border-[#86DAFF] inline-flex items-center gap-1.5 disabled:opacity-50"
+                className="h-11 px-3 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] hover:border-[#2D53D3] inline-flex items-center gap-1.5 disabled:opacity-50"
                 title="Export CSV"
               >
-                <Download className="w-4 h-4 text-[#5AA9FF]" />
+                <Download className="w-4 h-4 text-[#F2F7FF]" />
                 <span>CSV</span>
               </button>
               {isManager && (
@@ -628,7 +629,7 @@ export default function StaffSchedule() {
                     type="button"
                     onClick={() => setShowCopyConfirm(true)}
                     disabled={!weekStart}
-                    className="h-11 px-3 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#86DAFF] hover:bg-[#1B3753] inline-flex items-center gap-1.5"
+                    className="h-11 px-3 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#F2F7FF] hover:bg-[#1B3753] inline-flex items-center gap-1.5"
                   >
                     <Copy className="w-4 h-4" />
                     <span>Copy Prev Week</span>
@@ -636,7 +637,7 @@ export default function StaffSchedule() {
                   <button
                     type="button"
                     onClick={() => setShowBroadcastModal(true)}
-                    className="h-11 px-3.5 rounded-lg bg-[#0C55C0] border border-[#86DAFF]/50 text-xs font-semibold text-white hover:bg-[#1981EC] inline-flex items-center gap-1.5"
+                    className="h-11 px-3.5 rounded-lg bg-[#0C55C0] border border-[#2D53D3]/50 text-xs font-semibold text-white hover:bg-[#2D53D3] inline-flex items-center gap-1.5"
                   >
                     <Send className="w-4 h-4" />
                     <span>Send Schedule</span>
@@ -655,7 +656,7 @@ export default function StaffSchedule() {
 
         <main className="max-w-6xl mx-auto px-4 py-4 space-y-4">
           {!isManager && (
-            <div className="no-print p-3 rounded-xl bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-xs text-[#86DAFF] flex items-center gap-2">
+            <div className="no-print p-3 rounded-xl bg-[#2D53D3]/10 border border-[#2D53D3]/30 text-xs text-[#F2F7FF] flex items-center gap-2">
               <AlertCircle className="w-4 h-4 flex-shrink-0" />
               <span>Viewing Venue Schedule In Read-Only Mode. Managers And Owners Can Edit Shifts.</span>
             </div>
@@ -667,7 +668,7 @@ export default function StaffSchedule() {
               type="button"
               onClick={() => changeWeek(-1)}
               aria-label="Previous Week"
-              className="w-11 h-11 rounded-lg bg-[#040D18] border border-[#445E77] flex items-center justify-center text-[#BDD0E2] hover:text-white hover:border-[#86DAFF]"
+              className="w-11 h-11 rounded-lg bg-[#040D18] border border-[#445E77] flex items-center justify-center text-[#BDD0E2] hover:text-white hover:border-[#2D53D3]"
             >
               <ChevronLeft className="w-5 h-5" />
             </button>
@@ -676,7 +677,7 @@ export default function StaffSchedule() {
               <button
                 type="button"
                 onClick={goToday}
-                className="mt-1 px-3 py-1 text-xs font-semibold text-[#86DAFF] border border-[#86DAFF]/40 rounded-md hover:bg-[#0C55C0]/20"
+                className="mt-1 px-3 py-1 text-xs font-semibold text-[#F2F7FF] border border-[#2D53D3]/40 rounded-md hover:bg-[#0C55C0]/20"
               >
                 Jump To Today
               </button>
@@ -685,7 +686,7 @@ export default function StaffSchedule() {
               type="button"
               onClick={() => changeWeek(1)}
               aria-label="Next Week"
-              className="w-11 h-11 rounded-lg bg-[#040D18] border border-[#445E77] flex items-center justify-center text-[#BDD0E2] hover:text-white hover:border-[#86DAFF]"
+              className="w-11 h-11 rounded-lg bg-[#040D18] border border-[#445E77] flex items-center justify-center text-[#BDD0E2] hover:text-white hover:border-[#2D53D3]"
             >
               <ChevronRight className="w-5 h-5" />
             </button>
@@ -694,20 +695,20 @@ export default function StaffSchedule() {
           {/* Stats Bar */}
           <div className="no-print grid grid-cols-2 sm:grid-cols-4 gap-3">
             {[
-              { value: totalShifts, label: 'Shifts', color: '#86DAFF' },
-              { value: `${totalHours.toFixed(1)}h`, label: 'Scheduled Hours', color: '#5AA9FF' },
-              { value: staffWithShifts, label: 'Staff Scheduled', color: '#22D3EE' },
+              { value: totalShifts, label: 'Shifts', color: '#F2F7FF' },
+              { value: `${totalHours.toFixed(1)}h`, label: 'Scheduled Hours', color: '#F2F7FF' },
+              { value: staffWithShifts, label: 'Staff Scheduled', color: '#F2F7FF' },
               {
                 value: totalGapCount > 0 ? `${totalGapCount} Gaps` : `${allStaff.length} Active`,
                 label: totalGapCount > 0 ? 'Coverage Alerts' : 'Active Staff',
-                color: totalGapCount > 0 ? '#EF4444' : '#F2F7FF',
+                color: legibleText(totalGapCount > 0 ? '#EF4444' : '#F2F7FF'),
               },
             ].map((stat, i) => (
               <div
                 key={i}
                 className="cmd-panel p-3 text-center"
               >
-                <p className="text-xl font-extrabold" style={{ color: stat.color }}>{stat.value}</p>
+                <p className="text-xl font-extrabold" style={{ color: legibleText(stat.color) }}>{stat.value}</p>
                 <p className="text-xs text-[#BDD0E2] mt-0.5">{stat.label}</p>
               </div>
             ))}
@@ -733,7 +734,7 @@ export default function StaffSchedule() {
                   onClick={() => setShowCoverageConfig((prev) => !prev)}
                   className="h-10 px-3 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs font-semibold text-[#BDD0E2] hover:text-white inline-flex items-center gap-1.5"
                 >
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#86DAFF]" />
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#F2F7FF]" />
                   <span>Coverage Targets</span>
                 </button>
               )}
@@ -774,7 +775,7 @@ export default function StaffSchedule() {
                     onClick={() => setRoleFilter(f.value)}
                     className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
                       active
-                        ? 'bg-[#0C55C0] border-[#86DAFF]/60 text-white'
+                        ? 'bg-[#0C55C0] border-[#2D53D3]/60 text-white'
                         : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:text-white'
                     }`}
                   >
@@ -788,7 +789,7 @@ export default function StaffSchedule() {
           {/* Schedule Grid / LoadError / Empty State */}
           {loading ? (
             <div className="py-16 flex justify-center">
-              <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+              <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
             </div>
           ) : loadError ? (
             <LoadError message={loadError} onRetry={() => fetchData()} />
@@ -828,7 +829,7 @@ export default function StaffSchedule() {
                           }`}
                         >
                           <p className="text-xs font-bold text-[#BDD0E2]">{titleCase(day.label)}</p>
-                          <p className={`text-sm font-extrabold ${day.isToday ? 'text-[#86DAFF]' : 'text-white'}`}>
+                          <p className={`text-sm font-extrabold ${day.isToday ? 'text-[#F2F7FF]' : 'text-white'}`}>
                             {day.month} {day.dayNum}
                           </p>
                         </th>
@@ -860,7 +861,7 @@ export default function StaffSchedule() {
                                 <p className="text-sm font-semibold text-white truncate max-w-[125px]">
                                   {titleCase(person.display_name || 'Staff')}
                                 </p>
-                                <p className="text-xs font-semibold" style={{ color: roleColor }}>
+                                <p className="text-xs font-semibold" style={{ color: legibleText(roleColor) }}>
                                   {formatRoleLabel(person.role)}
                                 </p>
                               </div>
@@ -901,7 +902,7 @@ export default function StaffSchedule() {
                                       <div className="leading-snug">{formatTime12(s.start_time)}</div>
                                       <div className="leading-snug text-[#BDD0E2]">{formatTime12(s.end_time)}</div>
                                       {s.notes && (
-                                        <div className="text-xs text-[#86DAFF] truncate mt-0.5">{s.notes}</div>
+                                        <div className="text-xs text-[#F2F7FF] truncate mt-0.5">{s.notes}</div>
                                       )}
                                     </button>
                                   ))}
@@ -918,7 +919,7 @@ export default function StaffSchedule() {
                                       }
                                       aria-label={`Add Shift For ${person.display_name} On ${day.label} ${day.dayNum}`}
                                       title="Add Shift"
-                                      className={`no-print w-full rounded-lg border border-dashed border-[#445E77]/70 hover:border-[#86DAFF] hover:bg-[#0C55C0]/15 flex items-center justify-center text-[#7F97B0] hover:text-[#86DAFF] transition-colors ${
+                                      className={`no-print w-full rounded-lg border border-dashed border-[#445E77]/70 hover:border-[#2D53D3] hover:bg-[#0C55C0]/15 flex items-center justify-center text-[#7F97B0] hover:text-[#F2F7FF] transition-colors ${
                                         dayShifts.length > 0 ? 'h-7' : 'h-11'
                                       }`}
                                     >
@@ -956,7 +957,7 @@ export default function StaffSchedule() {
                   <tfoot>
                     <tr className="border-t-2 border-[#445E77] bg-[#0A1829]">
                       <td className="sticky left-0 bg-[#0A1829] z-10 p-2.5 border-r border-[#445E77]">
-                        <p className="text-xs font-bold text-[#86DAFF] uppercase">Daily Coverage</p>
+                        <p className="text-xs font-bold text-[#F2F7FF] uppercase">Daily Coverage</p>
                         <p className="text-xs text-[#9FB3C8]">Staff &amp; Gap Check</p>
                       </td>
                       {dailyCoverage.map((col) => (
@@ -966,10 +967,10 @@ export default function StaffSchedule() {
                             <span className={col.counts.dealer < coverageTargets.dealer ? 'text-[#FCA5A5] font-bold' : 'text-[#BDD0E2]'}>
                               D:{col.counts.dealer}
                             </span>
-                            <span className={col.counts.floor < coverageTargets.floor ? 'text-[#FCA5A5] font-bold' : 'text-[#5AA9FF]'}>
+                            <span className={col.counts.floor < coverageTargets.floor ? 'text-[#FCA5A5] font-bold' : 'text-[#F2F7FF]'}>
                               F:{col.counts.floor}
                             </span>
-                            <span className={col.counts.cashier < coverageTargets.cashier ? 'text-[#FCA5A5] font-bold' : 'text-[#22D3EE]'}>
+                            <span className={col.counts.cashier < coverageTargets.cashier ? 'text-[#FCA5A5] font-bold' : 'text-[#F2F7FF]'}>
                               C:{col.counts.cashier}
                             </span>
                             {coverageTargets.security > 0 || col.counts.security > 0 ? (
@@ -983,12 +984,12 @@ export default function StaffSchedule() {
                               {col.gaps.map((g) => `-${g.need - g.have} ${g.label}`).join(', ')}
                             </div>
                           ) : (
-                            <div className="mt-1 text-xs text-[#5AA9FF] font-semibold">Covered</div>
+                            <div className="mt-1 text-xs text-[#F2F7FF] font-semibold">Covered</div>
                           )}
                         </td>
                       ))}
                       <td className="p-2 text-center">
-                        <p className="text-xs font-bold text-[#86DAFF]">{totalHours.toFixed(0)}h</p>
+                        <p className="text-xs font-bold text-[#F2F7FF]">{totalHours.toFixed(0)}h</p>
                         <p className="text-xs text-[#9FB3C8]">Week</p>
                       </td>
                     </tr>
@@ -1003,7 +1004,7 @@ export default function StaffSchedule() {
                   onClick={() => setShiftModalState({ mode: 'add', defaultDate: null, defaultStaffId: null })}
                   aria-label="Add Shift"
                   title="Add Shift"
-                  className="no-print fixed bottom-6 right-6 w-14 h-14 rounded-full bg-[#0C55C0] border-2 border-[#86DAFF]/60 text-white shadow-lg flex items-center justify-center hover:bg-[#1981EC] z-20"
+                  className="no-print fixed bottom-6 right-6 w-14 h-14 rounded-full bg-[#0C55C0] border-2 border-[#2D53D3]/60 text-white shadow-lg flex items-center justify-center hover:bg-[#2D53D3] z-20"
                 >
                   <Plus className="w-7 h-7" />
                 </button>
@@ -1017,7 +1018,7 @@ export default function StaffSchedule() {
           <div
             role="status"
             className="no-print fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-sm font-semibold text-white shadow-xl"
-            style={{ background: toast.type === 'success' ? '#5AA9FF' : '#EF4444' }}
+            style={{ background: toast.type === 'success' ? '#2D53D3' : '#EF4444' }}
           >
             {toast.msg}
           </div>
@@ -1052,7 +1053,7 @@ export default function StaffSchedule() {
             >
               <div className="flex items-center justify-between">
                 <h2 id="copy-week-title" className="text-lg font-bold text-white flex items-center gap-2">
-                  <Copy className="w-5 h-5 text-[#86DAFF]" />
+                  <Copy className="w-5 h-5 text-[#F2F7FF]" />
                   Copy Previous Week
                 </h2>
                 <button type="button" onClick={() => setShowCopyConfirm(false)} aria-label="Close Dialog" className="p-2 text-[#BDD0E2] hover:text-white">
@@ -1221,7 +1222,7 @@ function ShiftModal({
       >
         <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
           <h2 id="shift-modal-title" className="text-lg font-bold text-white flex items-center gap-2">
-            {isEditing ? <Edit2 className="w-5 h-5 text-[#86DAFF]" /> : <Plus className="w-5 h-5 text-[#86DAFF]" />}
+            {isEditing ? <Edit2 className="w-5 h-5 text-[#F2F7FF]" /> : <Plus className="w-5 h-5 text-[#F2F7FF]" />}
             {isEditing ? 'Edit Shift' : 'Add Shift'}
           </h2>
           <button type="button" onClick={onClose} aria-label="Close Shift Dialog" className="p-2 text-[#BDD0E2] hover:text-white">
@@ -1274,9 +1275,9 @@ function ShiftModal({
                   onClick={() => setDate(day.date)}
                   className={`py-2 rounded-lg text-xs font-semibold text-center border transition-colors ${
                     date === day.date
-                      ? 'bg-[#0C55C0] border-[#86DAFF] text-white'
+                      ? 'bg-[#0C55C0] border-[#2D53D3] text-white'
                       : day.isToday
-                        ? 'bg-[#0C55C0]/15 border-[#86DAFF]/40 text-[#86DAFF]'
+                        ? 'bg-[#0C55C0]/15 border-[#2D53D3]/40 text-[#F2F7FF]'
                         : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
                   }`}
                 >
@@ -1300,7 +1301,7 @@ function ShiftModal({
                     onClick={() => { setStartTime(p.start); setEndTime(p.end); setFormError(''); }}
                     className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
                       active
-                        ? 'bg-[#0C55C0] border-[#86DAFF] text-white'
+                        ? 'bg-[#0C55C0] border-[#2D53D3] text-white'
                         : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:text-white'
                     }`}
                   >
@@ -1336,7 +1337,7 @@ function ShiftModal({
           </div>
 
           {hours > 0 && (
-            <p className="text-xs text-[#86DAFF] text-center flex items-center justify-center gap-1.5 font-semibold">
+            <p className="text-xs text-[#F2F7FF] text-center flex items-center justify-center gap-1.5 font-semibold">
               <Clock className="w-3.5 h-3.5" />
               <span>{hours} Hours</span>
             </p>
@@ -1426,7 +1427,7 @@ function BroadcastModal({
       >
         <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
           <h2 id="broadcast-modal-title" className="text-lg font-bold text-white flex items-center gap-2">
-            <Send className="w-5 h-5 text-[#86DAFF]" />
+            <Send className="w-5 h-5 text-[#F2F7FF]" />
             Send Schedule
           </h2>
           <button type="button" onClick={onClose} aria-label="Close Broadcast Dialog" className="p-2 text-[#BDD0E2] hover:text-white">
@@ -1443,25 +1444,25 @@ function BroadcastModal({
 
           {/* Contact Readiness Preview (SC-P1-3) */}
           <div className="bg-[#0A1829] rounded-xl p-3 border border-[#445E77] space-y-1.5 text-xs">
-            <p className="font-bold text-[#86DAFF] uppercase">Contact Readiness</p>
+            <p className="font-bold text-[#F2F7FF] uppercase">Contact Readiness</p>
             <div className="flex items-center justify-between">
               <span className="text-[#BDD0E2]">SMS Phone On File:</span>
-              <span className={missingPhone > 0 ? 'text-[#22D3EE] font-semibold' : 'text-[#5AA9FF] font-semibold'}>
+              <span className={missingPhone > 0 ? 'text-[#F2F7FF] font-semibold' : 'text-[#F2F7FF] font-semibold'}>
                 {contactReadiness?.withPhone || 0} / {contactReadiness?.total || 0}
               </span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-[#BDD0E2]">Email On File:</span>
-              <span className={missingEmail > 0 ? 'text-[#22D3EE] font-semibold' : 'text-[#5AA9FF] font-semibold'}>
+              <span className={missingEmail > 0 ? 'text-[#F2F7FF] font-semibold' : 'text-[#F2F7FF] font-semibold'}>
                 {contactReadiness?.withEmail || 0} / {contactReadiness?.total || 0}
               </span>
             </div>
           </div>
 
           {result ? (
-            <div className="bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 rounded-xl p-4 text-center space-y-1">
-              <CheckCircle2 className="w-8 h-8 text-[#5AA9FF] mx-auto" />
-              <p className="text-sm font-bold text-[#5AA9FF]">Schedule Sent</p>
+            <div className="bg-[#2D53D3]/15 border border-[#2D53D3]/40 rounded-xl p-4 text-center space-y-1">
+              <CheckCircle2 className="w-8 h-8 text-[#F2F7FF] mx-auto" />
+              <p className="text-sm font-bold text-[#F2F7FF]">Schedule Sent</p>
               <p className="text-xs text-[#BDD0E2]">
                 {result.notified_staff ?? result.sent ?? 0} Staff Notified | {result.skipped || 0} Skipped | {result.failed || 0} Failed
               </p>

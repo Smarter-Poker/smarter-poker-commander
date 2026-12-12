@@ -229,7 +229,7 @@ export default function DownloadsPage() {
           <section className={styles.well} aria-label="Desktop Download">
             {status === 'loading' && (
               <div className="flex items-center justify-center gap-3 py-10 text-[#BDD0E2]" data-desktop-downloads-state="loading">
-                <Loader2 className="w-5 h-5 animate-spin text-[#86DAFF]" aria-hidden="true" />
+                <Loader2 className="w-5 h-5 animate-spin text-[#F2F7FF]" aria-hidden="true" />
                 Loading Downloads...
               </div>
             )}
@@ -265,7 +265,7 @@ export default function DownloadsPage() {
             {status === 'ready' && release && (
               <div className="grid gap-4" data-desktop-downloads-state="ready">
                 {stale && (
-                  <p className="px-3 py-2 rounded-lg text-xs font-medium bg-[#22D3EE]/10 text-[#A5F3FC] border border-[#22D3EE]/30" data-desktop-release-stale="">
+                  <p className="px-3 py-2 rounded-lg text-xs font-medium bg-[#2D53D3]/10 text-[#F2F7FF] border border-[#2D53D3]/30" data-desktop-release-stale="">
                     Showing The Last Release We Could Confirm. Check The Releases Page For Anything Newer.
                   </p>
                 )}
@@ -346,7 +346,7 @@ export default function DownloadsPage() {
                       <details className={styles.fold}>
                         <summary>
                           <span className="flex items-center gap-2">
-                            <ShieldCheck className="w-4 h-4 text-[#5AA9FF]" aria-hidden="true" />
+                            <ShieldCheck className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
                             Verify This Download
                           </span>
                         </summary>
@@ -358,7 +358,7 @@ export default function DownloadsPage() {
                               onClick={() => copyText('sha', String(primary.sha256))}
                               className="min-h-[40px] px-3 py-1.5 rounded-lg bg-[#132A42] text-white text-xs font-semibold flex items-center gap-1 shrink-0"
                             >
-                              {copiedId === 'sha' ? <Check className="w-3.5 h-3.5 text-[#5AA9FF]" /> : <Copy className="w-3.5 h-3.5" />}
+                              {copiedId === 'sha' ? <Check className="w-3.5 h-3.5 text-[#F2F7FF]" /> : <Copy className="w-3.5 h-3.5" />}
                               {copiedId === 'sha' ? 'Copied' : 'Copy Checksum'}
                             </button>
                           </div>
@@ -397,7 +397,7 @@ export default function DownloadsPage() {
                           onClick={() => copyText('mac-cmd', MAC_XATTR_CMD)}
                           className="min-h-[40px] px-3 py-1.5 rounded-lg bg-[#132A42] text-white text-xs font-semibold flex items-center gap-1 shrink-0"
                         >
-                          {copiedId === 'mac-cmd' ? <Check className="w-3.5 h-3.5 text-[#5AA9FF]" /> : <Copy className="w-3.5 h-3.5" />}
+                          {copiedId === 'mac-cmd' ? <Check className="w-3.5 h-3.5 text-[#F2F7FF]" /> : <Copy className="w-3.5 h-3.5" />}
                           {copiedId === 'mac-cmd' ? 'Copied' : 'Copy Command'}
                         </button>
                       </div>
@@ -411,7 +411,7 @@ export default function DownloadsPage() {
                     <ul className="text-[#BDD0E2] text-sm space-y-1.5">
                       {requirementsFor(platform, release).map((req) => (
                         <li key={req} className="flex items-center gap-2">
-                          <Check className="w-4 h-4 text-[#5AA9FF] flex-shrink-0" aria-hidden="true" /> {req}
+                          <Check className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" aria-hidden="true" /> {req}
                         </li>
                       ))}
                     </ul>
@@ -433,7 +433,7 @@ export default function DownloadsPage() {
                   href={releasesUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="justify-self-center inline-flex min-h-[44px] items-center gap-1.5 text-[#86DAFF] text-sm font-semibold"
+                  className="justify-self-center inline-flex min-h-[44px] items-center gap-1.5 text-[#F2F7FF] text-sm font-semibold"
                 >
                   View All Releases On GitHub
                   <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
@@ -466,7 +466,7 @@ export default function DownloadsPage() {
                       aria-label={copiedId === station.path ? `Copied ${station.label} URL` : `Copy URL For ${station.label}`}
                       className="min-h-[44px] px-2.5 py-1.5 rounded-lg bg-[#132A42] text-sm font-semibold text-[#F2F7FF] flex items-center justify-center gap-1.5"
                     >
-                      {copiedId === station.path ? <Check className="w-4 h-4 text-[#5AA9FF]" /> : <Copy className="w-4 h-4" />}
+                      {copiedId === station.path ? <Check className="w-4 h-4 text-[#F2F7FF]" /> : <Copy className="w-4 h-4" />}
                       {copiedId === station.path ? 'Copied' : 'Copy URL'}
                     </button>
                     <Link

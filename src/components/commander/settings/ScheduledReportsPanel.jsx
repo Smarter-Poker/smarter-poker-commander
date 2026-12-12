@@ -68,7 +68,7 @@ export default function ScheduledReportsPanel({ value, savedValue, onChange, dis
                 type="checkbox"
                 checked={choice.reports.includes(r.id)}
                 onChange={() => toggleReport(r.id)}
-                className="w-4 h-4 accent-[#1981EC]"
+                className="w-4 h-4 accent-[#2D53D3]"
               />
               <span>{r.label}</span>
             </label>
@@ -85,7 +85,7 @@ export default function ScheduledReportsPanel({ value, savedValue, onChange, dis
                 name="scheduled-report-cadence"
                 checked={choice.cadence === c.id}
                 onChange={() => setCadence(c.id)}
-                className="w-4 h-4 accent-[#1981EC]"
+                className="w-4 h-4 accent-[#2D53D3]"
               />
               <span>{c.label}</span>
             </label>
@@ -103,7 +103,7 @@ export default function ScheduledReportsPanel({ value, savedValue, onChange, dis
       </button>
       {unsaved && <p className="text-xs text-[#BDD0E2]">Save Settings Before Sending</p>}
       {result && (
-        <p role="status" className={`text-xs ${result.ok ? 'text-[#86DAFF]' : 'text-[#F87171]'}`}>{result.text}</p>
+        <p role="status" className={`text-xs ${result.ok ? 'text-[#F2F7FF]' : 'text-[#F87171]'}`}>{result.text}</p>
       )}
     </div>
   );

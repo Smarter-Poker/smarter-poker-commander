@@ -11,11 +11,11 @@ import {
 import { rsvpGuestCount, rsvpSeatCount } from './rsvpCapacity.mjs';
 
 const RSVP_STATUS = {
-  yes: { label: 'Going', color: '#86DAFF', icon: UserCheck },
-  maybe: { label: 'Maybe', color: '#22D3EE', icon: Clock },
+  yes: { label: 'Going', color: '#F2F7FF', icon: UserCheck },
+  maybe: { label: 'Maybe', color: '#F2F7FF', icon: Clock },
   no: { label: 'Declined', color: '#EF4444', icon: UserX },
   waitlist: { label: 'Waitlist', color: '#6B7280', icon: Clock },
-  pending: { label: 'Pending', color: '#3B82F6', icon: Clock }
+  pending: { label: 'Pending', color: '#F2F7FF', icon: Clock }
 };
 
 export default function RSVPManager({
@@ -72,7 +72,7 @@ export default function RSVPManager({
               key={key}
               onClick={() => setFilterStatus(filterStatus === key ? 'all' : key)}
               className={`cmd-panel p-3 text-center transition-colors ${
-                filterStatus === key ? 'ring-1 ring-[#22D3EE]' : ''
+                filterStatus === key ? 'ring-1 ring-[#2D53D3]' : ''
               }`}
             >
               <Icon size={18} className="mx-auto mb-1" style={{ color: config.color }} />
@@ -90,7 +90,7 @@ export default function RSVPManager({
           <span className="text-white font-medium">
             {confirmed} / {capacity}
             {spotsLeft > 0 && (
-              <span className="text-[#86DAFF] ml-2">({spotsLeft} Spots Left)</span>
+              <span className="text-[#F2F7FF] ml-2">({spotsLeft} Spots Left)</span>
             )}
             {spotsLeft <= 0 && (
               <span className="text-[#EF4444] ml-2">(Full)</span>
@@ -102,7 +102,7 @@ export default function RSVPManager({
             className="h-full rounded-full transition-all"
             style={{
               width: `${Math.min((confirmed / capacity) * 100, 100)}%`,
-              backgroundColor: confirmed >= capacity ? '#EF4444' : '#86DAFF'
+              backgroundColor: confirmed >= capacity ? '#EF4444' : '#2D53D3'
             }}
           />
         </div>
@@ -184,7 +184,7 @@ export default function RSVPManager({
                       {isHost && onSendMessage && rsvp.user_id && (
                         <button
                           onClick={() => onSendMessage(rsvp.user_id)}
-                          className="p-2 rounded-lg border border-[#445E77] text-[#22D3EE] hover:border-[#22D3EE] transition-colors"
+                          className="p-2 rounded-lg border border-[#445E77] text-[#F2F7FF] hover:border-[#2D53D3] transition-colors"
                           title="Message Player"
                         >
                           <MessageSquare size={16} />
@@ -195,7 +195,7 @@ export default function RSVPManager({
                           <button
                             onClick={() => onApprove?.(rsvp.id)}
                             disabled={isLoading}
-                            className="p-2 rounded-lg border border-[#445E77] text-[#86DAFF] hover:border-[#86DAFF] transition-colors disabled:opacity-50"
+                            className="p-2 rounded-lg border border-[#445E77] text-[#F2F7FF] hover:border-[#2D53D3] transition-colors disabled:opacity-50"
                             title="Approve"
                           >
                             <Check size={16} />
@@ -203,7 +203,7 @@ export default function RSVPManager({
                           <button
                             onClick={() => onWaitlist?.(rsvp.id)}
                             disabled={isLoading}
-                            className="p-2 rounded-lg border border-[#445E77] text-[#22D3EE] hover:border-[#22D3EE] transition-colors disabled:opacity-50"
+                            className="p-2 rounded-lg border border-[#445E77] text-[#F2F7FF] hover:border-[#2D53D3] transition-colors disabled:opacity-50"
                             title="Waitlist"
                           >
                             <Clock size={16} />

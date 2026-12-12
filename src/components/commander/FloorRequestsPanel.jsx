@@ -10,10 +10,10 @@ import { commanderFetch } from '../../lib/commander/commanderFetch';
 import { apiData, asArray } from '../../lib/commander/apiShape';
 
 const REQUEST_TYPES = [
-  { key: 'chip_runner', label: 'Chip Runner', icon: Coins, color: '#22D3EE' },
-  { key: 'food_drink', label: 'Food & Drink', icon: Utensils, color: '#86DAFF' },
-  { key: 'seat_change', label: 'Seat Change', icon: ArrowLeftRight, color: '#5AA9FF' },
-  { key: 'table_transfer', label: 'Table Transfer', icon: Repeat, color: '#5AA9FF' },
+  { key: 'chip_runner', label: 'Chip Runner', icon: Coins, color: '#F2F7FF' },
+  { key: 'food_drink', label: 'Food & Drink', icon: Utensils, color: '#F2F7FF' },
+  { key: 'seat_change', label: 'Seat Change', icon: ArrowLeftRight, color: '#F2F7FF' },
+  { key: 'table_transfer', label: 'Table Transfer', icon: Repeat, color: '#F2F7FF' },
 ];
 
 export default function FloorRequestsPanel({ onNotify } = {}) {
@@ -128,7 +128,7 @@ export default function FloorRequestsPanel({ onNotify } = {}) {
             background: '#132A42',
             border: '1px solid #2A4560',
             borderRadius: 8,
-            color: '#86DAFF',
+            color: '#F2F7FF',
             padding: '6px 10px',
             fontSize: 12,
             fontWeight: 600,
@@ -232,7 +232,7 @@ export default function FloorRequestsPanel({ onNotify } = {}) {
             padding: '8px 14px',
             borderRadius: 8,
             background: '#0C55C0',
-            border: '1px solid #1981EC',
+            border: '1px solid #2D53D3',
             color: '#F2F7FF',
             fontSize: 12,
             fontWeight: 700,
@@ -288,8 +288,8 @@ export default function FloorRequestsPanel({ onNotify } = {}) {
                       padding: '6px 10px',
                       borderRadius: 8,
                       background: '#132A42',
-                      border: '1px solid #1981EC',
-                      color: '#86DAFF',
+                      border: '1px solid #2D53D3',
+                      color: '#F2F7FF',
                       fontSize: 12,
                       fontWeight: 600,
                       cursor: 'pointer',

@@ -94,7 +94,7 @@ export default function TableHistoryPanel({ table }) {
 
       {error && <p role="alert" className="text-sm font-semibold text-[#EF4444]">{error}</p>}
       {missing.length > 0 && !error && (
-        <p className="mb-2 text-xs font-semibold text-[#22D3EE]">Not Shown, Could Not Be Read: {missing.join(', ')}</p>
+        <p className="mb-2 text-xs font-semibold text-[#F2F7FF]">Not Shown, Could Not Be Read: {missing.join(', ')}</p>
       )}
       {loading && !data && (
         <p className="flex items-center gap-2 text-sm text-[#BDD0E2]"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Loading Table History</p>
@@ -106,7 +106,7 @@ export default function TableHistoryPanel({ table }) {
         <ol className="max-h-80 space-y-1 overflow-y-auto pr-1">
           {events.map((ev, i) => (
             <li key={`${ev.at}-${ev.kind}-${i}`} className="grid grid-cols-[72px_1fr] gap-2 border-b border-[#132A42] py-1.5 text-sm" data-timeline-kind={ev.kind}>
-              <time dateTime={ev.at} className="text-xs font-semibold text-[#86DAFF]">{formatAt(ev.at, data.time_zone, multiDay)}</time>
+              <time dateTime={ev.at} className="text-xs font-semibold text-[#F2F7FF]">{formatAt(ev.at, data.time_zone, multiDay)}</time>
               <div className="min-w-0">
                 <p className="font-semibold text-white">
                   <span className="mr-2 text-[11px] font-semibold text-[#9FB3C8]">{KIND_LABELS[ev.kind] || 'Event'}</span>

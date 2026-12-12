@@ -9,6 +9,7 @@ import { useState, useEffect } from 'react';
 import { ChevronDown, RefreshCw, ArrowRight, DollarSign, Layers } from 'lucide-react';
 import CommanderMetricCard from '../shared/CommanderMetricCard';
 import { computeDrawerReconciliation, formatCurrency } from './cashierUtils';
+import { legibleText } from '../../../lib/commander/sdBlue';
 
 export default function CageReconciliationBar({
   transactions,
@@ -62,7 +63,7 @@ export default function CageReconciliationBar({
           className="flex items-center gap-2 text-left min-w-0"
           aria-expanded={expanded}
         >
-          <DollarSign className="w-4 h-4 text-[#00D4FF] shrink-0" aria-hidden="true" />
+          <DollarSign className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />
           <span className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
             Daily Cage Drawer
           </span>
@@ -73,9 +74,9 @@ export default function CageReconciliationBar({
         </button>
 
         <div className="flex items-center gap-2">
-          <div className="px-2.5 py-1 rounded-lg bg-[#0C55C0]/20 border border-[#1981EC]/40 flex items-center gap-1.5">
+          <div className="px-2.5 py-1 rounded-lg bg-[#0C55C0]/20 border border-[#2D53D3]/40 flex items-center gap-1.5">
             <span className="text-[10px] font-semibold text-[#BDD0E2] uppercase">Expected Cash</span>
-            <span className="text-sm font-black text-[#86DAFF]">{formatCurrency(rec.expectedCashDrawer)}</span>
+            <span className="text-sm font-black text-[#F2F7FF]">{formatCurrency(rec.expectedCashDrawer)}</span>
           </div>
           {onRefresh && (
             <button
@@ -94,14 +95,14 @@ export default function CageReconciliationBar({
       {/* Primary Summary Metrics Strip */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2 p-2">
         {[
-          ['Buy-Ins', formatCurrency(rec.buyIns), '#5AA9FF'],
+          ['Buy-Ins', formatCurrency(rec.buyIns), '#2D53D3'],
           ['Cash-Outs', formatCurrency(rec.cashOuts), '#EF4444'],
-          ['Net Chip Drop', formatCurrency(rec.netChipDrop), rec.netChipDrop >= 0 ? '#22D3EE' : '#EF4444'],
-          ['Time', formatCurrency(rec.timeCollected), '#86DAFF'],
-          ['Memberships', formatCurrency(rec.memberships), '#86DAFF'],
+          ['Net Chip Drop', formatCurrency(rec.netChipDrop), rec.netChipDrop >= 0 ? '#2D53D3' : '#EF4444'],
+          ['Time', formatCurrency(rec.timeCollected), '#2D53D3'],
+          ['Memberships', formatCurrency(rec.memberships), '#2D53D3'],
           ['Voids', rec.voidCount > 0 ? `${rec.voidCount} (${formatCurrency(rec.voidTotal)})` : '0', '#EF4444'],
         ].map(([label, value, color]) => (
-          <CommanderMetricCard key={label} className="text-sm p-2" label={label} value={value} color={color} labelFirst />
+          <CommanderMetricCard key={label} className="text-sm p-2" label={label} value={value} color={legibleText(color)} labelFirst />
         ))}
       </div>
 
@@ -124,7 +125,7 @@ export default function CageReconciliationBar({
                   value={openingBankInput}
                   onChange={e => handleBankChange(e.target.value)}
                   placeholder="0"
-                  className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg pl-6 pr-2 py-1.5 text-sm font-bold text-[#F2F7FF] outline-none focus:border-[#1981EC]"
+                  className="w-full bg-[#132A42] border border-[#5A7590] rounded-lg pl-6 pr-2 py-1.5 text-sm font-bold text-[#F2F7FF] outline-none focus:border-[#2D53D3]"
                 />
               </div>
             </div>
@@ -135,7 +136,7 @@ export default function CageReconciliationBar({
               <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
                 <div className="flex justify-between">
                   <span className="text-[#BDD0E2]">Cash In</span>
-                  <span className="font-bold text-[#5AA9FF]">{formatCurrency(rec.cashIn)}</span>
+                  <span className="font-bold text-[#F2F7FF]">{formatCurrency(rec.cashIn)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#BDD0E2]">Cash Out</span>
@@ -143,11 +144,11 @@ export default function CageReconciliationBar({
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#BDD0E2]">Card / Credit</span>
-                  <span className="font-bold text-[#86DAFF]">{formatCurrency(rec.cardIn)}</span>
+                  <span className="font-bold text-[#F2F7FF]">{formatCurrency(rec.cardIn)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#BDD0E2]">Comp / Other</span>
-                  <span className="font-bold text-[#22D3EE]">{formatCurrency(rec.compIn + rec.otherIn)}</span>
+                  <span className="font-bold text-[#F2F7FF]">{formatCurrency(rec.compIn + rec.otherIn)}</span>
                 </div>
                 <div className="flex justify-between col-span-2">
                   <span className="text-[#BDD0E2]">Promotion Payouts</span>
@@ -159,16 +160,16 @@ export default function CageReconciliationBar({
             {/* Table Chip Movement */}
             <div className="bg-[#0A1829] border border-[#445E77] rounded-lg p-2.5">
               <p className="text-[10px] font-semibold text-[#BDD0E2] uppercase mb-1.5 flex items-center gap-1">
-                <Layers className="w-3 h-3 text-[#22D3EE]" aria-hidden="true" /> Table Chip Movement
+                <Layers className="w-3 h-3 text-[#F2F7FF]" aria-hidden="true" /> Table Chip Movement
               </p>
               <div className="space-y-1 text-xs">
                 <div className="flex justify-between">
                   <span className="text-[#BDD0E2]">Chip Fills (Out)</span>
-                  <span className="font-bold text-[#22D3EE]">{formatCurrency(rec.chipFills)}</span>
+                  <span className="font-bold text-[#F2F7FF]">{formatCurrency(rec.chipFills)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#BDD0E2]">Table Credits (In)</span>
-                  <span className="font-bold text-[#5AA9FF]">{formatCurrency(rec.tableCredits)}</span>
+                  <span className="font-bold text-[#F2F7FF]">{formatCurrency(rec.tableCredits)}</span>
                 </div>
                 <div className="flex justify-between border-t border-[#445E77]/40 pt-1">
                   <span className="text-[#BDD0E2]">Net Table Chips</span>

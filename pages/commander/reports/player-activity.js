@@ -378,7 +378,7 @@ export default function PlayerActivityReport() {
                   onClick={handleExportCsv}
                   className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
                 >
-                  <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
+                  <Download className="w-4 h-4 text-[#F2F7FF]" /> CSV
                 </button>
                 <button
                   type="button"
@@ -432,7 +432,7 @@ export default function PlayerActivityReport() {
 
         <main className="px-4 pb-8 space-y-5">
           {loading ? (
-            <div className="py-20 text-center"><Loader2 className="w-8 h-8 animate-spin text-[#86DAFF] mx-auto" /></div>
+            <div className="py-20 text-center"><Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF] mx-auto" /></div>
           ) : loadError ? (
             <LoadError message={loadError} onRetry={() => fetchData()} />
           ) : (
@@ -474,7 +474,7 @@ export default function PlayerActivityReport() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="bg-[#0A1829] rounded-2xl border border-[#445E77] p-4">
                   <h2 className="font-semibold text-white text-sm mb-3 flex items-center gap-2">
-                    <BarChart3 className="w-4 h-4 text-[#86DAFF]" /> Table & Game Activity ({rangeLabel})
+                    <BarChart3 className="w-4 h-4 text-[#F2F7FF]" /> Table & Game Activity ({rangeLabel})
                   </h2>
                   {metrics.sortedGames.length === 0 ? (
                     <p className="text-sm text-[#BDD0E2] text-center py-4">
@@ -502,7 +502,7 @@ export default function PlayerActivityReport() {
 
                 <div className="bg-[#0A1829] rounded-2xl border border-[#445E77] p-4">
                   <h2 className="font-semibold text-white text-sm mb-3 flex items-center gap-2">
-                    <Repeat className="w-4 h-4 text-[#22D3EE]" /> Lifetime Visit Frequency
+                    <Repeat className="w-4 h-4 text-[#F2F7FF]" /> Lifetime Visit Frequency
                   </h2>
                   <div className="space-y-2.5">
                     {Object.entries(metrics.freqBuckets).map(([label, count]) => {
@@ -514,7 +514,7 @@ export default function PlayerActivityReport() {
                             <span className="text-[#BDD0E2]">{count} ({pct}%)</span>
                           </div>
                           <div className="w-full bg-[#132A42] rounded-full h-2">
-                            <div className="bg-[#22D3EE] h-2 rounded-full transition-all" style={{ width: `${pct}%` }} />
+                            <div className="bg-[#2D53D3] h-2 rounded-full transition-all" style={{ width: `${pct}%` }} />
                           </div>
                         </div>
                       );
@@ -537,7 +537,7 @@ export default function PlayerActivityReport() {
                         onChange={(e) => setSearch(e.target.value)}
                         placeholder="Search Player Or ID..."
                         aria-label="Search Players"
-                        className="pl-9 pr-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC] w-48"
+                        className="pl-9 pr-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#2D53D3] w-48"
                       />
                     </div>
                     <select
@@ -580,7 +580,7 @@ export default function PlayerActivityReport() {
                           <span className="col-span-1 text-xs text-[#BDD0E2]">{rank}</span>
                           <span className="col-span-4 text-sm text-[#F2F7FF] font-medium truncate flex items-center gap-2 pr-2">
                             <span className="truncate">{name}</span>
-                            {visits >= 20 && <Star className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" />}
+                            {visits >= 20 && <Star className="w-3.5 h-3.5 text-[#F2F7FF] shrink-0" />}
                           </span>
                           <span className="col-span-2 text-center text-sm font-bold text-white">{visits}</span>
                           <span className="col-span-2 text-center text-xs text-[#BDD0E2]">
@@ -605,7 +605,7 @@ export default function PlayerActivityReport() {
                               </div>
                               <div className="bg-[#0A1829] rounded-lg p-2.5 text-center border border-[#445E77]/60">
                                 <p className="text-xs text-[#BDD0E2]">Tier</p>
-                                <p className="text-xs font-semibold text-[#86DAFF] capitalize mt-0.5">{tier}</p>
+                                <p className="text-xs font-semibold text-[#F2F7FF] capitalize mt-0.5">{tier}</p>
                               </div>
                               <Link
                                 href={`/commander/members/${p.id}`}
@@ -627,7 +627,7 @@ export default function PlayerActivityReport() {
                                     return (
                                       <div key={s.id} className="flex items-center justify-between bg-[#0A1829] rounded-lg px-3 py-2 text-xs">
                                         <span className="text-white font-medium">{gameLabel}</span>
-                                        <span className="text-[#86DAFF]">{mins > 0 ? `${mins}m` : '--'}</span>
+                                        <span className="text-[#F2F7FF]">{mins > 0 ? `${mins}m` : '--'}</span>
                                         <span className="text-[#BDD0E2]">
                                           {fmtVenueDate(s.started_at, { month: 'short', day: 'numeric' })}
                                         </span>

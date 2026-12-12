@@ -125,7 +125,7 @@ export default function AddBuyinModal({
                   type="button"
                   onClick={() => setAmount(amt.toString())}
                   className={`h-10 rounded-lg text-sm font-medium transition-colors ${amount === amt.toString()
-                      ? 'bg-[#22D3EE] text-white'
+                      ? 'bg-[#2D53D3] text-white'
                       : 'bg-[#0D192E] text-white hover:bg-[#132240]'
                     }`}
                 >

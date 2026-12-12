@@ -925,14 +925,14 @@ export default function CommanderPowerHost() {
         <div
           role="status"
           data-testid="commander-sandbox-banner"
-          className="fixed top-3 left-3 z-[74] max-w-[92vw] px-4 py-2 rounded-xl bg-[#0C55C0] border-2 border-[#22D3EE] text-[#F2F7FF] text-xs font-bold shadow-2xl flex items-center gap-3 print:hidden"
+          className="fixed top-3 left-3 z-[74] max-w-[92vw] px-4 py-2 rounded-xl bg-[#0C55C0] border-2 border-[#2D53D3] text-[#F2F7FF] text-xs font-bold shadow-2xl flex items-center gap-3 print:hidden"
         >
-          <FlaskConical className="w-4 h-4 text-[#22D3EE] shrink-0" aria-hidden="true" />
+          <FlaskConical className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />
           <span>Training Sandbox Mode Active - Simulated Practice Session</span>
           <button
             type="button"
             onClick={handleToggleSandbox}
-            className="px-2.5 py-1 rounded-lg bg-[#040D18] border border-[#22D3EE] text-[#22D3EE] hover:bg-[#132A42] text-xs font-bold shrink-0 transition-colors"
+            className="px-2.5 py-1 rounded-lg bg-[#040D18] border border-[#2D53D3] text-[#F2F7FF] hover:bg-[#132A42] text-xs font-bold shrink-0 transition-colors"
           >
             Exit Sandbox
           </button>
@@ -999,13 +999,13 @@ export default function CommanderPowerHost() {
           } ${
             muted && !dockOpen
               ? 'border-[#EF4444]/60 text-[#FCA5A5]'
-              : 'border-[#445E77] text-[#BDD0E2] hover:text-[#F2F7FF] hover:border-[#86DAFF]'
+              : 'border-[#445E77] text-[#BDD0E2] hover:text-[#F2F7FF] hover:border-[#2D53D3]'
           }`}
         >
-          <Command className={`${dockOpen ? 'w-3.5 h-3.5' : 'w-4 h-4'} text-[#86DAFF]`} aria-hidden="true" />
+          <Command className={`${dockOpen ? 'w-3.5 h-3.5' : 'w-4 h-4'} text-[#F2F7FF]`} aria-hidden="true" />
           {dockOpen && <span>Quick Jump</span>}
           {dockOpen && (
-            <kbd className="px-1.5 py-0.5 rounded bg-[#040D18] border border-[#2A4560] text-[#86DAFF] font-mono text-xs">
+            <kbd className="px-1.5 py-0.5 rounded bg-[#040D18] border border-[#2A4560] text-[#F2F7FF] font-mono text-xs">
               ⌘K
             </kbd>
           )}
@@ -1017,7 +1017,7 @@ export default function CommanderPowerHost() {
               onClick={() => openRulebook('', '')}
               aria-label="Open TDA Rulebook Lookup"
               title="TDA Rulebook Lookup"
-              className="p-2 rounded-xl bg-[#0A1829]/95 border border-[#445E77] text-[#22D3EE] hover:text-[#F2F7FF] hover:border-[#22D3EE] shadow-lg transition-colors"
+              className="p-2 rounded-xl bg-[#0A1829]/95 border border-[#445E77] text-[#F2F7FF] hover:text-[#F2F7FF] hover:border-[#2D53D3] shadow-lg transition-colors"
             >
               <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -1026,7 +1026,7 @@ export default function CommanderPowerHost() {
               onClick={() => setShortcutsOpen(true)}
               aria-label="Keyboard Shortcuts (?)"
               title="Keyboard Shortcuts (?)"
-              className="p-2 rounded-xl bg-[#0A1829]/95 border border-[#445E77] text-[#BDD0E2] hover:text-[#F2F7FF] hover:border-[#86DAFF] shadow-lg transition-colors"
+              className="p-2 rounded-xl bg-[#0A1829]/95 border border-[#445E77] text-[#BDD0E2] hover:text-[#F2F7FF] hover:border-[#2D53D3] shadow-lg transition-colors"
             >
               <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -1038,7 +1038,7 @@ export default function CommanderPowerHost() {
               className={`p-2 rounded-xl bg-[#0A1829]/95 border shadow-lg transition-colors ${
                 muted
                   ? 'border-[#EF4444]/60 text-[#FCA5A5]'
-                  : 'border-[#445E77] text-[#86DAFF] hover:border-[#86DAFF]'
+                  : 'border-[#445E77] text-[#F2F7FF] hover:border-[#2D53D3]'
               }`}
             >
               {muted ? <VolumeX className="w-3.5 h-3.5" aria-hidden="true" /> : <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />}
@@ -1100,7 +1100,7 @@ export default function CommanderPowerHost() {
                 <button
                   type="button"
                   onClick={() => navigateTo('/commander/floor-calls?callId=' + encodeURIComponent(call.id))}
-                  className="px-2.5 py-1 rounded-lg bg-[#132A42] border border-[#445E77] text-[#86DAFF] text-xs font-semibold hover:border-[#86DAFF]"
+                  className="px-2.5 py-1 rounded-lg bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold hover:border-[#2D53D3]"
                 >
                   Open
                 </button>
@@ -1139,7 +1139,7 @@ export default function CommanderPowerHost() {
           >
             {/* Search Input Bar */}
             <div className="flex items-center gap-3 px-4 py-3 border-b border-[#2A4560] bg-[#040D18]">
-              <Search className="w-5 h-5 text-[#86DAFF] shrink-0" aria-hidden="true" />
+              <Search className="w-5 h-5 text-[#F2F7FF] shrink-0" aria-hidden="true" />
               <input
                 ref={inputRef}
                 type="text"
@@ -1150,7 +1150,7 @@ export default function CommanderPowerHost() {
                 className="flex-1 bg-transparent text-[#F2F7FF] placeholder-[#9FB3C8] text-sm font-medium outline-none"
               />
               {memberSearching && (
-                <span className="text-xs text-[#86DAFF] font-semibold">Searching...</span>
+                <span className="text-xs text-[#F2F7FF] font-semibold">Searching...</span>
               )}
               <button
                 type="button"
@@ -1176,7 +1176,7 @@ export default function CommanderPowerHost() {
                       key={item.key}
                       onMouseEnter={() => setActiveIndex(idx)}
                       className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl transition-colors ${
-                        isActive ? 'bg-[#132A42] border border-[#86DAFF]/50' : 'border border-transparent hover:bg-[#132A42]/60'
+                        isActive ? 'bg-[#132A42] border border-[#2D53D3]/50' : 'border border-transparent hover:bg-[#132A42]/60'
                       }`}
                     >
                       <button
@@ -1186,13 +1186,13 @@ export default function CommanderPowerHost() {
                       >
                         <div className="w-8 h-8 rounded-lg bg-[#040D18] border border-[#2A4560] flex items-center justify-center shrink-0">
                           {item.kind === 'rulebook_action' || item.kind === 'tda_rule' ? (
-                            <BookOpen className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" />
+                            <BookOpen className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
                           ) : item.kind === 'member' ? (
-                            <Users className="w-4 h-4 text-[#5AA9FF]" aria-hidden="true" />
+                            <Users className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
                           ) : item.kind === 'table' ? (
-                            <Table2 className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" />
+                            <Table2 className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
                           ) : (
-                            <Sparkles className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+                            <Sparkles className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
                           )}
                         </div>
                         <div className="min-w-0">
@@ -1206,7 +1206,7 @@ export default function CommanderPowerHost() {
                             type="button"
                             onClick={() => handleCopyRuleCitation(item.rule)}
                             aria-label={`Copy Citation For ${item.label}`}
-                            className="px-2.5 py-1 rounded-lg bg-[#132240] border border-[#445E77] text-[#22D3EE] text-xs font-bold hover:border-[#22D3EE] inline-flex items-center gap-1"
+                            className="px-2.5 py-1 rounded-lg bg-[#132240] border border-[#445E77] text-[#F2F7FF] text-xs font-bold hover:border-[#2D53D3] inline-flex items-center gap-1"
                           >
                             <Copy className="w-3 h-3" aria-hidden="true" />
                             <span>Copy</span>
@@ -1216,12 +1216,12 @@ export default function CommanderPowerHost() {
                           <button
                             type="button"
                             onClick={() => navigateTo(item.cashierHref)}
-                            className="px-2.5 py-1 rounded-lg bg-[#0C55C0] text-white text-xs font-bold hover:bg-[#1981EC]"
+                            className="px-2.5 py-1 rounded-lg bg-[#0C55C0] text-white text-xs font-bold hover:bg-[#2D53D3]"
                           >
                             Cashier
                           </button>
                         )}
-                        <ArrowRight className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+                        <ArrowRight className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
                       </div>
                     </div>
                   );
@@ -1232,7 +1232,7 @@ export default function CommanderPowerHost() {
             {/* 1-Tap Floor Call Dispatch Strip */}
             <div className="px-4 py-3 border-t border-[#2A4560] bg-[#040D18] space-y-2">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider inline-flex items-center gap-1.5">
+                <span className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider inline-flex items-center gap-1.5">
                   <Bell className="w-3.5 h-3.5" aria-hidden="true" /> Instant Floor Call Dispatch
                 </span>
                 <div className="flex items-center gap-2">
@@ -1244,7 +1244,7 @@ export default function CommanderPowerHost() {
                     onChange={(e) => setCallTableNum(e.target.value)}
                     placeholder="Table #"
                     aria-label="Floor Call Table Number"
-                    className="w-24 h-8 px-2.5 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-[#F2F7FF] placeholder-[#9FB3C8] outline-none focus:border-[#86DAFF]"
+                    className="w-24 h-8 px-2.5 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-[#F2F7FF] placeholder-[#9FB3C8] outline-none focus:border-[#2D53D3]"
                   />
                   <button
                     type="button"
@@ -1252,11 +1252,11 @@ export default function CommanderPowerHost() {
                     aria-pressed={sandboxActive}
                     className={`h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
                       sandboxActive
-                        ? 'bg-[#0C55C0] border-[#22D3EE] text-[#F2F7FF]'
-                        : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:text-[#F2F7FF] hover:border-[#22D3EE]'
+                        ? 'bg-[#0C55C0] border-[#2D53D3] text-[#F2F7FF]'
+                        : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:text-[#F2F7FF] hover:border-[#2D53D3]'
                     }`}
                   >
-                    <FlaskConical className={`w-3.5 h-3.5 ${sandboxActive ? 'text-[#22D3EE]' : 'text-[#86DAFF]'}`} aria-hidden="true" />
+                    <FlaskConical className={`w-3.5 h-3.5 ${sandboxActive ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`} aria-hidden="true" />
                     <span>{sandboxActive ? 'Training Sandbox On' : 'Training Sandbox'}</span>
                   </button>
                   <button
@@ -1264,7 +1264,7 @@ export default function CommanderPowerHost() {
                     onClick={handleToggleMute}
                     className="h-8 px-2.5 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs font-semibold text-[#BDD0E2] hover:text-white inline-flex items-center gap-1.5"
                   >
-                    {muted ? <VolumeX className="w-3.5 h-3.5 text-[#EF4444]" aria-hidden="true" /> : <Volume2 className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />}
+                    {muted ? <VolumeX className="w-3.5 h-3.5 text-[#EF4444]" aria-hidden="true" /> : <Volume2 className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />}
                     <span>{muted ? 'Audio Muted' : 'Audio On'}</span>
                   </button>
                 </div>
@@ -1279,7 +1279,7 @@ export default function CommanderPowerHost() {
                     className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors disabled:opacity-50 ${
                       ct.id === 'security'
                         ? 'bg-[#EF4444]/20 border border-[#EF4444]/60 text-[#FCA5A5] hover:bg-[#EF4444]/30'
-                        : 'bg-[#132A42] border border-[#445E77] text-[#F2F7FF] hover:border-[#86DAFF]'
+                        : 'bg-[#132A42] border border-[#445E77] text-[#F2F7FF] hover:border-[#2D53D3]'
                     }`}
                   >
                     {dispatchingCall === ct.id ? 'Sending...' : ct.label}
@@ -1306,7 +1306,7 @@ export default function CommanderPowerHost() {
           >
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#2A4560] bg-[#040D18]">
               <div className="flex items-center gap-2">
-                <Keyboard className="w-5 h-5 text-[#86DAFF]" aria-hidden="true" />
+                <Keyboard className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
                 <h2 className="text-base font-bold text-[#F2F7FF]">Commander Keyboard Shortcuts</h2>
               </div>
               <button
@@ -1321,7 +1321,7 @@ export default function CommanderPowerHost() {
             <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto">
               {KEYBOARD_SHORTCUT_GROUPS.map((group) => (
                 <div key={group.title} className="space-y-2">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
                     {group.title}
                   </h3>
                   <div className="space-y-1.5">
@@ -1359,7 +1359,7 @@ export default function CommanderPowerHost() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 left-4 z-[85] max-w-md rounded-2xl bg-[#0A1829] border border-[#22D3EE]/70 shadow-2xl px-4 py-3 flex items-center gap-3 print:hidden"
+          className="fixed bottom-4 left-4 z-[85] max-w-md rounded-2xl bg-[#0A1829] border border-[#2D53D3]/70 shadow-2xl px-4 py-3 flex items-center gap-3 print:hidden"
         >
           <div className="min-w-0 flex-1">
             <p className="text-sm font-bold text-[#F2F7FF] truncate">{undoToast.label}</p>
@@ -1386,7 +1386,7 @@ export default function CommanderPowerHost() {
                 setUndoToast(null);
               }
             }}
-            className="px-3 py-1.5 rounded-lg bg-[#22D3EE] text-[#040D18] text-xs font-extrabold hover:bg-[#67E8F9] disabled:opacity-50 shrink-0"
+            className="px-3 py-1.5 rounded-lg bg-[#2D53D3] text-white text-xs font-extrabold hover:bg-[#2D53D3] disabled:opacity-50 shrink-0"
           >
             {undoBusy ? 'Undoing...' : 'Undo'}
           </button>
@@ -1405,9 +1405,9 @@ export default function CommanderPowerHost() {
       {wedgeScan && (
         <div
           role="status"
-          className="fixed top-4 right-4 z-[86] rounded-xl bg-[#0A1829] border border-[#5AA9FF]/70 px-3.5 py-2 shadow-xl flex items-center gap-2 print:hidden"
+          className="fixed top-4 right-4 z-[86] rounded-xl bg-[#0A1829] border border-[#2D53D3]/70 px-3.5 py-2 shadow-xl flex items-center gap-2 print:hidden"
         >
-          <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] shrink-0" aria-hidden="true" />
+          <CheckCircle2 className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />
           <span className="text-xs font-bold text-[#F2F7FF]">
             Scanned ({wedgeScan.kind.replace(/_/g, ' ')}): {wedgeScan.lookupQuery || wedgeScan.raw}
           </span>

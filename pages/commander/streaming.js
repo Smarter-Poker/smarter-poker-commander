@@ -49,8 +49,8 @@ import { streamDelayError, canDisableHoleCardLock, startStreamBody } from '../..
 
 const PLATFORMS = [
   { id: 'youtube', label: 'YouTube', icon: Youtube, color: '#EF4444' },
-  { id: 'twitch', label: 'Twitch', icon: Twitch, color: '#38BDF8' },
-  { id: 'facebook', label: 'Facebook', icon: Facebook, color: '#1981EC' }
+  { id: 'twitch', label: 'Twitch', icon: Twitch, color: '#F2F7FF' },
+  { id: 'facebook', label: 'Facebook', icon: Facebook, color: '#F2F7FF' }
 ];
 
 const DEFAULT_OVERLAY_CONFIG = {
@@ -204,7 +204,7 @@ function StreamCard({
   return (
     <div
       className={`cmd-panel overflow-hidden border transition-colors ${
-        isSelected ? 'border-[#00D4FF]' : 'border-[#2A4560]'
+        isSelected ? 'border-[#2D53D3]' : 'border-[#2A4560]'
       }`}
     >
       {/* Preview Header */}
@@ -219,11 +219,11 @@ function StreamCard({
       >
         {/* Top badges */}
         <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
-          <span className="px-2.5 py-1 rounded-md bg-[#040D18]/90 border border-[#2A4560] text-xs font-semibold text-[#86DAFF]">
+          <span className="px-2.5 py-1 rounded-md bg-[#040D18]/90 border border-[#2A4560] text-xs font-semibold text-[#F2F7FF]">
             {roster.length}/{stream.max_seats || 9} Seated
           </span>
           {securityLocked && (
-            <span className="px-2.5 py-1 rounded-md bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-xs font-semibold text-[#5AA9FF] flex items-center gap-1">
+            <span className="px-2.5 py-1 rounded-md bg-[#2D53D3]/15 border border-[#2D53D3]/40 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1">
               <Shield className="w-3.5 h-3.5" />
               RFID {delayMinutes}m Lock
             </span>
@@ -291,7 +291,7 @@ function StreamCard({
             );
           })}
           <span className="px-2 py-1 rounded-md bg-[#040D18] border border-[#2A4560] text-xs text-[#BDD0E2] flex items-center gap-1">
-            <Clock className="w-3.5 h-3.5 text-[#38BDF8]" />
+            <Clock className="w-3.5 h-3.5 text-[#F2F7FF]" />
             {delayMinutes === 0 ? 'No Delay' : `${delayMinutes}m Delay`}
           </span>
         </div>
@@ -301,7 +301,7 @@ function StreamCard({
           <button
             type="button"
             onClick={() => onCopyUrl(obsUrl, stream.table_number)}
-            className="flex-1 min-h-[44px] px-3 rounded-lg bg-[#040D18] border border-[#2A4560] hover:border-[#00D4FF] text-[#86DAFF] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+            className="flex-1 min-h-[44px] px-3 rounded-lg bg-[#040D18] border border-[#2A4560] hover:border-[#2D53D3] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
           >
             <Copy className="w-3.5 h-3.5" />
             Copy OBS Overlay URL
@@ -311,7 +311,7 @@ function StreamCard({
             target="_blank"
             rel="noopener noreferrer"
             aria-label={`Preview Overlay For Table ${stream.table_number}`}
-            className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#040D18] border border-[#2A4560] hover:border-[#38BDF8] text-[#BDD0E2] hover:text-white flex items-center justify-center transition-colors"
+            className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#040D18] border border-[#2A4560] hover:border-[#2D53D3] text-[#BDD0E2] hover:text-white flex items-center justify-center transition-colors"
           >
             <ExternalLink className="w-4 h-4" />
           </a>
@@ -561,7 +561,7 @@ function ConfigureModal({ stream, venueId, origin, staffRole, onSave, onClose, o
                 {securityViolation ? (
                   <ShieldAlert className="w-5 h-5 text-[#EF4444]" />
                 ) : (
-                  <Shield className="w-5 h-5 text-[#5AA9FF]" />
+                  <Shield className="w-5 h-5 text-[#F2F7FF]" />
                 )}
                 <span className="text-sm font-semibold text-white">RFID / Hole-Card Security Lock</span>
               </div>
@@ -571,7 +571,7 @@ function ConfigureModal({ stream, venueId, origin, staffRole, onSave, onClose, o
                 onChange={(e) => updateOverlayField('holeCardSecurityLock', e.target.checked)}
                 disabled={lockToggleBlocked}
                 aria-label="Enable Hole-Card Security Lock"
-                className="w-5 h-5 rounded border-[#445E77] text-[#00D4FF] disabled:opacity-50"
+                className="w-5 h-5 rounded border-[#445E77] text-[#F2F7FF] disabled:opacity-50"
               />
             </div>
             {lockToggleBlocked && (
@@ -587,7 +587,7 @@ function ConfigureModal({ stream, venueId, origin, staffRole, onSave, onClose, o
                   updateOverlayField('showHoleCards', e.target.checked);
                   updateOverlayField('rfidEnabled', e.target.checked);
                 }}
-                className="w-5 h-5 rounded border-[#445E77] text-[#00D4FF]"
+                className="w-5 h-5 rounded border-[#445E77] text-[#F2F7FF]"
               />
             </label>
 
@@ -606,8 +606,8 @@ function ConfigureModal({ stream, venueId, origin, staffRole, onSave, onClose, o
                       onClick={() => setDelay(preset.minutes)}
                       className={`min-h-[44px] rounded-lg border text-xs font-semibold transition-colors disabled:opacity-35 disabled:cursor-not-allowed ${
                         Number(config.delay_minutes) === preset.minutes
-                          ? 'border-[#00D4FF] bg-[#0C55C0]/30 text-[#86DAFF]'
-                          : 'border-[#445E77] text-[#BDD0E2] hover:border-[#86DAFF]'
+                          ? 'border-[#2D53D3] bg-[#0C55C0]/30 text-[#F2F7FF]'
+                          : 'border-[#445E77] text-[#BDD0E2] hover:border-[#2D53D3]'
                       }`}
                     >
                       {preset.label}
@@ -637,7 +637,7 @@ function ConfigureModal({ stream, venueId, origin, staffRole, onSave, onClose, o
             </div>
 
             {rfidActive && config.overlay_config.holeCardSecurityLock && (
-              <p className="text-xs text-[#5AA9FF]">
+              <p className="text-xs text-[#F2F7FF]">
                 Security Lock Active: Minimum 15-Minute Delay Enforced While Hole Cards Are Broadcast.
               </p>
             )}
@@ -646,13 +646,13 @@ function ConfigureModal({ stream, venueId, origin, staffRole, onSave, onClose, o
           {/* OBS Browser-Source Overlay URL */}
           <div className="p-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-[#86DAFF] uppercase tracking-wide">
+              <span className="text-xs font-semibold text-[#F2F7FF] uppercase tracking-wide">
                 OBS / vMix Browser-Source Overlay URL
               </span>
               <button
                 type="button"
                 onClick={handleCopyObsInline}
-                className="px-3 min-h-[36px] rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-semibold flex items-center gap-1.5"
+                className="px-3 min-h-[36px] rounded-lg bg-[#0C55C0] hover:bg-[#2D53D3] text-white text-xs font-semibold flex items-center gap-1.5"
               >
                 {copiedKey ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                 {copiedKey ? 'Copied' : 'Copy URL'}
@@ -686,7 +686,7 @@ function ConfigureModal({ stream, venueId, origin, staffRole, onSave, onClose, o
                     type="checkbox"
                     checked={Boolean(config.overlay_config[option.key])}
                     onChange={(e) => updateOverlayField(option.key, e.target.checked)}
-                    className="w-5 h-5 rounded border-[#445E77] text-[#00D4FF]"
+                    className="w-5 h-5 rounded border-[#445E77] text-[#F2F7FF]"
                   />
                 </label>
               ))}
@@ -1021,7 +1021,7 @@ export default function StreamingPage() {
     return (
       <CommanderLayout title="Streaming" backHref="/commander/dashboard?card=displays">
         <div className="cmd-page flex items-center justify-center">
-          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+          <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
       </CommanderLayout>
     );
@@ -1046,7 +1046,7 @@ export default function StreamingPage() {
             type="button"
             onClick={() => fetchStreams(null, false)}
             disabled={refreshing}
-            className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#38BDF8] text-[#BDD0E2] hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+            className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#2D53D3] text-[#BDD0E2] hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
           >
             <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
             Refresh
@@ -1061,8 +1061,8 @@ export default function StreamingPage() {
             </p>
           </div>
           <nav aria-label="Streaming Tools" className="flex flex-wrap gap-2">
-            <a className="cmd-panel px-4 py-2 font-semibold text-[#86DAFF]" href="#broadcast-overlay">Set Up OBS Overlay</a>
-            <a className="cmd-panel px-4 py-2 font-semibold text-[#86DAFF]" href="#feature-table-streams">Manage Feature Tables</a>
+            <a className="cmd-panel px-4 py-2 font-semibold text-[#F2F7FF]" href="#broadcast-overlay">Set Up OBS Overlay</a>
+            <a className="cmd-panel px-4 py-2 font-semibold text-[#F2F7FF]" href="#feature-table-streams">Manage Feature Tables</a>
           </nav>
           {/* Telemetry Summary Bar. No viewer tile: nothing in this repo
               records an audience size (the stream row is only ever written
@@ -1077,14 +1077,14 @@ export default function StreamingPage() {
             </div>
             <div className="cmd-panel p-4 border border-[#2A4560]">
               <div className="flex items-center gap-2 text-xs text-[#93A9C0] uppercase font-semibold">
-                <Tv className="w-4 h-4 text-[#38BDF8]" />
+                <Tv className="w-4 h-4 text-[#F2F7FF]" />
                 Configured Tables
               </div>
               <p className="text-2xl font-bold text-white mt-1">{summary.configured_count}</p>
             </div>
             <div className="cmd-panel p-4 border border-[#2A4560]">
               <div className="flex items-center gap-2 text-xs text-[#93A9C0] uppercase font-semibold">
-                <Video className="w-4 h-4 text-[#5AA9FF]" />
+                <Video className="w-4 h-4 text-[#F2F7FF]" />
                 Total Tables
               </div>
               <p className="text-2xl font-bold text-white mt-1">{summary.total_tables}</p>
@@ -1096,7 +1096,7 @@ export default function StreamingPage() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-[#FFFFFF] flex items-center gap-2">
-                  <Monitor className="w-5 h-5 text-[#22D3EE]" />
+                  <Monitor className="w-5 h-5 text-[#F2F7FF]" />
                   OBS / vMix Broadcast Overlay URL Generator
                 </h2>
                 <p className="text-xs text-[#93A9C0] mt-0.5">
@@ -1107,7 +1107,7 @@ export default function StreamingPage() {
                 href={tournamentOverlayPath}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[44px] px-4 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#38BDF8] text-[#86DAFF] hover:text-[#FFFFFF] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                className="min-h-[44px] px-4 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#2D53D3] text-[#F2F7FF] hover:text-[#FFFFFF] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
               >
                 <ExternalLink className="w-4 h-4" />
                 Open Live Overlay
@@ -1165,7 +1165,7 @@ export default function StreamingPage() {
                     onClick={() => setOverlayBg('transparent')}
                     className={`min-h-[44px] px-3 rounded-lg border text-xs font-semibold transition-colors ${
                       overlayBg === 'transparent'
-                        ? 'bg-[#0C55C0]/30 border-[#22D3EE] text-[#86DAFF]'
+                        ? 'bg-[#0C55C0]/30 border-[#2D53D3] text-[#F2F7FF]'
                         : 'bg-[#040D18] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
                     }`}
                   >
@@ -1176,7 +1176,7 @@ export default function StreamingPage() {
                     onClick={() => setOverlayBg('chroma')}
                     className={`min-h-[44px] px-3 rounded-lg border text-xs font-semibold transition-colors ${
                       overlayBg === 'chroma'
-                        ? 'bg-[#0C55C0]/30 border-[#22D3EE] text-[#86DAFF]'
+                        ? 'bg-[#0C55C0]/30 border-[#2D53D3] text-[#F2F7FF]'
                         : 'bg-[#040D18] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
                     }`}
                   >
@@ -1195,7 +1195,7 @@ export default function StreamingPage() {
                     onClick={() => setOverlayPosition('bottom')}
                     className={`min-h-[44px] px-3 rounded-lg border text-xs font-semibold transition-colors ${
                       overlayPosition === 'bottom'
-                        ? 'bg-[#0C55C0]/30 border-[#22D3EE] text-[#86DAFF]'
+                        ? 'bg-[#0C55C0]/30 border-[#2D53D3] text-[#F2F7FF]'
                         : 'bg-[#040D18] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
                     }`}
                   >
@@ -1206,7 +1206,7 @@ export default function StreamingPage() {
                     onClick={() => setOverlayPosition('top')}
                     className={`min-h-[44px] px-3 rounded-lg border text-xs font-semibold transition-colors ${
                       overlayPosition === 'top'
-                        ? 'bg-[#0C55C0]/30 border-[#22D3EE] text-[#86DAFF]'
+                        ? 'bg-[#0C55C0]/30 border-[#2D53D3] text-[#F2F7FF]'
                         : 'bg-[#040D18] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
                     }`}
                   >
@@ -1218,15 +1218,15 @@ export default function StreamingPage() {
 
             <div className="p-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[#86DAFF] uppercase tracking-wide flex items-center gap-1.5">
-                  <Trophy className="w-3.5 h-3.5 text-[#22D3EE]" />
+                <span className="text-xs font-semibold text-[#F2F7FF] uppercase tracking-wide flex items-center gap-1.5">
+                  <Trophy className="w-3.5 h-3.5 text-[#F2F7FF]" />
                   Generated Browser Source URL (1920x1080)
                 </span>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={handleCopyTournamentOverlayUrl}
-                    className="min-h-[40px] px-3.5 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-[#FFFFFF] text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                    className="min-h-[40px] px-3.5 rounded-lg bg-[#0C55C0] hover:bg-[#2D53D3] text-[#FFFFFF] text-xs font-semibold flex items-center gap-1.5 transition-colors"
                   >
                     {overlayCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                     {overlayCopied ? 'Copied URL' : 'Copy OBS Browser Source URL'}
@@ -1241,7 +1241,7 @@ export default function StreamingPage() {
 
           {initialLoading ? (
             <div className="flex justify-center py-12">
-              <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+              <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
             </div>
           ) : loadError ? (
             <LoadError message={loadError} onRetry={() => fetchStreams(null, false)} />
@@ -1253,7 +1253,7 @@ export default function StreamingPage() {
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h2 className="text-base font-bold text-white flex items-center gap-2">
-                        <Tv className="w-5 h-5 text-[#00D4FF]" />
+                        <Tv className="w-5 h-5 text-[#F2F7FF]" />
                         Feature Table {selectedStream.table_number} - OBS Overlay & Live Roster
                       </h2>
                       <p className="text-xs text-[#93A9C0] mt-0.5">
@@ -1264,7 +1264,7 @@ export default function StreamingPage() {
                       <button
                         type="button"
                         onClick={() => handleCopyObsUrl(buildObsOverlayUrl(origin, venueId, selectedStream), selectedStream.table_number)}
-                        className="min-h-[44px] px-4 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-semibold flex items-center gap-1.5"
+                        className="min-h-[44px] px-4 rounded-lg bg-[#0C55C0] hover:bg-[#2D53D3] text-white text-xs font-semibold flex items-center gap-1.5"
                       >
                         <Copy className="w-4 h-4" />
                         Copy Overlay URL
@@ -1272,7 +1272,7 @@ export default function StreamingPage() {
                       <button
                         type="button"
                         onClick={() => setConfiguring(selectedStream)}
-                        className="min-h-[44px] px-4 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#38BDF8] text-[#BDD0E2] hover:text-white text-xs font-semibold flex items-center gap-1.5"
+                        className="min-h-[44px] px-4 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#2D53D3] text-[#BDD0E2] hover:text-white text-xs font-semibold flex items-center gap-1.5"
                       >
                         <Settings className="w-4 h-4" />
                         Configure RFID & Overlay
@@ -1296,7 +1296,7 @@ export default function StreamingPage() {
                             key={`${selectedStream.table_id}-seat-${seat.seat_number}`}
                             className="p-2.5 rounded-lg bg-[#040D18] border border-[#2A4560] flex items-center gap-2"
                           >
-                            <span className="w-7 h-7 rounded-full bg-[#0C55C0]/30 border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-bold flex items-center justify-center shrink-0">
+                            <span className="w-7 h-7 rounded-full bg-[#0C55C0]/30 border border-[#2D53D3]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center shrink-0">
                               S{seat.seat_number}
                             </span>
                             <span className="text-xs font-medium text-white truncate">
@@ -1380,7 +1380,7 @@ export default function StreamingPage() {
                   className="w-full min-h-[48px] px-4 py-3 flex items-center justify-between text-left hover:bg-[#132A42]/40 transition-colors"
                 >
                   <span className="text-sm font-semibold text-white flex items-center gap-2">
-                    <History className="w-4 h-4 text-[#38BDF8]" />
+                    <History className="w-4 h-4 text-[#F2F7FF]" />
                     Recent Broadcasts ({recentBroadcasts.length})
                   </span>
                   {showHistory ? (
@@ -1404,7 +1404,7 @@ export default function StreamingPage() {
                               Started: {formatClientDateTime(item.started_at)} • Ended: {formatClientDateTime(item.ended_at)}
                             </p>
                           </div>
-                          <div className="flex items-center gap-2 text-xs text-[#86DAFF] font-semibold">
+                          <div className="flex items-center gap-2 text-xs text-[#F2F7FF] font-semibold">
                             <span className="px-2 py-1 rounded bg-[#040D18] border border-[#2A4560]">
                               Duration: {formatEndedDuration(item.started_at, item.ended_at)}
                             </span>

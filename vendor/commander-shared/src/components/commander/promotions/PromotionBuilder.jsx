@@ -10,13 +10,13 @@ import {
 } from 'lucide-react';
 
 const PROMOTION_TYPES = [
-  { value: 'high_hand', label: 'High Hand', description: 'Award Best Hand Each Period', color: '#86DAFF', icon: Star },
+  { value: 'high_hand', label: 'High Hand', description: 'Award Best Hand Each Period', color: '#F2F7FF', icon: Star },
   { value: 'bad_beat', label: 'Bad Beat', description: 'Jackpot For Qualifying Bad Beats', color: '#EF4444', icon: Zap },
-  { value: 'splash_pot', label: 'Splash Pot', description: 'Random Pot Bonuses', color: '#3B82F6', icon: DollarSign },
-  { value: 'happy_hour', label: 'Happy Hour', description: 'Time-Based Bonus Rewards', color: '#22D3EE', icon: Clock },
-  { value: 'new_player', label: 'New Player', description: 'First-Time Player Bonus', color: '#5AA9FF', icon: Gift },
-  { value: 'referral', label: 'Referral', description: 'Refer A Friend Rewards', color: '#38BDF8', icon: Gift },
-  { value: 'loyalty', label: 'Loyalty', description: 'Reward Returning Players', color: '#22D3EE', icon: Star },
+  { value: 'splash_pot', label: 'Splash Pot', description: 'Random Pot Bonuses', color: '#F2F7FF', icon: DollarSign },
+  { value: 'happy_hour', label: 'Happy Hour', description: 'Time-Based Bonus Rewards', color: '#F2F7FF', icon: Clock },
+  { value: 'new_player', label: 'New Player', description: 'First-Time Player Bonus', color: '#F2F7FF', icon: Gift },
+  { value: 'referral', label: 'Referral', description: 'Refer A Friend Rewards', color: '#F2F7FF', icon: Gift },
+  { value: 'loyalty', label: 'Loyalty', description: 'Reward Returning Players', color: '#F2F7FF', icon: Star },
   { value: 'drawing', label: 'Drawing', description: 'Raffle / Drawing Entry', color: '#A9C4DE', icon: Gift },
   { value: 'custom', label: 'Custom', description: 'Define Your Own Promotion', color: '#6B7280', icon: Settings }
 ];
@@ -164,14 +164,14 @@ export default function PromotionBuilder({
                   onClick={() => i < step && setStep(i)}
                   disabled={i > step}
                   className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${isActive
-                    ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
+                    ? 'bg-[#2D53D3]/20 text-[#F2F7FF]'
                     : isDone
-                      ? 'text-[#86DAFF] hover:bg-[#132240]'
+                      ? 'text-[#F2F7FF] hover:bg-[#132240]'
                       : 'text-[#8FA6BE]'
                     }`}
                 >
                   {isDone ? (
-                    <Check size={16} className="text-[#86DAFF]" />
+                    <Check size={16} className="text-[#F2F7FF]" />
                   ) : (
                     <Icon size={16} />
                   )}
@@ -195,7 +195,7 @@ export default function PromotionBuilder({
               <h3 className="text-lg font-semibold text-white">Choose Promotion Type</h3>
               <button
                 onClick={() => setUseTemplate(!useTemplate)}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${useTemplate ? 'border-[#22D3EE] bg-[#22D3EE]/10 text-[#22D3EE]' : 'border-[#445E77] text-[#9FB3C8]'
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${useTemplate ? 'border-[#2D53D3] bg-[#2D53D3]/10 text-[#F2F7FF]' : 'border-[#445E77] text-[#9FB3C8]'
                   }`}
               >
                 <Sparkles size={14} />
@@ -236,7 +236,7 @@ export default function PromotionBuilder({
                       }
                     }}
                     className={`p-4 rounded-lg border text-left transition-colors ${isSelected
-                      ? 'border-[#22D3EE] bg-[#22D3EE]/10'
+                      ? 'border-[#2D53D3] bg-[#2D53D3]/10'
                       : 'border-[#445E77] hover:border-[#9FB3C8]'
                       }`}
                   >
@@ -286,7 +286,7 @@ export default function PromotionBuilder({
                     key={opt.value}
                     onClick={() => toggleGameType(opt.value)}
                     className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors ${formData.game_types.includes(opt.value)
-                      ? 'border-[#22D3EE] bg-[#22D3EE]/10 text-[#22D3EE]'
+                      ? 'border-[#2D53D3] bg-[#2D53D3]/10 text-[#F2F7FF]'
                       : 'border-[#445E77] text-[#9FB3C8] hover:border-[#9FB3C8]'
                       }`}
                   >
@@ -354,7 +354,7 @@ export default function PromotionBuilder({
                     key={opt.value}
                     onClick={() => updateField('prize_type', opt.value)}
                     className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors ${formData.prize_type === opt.value
-                      ? 'border-[#22D3EE] bg-[#22D3EE]/10 text-[#22D3EE]'
+                      ? 'border-[#2D53D3] bg-[#2D53D3]/10 text-[#F2F7FF]'
                       : 'border-[#445E77] text-[#9FB3C8] hover:border-[#9FB3C8]'
                       }`}
                   >
@@ -485,7 +485,7 @@ export default function PromotionBuilder({
                       key={day}
                       onClick={() => toggleDay(i)}
                       className={`w-10 h-10 rounded-lg text-xs font-medium border transition-colors ${formData.recurring_days.includes(i)
-                        ? 'border-[#22D3EE] bg-[#22D3EE]/10 text-[#22D3EE]'
+                        ? 'border-[#2D53D3] bg-[#2D53D3]/10 text-[#F2F7FF]'
                         : 'border-[#445E77] text-[#9FB3C8] hover:border-[#9FB3C8]'
                         }`}
                     >
@@ -524,7 +524,7 @@ export default function PromotionBuilder({
                 )}
                 <div>
                   <span className="text-[#9FB3C8]">Prize:</span>
-                  <span className="text-[#86DAFF] ml-2">
+                  <span className="text-[#F2F7FF] ml-2">
                     {formData.prize_amount ? `$${formData.prize_amount}` : formData.prize_description || '-'}
                   </span>
                 </div>
@@ -560,7 +560,7 @@ export default function PromotionBuilder({
                 )}
                 {formData.is_featured && (
                   <div className="col-span-2">
-                    <span className="text-[#22D3EE]">Featured Promotion</span>
+                    <span className="text-[#F2F7FF]">Featured Promotion</span>
                   </div>
                 )}
               </div>
@@ -607,7 +607,7 @@ export default function PromotionBuilder({
             onClick={handleSubmit}
             disabled={isLoading || !canProceed()}
             className="flex items-center gap-2 px-6 h-12 rounded-xl font-medium text-white disabled:opacity-50"
-            style={{ backgroundColor: '#86DAFF' }}
+            style={{ backgroundColor: '#2D53D3' }}
           >
             <Check size={18} />
             {isLoading ? 'Creating...' : 'Create Promotion'}

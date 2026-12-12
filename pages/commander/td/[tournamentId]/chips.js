@@ -23,6 +23,7 @@ import {
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import ChipPlaybackChart from '../../../../src/components/commander/tournaments/ChipPlaybackChart';
+import { legibleText } from '../../../../src/lib/commander/sdBlue';
 
 /** One shape for this screen's answer, whatever the server sent (2026-11-28). */
 function normalise(d) {
@@ -462,7 +463,7 @@ ${unseatedBlock}
     return (
       <CommanderLayout title="Commander - Chip Counts" backHref={`/commander/td/${tournamentId}`}>
         <div className="min-h-[50vh] bg-[#040D18] flex items-center justify-center">
-          <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+          <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
         </div>
       </CommanderLayout>
     );
@@ -490,9 +491,9 @@ ${unseatedBlock}
   const varianceColor = accounting.variance === null
     ? '#9FB3C8'
     : accounting.variance === 0
-      ? '#5AA9FF'
+      ? '#2D53D3'
       : accounting.variance > 0
-        ? '#22D3EE'
+        ? '#2D53D3'
         : '#EF4444';
 
   return (
@@ -518,7 +519,7 @@ ${unseatedBlock}
               className="h-11 px-3 rounded-lg bg-[#132A42] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
               title="Print Break Chip Count Sheet"
             >
-              <Printer className="w-4 h-4 text-[#86DAFF]" /> Print Sheet
+              <Printer className="w-4 h-4 text-[#F2F7FF]" /> Print Sheet
             </button>
             <button onClick={() => fetchFloor()} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]" title="Refresh" aria-label="Refresh">
               <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
@@ -547,12 +548,12 @@ ${unseatedBlock}
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
             <div className="flex items-center justify-between gap-2 mb-3">
               <div className="flex items-center gap-2">
-                <Coins className="w-4 h-4 text-[#22D3EE]" />
+                <Coins className="w-4 h-4 text-[#F2F7FF]" />
                 <span className="text-xs text-[#BDD0E2] uppercase tracking-wider font-semibold">
                   Chips Accounted For
                 </span>
               </div>
-              <span className="text-xs text-[#86DAFF]">Tip: Type 45k Or 1.2m</span>
+              <span className="text-xs text-[#F2F7FF]">Tip: Type 45k Or 1.2m</span>
             </div>
             <div className="grid grid-cols-3 gap-2">
               <div className="text-center">
@@ -576,9 +577,9 @@ ${unseatedBlock}
                   <span className="text-xs font-semibold text-[#9FB3C8] uppercase tracking-wider">Chip Audit Variance</span>
                   <span
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${accounting.variance === 0
-                      ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+                      ? 'bg-[#2D53D3]/15 border-[#2D53D3]/40 text-[#F2F7FF]'
                       : accounting.variance > 0
-                        ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
+                        ? 'bg-[#2D53D3]/15 border-[#2D53D3]/40 text-[#F2F7FF]'
                         : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'}`}
                   >
                     {accounting.variance === 0 ? (
@@ -597,7 +598,7 @@ ${unseatedBlock}
                   Formula: {accounting.entriesCount.toLocaleString()} Entries × {accounting.startingChips.toLocaleString()}
                   {accounting.rebuysCount > 0 ? ` + ${accounting.rebuysCount.toLocaleString()} Rebuys × ${accounting.rebuyChips.toLocaleString()}` : ''}
                   {accounting.addonsCount > 0 ? ` + ${accounting.addonsCount.toLocaleString()} Add-Ons × ${accounting.addonChips.toLocaleString()}` : ''}
-                  {' = '}<span className="font-semibold text-[#F2F7FF]" style={{ color: varianceColor }}>{accounting.expected.toLocaleString()}</span>
+                  {' = '}<span className="font-semibold text-[#F2F7FF]" style={{ color: legibleText(varianceColor) }}>{accounting.expected.toLocaleString()}</span>
                 </p>
               </div>
             )}
@@ -614,8 +615,8 @@ ${unseatedBlock}
           <button onClick={() => navigateTo('/color-up')}
             className="w-full bg-[#0A1829] border border-[#445E77] rounded-xl p-3 flex items-center justify-between active:bg-[#132A42] transition-colors">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-full bg-[#22D3EE]/20 flex items-center justify-center">
-                <Layers className="w-4 h-4 text-[#22D3EE]" />
+              <div className="w-9 h-9 rounded-full bg-[#2D53D3]/20 flex items-center justify-center">
+                <Layers className="w-4 h-4 text-[#F2F7FF]" />
               </div>
               <div className="flex flex-col items-start">
                 <span className="text-white font-semibold text-sm">Color-Up Helper</span>
@@ -632,7 +633,7 @@ ${unseatedBlock}
             <button
               onClick={() => setSelectedTable('all')}
               className={`flex-shrink-0 px-4 h-11 rounded-xl text-sm font-semibold border active:scale-[0.98] transition-transform ${selectedTable === 'all'
-                ? 'bg-[#0C55C0] border-[#1981EC] text-white'
+                ? 'bg-[#0C55C0] border-[#2D53D3] text-white'
                 : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2]'
                 }`}
             >
@@ -643,7 +644,7 @@ ${unseatedBlock}
                 key={t.table_number}
                 onClick={() => setSelectedTable(t.table_number)}
                 className={`flex-shrink-0 px-4 h-11 rounded-xl text-sm font-semibold border active:scale-[0.98] transition-transform ${selectedTable === t.table_number
-                  ? 'bg-[#0C55C0] border-[#1981EC] text-white'
+                  ? 'bg-[#0C55C0] border-[#2D53D3] text-white'
                   : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2]'
                   }`}
               >
@@ -676,7 +677,7 @@ ${unseatedBlock}
                     </p>
                   </div>
                   {tableChanged > 0 && (
-                    <span className="px-2 py-1 rounded-lg bg-[#22D3EE]/10 text-[#22D3EE] text-xs font-semibold">
+                    <span className="px-2 py-1 rounded-lg bg-[#2D53D3]/10 text-[#F2F7FF] text-xs font-semibold">
                       {tableChanged} Changed
                     </span>
                   )}
@@ -693,7 +694,7 @@ ${unseatedBlock}
                     const lastCorrection = meta?.last_chip_correction;
                     return (
                       <div key={player.entry_id} className="px-4 py-3 flex items-center gap-3">
-                        <span className="w-9 h-9 rounded-full bg-[#0C55C0]/20 text-[#86DAFF] flex items-center justify-center text-sm font-bold flex-shrink-0">
+                        <span className="w-9 h-9 rounded-full bg-[#0C55C0]/20 text-[#F2F7FF] flex items-center justify-center text-sm font-bold flex-shrink-0">
                           {player.seat_number ?? '-'}
                         </span>
                         <div className="flex-1 min-w-0">
@@ -704,14 +705,14 @@ ${unseatedBlock}
                             {state === 'failed' ? ', Failed' : ''}
                           </p>
                           {lastCorrection && (
-                            <p className="text-xs text-[#86DAFF]">
+                            <p className="text-xs text-[#F2F7FF]">
                               Last Edited: {Number(lastCorrection.from || 0).toLocaleString()} To {Number(lastCorrection.to || 0).toLocaleString()}
                             </p>
                           )}
                         </div>
                         <div className="flex items-center gap-2 flex-shrink-0">
-                          {state === 'saving' && <Loader2 className="w-4 h-4 text-[#86DAFF] animate-spin" />}
-                          {state === 'saved' && <Check className="w-4 h-4 text-[#5AA9FF]" />}
+                          {state === 'saving' && <Loader2 className="w-4 h-4 text-[#F2F7FF] animate-spin" />}
+                          {state === 'saved' && <Check className="w-4 h-4 text-[#F2F7FF]" />}
                           {state === 'failed' && <AlertTriangle className="w-4 h-4 text-[#EF4444]" />}
                           <input
                             type="text"
@@ -726,8 +727,8 @@ ${unseatedBlock}
                               : state === 'failed'
                                 ? 'border-[#EF4444]'
                                 : changed
-                                  ? 'border-[#22D3EE]'
-                                  : 'border-[#5A7590] focus:border-[#1981EC]'
+                                  ? 'border-[#2D53D3]'
+                                  : 'border-[#5A7590] focus:border-[#2D53D3]'
                               }`}
                           />
                         </div>
@@ -757,10 +758,10 @@ ${unseatedBlock}
 
           {/* P0-26: Bagged / Unseated Live Players included in Chip Accounting */}
           {selectedTable === 'all' && unseatedLivePlayers.length > 0 && (
-            <div className="bg-[#0A1829] rounded-xl border border-[#22D3EE]/40 overflow-hidden">
+            <div className="bg-[#0A1829] rounded-xl border border-[#2D53D3]/40 overflow-hidden">
               <div className="px-4 py-3 border-b border-[#445E77] flex items-center justify-between">
                 <div>
-                  <h2 className="text-base font-bold text-[#22D3EE]">Bagged &amp; Unseated Stacks</h2>
+                  <h2 className="text-base font-bold text-[#F2F7FF]">Bagged &amp; Unseated Stacks</h2>
                   <p className="text-xs text-[#BDD0E2]">
                     {unseatedLivePlayers.length} Live Player{unseatedLivePlayers.length === 1 ? '' : 's'} Counted In Total Chips In Play
                   </p>
@@ -775,7 +776,7 @@ ${unseatedBlock}
                   const invalid = rawVal !== '' && parsed === null;
                   return (
                     <div key={player.entry_id} className="px-4 py-3 flex items-center gap-3">
-                      <span className="px-2 py-1 rounded-lg bg-[#22D3EE]/15 text-[#22D3EE] text-xs font-bold uppercase flex-shrink-0">
+                      <span className="px-2 py-1 rounded-lg bg-[#2D53D3]/15 text-[#F2F7FF] text-xs font-bold uppercase flex-shrink-0">
                         {player.status === 'bagged' ? 'Bagged' : 'Unseated'}
                       </span>
                       <div className="flex-1 min-w-0">
@@ -797,8 +798,8 @@ ${unseatedBlock}
                         className={`w-32 h-14 rounded-xl bg-[#132A42] border px-3 text-right text-lg font-bold text-white focus:outline-none ${invalid || state === 'failed'
                           ? 'border-[#EF4444]'
                           : changed
-                            ? 'border-[#22D3EE]'
-                            : 'border-[#5A7590] focus:border-[#1981EC]'}`}
+                            ? 'border-[#2D53D3]'
+                            : 'border-[#5A7590] focus:border-[#2D53D3]'}`}
                       />
                     </div>
                   );
@@ -842,7 +843,7 @@ ${unseatedBlock}
         <div style={{
           position: 'fixed', bottom: 88, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+          background: toast.type === 'success' ? '#2D53D3' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

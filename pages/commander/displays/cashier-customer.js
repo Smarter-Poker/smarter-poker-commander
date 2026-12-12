@@ -95,13 +95,13 @@ function normalizeSnapshot(payload) {
 }
 
 const STATUS_STYLES = {
-  completed: { label: 'Transaction Complete', color: '#5AA9FF', bg: 'rgba(90, 169, 255, 0.14)', border: 'rgba(90, 169, 255, 0.4)' },
-  paid: { label: 'Paid', color: '#5AA9FF', bg: 'rgba(90, 169, 255, 0.14)', border: 'rgba(90, 169, 255, 0.4)' },
-  processing: { label: 'Processing', color: '#22D3EE', bg: 'rgba(34, 211, 238, 0.14)', border: 'rgba(34, 211, 238, 0.4)' },
-  pending: { label: 'Pending Confirmation', color: '#22D3EE', bg: 'rgba(34, 211, 238, 0.14)', border: 'rgba(34, 211, 238, 0.4)' },
+  completed: { label: 'Transaction Complete', color: '#F2F7FF', bg: 'rgba(45, 83, 211, 0.14)', border: 'rgba(45, 83, 211, 0.4)' },
+  paid: { label: 'Paid', color: '#F2F7FF', bg: 'rgba(45, 83, 211, 0.14)', border: 'rgba(45, 83, 211, 0.4)' },
+  processing: { label: 'Processing', color: '#F2F7FF', bg: 'rgba(45, 83, 211, 0.14)', border: 'rgba(45, 83, 211, 0.4)' },
+  pending: { label: 'Pending Confirmation', color: '#F2F7FF', bg: 'rgba(45, 83, 211, 0.14)', border: 'rgba(45, 83, 211, 0.4)' },
   voided: { label: 'Voided', color: '#EF4444', bg: 'rgba(239, 68, 68, 0.14)', border: 'rgba(239, 68, 68, 0.4)' },
   cancelled: { label: 'Cancelled', color: '#EF4444', bg: 'rgba(239, 68, 68, 0.14)', border: 'rgba(239, 68, 68, 0.4)' },
-  active: { label: 'Live Cage Summary', color: '#86DAFF', bg: 'rgba(25, 129, 236, 0.16)', border: 'rgba(134, 218, 255, 0.35)' },
+  active: { label: 'Live Cage Summary', color: '#F2F7FF', bg: 'rgba(45, 83, 211, 0.16)', border: 'rgba(45, 83, 211, 0.35)' },
 };
 
 export default function CashierCustomerDisplay() {
@@ -285,10 +285,10 @@ export default function CashierCustomerDisplay() {
         <header className="cmd-device-band bg-[#0A1829] border-b border-[#2A4560] px-4 py-3 sm:px-8 sm:py-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4 shrink-0">
           <div className="flex items-center gap-3 sm:gap-4 min-w-0">
             <div className="w-12 h-12 rounded-2xl bg-[#132A42] border border-[#2A4560] flex items-center justify-center shrink-0">
-              <Receipt className="w-6 h-6 text-[#22D3EE]" />
+              <Receipt className="w-6 h-6 text-[#F2F7FF]" />
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-bold uppercase tracking-widest text-[#86DAFF]">
+              <p className="text-xs font-bold uppercase tracking-widest text-[#F2F7FF]">
                 Poker Cage Monitor
               </p>
               <h1 className="text-2xl font-extrabold text-[#F2F7FF] truncate">
@@ -302,8 +302,8 @@ export default function CashierCustomerDisplay() {
               role="status"
               className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold border ${
                 realtimeConnected
-                  ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/45 text-[#5AA9FF]'
-                  : 'bg-[#132240] border-[#445E77] text-[#86DAFF]'
+                  ? 'bg-[#2D53D3]/15 border-[#2D53D3]/45 text-[#F2F7FF]'
+                  : 'bg-[#132240] border-[#445E77] text-[#F2F7FF]'
               }`}
             >
               <Wifi className="w-3.5 h-3.5 shrink-0" />
@@ -334,10 +334,10 @@ export default function CashierCustomerDisplay() {
           {!snapshot ? (
             /* Idle Welcome State */
             <div className="w-full max-w-3xl m-auto shrink-0 bg-[#0A1829] border border-[#2A4560] rounded-3xl p-5 sm:p-12 text-center shadow-2xl">
-              <div className="w-20 h-20 rounded-3xl bg-[#132A42] border border-[#22D3EE]/40 flex items-center justify-center mx-auto mb-6">
-                <Sparkles className="w-10 h-10 text-[#22D3EE]" />
+              <div className="w-20 h-20 rounded-3xl bg-[#132A42] border border-[#2D53D3]/40 flex items-center justify-center mx-auto mb-6">
+                <Sparkles className="w-10 h-10 text-[#F2F7FF]" />
               </div>
-              <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#22D3EE] mb-3">
+              <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#F2F7FF] mb-3">
                 {displayVenue}
               </p>
               <h2 className="text-4xl sm:text-5xl font-extrabold text-[#F2F7FF] tracking-tight mb-4">
@@ -346,8 +346,8 @@ export default function CashierCustomerDisplay() {
               <p className="text-lg text-[#BDD0E2] max-w-xl mx-auto mb-8">
                 Your Live Buy-In, Chip Cash-Out, Time Purchase, And Comp Balance Summary Will Appear Here Automatically.
               </p>
-              <div className="inline-flex items-center gap-2.5 px-5 py-2.5 rounded-full bg-[#132A42] border border-[#2A4560] text-sm font-semibold text-[#86DAFF]">
-                <CheckCircle2 className="w-4 h-4 text-[#5AA9FF]" />
+              <div className="inline-flex items-center gap-2.5 px-5 py-2.5 rounded-full bg-[#132A42] border border-[#2A4560] text-sm font-semibold text-[#F2F7FF]">
+                <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" />
                 Cashier Display Ready
               </div>
             </div>
@@ -357,7 +357,7 @@ export default function CashierCustomerDisplay() {
               {/* Transaction Header */}
               <div className="cmd-device-band px-8 py-6 bg-[#132A42] border-b border-[#2A4560] flex flex-wrap items-center justify-between gap-4">
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-widest text-[#86DAFF] mb-1">
+                  <p className="text-xs font-bold uppercase tracking-widest text-[#F2F7FF] mb-1">
                     {snapshot.title}
                   </p>
                   {snapshot.playerName && (
@@ -383,14 +383,14 @@ export default function CashierCustomerDisplay() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 px-8 pt-6">
                   {snapshot.compBalance && (
                     <div className="bg-[#040D18] border border-[#2A4560] rounded-2xl p-4 flex items-center gap-4">
-                      <div className="w-12 h-12 rounded-xl bg-[#22D3EE]/15 border border-[#22D3EE]/35 flex items-center justify-center shrink-0">
-                        <CreditCard className="w-6 h-6 text-[#22D3EE]" />
+                      <div className="w-12 h-12 rounded-xl bg-[#2D53D3]/15 border border-[#2D53D3]/35 flex items-center justify-center shrink-0">
+                        <CreditCard className="w-6 h-6 text-[#F2F7FF]" />
                       </div>
                       <div>
                         <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">
                           Comp Balance
                         </p>
-                        <p className="text-2xl font-mono font-extrabold text-[#22D3EE] tabular-nums">
+                        <p className="text-2xl font-mono font-extrabold text-[#F2F7FF] tabular-nums">
                           {snapshot.compBalance}
                         </p>
                       </div>
@@ -398,14 +398,14 @@ export default function CashierCustomerDisplay() {
                   )}
                   {snapshot.timeRemainingMinutes !== null && (
                     <div className="bg-[#040D18] border border-[#2A4560] rounded-2xl p-4 flex items-center gap-4">
-                      <div className="w-12 h-12 rounded-xl bg-[#1981EC]/15 border border-[#86DAFF]/35 flex items-center justify-center shrink-0">
-                        <Clock className="w-6 h-6 text-[#86DAFF]" />
+                      <div className="w-12 h-12 rounded-xl bg-[#2D53D3]/15 border border-[#2D53D3]/35 flex items-center justify-center shrink-0">
+                        <Clock className="w-6 h-6 text-[#F2F7FF]" />
                       </div>
                       <div>
                         <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">
                           Table Time Remaining
                         </p>
-                        <p className="text-2xl font-mono font-extrabold text-[#86DAFF] tabular-nums">
+                        <p className="text-2xl font-mono font-extrabold text-[#F2F7FF] tabular-nums">
                           {formatDurationMinutes(snapshot.timeRemainingMinutes)}
                         </p>
                       </div>
@@ -425,7 +425,7 @@ export default function CashierCustomerDisplay() {
                             {item.label}
                           </span>
                           {item.qty && (
-                            <span className="px-2.5 py-0.5 rounded-lg bg-[#132A42] text-xs font-bold text-[#86DAFF]">
+                            <span className="px-2.5 py-0.5 rounded-lg bg-[#132A42] text-xs font-bold text-[#F2F7FF]">
                               ×{item.qty}
                             </span>
                           )}
@@ -453,7 +453,7 @@ export default function CashierCustomerDisplay() {
                   <span className="text-xl font-bold uppercase tracking-wider text-[#BDD0E2]">
                     Total Amount
                   </span>
-                  <span className="text-4xl font-mono font-extrabold text-[#5AA9FF] tabular-nums">
+                  <span className="text-4xl font-mono font-extrabold text-[#F2F7FF] tabular-nums">
                     {snapshot.total}
                   </span>
                 </div>

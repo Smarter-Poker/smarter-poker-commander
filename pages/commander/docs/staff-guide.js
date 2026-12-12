@@ -284,7 +284,7 @@ export default function StaffGuidePage() {
                 onClick={() => window.print()}
                 className="px-3.5 py-2 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
               >
-                <Printer className="w-4 h-4 text-[#86DAFF]" />
+                <Printer className="w-4 h-4 text-[#F2F7FF]" />
                 Print Shift Cheat Sheet
               </button>
             </div>
@@ -309,7 +309,7 @@ export default function StaffGuidePage() {
                             onClick={() => setActiveSection(section.id)}
                             className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-left transition-colors ${
                               isActive
-                                ? 'bg-[#0C55C0]/20 text-[#86DAFF] font-medium'
+                                ? 'bg-[#0C55C0]/20 text-[#F2F7FF] font-medium'
                                 : 'text-[#BDD0E2] hover:text-white hover:bg-[#132A42]'
                             }`}
                           >
@@ -348,7 +348,7 @@ export default function StaffGuidePage() {
                         const Icon = displayedSection.icon;
                         return (
                           <div className="w-10 h-10 bg-[#0C55C0]/15 rounded-lg flex items-center justify-center">
-                            <Icon className="w-5 h-5 text-[#86DAFF]" />
+                            <Icon className="w-5 h-5 text-[#F2F7FF]" />
                           </div>
                         );
                       })()}
@@ -382,16 +382,16 @@ export default function StaffGuidePage() {
                         </ol>
 
                         {item.note && (
-                          <div className="flex items-start gap-2 p-3 bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-lg">
-                            <AlertCircle className="w-5 h-5 text-[#86DAFF] flex-shrink-0 mt-0.5" />
-                            <p className="text-sm text-[#86DAFF]">{item.note}</p>
+                          <div className="flex items-start gap-2 p-3 bg-[#0C55C0]/10 border border-[#2D53D3]/30 rounded-lg">
+                            <AlertCircle className="w-5 h-5 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
+                            <p className="text-sm text-[#F2F7FF]">{item.note}</p>
                           </div>
                         )}
 
                         {item.tip && (
-                          <div className="flex items-start gap-2 p-3 bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-lg mt-3">
-                            <CheckCircle className="w-5 h-5 text-[#5AA9FF] flex-shrink-0 mt-0.5" />
-                            <p className="text-sm text-[#5AA9FF]">{item.tip}</p>
+                          <div className="flex items-start gap-2 p-3 bg-[#2D53D3]/10 border border-[#2D53D3]/30 rounded-lg mt-3">
+                            <CheckCircle className="w-5 h-5 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
+                            <p className="text-sm text-[#F2F7FF]">{item.tip}</p>
                           </div>
                         )}
                       </div>
@@ -417,7 +417,7 @@ export default function StaffGuidePage() {
                       <button
                         type="button"
                         onClick={() => setActiveSection(filteredSections[currentIndex + 1].id)}
-                        className="flex items-center gap-2 text-sm text-[#86DAFF] hover:text-white transition-colors"
+                        className="flex items-center gap-2 text-sm text-[#F2F7FF] hover:text-white transition-colors"
                       >
                         <span>{filteredSections[currentIndex + 1].title}</span>
                         <ChevronRight className="w-4 h-4" />

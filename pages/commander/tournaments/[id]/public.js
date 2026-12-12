@@ -27,6 +27,7 @@ import { getAuthData } from '../../../../src/lib/getAuthToken';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
 import ChipPlaybackChart from '../../../../src/components/commander/tournaments/ChipPlaybackChart';
+import { legibleText } from '../../../../src/lib/commander/sdBlue';
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
@@ -109,14 +110,14 @@ function ordinal(n) {
 
 export const STATUS_CONFIG = {
   scheduled: { color: '#BDD0E2', label: 'Upcoming', bg: '#BDD0E2' },
-  registering: { color: '#1981EC', label: 'Registration Open', bg: '#1981EC' },
-  registration: { color: '#1981EC', label: 'Registration Open', bg: '#1981EC' },
-  running: { color: '#5AA9FF', label: 'In Progress', bg: '#5AA9FF' },
-  paused: { color: '#22D3EE', label: 'Paused', bg: '#22D3EE' },
-  break: { color: '#22D3EE', label: 'On Break', bg: '#22D3EE' },
+  registering: { color: '#F2F7FF', label: 'Registration Open', bg: '#2D53D3' },
+  registration: { color: '#F2F7FF', label: 'Registration Open', bg: '#2D53D3' },
+  running: { color: '#F2F7FF', label: 'In Progress', bg: '#2D53D3' },
+  paused: { color: '#F2F7FF', label: 'Paused', bg: '#2D53D3' },
+  break: { color: '#F2F7FF', label: 'On Break', bg: '#2D53D3' },
   hand_for_hand: { color: '#EF4444', label: 'Hand-For-Hand', bg: '#EF4444' },
-  final_table: { color: '#5AA9FF', label: 'Final Table', bg: '#5AA9FF' },
-  completed: { color: '#5AA9FF', label: 'Completed', bg: '#5AA9FF' },
+  final_table: { color: '#F2F7FF', label: 'Final Table', bg: '#2D53D3' },
+  completed: { color: '#F2F7FF', label: 'Completed', bg: '#2D53D3' },
   cancelled: { color: '#EF4444', label: 'Cancelled', bg: '#EF4444' },
 };
 
@@ -154,18 +155,18 @@ export function resolveTournamentStageBadge(tournament, remainingCount, paidPlac
   const paid = Number(paidPlaces) || 0;
   const remaining = Number(remainingCount) || 0;
   if (t.status === 'completed') {
-    return { key: 'completed', label: 'Completed', color: '#5AA9FF' };
+    return { key: 'completed', label: 'Completed', color: '#F2F7FF' };
   }
   if (paid > 0 && remaining > 0 && remaining <= paid) {
-    return { key: 'itm', label: 'In The Money', color: '#5AA9FF' };
+    return { key: 'itm', label: 'In The Money', color: '#F2F7FF' };
   }
   if (t.status === 'hand_for_hand' || (paid > 0 && remaining > 0 && remaining <= paid + 1)) {
     return { key: 'bubble', label: 'Money Bubble - Hand-For-Hand', color: '#EF4444' };
   }
   if (['scheduled', 'registration', 'registering'].includes(t.status)) {
-    return { key: 'registration', label: 'Registration Open', color: '#22D3EE' };
+    return { key: 'registration', label: 'Registration Open', color: '#F2F7FF' };
   }
-  return { key: 'in_progress', label: 'In Progress', color: '#22D3EE' };
+  return { key: 'in_progress', label: 'In Progress', color: '#F2F7FF' };
 }
 
 export default function TournamentPublic() {
@@ -384,7 +385,7 @@ export default function TournamentPublic() {
   if (loading) {
     return (
       <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
-        <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+        <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
       </div>
     );
   }
@@ -459,7 +460,7 @@ export default function TournamentPublic() {
         {/* Header */}
         <div className="px-6 py-6 text-center" style={{ backgroundColor: `${sc.bg}10` }}>
           <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-bold mb-3"
-            style={{ backgroundColor: `${sc.bg}20`, color: sc.color }}>
+            style={{ backgroundColor: `${sc.bg}20`, color: legibleText(sc.color) }}>
             <div className="w-2 h-2 rounded-full" style={{ backgroundColor: sc.bg }} />
             {sc.label}
           </div>
@@ -475,11 +476,11 @@ export default function TournamentPublic() {
           <div className="flex items-center justify-center gap-2 mt-3">
             <button type="button" onClick={handleShare}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold active:bg-[#132A42]">
-              {copied ? <CheckCircle2 className="w-3.5 h-3.5 text-[#5AA9FF]" /> : <Share2 className="w-3.5 h-3.5" />}
+              {copied ? <CheckCircle2 className="w-3.5 h-3.5 text-[#F2F7FF]" /> : <Share2 className="w-3.5 h-3.5" />}
               {copied ? 'Link Copied' : 'Share'}
             </button>
             <button type="button" onClick={handlePostToMyPage} disabled={posting || posted}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold ${posted ? 'bg-[#5AA9FF]/20 border border-[#5AA9FF]/40 text-[#5AA9FF]' : 'bg-[#0C55C0] text-white active:bg-[#0A4AA8]'} disabled:opacity-60`}>
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold ${posted ? 'bg-[#2D53D3]/20 border border-[#2D53D3]/40 text-[#F2F7FF]' : 'bg-[#0C55C0] text-white active:bg-[#0A4AA8]'} disabled:opacity-60`}>
               {posting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : posted ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               {posted ? 'Shared' : 'Post To My Page'}
             </button>
@@ -498,7 +499,7 @@ export default function TournamentPublic() {
               {formatTime(clock.time_remaining)}
             </p>
             {clock.blinds && (
-              <p className="text-lg text-[#86DAFF] font-semibold">
+              <p className="text-lg text-[#F2F7FF] font-semibold">
                 Blinds: {clock.blinds.small_blind?.toLocaleString()}/{clock.blinds.big_blind?.toLocaleString()}
                 {clock.blinds.ante > 0 && (
                   Number(clock.blinds.ante) === Number(clock.blinds.big_blind)
@@ -512,12 +513,12 @@ export default function TournamentPublic() {
 
         {/* COMPLETED: Winner banner */}
         {isCompleted && finalStandings.length > 0 && (
-          <div className="mx-4 mt-4 bg-gradient-to-r from-[#22D3EE]/20 to-[#22D3EE]/5 border border-[#22D3EE]/30 rounded-2xl p-5 text-center">
-            <Trophy className="w-10 h-10 text-[#22D3EE] mx-auto mb-2" />
-            <p className="text-xs text-[#22D3EE] uppercase tracking-wider mb-1">Champion</p>
+          <div className="mx-4 mt-4 bg-gradient-to-r from-[#2D53D3]/20 to-[#2D53D3]/5 border border-[#2D53D3]/30 rounded-2xl p-5 text-center">
+            <Trophy className="w-10 h-10 text-[#F2F7FF] mx-auto mb-2" />
+            <p className="text-xs text-[#F2F7FF] uppercase tracking-wider mb-1">Champion</p>
             <p className="text-2xl font-bold text-white">{getName(finalStandings[0]) || 'TBD'}</p>
             {finalStandings[0]?.payout_amount > 0 && (
-              <p className="text-lg font-semibold text-[#5AA9FF] mt-1">${Number(finalStandings[0].payout_amount).toLocaleString()}</p>
+              <p className="text-lg font-semibold text-[#F2F7FF] mt-1">${Number(finalStandings[0].payout_amount).toLocaleString()}</p>
             )}
           </div>
         )}
@@ -525,21 +526,21 @@ export default function TournamentPublic() {
         {/* Stats */}
         <div className="px-4 mt-4 grid grid-cols-3 gap-2">
           <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
-            <DollarSign className="w-5 h-5 text-[#5AA9FF] mx-auto mb-1" />
+            <DollarSign className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
             <p className="text-lg font-bold text-white">
               ${t.buyin_amount ?? 0}{t.buyin_fee ? `+$${t.buyin_fee}` : ''}
             </p>
             <p className="text-xs text-[#BDD0E2]">Buy-In</p>
           </div>
           <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
-            <Users className="w-5 h-5 text-[#86DAFF] mx-auto mb-1" />
+            <Users className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
             <p className="text-lg font-bold text-white">{isCompleted ? allEntries : remainingCount}</p>
             <p className="text-xs text-[#BDD0E2]">
               {isCompleted ? 'Total Entries' : isLive ? 'Remaining' : 'Registered'}
             </p>
           </div>
           <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
-            <Trophy className="w-5 h-5 text-[#22D3EE] mx-auto mb-1" />
+            <Trophy className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
             <p className="text-lg font-bold text-white">${prizePool.toLocaleString()}</p>
             <p className="text-xs text-[#BDD0E2]">Prize Pool</p>
           </div>
@@ -555,7 +556,7 @@ export default function TournamentPublic() {
                   style={{
                     backgroundColor: `${stageBadge.color}20`,
                     borderColor: `${stageBadge.color}66`,
-                    color: stageBadge.color,
+                    color: legibleText(stageBadge.color),
                   }}
                 >
                   <span
@@ -573,7 +574,7 @@ export default function TournamentPublic() {
               <div className="flex items-center justify-between sm:justify-end gap-3 border-t sm:border-t-0 border-[#2A4560] pt-2.5 sm:pt-0">
                 <div className="text-left sm:text-right">
                   <p className="text-xs text-[#9FB3C8]">Average Stack In Big Blinds</p>
-                  <p className="text-base font-bold text-[#22D3EE] tabular-nums">
+                  <p className="text-base font-bold text-[#F2F7FF] tabular-nums">
                     {avgBB != null ? `${avgBB} BB` : '-- BB'}
                     {avgStack > 0 && (
                       <span className="text-xs font-semibold text-[#BDD0E2] ml-2">
@@ -593,10 +594,10 @@ export default function TournamentPublic() {
             <div className="bg-[#0A1829] border border-[#2A4560] rounded-xl overflow-hidden">
               <div className="cmd-device-band px-4 py-3 border-b border-[#2A4560] flex items-center justify-between bg-[#132A42]/50">
                 <div className="flex items-center gap-2">
-                  <Trophy className="w-4 h-4 text-[#22D3EE]" />
+                  <Trophy className="w-4 h-4 text-[#F2F7FF]" />
                   <h2 className="text-sm font-bold text-[#F2F7FF]">Live Top Chip Counts</h2>
                 </div>
-                <span className="text-xs text-[#86DAFF] font-semibold">
+                <span className="text-xs text-[#F2F7FF] font-semibold">
                   Top {topTenStacks.length} Stacks
                 </span>
               </div>
@@ -609,9 +610,9 @@ export default function TournamentPublic() {
                       <span
                         className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${
                           idx === 0
-                            ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
+                            ? 'bg-[#2D53D3]/20 text-[#F2F7FF]'
                             : idx < 3
-                              ? 'bg-[#0C55C0]/30 text-[#86DAFF]'
+                              ? 'bg-[#0C55C0]/30 text-[#F2F7FF]'
                               : 'bg-[#132A42] text-[#BDD0E2]'
                         }`}
                       >
@@ -628,11 +629,11 @@ export default function TournamentPublic() {
                         )}
                       </div>
                       <div className="text-right flex-shrink-0">
-                        <p className="text-sm font-bold text-[#5AA9FF] tabular-nums">
+                        <p className="text-sm font-bold text-[#F2F7FF] tabular-nums">
                           {chips.toLocaleString()}
                         </p>
                         {stackBB != null && (
-                          <p className="text-xs font-semibold text-[#86DAFF] tabular-nums">
+                          <p className="text-xs font-semibold text-[#F2F7FF] tabular-nums">
                             {stackBB} BB
                           </p>
                         )}
@@ -661,7 +662,7 @@ export default function TournamentPublic() {
                 <span className="text-sm text-[#BDD0E2]">Starting Chips</span>
                 <span className="text-sm font-bold text-white">
                   {Number(t.starting_chips).toLocaleString()}
-                  {startBb > 0 ? <span className="text-[#22D3EE] ml-1.5">({startBb} BB)</span> : null}
+                  {startBb > 0 ? <span className="text-[#F2F7FF] ml-1.5">({startBb} BB)</span> : null}
                 </span>
               </div>
             );
@@ -679,9 +680,9 @@ export default function TournamentPublic() {
             </div>
           )}
           {t.guaranteed_pool > 0 && (
-            <div className="flex items-center justify-between px-4 py-3 bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl">
-              <span className="text-sm text-[#22D3EE]">Guaranteed</span>
-              <span className="text-sm font-bold text-[#22D3EE]">${Number(t.guaranteed_pool).toLocaleString()}</span>
+            <div className="flex items-center justify-between px-4 py-3 bg-[#2D53D3]/10 border border-[#2D53D3]/30 rounded-xl">
+              <span className="text-sm text-[#F2F7FF]">Guaranteed</span>
+              <span className="text-sm font-bold text-[#F2F7FF]">${Number(t.guaranteed_pool).toLocaleString()}</span>
             </div>
           )}
         </div>
@@ -698,19 +699,19 @@ export default function TournamentPublic() {
               <div className="mt-1 space-y-1">
                 {finalStandings.map((e, i) => (
                   <div key={e.id || i} className={`flex items-center gap-3 px-4 py-2.5 rounded-lg border ${
-                    i === 0 ? 'bg-[#22D3EE]/10 border-[#22D3EE]/30' :
+                    i === 0 ? 'bg-[#2D53D3]/10 border-[#2D53D3]/30' :
                     i === 1 ? 'bg-[#BDD0E2]/10 border-[#BDD0E2]/20' :
-                    i === 2 ? 'bg-[#38BDF8]/10 border-[#38BDF8]/25' :
+                    i === 2 ? 'bg-[#2D53D3]/10 border-[#2D53D3]/25' :
                     'bg-[#0A1829] border-[#445E77]'
                   }`}>
                     <span className={`w-8 text-center text-sm font-bold ${
-                      i === 0 ? 'text-[#22D3EE]' : i === 1 ? 'text-[#BDD0E2]' : i === 2 ? 'text-[#38BDF8]' : 'text-[#BDD0E2]'
+                      i === 0 ? 'text-[#F2F7FF]' : i === 1 ? 'text-[#BDD0E2]' : i === 2 ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'
                     }`}>
                       {ordinal(e.finish_position)}
                     </span>
                     <span className="flex-1 text-sm font-medium text-white">{getName(e)}</span>
                     {e.payout_amount > 0 && (
-                      <span className="text-sm font-bold text-[#5AA9FF]">${Number(e.payout_amount).toLocaleString()}</span>
+                      <span className="text-sm font-bold text-[#F2F7FF]">${Number(e.payout_amount).toLocaleString()}</span>
                     )}
                   </div>
                 ))}
@@ -748,8 +749,8 @@ export default function TournamentPublic() {
                         const isCurrent = !isBreakLvl && !clock?.is_break && clock?.current_level === displayNum;
                         return (
                           <tr key={i} className={`border-b border-[#445E77]/50 ${
-                            isCurrent ? 'bg-[#0C55C0]/15 text-[#86DAFF]' :
-                            isBreakLvl ? 'bg-[#22D3EE]/5 text-[#22D3EE]' : 'text-white'
+                            isCurrent ? 'bg-[#0C55C0]/15 text-[#F2F7FF]' :
+                            isBreakLvl ? 'bg-[#2D53D3]/5 text-[#F2F7FF]' : 'text-white'
                           }`}>
                             <td className="px-3 py-2 font-medium">
                               {isBreakLvl ? (level.label || 'Break') : displayNum}{isCurrent ? ' *' : ''}
@@ -788,7 +789,7 @@ export default function TournamentPublic() {
             {showPayouts && (
               <div className="mt-1 space-y-1">
                 {payoutStructure.map((p, i) => {
-                  const placeColors = ['#22D3EE', '#BDD0E2', '#38BDF8'];
+                  const placeColors = ['#2D53D3', '#BDD0E2', '#2D53D3'];
                   const color = placeColors[i] || '#BDD0E2';
                   const pct = resolvePublicPayoutPct(p);
                   const amount = computePublicPayoutAmount(p, prizePool);
@@ -796,11 +797,11 @@ export default function TournamentPublic() {
                   return (
                     <div key={i} className="flex items-center justify-between px-4 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-bold" style={{ color }}>
+                        <span className="text-sm font-bold" style={{ color: legibleText(color) }}>
                           {ordinal(placeNum)}
                         </span>
                         {p.is_seat && (
-                          <span className="text-xs px-2 py-0.5 rounded bg-[#0C55C0]/25 text-[#86DAFF] font-semibold">Seat</span>
+                          <span className="text-xs px-2 py-0.5 rounded bg-[#0C55C0]/25 text-[#F2F7FF] font-semibold">Seat</span>
                         )}
                       </div>
                       <div className="text-right">
@@ -835,7 +836,7 @@ export default function TournamentPublic() {
                     onChange={(e) => setPlayerQuery(e.target.value)}
                     placeholder="Find My Seat Or Stack..."
                     aria-label="Find My Seat Or Stack"
-                    className="w-full pl-9 pr-3 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1981EC] focus:outline-none"
+                    className="w-full pl-9 pr-3 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#2D53D3] focus:outline-none"
                   />
                 </div>
                 {filteredPlayers.length === 0 ? (
@@ -850,7 +851,7 @@ export default function TournamentPublic() {
                         <div className="flex-1 min-w-0">
                           <p className="text-sm font-medium text-white truncate">{getName(e)}</p>
                           {(e.table_number || e.status === 'bagged') && (
-                            <p className="text-xs text-[#86DAFF]">
+                            <p className="text-xs text-[#F2F7FF]">
                               {e.status === 'bagged'
                                 ? 'Bagged'
                                 : `Table ${e.table_number}${e.seat_number ? ` · Seat ${e.seat_number}` : ''}`}
@@ -858,7 +859,7 @@ export default function TournamentPublic() {
                           )}
                         </div>
                         {Number(e.current_chips) > 0 && (
-                          <span className="text-sm font-bold text-[#5AA9FF] tabular-nums">
+                          <span className="text-sm font-bold text-[#F2F7FF] tabular-nums">
                             {Number(e.current_chips).toLocaleString()}
                           </span>
                         )}
@@ -882,7 +883,7 @@ export default function TournamentPublic() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+          background: toast.type === 'success' ? '#2D53D3' : '#EF4444',
           color: '#FFFFFF', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

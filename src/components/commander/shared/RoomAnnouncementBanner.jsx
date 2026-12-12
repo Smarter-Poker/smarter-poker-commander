@@ -41,13 +41,13 @@ export default function RoomAnnouncementBanner({ venueId, headers, compact = fal
   return (
     <div role="status" aria-live="polite" aria-label="Room Announcements"
       style={{
-        background: 'rgba(25,129,236,0.14)', border: '1px solid #1981EC', borderRadius: 12,
+        background: 'rgba(45,83,211,0.14)', border: '1px solid #2D53D3', borderRadius: 12,
         padding: compact ? '6px 10px' : '10px 14px', margin: compact ? '6px 12px' : '0 0 12px',
         display: 'flex', flexDirection: 'column', gap: 4,
       }}>
       {items.map((a) => (
         <div key={a.id} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', color: '#F2F7FF', fontSize: compact ? 13 : 16 }}>
-          <Megaphone size={compact ? 14 : 18} color={a.priority === 'urgent' ? '#EF4444' : '#86DAFF'} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
+          <Megaphone size={compact ? 14 : 18} color={a.priority === 'urgent' ? '#EF4444' : '#F2F7FF'} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
           <span>
             {a.priority === 'urgent' && <strong style={{ color: '#EF4444' }}>Urgent: </strong>}
             {a.title && <strong>{a.title}: </strong>}

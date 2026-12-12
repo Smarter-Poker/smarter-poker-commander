@@ -36,9 +36,9 @@ const FORMAT_OPTIONS = [
 ];
 
 const STATUS_CONFIG = {
-  pending: { color: '#22D3EE', icon: Clock, label: 'Pending' },
-  processing: { color: '#3B82F6', icon: Loader, label: 'Processing' },
-  completed: { color: '#86DAFF', icon: CheckCircle, label: 'Completed' },
+  pending: { color: '#F2F7FF', icon: Clock, label: 'Pending' },
+  processing: { color: '#F2F7FF', icon: Loader, label: 'Processing' },
+  completed: { color: '#F2F7FF', icon: CheckCircle, label: 'Completed' },
   failed: { color: '#EF4444', icon: XCircle, label: 'Failed' },
   expired: { color: '#6B7280', icon: Clock, label: 'Expired' }
 };
@@ -106,7 +106,7 @@ function ExportJobCard({ job, onDownload, onRefresh }) {
           <div className="h-1 rounded-full overflow-hidden bg-[#0D192E]">
             <div
               className="h-full transition-all"
-              style={{ width: `${job.progress}%`, backgroundColor: '#22D3EE' }}
+              style={{ width: `${job.progress}%`, backgroundColor: '#2D53D3' }}
             />
           </div>
           <div className="text-xs text-[#8FA6BE] mt-1">{job.progress}% Complete</div>
@@ -266,10 +266,10 @@ export default function ExportManager({
                     type="button"
                     onClick={() => { setCreateError(''); setFormData({ ...formData, export_type: type.value }); }}
                     className={`p-3 rounded-lg border text-left transition-all ${
-                      isSelected ? 'ring-2 ring-[#22D3EE] border-[#22D3EE] bg-[#22D3EE]/10' : 'border-[#445E77] bg-[#0D192E]'
+                      isSelected ? 'ring-2 ring-[#2D53D3] border-[#2D53D3] bg-[#2D53D3]/10' : 'border-[#445E77] bg-[#0D192E]'
                     }`}
                   >
-                    <TypeIcon size={20} className={isSelected ? 'text-[#22D3EE]' : 'text-[#9FB3C8]'} />
+                    <TypeIcon size={20} className={isSelected ? 'text-[#F2F7FF]' : 'text-[#9FB3C8]'} />
                     <div className="mt-2 font-medium text-white text-sm">{type.label}</div>
                     <div className="text-xs text-[#8FA6BE]">{type.description}</div>
                   </button>
@@ -291,10 +291,10 @@ export default function ExportManager({
                     type="button"
                     onClick={() => setFormData({ ...formData, format: format.value })}
                     className={`flex items-center gap-2 px-4 py-2 rounded-lg border transition-all ${
-                      isSelected ? 'ring-2 ring-[#22D3EE] border-[#22D3EE] bg-[#22D3EE]/10' : 'border-[#445E77] bg-[#0D192E]'
+                      isSelected ? 'ring-2 ring-[#2D53D3] border-[#2D53D3] bg-[#2D53D3]/10' : 'border-[#445E77] bg-[#0D192E]'
                     }`}
                   >
-                    <FormatIcon size={16} className={isSelected ? 'text-[#22D3EE]' : 'text-[#9FB3C8]'} />
+                    <FormatIcon size={16} className={isSelected ? 'text-[#F2F7FF]' : 'text-[#9FB3C8]'} />
                     <span className={isSelected ? 'text-white' : 'text-gray-300'}>{format.label}</span>
                   </button>
                 );
@@ -357,13 +357,13 @@ export default function ExportManager({
 
       {/* Hendon Mob notice */}
       <div className="cmd-panel p-4 flex items-start gap-3">
-        <Trophy size={20} className="text-cyan-400 flex-shrink-0 mt-0.5" />
+        <Trophy size={20} className="text-[#F2F7FF] flex-shrink-0 mt-0.5" />
         <div>
           <h4 className="font-medium text-white">Hendon Mob Integration</h4>
           <p className="text-sm text-[#9FB3C8] mt-1">
             For Tournament Results, Use The Dedicated Hendon Mob Export Format Via The API:
           </p>
-          <code className="block mt-2 p-2 rounded bg-[#0B1426] text-xs text-[#86DAFF]">
+          <code className="block mt-2 p-2 rounded bg-[#0B1426] text-xs text-[#F2F7FF]">
             GET /api/commander/exports/hendon-mob?tournament_id=YOUR_ID
           </code>
         </div>

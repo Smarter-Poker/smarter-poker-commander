@@ -222,7 +222,7 @@ function RentEquipmentModal({ isOpen, onClose, equipment, venueId, onSuccess }) 
 
         {success ? (
           <div className="p-8 text-center">
-            <CheckCircle className="w-12 h-12 text-[#5AA9FF] mx-auto mb-3" />
+            <CheckCircle className="w-12 h-12 text-[#F2F7FF] mx-auto mb-3" />
             <p className="font-semibold text-white">Rental Request Sent</p>
             <p className="text-sm text-[#BDD0E2] mt-1">The Equipment Owner Will Be Notified.</p>
           </div>
@@ -236,8 +236,8 @@ function RentEquipmentModal({ isOpen, onClose, equipment, venueId, onSuccess }) 
               )}
 
               <div className="flex items-center gap-3 p-3 bg-[#132A42] rounded-lg">
-                <div className="w-12 h-12 bg-[#5AA9FF]/15 rounded-lg flex items-center justify-center shrink-0">
-                  <Package className="w-6 h-6 text-[#5AA9FF]" />
+                <div className="w-12 h-12 bg-[#2D53D3]/15 rounded-lg flex items-center justify-center shrink-0">
+                  <Package className="w-6 h-6 text-[#F2F7FF]" />
                 </div>
                 <div className="min-w-0">
                   <p className="font-semibold text-white truncate">{equipment.name}</p>
@@ -292,7 +292,7 @@ function RentEquipmentModal({ isOpen, onClose, equipment, venueId, onSuccess }) 
                 {quote.deposit > 0 && (
                   <div className="flex justify-between text-xs pt-1 border-t border-[#2A4560]">
                     <span className="text-[#93A9C0]">Refundable Deposit</span>
-                    <span className="font-semibold text-[#86DAFF]">${quote.deposit.toLocaleString()}</span>
+                    <span className="font-semibold text-[#F2F7FF]">${quote.deposit.toLocaleString()}</span>
                   </div>
                 )}
               </div>
@@ -426,7 +426,7 @@ function BookDealerModal({ isOpen, onClose, dealer, venueId, onSuccess }) {
 
         {success ? (
           <div className="p-8 text-center">
-            <CheckCircle className="w-12 h-12 text-[#5AA9FF] mx-auto mb-3" />
+            <CheckCircle className="w-12 h-12 text-[#F2F7FF] mx-auto mb-3" />
             <p className="font-semibold text-white">Booking Request Sent</p>
             <p className="text-sm text-[#BDD0E2] mt-1">{dealer.name} Will Be Notified.</p>
           </div>
@@ -441,7 +441,7 @@ function BookDealerModal({ isOpen, onClose, dealer, venueId, onSuccess }) {
 
               <div className="flex items-center gap-3 p-3 bg-[#132A42] rounded-lg">
                 <div className="w-12 h-12 bg-[#0C55C0]/20 rounded-full flex items-center justify-center shrink-0">
-                  <Users className="w-6 h-6 text-[#86DAFF]" />
+                  <Users className="w-6 h-6 text-[#F2F7FF]" />
                 </div>
                 <div>
                   <p className="font-semibold text-white">{dealer.name}</p>
@@ -709,7 +709,7 @@ function ListEquipmentModal({ isOpen, onClose, onSuccess }) {
             type="button"
             disabled={submitting}
             onClick={handleSubmit}
-            className="w-full min-h-[48px] bg-[#0C55C0] hover:bg-[#1981EC] text-white font-semibold rounded-lg flex items-center justify-center gap-2 disabled:opacity-50"
+            className="w-full min-h-[48px] bg-[#0C55C0] hover:bg-[#2D53D3] text-white font-semibold rounded-lg flex items-center justify-center gap-2 disabled:opacity-50"
           >
             {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Plus className="w-5 h-5" />}
             Publish Equipment Listing
@@ -737,16 +737,16 @@ function DealerCard({ dealer, onBook }) {
               {dealer.avatar_url ? (
                 <img src={dealer.avatar_url} alt={dealer.name} className="w-12 h-12 rounded-full object-cover" loading="lazy" />
               ) : (
-                <Users className="w-6 h-6 text-[#86DAFF]" />
+                <Users className="w-6 h-6 text-[#F2F7FF]" />
               )}
             </div>
             <div>
               <div className="flex items-center gap-1.5">
                 <h3 className="font-semibold text-white">{dealer.name}</h3>
-                {dealer.verified && <CheckCircle className="w-4 h-4 text-[#5AA9FF]" />}
+                {dealer.verified && <CheckCircle className="w-4 h-4 text-[#F2F7FF]" />}
               </div>
               {numericRating && (
-                <div className="flex items-center gap-1 text-sm text-[#00D4FF]">
+                <div className="flex items-center gap-1 text-sm text-[#F2F7FF]">
                   <Star className="w-4 h-4 fill-current" />
                   <span>{numericRating}</span>
                   {dealer.reviews_count ? (
@@ -782,13 +782,13 @@ function DealerCard({ dealer, onBook }) {
         <div className="flex items-center gap-4 text-xs text-[#BDD0E2] mb-4">
           {serviceAreaLabel && (
             <span className="flex items-center gap-1">
-              <MapPin className="w-3.5 h-3.5 text-[#38BDF8]" />
+              <MapPin className="w-3.5 h-3.5 text-[#F2F7FF]" />
               {serviceAreaLabel}
             </span>
           )}
           {dealer.available_days && (
             <span className="flex items-center gap-1">
-              <Calendar className="w-3.5 h-3.5 text-[#38BDF8]" />
+              <Calendar className="w-3.5 h-3.5 text-[#F2F7FF]" />
               {Array.isArray(dealer.available_days) ? dealer.available_days.length : 7} Days
             </span>
           )}
@@ -816,8 +816,8 @@ function EquipmentCard({ equipment, onRent }) {
     <div className="cmd-panel p-4 border border-[#2A4560] flex flex-col justify-between">
       <div>
         <div className="flex items-start gap-3 mb-3">
-          <div className="w-12 h-12 bg-[#5AA9FF]/15 rounded-lg flex items-center justify-center shrink-0">
-            <Package className="w-6 h-6 text-[#5AA9FF]" />
+          <div className="w-12 h-12 bg-[#2D53D3]/15 rounded-lg flex items-center justify-center shrink-0">
+            <Package className="w-6 h-6 text-[#F2F7FF]" />
           </div>
           <div className="flex-1 min-w-0">
             <h3 className="font-semibold text-white truncate">{equipment.name}</h3>
@@ -826,7 +826,7 @@ function EquipmentCard({ equipment, onRent }) {
           <div className="text-right shrink-0">
             <p className="font-semibold text-white">${Number(equipment.daily_rate || 50)}/Day</p>
             {equipment.weekly_rate ? (
-              <p className="text-xs text-[#86DAFF]">${Number(equipment.weekly_rate)}/Wk</p>
+              <p className="text-xs text-[#F2F7FF]">${Number(equipment.weekly_rate)}/Wk</p>
             ) : null}
           </div>
         </div>
@@ -837,12 +837,12 @@ function EquipmentCard({ equipment, onRent }) {
 
         <div className="flex flex-wrap items-center gap-3 text-xs text-[#BDD0E2] mb-4">
           <span className="flex items-center gap-1">
-            <MapPin className="w-3.5 h-3.5 text-[#38BDF8]" />
+            <MapPin className="w-3.5 h-3.5 text-[#F2F7FF]" />
             {locationLabel}
           </span>
           <span
             className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
-              equipment.available ? 'bg-[#5AA9FF]/15 text-[#5AA9FF]' : 'bg-[#EF4444]/15 text-[#EF4444]'
+              equipment.available ? 'bg-[#2D53D3]/15 text-[#F2F7FF]' : 'bg-[#EF4444]/15 text-[#EF4444]'
             }`}
           >
             {equipment.available ? 'Available' : 'Rented'}
@@ -1103,7 +1103,7 @@ export default function MarketplacePage() {
     return (
       <CommanderLayout title="Marketplace | Commander" backHref="/commander/dashboard?card=reports">
         <div className="cmd-page flex items-center justify-center">
-          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+          <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
       </CommanderLayout>
     );
@@ -1128,7 +1128,7 @@ export default function MarketplacePage() {
           <button
             type="button"
             onClick={() => setShowListEquipmentModal(true)}
-            className="min-h-[44px] px-4 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-semibold flex items-center gap-1.5"
+            className="min-h-[44px] px-4 rounded-lg bg-[#0C55C0] hover:bg-[#2D53D3] text-white text-xs font-semibold flex items-center gap-1.5"
           >
             <Plus className="w-4 h-4" />
             List Equipment
@@ -1137,7 +1137,7 @@ export default function MarketplacePage() {
             type="button"
             onClick={() => fetchAll(null, false)}
             disabled={refreshing}
-            className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#38BDF8] text-[#BDD0E2] hover:text-white text-xs font-semibold flex items-center gap-1.5"
+            className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#2D53D3] text-[#BDD0E2] hover:text-white text-xs font-semibold flex items-center gap-1.5"
           >
             <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
             Refresh
@@ -1157,7 +1157,7 @@ export default function MarketplacePage() {
               onClick={() => setActiveTab('dealers')}
               className={`min-w-0 min-h-[48px] justify-center px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 ${
                 activeTab === 'dealers'
-                  ? 'border-[#00D4FF] text-[#86DAFF]'
+                  ? 'border-[#2D53D3] text-[#F2F7FF]'
                   : 'border-transparent text-[#BDD0E2] hover:text-white'
               }`}
             >
@@ -1170,7 +1170,7 @@ export default function MarketplacePage() {
               onClick={() => setActiveTab('equipment')}
               className={`min-w-0 min-h-[48px] justify-center px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 ${
                 activeTab === 'equipment'
-                  ? 'border-[#5AA9FF] text-[#5AA9FF]'
+                  ? 'border-[#2D53D3] text-[#F2F7FF]'
                   : 'border-transparent text-[#BDD0E2] hover:text-white'
               }`}
             >
@@ -1183,7 +1183,7 @@ export default function MarketplacePage() {
               onClick={() => setActiveTab('requests')}
               className={`col-span-2 min-w-0 min-h-[48px] justify-center px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 ${
                 activeTab === 'requests'
-                  ? 'border-[#38BDF8] text-white'
+                  ? 'border-[#2D53D3] text-white'
                   : 'border-transparent text-[#BDD0E2] hover:text-white'
               }`}
             >
@@ -1224,7 +1224,7 @@ export default function MarketplacePage() {
                       onClick={() => setGameFilter(gt.id)}
                       className={`min-h-[44px] px-3.5 rounded-lg border text-xs font-semibold transition-colors ${
                         gameFilter === gt.id
-                          ? 'bg-[#0C55C0] border-[#38BDF8] text-white'
+                          ? 'bg-[#0C55C0] border-[#2D53D3] text-white'
                           : 'bg-[#0A1829] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
                       }`}
                     >
@@ -1238,7 +1238,7 @@ export default function MarketplacePage() {
                     onClick={() => setVerifiedOnly(prev => !prev)}
                     className={`min-h-[44px] px-3.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition-colors ${
                       verifiedOnly
-                        ? 'bg-[#5AA9FF]/20 border-[#5AA9FF] text-[#5AA9FF]'
+                        ? 'bg-[#2D53D3]/20 border-[#2D53D3] text-[#F2F7FF]'
                         : 'bg-[#0A1829] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
                     }`}
                   >
@@ -1266,7 +1266,7 @@ export default function MarketplacePage() {
                     onClick={() => setCategoryFilter('all')}
                     className={`min-h-[44px] px-3.5 rounded-lg border text-xs font-semibold transition-colors ${
                       categoryFilter === 'all'
-                        ? 'bg-[#0C55C0] border-[#5AA9FF] text-white'
+                        ? 'bg-[#0C55C0] border-[#2D53D3] text-white'
                         : 'bg-[#0A1829] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
                     }`}
                   >
@@ -1280,7 +1280,7 @@ export default function MarketplacePage() {
                       onClick={() => setCategoryFilter(cat)}
                       className={`min-h-[44px] px-3.5 rounded-lg border text-xs font-semibold transition-colors ${
                         categoryFilter === cat
-                          ? 'bg-[#0C55C0] border-[#5AA9FF] text-white'
+                          ? 'bg-[#0C55C0] border-[#2D53D3] text-white'
                           : 'bg-[#0A1829] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
                       }`}
                     >
@@ -1305,14 +1305,14 @@ export default function MarketplacePage() {
 
           {initialLoading ? (
             <div className="flex justify-center py-12">
-              <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+              <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
             </div>
           ) : loadError ? (
             <LoadError message={loadError} onRetry={() => fetchAll(null, false)} />
           ) : activeTab === 'dealers' ? (
             dealersDisabled ? (
               <div className="cmd-panel p-8 text-center border border-[#2A4560]">
-                <AlertTriangle className="w-10 h-10 text-[#38BDF8] mx-auto mb-3" />
+                <AlertTriangle className="w-10 h-10 text-[#F2F7FF] mx-auto mb-3" />
                 <p className="text-white font-semibold">Dealer Marketplace Not Yet Provisioned</p>
                 <p className="text-sm text-[#93A9C0] mt-1">
                   This Venue Environment Does Not Have Freelance Dealer Marketplace Tables Enabled Yet.
@@ -1344,7 +1344,7 @@ export default function MarketplacePage() {
           ) : activeTab === 'equipment' ? (
             equipmentDisabled ? (
               <div className="cmd-panel p-8 text-center border border-[#2A4560]">
-                <AlertTriangle className="w-10 h-10 text-[#38BDF8] mx-auto mb-3" />
+                <AlertTriangle className="w-10 h-10 text-[#F2F7FF] mx-auto mb-3" />
                 <p className="text-white font-semibold">Equipment Marketplace Not Yet Provisioned</p>
                 <p className="text-sm text-[#93A9C0] mt-1">
                   This Venue Environment Does Not Have Equipment Rental Tables Enabled Yet.
@@ -1379,7 +1379,7 @@ export default function MarketplacePage() {
               {/* Dealer Bookings */}
               <section className="space-y-3">
                 <h2 className="text-sm font-bold text-[#BDD0E2] uppercase tracking-wide flex items-center gap-2">
-                  <Users className="w-4 h-4 text-[#00D4FF]" />
+                  <Users className="w-4 h-4 text-[#F2F7FF]" />
                   Dealer Booking Requests ({myBookings.length})
                 </h2>
                 {myBookings.length === 0 ? (
@@ -1400,8 +1400,8 @@ export default function MarketplacePage() {
                                   booking.status === 'cancelled'
                                     ? 'bg-[#EF4444]/15 text-[#EF4444]'
                                     : booking.status === 'confirmed' || booking.status === 'completed'
-                                      ? 'bg-[#5AA9FF]/15 text-[#5AA9FF]'
-                                      : 'bg-[#38BDF8]/15 text-[#38BDF8]'
+                                      ? 'bg-[#2D53D3]/15 text-[#F2F7FF]'
+                                      : 'bg-[#2D53D3]/15 text-[#F2F7FF]'
                                 }`}
                               >
                                 {booking.status || 'Requested'}
@@ -1440,7 +1440,7 @@ export default function MarketplacePage() {
               {/* Equipment Rental Orders */}
               <section className="space-y-3">
                 <h2 className="text-sm font-bold text-[#BDD0E2] uppercase tracking-wide flex items-center gap-2">
-                  <Package className="w-4 h-4 text-[#5AA9FF]" />
+                  <Package className="w-4 h-4 text-[#F2F7FF]" />
                   Equipment Rental Orders ({myRentals.length})
                 </h2>
                 {myRentals.length === 0 ? (
@@ -1461,8 +1461,8 @@ export default function MarketplacePage() {
                                   order.status === 'cancelled'
                                     ? 'bg-[#EF4444]/15 text-[#EF4444]'
                                     : order.status === 'confirmed' || order.status === 'completed'
-                                      ? 'bg-[#5AA9FF]/15 text-[#5AA9FF]'
-                                      : 'bg-[#38BDF8]/15 text-[#38BDF8]'
+                                      ? 'bg-[#2D53D3]/15 text-[#F2F7FF]'
+                                      : 'bg-[#2D53D3]/15 text-[#F2F7FF]'
                                 }`}
                               >
                                 {order.status || 'Requested'}

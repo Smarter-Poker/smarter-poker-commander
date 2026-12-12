@@ -15,11 +15,13 @@ module.exports = {
         'cmd-text': '#E4E6EB',
         'cmd-muted': '#B0B3B8',
         'cmd-subtle': '#8A8D91',
-        'cmd-accent': '#1877F2',
+        'cmd-accent': '#2D53D3',
         'cmd-danger': '#F02849',
-        'cmd-success': '#5AA9FF',
+        'cmd-success': '#2D53D3',
         'cmd-gold': '#F5A623',
-        'cmd-cyan': '#22D3EE',
+        'cmd-cyan': '#2D53D3',
+        // The Add Table key face (2026-12-11). No baby blue: tests/unit/noBabyBlue.law.test.js
+        'cmd-blue': '#2D53D3',
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],

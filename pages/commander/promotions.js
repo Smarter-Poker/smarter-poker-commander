@@ -213,7 +213,7 @@ function RecordHighHandModal({ isOpen, onClose, onSubmit, onError, venueId, staf
               type="checkbox"
               checked={formData.auto_verify}
               onChange={(e) => setFormData(prev => ({ ...prev, auto_verify: e.target.checked }))}
-              className="w-5 h-5 text-[#86DAFF] border-[#445E77] rounded focus:ring-[#1981EC]"
+              className="w-5 h-5 text-[#F2F7FF] border-[#445E77] rounded focus:ring-[#2D53D3]"
             />
             <div>
               <p className="font-medium text-white">Auto-Verify This Hand</p>
@@ -227,7 +227,7 @@ function RecordHighHandModal({ isOpen, onClose, onSubmit, onError, venueId, staf
             type="button"
             onClick={handleSubmit}
             disabled={!formData.player_name.trim() || !formData.hand_description.trim() || submitting}
-            className="w-full h-12 bg-[#22D3EE] text-[#040D18] font-bold rounded-lg hover:bg-[#0EA5C6] transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+            className="w-full h-12 bg-[#2D53D3] text-white font-bold rounded-lg hover:bg-[#2D53D3] transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
           >
             {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Trophy className="w-5 h-5" />}
             Record High Hand
@@ -1329,7 +1329,7 @@ export default function PromotionsPage() {
     return (
       <CommanderLayout title="Promotions | Commander" backHref="/commander/dashboard?card=displays">
         <div className="cmd-page flex items-center justify-center">
-          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+          <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
       </CommanderLayout>
     );
@@ -1394,7 +1394,7 @@ export default function PromotionsPage() {
                   fontSize: 13, fontWeight: 600,
                 }}
               >
-                <Tv size={14} color="#22D3EE" />
+                <Tv size={14} color="#F2F7FF" />
                 Preview TV
               </a>
 
@@ -1406,11 +1406,11 @@ export default function PromotionsPage() {
                   padding: '8px 12px', borderRadius: 8, minHeight: 38,
                   background: showRoomEconomics ? '#0C55C0' : '#132A42',
                   color: showRoomEconomics ? '#FFFFFF' : '#F2F7FF',
-                  border: `1px solid ${showRoomEconomics ? '#1981EC' : '#445E77'}`,
+                  border: `1px solid ${showRoomEconomics ? '#2D53D3' : '#445E77'}`,
                   fontSize: 13, fontWeight: 600, cursor: 'pointer',
                 }}
               >
-                <BarChart3 size={14} color="#86DAFF" />
+                <BarChart3 size={14} color="#F2F7FF" />
                 Room Economics &amp; VIP Win-Back
               </button>
 
@@ -1422,8 +1422,8 @@ export default function PromotionsPage() {
                     style={{
                       display: 'flex', alignItems: 'center', gap: 6,
                       padding: '8px 14px', borderRadius: 8, minHeight: 38,
-                      background: 'rgba(25, 129, 236,0.12)', color: '#86DAFF',
-                      border: '1px solid rgba(56, 189, 248,0.35)',
+                      background: 'rgba(45, 83, 211,0.12)', color: '#F2F7FF',
+                      border: '1px solid rgba(45, 83, 211,0.35)',
                       fontSize: 13, fontWeight: 600, cursor: 'pointer',
                     }}
                   >
@@ -1436,7 +1436,7 @@ export default function PromotionsPage() {
                     style={{
                       display: 'flex', alignItems: 'center', gap: 6,
                       padding: '8px 16px', borderRadius: 8, minHeight: 38,
-                      background: '#1981EC', color: '#fff',
+                      background: '#2D53D3', color: '#fff',
                       border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer',
                     }}
                   >
@@ -1451,7 +1451,7 @@ export default function PromotionsPage() {
                   style={{
                     display: 'flex', alignItems: 'center', gap: 6,
                     padding: '8px 16px', borderRadius: 8, minHeight: 38,
-                    background: '#22D3EE', color: '#040D18',
+                    background: '#2D53D3', color: '#FFFFFF',
                     border: 'none', fontSize: 13, fontWeight: 700, cursor: 'pointer',
                   }}
                 >
@@ -1466,7 +1466,7 @@ export default function PromotionsPage() {
                   style={{
                     display: 'flex', alignItems: 'center', gap: 6,
                     padding: '8px 16px', borderRadius: 8, minHeight: 38,
-                    background: '#5AA9FF', color: '#fff',
+                    background: '#2D53D3', color: '#fff',
                     border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer',
                     opacity: seedingPromos ? 0.5 : 1,
                   }}
@@ -1517,12 +1517,12 @@ export default function PromotionsPage() {
             display: 'flex', gap: 0, borderTop: '1px solid #2A4560', overflowX: 'auto',
           }}>
             {[
-              { key: 'promotions', label: 'Promotions', icon: Gift, color: '#1981EC' },
-              { key: 'high-hands', label: 'High Hands', icon: Trophy, color: '#22D3EE' },
-              { key: 'promo-codes', label: 'Promo Codes', icon: Target, color: '#5AA9FF' },
-              { key: 'drawings', label: 'Drawings', icon: Shuffle, color: '#5AA9FF' },
-              { key: 'ledger', label: 'Ledger', icon: DollarSign, color: '#5AA9FF' },
-              { key: 'analytics', label: 'Analytics', icon: BarChart3, color: '#5AA9FF' },
+              { key: 'promotions', label: 'Promotions', icon: Gift, color: '#F2F7FF' },
+              { key: 'high-hands', label: 'High Hands', icon: Trophy, color: '#F2F7FF' },
+              { key: 'promo-codes', label: 'Promo Codes', icon: Target, color: '#F2F7FF' },
+              { key: 'drawings', label: 'Drawings', icon: Shuffle, color: '#F2F7FF' },
+              { key: 'ledger', label: 'Ledger', icon: DollarSign, color: '#F2F7FF' },
+              { key: 'analytics', label: 'Analytics', icon: BarChart3, color: '#F2F7FF' },
             ].map(tab => {
               const isActive = activeTab === tab.key;
               const TabIcon = tab.icon;
@@ -1694,15 +1694,15 @@ export default function PromotionsPage() {
             <div className="p-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-2 text-sm">
               <div className="flex justify-between">
                 <span className="text-[#9FB3C8]">Loser Share ({payoutForm.loser_pct}%)</span>
-                <span className="font-bold text-[#22D3EE]">${payoutPreview.loser.toLocaleString()}</span>
+                <span className="font-bold text-[#F2F7FF]">${payoutPreview.loser.toLocaleString()}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#9FB3C8]">Winner Share ({payoutForm.winner_pct}%)</span>
-                <span className="font-bold text-[#5AA9FF]">${payoutPreview.winner.toLocaleString()}</span>
+                <span className="font-bold text-[#F2F7FF]">${payoutPreview.winner.toLocaleString()}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#9FB3C8]">Table Share ({payoutForm.table_pct}%, {payoutPreview.seats} Seats)</span>
-                <span className="font-bold text-[#86DAFF]">
+                <span className="font-bold text-[#F2F7FF]">
                   ${payoutPreview.tableTotal.toLocaleString()} (${payoutPreview.perSeat.toLocaleString()}/Seat)
                 </span>
               </div>
@@ -1883,7 +1883,7 @@ export default function PromotionsPage() {
                 onClick={savePromoCode}
                 style={{
                   flex: 1, padding: '10px 16px', borderRadius: 8,
-                  background: '#1981EC', color: '#fff', border: 'none',
+                  background: '#2D53D3', color: '#fff', border: 'none',
                   fontSize: 14, fontWeight: 600, cursor: 'pointer',
                 }}
               >
@@ -2030,7 +2030,7 @@ export default function PromotionsPage() {
 
               {awardsLoading ? (
                 <div className="flex justify-center py-8">
-                  <Loader2 className="w-6 h-6 animate-spin text-[#86DAFF]" />
+                  <Loader2 className="w-6 h-6 animate-spin text-[#F2F7FF]" />
                 </div>
               ) : awardsError ? (
                 <LoadError message={`Awards Did Not Load: ${awardsError}`} onRetry={() => loadPromoAwards(selectedPromoForAwards.id)} />
@@ -2055,7 +2055,7 @@ export default function PromotionsPage() {
                               {award.profiles?.avatar_url ? (
                                 <img src={award.profiles.avatar_url} alt="" className="w-8 h-8 rounded-full object-cover" />
                               ) : (
-                                <User className="w-4 h-4 text-[#86DAFF]" />
+                                <User className="w-4 h-4 text-[#F2F7FF]" />
                               )}
                             </div>
                             <span className="font-semibold text-white text-sm truncate">
@@ -2070,12 +2070,12 @@ export default function PromotionsPage() {
                           </div>
                           <span className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${
                             award.status === 'paid'
-                              ? 'bg-[#5AA9FF]/15 text-[#5AA9FF]'
+                              ? 'bg-[#2D53D3]/15 text-[#F2F7FF]'
                               : award.status === 'approved'
-                                ? 'bg-[#38BDF8]/15 text-[#38BDF8]'
+                                ? 'bg-[#2D53D3]/15 text-[#F2F7FF]'
                                 : award.status === 'void'
                                   ? 'bg-[#EF4444]/15 text-[#EF4444]'
-                                  : 'bg-[#22D3EE]/15 text-[#22D3EE]'
+                                  : 'bg-[#2D53D3]/15 text-[#F2F7FF]'
                           }`}>
                             {statusLabel}
                           </span>
@@ -2083,7 +2083,7 @@ export default function PromotionsPage() {
 
                         <div className="flex flex-wrap items-center gap-3 text-xs text-[#BDD0E2]">
                           <span className="flex items-center gap-1 font-bold text-white">
-                            <DollarSign className="w-3.5 h-3.5 text-[#5AA9FF]" />
+                            <DollarSign className="w-3.5 h-3.5 text-[#F2F7FF]" />
                             ${Number(award.prize_value || 0).toLocaleString()}
                           </span>
                           {award.prize_description && <span>{award.prize_description}</span>}
@@ -2115,7 +2115,7 @@ export default function PromotionsPage() {
                                 disabled={isBusy || !canPayPromotions}
                                 title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
                                 onClick={() => handleAwardAction(award, 'approve')}
-                                className="min-h-[36px] px-3 rounded-lg bg-[#0C55C0]/25 border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-bold flex items-center gap-1 disabled:opacity-50"
+                                className="min-h-[36px] px-3 rounded-lg bg-[#0C55C0]/25 border border-[#2D53D3]/40 text-[#F2F7FF] text-xs font-bold flex items-center gap-1 disabled:opacity-50"
                               >
                                 <ShieldCheck className="w-3.5 h-3.5" />
                                 Approve
@@ -2126,7 +2126,7 @@ export default function PromotionsPage() {
                               disabled={isBusy || !canPayPromotions}
                               title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
                               onClick={() => handleAwardAction(award, 'pay')}
-                              className="min-h-[36px] px-3 rounded-lg bg-[#5AA9FF]/20 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-bold flex items-center gap-1 disabled:opacity-50"
+                              className="min-h-[36px] px-3 rounded-lg bg-[#2D53D3]/20 border border-[#2D53D3]/40 text-[#F2F7FF] text-xs font-bold flex items-center gap-1 disabled:opacity-50"
                             >
                               <DollarSign className="w-3.5 h-3.5" />
                               Mark Paid
@@ -2158,7 +2158,7 @@ export default function PromotionsPage() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+          background: toast.type === 'success' ? '#2D53D3' : '#EF4444',
           color: toast.type === 'success' ? '#040D18' : '#fff',
           fontSize: 13, fontWeight: 700,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',

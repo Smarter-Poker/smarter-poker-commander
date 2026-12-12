@@ -13,15 +13,15 @@ export default function DisplayWallArtwork({ assetPrefix, className }) {
       {screens.map(({ x, title, secondLine, clock, lines, values }) => (
         <g key={title} transform={`translate(${x},83)`} data-wall-screen={secondLine ? `${title} ${secondLine}` : title} fontFamily="system-ui, sans-serif">
           <rect width="174" height="104" rx="2" fill="#061b30" fillOpacity=".90" />
-          <path d="M1 103h172M10 31h154" stroke="#5bbcff" strokeOpacity=".66" />
+          <path d="M1 103h172M10 31h154" stroke="#2d53d3" strokeOpacity=".66" />
           <text x="87" y={secondLine ? 46 : 23} textAnchor="middle" fill="#f2f7ff" fontSize="16" fontWeight="800">{title}</text>
-          {secondLine && <><text x="87" y="66" textAnchor="middle" fill="#f2f7ff" fontSize="16" fontWeight="800">{secondLine}</text><path d="m76 85 11-9 11 9-11 9z" fill="#86daff" /></>}
-          {clock && <><text x="87" y="71" textAnchor="middle" fill="#f2f7ff" fontSize="29" fontWeight="800">18:42</text><text x="87" y="92" textAnchor="middle" fill="#86daff" fontSize="12">LEVEL 4</text></>}
+          {secondLine && <><text x="87" y="66" textAnchor="middle" fill="#f2f7ff" fontSize="16" fontWeight="800">{secondLine}</text><path d="m76 85 11-9 11 9-11 9z" fill="#2d53d3" /></>}
+          {clock && <><text x="87" y="71" textAnchor="middle" fill="#f2f7ff" fontSize="29" fontWeight="800">18:42</text><text x="87" y="92" textAnchor="middle" fill="#2d53d3" fontSize="12">LEVEL 4</text></>}
           {lines?.map((line, idx) => (
             <g key={line} transform={`translate(0,${42 + idx * 18})`}>
               <rect x="11" width="152" height="15" rx="2" fill="#12395c" />
               <text x="18" y="11" fill="#dbeeff" fontSize="10" fontWeight="700">{line}</text>
-              <text x="157" y="11" textAnchor="end" fill="#86daff" fontSize="10" fontWeight="700">{values[idx]}</text>
+              <text x="157" y="11" textAnchor="end" fill="#2d53d3" fontSize="10" fontWeight="700">{values[idx]}</text>
             </g>
           ))}
         </g>

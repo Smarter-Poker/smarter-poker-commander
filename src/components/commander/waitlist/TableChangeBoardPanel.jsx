@@ -230,15 +230,15 @@ export default function TableChangeBoardPanel({
             color: '#F2F7FF',
           }}
         >
-          <ArrowRightLeft size={15} color="#22D3EE" />
-          <span style={{ fontSize: '13px', fontWeight: 800, letterSpacing: '0.3px', textTransform: 'uppercase', color: '#86DAFF' }}>
+          <ArrowRightLeft size={15} color="#F2F7FF" />
+          <span style={{ fontSize: '13px', fontWeight: 800, letterSpacing: '0.3px', textTransform: 'uppercase', color: '#F2F7FF' }}>
             Seat Preferences
           </span>
           <span style={{
             padding: '2px 8px', borderRadius: '999px', fontSize: '12px', fontWeight: 800,
-            background: requests.length > 0 ? 'rgba(34, 211, 238, 0.2)' : '#132A42',
-            border: `1px solid ${requests.length > 0 ? '#22D3EE' : '#2A4560'}`,
-            color: requests.length > 0 ? '#22D3EE' : '#9FB3C8',
+            background: requests.length > 0 ? 'rgba(45, 83, 211, 0.2)' : '#132A42',
+            border: `1px solid ${requests.length > 0 ? '#2D53D3' : '#2A4560'}`,
+            color: requests.length > 0 ? '#F2F7FF' : '#9FB3C8',
           }}>
             {requests.length} Waiting
           </span>
@@ -269,7 +269,7 @@ export default function TableChangeBoardPanel({
               display: 'inline-flex', alignItems: 'center', gap: '5px',
               padding: '6px 12px', borderRadius: '6px',
               background: showAddForm ? '#132A42' : '#0C55C0',
-              border: `1px solid ${showAddForm ? '#445E77' : '#1981EC'}`,
+              border: `1px solid ${showAddForm ? '#445E77' : '#2D53D3'}`,
               color: '#F2F7FF', fontSize: '12px', fontWeight: 700, cursor: 'pointer',
             }}
           >
@@ -380,7 +380,7 @@ export default function TableChangeBoardPanel({
             disabled={submitting}
             style={{
               height: '36px', padding: '0 14px', borderRadius: '6px',
-              background: '#5AA9FF', border: '1px solid #5AA9FF', color: '#040D18',
+              background: '#2D53D3', border: '1px solid #2D53D3', color: '#FFFFFF',
               fontSize: '12px', fontWeight: 800, cursor: submitting ? 'not-allowed' : 'pointer',
               display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '5px',
               opacity: submitting ? 0.65 : 1,
@@ -417,7 +417,7 @@ export default function TableChangeBoardPanel({
                 style={{
                   minWidth: '250px', maxWidth: '300px', flexShrink: 0,
                   background: '#0A1829',
-                  border: `1px solid ${idx === 0 ? '#22D3EE' : '#2A4560'}`,
+                  border: `1px solid ${idx === 0 ? '#2D53D3' : '#2A4560'}`,
                   borderRadius: '10px', padding: '8px 10px',
                   display: 'flex', flexDirection: 'column', gap: '6px',
                 }}
@@ -426,7 +426,7 @@ export default function TableChangeBoardPanel({
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
                     <span style={{
                       width: '20px', height: '20px', borderRadius: '5px', flexShrink: 0,
-                      background: idx === 0 ? '#22D3EE' : '#132A42',
+                      background: idx === 0 ? '#2D53D3' : '#132A42',
                       color: idx === 0 ? '#040D18' : '#BDD0E2',
                       fontSize: '11px', fontWeight: 800,
                       display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
@@ -448,12 +448,12 @@ export default function TableChangeBoardPanel({
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', fontSize: '11px' }}>
                   <span style={{ color: '#BDD0E2', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                    {originText} <ArrowRight size={11} color="#22D3EE" /> {targetText}
+                    {originText} <ArrowRight size={11} color="#F2F7FF" /> {targetText}
                   </span>
                   <span style={{
                     padding: '2px 7px', borderRadius: '999px',
-                    background: 'rgba(34, 211, 238, 0.16)', border: '1px solid #22D3EE60',
-                    color: '#22D3EE', fontWeight: 700,
+                    background: 'rgba(45, 83, 211, 0.16)', border: '1px solid #2D53D360',
+                    color: '#F2F7FF', fontWeight: 700,
                     display: 'inline-flex', alignItems: 'center', gap: '3px',
                   }}>
                     <Armchair size={11} />

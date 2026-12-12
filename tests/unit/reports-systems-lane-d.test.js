@@ -45,7 +45,7 @@ describe('The Settings switch is the Club Arena hamburger menu switch', () => {
     expect(block('switchTrack')).toMatch(/width: 51px;[\s\S]*height: 31px;[\s\S]*padding: 2px;[\s\S]*background: #39393d;/);
     expect(block('switchThumb')).toMatch(/width: 27px;[\s\S]*height: 27px;[\s\S]*background: #fff;/);
     // Club Arena's on-blue, written as the cobalt Commander's palette law maps it to.
-    expect(css).toContain(".switch[aria-checked='true'] .switchTrack { background: #1981ec; }");
+    expect(css).toContain(".switch[aria-checked='true'] .switchTrack { background: var(--sd-blue, #2d53d3); }");
     expect(css).toContain(".switch[aria-checked='true'] .switchThumb { transform: translateX(20px); }");
   });
   it('is a real switch with its state exposed, and no page keeps the old pill', () => {

@@ -762,8 +762,9 @@ describe('Wave 2D Frontend Source Contracts', () => {
     expect(src).toContain('<PageBar');
     expect(src).toContain('<LoadError');
     expect(src).toContain('#040D18');
-    // 2026-12-11 rebuild: stars moved from #00D4FF to the palette cyan #22D3EE.
-    expect(src).toContain('#22D3EE');
+    // 2026-12-11 rebuild: stars moved from #00D4FF to the palette cyan #22D3EE,
+    // then (same day, no baby blue) to the Add Table blue #2D53D3.
+    expect(src).toContain('#2D53D3');
     expect(src).not.toContain('#F0F2F5');
     expect(src).not.toContain("background: 'white'");
   });

@@ -72,7 +72,7 @@ export default function CloseDayTokePoolCard({ venueId, date }) {
     >
       <div className="flex items-center justify-between gap-2 mb-3">
         <div className="flex items-center gap-2">
-          <Coins className="w-4 h-4 text-[#22D3EE]" />
+          <Coins className="w-4 h-4 text-[#F2F7FF]" />
           <h3 className="text-sm font-bold text-[#F2F7FF] uppercase tracking-wider">
             Dealer Toke Pool &amp; Downs Reconciliation
           </h3>
@@ -90,7 +90,7 @@ export default function CloseDayTokePoolCard({ venueId, date }) {
             type="button"
             disabled={!summary || dealers.length === 0}
             onClick={exportCsv}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#166FE5] text-xs font-semibold text-white disabled:opacity-40"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#2D53D3] text-xs font-semibold text-white disabled:opacity-40"
           >
             <Download className="w-3.5 h-3.5" />
             Toke CSV
@@ -107,7 +107,7 @@ export default function CloseDayTokePoolCard({ venueId, date }) {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-3">
             <div className="rounded-lg bg-[#040D18] border border-[#445E77] p-3">
               <div className="text-[11px] text-[#BDD0E2] uppercase">Total Toke Pool</div>
-              <div className="text-lg font-bold text-[#5AA9FF]">${totalTokes.toLocaleString()}</div>
+              <div className="text-lg font-bold text-[#F2F7FF]">${totalTokes.toLocaleString()}</div>
             </div>
             <div className="rounded-lg bg-[#040D18] border border-[#445E77] p-3">
               <div className="text-[11px] text-[#BDD0E2] uppercase">Total Downs</div>
@@ -115,11 +115,11 @@ export default function CloseDayTokePoolCard({ venueId, date }) {
             </div>
             <div className="rounded-lg bg-[#040D18] border border-[#445E77] p-3">
               <div className="text-[11px] text-[#BDD0E2] uppercase">Per-Down Rate</div>
-              <div className="text-lg font-bold text-[#22D3EE]">${perDownRate.toFixed(2)}</div>
+              <div className="text-lg font-bold text-[#F2F7FF]">${perDownRate.toFixed(2)}</div>
             </div>
             <div className="rounded-lg bg-[#040D18] border border-[#445E77] p-3">
               <div className="text-[11px] text-[#BDD0E2] uppercase">Active Dealers</div>
-              <div className="text-lg font-bold text-[#38BDF8]">{dealerCount}</div>
+              <div className="text-lg font-bold text-[#F2F7FF]">{dealerCount}</div>
             </div>
           </div>
 
@@ -142,7 +142,7 @@ export default function CloseDayTokePoolCard({ venueId, date }) {
                       <td className="py-1.5 px-2 text-right font-mono">{Number(d?.downs) || 0}</td>
                       <td className="py-1.5 px-2 text-right font-mono">{Number(d?.minutes) || 0}m</td>
                       <td className="py-1.5 px-2 text-right font-mono">${(Number(d?.tips_reported) || 0).toFixed(2)}</td>
-                      <td className="py-1.5 pl-2 text-right font-mono font-bold text-[#5AA9FF]">
+                      <td className="py-1.5 pl-2 text-right font-mono font-bold text-[#F2F7FF]">
                         ${(Number(d?.pooled_payout) || 0).toFixed(2)}
                       </td>
                     </tr>

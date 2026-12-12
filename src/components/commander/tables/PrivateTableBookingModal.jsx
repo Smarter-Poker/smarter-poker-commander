@@ -9,8 +9,8 @@ import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../..
 import { tableDisplayName } from '../../../lib/commander/tableLabel';
 
 const STATUS_BADGE = {
-  reserved: { bg: 'rgba(34, 211, 238, 0.14)', border: '#22D3EE', text: '#22D3EE', label: 'Escrow Held' },
-  completed: { bg: 'rgba(90, 169, 255, 0.14)', border: '#5AA9FF', text: '#5AA9FF', label: 'Deposit Released' },
+  reserved: { bg: 'rgba(45, 83, 211, 0.14)', border: '#2D53D3', text: '#F2F7FF', label: 'Escrow Held' },
+  completed: { bg: 'rgba(45, 83, 211, 0.14)', border: '#2D53D3', text: '#F2F7FF', label: 'Deposit Released' },
   cancelled: { bg: 'rgba(239, 68, 68, 0.14)', border: '#EF4444', text: '#EF4444', label: 'Refunded & Cancelled' },
 };
 
@@ -243,7 +243,7 @@ export default function PrivateTableBookingModal({
           position: 'sticky', top: 0, background: '#0A1829', zIndex: 5,
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Lock size={18} color="#22D3EE" />
+            <Lock size={18} color="#F2F7FF" />
             <div>
               <h2 style={{ color: '#F2F7FF', fontWeight: 700, fontSize: '16px', margin: 0 }}>
                 Escrow Private Table Booking
@@ -270,8 +270,8 @@ export default function PrivateTableBookingModal({
             onClick={() => setActiveView('book')}
             style={{
               flex: 1, minHeight: 38, borderRadius: '8px', fontSize: '13px', fontWeight: 700,
-              cursor: 'pointer', border: `1px solid ${activeView === 'book' ? '#1981EC' : '#1E3A5F'}`,
-              background: activeView === 'book' ? '#1981EC' : '#0D192E',
+              cursor: 'pointer', border: `1px solid ${activeView === 'book' ? '#2D53D3' : '#1E3A5F'}`,
+              background: activeView === 'book' ? '#2D53D3' : '#0D192E',
               color: activeView === 'book' ? '#FFFFFF' : '#A9BDD1',
             }}
           >
@@ -282,8 +282,8 @@ export default function PrivateTableBookingModal({
             onClick={() => setActiveView('active')}
             style={{
               flex: 1, minHeight: 38, borderRadius: '8px', fontSize: '13px', fontWeight: 700,
-              cursor: 'pointer', border: `1px solid ${activeView === 'active' ? '#1981EC' : '#1E3A5F'}`,
-              background: activeView === 'active' ? '#1981EC' : '#0D192E',
+              cursor: 'pointer', border: `1px solid ${activeView === 'active' ? '#2D53D3' : '#1E3A5F'}`,
+              background: activeView === 'active' ? '#2D53D3' : '#0D192E',
               color: activeView === 'active' ? '#FFFFFF' : '#A9BDD1',
             }}
           >
@@ -375,7 +375,7 @@ export default function PrivateTableBookingModal({
                     onChange={(e) => setDepositAmount(e.target.value)}
                     style={{
                       width: '100%', height: '42px', padding: '0 12px', borderRadius: '8px',
-                      background: '#0D192E', border: '1px solid #445E77', color: '#22D3EE', fontSize: '14px', fontWeight: 700,
+                      background: '#0D192E', border: '1px solid #445E77', color: '#F2F7FF', fontSize: '14px', fontWeight: 700,
                     }}
                   />
                 </div>
@@ -393,7 +393,7 @@ export default function PrivateTableBookingModal({
                         style={{
                           flex: 1, height: '42px', borderRadius: '8px', fontSize: '13px', fontWeight: 700,
                           border: 'none', cursor: 'pointer',
-                          background: Number(seatCount) === n ? '#1981EC' : '#132240',
+                          background: Number(seatCount) === n ? '#2D53D3' : '#132240',
                           color: Number(seatCount) === n ? '#FFFFFF' : '#A9BDD1',
                         }}
                       >
@@ -506,7 +506,7 @@ export default function PrivateTableBookingModal({
                   type="submit"
                   disabled={submitting}
                   style={{
-                    flex: 2, minHeight: 44, background: '#1981EC', color: '#FFFFFF',
+                    flex: 2, minHeight: 44, background: '#2D53D3', color: '#FFFFFF',
                     fontWeight: 700, borderRadius: '8px', border: 'none', cursor: 'pointer', fontSize: '14px',
                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
                     opacity: submitting ? 0.5 : 1,
@@ -521,7 +521,7 @@ export default function PrivateTableBookingModal({
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               {loadingList ? (
                 <div style={{ display: 'flex', justifyContent: 'center', padding: '32px 0' }}>
-                  <Loader2 size={24} className="animate-spin" color="#86DAFF" />
+                  <Loader2 size={24} className="animate-spin" color="#F2F7FF" />
                 </div>
               ) : bookings.length === 0 ? (
                 <div style={{
@@ -549,7 +549,7 @@ export default function PrivateTableBookingModal({
                             Table {b.table_number} · {b.host_name}
                           </div>
                           <div style={{ color: '#9FB3C8', fontSize: '12px', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            <CalendarClock size={12} color="#86DAFF" />
+                            <CalendarClock size={12} color="#F2F7FF" />
                             <span>{formatBookingTimestamp(b.start_time)}</span>
                             <span>· {b.game_type || 'NLH'} {b.stakes || ''}</span>
                             <span>· {b.seat_count} Seats</span>
@@ -564,7 +564,7 @@ export default function PrivateTableBookingModal({
                       </div>
 
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                        <div style={{ color: '#22D3EE', fontSize: '13px', fontWeight: 700 }}>
+                        <div style={{ color: '#F2F7FF', fontSize: '13px', fontWeight: 700 }}>
                           Escrow Deposit: ${Number(b.deposit_amount || 0).toLocaleString()}
                           {b.escrow_id && (
                             <span style={{ color: '#9FB3C8', fontWeight: 500, marginLeft: '8px', fontSize: '11px' }}>
@@ -581,8 +581,8 @@ export default function PrivateTableBookingModal({
                               onClick={() => triggerBookingAction(b, 'release_deposit')}
                               style={{
                                 padding: '6px 10px', borderRadius: '6px', fontSize: '12px', fontWeight: 700,
-                                background: 'rgba(90, 169, 255, 0.16)', border: '1px solid #5AA9FF',
-                                color: '#5AA9FF', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px',
+                                background: 'rgba(45, 83, 211, 0.16)', border: '1px solid #2D53D3',
+                                color: '#F2F7FF', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px',
                                 opacity: isBusy ? 0.5 : 1,
                               }}
                             >

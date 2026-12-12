@@ -1,5 +1,6 @@
 import { floorOperationKey, finishFloorOperation } from '../../../src/lib/commander/floorOperationKey';
 import { CLUB_CHANGED, useConfirmationClub } from '../../../src/lib/commander/clubConfirmation';
+import { legibleText } from '../../../src/lib/commander/sdBlue';
 /**
  * Waitlist Desk View - The Board
  * /commander/waitlist/desk
@@ -66,8 +67,8 @@ const triggerAnnounceSeatReady = (payload, opts) => (
 
 // Default customization (shared with displays/waitlist.js, every hex is an approved SD_SWATCHES color).
 const DEFAULT_CUSTOM = {
-  headerColor: '#3A8FC0',
-  accentColor: '#86DAFF',
+  headerColor: '#2D53D3',
+  accentColor: '#2D53D3',
   bgColor: '#000000',
   cardBgColor: '#040D18',
   textColor: '#F2F7FF',
@@ -116,17 +117,17 @@ function resolveEntrySource(entry) {
 function getSourceBadgeMeta(source) {
   switch (source) {
     case 'table_change':
-      return { label: 'Table Change', bg: 'rgba(34,211,238,0.18)', border: '#22D3EE', color: '#22D3EE' };
+      return { label: 'Table Change', bg: 'rgba(45,83,211,0.18)', border: '#2D53D3', color: '#F2F7FF' };
     case 'call_in':
-      return { label: 'Call-In', bg: 'rgba(59,130,246,0.2)', border: '#3B82F6', color: '#93C5FD' };
+      return { label: 'Call-In', bg: 'rgba(45,83,211,0.2)', border: '#2D53D3', color: '#F2F7FF' };
     case 'phone':
-      return { label: 'Phone', bg: 'rgba(56,189,248,0.18)', border: '#38BDF8', color: '#86DAFF' };
+      return { label: 'Phone', bg: 'rgba(45,83,211,0.18)', border: '#2D53D3', color: '#F2F7FF' };
     case 'app':
-      return { label: 'App', bg: 'rgba(90, 169, 255,0.18)', border: '#5AA9FF', color: '#86DAFF' };
+      return { label: 'App', bg: 'rgba(45, 83, 211,0.18)', border: '#2D53D3', color: '#F2F7FF' };
     case 'web':
-      return { label: 'Web', bg: 'rgba(37,99,235,0.22)', border: '#3B82F6', color: '#93C5FD' };
+      return { label: 'Web', bg: 'rgba(37,99,235,0.22)', border: '#2D53D3', color: '#F2F7FF' };
     case 'kiosk':
-      return { label: 'Kiosk', bg: 'rgba(34,211,238,0.14)', border: '#22D3EE', color: '#86DAFF' };
+      return { label: 'Kiosk', bg: 'rgba(45,83,211,0.14)', border: '#2D53D3', color: '#F2F7FF' };
     default:
       return { label: 'Walk-In', bg: 'rgba(68,94,119,0.25)', border: '#445E77', color: '#BDD0E2' };
   }
@@ -561,7 +562,7 @@ export default function WaitlistDesk() {
       busEmit.waitlistPlayerCalled(entry.player_name, entry.game_type);
       await fetchData();
       broadcastChange('waitlist');
-      busEmit.screenFlash('#1981EC', 300);
+      busEmit.screenFlash('#2D53D3', 300);
     } catch (err) {
       console.warn('Call error:', err);
       showBanner('none', 'Seat Call Status Unconfirmed');
@@ -1334,7 +1335,7 @@ export default function WaitlistDesk() {
     <>
       <SEOHead title="The Board - Poker Waiting List" noindex={true} />
       <div className="wl-desk"
-        style={{ minHeight: '100vh', background: c.bgColor, color: c.textColor, fontFamily: "var(--font-inter), 'Segoe UI', sans-serif", display: 'flex', flexDirection: 'column' }}>
+        style={{ minHeight: '100vh', background: c.bgColor, color: legibleText(c.textColor), fontFamily: "var(--font-inter), 'Segoe UI', sans-serif", display: 'flex', flexDirection: 'column' }}>
 
         {/* ═══ TOP BAR ═══ */}
         <PageHelp
@@ -1344,10 +1345,10 @@ export default function WaitlistDesk() {
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '4px 12px', padding: '8px 16px', borderBottom: `2px solid ${c.borderColor}44`, background: c.cardBgColor }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: '0 1 auto', minWidth: 0 }}>
             <button type="button" onClick={() => router.back()} aria-label="Go Back" style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '6px', display: 'flex', alignItems: 'center' }}>
-              <ArrowLeft size={18} color={c.accentColor} />
+              <ArrowLeft size={18} color={legibleText(c.accentColor)} />
             </button>
             {c.logoUrl && <img src={c.logoUrl} alt="Club Logo" style={{ height: '56px', width: 'auto', borderRadius: '6px', objectFit: 'contain' }} loading="lazy" />}
-            <span style={{ fontSize: '20px', fontWeight: 700, color: c.accentColor, letterSpacing: '0.5px', textTransform: 'uppercase', maxWidth: 'min(240px, 46vw)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <span style={{ fontSize: '20px', fontWeight: 700, color: legibleText(c.accentColor), letterSpacing: '0.5px', textTransform: 'uppercase', maxWidth: 'min(240px, 46vw)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {venueName || 'Poker Room'}
             </span>
           </div>
@@ -1446,7 +1447,7 @@ export default function WaitlistDesk() {
         {smsStatus && (
           <div style={{
             margin: '6px 16px 0', padding: '8px 12px', fontSize: '13px', fontWeight: 700,
-            color: c.accentColor, background: '#0A1829', border: `1px solid ${c.borderColor}`,
+            color: legibleText(c.accentColor), background: '#0A1829', border: `1px solid ${c.borderColor}`,
             borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px'
           }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -1522,7 +1523,7 @@ export default function WaitlistDesk() {
                       {tableNums.length > 0 ? tableNums.map((tn, i) => (
                         <span key={tn}>
                           {i > 0 && ' · '}
-                          <span style={{ color: tableRoles.get(String(tn)) === 'Main' ? c.accentColor : c.textColor }}>
+                          <span style={{ color: legibleText(tableRoles.get(String(tn)) === 'Main' ? c.accentColor : c.textColor) }}>
                             {[`T${tn}`, tableRoles.get(String(tn))].filter(Boolean).join(' ')}
                           </span>
                         </span>
@@ -1553,7 +1554,7 @@ export default function WaitlistDesk() {
                                 justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap',
                                 backgroundColor: isCalled
                                   ? `${c.accentColor}16`
-                                  : isSelected ? 'rgba(134,218,255,0.08)'
+                                  : isSelected ? 'rgba(45,83,211,0.08)'
                                       : 'transparent'
                               }}
                             >
@@ -1561,7 +1562,7 @@ export default function WaitlistDesk() {
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                   <span style={{
                                     fontSize: `${c.playerFontSize}px`, fontWeight: 700, letterSpacing: '0.2px',
-                                    color: isCalled ? c.accentColor : c.textColor,
+                                    color: legibleText(isCalled ? c.accentColor : c.textColor),
                                     lineHeight: 1.15
                                   }}>
                                     {isCalled ? 'Called · ' : `${entry.place_in_line ?? (waiting.indexOf(entry) + 1)}. `}{titleCase(entry.player_name)}
@@ -1569,13 +1570,13 @@ export default function WaitlistDesk() {
                                   {searchLower && /\d{4}$/.test(String(entry.player_phone || '').replace(/\D/g, '')) && (
                                     <small>Phone Ending {String(entry.player_phone).replace(/\D/g, '').slice(-4)}</small>
                                   )}
-                                  {isCheckedIn && <CheckCircle size={14} color="#5AA9FF" title="Arrived" />}
+                                  {isCheckedIn && <CheckCircle size={14} color="#F2F7FF" title="Arrived" />}
                                 </div>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
                                   <span style={{
                                     fontSize: '10px', fontWeight: 800, padding: '1px 6px', borderRadius: '4px',
                                     background: badgeMeta.bg, border: `1px solid ${badgeMeta.border}`,
-                                    color: badgeMeta.color, letterSpacing: '0.3px'
+                                    color: legibleText(badgeMeta.color), letterSpacing: '0.3px'
                                   }}>
                                     {badgeMeta.label}
                                   </span>
@@ -1585,7 +1586,7 @@ export default function WaitlistDesk() {
                                   {(entry.call_count || 0) > 1 && (
                                     <span style={{
                                       fontSize: '10px', fontWeight: 800, padding: '1px 5px', borderRadius: '4px',
-                                      background: '#132A42', color: '#86DAFF'
+                                      background: '#132A42', color: '#F2F7FF'
                                     }}>
                                       {entry.call_count}x
                                     </span>
@@ -1696,8 +1697,8 @@ export default function WaitlistDesk() {
                           borderBottom: `2px solid ${c.accentColor}33`
                         }}>
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', marginBottom: '2px' }}>
-                            <ArrowRightLeft size={14} color={c.accentColor} />
-                            <span style={{ fontSize: '12px', fontWeight: 800, color: c.accentColor, letterSpacing: '0.5px', textTransform: 'uppercase' }}>
+                            <ArrowRightLeft size={14} color={legibleText(c.accentColor)} />
+                            <span style={{ fontSize: '12px', fontWeight: 800, color: legibleText(c.accentColor), letterSpacing: '0.5px', textTransform: 'uppercase' }}>
                               Must-Move List
                             </span>
                           </div>
@@ -1723,7 +1724,7 @@ export default function WaitlistDesk() {
                                   display: 'flex', alignItems: 'center', justifyContent: 'center',
                                   fontSize: '10px', fontWeight: 800,
                                   background: isNext ? c.accentColor : '#132A42',
-                                  color: isNext ? '#040D18' : '#BDD0E2'
+                                  color: legibleText(isNext ? '#040D18' : '#BDD0E2')
                                 }}>
                                   {idx + 1}
                                 </span>
@@ -1731,7 +1732,7 @@ export default function WaitlistDesk() {
                                   <span style={{
                                     fontSize: `${Math.max(13, c.playerFontSize - 10)}px`,
                                     fontWeight: isNext ? 700 : 500,
-                                    color: isNext ? c.accentColor : `${c.textColor}AA`,
+                                    color: legibleText(isNext ? c.accentColor : `${c.textColor}AA`),
                                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'block'
                                   }}>
                                     {titleCase(seat.player_name || 'Unknown')}
@@ -1747,7 +1748,7 @@ export default function WaitlistDesk() {
                                     padding: '2px 5px', borderRadius: '3px', fontSize: '9px', fontWeight: 800,
                                     letterSpacing: '0.4px', flexShrink: 0,
                                     background: canMove ? c.accentColor : '#EF4444',
-                                    color: canMove ? '#040D18' : '#FFFFFF'
+                                    color: legibleText(canMove ? '#040D18' : '#FFFFFF')
                                   }}>
                                     {canMove ? 'Next' : 'Full'}
                                   </span>
@@ -1923,7 +1924,7 @@ export default function WaitlistDesk() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+          background: toast.type === 'success' ? '#2D53D3' : '#EF4444',
           color: '#FFFFFF', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.45)',
           display: 'flex', alignItems: 'center', gap: 8, maxWidth: 380
@@ -1950,10 +1951,10 @@ export default function WaitlistDesk() {
           display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:40px; padding:7px 12px;
           color:#eaf6ff; background:#11283e; border:1px solid #49657c; border-radius:6px; font:inherit; font-size:14px; font-weight:650; cursor:pointer;
         }
-        .wl-toolbar .wl-primary,.wl-row-actions .wl-next { background:#1054ae; border-color:#72b9f4; color:white; }
+        .wl-toolbar .wl-primary,.wl-row-actions .wl-next { background:#1054ae; border-color:#2d53d3; color:white; }
         .wl-desk button:disabled { opacity:.6; }
-        .wl-desk :focus-visible { outline:2px solid #a6e3ff; outline-offset:2px; }
-        .wl-search { display:flex; align-items:center; gap:8px; flex:1 1 180px; max-width:440px; min-width:0; padding:0 12px; background:#101f30; border:1px solid #49657c; border-radius:6px; color:#b5d6ef; }
+        .wl-desk :focus-visible { outline:2px solid #2d53d3; outline-offset:2px; }
+        .wl-search { display:flex; align-items:center; gap:8px; flex:1 1 180px; max-width:440px; min-width:0; padding:0 12px; background:#101f30; border:1px solid #49657c; border-radius:6px; color:#f2f7ff; }
         .wl-search input { min-width:0; width:100%; min-height:38px; color:#edf7ff; background:transparent; border:0; font:inherit; font-size:14px; }
         .wl-games { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:start; gap:12px; padding:12px 16px; }
         .wl-card { border:1px solid; border-radius:8px; overflow:hidden; }
@@ -1961,7 +1962,7 @@ export default function WaitlistDesk() {
         .wl-card-heading { padding:8px 10px; flex-wrap:wrap; }
         .wl-game-title { margin-right:auto; padding:0; border:0; background:transparent; color:white; font:inherit; font-size:clamp(18px,2vw,24px); font-weight:800; cursor:pointer; }
         .wl-count { color:white; }
-        .wl-call-receipt { display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap; width:100%; font-size:12px; color:#c5dcef; }
+        .wl-call-receipt { display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap; width:100%; font-size:12px; color:#f2f7ff; }
         .wl-call-receipt button { cursor:pointer; color:#eaf6ff; padding:4px 9px; background:#11283e; border:1px solid #49657c; border-radius:5px; }
         .wl-sync { font-size:12px; color:#b8cfe1; }
         .wl-signup-result { display:grid; gap:8px; margin-top:14px; border-top:1px solid #49657c; padding-top:12px; }

@@ -162,7 +162,7 @@ export default function SeatPlayerModal({
                           setSelectedSeat(null);
                         }}
                         className={`w-full p-3 rounded-lg text-left transition-colors ${selectedGame?.id === game.id
-                            ? 'bg-[#22D3EE] text-white'
+                            ? 'bg-[#2D53D3] text-white'
                             : 'bg-[#0D192E] text-white hover:bg-[#132240]'
                           }`}
                       >
@@ -186,7 +186,7 @@ export default function SeatPlayerModal({
                   </label>
                   {loadingSeats ? (
                     <div className="flex items-center justify-center py-8">
-                      <Loader2 className="w-6 h-6 animate-spin text-[#22D3EE]" />
+                      <Loader2 className="w-6 h-6 animate-spin text-[#F2F7FF]" />
                     </div>
                   ) : (
                     <SeatPickerList

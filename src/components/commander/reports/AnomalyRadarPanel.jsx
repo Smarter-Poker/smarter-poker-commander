@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../lib/commander/apiShape';
+import { legibleText } from '../../../lib/commander/sdBlue';
 
 const CATEGORY_LABELS = {
   repeated_voids: 'Repeated Voids',
@@ -63,24 +64,24 @@ function resolveRiskVisuals(level) {
       };
     case 'high':
       return {
-        accent: '#22D3EE',
-        border: '#22D3EE',
+        accent: '#2D53D3',
+        border: '#2D53D3',
         badgeBg: '#0D192E',
-        barColor: '#22D3EE',
+        barColor: '#2D53D3',
       };
     case 'elevated':
       return {
-        accent: '#86DAFF',
-        border: '#1981EC',
+        accent: '#2D53D3',
+        border: '#2D53D3',
         badgeBg: '#0D192E',
-        barColor: '#1981EC',
+        barColor: '#2D53D3',
       };
     default:
       return {
-        accent: '#5AA9FF',
-        border: '#5AA9FF',
+        accent: '#2D53D3',
+        border: '#2D53D3',
         badgeBg: '#0A1829',
-        barColor: '#5AA9FF',
+        barColor: '#2D53D3',
       };
   }
 }
@@ -175,7 +176,7 @@ export default function AnomalyRadarPanel({
             style={{
               backgroundColor: visuals.badgeBg,
               borderColor: visuals.border,
-              color: visuals.accent,
+              color: legibleText(visuals.accent),
             }}
           >
             {riskScore === 0 ? (
@@ -193,7 +194,7 @@ export default function AnomalyRadarPanel({
                   style={{
                     backgroundColor: visuals.badgeBg,
                     borderColor: visuals.border,
-                    color: visuals.accent,
+                    color: legibleText(visuals.accent),
                   }}
                 >
                   {riskLabel} ({riskScore}/100)
@@ -218,7 +219,7 @@ export default function AnomalyRadarPanel({
             aria-label="Refresh Anomaly Radar"
             className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] hover:bg-[#0C55C0] text-[#F2F7FF] text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
           >
-            <RefreshCw className={`w-3.5 h-3.5 text-[#86DAFF] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <RefreshCw className={`w-3.5 h-3.5 text-[#F2F7FF] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
             <span>Refresh</span>
           </button>
           <button
@@ -237,7 +238,7 @@ export default function AnomalyRadarPanel({
         <div className={`${compact ? 'p-3.5 space-y-3' : 'p-4 space-y-4'}`}>
           {loading ? (
             <div className="py-8 flex flex-col items-center justify-center gap-2 text-[#BDD0E2]">
-              <Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin" aria-hidden="true" />
+              <Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin" aria-hidden="true" />
               <span className="text-xs font-semibold">Evaluating Floor &amp; Cage Signals...</span>
             </div>
           ) : errorMsg ? (
@@ -261,10 +262,10 @@ export default function AnomalyRadarPanel({
                 <div className="flex-1 min-w-[200px] space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-[#BDD0E2] inline-flex items-center gap-1.5">
-                      <Activity className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
+                      <Activity className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
                       Live Risk Score
                     </span>
-                    <span className="font-bold" style={{ color: visuals.accent }}>
+                    <span className="font-bold" style={{ color: legibleText(visuals.accent) }}>
                       {riskScore} / 100
                     </span>
                   </div>
@@ -302,7 +303,7 @@ export default function AnomalyRadarPanel({
                         aria-pressed={active}
                         className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
                           active
-                            ? 'bg-[#0C55C0] border-[#1981EC] text-[#FFFFFF]'
+                            ? 'bg-[#0C55C0] border-[#2D53D3] text-[#FFFFFF]'
                             : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:text-[#FFFFFF]'
                         }`}
                       >
@@ -315,8 +316,8 @@ export default function AnomalyRadarPanel({
 
               {/* Anomaly Cards */}
               {filteredAnomalies.length === 0 ? (
-                <div className="p-4 rounded-lg bg-[#040D18] border border-[#5AA9FF]/40 flex items-center gap-3">
-                  <ShieldCheck className="w-5 h-5 text-[#5AA9FF] shrink-0" aria-hidden="true" />
+                <div className="p-4 rounded-lg bg-[#040D18] border border-[#2D53D3]/40 flex items-center gap-3">
+                  <ShieldCheck className="w-5 h-5 text-[#F2F7FF] shrink-0" aria-hidden="true" />
                   <div>
                     <p className="text-sm font-bold text-[#FFFFFF]">No Operational Anomalies Detected</p>
                     <p className="text-xs text-[#BDD0E2] mt-0.5">
@@ -336,7 +337,7 @@ export default function AnomalyRadarPanel({
                       <article
                         key={item.id || `${item.category}-${item.detected_at}`}
                         className="p-3.5 rounded-lg bg-[#040D18] border space-y-2"
-                        style={{ borderColor: isCritical ? '#DC2626' : '#22D3EE' }}
+                        style={{ borderColor: isCritical ? '#DC2626' : '#2D53D3' }}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2 flex-wrap">
@@ -344,12 +345,12 @@ export default function AnomalyRadarPanel({
                               className="text-xs font-bold px-2 py-0.5 rounded-full uppercase"
                               style={{
                                 backgroundColor: isCritical ? '#2A0A0A' : '#132A42',
-                                color: isCritical ? '#FCA5A5' : '#22D3EE',
+                                color: legibleText(isCritical ? '#FCA5A5' : '#F2F7FF'),
                               }}
                             >
                               {isCritical ? 'Critical' : item.severity === 'warning' ? 'Warning' : 'Info'}
                             </span>
-                            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[#132A42] text-[#86DAFF]">
+                            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[#132A42] text-[#F2F7FF]">
                               {catLabel}
                             </span>
                             <h4 className="text-sm font-bold text-[#FFFFFF]">{item.title}</h4>
@@ -361,7 +362,7 @@ export default function AnomalyRadarPanel({
                         <p className="text-xs text-[#BDD0E2] leading-relaxed">{item.detail}</p>
                         {item.recommended_action && (
                           <div className="px-3 py-2 rounded-lg bg-[#0D192E] border border-[#445E77] text-xs">
-                            <span className="font-bold text-[#86DAFF]">Recommended Action: </span>
+                            <span className="font-bold text-[#F2F7FF]">Recommended Action: </span>
                             <span className="text-[#F2F7FF]">{item.recommended_action}</span>
                           </div>
                         )}

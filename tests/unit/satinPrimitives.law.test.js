@@ -100,7 +100,7 @@ describe('satin primitive material', () => {
   });
 
   it('keyboard focus is always visible and the material is not hidden behind :where()', () => {
-    expect(rule(':is(.cmd-satin-btn, .cmd-satin-chip):focus-visible')).toMatch(/outline: 2px solid #9ee3ff/);
+    expect(rule(':is(.cmd-satin-btn, .cmd-satin-chip):focus-visible')).toMatch(/outline: 2px solid var\(--sd-blue, #2d53d3\)/);
     // The material rules must outrank the broad staff-workspace sweep (0,1,0).
     expect(CSS).not.toMatch(/:where\([^)]*\)\s*\{[^}]*box-shadow/);
   });

@@ -81,7 +81,7 @@ export default function CopyDayModal({ today, onClose, onDone }) {
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <CalendarDays size={18} style={{ color: '#1981EC' }} />
+            <CalendarDays size={18} style={{ color: '#F2F7FF' }} />
             <h2 style={{ fontSize: 16, fontWeight: 800, color: '#F2F7FF', margin: 0 }}>Copy A Day</h2>
           </div>
           <button
@@ -144,7 +144,7 @@ export default function CopyDayModal({ today, onClose, onDone }) {
           <button
             onClick={submit}
             disabled={!canCopy}
-            style={{ flex: 1, padding: '12px 0', borderRadius: 10, background: '#1981EC', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: canCopy ? 'pointer' : 'default', opacity: canCopy ? 1 : 0.6, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+            style={{ flex: 1, padding: '12px 0', borderRadius: 10, background: '#2D53D3', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: canCopy ? 'pointer' : 'default', opacity: canCopy ? 1 : 0.6, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
           >
             {busy ? <Loader2 size={15} style={{ animation: 'spin 1s linear infinite' }} /> : <CalendarDays size={15} />}
             {busy ? 'Copying...' : 'Copy'}

@@ -41,7 +41,7 @@ export default function GameGrid({ games = [], onGameSelect, onOpenGame }) {
 
 function GameCard({ game, onClick }) {
   const statusColors = {
-    waiting: 'bg-[#22D3EE] text-white',
+    waiting: 'bg-[#2D53D3] text-white',
     running: 'bg-[#0C55C0] text-white',
     breaking: 'bg-[#6B7280] text-white',
     closed: 'bg-[#EF4444] text-white'
@@ -54,7 +54,7 @@ function GameCard({ game, onClick }) {
   return (
     <button
       onClick={onClick}
-      className="cmd-panel p-4 text-left hover:border-[#22D3EE] hover:shadow-md transition-all min-h-[44px] w-full"
+      className="cmd-panel p-4 text-left hover:border-[#2D53D3] hover:shadow-md transition-all min-h-[44px] w-full"
     >
       <div className="flex items-start justify-between mb-3">
         <div>
@@ -82,7 +82,7 @@ function GameCard({ game, onClick }) {
           <span className="font-medium">{occupiedSeats}/{maxSeats}</span>
         </div>
         {game.waitlist_count > 0 && (
-          <div className="text-sm text-[#22D3EE] font-medium">
+          <div className="text-sm text-[#F2F7FF] font-medium">
             +{game.waitlist_count} Waiting
           </div>
         )}
@@ -90,13 +90,13 @@ function GameCard({ game, onClick }) {
 
       <div className="mt-3 h-2 bg-[#445E77] rounded-full overflow-hidden">
         <div
-          className="h-full bg-[#22D3EE] transition-all"
+          className="h-full bg-[#2D53D3] transition-all"
           style={{ width: `${seatPercentage}%` }}
         />
       </div>
 
       {game.is_must_move && (
-        <div className="mt-2 text-xs text-[#22D3EE] font-medium">
+        <div className="mt-2 text-xs text-[#F2F7FF] font-medium">
           Must-Move Game
         </div>
       )}

@@ -30,25 +30,25 @@ const STATUS_BADGES = {
   no_guarantee: {
     label: 'No Guarantee',
     classes: 'bg-[#132A42] text-[#BDD0E2] border border-[#445E77]',
-    barColor: '#5AA9FF',
+    barColor: '#2D53D3',
     Icon: ShieldCheck,
   },
   covered: {
     label: 'Guarantee Covered',
-    classes: 'bg-[#0C55C0]/15 text-[#5AA9FF] border border-[#5AA9FF]/40',
-    barColor: '#5AA9FF',
+    classes: 'bg-[#0C55C0]/15 text-[#F2F7FF] border border-[#2D53D3]/40',
+    barColor: '#2D53D3',
     Icon: CheckCircle2,
   },
   on_track: {
     label: 'On Track To Cover',
-    classes: 'bg-[#0C55C0]/20 text-[#86DAFF] border border-[#1981EC]/50',
-    barColor: '#38BDF8',
+    classes: 'bg-[#0C55C0]/20 text-[#F2F7FF] border border-[#2D53D3]/50',
+    barColor: '#2D53D3',
     Icon: TrendingUp,
   },
   at_risk: {
     label: 'At Risk Of Overlay',
-    classes: 'bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/45',
-    barColor: '#22D3EE',
+    classes: 'bg-[#2D53D3]/15 text-[#F2F7FF] border border-[#2D53D3]/45',
+    barColor: '#2D53D3',
     Icon: AlertTriangle,
   },
   overlay_alert: {
@@ -293,7 +293,7 @@ export default function TournamentProMathDrawer({
             onClick={() => setActiveTab('overlay')}
             className={`flex-1 min-h-[44px] px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 border transition-colors ${
               activeTab === 'overlay'
-                ? 'bg-[#0C55C0] border-[#1981EC] text-[#FFFFFF]'
+                ? 'bg-[#0C55C0] border-[#2D53D3] text-[#FFFFFF]'
                 : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] active:bg-[#1B3753]'
             }`}
           >
@@ -305,7 +305,7 @@ export default function TournamentProMathDrawer({
             onClick={() => setActiveTab('inventory')}
             className={`flex-1 min-h-[44px] px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 border transition-colors ${
               activeTab === 'inventory'
-                ? 'bg-[#0C55C0] border-[#1981EC] text-[#FFFFFF]'
+                ? 'bg-[#0C55C0] border-[#2D53D3] text-[#FFFFFF]'
                 : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] active:bg-[#1B3753]'
             }`}
           >
@@ -323,7 +323,7 @@ export default function TournamentProMathDrawer({
               <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 space-y-4">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2">
-                    <Radar className="w-5 h-5 text-[#22D3EE]" />
+                    <Radar className="w-5 h-5 text-[#F2F7FF]" />
                     <h3 className="text-sm font-bold text-[#F2F7FF] uppercase tracking-wider">
                       Guarantee Overlay Radar
                     </h3>
@@ -363,7 +363,7 @@ export default function TournamentProMathDrawer({
                     <p className="text-xs text-[#BDD0E2]">Current Overlay</p>
                     <p
                       className={`text-lg font-bold mt-0.5 ${
-                        radar.overlayAmount > 0 ? 'text-[#EF4444]' : 'text-[#5AA9FF]'
+                        radar.overlayAmount > 0 ? 'text-[#EF4444]' : 'text-[#F2F7FF]'
                       }`}
                     >
                       {formatMoney(radar.overlayAmount)}
@@ -371,13 +371,13 @@ export default function TournamentProMathDrawer({
                   </div>
                   <div className="bg-[#0D192E] border border-[#445E77] rounded-xl p-3">
                     <p className="text-xs text-[#BDD0E2]">Entries To Cover</p>
-                    <p className="text-lg font-bold text-[#86DAFF] mt-0.5">
+                    <p className="text-lg font-bold text-[#F2F7FF] mt-0.5">
                       {radar.entriesNeededToCover.toLocaleString()}
                     </p>
                   </div>
                   <div className="bg-[#0D192E] border border-[#445E77] rounded-xl p-3">
                     <p className="text-xs text-[#BDD0E2]">Entry Velocity / Hr</p>
-                    <p className="text-lg font-bold text-[#22D3EE] mt-0.5">
+                    <p className="text-lg font-bold text-[#F2F7FF] mt-0.5">
                       {radar.currentRunRatePerHour.toFixed(1)}/Hr
                     </p>
                   </div>
@@ -389,7 +389,7 @@ export default function TournamentProMathDrawer({
                   </div>
                   <div className="bg-[#0D192E] border border-[#445E77] rounded-xl p-3">
                     <p className="text-xs text-[#BDD0E2]">Projected Final Pool</p>
-                    <p className="text-lg font-bold text-[#38BDF8] mt-0.5">
+                    <p className="text-lg font-bold text-[#F2F7FF] mt-0.5">
                       {formatMoney(radar.projectedFinalPrizePool)}
                     </p>
                   </div>
@@ -397,7 +397,7 @@ export default function TournamentProMathDrawer({
                     <p className="text-xs text-[#BDD0E2]">Projected Overlay</p>
                     <p
                       className={`text-lg font-bold mt-0.5 ${
-                        radar.projectedOverlayAmount > 0 ? 'text-[#22D3EE]' : 'text-[#5AA9FF]'
+                        radar.projectedOverlayAmount > 0 ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'
                       }`}
                     >
                       {formatMoney(radar.projectedOverlayAmount)}
@@ -409,13 +409,13 @@ export default function TournamentProMathDrawer({
               {/* Scenario Simulator Inputs */}
               <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <h4 className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider">
+                  <h4 className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
                     Live Scenario Parameters
                   </h4>
                   <button
                     type="button"
                     onClick={resetOverlayToLive}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF] inline-flex items-center gap-1.5 active:bg-[#1B3753]"
+                    className="px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1.5 active:bg-[#1B3753]"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     Reset Live Values
@@ -431,7 +431,7 @@ export default function TournamentProMathDrawer({
                       value={gtdInput}
                       onChange={(e) => setGtdInput(e.target.value.replace(/[^0-9]/g, ''))}
                       aria-label="Guarantee Pool Dollars"
-                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#2D53D3]"
                     />
                   </div>
                   <div>
@@ -442,7 +442,7 @@ export default function TournamentProMathDrawer({
                       value={buyinInput}
                       onChange={(e) => setBuyinInput(e.target.value.replace(/[^0-9]/g, ''))}
                       aria-label="Buy-In Amount Dollars"
-                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#2D53D3]"
                     />
                   </div>
                   <div>
@@ -453,7 +453,7 @@ export default function TournamentProMathDrawer({
                       value={entriesInput}
                       onChange={(e) => setEntriesInput(e.target.value.replace(/[^0-9]/g, ''))}
                       aria-label="Current Entries"
-                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#2D53D3]"
                     />
                   </div>
                   <div>
@@ -464,7 +464,7 @@ export default function TournamentProMathDrawer({
                       value={reentriesInput}
                       onChange={(e) => setReentriesInput(e.target.value.replace(/[^0-9]/g, ''))}
                       aria-label="Current Re-Entries"
-                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#2D53D3]"
                     />
                   </div>
                   <div>
@@ -475,7 +475,7 @@ export default function TournamentProMathDrawer({
                       value={addonAmtInput}
                       onChange={(e) => setAddonAmtInput(e.target.value.replace(/[^0-9]/g, ''))}
                       aria-label="Add-On Amount Dollars"
-                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#2D53D3]"
                     />
                   </div>
                   <div>
@@ -486,7 +486,7 @@ export default function TournamentProMathDrawer({
                       value={addonsCntInput}
                       onChange={(e) => setAddonsCntInput(e.target.value.replace(/[^0-9]/g, ''))}
                       aria-label="Add-Ons Sold"
-                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#2D53D3]"
                     />
                   </div>
                   <div>
@@ -497,7 +497,7 @@ export default function TournamentProMathDrawer({
                       value={elapsedInput}
                       onChange={(e) => setElapsedInput(e.target.value.replace(/[^0-9]/g, ''))}
                       aria-label="Elapsed Minutes"
-                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#2D53D3]"
                     />
                   </div>
                   <div>
@@ -508,7 +508,7 @@ export default function TournamentProMathDrawer({
                       value={lateRegInput}
                       onChange={(e) => setLateRegInput(e.target.value.replace(/[^0-9]/g, ''))}
                       aria-label="Late Registration Remaining Minutes"
-                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#2D53D3]"
                     />
                   </div>
                 </div>
@@ -523,7 +523,7 @@ export default function TournamentProMathDrawer({
               <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 space-y-3 print:bg-white print:border print:border-black">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2">
-                    <Vault className="w-5 h-5 text-[#22D3EE] print:text-black" />
+                    <Vault className="w-5 h-5 text-[#F2F7FF] print:text-black" />
                     <h3 className="text-sm font-bold text-[#F2F7FF] uppercase tracking-wider print:text-black">
                       Chip-Set Vault Inventory Planner
                     </h3>
@@ -532,7 +532,7 @@ export default function TournamentProMathDrawer({
                     <button
                       type="button"
                       onClick={resetInventoryDefaults}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF] inline-flex items-center gap-1.5 active:bg-[#1B3753]"
+                      className="px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1.5 active:bg-[#1B3753]"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       Reset
@@ -540,7 +540,7 @@ export default function TournamentProMathDrawer({
                     <button
                       type="button"
                       onClick={handlePrintPullSheet}
-                      className="px-3 py-1.5 rounded-lg bg-[#0C55C0] border border-[#1981EC] text-xs font-bold text-[#FFFFFF] inline-flex items-center gap-1.5 active:bg-[#0A4AA8]"
+                      className="px-3 py-1.5 rounded-lg bg-[#0C55C0] border border-[#2D53D3] text-xs font-bold text-[#FFFFFF] inline-flex items-center gap-1.5 active:bg-[#0A4AA8]"
                     >
                       <Printer className="w-3.5 h-3.5" />
                       Print Pull Sheet
@@ -557,7 +557,7 @@ export default function TournamentProMathDrawer({
                       value={invEntries}
                       onChange={(e) => setInvEntries(e.target.value.replace(/[^0-9]/g, ''))}
                       aria-label="Expected Entries"
-                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#2D53D3]"
                     />
                   </div>
                   <div>
@@ -568,7 +568,7 @@ export default function TournamentProMathDrawer({
                       value={invReentries}
                       onChange={(e) => setInvReentries(e.target.value.replace(/[^0-9]/g, ''))}
                       aria-label="Expected Re-Entries"
-                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#2D53D3]"
                     />
                   </div>
                   <div>
@@ -579,7 +579,7 @@ export default function TournamentProMathDrawer({
                       value={invStartingStack}
                       onChange={(e) => setInvStartingStack(e.target.value.replace(/[^0-9]/g, ''))}
                       aria-label="Starting Stack"
-                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#2D53D3]"
                     />
                   </div>
                   <div>
@@ -590,7 +590,7 @@ export default function TournamentProMathDrawer({
                       value={invBufferPct}
                       onChange={(e) => setInvBufferPct(e.target.value.replace(/[^0-9]/g, ''))}
                       aria-label="Safety Buffer Percent"
-                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                      className="w-full min-h-[44px] rounded-xl bg-[#132A42] border border-[#5A7590] px-3 text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#2D53D3]"
                     />
                   </div>
                 </div>
@@ -610,7 +610,7 @@ export default function TournamentProMathDrawer({
                           onClick={() => toggleDenom(chip.denom)}
                           className={`min-h-[44px] px-2 py-1.5 rounded-lg border text-xs font-bold flex flex-col items-center justify-center transition-colors ${
                             active
-                              ? 'bg-[#1981EC]/20 border-[#5AA9FF] text-[#F2F7FF]'
+                              ? 'bg-[#2D53D3]/20 border-[#2D53D3] text-[#F2F7FF]'
                               : 'bg-[#0D192E] border-[#445E77] text-[#7F97B0]'
                           }`}
                         >
@@ -634,19 +634,19 @@ export default function TournamentProMathDrawer({
                   </div>
                   <div className="bg-[#0D192E] border border-[#445E77] rounded-xl p-3 print:bg-white print:border-black">
                     <p className="text-xs text-[#BDD0E2] print:text-black">Total Chips In Play</p>
-                    <p className="text-lg font-bold text-[#86DAFF] print:text-black">
+                    <p className="text-lg font-bold text-[#F2F7FF] print:text-black">
                       {inventory.totalChipsInPlay.toLocaleString()}
                     </p>
                   </div>
                   <div className="bg-[#0D192E] border border-[#445E77] rounded-xl p-3 print:bg-white print:border-black">
                     <p className="text-xs text-[#BDD0E2] print:text-black">Total Chips Needed</p>
-                    <p className="text-lg font-bold text-[#22D3EE] print:text-black">
+                    <p className="text-lg font-bold text-[#F2F7FF] print:text-black">
                       {inventory.totalChipsRequired.toLocaleString()}
                     </p>
                   </div>
                   <div className="bg-[#0D192E] border border-[#445E77] rounded-xl p-3 print:bg-white print:border-black">
                     <p className="text-xs text-[#BDD0E2] print:text-black">Starting Racks (100/Rack)</p>
-                    <p className="text-lg font-bold text-[#5AA9FF] print:text-black">
+                    <p className="text-lg font-bold text-[#F2F7FF] print:text-black">
                       {inventory.totalRacks.toLocaleString()}
                     </p>
                   </div>
@@ -657,8 +657,8 @@ export default function TournamentProMathDrawer({
               <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl overflow-hidden print:bg-white print:border-black">
                 <div className="px-4 py-3 border-b border-[#445E77] flex items-center justify-between gap-2 print:border-black">
                   <div className="flex items-center gap-2">
-                    <Coins className="w-4 h-4 text-[#86DAFF] print:text-black" />
-                    <h4 className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider print:text-black">
+                    <Coins className="w-4 h-4 text-[#F2F7FF] print:text-black" />
+                    <h4 className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider print:text-black">
                       Vault Rack Pull Breakdown
                     </h4>
                   </div>
@@ -694,13 +694,13 @@ export default function TournamentProMathDrawer({
                           <td className="py-2.5 px-3 text-right font-mono text-[#BDD0E2] print:text-black">
                             {row.baseChipsNeeded.toLocaleString()}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono text-[#86DAFF] print:text-black">
+                          <td className="py-2.5 px-3 text-right font-mono text-[#F2F7FF] print:text-black">
                             +{row.bufferChips.toLocaleString()}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono font-bold text-[#FFFFFF] print:text-black">
                             {row.totalChipsNeeded.toLocaleString()}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono font-bold text-[#5AA9FF] print:text-black">
+                          <td className="py-2.5 px-3 text-right font-mono font-bold text-[#F2F7FF] print:text-black">
                             {row.racksNeeded.toLocaleString()}
                           </td>
                         </tr>
@@ -714,12 +714,12 @@ export default function TournamentProMathDrawer({
               <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 space-y-3 print:bg-white print:border-black">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2">
-                    <Layers className="w-4 h-4 text-[#22D3EE] print:text-black" />
-                    <h4 className="text-xs font-bold text-[#22D3EE] uppercase tracking-wider print:text-black">
+                    <Layers className="w-4 h-4 text-[#F2F7FF] print:text-black" />
+                    <h4 className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider print:text-black">
                       Color-Up Vault Reserve (25% Of Chips In Play)
                     </h4>
                   </div>
-                  <span className="px-2.5 py-1 rounded-lg bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-xs font-bold text-[#22D3EE] print:text-black print:border-black">
+                  <span className="px-2.5 py-1 rounded-lg bg-[#2D53D3]/15 border border-[#2D53D3]/40 text-xs font-bold text-[#F2F7FF] print:text-black print:border-black">
                     {inventory.colorUpReserve.totalRacks.toLocaleString()} Reserve Rack{inventory.colorUpReserve.totalRacks === 1 ? '' : 's'}
                   </span>
                 </div>
@@ -742,10 +742,10 @@ export default function TournamentProMathDrawer({
                           </p>
                         </div>
                         <div className="text-right">
-                          <p className="text-sm font-bold text-[#86DAFF] print:text-black">
+                          <p className="text-sm font-bold text-[#F2F7FF] print:text-black">
                             {res.chipsNeeded.toLocaleString()} Chips
                           </p>
-                          <p className="text-xs text-[#5AA9FF] font-semibold print:text-black">
+                          <p className="text-xs text-[#F2F7FF] font-semibold print:text-black">
                             {res.racksNeeded.toLocaleString()} Rack{res.racksNeeded === 1 ? '' : 's'}
                           </p>
                         </div>

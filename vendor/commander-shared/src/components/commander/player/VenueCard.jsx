@@ -12,7 +12,7 @@ export default function VenueCard({ venue, games = [], waitlistCounts = {} }) {
   return (
     <Link
       href={`/hub/commander/venue/${venue.id}`}
-      className="block cmd-panel cmd-corner-lights p-6 hover:shadow-[0_0_30px_rgba(34,211,238,0.3)] transition-all group"
+      className="block cmd-panel cmd-corner-lights p-6 hover:shadow-[0_0_30px_rgba(45,83,211,0.3)] transition-all group"
     >
       {/* Corner glow lights */}
       <span className="cmd-light cmd-light-tl" />
@@ -31,7 +31,7 @@ export default function VenueCard({ venue, games = [], waitlistCounts = {} }) {
               <Zap className="w-7 h-7" />
             </div>
             <div>
-              <h3 className="font-extrabold text-white text-xl tracking-wide group-hover:text-[#22D3EE] transition-colors">
+              <h3 className="font-extrabold text-white text-xl tracking-wide group-hover:text-[#F2F7FF] transition-colors">
                 {venue.name}
               </h3>
               <p className="text-sm text-[#9FB3C8] flex items-center gap-2 mt-1 font-medium">

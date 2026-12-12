@@ -1,4 +1,5 @@
 import dynamic from 'next/dynamic';
+import { legibleText } from '../../src/lib/commander/sdBlue';
 /**
  * Club Commander - Members Page
  * Full member management: list, search, quick status filters, sort, CSV import/export,
@@ -35,11 +36,11 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 
 const TIER_COLORS = {
-  daily: '#3B82F6',
-  weekly: '#22D3EE',
-  monthly: '#5AA9FF',
-  yearly: '#5AA9FF',
-  vip: '#86DAFF',
+  daily: '#2D53D3',
+  weekly: '#2D53D3',
+  monthly: '#2D53D3',
+  yearly: '#2D53D3',
+  vip: '#2D53D3',
   standard: '#BDD0E2',
 };
 const TIER_LABELS = {
@@ -51,8 +52,8 @@ const TIER_LABELS = {
   standard: 'No Plan',
 };
 const STATUS_COLORS = {
-  active: '#5AA9FF',
-  suspended: '#22D3EE',
+  active: '#2D53D3',
+  suspended: '#2D53D3',
   expired: '#9FB3C8',
   banned: '#EF4444',
 };
@@ -499,7 +500,7 @@ export default function MembersPage() {
 
         {!staff ? (
           <div style={{ minHeight: '80vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#040D18' }}>
-            <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+            <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
           </div>
         ) : (
           <div className="cmd-members min-h-screen bg-[#040D18]">
@@ -549,7 +550,7 @@ export default function MembersPage() {
               <div className="flex items-center gap-3">
                 <div className="flex-1 relative">
                   {wedgeScanning
-                    ? <Loader2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#86DAFF] animate-spin" />
+                    ? <Loader2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#F2F7FF] animate-spin" />
                     : <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9FB3C8]" />}
                   <input
                     type="text"
@@ -557,7 +558,7 @@ export default function MembersPage() {
                     onChange={(e) => setSearchInput(e.target.value)}
                     onKeyDown={handleSearchKeyDown}
                     placeholder="Search By Name, Number, Phone, Email, Or Scan QR Code..."
-                    className="w-full pl-10 pr-4 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none placeholder-[#9FB3C8]"
+                    className="w-full pl-10 pr-4 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm focus:border-[#2D53D3] focus:outline-none placeholder-[#9FB3C8]"
                   />
                 </div>
                 <SatinButton
@@ -642,7 +643,7 @@ export default function MembersPage() {
             <div className="max-w-6xl mx-auto px-4 pb-8">
               {loading ? (
                 <div className="text-center py-16">
-                  <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin mx-auto mb-2" />
+                  <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin mx-auto mb-2" />
                   <p className="text-sm text-[#BDD0E2]">Loading Members...</p>
                 </div>
               ) : membersData !== undefined && apiFailed(null, membersData) ? (
@@ -730,7 +731,7 @@ export default function MembersPage() {
                                       <span>{m.first_name} {m.last_name}</span>
                                       {isBannedOrSuspended && <ShieldAlert className="w-3.5 h-3.5 text-[#EF4444]" />}
                                     </div>
-                                    <div className="text-xs font-mono text-[#86DAFF]">{m.member_number}</div>
+                                    <div className="text-xs font-mono text-[#F2F7FF]">{m.member_number}</div>
                                   </div>
                                 </div>
                               </td>
@@ -747,13 +748,13 @@ export default function MembersPage() {
                                 >
                                   <span
                                     className="text-xs px-2 py-0.5 rounded-full font-medium"
-                                    style={{ backgroundColor: `${tierColor}20`, color: tierColor }}
+                                    style={{ backgroundColor: `${tierColor}20`, color: legibleText(tierColor) }}
                                   >
                                     {formatTierLabel(m.membership_tier)}
                                   </span>
                                   <span
                                     className="text-xs px-1.5 py-0.5 rounded-full font-medium"
-                                    style={{ backgroundColor: `${statusColor}20`, color: statusColor }}
+                                    style={{ backgroundColor: `${statusColor}20`, color: legibleText(statusColor) }}
                                   >
                                     {formatStatusLabel(m.membership_status)}
                                   </span>
@@ -769,7 +770,7 @@ export default function MembersPage() {
                                     router.push(`/commander/cashier?action=membership&member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
                                   }}
                                   className="text-sm hover:underline transition-colors"
-                                  style={{ color: isExpired ? '#EF4444' : '#BDD0E2' }}
+                                  style={{ color: legibleText(isExpired ? '#EF4444' : '#BDD0E2') }}
                                   title="Click To Renew Membership"
                                 >
                                   {expiresStr}
@@ -786,8 +787,8 @@ export default function MembersPage() {
                                   className="flex items-center gap-1.5 group hover:opacity-80 transition-opacity"
                                   title="Click To Add Time"
                                 >
-                                  <Clock className="w-3.5 h-3.5 text-[#3B82F6]" />
-                                  <span className={`text-sm font-semibold ${timeMin > 0 ? 'text-[#3B82F6]' : 'text-[#9FB3C8]'}`}>{timeStr}</span>
+                                  <Clock className="w-3.5 h-3.5 text-[#F2F7FF]" />
+                                  <span className={`text-sm font-semibold ${timeMin > 0 ? 'text-[#F2F7FF]' : 'text-[#9FB3C8]'}`}>{timeStr}</span>
                                   <span className="text-[10px] text-[#9FB3C8] opacity-0 group-hover:opacity-100 transition-opacity">+ Add</span>
                                 </button>
                               </td>
@@ -802,8 +803,8 @@ export default function MembersPage() {
                                   className="flex items-center gap-1.5 hover:opacity-80 transition-opacity"
                                   title="Click To Manage Comps"
                                 >
-                                  <DollarSign className="w-3.5 h-3.5 text-[#5AA9FF]" />
-                                  <span className={`text-sm font-semibold ${compBal > 0 ? 'text-[#5AA9FF]' : 'text-[#9FB3C8]'}`}>
+                                  <DollarSign className="w-3.5 h-3.5 text-[#F2F7FF]" />
+                                  <span className={`text-sm font-semibold ${compBal > 0 ? 'text-[#F2F7FF]' : 'text-[#9FB3C8]'}`}>
                                     ${Number(compBal).toFixed(2)}
                                   </span>
                                 </button>
@@ -817,7 +818,7 @@ export default function MembersPage() {
                                     e.stopPropagation();
                                     router.push(`/commander/members/${m.id}`);
                                   }}
-                                  className="gap-1 px-2.5 py-1.5 text-[#86DAFF] text-xs font-medium"
+                                  className="gap-1 px-2.5 py-1.5 text-[#F2F7FF] text-xs font-medium"
                                 >
                                   Full Profile <ExternalLink className="w-3 h-3" />
                                 </SatinButton>
@@ -860,13 +861,13 @@ export default function MembersPage() {
                                 <div className="flex flex-wrap items-center gap-1 mt-0.5">
                                   <span
                                     className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
-                                    style={{ backgroundColor: `${tierColor}20`, color: tierColor }}
+                                    style={{ backgroundColor: `${tierColor}20`, color: legibleText(tierColor) }}
                                   >
                                     {formatTierLabel(m.membership_tier)}
                                   </span>
                                   <span
                                     className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
-                                    style={{ backgroundColor: `${statusColor}20`, color: statusColor }}
+                                    style={{ backgroundColor: `${statusColor}20`, color: legibleText(statusColor) }}
                                   >
                                     {formatStatusLabel(m.membership_status)}
                                   </span>
@@ -877,7 +878,7 @@ export default function MembersPage() {
                               variant="secondary"
                               size="sm"
                               onClick={() => router.push(`/commander/members/${m.id}`)}
-                              className="gap-1 px-2.5 py-1.5 text-[#86DAFF] text-xs font-medium"
+                              className="gap-1 px-2.5 py-1.5 text-[#F2F7FF] text-xs font-medium"
                               aria-label={`Full Profile For ${memberName}`}
                             >
                               Full Profile <ChevronDown className="w-3.5 h-3.5 -rotate-90" />
@@ -899,7 +900,7 @@ export default function MembersPage() {
                               className="block min-h-0 p-2 text-center"
                             >
                               <div className="text-[10px] text-[#9FB3C8] mb-0.5">Time</div>
-                              <div className={`text-xs font-bold flex items-center justify-center gap-1 ${timeMin > 0 ? 'text-[#3B82F6]' : 'text-[#9FB3C8]'}`}>
+                              <div className={`text-xs font-bold flex items-center justify-center gap-1 ${timeMin > 0 ? 'text-[#F2F7FF]' : 'text-[#9FB3C8]'}`}>
                                 <Clock className="w-3 h-3" />{timeStr}
                               </div>
                             </SatinButton>
@@ -909,7 +910,7 @@ export default function MembersPage() {
                               className="block min-h-0 p-2 text-center"
                             >
                               <div className="text-[10px] text-[#9FB3C8] mb-0.5">Comps</div>
-                              <div className={`text-xs font-bold flex items-center justify-center gap-0.5 ${compBal > 0 ? 'text-[#5AA9FF]' : 'text-[#9FB3C8]'}`}>
+                              <div className={`text-xs font-bold flex items-center justify-center gap-0.5 ${compBal > 0 ? 'text-[#F2F7FF]' : 'text-[#9FB3C8]'}`}>
                                 <DollarSign className="w-3 h-3" />{Number(compBal).toFixed(2)}
                               </div>
                             </SatinButton>
@@ -962,7 +963,7 @@ export default function MembersPage() {
           <div
             role="status"
             className="fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl text-white text-sm font-semibold shadow-2xl flex items-center gap-2 max-w-sm"
-            style={{ background: toast.type === 'success' ? '#5AA9FF' : '#EF4444' }}
+            style={{ background: toast.type === 'success' ? '#2D53D3' : '#EF4444' }}
           >
             {toast.type === 'success' ? <Check className="w-4 h-4 flex-shrink-0" /> : <AlertCircle className="w-4 h-4 flex-shrink-0" />}
             <span>{toast.text}</span>

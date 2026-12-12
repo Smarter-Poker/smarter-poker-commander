@@ -24,9 +24,9 @@ const DUE_SLACK_MS = 1500;
 
 const pill = (active) => ({
   height: 44, padding: '0 12px', borderRadius: 10,
-  background: active ? 'rgba(90,169,255,0.14)' : '#132240',
-  color: active ? '#86DAFF' : '#BDD0E2',
-  border: `1px solid ${active ? 'rgba(90,169,255,0.5)' : '#445E77'}`,
+  background: active ? 'rgba(45,83,211,0.14)' : '#132240',
+  color: active ? '#F2F7FF' : '#BDD0E2',
+  border: `1px solid ${active ? 'rgba(45,83,211,0.5)' : '#445E77'}`,
   fontSize: 13, fontWeight: 700, cursor: 'pointer',
   display: 'flex', alignItems: 'center', gap: 6,
 });

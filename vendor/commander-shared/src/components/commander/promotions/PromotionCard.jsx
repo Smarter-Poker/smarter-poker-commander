@@ -5,6 +5,7 @@
 import React, { useState, useEffect } from 'react';
 import { Gift, Clock, Calendar, DollarSign, Users, Trophy, Star, Edit3, Award, Copy, Timer } from 'lucide-react';
 import { formatDateKey, isDateKey, parseDateKey } from '../../../lib/commander/businessDate';
+import { legibleText } from '../../../lib/commander/sdBlue';
 
 const PROMOTION_TYPE_LABELS = {
   high_hand: 'High Hand',
@@ -37,15 +38,15 @@ const PROMOTION_TYPE_ICONS = {
 };
 
 const PROMOTION_TYPE_COLORS = {
-  high_hand: '#22D3EE',
+  high_hand: '#2D53D3',
   bad_beat: '#EF4444',
-  splash_pot: '#1981EC',
-  happy_hour: '#22D3EE',
-  new_player: '#5AA9FF',
-  referral: '#38BDF8',
-  loyalty: '#22D3EE',
-  tournament_bonus: '#86DAFF',
-  cash_back: '#3B82F6',
+  splash_pot: '#2D53D3',
+  happy_hour: '#2D53D3',
+  new_player: '#2D53D3',
+  referral: '#2D53D3',
+  loyalty: '#2D53D3',
+  tournament_bonus: '#2D53D3',
+  cash_back: '#2D53D3',
   drawing: '#A9C4DE',
   custom: '#6B7280',
   other: '#6B7280'
@@ -53,9 +54,9 @@ const PROMOTION_TYPE_COLORS = {
 
 const STATUS_STYLES = {
   draft: { bg: 'rgba(107,114,128,0.15)', text: '#9CA3AF', border: 'rgba(107,114,128,0.3)', label: 'Draft' },
-  scheduled: { bg: 'rgba(59,130,246,0.15)', text: '#60A5FA', border: 'rgba(59,130,246,0.3)', label: 'Scheduled' },
-  active: { bg: 'rgba(134, 218, 255,0.15)', text: '#86DAFF', border: 'rgba(134, 218, 255,0.3)', label: 'Active' },
-  paused: { bg: 'rgba(34, 211, 238,0.15)', text: '#22D3EE', border: 'rgba(34, 211, 238,0.3)', label: 'Paused' },
+  scheduled: { bg: 'rgba(45,83,211,0.15)', text: '#F2F7FF', border: 'rgba(45,83,211,0.3)', label: 'Scheduled' },
+  active: { bg: 'rgba(45, 83, 211,0.15)', text: '#F2F7FF', border: 'rgba(45, 83, 211,0.3)', label: 'Active' },
+  paused: { bg: 'rgba(45, 83, 211,0.15)', text: '#F2F7FF', border: 'rgba(45, 83, 211,0.3)', label: 'Paused' },
   expired: { bg: 'rgba(239,68,68,0.15)', text: '#F87171', border: 'rgba(239,68,68,0.3)', label: 'Expired' },
   completed: { bg: 'rgba(107,114,128,0.15)', text: '#9CA3AF', border: 'rgba(107,114,128,0.3)', label: 'Completed' },
   cancelled: { bg: 'rgba(239,68,68,0.15)', text: '#F87171', border: 'rgba(239,68,68,0.3)', label: 'Cancelled' }
@@ -174,7 +175,7 @@ export default function PromotionCard({
           </div>
           <span style={{
             fontSize: 10, fontWeight: 700, padding: '3px 8px', borderRadius: 6,
-            background: statusStyle.bg, color: statusStyle.text,
+            background: statusStyle.bg, color: legibleText(statusStyle.text),
             border: `1px solid ${statusStyle.border}`,
             textTransform: 'uppercase',
           }}>
@@ -235,7 +236,7 @@ export default function PromotionCard({
             border: `1px solid ${typeColor}30`,
             display: 'flex', alignItems: 'center', justifyContent: 'center',
           }}>
-            <TypeIcon size={20} color={typeColor} />
+            <TypeIcon size={20} color={legibleText(typeColor)} />
           </div>
           {/* Name + Type */}
           <div style={{ minWidth: 0, flex: 1 }}>
@@ -246,7 +247,7 @@ export default function PromotionCard({
             }}>
               {promotion.name}
             </h3>
-            <span style={{ fontSize: 12, fontWeight: 600, color: typeColor, lineHeight: 1.2 }}>
+            <span style={{ fontSize: 12, fontWeight: 600, color: legibleText(typeColor), lineHeight: 1.2 }}>
               {PROMOTION_TYPE_LABELS[promotion.promotion_type] || titleCase(promotion.promotion_type)}
             </span>
           </div>
@@ -255,12 +256,12 @@ export default function PromotionCard({
         {/* Status + Featured */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           {promotion.is_featured && (
-            <Star size={14} color="#22D3EE" fill="#22D3EE" />
+            <Star size={14} color="#F2F7FF" fill="#2D53D3" />
           )}
           <span style={{
             fontSize: 10, fontWeight: 700, letterSpacing: 0.5,
             padding: '4px 10px', borderRadius: 20,
-            background: statusStyle.bg, color: statusStyle.text,
+            background: statusStyle.bg, color: legibleText(statusStyle.text),
             border: `1px solid ${statusStyle.border}`,
             textTransform: 'uppercase',
             whiteSpace: 'nowrap',
@@ -287,7 +288,7 @@ export default function PromotionCard({
       <div style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
         {/* Prize Row */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <DollarSign size={14} color="#86DAFF" style={{ flexShrink: 0 }} />
+          <DollarSign size={14} color="#F2F7FF" style={{ flexShrink: 0 }} />
           <span style={{ fontSize: 12, color: '#9FB3C8', flexShrink: 0 }}>Prize:</span>
           <span style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}>{formatPrize()}</span>
         </div>
@@ -295,7 +296,7 @@ export default function PromotionCard({
         {/* Date Range */}
         {(promotion.start_date || promotion.end_date) && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Calendar size={14} color="#1981EC" style={{ flexShrink: 0 }} />
+            <Calendar size={14} color="#F2F7FF" style={{ flexShrink: 0 }} />
             <span style={{ fontSize: 12, color: '#9FB3C8' }}>
               {formatDate(promotion.start_date)} - {formatDate(promotion.end_date)}
             </span>
@@ -307,13 +308,13 @@ export default function PromotionCard({
           <div style={{
             display: 'flex', alignItems: 'center', gap: 8,
             padding: '6px 10px', borderRadius: 8,
-            background: countdown.urgent ? 'rgba(239,68,68,0.1)' : 'rgba(134, 218, 255,0.08)',
-            border: `1px solid ${countdown.urgent ? 'rgba(239,68,68,0.2)' : 'rgba(134, 218, 255,0.15)'}`,
+            background: countdown.urgent ? 'rgba(239,68,68,0.1)' : 'rgba(45, 83, 211,0.08)',
+            border: `1px solid ${countdown.urgent ? 'rgba(239,68,68,0.2)' : 'rgba(45, 83, 211,0.15)'}`,
           }}>
-            <Timer size={14} color={countdown.urgent ? '#F87171' : '#86DAFF'} style={{ flexShrink: 0 }} />
+            <Timer size={14} color={legibleText(countdown.urgent ? '#F87171' : '#F2F7FF')} style={{ flexShrink: 0 }} />
             <span style={{
               fontSize: 12, fontWeight: 600,
-              color: countdown.urgent ? '#F87171' : '#86DAFF',
+              color: legibleText(countdown.urgent ? '#F87171' : '#F2F7FF'),
             }}>
               {countdown.text}
             </span>
@@ -323,7 +324,7 @@ export default function PromotionCard({
         {/* Requirements */}
         {(promotion.min_stakes || promotion.qualifying_hands) && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Trophy size={14} color="#22D3EE" style={{ flexShrink: 0 }} />
+            <Trophy size={14} color="#F2F7FF" style={{ flexShrink: 0 }} />
             <span style={{ fontSize: 12, color: '#9FB3C8' }}>
               {promotion.min_stakes && `Min Stakes: ${promotion.min_stakes}`}
               {promotion.min_stakes && promotion.qualifying_hands && ' · '}
@@ -364,12 +365,12 @@ export default function PromotionCard({
               style={{
                 flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
                 padding: '12px 16px', border: 'none', cursor: 'pointer',
-                background: 'transparent', color: '#1981EC',
+                background: 'transparent', color: '#F2F7FF',
                 fontSize: 13, fontWeight: 600,
                 transition: 'background 0.15s',
                 borderRight: '1px solid #2A4560',
               }}
-              onMouseEnter={e => e.currentTarget.style.background = 'rgba(25, 129, 236,0.08)'}
+              onMouseEnter={e => e.currentTarget.style.background = 'rgba(45, 83, 211,0.08)'}
               onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
             >
               <Edit3 size={14} />
@@ -382,12 +383,12 @@ export default function PromotionCard({
               style={{
                 flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
                 padding: '12px 16px', border: 'none', cursor: 'pointer',
-                background: 'transparent', color: '#22D3EE',
+                background: 'transparent', color: '#F2F7FF',
                 fontSize: 13, fontWeight: 600,
                 transition: 'background 0.15s',
                 borderRight: onViewAwards ? '1px solid #2A4560' : 'none',
               }}
-              onMouseEnter={e => e.currentTarget.style.background = 'rgba(34,211,238,0.08)'}
+              onMouseEnter={e => e.currentTarget.style.background = 'rgba(45,83,211,0.08)'}
               onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
             >
               <Copy size={14} />

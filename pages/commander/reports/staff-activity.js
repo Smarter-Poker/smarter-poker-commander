@@ -36,13 +36,14 @@ import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } f
 import { addDaysToKey, isDateKey } from '../../../src/lib/commander/businessDate';
 import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
 import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
+import { legibleText } from '../../../src/lib/commander/sdBlue';
 
 const TYPE_COLORS = {
-  floor_call: '#22D3EE',
+  floor_call: '#2D53D3',
   dispute: '#EF4444',
   incident: '#EF4444',
   maintenance: '#BDD0E2',
-  general: '#1981EC',
+  general: '#2D53D3',
 };
 
 function extractTableFromIncident(item) {
@@ -86,9 +87,9 @@ function fmtPct(value) {
 }
 
 const SLA_GRADE_STYLES = {
-  A: { bg: 'rgba(90, 169, 255, 0.16)', border: 'rgba(90, 169, 255, 0.45)', color: '#5AA9FF', label: 'Grade A' },
-  B: { bg: 'rgba(34, 211, 238, 0.16)', border: 'rgba(34, 211, 238, 0.45)', color: '#22D3EE', label: 'Grade B' },
-  C: { bg: 'rgba(90, 169, 255, 0.16)', border: 'rgba(90, 169, 255, 0.45)', color: '#5AA9FF', label: 'Grade C' },
+  A: { bg: 'rgba(45, 83, 211, 0.16)', border: 'rgba(45, 83, 211, 0.45)', color: '#F2F7FF', label: 'Grade A' },
+  B: { bg: 'rgba(45, 83, 211, 0.16)', border: 'rgba(45, 83, 211, 0.45)', color: '#F2F7FF', label: 'Grade B' },
+  C: { bg: 'rgba(45, 83, 211, 0.16)', border: 'rgba(45, 83, 211, 0.45)', color: '#F2F7FF', label: 'Grade C' },
   D: { bg: 'rgba(239, 68, 68, 0.16)', border: 'rgba(239, 68, 68, 0.45)', color: '#EF4444', label: 'Grade D' },
   'N/A': { bg: 'rgba(68, 94, 119, 0.25)', border: 'rgba(68, 94, 119, 0.55)', color: '#9FB3C8', label: 'No Grade' },
 };
@@ -525,7 +526,7 @@ export default function StaffActivity() {
                 onClick={handleExportCsv}
                 className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
               >
-                <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
+                <Download className="w-4 h-4 text-[#F2F7FF]" /> CSV
               </button>
               <button
                 type="button"
@@ -551,7 +552,7 @@ export default function StaffActivity() {
               type="button"
               onClick={() => setActiveTab('incidents')}
               className={`flex items-center gap-2 py-3 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
-                activeTab === 'incidents' ? 'border-[#1981EC] text-[#86DAFF]' : 'border-transparent text-[#BDD0E2] hover:text-white'
+                activeTab === 'incidents' ? 'border-[#2D53D3] text-[#F2F7FF]' : 'border-transparent text-[#BDD0E2] hover:text-white'
               }`}
             >
               <Activity size={16} /> Incidents & Floor Calls
@@ -560,7 +561,7 @@ export default function StaffActivity() {
               type="button"
               onClick={() => setActiveTab('audit')}
               className={`flex items-center gap-2 py-3 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
-                activeTab === 'audit' ? 'border-[#1981EC] text-[#86DAFF]' : 'border-transparent text-[#BDD0E2] hover:text-white'
+                activeTab === 'audit' ? 'border-[#2D53D3] text-[#F2F7FF]' : 'border-transparent text-[#BDD0E2] hover:text-white'
               }`}
             >
               <Shield size={16} /> Audit Trail
@@ -569,7 +570,7 @@ export default function StaffActivity() {
               type="button"
               onClick={() => setActiveTab('shifts')}
               className={`flex items-center gap-2 py-3 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
-                activeTab === 'shifts' ? 'border-[#1981EC] text-[#86DAFF]' : 'border-transparent text-[#BDD0E2] hover:text-white'
+                activeTab === 'shifts' ? 'border-[#2D53D3] text-[#F2F7FF]' : 'border-transparent text-[#BDD0E2] hover:text-white'
               }`}
             >
               <Clock size={16} /> Staff Shifts & Cashier Activity
@@ -578,7 +579,7 @@ export default function StaffActivity() {
               type="button"
               onClick={() => setActiveTab('floor')}
               className={`flex items-center gap-2 py-3 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
-                activeTab === 'floor' ? 'border-[#1981EC] text-[#86DAFF]' : 'border-transparent text-[#BDD0E2] hover:text-white'
+                activeTab === 'floor' ? 'border-[#2D53D3] text-[#F2F7FF]' : 'border-transparent text-[#BDD0E2] hover:text-white'
               }`}
             >
               <ClipboardList size={16} /> Floor Shift Report
@@ -621,7 +622,7 @@ export default function StaffActivity() {
               </div>
 
               {incidentsLoading ? (
-                <div className="py-12 text-center"><Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin mx-auto" /></div>
+                <div className="py-12 text-center"><Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin mx-auto" /></div>
               ) : incidentsError ? (
                 <LoadError message={incidentsError} onRetry={() => fetchIncidents()} />
               ) : filteredIncidents.length === 0 ? (
@@ -642,7 +643,7 @@ export default function StaffActivity() {
                         />
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap mb-1">
-                            <span className="text-xs font-semibold text-[#86DAFF] uppercase">
+                            <span className="text-xs font-semibold text-[#F2F7FF] uppercase">
                               {String(a.incident_type || 'general').replace(/_/g, ' ')}
                             </span>
                             {tableNum && (
@@ -665,9 +666,9 @@ export default function StaffActivity() {
                         </div>
                         <span className={`text-xs px-2.5 py-1 rounded-full capitalize shrink-0 ${
                           a.incident_status === 'open'
-                            ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
+                            ? 'bg-[#2D53D3]/20 text-[#F2F7FF]'
                             : a.incident_status === 'resolved'
-                              ? 'bg-[#5AA9FF]/20 text-[#5AA9FF]'
+                              ? 'bg-[#2D53D3]/20 text-[#F2F7FF]'
                               : 'bg-[#132A42] text-[#BDD0E2]'
                         }`}>
                           {a.incident_status || 'logged'}
@@ -723,7 +724,7 @@ export default function StaffActivity() {
               </div>
 
               {shiftLoading ? (
-                <div className="py-16 text-center"><Loader2 className="w-7 h-7 text-[#86DAFF] animate-spin mx-auto" /></div>
+                <div className="py-16 text-center"><Loader2 className="w-7 h-7 text-[#F2F7FF] animate-spin mx-auto" /></div>
               ) : shiftError ? (
                 <LoadError message={shiftError} onRetry={() => fetchShiftSummary()} />
               ) : (
@@ -748,7 +749,7 @@ export default function StaffActivity() {
                       className="p-3.5 text-xl"
                       label="Volume Processed"
                       value={fmtMoney(shiftTotals.total_volume)}
-                      color="#5AA9FF"
+                      color="#F2F7FF"
                     />
                     <CommanderMetricCard
                       className="p-3.5 text-xl"
@@ -777,13 +778,13 @@ export default function StaffActivity() {
                           {shiftStaff.map((s) => (
                             <tr key={s.staff_id} className="hover:bg-[#132A42]/30">
                               <td className="p-3 font-semibold text-white">{s.display_name}</td>
-                              <td className="p-3 text-[#86DAFF] capitalize">{s.role}</td>
+                              <td className="p-3 text-[#F2F7FF] capitalize">{s.role}</td>
                               <td className="p-3 text-right text-[#F2F7FF]">{s.shifts_count}</td>
                               <td className="p-3 text-right text-white font-semibold">{s.hours_clocked}h</td>
                               <td className="p-3 text-right text-[#F2F7FF]">{s.transactions_processed}</td>
-                              <td className="p-3 text-right text-[#5AA9FF] font-semibold">{fmtMoney(s.volume_processed)}</td>
+                              <td className="p-3 text-right text-[#F2F7FF] font-semibold">{fmtMoney(s.volume_processed)}</td>
                               <td className="p-3 text-right text-[#EF4444] font-semibold">{s.voids_processed}</td>
-                              <td className="p-3 text-right text-[#22D3EE]">{s.incidents_resolved}</td>
+                              <td className="p-3 text-right text-[#F2F7FF]">{s.incidents_resolved}</td>
                             </tr>
                           ))}
                           {shiftStaff.length === 0 && (
@@ -808,7 +809,7 @@ export default function StaffActivity() {
             <div className="px-4 py-3.5 bg-[#0D192E] border-b border-[#445E77] flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-[#132240] border border-[#1E3A5F] flex items-center justify-center shrink-0">
-                  <Award className="w-5 h-5 text-[#22D3EE]" />
+                  <Award className="w-5 h-5 text-[#F2F7FF]" />
                 </div>
                 <div>
                   <h2 className="text-sm font-bold text-white">Staff And Floor SLA Scorecards</h2>
@@ -825,7 +826,7 @@ export default function StaffActivity() {
                     onClick={() => setSlaWindowDays(opt.days)}
                     className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold border transition-colors ${
                       slaWindowDays === opt.days
-                        ? 'bg-[#1981EC] border-[#5AA9FF] text-white'
+                        ? 'bg-[#2D53D3] border-[#2D53D3] text-white'
                         : 'bg-[#132240] border-[#445E77] text-[#A9BDD1] hover:text-white'
                     }`}
                   >
@@ -838,7 +839,7 @@ export default function StaffActivity() {
             <div className="p-4 space-y-4">
               {slaLoading ? (
                 <div className="py-10 text-center">
-                  <Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin mx-auto" />
+                  <Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin mx-auto" />
                 </div>
               ) : slaError ? (
                 <LoadError message={slaError} onRetry={() => fetchSlaScorecards()} />
@@ -854,28 +855,28 @@ export default function StaffActivity() {
                       className="p-3.5 text-xl"
                       label="Avg Response Time"
                       value={fmtSlaDuration(slaSummary?.avg_floor_call_sla_sec)}
-                      color="#22D3EE"
+                      color="#F2F7FF"
                       labelFirst
                     />
                     <CommanderMetricCard
                       className="p-3.5 text-xl"
                       label="Venue SLA Grade"
                       value={venueSlaGrade.label}
-                      color={venueSlaGrade.color}
+                      color={legibleText(venueSlaGrade.color)}
                       labelFirst
                     />
                     <CommanderMetricCard
                       className="p-3.5 text-xl"
                       label="Total Downs Dealt"
                       value={asNumber(slaSummary?.total_downs_dealt, 0)}
-                      color="#86DAFF"
+                      color="#F2F7FF"
                       labelFirst
                     />
                     <CommanderMetricCard
                       className="p-3.5 text-xl"
                       label="Avg Cage Accuracy"
                       value={fmtPct(slaSummary?.avg_cage_accuracy_pct)}
-                      color="#5AA9FF"
+                      color="#F2F7FF"
                       labelFirst
                     />
                   </div>
@@ -900,11 +901,11 @@ export default function StaffActivity() {
                             const gradeMeta = SLA_GRADE_STYLES[row.sla_grade] || SLA_GRADE_STYLES['N/A'];
                             const hasAcc = row.cage_accuracy_pct !== null && row.cage_accuracy_pct !== undefined;
                             const acc = asNumber(row.cage_accuracy_pct, 0);
-                            const accColor = !hasAcc ? '#9FB3C8' : acc >= 98 ? '#5AA9FF' : acc >= 90 ? '#22D3EE' : '#EF4444';
+                            const accColor = !hasAcc ? '#9FB3C8' : acc >= 98 ? '#2D53D3' : acc >= 90 ? '#2D53D3' : '#EF4444';
                             return (
                               <tr key={row.staff_id} className="hover:bg-[#132240]/60">
                                 <td className="p-3 font-semibold text-white">{row.display_name}</td>
-                                <td className="p-3 text-[#86DAFF] capitalize">{row.role}</td>
+                                <td className="p-3 text-[#F2F7FF] capitalize">{row.role}</td>
                                 <td className="p-3 text-right font-mono text-[#F2F7FF]">
                                   {fmtSlaDuration(row.avg_floor_call_sla_sec)}
                                 </td>
@@ -914,13 +915,13 @@ export default function StaffActivity() {
                                     style={{
                                       background: gradeMeta.bg,
                                       border: `1px solid ${gradeMeta.border}`,
-                                      color: gradeMeta.color,
+                                      color: legibleText(gradeMeta.color),
                                     }}
                                   >
                                     {gradeMeta.label}
                                   </span>
                                 </td>
-                                <td className="p-3 text-right font-semibold text-[#86DAFF]">
+                                <td className="p-3 text-right font-semibold text-[#F2F7FF]">
                                   {asNumber(row.downs_dealt, 0)}
                                 </td>
                                 <td className="p-3 text-right text-[#A9BDD1]">
@@ -929,7 +930,7 @@ export default function StaffActivity() {
                                 <td className="p-3 text-right text-[#A9BDD1]">
                                   {fmtPct(row.punctuality_pct)}
                                 </td>
-                                <td className="p-3 text-right font-semibold" style={{ color: accColor }}>
+                                <td className="p-3 text-right font-semibold" style={{ color: legibleText(accColor) }}>
                                   {fmtPct(row.cage_accuracy_pct)}
                                 </td>
                               </tr>

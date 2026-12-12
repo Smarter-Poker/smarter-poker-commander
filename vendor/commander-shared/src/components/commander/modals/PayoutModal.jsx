@@ -193,13 +193,13 @@ export default function PayoutModal({
           <div className="grid grid-cols-2 gap-4">
             <div className="p-4 bg-[#0C55C0]/10 rounded-lg">
               <p className="text-sm text-[#9FB3C8]">Prize Pool</p>
-              <p className="text-2xl font-bold text-[#86DAFF]">
+              <p className="text-2xl font-bold text-[#F2F7FF]">
                 ${prizePool.toLocaleString()}
               </p>
             </div>
-            <div className="p-4 bg-[#22D3EE]/10 rounded-lg">
+            <div className="p-4 bg-[#2D53D3]/10 rounded-lg">
               <p className="text-sm text-[#9FB3C8]">Entries</p>
-              <p className="text-2xl font-bold text-[#22D3EE]">
+              <p className="text-2xl font-bold text-[#F2F7FF]">
                 {entries.length || tournament.current_entries || 0}
               </p>
             </div>
@@ -219,7 +219,7 @@ export default function PayoutModal({
                     setCustomPayouts({});
                   }}
                   className={`w-10 h-10 rounded-lg font-medium transition-colors ${payingPlaces === num
-                    ? 'bg-[#22D3EE] text-white'
+                    ? 'bg-[#2D53D3] text-white'
                     : 'bg-[#0D192E] text-white hover:bg-[#132240]'
                     }`}
                 >
@@ -235,7 +235,7 @@ export default function PayoutModal({
               <label className="text-sm font-medium text-white">
                 Payout Structure
               </label>
-              <span className={`text-sm font-medium ${Math.abs(totalPercentage - 100) > 0.5 ? 'text-[#EF4444]' : 'text-[#86DAFF]'
+              <span className={`text-sm font-medium ${Math.abs(totalPercentage - 100) > 0.5 ? 'text-[#EF4444]' : 'text-[#F2F7FF]'
                 }`}>
                 Total: {totalPercentage.toFixed(1)}%
               </span>
@@ -253,7 +253,7 @@ export default function PayoutModal({
                       }`}
                   >
                     <div className="w-8 h-8 bg-[#0B1426] rounded-full flex items-center justify-center">
-                      <Trophy className={`w-4 h-4 ${payout.position === 1 ? 'text-[#22D3EE]' :
+                      <Trophy className={`w-4 h-4 ${payout.position === 1 ? 'text-[#F2F7FF]' :
                         payout.position === 2 ? 'text-[#8FA6BE]' :
                           payout.position === 3 ? 'text-[#0E7490]' :
                             'text-[#9FB3C8]'
@@ -262,7 +262,7 @@ export default function PayoutModal({
 
                     <div className="flex-1">
                       <div className="flex items-center gap-2">
-                        <span className="font-semibold text-[#86DAFF] text-lg">
+                        <span className="font-semibold text-[#F2F7FF] text-lg">
                           {payout.position}{payout.position === 1 ? 'st' : payout.position === 2 ? 'nd' : payout.position === 3 ? 'rd' : 'th'}
                         </span>
                         {finisher && (
@@ -285,7 +285,7 @@ export default function PayoutModal({
                     <span className="text-sm text-[#9FB3C8] w-6">%</span>
 
                     <div className="w-24 text-right">
-                      <span className="font-semibold text-[#86DAFF] text-lg">
+                      <span className="font-semibold text-[#F2F7FF] text-lg">
                         ${payout.amount.toLocaleString()}
                       </span>
                     </div>

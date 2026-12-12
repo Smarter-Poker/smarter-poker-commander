@@ -98,14 +98,14 @@ describe('Dealer Rotation page has a single advance path', () => {
     const panel = read('src/components/commander/dealers/PushStringPanel.jsx');
     expect(panel).toMatch(/aria-current=\{isFocusedSlot \? 'location' : undefined\}/);
     expect(panel).toMatch(/scrollIntoView\(/);
-    expect(panel).toMatch(/outline-\[#1981EC\]/);
+    expect(panel).toMatch(/outline-\[#2D53D3\]/);
   });
 
   it('keeps every push control at least 44px tall', () => {
     const panel = read('src/components/commander/dealers/PushStringPanel.jsx');
     expect(panel).toMatch(/aria-label="Refresh Push String"\s+className="inline-flex h-11 w-11 /);
     expect(panel).toMatch(/onClick=\{handleAdvanceClick\}\s+disabled=\{!canAdvance\}\s+className="inline-flex min-h-\[44px\]/);
-    expect(panel).toMatch(/className="min-h-\[44px\] rounded-lg bg-\[#22D3EE\][^"]*"\s*>\s*Advance Now/);
+    expect(panel).toMatch(/className="min-h-\[44px\] rounded-lg bg-\[#2D53D3\][^"]*"\s*>\s*Advance Now/);
     expect(page).not.toMatch(/height: 40,/);
   });
 });

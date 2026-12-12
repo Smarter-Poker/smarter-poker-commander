@@ -36,14 +36,15 @@ import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { businessDateKey } from '../../../lib/commander/businessDate';
 import { useBusinessDate } from '../../../hooks/useVenueTimeZone';
 import { formatClientDateTime } from '../../../hooks/useClientNow';
+import { legibleText } from '../../../lib/commander/sdBlue';
 import LoadError from '../shared/LoadError';
 import { canDo } from '../../../lib/commander/promotionRoles';
 
 export const JACKPOT_POOL_DEFS = [
-  { key: 'primary_bbj', label: 'Primary Bad Beat', accent: '#22D3EE' },
-  { key: 'backup_bbj', label: 'Backup Seed Pool', accent: '#86DAFF' },
-  { key: 'high_hand_pool', label: 'High Hand Fund', accent: '#5AA9FF' },
-  { key: 'splash_pot_pool', label: 'Splash Pot Fund', accent: '#1981EC' },
+  { key: 'primary_bbj', label: 'Primary Bad Beat', accent: '#2D53D3' },
+  { key: 'backup_bbj', label: 'Backup Seed Pool', accent: '#2D53D3' },
+  { key: 'high_hand_pool', label: 'High Hand Fund', accent: '#2D53D3' },
+  { key: 'splash_pot_pool', label: 'Splash Pot Fund', accent: '#2D53D3' },
 ];
 
 export const LEDGER_ACTION_DEFS = [
@@ -136,15 +137,15 @@ export function applyJackpotLedgerEntry(pools = {}, entry = {}) {
 
 function getActionBadgeClasses(entryType) {
   if (entryType === 'drop') {
-    return 'bg-[#0C55C0]/15 border border-[#5AA9FF]/40 text-[#5AA9FF]';
+    return 'bg-[#0C55C0]/15 border border-[#2D53D3]/40 text-[#F2F7FF]';
   }
   if (entryType === 'seed') {
-    return 'bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE]';
+    return 'bg-[#2D53D3]/15 border border-[#2D53D3]/40 text-[#F2F7FF]';
   }
   if (entryType === 'payout') {
     return 'bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444]';
   }
-  return 'bg-[#1981EC]/15 border border-[#86DAFF]/40 text-[#86DAFF]';
+  return 'bg-[#2D53D3]/15 border border-[#2D53D3]/40 text-[#F2F7FF]';
 }
 
 export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
@@ -362,7 +363,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
       {/* Header Row With Total Promo Reserves Badge & Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 flex-wrap">
-          <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#0C55C0]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-bold">
+          <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#0C55C0]/15 border border-[#2D53D3]/40 text-[#F2F7FF] text-xs font-bold">
             <ShieldCheck className="w-4 h-4" />
             Total Promo Reserves: {formatMoney(totalPromoFunds)}
           </span>
@@ -380,7 +381,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
             disabled={filteredEntries.length === 0}
             className="min-h-[40px] px-3 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 hover:text-[#F2F7FF] disabled:opacity-50"
           >
-            <Download className="w-4 h-4 text-[#86DAFF]" />
+            <Download className="w-4 h-4 text-[#F2F7FF]" />
             Export Ledger CSV
           </button>
           <button
@@ -390,7 +391,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
             className="min-h-[40px] px-3 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 hover:text-[#F2F7FF] disabled:opacity-50"
             aria-label="Refresh Jackpot Pool Ledger"
           >
-            <RefreshCw className={`w-4 h-4 text-[#22D3EE] ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-4 h-4 text-[#F2F7FF] ${loading ? 'animate-spin' : ''}`} />
             Refresh
           </button>
         </div>
@@ -402,7 +403,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
         <div
           className={`px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
             feedback.type === 'success'
-              ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+              ? 'bg-[#0C55C0]/15 border-[#2D53D3]/40 text-[#F2F7FF]'
               : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
           }`}
         >
@@ -425,14 +426,14 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
               type="button"
               onClick={() => setPool(def.key)}
               className={`text-left rounded-xl p-3.5 bg-[#040D18] border transition-colors ${
-                isSelected ? 'border-[#22D3EE]' : 'border-[#2A4560] hover:border-[#445E77]'
+                isSelected ? 'border-[#2D53D3]' : 'border-[#2A4560] hover:border-[#445E77]'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[#9FB3C8] uppercase tracking-wider">
                   {def.label}
                 </span>
-                <Vault className="w-4 h-4 shrink-0" style={{ color: def.accent }} />
+                <Vault className="w-4 h-4 shrink-0" style={{ color: legibleText(def.accent) }} />
               </div>
               <p className="text-xl font-extrabold font-mono text-[#F2F7FF] mt-1.5">
                 {formatMoney(pools[def.key])}
@@ -458,7 +459,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
             onClick={() => setActiveTab(tab.id)}
             className={`min-h-[38px] px-3.5 rounded-lg text-xs font-bold border transition-colors ${
               activeTab === tab.id
-                ? 'bg-[#22D3EE] text-[#040D18] border-[#22D3EE]'
+                ? 'bg-[#2D53D3] text-white border-[#2D53D3]'
                 : 'bg-[#132A42] text-[#BDD0E2] border-[#445E77] hover:text-[#F2F7FF]'
             }`}
           >
@@ -479,7 +480,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
               <span
                 className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${
                   previewResult.ok
-                    ? 'bg-[#132A42] border-[#22D3EE]/40 text-[#86DAFF]'
+                    ? 'bg-[#132A42] border-[#2D53D3]/40 text-[#F2F7FF]'
                     : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
                 }`}
               >
@@ -502,7 +503,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
                 id="jackpot-pool-select"
                 value={pool}
                 onChange={(e) => setPool(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-[#132A42] border border-[#445E77] text-sm text-[#F2F7FF] focus:border-[#22D3EE] focus:outline-none"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#132A42] border border-[#445E77] text-sm text-[#F2F7FF] focus:border-[#2D53D3] focus:outline-none"
               >
                 {JACKPOT_POOL_DEFS.map((def) => (
                   <option key={def.key} value={def.key}>
@@ -523,7 +524,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
                 id="jackpot-action-select"
                 value={entryType}
                 onChange={(e) => setEntryType(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-[#132A42] border border-[#445E77] text-sm text-[#F2F7FF] focus:border-[#22D3EE] focus:outline-none"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#132A42] border border-[#445E77] text-sm text-[#F2F7FF] focus:border-[#2D53D3] focus:outline-none"
               >
                 {LEDGER_ACTION_DEFS.map((act) => (
                   <option key={act.value} value={act.value}>
@@ -545,7 +546,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
                   id="jackpot-target-select"
                   value={targetPool}
                   onChange={(e) => setTargetPool(e.target.value)}
-                  className="w-full min-h-[44px] px-3 rounded-xl bg-[#132A42] border border-[#445E77] text-sm text-[#F2F7FF] focus:border-[#22D3EE] focus:outline-none"
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-[#132A42] border border-[#445E77] text-sm text-[#F2F7FF] focus:border-[#2D53D3] focus:outline-none"
                 >
                   {JACKPOT_POOL_DEFS.filter((d) => d.key !== pool).map((def) => (
                     <option key={def.key} value={def.key}>
@@ -572,7 +573,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder="0.00"
-                className="w-full min-h-[44px] px-3 rounded-xl bg-[#132A42] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#22D3EE] focus:outline-none"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#132A42] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#2D53D3] focus:outline-none"
               />
             </div>
 
@@ -590,7 +591,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="E.g., Shift 2 Promo Drop Or BBJ Reseed"
-                className="w-full min-h-[44px] px-3 rounded-xl bg-[#132A42] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#22D3EE] focus:outline-none"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#132A42] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#2D53D3] focus:outline-none"
               />
             </div>
           </div>
@@ -600,7 +601,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
               type="submit"
               disabled={!isManagerRole || submitting || !amount || Number(amount) <= 0}
               title={isManagerRole ? undefined : 'Manager Role Required To Post Entries'}
-              className="min-h-[44px] px-5 rounded-xl bg-[#0C55C0] hover:bg-[#1981EC] text-[#F2F7FF] text-sm font-bold flex items-center gap-2 disabled:opacity-50 transition-colors"
+              className="min-h-[44px] px-5 rounded-xl bg-[#0C55C0] hover:bg-[#2D53D3] text-[#F2F7FF] text-sm font-bold flex items-center gap-2 disabled:opacity-50 transition-colors"
             >
               {submitting ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -630,7 +631,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
                 onClick={() => setFilterPool('all')}
                 className={`px-2.5 py-1 rounded-lg text-xs font-semibold border ${
                   filterPool === 'all'
-                    ? 'bg-[#22D3EE] text-[#040D18] border-[#22D3EE]'
+                    ? 'bg-[#2D53D3] text-white border-[#2D53D3]'
                     : 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]'
                 }`}
               >
@@ -643,7 +644,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
                   onClick={() => setFilterPool(def.key)}
                   className={`px-2.5 py-1 rounded-lg text-xs font-semibold border ${
                     filterPool === def.key
-                      ? 'bg-[#22D3EE] text-[#040D18] border-[#22D3EE]'
+                      ? 'bg-[#2D53D3] text-white border-[#2D53D3]'
                       : 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]'
                   }`}
                 >
@@ -655,7 +656,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
 
           {loading ? (
             <div className="py-10 flex items-center justify-center">
-              <Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin" />
+              <Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin" />
             </div>
           ) : filteredEntries.length === 0 ? (
             <div className="py-8 text-center text-sm text-[#9FB3C8]">
@@ -684,7 +685,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
                       <td className="px-3.5 py-2.5 text-[#F2F7FF] font-semibold whitespace-nowrap">
                         {POOL_LABEL_MAP[row.pool] || row.pool}
                         {row.target_pool && (
-                          <span className="text-[#86DAFF]">
+                          <span className="text-[#F2F7FF]">
                             {' '}To {POOL_LABEL_MAP[row.target_pool] || row.target_pool}
                           </span>
                         )}
@@ -703,8 +704,8 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
                           row.entry_type === 'payout'
                             ? 'text-[#EF4444]'
                             : row.entry_type === 'transfer'
-                              ? 'text-[#86DAFF]'
-                              : 'text-[#5AA9FF]'
+                              ? 'text-[#F2F7FF]'
+                              : 'text-[#F2F7FF]'
                         }`}
                       >
                         {row.entry_type === 'payout' ? '-' : row.entry_type === 'transfer' ? '' : '+'}

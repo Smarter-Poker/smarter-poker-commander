@@ -8,6 +8,7 @@ import { X, Check, UserPlus, PhoneCall, Smartphone, ArrowRightLeft, Footprints, 
 import { isSamePlayer, normalizePlayerPhone } from '../../../lib/commander/playerIdentity';
 
 import { choiceKey as gameKey, parseGameLabel, gameChoiceTitles, gameLabelFromParts } from '../../../lib/commander/waitlistGameChoices';
+import { legibleText } from '../../../lib/commander/sdBlue';
 
 const SIGNUP_SOURCES = [
   { id: 'walk_in', label: 'Walk-In', icon: Footprints, hint: 'In-Room Arrival' },
@@ -107,7 +108,7 @@ export default function AddPlayerModal({
     });
   };
 
-  const accent = custom.accentColor || '#86DAFF';
+  const accent = custom.accentColor || '#2D53D3';
   const border = custom.borderColor || '#2A4560';
   const text = custom.textColor || '#F2F7FF';
 
@@ -159,7 +160,7 @@ export default function AddPlayerModal({
     background: '#0F2236',
     border: `1px solid ${border}`,
     borderRadius: '6px',
-    color: text,
+    color: legibleText(text),
     fontSize: '14px',
     outline: 'none',
     boxSizing: 'border-box'
@@ -184,8 +185,8 @@ export default function AddPlayerModal({
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <UserPlus size={18} color={accent} />
-            <h3 style={{ fontSize: '17px', fontWeight: 700, color: accent, margin: 0 }}>
+            <UserPlus size={18} color={legibleText(accent)} />
+            <h3 style={{ fontSize: '17px', fontWeight: 700, color: legibleText(accent), margin: 0 }}>
               Add Player To Waitlist
             </h3>
           </div>
@@ -207,7 +208,7 @@ export default function AddPlayerModal({
         <form onSubmit={handleSubmit}>
           <fieldset disabled={submitting || Boolean(outcomes)} style={{ border: 0, margin: 0, padding: 0, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div>
-            <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: text, marginBottom: '4px' }}>
+            <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: legibleText(text), marginBottom: '4px' }}>
               Player Name *
             </label>
             <input
@@ -222,7 +223,7 @@ export default function AddPlayerModal({
           </div>
 
           <div>
-            <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: text, marginBottom: '4px' }}>
+            <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: legibleText(text), marginBottom: '4px' }}>
               Phone Number <span style={{ color: '#9FB3C8', fontWeight: 400 }}>(For SMS Alerts)</span>
             </label>
             <input
@@ -236,7 +237,7 @@ export default function AddPlayerModal({
 
           {/* Signup Source Selector */}
           <div>
-            <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: text, marginBottom: '6px' }}>
+            <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: legibleText(text), marginBottom: '6px' }}>
               Signup Source
             </label>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(90px, 1fr))', gap: '6px' }}>
@@ -253,7 +254,7 @@ export default function AddPlayerModal({
                       padding: '8px 6px', borderRadius: '6px', fontSize: '12px', fontWeight: 700,
                       cursor: 'pointer',
                       background: active ? accent : '#0F2236',
-                      color: active ? '#040D18' : '#BDD0E2',
+                      color: legibleText(active ? '#040D18' : '#BDD0E2'),
                       border: `1px solid ${active ? accent : border}`
                     }}
                   >
@@ -273,10 +274,10 @@ export default function AddPlayerModal({
             <div style={{
               display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px',
               padding: '10px', borderRadius: '8px', background: '#0F2236',
-              border: '1px solid rgba(34,211,238,0.35)'
+              border: '1px solid rgba(45,83,211,0.35)'
             }}>
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#22D3EE', marginBottom: '4px' }}>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#F2F7FF', marginBottom: '4px' }}>
                   Current Table
                 </label>
                 <input
@@ -289,7 +290,7 @@ export default function AddPlayerModal({
                 />
               </div>
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#22D3EE', marginBottom: '4px' }}>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#F2F7FF', marginBottom: '4px' }}>
                   Current Seat
                 </label>
                 <input
@@ -308,7 +309,7 @@ export default function AddPlayerModal({
           {/* Multi-Game Selection */}
           <div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-              <label style={{ fontSize: '13px', fontWeight: 600, color: text }}>
+              <label style={{ fontSize: '13px', fontWeight: 600, color: legibleText(text) }}>
                 Games &amp; Stakes ({selectedGames.length} Selected)
               </label>
               <span style={{ fontSize: '11px', color: '#9FB3C8' }}>
@@ -329,7 +330,7 @@ export default function AddPlayerModal({
                       padding: '8px 12px', borderRadius: '6px', fontSize: '13px', fontWeight: 700,
                       cursor: 'pointer',
                       background: isOn ? accent : '#0F2236',
-                      color: isOn ? '#040D18' : text,
+                      color: legibleText(isOn ? '#040D18' : text),
                       border: `1px solid ${isOn ? accent : border}`
                     }}
                   >
@@ -343,7 +344,7 @@ export default function AddPlayerModal({
 
           {/* Notes */}
           <div>
-            <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: text, marginBottom: '4px' }}>
+            <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: legibleText(text), marginBottom: '4px' }}>
               Floor Notes <span style={{ color: '#9FB3C8', fontWeight: 400 }}>(Optional)</span>
             </label>
             <input

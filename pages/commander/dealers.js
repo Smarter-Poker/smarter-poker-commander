@@ -144,11 +144,11 @@ function DealerCard({
   const isArchived = dealer.is_active === false;
 
   return (
-    <div className={`cmd-panel p-4 ${isOverdue ? 'border-[#EF4444]' : isWarning ? 'border-[#22D3EE]' : ''}`}>
+    <div className={`cmd-panel p-4 ${isOverdue ? 'border-[#EF4444]' : isWarning ? 'border-[#2D53D3]' : ''}`}>
       <div className="flex items-start justify-between gap-2 mb-3">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-12 h-12 bg-[#0C55C0]/15 rounded-full flex items-center justify-center flex-shrink-0">
-            <Users className="w-6 h-6 text-[#86DAFF]" />
+            <Users className="w-6 h-6 text-[#F2F7FF]" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
@@ -159,12 +159,12 @@ function DealerCard({
                 </span>
               )}
               {isWarning && (
-                <span className="px-2 py-0.5 rounded text-xs font-bold bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40">
+                <span className="px-2 py-0.5 rounded text-xs font-bold bg-[#2D53D3]/15 text-[#F2F7FF] border border-[#2D53D3]/40">
                   Push Soon
                 </span>
               )}
               {isOnBreak && (
-                <span className="px-2 py-0.5 rounded text-xs font-bold bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40">
+                <span className="px-2 py-0.5 rounded text-xs font-bold bg-[#2D53D3]/15 text-[#F2F7FF] border border-[#2D53D3]/40">
                   On Break
                 </span>
               )}
@@ -189,7 +189,7 @@ function DealerCard({
             <Star
               key={level}
               className={`w-4 h-4 ${level <= (dealer.skill_level || 3)
-                ? 'text-[#22D3EE] fill-[#22D3EE]'
+                ? 'text-[#F2F7FF] fill-[#F2F7FF]'
                 : 'text-[#445E77]'
                 }`}
             />
@@ -201,7 +201,7 @@ function DealerCard({
         {normalizeCertList(dealer.certified_games).map(game => (
           <span
             key={game}
-            className="px-2 py-0.5 bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30 text-xs font-semibold rounded"
+            className="px-2 py-0.5 bg-[#2D53D3]/15 text-[#F2F7FF] border border-[#2D53D3]/30 text-xs font-semibold rounded"
           >
             {game.toUpperCase()}
           </span>
@@ -209,23 +209,23 @@ function DealerCard({
       </div>
 
       {dealer.current_table && (
-        <div className="bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-lg p-2.5 mb-3 flex items-center justify-between gap-2">
+        <div className="bg-[#0C55C0]/10 border border-[#2D53D3]/30 rounded-lg p-2.5 mb-3 flex items-center justify-between gap-2">
           <div>
-            <p className="text-sm text-[#86DAFF] font-semibold">
+            <p className="text-sm text-[#F2F7FF] font-semibold">
               Table {dealer.current_table}{dealer.current_game_label ? ` · ${dealer.current_game_label}` : ''}
             </p>
             <p className="text-xs text-[#BDD0E2]">
               Since {formatClientTime(dealer.rotation_started, { hour: 'numeric', minute: '2-digit' })}
             </p>
           </div>
-          <span className={`text-sm font-bold ${isOverdue ? 'text-[#EF4444]' : isWarning ? 'text-[#22D3EE]' : 'text-[#F2F7FF]'}`}>
+          <span className={`text-sm font-bold ${isOverdue ? 'text-[#EF4444]' : isWarning ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
             {minsInDown}m
           </span>
         </div>
       )}
 
       {isOnBreak && dealer.break_started_at && (
-        <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-lg p-2.5 mb-3 text-xs text-[#22D3EE] font-medium">
+        <div className="bg-[#2D53D3]/10 border border-[#2D53D3]/30 rounded-lg p-2.5 mb-3 text-xs text-[#F2F7FF] font-medium">
           On Break For {minutesSince(dealer.break_started_at, nowMs)}m
         </div>
       )}
@@ -249,7 +249,7 @@ function DealerCard({
                 type="button"
                 disabled={busy}
                 onClick={() => onReturn(dealer)}
-                className="min-h-[40px] px-3 py-2 rounded-lg text-xs font-semibold bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/40 hover:bg-[#5AA9FF]/25 flex items-center gap-1"
+                className="min-h-[40px] px-3 py-2 rounded-lg text-xs font-semibold bg-[#2D53D3]/15 text-[#F2F7FF] border border-[#2D53D3]/40 hover:bg-[#2D53D3]/25 flex items-center gap-1"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 {isOffDuty ? 'Clock On' : 'Return'}
@@ -259,7 +259,7 @@ function DealerCard({
                 type="button"
                 disabled={busy}
                 onClick={() => onBreak(dealer)}
-                className="min-h-[40px] px-3 py-2 rounded-lg text-xs font-semibold bg-[#22D3EE]/10 text-[#22D3EE] border border-[#22D3EE]/35 hover:bg-[#22D3EE]/20 flex items-center gap-1"
+                className="min-h-[40px] px-3 py-2 rounded-lg text-xs font-semibold bg-[#2D53D3]/10 text-[#F2F7FF] border border-[#2D53D3]/35 hover:bg-[#2D53D3]/20 flex items-center gap-1"
               >
                 <Coffee className="w-3.5 h-3.5" />
                 Break
@@ -395,7 +395,7 @@ function AddDealerModal({ onSubmit, onClose, dealer = null }) {
                   type="button"
                   onClick={() => setFormData(prev => ({ ...prev, skill_level: level }))}
                   className={`flex-1 py-3 rounded-lg border text-sm font-medium transition-colors ${formData.skill_level === level
-                    ? 'border-[#22D3EE] bg-[#22D3EE]/15 text-[#22D3EE]'
+                    ? 'border-[#2D53D3] bg-[#2D53D3]/15 text-[#F2F7FF]'
                     : 'border-[#445E77] text-[#BDD0E2]'
                     }`}
                 >
@@ -414,7 +414,7 @@ function AddDealerModal({ onSubmit, onClose, dealer = null }) {
                   type="button"
                   onClick={() => toggleCertification(cert.value)}
                   className={`px-3 py-2 rounded-lg border text-sm font-medium transition-colors ${formData.certified_games.includes(cert.value)
-                    ? 'border-[#5AA9FF] bg-[#5AA9FF]/15 text-[#5AA9FF]'
+                    ? 'border-[#2D53D3] bg-[#2D53D3]/15 text-[#F2F7FF]'
                     : 'border-[#445E77] text-[#BDD0E2]'
                     }`}
                 >
@@ -483,7 +483,7 @@ function RotateModal({ dealer, tables, onSubmit, onClose }) {
         <div className="mb-4">
           <p className="text-[#BDD0E2]">Moving: <strong className="text-white">{dealer.name}</strong></p>
           {dealer.current_table && (
-            <p className="text-sm text-[#86DAFF]">From Table {dealer.current_table}</p>
+            <p className="text-sm text-[#F2F7FF]">From Table {dealer.current_table}</p>
           )}
         </div>
 
@@ -495,7 +495,7 @@ function RotateModal({ dealer, tables, onSubmit, onClose }) {
             <button
               type="button"
               onClick={() => setShowAllTables(!showAllTables)}
-              className="text-xs font-semibold text-[#86DAFF] hover:underline"
+              className="text-xs font-semibold text-[#F2F7FF] hover:underline"
             >
               {showAllTables ? 'Active Tables Only' : 'Show All Tables'}
             </button>
@@ -525,10 +525,10 @@ function RotateModal({ dealer, tables, onSubmit, onClose }) {
                   className={`w-full p-3 rounded-lg border text-left transition-colors ${isCurrent
                     ? 'border-[#2A4560] opacity-40 cursor-not-allowed'
                     : isSelected
-                      ? 'border-[#1981EC] bg-[#0C55C0]/15'
+                      ? 'border-[#2D53D3] bg-[#0C55C0]/15'
                       : !certOk
                         ? 'border-[#EF4444]/50 hover:border-[#EF4444]'
-                        : 'border-[#445E77] hover:border-[#1981EC]'
+                        : 'border-[#445E77] hover:border-[#2D53D3]'
                     }`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -546,7 +546,7 @@ function RotateModal({ dealer, tables, onSubmit, onClose }) {
                           <ShieldAlert className="w-3.5 h-3.5" /> Uncertified
                         </span>
                       )}
-                      {isSelected && <Check className="w-5 h-5 text-[#86DAFF]" />}
+                      {isSelected && <Check className="w-5 h-5 text-[#F2F7FF]" />}
                     </div>
                   </div>
                 </button>
@@ -949,7 +949,7 @@ export default function DealersPage() {
     return (
       <CommanderLayout title="Dealer Management" backHref="/commander/dashboard?card=floor">
         <div className="cmd-page flex items-center justify-center">
-          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+          <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
       </CommanderLayout>
     );
@@ -972,8 +972,8 @@ export default function DealersPage() {
               aria-pressed={showFairnessOptimizer}
               className={`flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg border text-sm font-semibold transition-colors ${
                 showFairnessOptimizer
-                  ? 'bg-[#132A42] border-[#1981EC] text-[#86DAFF]'
-                  : 'bg-[#0A1829] border-[#2A4560] text-[#22D3EE] hover:border-[#22D3EE]'
+                  ? 'bg-[#132A42] border-[#2D53D3] text-[#F2F7FF]'
+                  : 'bg-[#0A1829] border-[#2A4560] text-[#F2F7FF] hover:border-[#2D53D3]'
               }`}
             >
               <Scale className="w-4 h-4" />
@@ -982,14 +982,14 @@ export default function DealersPage() {
             <button
               type="button"
               onClick={() => setShowTokePoolModal(true)}
-              className="flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg bg-[#0A1829] border border-[#1E3A5F] text-[#22D3EE] hover:border-[#22D3EE] text-sm font-semibold"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg bg-[#0A1829] border border-[#1E3A5F] text-[#F2F7FF] hover:border-[#2D53D3] text-sm font-semibold"
             >
               <DollarSign className="w-4 h-4" />
               Toke Pool
             </button>
             <Link
               href="/commander/dealer-rotation"
-              className="flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg bg-[#0A1829] border border-[#2A4560] text-[#86DAFF] hover:border-[#1981EC] text-sm font-semibold"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg bg-[#0A1829] border border-[#2A4560] text-[#F2F7FF] hover:border-[#2D53D3] text-sm font-semibold"
             >
               <ArrowRightLeft className="w-4 h-4" />
               Live Rotation Board
@@ -1013,7 +1013,7 @@ export default function DealersPage() {
             type="button"
             onClick={() => setActiveTab('dealers')}
             className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${activeTab === 'dealers'
-              ? 'border-[#1981EC] text-[#86DAFF]'
+              ? 'border-[#2D53D3] text-[#F2F7FF]'
               : 'border-transparent text-[#BDD0E2] hover:text-white'
               }`}
           >
@@ -1024,7 +1024,7 @@ export default function DealersPage() {
             type="button"
             onClick={() => setActiveTab('rotations')}
             className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${activeTab === 'rotations'
-              ? 'border-[#5AA9FF] text-[#5AA9FF]'
+              ? 'border-[#2D53D3] text-[#F2F7FF]'
               : 'border-transparent text-[#BDD0E2] hover:text-white'
               }`}
           >
@@ -1067,7 +1067,7 @@ export default function DealersPage() {
                     type="button"
                     onClick={() => setShowArchived(!showArchived)}
                     className={`h-12 px-4 rounded-lg border text-sm font-semibold flex items-center justify-center gap-2 ${showArchived
-                      ? 'border-[#22D3EE] bg-[#22D3EE]/15 text-[#22D3EE]'
+                      ? 'border-[#2D53D3] bg-[#2D53D3]/15 text-[#F2F7FF]'
                       : 'border-[#445E77] bg-[#0A1829] text-[#BDD0E2]'
                       }`}
                   >
@@ -1079,7 +1079,7 @@ export default function DealersPage() {
 
               {loading ? (
                 <div className="flex justify-center py-12">
-                  <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+                  <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
                 </div>
               ) : showArchived ? (
                 enrichedDealers.length === 0 ? (
@@ -1113,7 +1113,7 @@ export default function DealersPage() {
                   {activeDealers.length > 0 && (
                     <section>
                       <h2 className="font-semibold text-white mb-3 flex items-center gap-2">
-                        <Clock className="w-5 h-5 text-[#5AA9FF]" />
+                        <Clock className="w-5 h-5 text-[#F2F7FF]" />
                         On Tables ({activeDealers.length})
                       </h2>
                       <div className="grid md:grid-cols-2 gap-4">
@@ -1141,7 +1141,7 @@ export default function DealersPage() {
                   {breakDealers.length > 0 && (
                     <section>
                       <h2 className="font-semibold text-white mb-3 flex items-center gap-2">
-                        <Coffee className="w-5 h-5 text-[#22D3EE]" />
+                        <Coffee className="w-5 h-5 text-[#F2F7FF]" />
                         On Break ({breakDealers.length})
                       </h2>
                       <div className="grid md:grid-cols-2 gap-4">
@@ -1270,8 +1270,8 @@ export default function DealersPage() {
 
                       return (
                         <div key={rotation.id} className="p-4 flex items-center gap-4">
-                          <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${isActive ? 'bg-[#1981EC]/15' : 'bg-[#5AA9FF]/15'}`}>
-                            <RotateCw className={`w-5 h-5 ${isActive ? 'text-[#86DAFF]' : 'text-[#5AA9FF]'}`} />
+                          <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${isActive ? 'bg-[#2D53D3]/15' : 'bg-[#2D53D3]/15'}`}>
+                            <RotateCw className={`w-5 h-5 ${isActive ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`} />
                           </div>
 
                           <div className="flex-1 min-w-0">
@@ -1280,7 +1280,7 @@ export default function DealersPage() {
                                 {dealer?.name || rotation.commander_dealers?.name || rotation.dealer_name || 'Unknown Dealer'}
                               </p>
                               {isActive && (
-                                <span className="px-2 py-0.5 rounded text-xs font-semibold bg-[#1981EC]/15 text-[#86DAFF]">
+                                <span className="px-2 py-0.5 rounded text-xs font-semibold bg-[#2D53D3]/15 text-[#F2F7FF]">
                                   Active
                                 </span>
                               )}
@@ -1289,7 +1289,7 @@ export default function DealersPage() {
                               <span>{fromLabel}</span>
                               <ArrowRight className="w-4 h-4" />
                               <span>{toLabel}</span>
-                              <span className="text-[#86DAFF] font-semibold">· {mins}m</span>
+                              <span className="text-[#F2F7FF] font-semibold">· {mins}m</span>
                             </div>
                           </div>
 
@@ -1311,9 +1311,9 @@ export default function DealersPage() {
 
               {/* Rotation Best Practices */}
               <div className="bg-[#0C55C0]/10 border border-[#2A4560] rounded-xl p-4 flex items-start gap-3">
-                <AlertCircle className="w-5 h-5 text-[#86DAFF] flex-shrink-0 mt-0.5" />
+                <AlertCircle className="w-5 h-5 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-medium text-[#86DAFF]">Rotation Best Practices</p>
+                  <p className="font-medium text-[#F2F7FF]">Rotation Best Practices</p>
                   <ul className="text-sm text-[#BDD0E2] mt-1 space-y-1">
                     <li>Rotate Dealers Every 30 Minutes To Keep Games Fresh</li>
                     <li>Match Dealer Certifications To Game Types</li>
@@ -1366,7 +1366,7 @@ export default function DealersPage() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+          background: toast.type === 'success' ? '#2D53D3' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

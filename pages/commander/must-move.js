@@ -452,9 +452,9 @@ export default function MustMoveManager() {
           <div style={{
             margin: '12px 16px 0', padding: '12px 16px', borderRadius: 12,
             display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600,
-            background: message.type === 'success' ? 'rgba(90, 169, 255,0.14)' : 'rgba(239,68,68,0.14)',
-            color: message.type === 'success' ? '#86DAFF' : '#F87171',
-            border: `1px solid ${message.type === 'success' ? 'rgba(90, 169, 255,0.35)' : 'rgba(239,68,68,0.35)'}`
+            background: message.type === 'success' ? 'rgba(45, 83, 211,0.14)' : 'rgba(239,68,68,0.14)',
+            color: message.type === 'success' ? '#F2F7FF' : '#F87171',
+            border: `1px solid ${message.type === 'success' ? 'rgba(45, 83, 211,0.35)' : 'rgba(239,68,68,0.35)'}`
           }}>
             {message.type === 'success' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
             <span style={{ flex: 1 }}>{message.text}</span>
@@ -487,7 +487,7 @@ export default function MustMoveManager() {
 
         {loadError && !loading ? null : loading ? (
           <div style={{ display: 'flex', justifyContent: 'center', padding: '80px 0' }}>
-            <Loader2 size={32} color="#1981EC" className="animate-spin" />
+            <Loader2 size={32} color="#F2F7FF" className="animate-spin" />
           </div>
         ) : (
           <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -495,10 +495,10 @@ export default function MustMoveManager() {
             {/* ── Move Ready Auto-Alert Banner (P1-16) ── */}
             {moveAlerts.length > 0 && (
               <div style={{
-                background: 'rgba(25,129,236,0.12)', border: '1px solid rgba(134,218,255,0.45)',
+                background: 'rgba(45,83,211,0.12)', border: '1px solid rgba(45,83,211,0.45)',
                 borderRadius: 14, padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8
               }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#86DAFF', fontSize: 13, fontWeight: 800 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#F2F7FF', fontSize: 13, fontWeight: 800 }}>
                   <Bell size={15} />
                   <span>Move Ready ({moveAlerts.length})</span>
                 </div>
@@ -515,7 +515,7 @@ export default function MustMoveManager() {
                       <span style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}>
                         {alert.player_name}
                       </span>
-                      <span style={{ fontSize: 12, color: '#22D3EE', fontWeight: 600 }}>
+                      <span style={{ fontSize: 12, color: '#F2F7FF', fontWeight: 600 }}>
                         T{alert.from_table} S{alert.from_seat} → T{alert.to_table} Seat {alert.suggested_seat}
                       </span>
                       <button
@@ -524,7 +524,7 @@ export default function MustMoveManager() {
                         disabled={moveLoading === alert.must_move_game_id}
                         onClick={() => reviewMove(alert.must_move_game_id, alert.target_game_id, alert.seat, alert.suggested_seat, alert.to_table)}
                         style={{
-                          padding: '6px 12px', borderRadius: 6, background: '#5AA9FF', color: '#FFFFFF',
+                          padding: '6px 12px', borderRadius: 6, background: '#2D53D3', color: '#FFFFFF',
                           border: 'none', fontSize: 12, fontWeight: 700, cursor: 'pointer',
                           display: 'inline-flex', alignItems: 'center', gap: 4
                         }}
@@ -542,11 +542,11 @@ export default function MustMoveManager() {
 
             {/* Chain Movement Summary */}
             <div style={{
-              background: 'rgba(34,211,238,0.06)', border: '1px solid rgba(34,211,238,0.22)',
+              background: 'rgba(45,83,211,0.06)', border: '1px solid rgba(45,83,211,0.22)',
               borderRadius: 14, padding: '12px 16px'
             }}>
               <p style={{ fontSize: 13, color: '#BDD0E2', margin: 0, lineHeight: 1.5 }}>
-                <span style={{ color: '#22D3EE', fontWeight: 700 }}>Chain Movement:</span> Longest-Seated Player On Each Feeder Moves One Step Toward The Main Game. Pick Any Open Target Seat Or Auto-Assign.
+                <span style={{ color: '#F2F7FF', fontWeight: 700 }}>Chain Movement:</span> Longest-Seated Player On Each Feeder Moves One Step Toward The Main Game. Pick Any Open Target Seat Or Auto-Assign.
               </p>
             </div>
 
@@ -587,8 +587,8 @@ export default function MustMoveManager() {
                         <div style={{
                           display: 'flex', alignItems: 'center', gap: 5,
                           padding: '5px 10px', borderRadius: 8,
-                          background: 'rgba(90,169,255,0.12)', border: '1px solid rgba(90,169,255,0.3)',
-                          color: '#93C5FD', fontSize: 12, fontWeight: 700
+                          background: 'rgba(45,83,211,0.12)', border: '1px solid rgba(45,83,211,0.3)',
+                          color: '#F2F7FF', fontSize: 12, fontWeight: 700
                         }}>
                           <List size={13} /> {group.waitlist_count} Waiting
                         </div>
@@ -615,7 +615,7 @@ export default function MustMoveManager() {
                       padding: '14px 18px', borderBottom: '1px solid #2A4560', background: '#061220',
                       display: 'flex', flexDirection: 'column', gap: 10
                     }}>
-                      <div style={{ fontSize: 13, fontWeight: 800, color: '#86DAFF' }}>
+                      <div style={{ fontSize: 13, fontWeight: 800, color: '#F2F7FF' }}>
                         Whole Chain Preview: {reviewing.steps.length} Move{reviewing.steps.length === 1 ? '' : 's'} In Order
                       </div>
                       {reviewing.notice.length > 0 && (
@@ -647,7 +647,7 @@ export default function MustMoveManager() {
                           disabled={chainLoading || reviewing.steps.length === 0}
                           style={{
                             minHeight: 44, padding: '0 16px', borderRadius: 8, border: 'none', fontSize: 13, fontWeight: 800,
-                            background: reviewing.steps.length ? '#1981EC' : '#132A42',
+                            background: reviewing.steps.length ? '#2D53D3' : '#132A42',
                             color: reviewing.steps.length ? '#FFFFFF' : '#9FB3C8',
                             cursor: reviewing.steps.length ? 'pointer' : 'not-allowed',
                             display: 'inline-flex', alignItems: 'center', gap: 6, opacity: chainLoading ? 0.65 : 1
@@ -704,8 +704,8 @@ export default function MustMoveManager() {
                           {/* Table Card */}
                           <div style={{
                             width: 310, minHeight: 260,
-                            border: `1px solid ${isMain ? 'rgba(90, 169, 255,0.45)' : 'rgba(34,211,238,0.35)'}`,
-                            background: isMain ? 'rgba(90, 169, 255,0.06)' : '#0F2236',
+                            border: `1px solid ${isMain ? 'rgba(45, 83, 211,0.45)' : 'rgba(45,83,211,0.35)'}`,
+                            background: isMain ? 'rgba(45, 83, 211,0.06)' : '#0F2236',
                             borderRadius: 12,
                             display: 'flex', flexDirection: 'column',
                             overflow: 'hidden'
@@ -713,18 +713,18 @@ export default function MustMoveManager() {
                             {/* Card Header */}
                             <div style={{
                               padding: '12px 14px',
-                              borderBottom: `1px solid ${isMain ? 'rgba(90, 169, 255,0.25)' : '#2A4560'}`,
+                              borderBottom: `1px solid ${isMain ? 'rgba(45, 83, 211,0.25)' : '#2A4560'}`,
                               display: 'flex', alignItems: 'center', justifyContent: 'space-between'
                             }}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                {isMain ? <Crown size={16} color="#86DAFF" /> : <ArrowRightLeft size={15} color="#22D3EE" />}
+                                {isMain ? <Crown size={16} color="#F2F7FF" /> : <ArrowRightLeft size={15} color="#F2F7FF" />}
                                 <div>
                                   <div style={{ fontSize: 15, fontWeight: 800, color: '#F2F7FF' }}>
                                     Table {game.table_number}
                                   </div>
                                   <div style={{
                                     fontSize: 11, fontWeight: 700, letterSpacing: 0.4,
-                                    color: isMain ? '#86DAFF' : '#22D3EE'
+                                    color: isMain ? '#F2F7FF' : '#F2F7FF'
                                   }}>
                                     {isMain ? 'Main Table' : `${ordinal(chainIdx)} Feeder → T${targetGame?.table_number ?? '?'}`}
                                   </div>
@@ -736,7 +736,7 @@ export default function MustMoveManager() {
                                 </div>
                                 <div style={{
                                   fontSize: 11, fontWeight: 700,
-                                  color: openSeats.length > 0 ? '#86DAFF' : '#F87171'
+                                  color: openSeats.length > 0 ? '#F2F7FF' : '#F87171'
                                 }}>
                                   {openSeats.length > 0 ? `${openSeats.length} Open` : 'Full'}
                                 </div>
@@ -749,7 +749,7 @@ export default function MustMoveManager() {
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                                   {/* Open Seats At Main */}
                                   <div>
-                                    <div style={{ fontSize: 11, fontWeight: 700, color: '#86DAFF', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 5 }}>
+                                    <div style={{ fontSize: 11, fontWeight: 700, color: '#F2F7FF', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 5 }}>
                                       <Armchair size={12} /> Open Seats At Main ({openSeats.length})
                                     </div>
                                     {openSeats.length > 0 ? (
@@ -759,8 +759,8 @@ export default function MustMoveManager() {
                                             key={sn}
                                             style={{
                                               padding: '4px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700,
-                                              background: 'rgba(90, 169, 255,0.18)', border: '1px solid rgba(134, 218, 255,0.4)',
-                                              color: '#86DAFF'
+                                              background: 'rgba(45, 83, 211,0.18)', border: '1px solid rgba(45, 83, 211,0.4)',
+                                              color: '#F2F7FF'
                                             }}
                                           >
                                             Seat {sn} Open
@@ -815,7 +815,7 @@ export default function MustMoveManager() {
                                     <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                                       <Users size={11} /> Must-Move Queue
                                     </span>
-                                    <span style={{ color: '#86DAFF' }}>Longest Seated First</span>
+                                    <span style={{ color: '#F2F7FF' }}>Longest Seated First</span>
                                   </div>
                                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                                     {gameSeats.map((seat, idx) => {
@@ -831,14 +831,14 @@ export default function MustMoveManager() {
                                             display: 'flex', alignItems: 'center', gap: 8,
                                             padding: '7px 8px', borderRadius: 8,
                                             background: isSelected
-                                              ? 'rgba(25,129,236,0.18)'
+                                              ? 'rgba(45,83,211,0.18)'
                                               : isLongest
-                                                ? 'rgba(34,211,238,0.1)'
+                                                ? 'rgba(45,83,211,0.1)'
                                                 : '#0A1829',
                                             border: isSelected
-                                              ? '1px solid #86DAFF'
+                                              ? '1px solid #2D53D3'
                                               : isLongest
-                                                ? '1px solid rgba(34,211,238,0.35)'
+                                                ? '1px solid rgba(45,83,211,0.35)'
                                                 : '1px solid #1E3A52'
                                           }}
                                         >
@@ -846,7 +846,7 @@ export default function MustMoveManager() {
                                             width: 22, height: 22, borderRadius: 5,
                                             display: 'flex', alignItems: 'center', justifyContent: 'center',
                                             fontSize: 11, fontWeight: 800, flexShrink: 0,
-                                            background: isLongest ? '#22D3EE' : '#2A4560',
+                                            background: isLongest ? '#2D53D3' : '#2A4560',
                                             color: isLongest ? '#040D18' : '#BDD0E2'
                                           }}>
                                             {idx + 1}
@@ -866,8 +866,8 @@ export default function MustMoveManager() {
                                           {isLongest && (
                                             <span style={{
                                               padding: '2px 6px', borderRadius: 4,
-                                              background: targetOpenSeats > 0 ? '#5AA9FF' : '#132A42',
-                                              color: targetOpenSeats > 0 ? '#FFFFFF' : '#86DAFF',
+                                              background: targetOpenSeats > 0 ? '#2D53D3' : '#132A42',
+                                              color: targetOpenSeats > 0 ? '#FFFFFF' : '#F2F7FF',
                                               fontSize: 10, fontWeight: 800, whiteSpace: 'nowrap'
                                             }}>
                                               Next Up To Move
@@ -911,9 +911,9 @@ export default function MustMoveManager() {
                                               style={{
                                                 padding: '4px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700,
                                                 cursor: 'pointer',
-                                                background: active ? '#86DAFF' : '#132A42',
+                                                background: active ? '#2D53D3' : '#132A42',
                                                 color: active ? '#040D18' : '#BDD0E2',
-                                                border: `1px solid ${active ? '#86DAFF' : '#2A4560'}`
+                                                border: `1px solid ${active ? '#2D53D3' : '#2A4560'}`
                                               }}
                                             >
                                               Seat {sn}
@@ -937,7 +937,7 @@ export default function MustMoveManager() {
                                   style={{
                                     width: '100%', padding: '10px 12px', borderRadius: 8, fontSize: 12, fontWeight: 800,
                                     cursor: canMove ? 'pointer' : 'not-allowed',
-                                    background: canMove ? '#1981EC' : '#132A42',
+                                    background: canMove ? '#2D53D3' : '#132A42',
                                     color: canMove ? '#FFFFFF' : '#9FB3C8',
                                     border: 'none',
                                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
@@ -977,7 +977,7 @@ export default function MustMoveManager() {
                                       disabled={actionLoading === game.id}
                                       style={{
                                         flex: 1, padding: '7px 8px', borderRadius: 7, cursor: 'pointer',
-                                        background: '#132A42', color: '#86DAFF',
+                                        background: '#132A42', color: '#F2F7FF',
                                         border: '1px solid #2A4560', fontSize: 11, fontWeight: 700,
                                         display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4
                                       }}
@@ -1011,7 +1011,7 @@ export default function MustMoveManager() {
                               padding: '0 8px', flexShrink: 0
                             }}>
                               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
-                                <ChevronRight size={22} color="#22D3EE" />
+                                <ChevronRight size={22} color="#F2F7FF" />
                                 <div style={{ fontSize: 10, color: '#9FB3C8', fontWeight: 700, whiteSpace: 'nowrap' }}>
                                   Feeds
                                 </div>
@@ -1031,7 +1031,7 @@ export default function MustMoveManager() {
                       background: '#061220'
                     }}>
                       <div style={{ fontSize: 12, fontWeight: 700, color: '#9FB3C8', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <Unlink size={13} color="#86DAFF" /> Unlinked Tables ({unlinkedGames.length})
+                        <Unlink size={13} color="#F2F7FF" /> Unlinked Tables ({unlinkedGames.length})
                       </div>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
                         {unlinkedGames.map(ug => {
@@ -1137,7 +1137,7 @@ export default function MustMoveManager() {
                           Table {g.table_number} · {Array.isArray(g.open_seats) ? g.open_seats.length : Math.max(0, (g.max_seats || 9) - (g.player_count || 0))} Open
                         </div>
                       </div>
-                      <div style={{ fontSize: 14, fontWeight: 800, color: '#86DAFF' }}>
+                      <div style={{ fontSize: 14, fontWeight: 800, color: '#F2F7FF' }}>
                         {g.player_count}/{g.max_seats}
                       </div>
                     </div>

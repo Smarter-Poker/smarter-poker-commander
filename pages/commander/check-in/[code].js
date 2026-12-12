@@ -22,6 +22,7 @@ import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { getToken, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, t as translate } from '../../../src/lib/commander/i18n';
+import { legibleText } from '../../../src/lib/commander/sdBlue';
 
 function formatCountdown(seconds) {
   if (seconds === null || seconds === undefined || seconds < 0) return '--:--';
@@ -34,11 +35,11 @@ function formatCountdown(seconds) {
 }
 
 function getTimeColor(seconds, status) {
-  if (status === 'paused' || status === 'meal_break') return '#22D3EE';
+  if (status === 'paused' || status === 'meal_break') return '#2D53D3';
   if (seconds <= 0) return '#EF4444';
   if (seconds <= 300) return '#EF4444';
-  if (seconds <= 900) return '#22D3EE';
-  return '#5AA9FF';
+  if (seconds <= 900) return '#2D53D3';
+  return '#2D53D3';
 }
 
 function formatGameLabel(gameType, stakes) {
@@ -58,7 +59,7 @@ function extractErrorMsg(json, fallback) {
 }
 
 const TIER_LABELS = { standard: 'Standard', gold: 'Gold', platinum: 'Platinum', vip: 'VIP' };
-const TIER_COLORS = { standard: '#BDD0E2', gold: '#22D3EE', platinum: '#A9BDD1', vip: '#5AA9FF' };
+const TIER_COLORS = { standard: '#BDD0E2', gold: '#2D53D3', platinum: '#A9BDD1', vip: '#2D53D3' };
 
 export default function PlayerCheckIn() {
   const router = useRouter();
@@ -237,7 +238,7 @@ export default function PlayerCheckIn() {
   if (loading) return (
     <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
       <div className="text-center">
-        <Loader2 className="w-10 h-10 text-[#86DAFF] animate-spin mx-auto mb-4" />
+        <Loader2 className="w-10 h-10 text-[#F2F7FF] animate-spin mx-auto mb-4" />
         <p className="text-[#BDD0E2] text-sm">Loading Your Account...</p>
       </div>
     </div>
@@ -292,7 +293,7 @@ export default function PlayerCheckIn() {
         {/* Top Venue & Refresh Bar */}
         <div className="flex items-center justify-between gap-2 mb-4 pt-1">
           <div className="min-w-0">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#86DAFF] truncate">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#F2F7FF] truncate">
               {venue?.name || 'Poker Room'}
             </p>
             <h1 className="text-2xl font-bold text-white truncate">
@@ -300,7 +301,7 @@ export default function PlayerCheckIn() {
             </h1>
             <div className="flex items-center gap-2 mt-0.5">
               <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: tierColor }} />
-              <span className="text-sm font-medium" style={{ color: tierColor }}>{tierLabel} Member</span>
+              <span className="text-sm font-medium" style={{ color: legibleText(tierColor) }}>{tierLabel} Member</span>
             </div>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
@@ -317,7 +318,7 @@ export default function PlayerCheckIn() {
                   aria-pressed={lang === c}
                   className={`px-2.5 py-1.5 rounded-lg text-xs font-bold ${
                     lang === c
-                      ? 'bg-[#0C55C0] text-white border border-[#86DAFF]'
+                      ? 'bg-[#0C55C0] text-white border border-[#2D53D3]'
                       : 'text-[#9FB3C8] border border-transparent'
                   }`}
                 >
@@ -332,20 +333,20 @@ export default function PlayerCheckIn() {
               aria-label="Refresh Account"
               className="w-11 h-11 rounded-xl bg-[#0A1829] border border-[#445E77] flex items-center justify-center active:bg-[#132A42] flex-shrink-0"
             >
-              <RefreshCw className={`w-5 h-5 text-[#86DAFF] ${refreshing ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-5 h-5 text-[#F2F7FF] ${refreshing ? 'animate-spin' : ''}`} />
             </button>
           </div>
         </div>
 
         {/* Membership Status */}
         <div className={`rounded-2xl p-4 mb-3 border ${membershipActive
-          ? 'bg-[#5AA9FF]/10 border-[#5AA9FF]/30'
+          ? 'bg-[#2D53D3]/10 border-[#2D53D3]/30'
           : 'bg-[#EF4444]/10 border-[#EF4444]/30'
           }`}>
           <div className="flex items-center gap-3">
-            <Shield className="w-6 h-6 flex-shrink-0" style={{ color: membershipActive ? '#5AA9FF' : '#EF4444' }} />
+            <Shield className="w-6 h-6 flex-shrink-0" style={{ color: legibleText(membershipActive ? '#F2F7FF' : '#EF4444') }} />
             <div>
-              <p className="text-base font-semibold" style={{ color: membershipActive ? '#5AA9FF' : '#EF4444' }}>
+              <p className="text-base font-semibold" style={{ color: legibleText(membershipActive ? '#F2F7FF' : '#EF4444') }}>
                 {membershipActive
                   ? translate(lang, 'membershipActive', 'Membership Active')
                   : translate(lang, 'membershipInactive', 'Membership Inactive')}
@@ -367,21 +368,21 @@ export default function PlayerCheckIn() {
         <div className="grid grid-cols-2 gap-3 mb-3">
           <CommanderMetricCard
             className="text-2xl p-4"
-            header={<Timer className="w-6 h-6 mx-auto mb-1.5" style={{ color: timeBalance > 0 ? '#86DAFF' : '#22D3EE' }} />}
+            header={<Timer className="w-6 h-6 mx-auto mb-1.5" style={{ color: legibleText(timeBalance > 0 ? '#F2F7FF' : '#F2F7FF') }} />}
             value={`${timeBalance} Min`}
             label={translate(lang, 'timeBalance', 'Time Balance')}
           />
           <CommanderMetricCard
             className="text-2xl p-4"
-            header={<DollarSign className="w-6 h-6 mx-auto mb-1.5 text-[#5AA9FF]" />}
+            header={<DollarSign className="w-6 h-6 mx-auto mb-1.5 text-[#F2F7FF]" />}
             value={`$${compBalance.toFixed(2)}`}
             label={translate(lang, 'compBalance', 'Comp Balance')}
           />
         </div>
         )}
         {!limitedView && timeBalance === 0 && !activeSession && (
-          <div className="rounded-xl p-3 mb-3 bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-center">
-            <p className="text-xs text-[#22D3EE] font-medium">{translate(lang, 'addTimeAtKiosk', 'Visit The Kiosk Or Front Desk To Add Time')}</p>
+          <div className="rounded-xl p-3 mb-3 bg-[#2D53D3]/10 border border-[#2D53D3]/30 text-center">
+            <p className="text-xs text-[#F2F7FF] font-medium">{translate(lang, 'addTimeAtKiosk', 'Visit The Kiosk Or Front Desk To Add Time')}</p>
           </div>
         )}
 
@@ -395,12 +396,12 @@ export default function PlayerCheckIn() {
             <div className="flex items-center justify-center gap-2 mb-1">
               <p className="text-sm text-[#BDD0E2]">{translate(lang, 'currentlySeated', 'Currently Seated')}</p>
               {isPaused && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#22D3EE]/20 border border-[#22D3EE]/40 text-xs font-bold text-[#22D3EE]">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2D53D3]/20 border border-[#2D53D3]/40 text-xs font-bold text-[#F2F7FF]">
                   <Pause className="w-3 h-3" /> {translate(lang, 'paused', 'Paused')}
                 </span>
               )}
               {isMealBreak && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#22D3EE]/20 border border-[#22D3EE]/40 text-xs font-bold text-[#22D3EE]">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2D53D3]/20 border border-[#2D53D3]/40 text-xs font-bold text-[#F2F7FF]">
                   <UtensilsCrossed className="w-3 h-3" /> {translate(lang, 'mealBreak', 'Meal Break')}
                 </span>
               )}
@@ -408,10 +409,10 @@ export default function PlayerCheckIn() {
             <p className="text-lg font-bold text-white mb-3">
               Table {activeSession.table_number}, Seat {activeSession.seat_number}
             </p>
-            <p className="text-5xl font-mono font-bold mb-1 tabular-nums" style={{ color: sessionColor }}>
+            <p className="text-5xl font-mono font-bold mb-1 tabular-nums" style={{ color: legibleText(sessionColor) }}>
               {t !== null && t !== undefined ? formatCountdown(t) : '--:--'}
             </p>
-            <p className="text-sm" style={{ color: sessionColor }}>
+            <p className="text-sm" style={{ color: legibleText(sessionColor) }}>
               {isMealBreak ? translate(lang, 'clockMealBreak', 'Clock Frozen For Meal Break') :
                 isPaused ? translate(lang, 'clockPaused', 'Clock Paused') :
                   t <= 0 ? translate(lang, 'timeExpired', 'Time Expired, Add More Time') :
@@ -420,7 +421,7 @@ export default function PlayerCheckIn() {
                         translate(lang, 'timeRemaining', 'Time Remaining')}
             </p>
             {!isPaused && !isMealBreak && t <= 900 && t > 0 && (
-              <p className="text-xs text-[#22D3EE] mt-3">
+              <p className="text-xs text-[#F2F7FF] mt-3">
                 {translate(lang, 'addTimeAtKiosk', 'Visit The Kiosk Or Front Desk To Add Time')}
               </p>
             )}
@@ -431,7 +432,7 @@ export default function PlayerCheckIn() {
         {waitlistEntries.length > 0 && (
           <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 mb-3 space-y-2">
             <div className="flex items-center gap-2 mb-1">
-              <Clock className="w-4 h-4 text-[#86DAFF]" />
+              <Clock className="w-4 h-4 text-[#F2F7FF]" />
               <h2 className="text-sm font-bold text-white">{translate(lang, 'yourWaitlistEntries', 'Your Waitlist Entries')}</h2>
             </div>
             {waitlistEntries.map((wl, wlIndex) => (
@@ -452,7 +453,7 @@ export default function PlayerCheckIn() {
                         : translate(lang, 'waitingInQueue', 'Waiting In Queue')}
                   </p>
                 </div>
-                {wl.id && <ChevronRight className="w-5 h-5 text-[#86DAFF]" />}
+                {wl.id && <ChevronRight className="w-5 h-5 text-[#F2F7FF]" />}
               </button>
             ))}
           </div>
@@ -476,9 +477,9 @@ export default function PlayerCheckIn() {
 
         {/* Ready Banner */}
         {!activeSession && timeBalance > 0 && membershipActive && (
-          <div className="bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-xl p-4 text-center mb-3">
-            <CheckCircle2 className="w-6 h-6 text-[#5AA9FF] mx-auto mb-2" />
-            <p className="text-sm text-[#5AA9FF] font-medium">
+          <div className="bg-[#2D53D3]/10 border border-[#2D53D3]/30 rounded-xl p-4 text-center mb-3">
+            <CheckCircle2 className="w-6 h-6 text-[#F2F7FF] mx-auto mb-2" />
+            <p className="text-sm text-[#F2F7FF] font-medium">
               {translate(lang, 'readyToPlay', 'Ready To Play! Show This Screen To A Dealer To Be Seated.')}
             </p>
           </div>
@@ -489,7 +490,7 @@ export default function PlayerCheckIn() {
           <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 mb-3 space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Users className="w-4 h-4 text-[#86DAFF]" />
+                <Users className="w-4 h-4 text-[#F2F7FF]" />
                 <h2 className="text-sm font-bold text-white">{translate(lang, 'liveGamesNowPlaying', 'Live Games Now Playing')}</h2>
               </div>
               <span className="text-xs text-[#BDD0E2]">{uniqueGames.length} {translate(lang, 'running', 'Running')}</span>
@@ -498,16 +499,16 @@ export default function PlayerCheckIn() {
             {joinNotice && (
               <div className={`rounded-xl p-3 text-xs font-medium border ${
                 joinNotice.type === 'success'
-                  ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+                  ? 'bg-[#2D53D3]/15 border-[#2D53D3]/40 text-[#F2F7FF]'
                   : joinNotice.type === 'error'
                     ? 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
-                    : 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
+                    : 'bg-[#2D53D3]/15 border-[#2D53D3]/40 text-[#F2F7FF]'
               }`}>
                 {joinNotice.text}
                 {joinNotice.signIn && code && (
                   <a
                     href={`https://smarter.poker/auth/login?redirect=${encodeURIComponent(`/commander/check-in/${code}`)}`}
-                    className="block mt-2 text-center py-2 rounded-lg bg-[#1981EC] text-white text-sm font-bold"
+                    className="block mt-2 text-center py-2 rounded-lg bg-[#2D53D3] text-white text-sm font-bold"
                   >
                     Sign In To Join
                   </a>

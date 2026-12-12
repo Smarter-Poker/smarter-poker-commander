@@ -123,13 +123,13 @@ function getTierBadgeMeta(tier) {
   if (tier === 'mtl') {
     return {
       label: 'MTL Log',
-      classes: 'bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40',
+      classes: 'bg-[#2D53D3]/15 text-[#F2F7FF] border border-[#2D53D3]/40',
     };
   }
   if (tier === 'watch') {
     return {
       label: 'Watch List',
-      classes: 'bg-[#1981EC]/15 text-[#86DAFF] border border-[#1981EC]/40',
+      classes: 'bg-[#2D53D3]/15 text-[#F2F7FF] border border-[#2D53D3]/40',
     };
   }
   return {
@@ -593,7 +593,7 @@ export default function CageComplianceDrawer({
         {/* Drawer Header */}
         <div className="px-5 py-4 bg-[#0A1829] border-b border-[#445E77] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <ShieldAlert className="w-5 h-5 text-[#22D3EE]" aria-hidden="true" />
+            <ShieldAlert className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
             <div>
               <h2 className="text-base font-bold text-[#F2F7FF]">Cage Tools &amp; Title 31 Compliance</h2>
               <p className="text-xs text-[#BDD0E2]">
@@ -619,7 +619,7 @@ export default function CageComplianceDrawer({
               label: 'Title 31 Compliance',
               Icon: ShieldAlert,
               badge: t31Counts.ctr + t31Counts.mtl,
-              badgeTone: t31Counts.ctr > 0 ? 'bg-[#EF4444] text-white' : 'bg-[#22D3EE] text-[#040D18]',
+              badgeTone: t31Counts.ctr > 0 ? 'bg-[#EF4444] text-white' : 'bg-[#2D53D3] text-white',
             },
             {
               id: 'counter',
@@ -632,7 +632,7 @@ export default function CageComplianceDrawer({
               label: 'Player Chip Vault',
               Icon: Vault,
               badge: activeBoxes.length,
-              badgeTone: 'bg-[#1981EC] text-white',
+              badgeTone: 'bg-[#2D53D3] text-white',
             },
           ].map(({ id, label, Icon, badge, badgeTone }) => {
             const isActive = activeTab === id;
@@ -643,7 +643,7 @@ export default function CageComplianceDrawer({
                 onClick={() => setActiveTab(id)}
                 className={`px-3 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-colors ${
                   isActive
-                    ? 'bg-[#0C55C0] border-[#1981EC] text-[#F2F7FF]'
+                    ? 'bg-[#0C55C0] border-[#2D53D3] text-[#F2F7FF]'
                     : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
                 }`}
               >
@@ -665,7 +665,7 @@ export default function CageComplianceDrawer({
             role="status"
             className={`mx-4 mt-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 border ${
               notice.type === 'success'
-                ? 'bg-[#0C55C0]/15 text-[#5AA9FF] border-[#5AA9FF]/40'
+                ? 'bg-[#0C55C0]/15 text-[#F2F7FF] border-[#2D53D3]/40'
                 : 'bg-[#EF4444]/15 text-[#EF4444] border-[#EF4444]/40'
             }`}
           >
@@ -686,13 +686,13 @@ export default function CageComplianceDrawer({
                   <p className="text-xs font-semibold text-[#BDD0E2]">CTR Alerts (Over $10,000)</p>
                   <p className="text-2xl font-black text-[#EF4444] mt-1">{t31Counts.ctr}</p>
                 </div>
-                <div className="p-3 rounded-xl bg-[#0A1829] border border-[#22D3EE]/45">
+                <div className="p-3 rounded-xl bg-[#0A1829] border border-[#2D53D3]/45">
                   <p className="text-xs font-semibold text-[#BDD0E2]">MTL Alerts (&ge; $3,000)</p>
-                  <p className="text-2xl font-black text-[#22D3EE] mt-1">{t31Counts.mtl}</p>
+                  <p className="text-2xl font-black text-[#F2F7FF] mt-1">{t31Counts.mtl}</p>
                 </div>
-                <div className="p-3 rounded-xl bg-[#0A1829] border border-[#1981EC]/45">
+                <div className="p-3 rounded-xl bg-[#0A1829] border border-[#2D53D3]/45">
                   <p className="text-xs font-semibold text-[#BDD0E2]">Watch List (&ge; $2,000)</p>
-                  <p className="text-2xl font-black text-[#86DAFF] mt-1">{t31Counts.watch}</p>
+                  <p className="text-2xl font-black text-[#F2F7FF] mt-1">{t31Counts.watch}</p>
                 </div>
               </div>
 
@@ -709,7 +709,7 @@ export default function CageComplianceDrawer({
                     type="button"
                     onClick={loadTitle31}
                     disabled={t31Loading}
-                    className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF] inline-flex items-center gap-1.5"
+                    className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1.5"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${t31Loading ? 'animate-spin' : ''}`} aria-hidden="true" />
                     Refresh
@@ -734,7 +734,7 @@ export default function CageComplianceDrawer({
 
               {t31Loading ? (
                 <div className="py-12 flex items-center justify-center">
-                  <Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin" aria-hidden="true" />
+                  <Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin" aria-hidden="true" />
                 </div>
               ) : visibleT31Players.length === 0 ? (
                 <div className="p-6 rounded-xl bg-[#0A1829] border border-[#2A4560] text-center">
@@ -761,7 +761,7 @@ export default function CageComplianceDrawer({
                             </span>
                           </div>
                           <p className="text-xs text-[#9FB3C8] mt-1">
-                            Cash In: <strong className="text-[#5AA9FF]">{formatCurrency(p.cash_in || 0)}</strong>
+                            Cash In: <strong className="text-[#F2F7FF]">{formatCurrency(p.cash_in || 0)}</strong>
                             {' • '}
                             Cash Out: <strong className="text-[#EF4444]">{formatCurrency(p.cash_out || 0)}</strong>
                             {' • '}
@@ -786,13 +786,13 @@ export default function CageComplianceDrawer({
               {/* Blind Count Mode Header Toggle */}
               <div className={`p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
                 blindMode
-                  ? 'bg-[#0C55C0]/20 border-[#22D3EE]/50'
+                  ? 'bg-[#0C55C0]/20 border-[#2D53D3]/50'
                   : 'bg-[#0A1829] border-[#445E77]'
               }`}>
                 <div className="flex items-center gap-2.5 min-w-0">
                   {blindMode
-                    ? <EyeOff className="w-4 h-4 text-[#22D3EE] shrink-0" aria-hidden="true" />
-                    : <Eye className="w-4 h-4 text-[#86DAFF] shrink-0" aria-hidden="true" />}
+                    ? <EyeOff className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />
+                    : <Eye className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />}
                   <div>
                     <p className="text-xs font-bold text-[#F2F7FF]">
                       {blindMode ? 'Blind Count Mode Active' : 'Standard Count Mode'}
@@ -810,8 +810,8 @@ export default function CageComplianceDrawer({
                   aria-pressed={blindMode}
                   className={`px-3 py-2 rounded-lg text-xs font-bold border inline-flex items-center gap-1.5 transition-colors ${
                     blindMode
-                      ? 'bg-[#22D3EE] text-[#040D18] border-[#22D3EE]'
-                      : 'bg-[#132A42] text-[#86DAFF] border-[#445E77]'
+                      ? 'bg-[#2D53D3] text-white border-[#2D53D3]'
+                      : 'bg-[#132A42] text-[#F2F7FF] border-[#445E77]'
                   }`}
                 >
                   {blindMode ? <EyeOff className="w-3.5 h-3.5" aria-hidden="true" /> : <Eye className="w-3.5 h-3.5" aria-hidden="true" />}
@@ -822,14 +822,14 @@ export default function CageComplianceDrawer({
               <div className="grid grid-cols-3 gap-2.5">
                 <div className="p-3 rounded-xl bg-[#0A1829] border border-[#445E77]">
                   <p className="text-xs text-[#9FB3C8]">Chip Tray Total</p>
-                  <p className="text-xl font-black text-[#22D3EE] mt-0.5">{formatCurrency(chipTrayTotal)}</p>
+                  <p className="text-xl font-black text-[#F2F7FF] mt-0.5">{formatCurrency(chipTrayTotal)}</p>
                 </div>
                 <div className="p-3 rounded-xl bg-[#0A1829] border border-[#445E77]">
                   <p className="text-xs text-[#9FB3C8]">Cash Bills Total</p>
-                  <p className="text-xl font-black text-[#5AA9FF] mt-0.5">{formatCurrency(cashDrawerTotal)}</p>
+                  <p className="text-xl font-black text-[#F2F7FF] mt-0.5">{formatCurrency(cashDrawerTotal)}</p>
                 </div>
-                <div className="p-3 rounded-xl bg-[#0A1829] border border-[#1981EC]">
-                  <p className="text-xs text-[#86DAFF]">Physical Count Total</p>
+                <div className="p-3 rounded-xl bg-[#0A1829] border border-[#2D53D3]">
+                  <p className="text-xs text-[#F2F7FF]">Physical Count Total</p>
                   <p className="text-xl font-black text-[#F2F7FF] mt-0.5">{formatCurrency(grandTrayTotal)}</p>
                 </div>
               </div>
@@ -848,7 +848,7 @@ export default function CageComplianceDrawer({
                       value={expectedInput}
                       onChange={(e) => setExpectedInput(e.target.value)}
                       placeholder="Enter Expected Bank"
-                      className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-sm font-bold text-[#F2F7FF] outline-none focus:border-[#1981EC]"
+                      className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-sm font-bold text-[#F2F7FF] outline-none focus:border-[#2D53D3]"
                     />
                   </div>
                   <div className="text-right">
@@ -856,9 +856,9 @@ export default function CageComplianceDrawer({
                     <p
                       className={`text-xl font-black ${
                         bankVariance === 0
-                          ? 'text-[#5AA9FF]'
+                          ? 'text-[#F2F7FF]'
                           : bankVariance > 0
-                            ? 'text-[#22D3EE]'
+                            ? 'text-[#F2F7FF]'
                             : 'text-[#EF4444]'
                       }`}
                     >
@@ -875,9 +875,9 @@ export default function CageComplianceDrawer({
                   </button>
                 </div>
               ) : !blindSubmitted ? (
-                <div className="p-3.5 rounded-xl bg-[#0A1829] border border-[#22D3EE]/40 flex flex-wrap items-center justify-between gap-3">
+                <div className="p-3.5 rounded-xl bg-[#0A1829] border border-[#2D53D3]/40 flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="text-xs font-bold text-[#22D3EE]">System Expected Balance Hidden</p>
+                    <p className="text-xs font-bold text-[#F2F7FF]">System Expected Balance Hidden</p>
                     <p className="text-xs text-[#9FB3C8] mt-0.5">
                       Count Physical Chips And Bills Below, Then Submit To Reveal Variance.
                     </p>
@@ -894,7 +894,7 @@ export default function CageComplianceDrawer({
                     <button
                       type="button"
                       onClick={handleSubmitBlindCount}
-                      className="px-4 py-2 rounded-lg bg-[#0C55C0] border border-[#1981EC] text-xs font-bold text-[#F2F7FF] inline-flex items-center gap-1.5"
+                      className="px-4 py-2 rounded-lg bg-[#0C55C0] border border-[#2D53D3] text-xs font-bold text-[#F2F7FF] inline-flex items-center gap-1.5"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                       Submit Blind Count
@@ -902,9 +902,9 @@ export default function CageComplianceDrawer({
                   </div>
                 </div>
               ) : (
-                <div className="p-4 rounded-xl bg-[#0A1829] border border-[#22D3EE]/50 space-y-3">
+                <div className="p-4 rounded-xl bg-[#0A1829] border border-[#2D53D3]/50 space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider">
+                    <h3 className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
                       Blind Count Reveal: Expected Vs Physical
                     </h3>
                     <button
@@ -926,15 +926,15 @@ export default function CageComplianceDrawer({
                     </div>
                     <div className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560]">
                       <p className="text-xs text-[#9FB3C8]">Physical Count</p>
-                      <p className="text-lg font-black text-[#22D3EE] mt-0.5">
+                      <p className="text-lg font-black text-[#F2F7FF] mt-0.5">
                         {formatCurrency(blindResult?.physicalTotal || 0)}
                       </p>
                     </div>
                     <div className={`p-3 rounded-xl border ${
                       blindResult?.status === 'balanced'
-                        ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40'
+                        ? 'bg-[#0C55C0]/15 border-[#2D53D3]/40'
                         : blindResult?.status === 'over'
-                          ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40'
+                          ? 'bg-[#2D53D3]/15 border-[#2D53D3]/40'
                           : 'bg-[#EF4444]/15 border-[#EF4444]/40'
                     }`}>
                       <p className="text-xs text-[#BDD0E2]">
@@ -946,9 +946,9 @@ export default function CageComplianceDrawer({
                       </p>
                       <p className={`text-lg font-black mt-0.5 ${
                         blindResult?.status === 'balanced'
-                          ? 'text-[#5AA9FF]'
+                          ? 'text-[#F2F7FF]'
                           : blindResult?.status === 'over'
-                            ? 'text-[#22D3EE]'
+                            ? 'text-[#F2F7FF]'
                             : 'text-[#EF4444]'
                       }`}>
                         {(blindResult?.variance || 0) > 0 ? '+' : ''}
@@ -960,12 +960,12 @@ export default function CageComplianceDrawer({
                   {blindResult?.requiresManagerSignoff && (
                     <div className="p-3 rounded-xl bg-[#040D18] border border-[#EF4444]/45 space-y-2.5">
                       {managerCoSign ? (
-                        <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#5AA9FF]">
+                        <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#F2F7FF]">
                           <span className="inline-flex items-center gap-1.5">
                             <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
                             Manager Co-Sign Verified: {managerCoSign.name}
                           </span>
-                          <span className="px-2 py-0.5 rounded bg-[#0C55C0]/15 border border-[#5AA9FF]/40 uppercase">
+                          <span className="px-2 py-0.5 rounded bg-[#0C55C0]/15 border border-[#2D53D3]/40 uppercase">
                             {managerCoSign.role}
                           </span>
                         </div>
@@ -988,7 +988,7 @@ export default function CageComplianceDrawer({
                               placeholder="4-Digit Manager PIN"
                               aria-label="Manager Co-Sign PIN"
                               autoComplete="off"
-                              className="flex-1 min-w-[160px] bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-xs font-bold tracking-widest text-center text-[#F2F7FF] outline-none focus:border-[#22D3EE]"
+                              className="flex-1 min-w-[160px] bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-xs font-bold tracking-widest text-center text-[#F2F7FF] outline-none focus:border-[#2D53D3]"
                             />
                             <button
                               type="submit"
@@ -1013,7 +1013,7 @@ export default function CageComplianceDrawer({
 
               {/* Poker Chips */}
               <div className="p-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] space-y-2">
-                <h3 className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider">Poker Chips</h3>
+                <h3 className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">Poker Chips</h3>
                 {CHIP_DENOMINATIONS.map((d) => {
                   const qty = Number(denomCounts[d.key]) || 0;
                   const sub = qty * d.value;
@@ -1036,7 +1036,7 @@ export default function CageComplianceDrawer({
                           value={qty === 0 ? '' : qty}
                           placeholder="0"
                           onChange={(e) => setDenomExact(d.key, e.target.value)}
-                          className="w-20 bg-[#132A42] border border-[#445E77] rounded-lg px-2 py-1.5 text-center text-xs font-bold text-[#F2F7FF] outline-none focus:border-[#1981EC]"
+                          className="w-20 bg-[#132A42] border border-[#445E77] rounded-lg px-2 py-1.5 text-center text-xs font-bold text-[#F2F7FF] outline-none focus:border-[#2D53D3]"
                         />
                         <button
                           type="button"
@@ -1049,12 +1049,12 @@ export default function CageComplianceDrawer({
                         <button
                           type="button"
                           onClick={() => adjustDenomCount(d.key, 20)}
-                          className="px-2 h-8 rounded-lg bg-[#0C55C0]/30 border border-[#1981EC]/50 text-xs font-bold text-[#86DAFF]"
+                          className="px-2 h-8 rounded-lg bg-[#0C55C0]/30 border border-[#2D53D3]/50 text-xs font-bold text-[#F2F7FF]"
                         >
                           +20
                         </button>
                       </div>
-                      <span className="text-xs font-bold text-[#22D3EE] w-24 text-right">{formatCurrency(sub)}</span>
+                      <span className="text-xs font-bold text-[#F2F7FF] w-24 text-right">{formatCurrency(sub)}</span>
                     </div>
                   );
                 })}
@@ -1062,7 +1062,7 @@ export default function CageComplianceDrawer({
 
               {/* Cash Bills */}
               <div className="p-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] space-y-2">
-                <h3 className="text-xs font-bold text-[#5AA9FF] uppercase tracking-wider">Cash Bills</h3>
+                <h3 className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">Cash Bills</h3>
                 {BILL_DENOMINATIONS.map((d) => {
                   const qty = Number(denomCounts[d.key]) || 0;
                   const sub = qty * d.value;
@@ -1085,7 +1085,7 @@ export default function CageComplianceDrawer({
                           value={qty === 0 ? '' : qty}
                           placeholder="0"
                           onChange={(e) => setDenomExact(d.key, e.target.value)}
-                          className="w-20 bg-[#132A42] border border-[#445E77] rounded-lg px-2 py-1.5 text-center text-xs font-bold text-[#F2F7FF] outline-none focus:border-[#1981EC]"
+                          className="w-20 bg-[#132A42] border border-[#445E77] rounded-lg px-2 py-1.5 text-center text-xs font-bold text-[#F2F7FF] outline-none focus:border-[#2D53D3]"
                         />
                         <button
                           type="button"
@@ -1096,7 +1096,7 @@ export default function CageComplianceDrawer({
                           <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
                       </div>
-                      <span className="text-xs font-bold text-[#5AA9FF] w-24 text-right">{formatCurrency(sub)}</span>
+                      <span className="text-xs font-bold text-[#F2F7FF] w-24 text-right">{formatCurrency(sub)}</span>
                     </div>
                   );
                 })}
@@ -1108,9 +1108,9 @@ export default function CageComplianceDrawer({
           {activeTab === 'vault' && (
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-2.5">
-                <div className="p-3.5 rounded-xl bg-[#0A1829] border border-[#1981EC]/50">
+                <div className="p-3.5 rounded-xl bg-[#0A1829] border border-[#2D53D3]/50">
                   <p className="text-xs text-[#BDD0E2]">Total Vault Balance</p>
-                  <p className="text-2xl font-black text-[#22D3EE] mt-0.5">{formatCurrency(totalVaultBalance)}</p>
+                  <p className="text-2xl font-black text-[#F2F7FF] mt-0.5">{formatCurrency(totalVaultBalance)}</p>
                 </div>
                 <div className="p-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] flex items-center justify-between">
                   <div>
@@ -1120,7 +1120,7 @@ export default function CageComplianceDrawer({
                   <button
                     type="button"
                     onClick={() => setShowClosedBoxes((v) => !v)}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF]"
+                    className="px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
                   >
                     {showClosedBoxes ? 'Hide Closed' : 'Show Closed'}
                   </button>
@@ -1130,7 +1130,7 @@ export default function CageComplianceDrawer({
               {/* Deposit / Open Box Form */}
               <form onSubmit={handleVaultDeposit} className="p-4 rounded-xl bg-[#0A1829] border border-[#445E77] space-y-3">
                 <h3 className="text-sm font-bold text-[#F2F7FF] flex items-center gap-1.5">
-                  <ArrowDownLeft className="w-4 h-4 text-[#5AA9FF]" aria-hidden="true" />
+                  <ArrowDownLeft className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
                   Deposit To Safety Box
                 </h3>
                 <div className="grid grid-cols-2 gap-2.5">
@@ -1144,7 +1144,7 @@ export default function CageComplianceDrawer({
                       value={depositBoxNumber}
                       onChange={(e) => setDepositBoxNumber(e.target.value)}
                       placeholder="Box # (E.G. 12)"
-                      className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-xs font-bold text-[#F2F7FF] outline-none focus:border-[#1981EC]"
+                      className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-xs font-bold text-[#F2F7FF] outline-none focus:border-[#2D53D3]"
                     />
                   </div>
                   <div>
@@ -1157,7 +1157,7 @@ export default function CageComplianceDrawer({
                       value={depositPlayerName}
                       onChange={(e) => setDepositPlayerName(e.target.value)}
                       placeholder="Player Full Name"
-                      className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-xs font-bold text-[#F2F7FF] outline-none focus:border-[#1981EC]"
+                      className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-xs font-bold text-[#F2F7FF] outline-none focus:border-[#2D53D3]"
                     />
                   </div>
                 </div>
@@ -1174,7 +1174,7 @@ export default function CageComplianceDrawer({
                       value={depositAmount}
                       onChange={(e) => setDepositAmount(e.target.value)}
                       placeholder="Amount ($)"
-                      className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-xs font-bold text-[#F2F7FF] outline-none focus:border-[#1981EC]"
+                      className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-xs font-bold text-[#F2F7FF] outline-none focus:border-[#2D53D3]"
                     />
                   </div>
                   <div>
@@ -1187,7 +1187,7 @@ export default function CageComplianceDrawer({
                       value={depositNote}
                       onChange={(e) => setDepositNote(e.target.value)}
                       placeholder="Chip Breakdown Or Note"
-                      className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-xs text-[#F2F7FF] outline-none focus:border-[#1981EC]"
+                      className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-xs text-[#F2F7FF] outline-none focus:border-[#2D53D3]"
                     />
                   </div>
                 </div>
@@ -1209,7 +1209,7 @@ export default function CageComplianceDrawer({
 
               {boxesLoading ? (
                 <div className="py-10 flex items-center justify-center">
-                  <Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin" aria-hidden="true" />
+                  <Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin" aria-hidden="true" />
                 </div>
               ) : displayedBoxes.length === 0 ? (
                 <div className="p-6 rounded-xl bg-[#0A1829] border border-[#2A4560] text-center">
@@ -1232,7 +1232,7 @@ export default function CageComplianceDrawer({
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
                             <div className="flex items-center gap-2">
-                              <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#86DAFF]">
+                              <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF]">
                                 Box #{box.box_number}
                               </span>
                               <p className="text-sm font-bold text-[#F2F7FF]">{box.player_name}</p>
@@ -1249,7 +1249,7 @@ export default function CageComplianceDrawer({
                           </div>
                           <div className="text-right">
                             <p className="text-xs text-[#9FB3C8]">Box Balance</p>
-                            <p className="text-lg font-black text-[#5AA9FF]">{formatCurrency(box.balance || 0)}</p>
+                            <p className="text-lg font-black text-[#F2F7FF]">{formatCurrency(box.balance || 0)}</p>
                           </div>
                         </div>
 
@@ -1305,7 +1305,7 @@ export default function CageComplianceDrawer({
                           <button
                             type="button"
                             onClick={() => handlePrintCustodyReceipt(box)}
-                            className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-[#86DAFF] text-xs font-bold inline-flex items-center gap-1 ml-auto"
+                            className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-bold inline-flex items-center gap-1 ml-auto"
                           >
                             <Printer className="w-3.5 h-3.5" aria-hidden="true" />
                             Print Custody Receipt
@@ -1323,7 +1323,7 @@ export default function CageComplianceDrawer({
                               onChange={(e) => setWithdrawAmount(e.target.value)}
                               placeholder="Withdrawal Amount"
                               aria-label="Withdrawal Amount"
-                              className="bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-xs font-bold text-[#F2F7FF] outline-none focus:border-[#1981EC]"
+                              className="bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-xs font-bold text-[#F2F7FF] outline-none focus:border-[#2D53D3]"
                             />
                             <input
                               type="text"
@@ -1331,13 +1331,13 @@ export default function CageComplianceDrawer({
                               onChange={(e) => setWithdrawNote(e.target.value)}
                               placeholder="Withdrawal Note"
                               aria-label="Withdrawal Note"
-                              className="bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-xs text-[#F2F7FF] outline-none focus:border-[#1981EC]"
+                              className="bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-xs text-[#F2F7FF] outline-none focus:border-[#2D53D3]"
                             />
                             <button
                               type="button"
                               disabled={vaultBusy}
                               onClick={() => handleVaultWithdraw(box)}
-                              className="py-2 px-3 rounded-lg bg-[#22D3EE] text-[#040D18] text-xs font-extrabold disabled:opacity-50"
+                              className="py-2 px-3 rounded-lg bg-[#2D53D3] text-white text-xs font-extrabold disabled:opacity-50"
                             >
                               Confirm Withdrawal
                             </button>

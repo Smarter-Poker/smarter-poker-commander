@@ -8,7 +8,7 @@
 import { DESK_COLOR_KEYS } from './sdPalette';
 
 export const SMARTERDESIGN_WAITLIST_COLORS = Object.freeze({
-  headerColor: '#1981EC', // Cobalt
+  headerColor: '#2D53D3', // Commander Blue (the Add Table key face; no baby blue, 2026-12-11)
   accentColor: '#BDD0E2', // Silver
   bgColor: '#040D18', // Ink
   cardBgColor: '#0A1829', // Surface

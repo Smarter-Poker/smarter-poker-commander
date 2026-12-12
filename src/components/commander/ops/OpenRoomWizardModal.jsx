@@ -290,8 +290,8 @@ export default function OpenRoomWizardModal({
         {/* Header */}
         <div className="px-5 py-4 bg-[#0D192E] border-b border-[#1E3A5F] flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-[#132240] border border-[#22D3EE]/40 flex items-center justify-center flex-shrink-0">
-              <Sparkles className="w-5 h-5 text-[#22D3EE]" aria-hidden="true" />
+            <div className="w-10 h-10 rounded-xl bg-[#132240] border border-[#2D53D3]/40 flex items-center justify-center flex-shrink-0">
+              <Sparkles className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <h2 id="open-room-wizard-title" className="text-base font-bold text-[#F2F7FF] truncate">
@@ -310,7 +310,7 @@ export default function OpenRoomWizardModal({
                 disabled={loading || submitting}
                 aria-label="Refresh Pre-Flight Checklist"
                 title="Refresh Pre-Flight Checklist"
-                className="p-2 rounded-lg bg-[#132240] border border-[#445E77] text-[#86DAFF] hover:bg-[#1E3A5F] disabled:opacity-50"
+                className="p-2 rounded-lg bg-[#132240] border border-[#445E77] text-[#F2F7FF] hover:bg-[#1E3A5F] disabled:opacity-50"
               >
                 <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
               </button>
@@ -350,14 +350,14 @@ export default function OpenRoomWizardModal({
                     onClick={() => setStep(item.id)}
                     className={`px-2 py-2 rounded-lg border text-left transition-colors flex items-center gap-1.5 text-xs font-semibold ${
                       isActive
-                        ? 'bg-[#1981EC]/20 border-[#22D3EE] text-[#86DAFF]'
+                        ? 'bg-[#2D53D3]/20 border-[#2D53D3] text-[#F2F7FF]'
                         : isDone
-                          ? 'bg-[#0C55C0]/10 border-[#5AA9FF]/40 text-[#5AA9FF]'
+                          ? 'bg-[#0C55C0]/10 border-[#2D53D3]/40 text-[#F2F7FF]'
                           : 'bg-[#0D192E] border-[#1E3A5F] text-[#9FB3C8] hover:border-[#445E77]'
                     }`}
                   >
                     {isDone ? (
-                      <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0 text-[#5AA9FF]" aria-hidden="true" />
+                      <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0 text-[#F2F7FF]" aria-hidden="true" />
                     ) : (
                       <item.Icon className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
                     )}
@@ -373,15 +373,15 @@ export default function OpenRoomWizardModal({
         <div className="flex-1 overflow-y-auto px-5 py-5 space-y-4">
           {loading && !checklist ? (
             <div className="py-12 flex flex-col items-center justify-center gap-3 text-[#A9BDD1]">
-              <Loader2 className="w-7 h-7 animate-spin text-[#22D3EE]" aria-hidden="true" />
+              <Loader2 className="w-7 h-7 animate-spin text-[#F2F7FF]" aria-hidden="true" />
               <span className="text-sm font-medium">Loading Morning Readiness Checklist...</span>
             </div>
           ) : launchResult ? (
             <div className="space-y-4">
-              <div className="p-5 rounded-2xl bg-[#0C55C0]/10 border border-[#5AA9FF]/40 flex items-start gap-3">
-                <CheckCircle2 className="w-6 h-6 text-[#5AA9FF] flex-shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="p-5 rounded-2xl bg-[#0C55C0]/10 border border-[#2D53D3]/40 flex items-start gap-3">
+                <CheckCircle2 className="w-6 h-6 text-[#F2F7FF] flex-shrink-0 mt-0.5" aria-hidden="true" />
                 <div className="space-y-1">
-                  <h3 className="text-base font-bold text-[#5AA9FF]">Poker Room Is Open</h3>
+                  <h3 className="text-base font-bold text-[#F2F7FF]">Poker Room Is Open</h3>
                   <p className="text-sm text-[#A9BDD1]">
                     Business Date {launchResult.business_date || businessDate} Launched At {formatShortTime(launchResult.opened_at)}.
                   </p>
@@ -391,13 +391,13 @@ export default function OpenRoomWizardModal({
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F]">
                   <p className="text-xs text-[#9FB3C8] font-medium">Opening Cage Bank</p>
-                  <p className="text-lg font-bold text-[#86DAFF] mt-1">
+                  <p className="text-lg font-bold text-[#F2F7FF] mt-1">
                     {formatMoney(launchResult.opening_bank)}
                   </p>
                 </div>
                 <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F]">
                   <p className="text-xs text-[#9FB3C8] font-medium">Tables Opened</p>
-                  <p className="text-lg font-bold text-[#5AA9FF] mt-1">
+                  <p className="text-lg font-bold text-[#F2F7FF] mt-1">
                     {asObject(launchResult.summary).preset_application_unconfirmed ? 'Not Confirmed' : asNumber(asObject(launchResult.summary).games_opened, 0)}
                   </p>
                 </div>
@@ -410,8 +410,8 @@ export default function OpenRoomWizardModal({
               </div>
 
               {asArray(asObject(launchResult.summary).warnings).length > 0 && (
-                <div className="p-3.5 rounded-xl bg-[#132240] border border-[#22D3EE]/40 space-y-1.5">
-                  <p className="text-xs font-semibold text-[#22D3EE]">Launch Notices</p>
+                <div className="p-3.5 rounded-xl bg-[#132240] border border-[#2D53D3]/40 space-y-1.5">
+                  <p className="text-xs font-semibold text-[#F2F7FF]">Launch Notices</p>
                   <ul className="list-disc pl-5 text-xs text-[#A9BDD1] space-y-1">
                     {asArray(asObject(launchResult.summary).warnings).map((warn, idx) => (
                       <li key={idx}>{warn}</li>
@@ -430,9 +430,9 @@ export default function OpenRoomWizardModal({
               )}
 
               {alreadyOpenedToday && (
-                <div className="p-3 rounded-xl bg-[#22D3EE]/10 border border-[#22D3EE]/40 text-xs text-[#86DAFF] flex items-center justify-between gap-2 flex-wrap">
+                <div className="p-3 rounded-xl bg-[#2D53D3]/10 border border-[#2D53D3]/40 text-xs text-[#F2F7FF] flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2 font-semibold">
-                    <ShieldCheck className="w-4 h-4 text-[#22D3EE] flex-shrink-0" aria-hidden="true" />
+                    <ShieldCheck className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" aria-hidden="true" />
                     <span>
                       Room Already Opened Today At {formatShortTime(lastOpenDay.opened_at)}
                     </span>
@@ -446,7 +446,7 @@ export default function OpenRoomWizardModal({
               )}
 
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-base font-bold text-[#86DAFF]">{currentStepMeta.title}</h3>
+                <h3 className="text-base font-bold text-[#F2F7FF]">{currentStepMeta.title}</h3>
                 <span className="text-xs font-semibold text-[#9FB3C8]">
                   Step {step} / {WIZARD_STEPS.length}
                 </span>
@@ -464,7 +464,7 @@ export default function OpenRoomWizardModal({
                     </div>
                     <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F]">
                       <p className="text-xs text-[#9FB3C8] font-medium">Previous Close Carryover</p>
-                      <p className="text-sm font-bold mt-1 text-[#86DAFF]">
+                      <p className="text-sm font-bold mt-1 text-[#F2F7FF]">
                         {bankStatus.suggested_amount !== null && bankStatus.suggested_amount !== undefined
                           ? formatMoney(bankStatus.suggested_amount)
                           : 'No Prior Close Recorded'}
@@ -481,7 +481,7 @@ export default function OpenRoomWizardModal({
                     </label>
                     <div className="relative">
                       <DollarSign
-                        className="w-4 h-4 text-[#86DAFF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                        className="w-4 h-4 text-[#F2F7FF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                         aria-hidden="true"
                       />
                       <input
@@ -492,7 +492,7 @@ export default function OpenRoomWizardModal({
                         value={openingBank}
                         onChange={(e) => setOpeningBank(e.target.value)}
                         placeholder="Enter Opening Cage Bank"
-                        className="w-full pl-9 pr-4 py-2.5 rounded-xl bg-[#0D192E] border border-[#445E77] text-[#F2F7FF] text-base font-bold placeholder-[#9FB3C8] focus:outline-none focus:border-[#22D3EE]"
+                        className="w-full pl-9 pr-4 py-2.5 rounded-xl bg-[#0D192E] border border-[#445E77] text-[#F2F7FF] text-base font-bold placeholder-[#9FB3C8] focus:outline-none focus:border-[#2D53D3]"
                       />
                     </div>
                     <div className="flex flex-wrap gap-2 mt-2.5">
@@ -500,7 +500,7 @@ export default function OpenRoomWizardModal({
                         <button
                           type="button"
                           onClick={() => setOpeningBank(String(bankStatus.suggested_amount))}
-                          className="px-3 py-1.5 rounded-lg bg-[#1981EC]/20 border border-[#5AA9FF]/50 text-xs font-semibold text-[#86DAFF] hover:bg-[#1981EC]/30"
+                          className="px-3 py-1.5 rounded-lg bg-[#2D53D3]/20 border border-[#2D53D3]/50 text-xs font-semibold text-[#F2F7FF] hover:bg-[#2D53D3]/30"
                         >
                           Use Suggested ({formatMoney(bankStatus.suggested_amount)})
                         </button>
@@ -531,7 +531,7 @@ export default function OpenRoomWizardModal({
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
                       placeholder="Add Cage Verification Or Floor Opening Notes"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#0D192E] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:outline-none focus:border-[#22D3EE]"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#0D192E] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:outline-none focus:border-[#2D53D3]"
                     />
                   </div>
                 </div>
@@ -545,7 +545,7 @@ export default function OpenRoomWizardModal({
                     onClick={() => setPresetId('')}
                     className={`w-full p-3.5 rounded-xl border text-left transition-colors flex items-center justify-between gap-3 ${
                       presetId === ''
-                        ? 'bg-[#1981EC]/15 border-[#22D3EE] text-[#F2F7FF]'
+                        ? 'bg-[#2D53D3]/15 border-[#2D53D3] text-[#F2F7FF]'
                         : 'bg-[#0D192E] border-[#1E3A5F] text-[#A9BDD1] hover:border-[#445E77]'
                     }`}
                   >
@@ -555,7 +555,7 @@ export default function OpenRoomWizardModal({
                         Open Room Status Only Without Auto-Opening Tables
                       </p>
                     </div>
-                    {presetId === '' && <Check className="w-5 h-5 text-[#22D3EE]" aria-hidden="true" />}
+                    {presetId === '' && <Check className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />}
                   </button>
 
                   {presets.length === 0 ? (
@@ -573,7 +573,7 @@ export default function OpenRoomWizardModal({
                             onClick={() => setPresetId(String(preset.id))}
                             className={`w-full p-3.5 rounded-xl border text-left transition-colors flex items-start justify-between gap-3 ${
                               selected
-                                ? 'bg-[#1981EC]/15 border-[#22D3EE] text-[#F2F7FF]'
+                                ? 'bg-[#2D53D3]/15 border-[#2D53D3] text-[#F2F7FF]'
                                 : 'bg-[#0D192E] border-[#1E3A5F] text-[#A9BDD1] hover:border-[#445E77]'
                             }`}
                           >
@@ -585,19 +585,19 @@ export default function OpenRoomWizardModal({
                                 </p>
                               )}
                               <div className="flex flex-wrap gap-2 mt-2 text-xs font-semibold">
-                                <span className="px-2 py-0.5 rounded bg-[#132240] text-[#86DAFF]">
+                                <span className="px-2 py-0.5 rounded bg-[#132240] text-[#F2F7FF]">
                                   {asNumber(preset.table_count, 0)} Tables
                                 </span>
-                                <span className="px-2 py-0.5 rounded bg-[#132240] text-[#5AA9FF]">
+                                <span className="px-2 py-0.5 rounded bg-[#132240] text-[#F2F7FF]">
                                   {asNumber(preset.promotion_count, 0)} Promos
                                 </span>
-                                <span className="px-2 py-0.5 rounded bg-[#132240] text-[#5AA9FF]">
+                                <span className="px-2 py-0.5 rounded bg-[#132240] text-[#F2F7FF]">
                                   {asNumber(preset.tournament_count, 0)} Tournaments
                                 </span>
                               </div>
                             </div>
                             {selected && (
-                              <Check className="w-5 h-5 text-[#22D3EE] flex-shrink-0 mt-0.5" aria-hidden="true" />
+                              <Check className="w-5 h-5 text-[#F2F7FF] flex-shrink-0 mt-0.5" aria-hidden="true" />
                             )}
                           </button>
                         );
@@ -618,11 +618,11 @@ export default function OpenRoomWizardModal({
                         style={{
                           color:
                             devicesTotal === 0
-                              ? '#86DAFF'
+                              ? '#F2F7FF'
                               : devicesOnline === devicesTotal
-                                ? '#5AA9FF'
+                                ? '#F2F7FF'
                                 : devicesOnline > 0
-                                  ? '#22D3EE'
+                                  ? '#2D53D3'
                                   : '#EF4444',
                         }}
                       >
@@ -659,7 +659,7 @@ export default function OpenRoomWizardModal({
                           <span
                             className={`px-2.5 py-1 rounded-full text-xs font-bold flex-shrink-0 ${
                               dev.is_online
-                                ? 'bg-[#0C55C0]/15 text-[#5AA9FF] border border-[#5AA9FF]/40'
+                                ? 'bg-[#0C55C0]/15 text-[#F2F7FF] border border-[#2D53D3]/40'
                                 : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40'
                             }`}
                           >
@@ -677,14 +677,14 @@ export default function OpenRoomWizardModal({
                     onClick={() => setVerifiedDevices((v) => !v)}
                     className={`w-full p-3.5 rounded-xl border text-left flex items-center gap-3 transition-colors ${
                       verifiedDevices
-                        ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/50 text-[#5AA9FF]'
-                        : 'bg-[#132240] border-[#445E77] text-[#F2F7FF] hover:border-[#86DAFF]'
+                        ? 'bg-[#0C55C0]/15 border-[#2D53D3]/50 text-[#F2F7FF]'
+                        : 'bg-[#132240] border-[#445E77] text-[#F2F7FF] hover:border-[#2D53D3]'
                     }`}
                   >
                     <span
                       className={`w-5 h-5 rounded-md border flex items-center justify-center flex-shrink-0 ${
                         verifiedDevices
-                          ? 'bg-[#0C55C0] border-[#5AA9FF] text-[#F2F7FF]'
+                          ? 'bg-[#0C55C0] border-[#2D53D3] text-[#F2F7FF]'
                           : 'border-[#445E77] bg-[#0A1829]'
                       }`}
                     >
@@ -703,11 +703,11 @@ export default function OpenRoomWizardModal({
                   <div className="grid grid-cols-2 gap-3">
                     <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F]">
                       <p className="text-xs text-[#9FB3C8] font-medium">Active Promotions</p>
-                      <p className="text-xl font-bold text-[#22D3EE] mt-1">{activePromotionsCount}</p>
+                      <p className="text-xl font-bold text-[#F2F7FF] mt-1">{activePromotionsCount}</p>
                     </div>
                     <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F]">
                       <p className="text-xs text-[#9FB3C8] font-medium">Jackpot Pools</p>
-                      <p className="text-xl font-bold text-[#86DAFF] mt-1">{jackpotEntries.length}</p>
+                      <p className="text-xl font-bold text-[#F2F7FF] mt-1">{jackpotEntries.length}</p>
                     </div>
                   </div>
 
@@ -725,7 +725,7 @@ export default function OpenRoomWizardModal({
                             </p>
                           </div>
                           {promo.prize_value !== null && promo.prize_value !== undefined && (
-                            <span className="px-2.5 py-1 rounded-lg bg-[#132240] text-xs font-bold text-[#5AA9FF] flex-shrink-0">
+                            <span className="px-2.5 py-1 rounded-lg bg-[#132240] text-xs font-bold text-[#F2F7FF] flex-shrink-0">
                               {formatMoney(promo.prize_value)}
                             </span>
                           )}
@@ -740,7 +740,7 @@ export default function OpenRoomWizardModal({
 
                   {jackpotEntries.length > 0 && (
                     <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-2">
-                      <p className="text-xs font-semibold text-[#86DAFF]">Jackpot Pool Snapshot</p>
+                      <p className="text-xs font-semibold text-[#F2F7FF]">Jackpot Pool Snapshot</p>
                       <div className="grid grid-cols-2 gap-2">
                         {jackpotEntries.map(([key, val]) => (
                           <div
@@ -766,14 +766,14 @@ export default function OpenRoomWizardModal({
                     onClick={() => setVerifiedPromos((v) => !v)}
                     className={`w-full p-3.5 rounded-xl border text-left flex items-center gap-3 transition-colors ${
                       verifiedPromos
-                        ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/50 text-[#5AA9FF]'
-                        : 'bg-[#132240] border-[#445E77] text-[#F2F7FF] hover:border-[#86DAFF]'
+                        ? 'bg-[#0C55C0]/15 border-[#2D53D3]/50 text-[#F2F7FF]'
+                        : 'bg-[#132240] border-[#445E77] text-[#F2F7FF] hover:border-[#2D53D3]'
                     }`}
                   >
                     <span
                       className={`w-5 h-5 rounded-md border flex items-center justify-center flex-shrink-0 ${
                         verifiedPromos
-                          ? 'bg-[#0C55C0] border-[#5AA9FF] text-[#F2F7FF]'
+                          ? 'bg-[#0C55C0] border-[#2D53D3] text-[#F2F7FF]'
                           : 'border-[#445E77] bg-[#0A1829]'
                       }`}
                     >
@@ -792,9 +792,9 @@ export default function OpenRoomWizardModal({
                   <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] flex items-center justify-between">
                     <div>
                       <p className="text-xs text-[#9FB3C8] font-medium">Clocked-In Opening Staff</p>
-                      <p className="text-xl font-bold text-[#86DAFF] mt-1">{clockedInStaffCount}</p>
+                      <p className="text-xl font-bold text-[#F2F7FF] mt-1">{clockedInStaffCount}</p>
                     </div>
-                    <Clock className="w-6 h-6 text-[#22D3EE]" aria-hidden="true" />
+                    <Clock className="w-6 h-6 text-[#F2F7FF]" aria-hidden="true" />
                   </div>
 
                   {clockedInStaff.length > 0 ? (
@@ -812,7 +812,7 @@ export default function OpenRoomWizardModal({
                               {member.staff_role || 'Staff'}
                             </p>
                           </div>
-                          <span className="text-xs font-semibold text-[#5AA9FF] flex-shrink-0">
+                          <span className="text-xs font-semibold text-[#F2F7FF] flex-shrink-0">
                             In At {formatShortTime(member.clock_in)}
                           </span>
                         </div>
@@ -831,14 +831,14 @@ export default function OpenRoomWizardModal({
                     onClick={() => setVerifiedStaff((v) => !v)}
                     className={`w-full p-3.5 rounded-xl border text-left flex items-center gap-3 transition-colors ${
                       verifiedStaff
-                        ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/50 text-[#5AA9FF]'
-                        : 'bg-[#132240] border-[#445E77] text-[#F2F7FF] hover:border-[#86DAFF]'
+                        ? 'bg-[#0C55C0]/15 border-[#2D53D3]/50 text-[#F2F7FF]'
+                        : 'bg-[#132240] border-[#445E77] text-[#F2F7FF] hover:border-[#2D53D3]'
                     }`}
                   >
                     <span
                       className={`w-5 h-5 rounded-md border flex items-center justify-center flex-shrink-0 ${
                         verifiedStaff
-                          ? 'bg-[#0C55C0] border-[#5AA9FF] text-[#F2F7FF]'
+                          ? 'bg-[#0C55C0] border-[#2D53D3] text-[#F2F7FF]'
                           : 'border-[#445E77] bg-[#0A1829]'
                       }`}
                     >
@@ -857,7 +857,7 @@ export default function OpenRoomWizardModal({
                   <div className="p-4 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-2.5">
                     <div className="flex items-center justify-between text-xs font-semibold">
                       <span className="text-[#A9BDD1]">Pre-Flight Readiness Progress</span>
-                      <span className={readiness.ready ? 'text-[#5AA9FF]' : 'text-[#22D3EE]'}>
+                      <span className={readiness.ready ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}>
                         {readiness.completed} / {readiness.total} Complete ({readiness.percent}%)
                       </span>
                     </div>
@@ -866,7 +866,7 @@ export default function OpenRoomWizardModal({
                         className="h-full rounded-full transition-all"
                         style={{
                           width: `${readiness.percent}%`,
-                          background: readiness.ready ? '#5AA9FF' : '#22D3EE',
+                          background: readiness.ready ? '#2D53D3' : '#2D53D3',
                         }}
                       />
                     </div>
@@ -917,7 +917,7 @@ export default function OpenRoomWizardModal({
                         onClick={() => setStep(row.stepNum)}
                         className={`p-3 rounded-xl border text-left flex items-center justify-between gap-2 transition-colors ${
                           row.ok
-                            ? 'bg-[#0D192E] border-[#5AA9FF]/40'
+                            ? 'bg-[#0D192E] border-[#2D53D3]/40'
                             : 'bg-[#EF4444]/10 border-[#EF4444]/40'
                         }`}
                       >
@@ -926,7 +926,7 @@ export default function OpenRoomWizardModal({
                           <p className="text-sm font-bold text-[#F2F7FF] truncate mt-0.5">{row.value}</p>
                         </div>
                         {row.ok ? (
-                          <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] flex-shrink-0" aria-hidden="true" />
+                          <CheckCircle2 className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" aria-hidden="true" />
                         ) : (
                           <AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" aria-hidden="true" />
                         )}
@@ -935,7 +935,7 @@ export default function OpenRoomWizardModal({
                   </div>
 
                   {!readiness.ready && (
-                    <div className="p-3 rounded-xl bg-[#132240] border border-[#22D3EE]/40 text-xs text-[#86DAFF]">
+                    <div className="p-3 rounded-xl bg-[#132240] border border-[#2D53D3]/40 text-xs text-[#F2F7FF]">
                       Complete All Required Checks Before Opening: {readiness.missing.join(', ')}.
                     </div>
                   )}
@@ -948,7 +948,7 @@ export default function OpenRoomWizardModal({
                   )}
                   {openingUnconfirmed && (
                     <button type="button" onClick={() => window.location.reload()}
-                      className="px-4 py-2 rounded-xl bg-[#1981EC] text-[#F2F7FF] text-sm font-bold">
+                      className="px-4 py-2 rounded-xl bg-[#2D53D3] text-[#F2F7FF] text-sm font-bold">
                       Refresh Room State
                     </button>
                   )}
@@ -964,7 +964,7 @@ export default function OpenRoomWizardModal({
             <button
               type="button"
               onClick={() => onClose?.()}
-              className="ml-auto px-5 py-2.5 rounded-xl bg-[#1981EC] hover:bg-[#5AA9FF] text-[#F2F7FF] text-sm font-bold transition-colors"
+              className="ml-auto px-5 py-2.5 rounded-xl bg-[#2D53D3] hover:bg-[#2D53D3] text-[#F2F7FF] text-sm font-bold transition-colors"
             >
               Done
             </button>
@@ -984,7 +984,7 @@ export default function OpenRoomWizardModal({
                 <button
                   type="button"
                   onClick={() => setStep((s) => Math.min(WIZARD_STEPS.length, s + 1))}
-                  className="px-5 py-2 rounded-xl bg-[#1981EC] hover:bg-[#5AA9FF] text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 transition-colors"
+                  className="px-5 py-2 rounded-xl bg-[#2D53D3] hover:bg-[#2D53D3] text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 transition-colors"
                 >
                   <span>Next Step</span>
                   <ChevronRight className="w-4 h-4" aria-hidden="true" />

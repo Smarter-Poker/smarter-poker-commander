@@ -123,7 +123,7 @@ export default function PrintMemberCardModal({
       <div className="bg-[#0A1829] w-full h-full overflow-y-auto p-5" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-bold text-[#F2F7FF] flex items-center gap-2">
-            <Printer className="w-5 h-5 text-[#00D4FF]" aria-hidden="true" /> Print New Card
+            <Printer className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" /> Print New Card
           </h3>
           <button type="button" onClick={onClose} aria-label="Close Print Card Modal" className="text-[#BDD0E2] text-2xl leading-none">
             &times;
@@ -144,10 +144,10 @@ export default function PrintMemberCardModal({
                 placeholder="Search By Name Or Phone..."
                 aria-label="Search For Player"
                 autoFocus
-                className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl pl-10 pr-4 py-3 text-[#F2F7FF] text-base font-medium outline-none focus:border-[#1981EC] placeholder:text-[#7F97B0]"
+                className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl pl-10 pr-4 py-3 text-[#F2F7FF] text-base font-medium outline-none focus:border-[#2D53D3] placeholder:text-[#7F97B0]"
               />
               {searchLoading && (
-                <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#86DAFF] animate-spin" aria-hidden="true" />
+                <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#F2F7FF] animate-spin" aria-hidden="true" />
               )}
             </div>
 
@@ -163,7 +163,7 @@ export default function PrintMemberCardModal({
                       className="w-full bg-[#132A42]/50 border border-[#5A7590] rounded-xl p-3 flex items-center gap-3 text-left active:bg-[#1B3753]"
                     >
                       <div className="w-10 h-10 rounded-full bg-[#0C55C0]/20 flex items-center justify-center shrink-0">
-                        <span className="text-sm font-bold text-[#86DAFF]">{(name[0] || '?').toUpperCase()}</span>
+                        <span className="text-sm font-bold text-[#F2F7FF]">{(name[0] || '?').toUpperCase()}</span>
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-bold text-[#F2F7FF] truncate">{name || 'Unknown'}</p>
@@ -172,7 +172,7 @@ export default function PrintMemberCardModal({
                           {m.membership_tier && ` • ${m.membership_tier.charAt(0).toUpperCase() + m.membership_tier.slice(1)} Member`}
                         </p>
                       </div>
-                      <Printer className="w-4 h-4 text-[#00D4FF] shrink-0" aria-hidden="true" />
+                      <Printer className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />
                     </button>
                   );
                 })}
@@ -194,11 +194,11 @@ export default function PrintMemberCardModal({
           </>
         ) : (
           <>
-            <div className="bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-xl p-4 mb-4">
+            <div className="bg-[#0C55C0]/10 border border-[#2D53D3]/30 rounded-xl p-4 mb-4">
               <div className="flex items-center justify-between mb-3">
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 rounded-full bg-[#0C55C0]/20 flex items-center justify-center">
-                    <Users className="w-6 h-6 text-[#86DAFF]" aria-hidden="true" />
+                    <Users className="w-6 h-6 text-[#F2F7FF]" aria-hidden="true" />
                   </div>
                   <div>
                     <p className="text-base font-bold text-[#F2F7FF]">
@@ -220,7 +220,7 @@ export default function PrintMemberCardModal({
               </div>
 
               {hydrating ? (
-                <div className="flex items-center gap-2 text-xs text-[#86DAFF]">
+                <div className="flex items-center gap-2 text-xs text-[#F2F7FF]">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> Loading Member QR Code...
                 </div>
               ) : qrPayload ? (
@@ -228,7 +228,7 @@ export default function PrintMemberCardModal({
                   {selectedMember.member_number && (
                     <p>Member #: <span className="text-[#F2F7FF] font-medium">{selectedMember.member_number}</span></p>
                   )}
-                  <p>Card QR Code: <span className="text-[#00D4FF] font-mono font-semibold">{qrPayload}</span></p>
+                  <p>Card QR Code: <span className="text-[#F2F7FF] font-mono font-semibold">{qrPayload}</span></p>
                 </div>
               ) : (
                 <div className="flex items-center gap-2 text-xs text-[#EF4444] mt-1">
@@ -243,7 +243,7 @@ export default function PrintMemberCardModal({
               onClick={handlePrint}
               disabled={hydrating || !qrPayload}
               className="w-full py-4 rounded-xl text-base font-bold flex items-center justify-center gap-2 text-white active:opacity-80 disabled:opacity-50"
-              style={{ background: 'linear-gradient(135deg, #0C55C0 0%, #1981EC 100%)' }}
+              style={{ background: 'linear-gradient(135deg, #0C55C0 0%, #2D53D3 100%)' }}
             >
               <Printer className="w-5 h-5" aria-hidden="true" /> Print Member Card
             </button>

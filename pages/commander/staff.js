@@ -59,12 +59,12 @@ const US_STATES = [
 ];
 
 const ROLES = [
-  { value: 'owner', label: 'Owner', color: 'bg-[#3B82F6] text-white' },
+  { value: 'owner', label: 'Owner', color: 'bg-[#2D53D3] text-white' },
   { value: 'manager', label: 'Manager', color: 'bg-[#2563EB] text-white' },
   { value: 'dualrate', label: 'Dual Rate', color: 'bg-[#22558D] text-white' },
   { value: 'floor', label: 'Floor', color: 'bg-[#22558D] text-white' },
-  { value: 'brush', label: 'Brush', color: 'bg-[#0EA5C6] text-white' },
-  { value: 'cashier', label: 'Cashier', color: 'bg-[#3B82F6]/80 text-white' },
+  { value: 'brush', label: 'Brush', color: 'bg-[#2D53D3] text-white' },
+  { value: 'cashier', label: 'Cashier', color: 'bg-[#2D53D3]/80 text-white' },
   { value: 'dealer', label: 'Dealer', color: 'bg-[#6B7280] text-white' },
   { value: 'security', label: 'Security', color: 'bg-[#DC2626] text-white' },
 ];
@@ -290,7 +290,7 @@ export default function CommanderStaffPage() {
           .badge-role {
             font-size: 12px;
             font-weight: 600;
-            color: #1981EC;
+            color: #F2F7FF;
             text-transform: uppercase;
             letter-spacing: 1px;
             margin-bottom: 12px;
@@ -542,7 +542,7 @@ export default function CommanderStaffPage() {
     return (
       <CommanderLayout title="Staff Management" backHref="/commander/dashboard?card=staff">
         <div className="cmd-page flex items-center justify-center min-h-[60vh]">
-          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+          <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
       </CommanderLayout>
     );
@@ -577,8 +577,8 @@ export default function CommanderStaffPage() {
 
         <main className="max-w-4xl mx-auto px-4 py-6 space-y-4">
           {!canManageStaff && (
-            <div className="p-4 bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl">
-              <p className="text-sm text-[#22D3EE]">
+            <div className="p-4 bg-[#2D53D3]/10 border border-[#2D53D3]/30 rounded-xl">
+              <p className="text-sm text-[#F2F7FF]">
                 You Do Not Have Permission To Manage Staff.
               </p>
             </div>
@@ -647,7 +647,7 @@ export default function CommanderStaffPage() {
                   ))}
                 </div>
 
-                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 text-xs font-semibold text-[#5AA9FF]">
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#2D53D3]/10 border border-[#2D53D3]/30 text-xs font-semibold text-[#F2F7FF]">
                   <Clock className="w-3.5 h-3.5" />
                   <span>{onShiftCount} On Shift Now</span>
                 </div>
@@ -660,7 +660,7 @@ export default function CommanderStaffPage() {
                   onClick={() => setRoleFilter('all')}
                   className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
                     roleFilter === 'all'
-                      ? 'bg-[#0C55C0] border-[#86DAFF]/60 text-white'
+                      ? 'bg-[#0C55C0] border-[#2D53D3]/60 text-white'
                       : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:text-white'
                   }`}
                 >
@@ -676,7 +676,7 @@ export default function CommanderStaffPage() {
                       onClick={() => setRoleFilter(r.value)}
                       className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
                         roleFilter === r.value
-                          ? 'bg-[#0C55C0] border-[#86DAFF]/60 text-white'
+                          ? 'bg-[#0C55C0] border-[#2D53D3]/60 text-white'
                           : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:text-white'
                       }`}
                     >
@@ -735,12 +735,12 @@ export default function CommanderStaffPage() {
                                 {staff.profiles?.display_name || staff.display_name || 'Staff Member'}
                               </h3>
                               {isSelf && (
-                                <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-[#0C55C0]/25 text-[#86DAFF] border border-[#86DAFF]/30">
+                                <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-[#0C55C0]/25 text-[#F2F7FF] border border-[#2D53D3]/30">
                                   You
                                 </span>
                               )}
                               {isOnShift && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/40">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-[#2D53D3]/15 text-[#F2F7FF] border border-[#2D53D3]/40">
                                   <Clock className="w-3 h-3" /> On Shift
                                 </span>
                               )}
@@ -756,16 +756,16 @@ export default function CommanderStaffPage() {
                                 {role.label}
                               </span>
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs rounded-full bg-[#132A42] text-[#BDD0E2] border border-[#445E77]">
-                                <Lock className="w-3 h-3 text-[#86DAFF]" />
+                                <Lock className="w-3 h-3 text-[#F2F7FF]" />
                                 {staff.has_pin ? 'PIN Set' : 'No PIN'}
                               </span>
                               {customPermCount > 0 && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs rounded-full bg-[#22D3EE]/10 text-[#86DAFF] border border-[#22D3EE]/30">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs rounded-full bg-[#2D53D3]/10 text-[#F2F7FF] border border-[#2D53D3]/30">
                                   <Shield className="w-3 h-3" /> {customPermCount} Custom
                                 </span>
                               )}
                               {staff.linked_user_id ? (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-[#2D53D3]/15 text-[#F2F7FF] border border-[#2D53D3]/30">
                                   <CheckCircle className="w-3 h-3" /> Linked
                                 </span>
                               ) : (
@@ -782,12 +782,12 @@ export default function CommanderStaffPage() {
                             {/* Claim Link Code (active unlinked staff) */}
                             {!isInactive && !staff.linked_user_id && (
                               linkCodeData?.staffId === staff.id ? (
-                                <div className="flex items-center gap-2 px-2.5 py-1.5 bg-[#0C55C0]/15 rounded-lg border border-[#1981EC]/40">
-                                  <span className="text-xs font-mono font-bold text-[#86DAFF] tracking-wider">{linkCodeData.token}</span>
+                                <div className="flex items-center gap-2 px-2.5 py-1.5 bg-[#0C55C0]/15 rounded-lg border border-[#2D53D3]/40">
+                                  <span className="text-xs font-mono font-bold text-[#F2F7FF] tracking-wider">{linkCodeData.token}</span>
                                   <button
                                     type="button"
                                     onClick={() => handleCopyClaimUrl(linkCodeData.url)}
-                                    className="p-1 text-[#86DAFF] hover:bg-[#0C55C0]/25 rounded transition-colors"
+                                    className="p-1 text-[#F2F7FF] hover:bg-[#0C55C0]/25 rounded transition-colors"
                                     title="Copy Claim URL"
                                     aria-label="Copy Claim URL"
                                   >
@@ -799,7 +799,7 @@ export default function CommanderStaffPage() {
                                   type="button"
                                   onClick={() => handleGenerateLinkCode(staff.id)}
                                   disabled={linkCodeLoading === staff.id}
-                                  className="p-2.5 text-[#86DAFF] hover:bg-[#0C55C0]/15 rounded-lg transition-colors"
+                                  className="p-2.5 text-[#F2F7FF] hover:bg-[#0C55C0]/15 rounded-lg transition-colors"
                                   title="Generate Link Code"
                                   aria-label="Generate Link Code"
                                 >
@@ -813,7 +813,7 @@ export default function CommanderStaffPage() {
                               <button
                                 type="button"
                                 onClick={() => printQRBadge(staff)}
-                                className="p-2.5 text-[#5AA9FF] hover:bg-[#5AA9FF]/15 rounded-lg transition-colors"
+                                className="p-2.5 text-[#F2F7FF] hover:bg-[#2D53D3]/15 rounded-lg transition-colors"
                                 title="Reprint QR Badge"
                                 aria-label="Reprint QR Badge"
                               >
@@ -826,7 +826,7 @@ export default function CommanderStaffPage() {
                               <button
                                 type="button"
                                 onClick={() => setResetPinStaff(staff)}
-                                className="p-2.5 text-[#22D3EE] hover:bg-[#22D3EE]/15 rounded-lg transition-colors"
+                                className="p-2.5 text-[#F2F7FF] hover:bg-[#2D53D3]/15 rounded-lg transition-colors"
                                 title="Reset PIN"
                                 aria-label="Reset PIN"
                               >
@@ -850,7 +850,7 @@ export default function CommanderStaffPage() {
                               <button
                                 type="button"
                                 onClick={() => handleReactivateStaff(staff)}
-                                className="px-3 py-2 text-xs font-semibold bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/40 rounded-lg hover:bg-[#5AA9FF]/25 transition-colors inline-flex items-center gap-1"
+                                className="px-3 py-2 text-xs font-semibold bg-[#2D53D3]/15 text-[#F2F7FF] border border-[#2D53D3]/40 rounded-lg hover:bg-[#2D53D3]/25 transition-colors inline-flex items-center gap-1"
                                 title="Reactivate Staff Member"
                               >
                                 <RotateCcw className="w-3.5 h-3.5" />
@@ -931,7 +931,7 @@ export default function CommanderStaffPage() {
           style={{
             position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
             padding: '12px 20px', borderRadius: 12,
-            background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+            background: toast.type === 'success' ? '#2D53D3' : '#EF4444',
             color: '#fff', fontSize: 13, fontWeight: 600,
             boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
             display: 'flex', alignItems: 'center', gap: 8,
@@ -1000,7 +1000,7 @@ function ResetPinModal({ staff, onClose, onSubmit }) {
       >
         <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
           <h2 id="reset-pin-title" className="text-lg font-semibold text-white flex items-center gap-2">
-            <KeyRound className="w-5 h-5 text-[#22D3EE]" />
+            <KeyRound className="w-5 h-5 text-[#F2F7FF]" />
             Reset Staff PIN
           </h2>
           <button
@@ -1299,7 +1299,7 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
           {isEditing && staff?.qr_code && (
             <div className="flex items-center justify-between gap-3 p-3 bg-[#040D18] border border-[#445E77] rounded-lg">
               <div className="flex items-center gap-3 min-w-0">
-                <QrCode className="w-5 h-5 text-[#5AA9FF] flex-shrink-0" />
+                <QrCode className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
                 <div className="min-w-0">
                   <p className="text-xs text-[#BDD0E2]">Staff QR Code</p>
                   <p className="text-sm text-white font-mono truncate">{staff.qr_code}</p>
@@ -1308,7 +1308,7 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
               <button
                 type="button"
                 onClick={() => onPrintQR?.(staff)}
-                className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#86DAFF] hover:bg-[#1B3753] inline-flex items-center gap-1 flex-shrink-0"
+                className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#F2F7FF] hover:bg-[#1B3753] inline-flex items-center gap-1 flex-shrink-0"
               >
                 <Printer className="w-3.5 h-3.5" /> Reprint
               </button>
@@ -1326,7 +1326,7 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
                   onClick={() => handleRoleSelect(r.value)}
                   className={`p-3 rounded-lg text-sm font-medium transition-colors ${
                     role === r.value
-                      ? 'bg-[#0C55C0] text-white border border-[#86DAFF]/60'
+                      ? 'bg-[#0C55C0] text-white border border-[#2D53D3]/60'
                       : 'bg-[#132A42] text-white border border-transparent hover:bg-[#1B3753]'
                   }`}
                 >
@@ -1344,7 +1344,7 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
               className="w-full px-3 py-2.5 bg-[#0A1829] flex items-center justify-between text-sm font-medium text-white hover:bg-[#132A42] transition-colors"
             >
               <span className="flex items-center gap-2">
-                <Shield className="w-4 h-4 text-[#86DAFF]" />
+                <Shield className="w-4 h-4 text-[#F2F7FF]" />
                 Custom Permissions
                 {customOverrideCount > 0 && (
                   <span className="px-2 py-0.5 text-xs rounded-full bg-[#0C55C0] text-white">
@@ -1363,7 +1363,7 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
                     <button
                       type="button"
                       onClick={resetPermissionsToDefault}
-                      className="text-xs text-[#86DAFF] hover:underline font-medium"
+                      className="text-xs text-[#F2F7FF] hover:underline font-medium"
                     >
                       Reset Defaults
                     </button>
@@ -1380,7 +1380,7 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
                       <span className="text-xs text-[#F2F7FF] flex items-center gap-2">
                         <span>{item.label}</span>
                         {!isDefault && (
-                          <span className="text-xs text-[#22D3EE] font-semibold">Custom</span>
+                          <span className="text-xs text-[#F2F7FF] font-semibold">Custom</span>
                         )}
                       </span>
                       <input
@@ -1400,7 +1400,7 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
           <div className="border border-[#445E77] rounded-lg p-3 space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-sm font-medium text-white flex items-center gap-1.5">
-                <KeyRound className="w-4 h-4 text-[#86DAFF]" />
+                <KeyRound className="w-4 h-4 text-[#F2F7FF]" />
                 {isEditing ? 'Staff PIN' : (
                   <>4-Digit PIN <span className="text-[#EF4444]">*</span></>
                 )}
@@ -1413,7 +1413,7 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
                     setPinCode('');
                     setError('');
                   }}
-                  className="text-xs font-semibold text-[#86DAFF] hover:underline"
+                  className="text-xs font-semibold text-[#F2F7FF] hover:underline"
                 >
                   {showPinReset ? 'Keep Existing PIN' : 'Change PIN'}
                 </button>
@@ -1423,7 +1423,7 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
             {isEditing && !showPinReset ? (
               <div className="flex items-center justify-between px-3 py-2.5 bg-[#040D18] rounded-lg border border-[#2A4560]">
                 <span className="text-xs text-[#BDD0E2] flex items-center gap-1.5">
-                  <Lock className="w-3.5 h-3.5 text-[#5AA9FF]" />
+                  <Lock className="w-3.5 h-3.5 text-[#F2F7FF]" />
                   {staff?.has_pin ? 'Encrypted PIN Is Set. Leave Unchanged To Keep It.' : 'No PIN Set Yet. Tap Change PIN To Assign One.'}
                 </span>
               </div>
@@ -1448,7 +1448,7 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
               </>
             )}
 
-            <p className="text-xs text-[#22D3EE] flex items-center gap-1.5">
+            <p className="text-xs text-[#F2F7FF] flex items-center gap-1.5">
               <Lock className="w-3.5 h-3.5 flex-shrink-0" />
               <span>Required For Terminal Sign-In And Financial Transactions</span>
             </p>
@@ -1470,7 +1470,7 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
               onClick={() => setIsActive(!isActive)}
               className={`w-12 h-7 rounded-full transition-colors relative border ${
                 isActive
-                  ? 'bg-[#0C55C0] border-[#86DAFF]/60'
+                  ? 'bg-[#0C55C0] border-[#2D53D3]/60'
                   : 'bg-[#2A4560] border-[#5A7590]'
               }`}
             >

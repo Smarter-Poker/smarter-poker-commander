@@ -31,30 +31,30 @@ import { businessDateKey } from '../../src/lib/commander/businessDate';
 import useClientNow from '../../src/hooks/useClientNow';
 
 const EVENT_TYPES = {
-  check_in: { icon: UserCheck, color: '#5AA9FF', label: 'Check-In' },
+  check_in: { icon: UserCheck, color: '#F2F7FF', label: 'Check-In' },
   check_out: { icon: LogOut, color: '#BDD0E2', label: 'Check-Out' },
-  seated: { icon: Users, color: '#1981EC', label: 'Seated' },
+  seated: { icon: Users, color: '#F2F7FF', label: 'Seated' },
   removed: { icon: XCircle, color: '#EF4444', label: 'Removed' },
-  time_purchased: { icon: DollarSign, color: '#22D3EE', label: 'Time Purchase' },
+  time_purchased: { icon: DollarSign, color: '#F2F7FF', label: 'Time Purchase' },
   time_expired: { icon: Timer, color: '#EF4444', label: 'Time Expired' },
-  time_low: { icon: Clock, color: '#22D3EE', label: 'Low Time' },
-  table_opened: { icon: Play, color: '#5AA9FF', label: 'Table Opened' },
+  time_low: { icon: Clock, color: '#F2F7FF', label: 'Low Time' },
+  table_opened: { icon: Play, color: '#F2F7FF', label: 'Table Opened' },
   table_closed: { icon: Pause, color: '#BDD0E2', label: 'Table Closed' },
-  waitlist_added: { icon: Clock, color: '#1981EC', label: 'Waitlist Join' },
-  waitlist_called: { icon: Bell, color: '#5AA9FF', label: 'Waitlist Call' },
-  buy_in: { icon: DollarSign, color: '#5AA9FF', label: 'Buy-In' },
-  cash_out: { icon: DollarSign, color: '#86DAFF', label: 'Cash-Out' },
+  waitlist_added: { icon: Clock, color: '#F2F7FF', label: 'Waitlist Join' },
+  waitlist_called: { icon: Bell, color: '#F2F7FF', label: 'Waitlist Call' },
+  buy_in: { icon: DollarSign, color: '#F2F7FF', label: 'Buy-In' },
+  cash_out: { icon: DollarSign, color: '#F2F7FF', label: 'Cash-Out' },
   cashier_void: { icon: XCircle, color: '#EF4444', label: 'Voided' },
   incident: { icon: AlertTriangle, color: '#EF4444', label: 'Incident' },
-  floor_call: { icon: AlertTriangle, color: '#22D3EE', label: 'Floor Call' },
-  announcement: { icon: Bell, color: '#1981EC', label: 'Announcement' },
-  win_back_outreach: { icon: Bell, color: '#5AA9FF', label: 'Win-Back' },
+  floor_call: { icon: AlertTriangle, color: '#F2F7FF', label: 'Floor Call' },
+  announcement: { icon: Bell, color: '#F2F7FF', label: 'Announcement' },
+  win_back_outreach: { icon: Bell, color: '#F2F7FF', label: 'Win-Back' },
   churn_snoozed: { icon: Clock, color: '#93A9C0', label: 'Snoozed' },
-  clock_in: { icon: LogIn, color: '#5AA9FF', label: 'Clock-In' },
+  clock_in: { icon: LogIn, color: '#F2F7FF', label: 'Clock-In' },
   clock_out: { icon: LogOut, color: '#BDD0E2', label: 'Clock-Out' },
   // Staff changes recorded by recordStaffAction (incidents, handoffs, schedule,
   // dealers, room presets, logo, claim links).
-  staff_action: { icon: ClipboardList, color: '#86DAFF', label: 'Staff Action' },
+  staff_action: { icon: ClipboardList, color: '#F2F7FF', label: 'Staff Action' },
 };
 
 const CATEGORY_TABS = [
@@ -472,8 +472,8 @@ export default function ActivityFeed() {
               paused
                 ? 'bg-[#132A42] text-[#BDD0E2] border border-[#445E77]'
                 : syncState?.isLive
-                  ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30'
-                  : 'bg-[#0C55C0]/15 text-[#86DAFF] border border-[#1981EC]/30'
+                  ? 'bg-[#2D53D3]/15 text-[#F2F7FF] border border-[#2D53D3]/30'
+                  : 'bg-[#0C55C0]/15 text-[#F2F7FF] border border-[#2D53D3]/30'
             }`}
           >
             <Radio className="w-3.5 h-3.5" />
@@ -485,7 +485,7 @@ export default function ActivityFeed() {
             className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
             aria-label={paused ? 'Resume Live Stream' : 'Pause Live Stream'}
           >
-            {paused ? <Play className="w-3.5 h-3.5 text-[#5AA9FF]" /> : <Pause className="w-3.5 h-3.5 text-[#22D3EE]" />}
+            {paused ? <Play className="w-3.5 h-3.5 text-[#F2F7FF]" /> : <Pause className="w-3.5 h-3.5 text-[#F2F7FF]" />}
             {paused ? 'Resume' : 'Pause'}
           </button>
           <button
@@ -495,7 +495,7 @@ export default function ActivityFeed() {
             className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
             aria-label="Export CSV"
           >
-            <Download className="w-3.5 h-3.5 text-[#86DAFF]" />
+            <Download className="w-3.5 h-3.5 text-[#F2F7FF]" />
             CSV
           </button>
           <button
@@ -518,14 +518,14 @@ export default function ActivityFeed() {
               onChange={e => setSearchQuery(e.target.value)}
               placeholder="Search Player, Event, Or Staff..."
               aria-label="Search Activity Events"
-              className="w-full pl-9 pr-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#93A9C0] focus:border-[#1981EC] focus:outline-none"
+              className="w-full pl-9 pr-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#93A9C0] focus:border-[#2D53D3] focus:outline-none"
             />
           </div>
           <select
             value={tableFilter}
             onChange={e => setTableFilter(e.target.value)}
             aria-label="Filter By Table"
-            className="px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none"
+            className="px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] focus:border-[#2D53D3] focus:outline-none"
           >
             <option value="all">All Tables</option>
             {availableTables.map(num => (
@@ -565,7 +565,7 @@ export default function ActivityFeed() {
         {/* Events List */}
         {loading ? (
           <div className="py-20 flex justify-center">
-            <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+            <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
           </div>
         ) : loadError ? (
           <div className="px-4 py-6">
@@ -601,7 +601,7 @@ export default function ActivityFeed() {
                     <div className="flex flex-wrap items-center gap-2 mt-0.5">
                       {event.detail && <p className="text-xs text-[#BDD0E2]">{event.detail}</p>}
                       {event.actor && (
-                        <span className="text-xs px-2 py-0.5 rounded bg-[#132A42] text-[#86DAFF]">
+                        <span className="text-xs px-2 py-0.5 rounded bg-[#132A42] text-[#F2F7FF]">
                           By {event.actor}
                         </span>
                       )}

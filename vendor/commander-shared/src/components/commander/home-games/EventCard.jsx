@@ -7,16 +7,16 @@ import { Calendar, Clock, Users, User } from 'lucide-react';
 
 const STATUS_CONFIG = {
   draft: { label: 'Draft', color: 'bg-[#6B7280]' },
-  scheduled: { label: 'Scheduled', color: 'bg-[#22D3EE]' },
+  scheduled: { label: 'Scheduled', color: 'bg-[#2D53D3]' },
   confirmed: { label: 'Confirmed', color: 'bg-[#0C55C0]' },
-  in_progress: { label: 'In Progress', color: 'bg-[#22D3EE]' },
+  in_progress: { label: 'In Progress', color: 'bg-[#2D53D3]' },
   completed: { label: 'Completed', color: 'bg-[#6B7280]' },
   cancelled: { label: 'Cancelled', color: 'bg-[#EF4444]' }
 };
 
 const RSVP_CONFIG = {
-  yes: { label: 'Going', color: 'text-[#86DAFF]', bg: 'bg-[#0C55C0]/10' },
-  maybe: { label: 'Maybe', color: 'text-[#22D3EE]', bg: 'bg-[#22D3EE]/10' },
+  yes: { label: 'Going', color: 'text-[#F2F7FF]', bg: 'bg-[#0C55C0]/10' },
+  maybe: { label: 'Maybe', color: 'text-[#F2F7FF]', bg: 'bg-[#2D53D3]/10' },
   no: { label: 'Not Going', color: 'text-[#EF4444]', bg: 'bg-[#EF4444]/10' },
   waitlist: { label: 'Waitlist', color: 'text-[#9FB3C8]', bg: 'bg-[#0D192E]' }
 };
@@ -64,7 +64,7 @@ export default function EventCard({
   return (
     <div
       onClick={onClick}
-      className="cmd-panel overflow-hidden hover:border-[#22D3EE] transition-colors cursor-pointer"
+      className="cmd-panel overflow-hidden hover:border-[#2D53D3] transition-colors cursor-pointer"
     >
       {/* Header */}
       <div className="p-4">
@@ -103,7 +103,7 @@ export default function EventCard({
             {event.game_type?.toUpperCase() || 'NLHE'}
           </span>
           {event.stakes && (
-            <span className="px-2 py-1 bg-[#22D3EE]/10 rounded text-xs font-medium text-[#22D3EE]">
+            <span className="px-2 py-1 bg-[#2D53D3]/10 rounded text-xs font-medium text-[#F2F7FF]">
               {event.stakes}
             </span>
           )}
@@ -145,7 +145,7 @@ export default function EventCard({
             {event.rsvp_yes}/{event.max_players}
           </span>
           {event.rsvp_maybe > 0 && (
-            <span className="text-[#22D3EE]">
+            <span className="text-[#F2F7FF]">
               +{event.rsvp_maybe} Maybe
             </span>
           )}
@@ -196,11 +196,11 @@ export function EventListItem({ event, onClick }) {
       onClick={onClick}
       className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-[#0B1426] text-left transition-colors"
     >
-      <div className="w-12 h-12 rounded-lg bg-[#22D3EE]/10 flex flex-col items-center justify-center">
-        <span className="text-xs text-[#22D3EE] font-medium">
+      <div className="w-12 h-12 rounded-lg bg-[#2D53D3]/10 flex flex-col items-center justify-center">
+        <span className="text-xs text-[#F2F7FF] font-medium">
           {formatDate(event.scheduled_date).split(' ')[0]}
         </span>
-        <span className="text-lg font-bold text-[#22D3EE]">
+        <span className="text-lg font-bold text-[#F2F7FF]">
           {formatDate(event.scheduled_date).split(' ')[1]}
         </span>
       </div>

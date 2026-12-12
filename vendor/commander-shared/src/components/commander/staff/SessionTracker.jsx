@@ -39,7 +39,7 @@ export default function SessionTracker({
       {showSummary && (
         <div className="grid grid-cols-3 gap-4">
           <div className="cmd-panel p-4 text-center">
-            <p className="text-2xl font-bold text-[#22D3EE]">{summary.total}</p>
+            <p className="text-2xl font-bold text-[#F2F7FF]">{summary.total}</p>
             <p className="text-sm text-[#9FB3C8]">Active</p>
           </div>
           <div className="cmd-panel p-4 text-center">
@@ -47,7 +47,7 @@ export default function SessionTracker({
             <p className="text-sm text-[#9FB3C8]">Avg Time</p>
           </div>
           <div className="cmd-panel p-4 text-center">
-            <p className="text-2xl font-bold text-[#86DAFF]">${summary.totalBuyin}</p>
+            <p className="text-2xl font-bold text-[#F2F7FF]">${summary.totalBuyin}</p>
             <p className="text-sm text-[#9FB3C8]">Total Buy-In</p>
           </div>
         </div>
@@ -87,7 +87,7 @@ function SessionRow({ session, onCheckout, onView }) {
         onClick={onView}
         className="flex items-center gap-3 text-left hover:bg-[#0B1426] -m-2 p-2 rounded-lg transition-colors"
       >
-        <div className="w-10 h-10 rounded-full bg-[#22D3EE]/10 flex items-center justify-center">
+        <div className="w-10 h-10 rounded-full bg-[#2D53D3]/10 flex items-center justify-center">
           {session.profiles?.avatar_url ? (
             <img
               src={session.profiles.avatar_url}
@@ -95,7 +95,7 @@ function SessionRow({ session, onCheckout, onView }) {
               className="w-10 h-10 rounded-full object-cover"
             />
           ) : (
-            <User className="w-5 h-5 text-[#22D3EE]" />
+            <User className="w-5 h-5 text-[#F2F7FF]" />
           )}
         </div>
         <div>

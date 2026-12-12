@@ -335,9 +335,9 @@ export default function TroubleshootingPage() {
       case 'high':
         return 'bg-[#EF4444]/15 text-[#FCA5A5] border-[#EF4444]/40';
       case 'medium':
-        return 'bg-[#22D3EE]/15 text-[#22D3EE] border-[#22D3EE]/40';
+        return 'bg-[#2D53D3]/15 text-[#F2F7FF] border-[#2D53D3]/40';
       case 'low':
-        return 'bg-[#0C55C0]/20 text-[#86DAFF] border-[#38BDF8]/40';
+        return 'bg-[#0C55C0]/20 text-[#F2F7FF] border-[#2D53D3]/40';
       default:
         return 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]';
     }
@@ -360,7 +360,7 @@ export default function TroubleshootingPage() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-lg bg-[#0C55C0]/15 flex items-center justify-center shrink-0">
-                  <Activity className="w-5 h-5 text-[#86DAFF]" />
+                  <Activity className="w-5 h-5 text-[#F2F7FF]" />
                 </div>
                 <div>
                   <h2 className="text-sm font-bold text-white">Quick System Self-Check</h2>
@@ -381,7 +381,7 @@ export default function TroubleshootingPage() {
                 </button>
                 <Link
                   href="/commander/system-info"
-                  className="px-3.5 py-2 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-xs font-semibold text-[#86DAFF]"
+                  className="px-3.5 py-2 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
                 >
                   Open System Info
                 </Link>
@@ -414,7 +414,7 @@ export default function TroubleshootingPage() {
               <button
                 type="button"
                 onClick={() => setSearchTerm('')}
-                className="text-xs text-[#86DAFF] hover:underline font-medium"
+                className="text-xs text-[#F2F7FF] hover:underline font-medium"
               >
                 Clear Search
               </button>
@@ -440,7 +440,7 @@ export default function TroubleshootingPage() {
                           }}
                           className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-left transition-colors ${
                             activeSection === section.id && !query
-                              ? 'bg-[#0C55C0]/20 text-[#86DAFF] font-medium'
+                              ? 'bg-[#0C55C0]/20 text-[#F2F7FF] font-medium'
                               : 'text-[#BDD0E2] hover:text-white hover:bg-[#132A42]'
                           }`}
                         >
@@ -501,8 +501,8 @@ export default function TroubleshootingPage() {
                     {(() => {
                       const Icon = currentSection.icon;
                       return (
-                        <div className="w-10 h-10 bg-[#22D3EE]/10 rounded-lg flex items-center justify-center">
-                          <Icon className="w-5 h-5 text-[#22D3EE]" />
+                        <div className="w-10 h-10 bg-[#2D53D3]/10 rounded-lg flex items-center justify-center">
+                          <Icon className="w-5 h-5 text-[#F2F7FF]" />
                         </div>
                       );
                     })()}
@@ -558,12 +558,12 @@ function DiagPill({ label, ok, text }) {
     <div className="p-2.5 rounded-lg bg-[#040D18] border border-[#445E77]/70 flex items-center justify-between gap-2">
       <div>
         <p className="text-xs text-[#9FB3C8]">{label}</p>
-        <p className={`text-xs font-semibold ${ok ? 'text-[#5AA9FF]' : 'text-[#22D3EE]'}`}>{text}</p>
+        <p className={`text-xs font-semibold ${ok ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>{text}</p>
       </div>
       {ok ? (
-        <CheckCircle className="w-4 h-4 text-[#5AA9FF] shrink-0" />
+        <CheckCircle className="w-4 h-4 text-[#F2F7FF] shrink-0" />
       ) : (
-        <AlertTriangle className="w-4 h-4 text-[#22D3EE] shrink-0" />
+        <AlertTriangle className="w-4 h-4 text-[#F2F7FF] shrink-0" />
       )}
     </div>
   );
@@ -610,7 +610,7 @@ function IssueCard({ issue, isExpanded, onToggle, getSeverityColor }) {
 
           <div className="mt-4">
             <h4 className="text-sm font-medium text-white mb-2 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-[#22D3EE]" />
+              <AlertTriangle className="w-4 h-4 text-[#F2F7FF]" />
               Possible Causes
             </h4>
             <ul className="list-disc list-inside text-sm text-[#A9BDD1] space-y-1 ml-4">
@@ -622,13 +622,13 @@ function IssueCard({ issue, isExpanded, onToggle, getSeverityColor }) {
 
           <div className="mt-4">
             <h4 className="text-sm font-medium text-white mb-3 flex items-center gap-2">
-              <CheckCircle className="w-4 h-4 text-[#5AA9FF]" />
+              <CheckCircle className="w-4 h-4 text-[#F2F7FF]" />
               Solutions
             </h4>
             <ol className="space-y-3">
               {issue.solutions.map((solution, idx) => (
                 <li key={idx} className="flex gap-3">
-                  <span className="flex-shrink-0 w-6 h-6 bg-[#0C55C0]/20 rounded-full flex items-center justify-center text-xs text-[#86DAFF] font-medium">
+                  <span className="flex-shrink-0 w-6 h-6 bg-[#0C55C0]/20 rounded-full flex items-center justify-center text-xs text-[#F2F7FF] font-medium">
                     {idx + 1}
                   </span>
                   <div>

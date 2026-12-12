@@ -59,22 +59,22 @@ import useEscapeToClose from '../../src/hooks/useEscapeToClose';
 import { announcementCountLabel } from '../../src/lib/commander/announcementForm';
 
 const TYPE_CONFIG = {
-  seat_available: { icon: Users, color: '#5AA9FF', label: 'Seat Available' },
-  tournament_starting: { icon: Trophy, color: '#00D4FF', label: 'Tournament' },
-  called_for_seat: { icon: Bell, color: '#1981EC', label: 'Seat Called' },
-  promotion: { icon: Star, color: '#38BDF8', label: 'Promotion' },
-  comp_earned: { icon: DollarSign, color: '#5AA9FF', label: 'Comp Earned' },
-  announcement: { icon: MessageSquare, color: '#1981EC', label: 'Announcement' },
+  seat_available: { icon: Users, color: '#F2F7FF', label: 'Seat Available' },
+  tournament_starting: { icon: Trophy, color: '#F2F7FF', label: 'Tournament' },
+  called_for_seat: { icon: Bell, color: '#F2F7FF', label: 'Seat Called' },
+  promotion: { icon: Star, color: '#F2F7FF', label: 'Promotion' },
+  comp_earned: { icon: DollarSign, color: '#F2F7FF', label: 'Comp Earned' },
+  announcement: { icon: MessageSquare, color: '#F2F7FF', label: 'Announcement' },
   alert: { icon: AlertTriangle, color: '#EF4444', label: 'Alert' },
-  dealer_booking_request: { icon: Briefcase, color: '#38BDF8', label: 'Dealer Booking' },
-  equipment_rental_request: { icon: Package, color: '#5AA9FF', label: 'Equipment Rental' },
+  dealer_booking_request: { icon: Briefcase, color: '#F2F7FF', label: 'Dealer Booking' },
+  equipment_rental_request: { icon: Package, color: '#F2F7FF', label: 'Equipment Rental' },
   custom: { icon: Bell, color: '#BDD0E2', label: 'Notification' }
 };
 
 const PRIORITY_CONFIG = {
   urgent: { color: '#EF4444', label: 'Urgent', bg: 'rgba(239, 68, 68, 0.15)' },
-  high: { color: '#00D4FF', label: 'Important', bg: 'rgba(0, 212, 255, 0.14)' },
-  normal: { color: '#1981EC', label: 'Normal', bg: 'rgba(25, 129, 236, 0.14)' },
+  high: { color: '#F2F7FF', label: 'Important', bg: 'rgba(45, 83, 211, 0.14)' },
+  normal: { color: '#F2F7FF', label: 'Normal', bg: 'rgba(45, 83, 211, 0.14)' },
   low: { color: '#93A9C0', label: 'Low', bg: 'rgba(147, 169, 192, 0.12)' }
 };
 
@@ -807,7 +807,7 @@ export default function NotificationCenter() {
     return (
       <CommanderLayout title="Notifications & Announcements" backHref="/commander/dashboard?card=displays">
         <div className="cmd-page flex items-center justify-center">
-          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+          <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
       </CommanderLayout>
     );
@@ -844,7 +844,7 @@ export default function NotificationCenter() {
           <button
             type="button"
             onClick={() => setShowComposer(true)}
-            className="min-h-[44px] px-4 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+            className="min-h-[44px] px-4 rounded-lg bg-[#0C55C0] hover:bg-[#2D53D3] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
           >
             <Send className="w-4 h-4" />
             Send Broadcast
@@ -853,7 +853,7 @@ export default function NotificationCenter() {
             href="/commander/displays/announcements"
             target="_blank"
             rel="noopener noreferrer"
-            className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#00D4FF] text-[#86DAFF] text-xs font-semibold flex items-center gap-1.5 transition-colors"
+            className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#2D53D3] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 transition-colors"
           >
             <Tv className="w-4 h-4" />
             Preview TV Display
@@ -876,7 +876,7 @@ export default function NotificationCenter() {
                 onClick={() => setActiveTab(tab.id)}
                 className={`flex-1 min-h-[48px] px-4 py-3 flex items-center justify-center gap-2 text-sm font-semibold border-b-2 transition-colors ${
                   isActive
-                    ? 'bg-[#040D18] border-[#00D4FF] text-white'
+                    ? 'bg-[#040D18] border-[#2D53D3] text-white'
                     : 'border-transparent text-[#93A9C0] hover:text-white'
                 }`}
               >
@@ -981,7 +981,7 @@ export default function NotificationCenter() {
                       type="button"
                       onClick={markAllRead}
                       disabled={markingAll}
-                      className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#86DAFF] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                      className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
                     >
                       {markingAll ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCheck className="w-4 h-4" />}
                       Mark All Read
@@ -1002,7 +1002,7 @@ export default function NotificationCenter() {
 
               {initialLoading ? (
                 <div className="flex items-center justify-center py-20">
-                  <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+                  <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
                 </div>
               ) : loadError ? (
                 <LoadError message={loadError} onRetry={() => fetchNotifications(null, false)} />
@@ -1047,7 +1047,7 @@ export default function NotificationCenter() {
                             <span className="text-xs font-bold uppercase" style={{ color: cfg.color }}>
                               {cfg.label}
                             </span>
-                            <span className="px-2 py-0.5 rounded bg-[#132A42] text-xs font-semibold text-[#86DAFF]">
+                            <span className="px-2 py-0.5 rounded bg-[#132A42] text-xs font-semibold text-[#F2F7FF]">
                               {channelLabel}
                             </span>
                             <span
@@ -1055,13 +1055,13 @@ export default function NotificationCenter() {
                                 isFailed
                                   ? 'bg-[#EF4444]/15 text-[#EF4444]'
                                   : n.status === 'pending'
-                                    ? 'bg-[#38BDF8]/15 text-[#38BDF8]'
-                                    : 'bg-[#5AA9FF]/15 text-[#5AA9FF]'
+                                    ? 'bg-[#2D53D3]/15 text-[#F2F7FF]'
+                                    : 'bg-[#2D53D3]/15 text-[#F2F7FF]'
                               }`}
                             >
                               {n.status || 'Sent'}
                             </span>
-                            {isUnread && <span className="w-2.5 h-2.5 rounded-full bg-[#00D4FF]" />}
+                            {isUnread && <span className="w-2.5 h-2.5 rounded-full bg-[#2D53D3]" />}
                             <span className="text-xs text-[#93A9C0] ml-auto">
                               {formatRelativeTime(n.created_at)}
                             </span>
@@ -1093,7 +1093,7 @@ export default function NotificationCenter() {
                               disabled={retryingId === n.id}
                               onClick={(e) => { e.stopPropagation(); retryNotification(n.id); }}
                               aria-label="Retry Failed Notification"
-                              className="min-h-[44px] px-3 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
+                              className="min-h-[44px] px-3 rounded-lg bg-[#0C55C0] hover:bg-[#2D53D3] text-white text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
                             >
                               {retryingId === n.id ? (
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1141,7 +1141,7 @@ export default function NotificationCenter() {
                   <button
                     type="button"
                     onClick={openCreateForm}
-                    className="min-h-[44px] px-4 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-semibold flex items-center gap-1.5"
+                    className="min-h-[44px] px-4 rounded-lg bg-[#0C55C0] hover:bg-[#2D53D3] text-white text-xs font-semibold flex items-center gap-1.5"
                   >
                     <Plus className="w-4 h-4" />
                     New Announcement
@@ -1151,7 +1151,7 @@ export default function NotificationCenter() {
 
               {announcementsLoading ? (
                 <div className="flex justify-center py-16">
-                  <Loader2 className="w-8 h-8 text-[#00D4FF] animate-spin" />
+                  <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
                 </div>
               ) : announcementsError ? (
                 <LoadError message={announcementsError} onRetry={() => fetchAnnouncements(null, false)} />
@@ -1165,7 +1165,7 @@ export default function NotificationCenter() {
                   <button
                     type="button"
                     onClick={openCreateForm}
-                    className="min-h-[44px] px-5 rounded-xl bg-[#0C55C0] hover:bg-[#1981EC] text-white text-sm font-semibold flex items-center gap-2"
+                    className="min-h-[44px] px-5 rounded-xl bg-[#0C55C0] hover:bg-[#2D53D3] text-white text-sm font-semibold flex items-center gap-2"
                   >
                     <Plus className="w-4 h-4" />
                     Create First Announcement
@@ -1193,7 +1193,7 @@ export default function NotificationCenter() {
                             {a.type || a.message_type || 'General'}
                           </span>
                           {isScheduled && (
-                            <span className="text-xs font-bold uppercase px-2.5 py-0.5 rounded bg-[#38BDF8]/15 text-[#38BDF8]">
+                            <span className="text-xs font-bold uppercase px-2.5 py-0.5 rounded bg-[#2D53D3]/15 text-[#F2F7FF]">
                               Scheduled
                             </span>
                           )}
@@ -1255,7 +1255,7 @@ export default function NotificationCenter() {
             >
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#2A4560]">
                 <h2 className="text-base font-bold text-white flex items-center gap-2">
-                  <Send className="w-4 h-4 text-[#00D4FF]" />
+                  <Send className="w-4 h-4 text-[#F2F7FF]" />
                   Send Notification / Broadcast
                 </h2>
                 <button
@@ -1289,7 +1289,7 @@ export default function NotificationCenter() {
                         onClick={() => setComposerData(prev => ({ ...prev, audience: aud.id }))}
                         className={`min-h-[44px] px-2 rounded-lg border text-xs font-semibold transition-colors ${
                           composerData.audience === aud.id
-                            ? 'bg-[#0C55C0] border-[#38BDF8] text-white'
+                            ? 'bg-[#0C55C0] border-[#2D53D3] text-white'
                             : 'bg-[#040D18] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
                         }`}
                       >
@@ -1302,7 +1302,7 @@ export default function NotificationCenter() {
                 {/* Specific Member Picker */}
                 {composerData.audience === 'member' && (
                   <div className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-2.5">
-                    <label className="block text-xs font-semibold text-[#86DAFF] uppercase">
+                    <label className="block text-xs font-semibold text-[#F2F7FF] uppercase">
                       Find Member Or Enter Phone
                     </label>
                     <input
@@ -1356,7 +1356,7 @@ export default function NotificationCenter() {
                       </div>
                     )}
                     {composerData.memberName && (
-                      <p className="text-xs text-[#5AA9FF] font-semibold flex items-center gap-1.5">
+                      <p className="text-xs text-[#F2F7FF] font-semibold flex items-center gap-1.5">
                         <UserCheck className="w-3.5 h-3.5" />
                         Selected: {composerData.memberName}
                       </p>
@@ -1387,7 +1387,7 @@ export default function NotificationCenter() {
                           onClick={() => toggleComposerChannel(id)}
                           className={`min-h-[44px] px-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                             active
-                              ? 'bg-[#0C55C0]/30 border-[#00D4FF] text-[#86DAFF]'
+                              ? 'bg-[#0C55C0]/30 border-[#2D53D3] text-[#F2F7FF]'
                               : 'bg-[#040D18] border-[#2A4560] text-[#93A9C0]'
                           }`}
                         >
@@ -1406,7 +1406,7 @@ export default function NotificationCenter() {
                     type="checkbox"
                     checked={composerData.alsoPostTv}
                     onChange={(e) => setComposerData(prev => ({ ...prev, alsoPostTv: e.target.checked }))}
-                    className="w-5 h-5 rounded border-[#445E77] text-[#00D4FF]"
+                    className="w-5 h-5 rounded border-[#445E77] text-[#F2F7FF]"
                   />
                 </label>
 
@@ -1482,7 +1482,7 @@ export default function NotificationCenter() {
                   type="button"
                   disabled={composerSending || Boolean(composerBlockedReason)}
                   onClick={handleSendComposer}
-                  className="flex-1 min-h-[48px] rounded-xl bg-[#0C55C0] hover:bg-[#1981EC] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+                  className="flex-1 min-h-[48px] rounded-xl bg-[#0C55C0] hover:bg-[#2D53D3] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
                 >
                   {composerSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                   Send Now
@@ -1540,7 +1540,7 @@ export default function NotificationCenter() {
                             key={tpl.name}
                             type="button"
                             onClick={() => applyTemplate(tpl)}
-                            className="min-h-[44px] px-3 py-2 rounded-xl bg-[#040D18] border border-[#2A4560] hover:border-[#00D4FF] text-white text-left text-xs font-semibold transition-colors"
+                            className="min-h-[44px] px-3 py-2 rounded-xl bg-[#040D18] border border-[#2A4560] hover:border-[#2D53D3] text-white text-left text-xs font-semibold transition-colors"
                           >
                             {tpl.name}
                           </button>
@@ -1674,7 +1674,7 @@ export default function NotificationCenter() {
                   type="button"
                   onClick={saveAnnouncement}
                   disabled={savingAnnouncement}
-                  className="flex-1 min-h-[48px] rounded-xl bg-[#0C55C0] hover:bg-[#1981EC] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+                  className="flex-1 min-h-[48px] rounded-xl bg-[#0C55C0] hover:bg-[#2D53D3] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
                 >
                   {savingAnnouncement ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                   {editingAnnouncement ? 'Save Changes' : (formData.starts_at ? 'Schedule' : 'Publish')}
