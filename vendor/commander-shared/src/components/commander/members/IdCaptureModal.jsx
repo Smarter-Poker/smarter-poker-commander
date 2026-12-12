@@ -97,7 +97,7 @@ function collapseCanvas(canvas) {
     } catch (_err) { /* already detached */ }
 }
 
-export default function IdCaptureModal({ isOpen, onClose, onComplete }) {
+export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardwareScanner }) {
     // choose | camera | processing | confirm | done
     const [phase, setPhase] = useState('camera');
     const [side, setSide] = useState('front');
@@ -700,9 +700,20 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete }) {
                                 <p className="text-sm font-medium text-[#EF4444]">{cameraError.title}</p>
                             </div>
                             <p className="text-xs text-[#BDD0E2]">{cameraError.body}</p>
-                            <div className="flex gap-2 pt-1">
+                            <div className="flex flex-wrap gap-2 pt-1">
+                                {typeof onUseHardwareScanner === 'function' && (
+                                    <button
+                                        onClick={() => {
+                                            handleClose();
+                                            onUseHardwareScanner();
+                                        }}
+                                        className="px-3 py-2 bg-[#0C55C0] text-white rounded-lg text-sm font-medium"
+                                    >
+                                        Use USB ID Scanner
+                                    </button>
+                                )}
                                 <button onClick={startCamera} className="px-3 py-2 bg-[#132A42] text-[#F2F7FF] rounded-lg text-sm">Try Again</button>
-                                <button onClick={handleClose} className="px-3 py-2 bg-[#0C55C0] text-white rounded-lg text-sm">Enter By Hand</button>
+                                <button onClick={handleClose} className="px-3 py-2 bg-[#132A42] text-[#BDD0E2] rounded-lg text-sm">Enter By Hand</button>
                             </div>
                         </div>
                     )}

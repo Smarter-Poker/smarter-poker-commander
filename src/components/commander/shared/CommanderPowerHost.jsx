@@ -1386,7 +1386,7 @@ export default function CommanderPowerHost() {
                 setUndoToast(null);
               }
             }}
-            className="px-3 py-1.5 rounded-lg bg-[#1054AE] text-white text-xs font-extrabold hover:bg-[#67E8F9] disabled:opacity-50 shrink-0"
+            className="px-3 py-1.5 rounded-lg bg-[#1054AE] text-white text-xs font-extrabold hover:bg-[#1662C6] disabled:opacity-50 shrink-0"
           >
             {undoBusy ? 'Undoing...' : 'Undo'}
           </button>

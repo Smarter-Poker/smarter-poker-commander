@@ -68,7 +68,7 @@ function StatusPill({ status }) {
   }
   if (status === 'degraded' || status === 'warning') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border bg-[#1054AE]/15 border-[#1054AE]/50 text-[#67E8F9]">
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border bg-[#1054AE]/15 border-[#1054AE]/50 text-[#F2F7FF]">
         <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
         Degraded
       </span>
@@ -213,7 +213,7 @@ export default function SystemHealthOpsPanel({ venueId }) {
                     className={`rounded-xl px-3.5 py-3 border flex items-start gap-2.5 text-xs ${
                       isCritical
                         ? 'bg-[#2A0A0A] border-[#EF4444]/60 text-[#FCA5A5]'
-                        : 'bg-[#1054AE]/10 border-[#1054AE]/50 text-[#67E8F9]'
+                        : 'bg-[#1054AE]/10 border-[#1054AE]/50 text-[#F2F7FF]'
                     }`}
                   >
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
@@ -368,7 +368,7 @@ export default function SystemHealthOpsPanel({ venueId }) {
               />
             </div>
             {exportStorage.oldest_unpurged_expired_job && (
-              <p className="text-xs text-[#67E8F9]">
+              <p className="text-xs text-[#F2F7FF]">
                 Oldest Unpurged Expired Job: {exportStorage.oldest_unpurged_expired_job.export_type} (Expired {exportStorage.oldest_unpurged_expired_job.expired_hours} Hr Ago)
               </p>
             )}
@@ -430,7 +430,7 @@ function MetricTile({ label, value, mono = false, tone = 'neutral' }) {
   const valueClass = tone === 'critical'
     ? 'text-[#FCA5A5]'
     : tone === 'warning'
-      ? 'text-[#67E8F9]'
+      ? 'text-[#F2F7FF]'
       : tone === 'healthy'
         ? 'text-[#F2F7FF]'
         : 'text-white';
