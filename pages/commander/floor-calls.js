@@ -1420,7 +1420,7 @@ export default function FloorCalls() {
                 disabled={!newTable || submitting}
                 style={{
                   width: '100%', padding: '14px 0', borderRadius: 12, fontSize: 15, fontWeight: 700,
-                  background: newTable && !submitting ? 'linear-gradient(135deg, #2D53D3, #0A4AA8)' : '#2A4560',
+                  background: newTable && !submitting ? '#0C55C0' : '#2A4560',
                   color: newTable && !submitting ? '#fff' : '#9FB3C8',
                   border: 'none', cursor: newTable && !submitting ? 'pointer' : 'default', marginTop: 14,
                   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,

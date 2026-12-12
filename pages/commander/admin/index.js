@@ -670,6 +670,9 @@ export default function AdminDashboard() {
       const fetchOpts = signal ? { signal } : {};
       const venuesRes = await commanderFetch('/api/commander/admin/venues?summary=true', fetchOpts);
       const venuesData = await venuesRes.json().catch(() => ({}));
+      // A superseded load is aborted while its body is read; the empty body
+      // must not be reported as a failure over the load that replaced it.
+      if (signal?.aborted) return;
       if (!venuesRes.ok || !venuesData.success) {
         const msg = typeof venuesData?.error === 'string'
           ? venuesData.error
@@ -691,6 +694,7 @@ export default function AdminDashboard() {
       const exportsRes = await commanderFetch(exportUrl, fetchOpts);
       if (exportsRes.ok) {
         const exportsData = await exportsRes.json().catch(() => ({}));
+        if (signal?.aborted) return;
         setExports(asArray(exportsData.exports || apiData(exportsData).exports));
       }
     } catch (err) {
