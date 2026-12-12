@@ -44,8 +44,8 @@ describe('The Settings switch is the Club Arena hamburger menu switch', () => {
     const block = (name) => css.match(new RegExp(`\\.${name} \\{([\\s\\S]*?)\\}`))[1];
     expect(block('switchTrack')).toMatch(/width: 51px;[\s\S]*height: 31px;[\s\S]*padding: 2px;[\s\S]*background: #39393d;/);
     expect(block('switchThumb')).toMatch(/width: 27px;[\s\S]*height: 27px;[\s\S]*background: #fff;/);
-    // Club Arena's on-blue, written as the cobalt Commander's palette law maps it to.
-    expect(css).toContain(".switch[aria-checked='true'] .switchTrack { background: #1981ec; }");
+    // Club Arena's on-blue, written as the Add Player blue (#1054AE) Commander's palette law maps it to.
+    expect(css).toContain(".switch[aria-checked='true'] .switchTrack { background: #1054ae; }");
     expect(css).toContain(".switch[aria-checked='true'] .switchThumb { transform: translateX(20px); }");
   });
   it('is a real switch with its state exposed, and no page keeps the old pill', () => {

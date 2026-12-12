@@ -328,7 +328,7 @@ export default function ManagerGuidePage() {
               onClick={() => window.print()}
               className="px-4 py-2 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-2"
             >
-              <Printer className="w-4 h-4 text-[#86DAFF]" />
+              <Printer className="w-4 h-4 text-[#F2F7FF]" />
               Print Manager Guide
             </button>
           </div>
@@ -352,7 +352,7 @@ export default function ManagerGuidePage() {
                             onClick={() => setActiveSection(section.id)}
                             className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-left transition-colors ${
                               isActive
-                                ? 'bg-[#0C55C0]/20 text-[#86DAFF] font-medium'
+                                ? 'bg-[#0C55C0]/20 text-[#F2F7FF] font-medium'
                                 : 'text-[#BDD0E2] hover:text-white hover:bg-[#132A42]'
                             }`}
                           >
@@ -388,7 +388,7 @@ export default function ManagerGuidePage() {
                         const Icon = displayedSection.icon;
                         return (
                           <div className="w-10 h-10 bg-[#0C55C0]/15 rounded-lg flex items-center justify-center">
-                            <Icon className="w-5 h-5 text-[#86DAFF]" />
+                            <Icon className="w-5 h-5 text-[#F2F7FF]" />
                           </div>
                         );
                       })()}
@@ -420,15 +420,15 @@ export default function ManagerGuidePage() {
                           ))}
                         </ol>
                         {item.note && (
-                          <div className="flex items-start gap-2 p-3 bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-lg mt-4">
-                            <AlertTriangle className="w-5 h-5 text-[#86DAFF] flex-shrink-0 mt-0.5" />
-                            <p className="text-sm text-[#86DAFF]">{item.note}</p>
+                          <div className="flex items-start gap-2 p-3 bg-[#0C55C0]/10 border border-[#1054AE]/30 rounded-lg mt-4">
+                            <AlertTriangle className="w-5 h-5 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
+                            <p className="text-sm text-[#F2F7FF]">{item.note}</p>
                           </div>
                         )}
                         {item.tip && (
-                          <div className="flex items-start gap-2 p-3 bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-lg mt-4">
-                            <AlertTriangle className="w-5 h-5 text-[#22D3EE] flex-shrink-0 mt-0.5" />
-                            <p className="text-sm text-[#22D3EE]">{item.tip}</p>
+                          <div className="flex items-start gap-2 p-3 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-lg mt-4">
+                            <AlertTriangle className="w-5 h-5 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
+                            <p className="text-sm text-[#F2F7FF]">{item.tip}</p>
                           </div>
                         )}
                       </div>
@@ -454,7 +454,7 @@ export default function ManagerGuidePage() {
                       <button
                         type="button"
                         onClick={() => setActiveSection(filteredSections[currentIndex + 1].id)}
-                        className="flex items-center gap-2 min-h-[44px] text-sm text-[#86DAFF] hover:text-white transition-colors"
+                        className="flex items-center gap-2 min-h-[44px] text-sm text-[#F2F7FF] hover:text-white transition-colors"
                       >
                         <span>{filteredSections[currentIndex + 1].title}</span>
                         <ChevronRight className="w-4 h-4" />

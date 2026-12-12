@@ -25,7 +25,7 @@ export default function FeltPhotoLightboxModal({
     >
       <div className="flex items-center justify-between gap-3 border-b border-[#2A4560] pb-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <Camera className="w-5 h-5 text-[#22D3EE] shrink-0" aria-hidden="true" />
+          <Camera className="w-5 h-5 text-[#F2F7FF] shrink-0" aria-hidden="true" />
           <div className="min-w-0">
             <h3 id="felt-photo-lightbox-title" className="text-base font-bold text-[#F2F7FF] truncate">
               {title}

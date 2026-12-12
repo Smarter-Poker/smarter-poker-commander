@@ -69,17 +69,17 @@ test('all discovered Commander staff routes own the shared layout or the app-roo
   assert.deepEqual(uncovered, []);
 });
 
-test('Commander shares the dashboard bar and keeps the original menu owners', () => {
+test('Commander uses the World Hub global header everywhere and keeps the original menu owners', () => {
   const read = (file) => readFileSync(join(root, file), 'utf8');
   const layout = read('src/components/commander/shared/CommanderLayout.jsx');
   const dashboard = read('pages/commander/dashboard.js');
-  const bar = read('src/components/commander/dashboard/CobaltDashboardHeader.jsx');
+  const bar = read('src/components/commander/shared/ApprovedWorldHubHeader.jsx');
+  const skin = read('src/components/commander/shared/approvedHeaderSkin.js');
   const loader = read('src/components/commander/shared/GlobalHeader.jsx');
-  assert.match(layout, /renderGlobalHeader=\{renderHeader\}/);
+  assert.match(layout, /renderGlobalHeader=\{renderGlobalHeader\}/);
   assert.match(layout, /import GlobalHeader from '\.\/GlobalHeader'/);
-  assert.match(loader, /import\('\.\.\/dashboard\/CobaltDashboardHeader'\)/);
+  assert.match(loader, /import\('\.\/ApprovedWorldHubHeader'\)/);
   assert.match(appRoot, /<GlobalHeader publicScreen/);
-  assert.match(dashboard, /dashboardCardIds=\{availableCardIds\}/);
   assert.doesNotMatch(dashboard, /import\([^)]*CobaltDashboardHeader/);
   const liveProbe = read('.github/workflows/login-bridge-probe.yml');
   for (const path of ['CommanderLayout.jsx', 'GlobalHeader.jsx', 'StandaloneGlobalHeader.jsx']) {
@@ -91,13 +91,18 @@ test('Commander shares the dashboard bar and keeps the original menu owners', ()
     assert.match(source, /<AccountSwitcher/);
     assert.doesNotMatch(source, /user_metadata\?\.avatar_url/);
   }
-  assert.match(bar, /profileAvatar \|\| DEFAULT_AVATAR/);
-  assert.match(bar, /Smarter<span[^>]*>\.Poker<\/span>/);
+  assert.match(bar, /profileAvatar \|\| HEADER_DEFAULT_AVATAR/);
+  assert.match(bar, /data-artwork="approved-global-header"/);
+  assert.match(bar, /sp-header-frame/);
+  assert.match(skin, /quilted-leather\.810f7aa62d\.avif/);
+  assert.match(skin, /left-controls-atlas\.47901110d3\.avif/);
+  assert.match(skin, /right-icons-atlas\.a496f231f1\.avif/);
   for (const label of [
-    'Open Menu', 'Go Back', 'Go To The Hub', 'My Profile',
-    'Diamond Wallet', 'VIP', 'Messages', 'Notifications',
+    'Smarter.Poker', 'Open Menu', 'Go Back', 'Go To The Hub', 'My Profile',
+    'Diamond Wallet', 'VIP Membership Active', 'Messages', 'Notifications',
   ]) assert.ok(bar.includes(`"${label}"`) || bar.includes(`'${label}'`), label);
-  const publicBranch = bar.slice(bar.indexOf('if (publicScreen)'), bar.indexOf('  return ('));
+  const publicStart = bar.indexOf('if (publicScreen) {');
+  const publicBranch = bar.slice(publicStart, bar.indexOf('\n  return (', publicStart));
   assert.ok(publicBranch.includes('data-public-commander-header'));
   assert.doesNotMatch(publicBranch, /<button|<nav|<a |<Link|<img/);
 });

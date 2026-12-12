@@ -44,32 +44,32 @@ const PAYMENT_METHODS = [
 const DENOM_RING_STYLE = {
   1: 'bg-[#FFFFFF] text-[#040D18] border-[#BDD0E2]',
   5: 'bg-[#2A0A0A] text-[#F87171] border-[#DC2626]',
-  25: 'bg-[#132A42] text-[#5AA9FF] border-[#5AA9FF]',
+  25: 'bg-[#132A42] text-[#F2F7FF] border-[#1054AE]',
   100: 'bg-[#000000] text-[#F2F7FF] border-[#7F97B0]',
-  500: 'bg-[#07377E] text-[#86DAFF] border-[#5AA9FF]',
-  1000: 'bg-[#0D192E] text-[#22D3EE] border-[#22D3EE]',
-  5000: 'bg-[#132A42] text-[#38BDF8] border-[#1981EC]',
+  500: 'bg-[#07377E] text-[#F2F7FF] border-[#1054AE]',
+  1000: 'bg-[#0D192E] text-[#F2F7FF] border-[#1054AE]',
+  5000: 'bg-[#132A42] text-[#F2F7FF] border-[#1054AE]',
 };
 
 function getVarianceBadgeMeta(status, withinTolerance) {
   if (status === 'balanced') {
     return {
       label: 'Balanced',
-      classes: 'bg-[#0C55C0]/15 text-[#5AA9FF] border border-[#5AA9FF]/40',
+      classes: 'bg-[#0C55C0]/15 text-[#F2F7FF] border border-[#1054AE]/40',
     };
   }
   if (status === 'over') {
     return {
       label: withinTolerance ? 'Over (Within Tolerance)' : 'Over (Sign-Off Required)',
       classes: withinTolerance
-        ? 'bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40'
+        ? 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/40'
         : 'bg-[#2A0A0A] text-[#F87171] border border-[#DC2626]/60',
     };
   }
   return {
     label: withinTolerance ? 'Short (Within Tolerance)' : 'Short (Sign-Off Required)',
     classes: withinTolerance
-      ? 'bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40'
+      ? 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/40'
       : 'bg-[#2A0A0A] text-[#F87171] border border-[#DC2626]/60',
   };
 }
@@ -78,12 +78,12 @@ function getMarkerStatusMeta(status) {
   if (String(status || '').toLowerCase() === 'paid') {
     return {
       label: 'Paid',
-      classes: 'bg-[#0C55C0]/15 text-[#5AA9FF] border border-[#5AA9FF]/40',
+      classes: 'bg-[#0C55C0]/15 text-[#F2F7FF] border border-[#1054AE]/40',
     };
   }
   return {
     label: 'Active',
-    classes: 'bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40',
+    classes: 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/40',
   };
 }
 
@@ -538,8 +538,8 @@ export default function CageVaultMarkersDrawer({
         {/* Header */}
         <div className="px-4 py-3.5 bg-[#0A1829] border-b border-[#445E77] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#0C55C0]/25 border border-[#1981EC]/50 flex items-center justify-center shrink-0">
-              <Vault className="w-5 h-5 text-[#86DAFF]" aria-hidden="true" />
+            <div className="w-9 h-9 rounded-xl bg-[#0C55C0]/25 border border-[#1054AE]/50 flex items-center justify-center shrink-0">
+              <Vault className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <h2 className="text-base font-bold text-[#F2F7FF] truncate">
@@ -557,7 +557,7 @@ export default function CageVaultMarkersDrawer({
               onClick={() => loadSnapshot(true)}
               disabled={refreshing}
               aria-label="Refresh Vault And Markers"
-              className="p-2 rounded-lg bg-[#132A42] border border-[#445E77] text-[#86DAFF] hover:border-[#22D3EE] disabled:opacity-50"
+              className="p-2 rounded-lg bg-[#132A42] border border-[#445E77] text-[#F2F7FF] hover:border-[#1054AE] disabled:opacity-50"
             >
               <RefreshCw
                 className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`}
@@ -587,8 +587,8 @@ export default function CageVaultMarkersDrawer({
                 aria-pressed={active}
                 className={`px-3 py-2 rounded-xl text-xs font-bold border flex items-center justify-center gap-1.5 transition-colors ${
                   active
-                    ? 'bg-[#0C55C0] border-[#1981EC] text-[#FFFFFF]'
-                    : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:border-[#86DAFF]'
+                    ? 'bg-[#0C55C0] border-[#1054AE] text-[#FFFFFF]'
+                    : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:border-[#1054AE]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -604,7 +604,7 @@ export default function CageVaultMarkersDrawer({
             role="status"
             className={`mx-4 mt-3 px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-2 shrink-0 ${
               localToast.type === 'success'
-                ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+                ? 'bg-[#0C55C0]/15 border-[#1054AE]/40 text-[#F2F7FF]'
                 : 'bg-[#2A0A0A] border-[#DC2626]/60 text-[#F87171]'
             }`}
           >
@@ -621,7 +621,7 @@ export default function CageVaultMarkersDrawer({
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {loading ? (
             <div className="py-16 flex items-center justify-center">
-              <Loader2 className="w-7 h-7 text-[#86DAFF] animate-spin" aria-hidden="true" />
+              <Loader2 className="w-7 h-7 text-[#F2F7FF] animate-spin" aria-hidden="true" />
             </div>
           ) : errorText ? (
             <div className="p-4 rounded-xl bg-[#2A0A0A] border border-[#DC2626]/60 text-sm text-[#F87171] space-y-3">
@@ -646,7 +646,7 @@ export default function CageVaultMarkersDrawer({
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     <div className="p-3 rounded-xl bg-[#0A1829] border border-[#445E77]">
                       <p className="text-xs font-semibold text-[#BDD0E2]">Total Chips</p>
-                      <p className="text-base font-extrabold text-[#22D3EE] mt-0.5">
+                      <p className="text-base font-extrabold text-[#F2F7FF] mt-0.5">
                         {formatCurrency(liveVaultBalance.totalChipsUsd)}
                       </p>
                       <p className="text-xs text-[#7F97B0]">
@@ -655,22 +655,22 @@ export default function CageVaultMarkersDrawer({
                     </div>
                     <div className="p-3 rounded-xl bg-[#0A1829] border border-[#445E77]">
                       <p className="text-xs font-semibold text-[#BDD0E2]">Cash Bills</p>
-                      <p className="text-base font-extrabold text-[#5AA9FF] mt-0.5">
+                      <p className="text-base font-extrabold text-[#F2F7FF] mt-0.5">
                         {formatCurrency(liveVaultBalance.cashBillsUsd)}
                       </p>
                       <p className="text-xs text-[#7F97B0]">Vault Currency</p>
                     </div>
                     <div className="p-3 rounded-xl bg-[#0A1829] border border-[#445E77]">
                       <p className="text-xs font-semibold text-[#BDD0E2]">Markers Out</p>
-                      <p className="text-base font-extrabold text-[#86DAFF] mt-0.5">
+                      <p className="text-base font-extrabold text-[#F2F7FF] mt-0.5">
                         {formatCurrency(liveVaultBalance.markerReceivablesUsd)}
                       </p>
                       <p className="text-xs text-[#7F97B0]">
                         {markerAgeing.activeCount} Active
                       </p>
                     </div>
-                    <div className="p-3 rounded-xl bg-[#0A1829] border border-[#1981EC]/60">
-                      <p className="text-xs font-semibold text-[#86DAFF]">Cage Bankroll</p>
+                    <div className="p-3 rounded-xl bg-[#0A1829] border border-[#1054AE]/60">
+                      <p className="text-xs font-semibold text-[#F2F7FF]">Cage Bankroll</p>
                       <p className="text-base font-extrabold text-[#FFFFFF] mt-0.5">
                         {formatCurrency(liveVaultBalance.totalCageBankrollUsd)}
                       </p>
@@ -681,7 +681,7 @@ export default function CageVaultMarkersDrawer({
                   {/* Denomination Rack Inventory */}
                   <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3.5 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
                         Chip Denomination Racks (100 Chips Per Rack)
                       </h3>
                       {vaultMeta.updated_by && (
@@ -722,7 +722,7 @@ export default function CageVaultMarkersDrawer({
                                 type="button"
                                 aria-label={`Remove One Rack Of $${entry.denom} Chips`}
                                 onClick={() => adjustDenomRacks(entry.denom, -1)}
-                                className="px-2 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#BDD0E2] hover:border-[#86DAFF] flex items-center gap-0.5"
+                                className="px-2 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#BDD0E2] hover:border-[#1054AE] flex items-center gap-0.5"
                               >
                                 <Minus className="w-3 h-3" aria-hidden="true" /> 100
                               </button>
@@ -734,20 +734,20 @@ export default function CageVaultMarkersDrawer({
                                 value={entry.chips === 0 ? '' : entry.chips}
                                 placeholder="0"
                                 onChange={(e) => updateDenomChips(entry.denom, e.target.value)}
-                                className="w-24 px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-center text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                                className="w-24 px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-center text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1054AE]"
                               />
                               <button
                                 type="button"
                                 aria-label={`Add One Rack Of $${entry.denom} Chips`}
                                 onClick={() => adjustDenomRacks(entry.denom, 1)}
-                                className="px-2 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#86DAFF] hover:border-[#22D3EE] flex items-center gap-0.5"
+                                className="px-2 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF] hover:border-[#1054AE] flex items-center gap-0.5"
                               >
                                 <Plus className="w-3 h-3" aria-hidden="true" /> 100
                               </button>
                             </div>
 
                             <div className="min-w-[92px] text-right">
-                              <p className="text-sm font-extrabold text-[#22D3EE]">
+                              <p className="text-sm font-extrabold text-[#F2F7FF]">
                                 {formatCurrency(entry.totalUsd)}
                               </p>
                             </div>
@@ -774,7 +774,7 @@ export default function CageVaultMarkersDrawer({
                         value={cashBillsUsd}
                         onChange={(e) => setCashBillsUsd(e.target.value)}
                         placeholder="0.00"
-                        className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                        className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1054AE]"
                       />
                     </div>
                     <div>
@@ -790,7 +790,7 @@ export default function CageVaultMarkersDrawer({
                         value={vaultNote}
                         onChange={(e) => setVaultNote(e.target.value)}
                         placeholder="Shift Opening Or Closing Count"
-                        className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1981EC]"
+                        className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1054AE]"
                       />
                     </div>
                   </div>
@@ -798,7 +798,7 @@ export default function CageVaultMarkersDrawer({
                   <button
                     type="submit"
                     disabled={savingVault}
-                    className="w-full py-3 rounded-xl bg-[#0C55C0] hover:bg-[#1981EC] text-[#FFFFFF] text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+                    className="w-full py-3 rounded-xl bg-[#0C55C0] hover:bg-[#1054AE] text-[#FFFFFF] text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
                   >
                     {savingVault ? (
                       <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -818,7 +818,7 @@ export default function CageVaultMarkersDrawer({
                     className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 space-y-3.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
                         Table Drop-Box Reconciliation
                       </h3>
                       <span
@@ -843,7 +843,7 @@ export default function CageVaultMarkersDrawer({
                           value={dropTableNumber}
                           onChange={(e) => setDropTableNumber(e.target.value)}
                           placeholder="All / Room"
-                          className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm text-[#FFFFFF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1981EC]"
+                          className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm text-[#FFFFFF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1054AE]"
                         />
                       </div>
                       <div>
@@ -859,7 +859,7 @@ export default function CageVaultMarkersDrawer({
                           value={dropShiftLabel}
                           onChange={(e) => setDropShiftLabel(e.target.value)}
                           placeholder="Main Shift"
-                          className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm text-[#FFFFFF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1981EC]"
+                          className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm text-[#FFFFFF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1054AE]"
                         />
                       </div>
                       <div>
@@ -876,7 +876,7 @@ export default function CageVaultMarkersDrawer({
                           step="1"
                           value={toleranceUsd}
                           onChange={(e) => setToleranceUsd(e.target.value)}
-                          className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                          className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm text-[#FFFFFF] focus:outline-none focus:border-[#1054AE]"
                         />
                       </div>
                     </div>
@@ -897,7 +897,7 @@ export default function CageVaultMarkersDrawer({
                           value={expectedDrop}
                           onChange={(e) => setExpectedDrop(e.target.value)}
                           placeholder="0.00"
-                          className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                          className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1054AE]"
                         />
                       </div>
                       <div>
@@ -915,7 +915,7 @@ export default function CageVaultMarkersDrawer({
                           value={countedDrop}
                           onChange={(e) => setCountedDrop(e.target.value)}
                           placeholder="0.00"
-                          className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm font-bold text-[#22D3EE] focus:outline-none focus:border-[#1981EC]"
+                          className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm font-bold text-[#F2F7FF] focus:outline-none focus:border-[#1054AE]"
                         />
                       </div>
                     </div>
@@ -936,7 +936,7 @@ export default function CageVaultMarkersDrawer({
                           value={tableOpeners}
                           onChange={(e) => setTableOpeners(e.target.value)}
                           placeholder="0"
-                          className="w-full px-2.5 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                          className="w-full px-2.5 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1054AE]"
                         />
                       </div>
                       <div>
@@ -954,7 +954,7 @@ export default function CageVaultMarkersDrawer({
                           value={tableClosers}
                           onChange={(e) => setTableClosers(e.target.value)}
                           placeholder="0"
-                          className="w-full px-2.5 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                          className="w-full px-2.5 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1054AE]"
                         />
                       </div>
                       <div>
@@ -972,7 +972,7 @@ export default function CageVaultMarkersDrawer({
                           value={fillsUsd}
                           onChange={(e) => setFillsUsd(e.target.value)}
                           placeholder="0"
-                          className="w-full px-2.5 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                          className="w-full px-2.5 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1054AE]"
                         />
                       </div>
                       <div>
@@ -990,7 +990,7 @@ export default function CageVaultMarkersDrawer({
                           value={creditsUsd}
                           onChange={(e) => setCreditsUsd(e.target.value)}
                           placeholder="0"
-                          className="w-full px-2.5 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                          className="w-full px-2.5 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1054AE]"
                         />
                       </div>
                     </div>
@@ -1002,9 +1002,9 @@ export default function CageVaultMarkersDrawer({
                         <p
                           className={`text-sm font-extrabold mt-0.5 ${
                             liveDropPreview.status === 'balanced'
-                              ? 'text-[#5AA9FF]'
+                              ? 'text-[#F2F7FF]'
                               : liveDropPreview.withinTolerance
-                                ? 'text-[#22D3EE]'
+                                ? 'text-[#F2F7FF]'
                                 : 'text-[#F87171]'
                           }`}
                         >
@@ -1014,7 +1014,7 @@ export default function CageVaultMarkersDrawer({
                       </div>
                       <div>
                         <p className="text-xs text-[#7F97B0]">Net Chip Delta</p>
-                        <p className="text-sm font-extrabold text-[#86DAFF] mt-0.5">
+                        <p className="text-sm font-extrabold text-[#F2F7FF] mt-0.5">
                           {liveDropPreview.netTableChipDelta > 0 ? '+' : ''}
                           {formatCurrency(liveDropPreview.netTableChipDelta)}
                         </p>
@@ -1023,7 +1023,7 @@ export default function CageVaultMarkersDrawer({
                         <p className="text-xs text-[#7F97B0]">Tolerance Status</p>
                         <p
                           className={`text-xs font-bold mt-1 ${
-                            liveDropPreview.withinTolerance ? 'text-[#5AA9FF]' : 'text-[#F87171]'
+                            liveDropPreview.withinTolerance ? 'text-[#F2F7FF]' : 'text-[#F87171]'
                           }`}
                         >
                           {liveDropPreview.withinTolerance ? 'Within Tolerance' : 'PIN Required'}
@@ -1044,7 +1044,7 @@ export default function CageVaultMarkersDrawer({
                         value={dropNote}
                         onChange={(e) => setDropNote(e.target.value)}
                         placeholder="Explain Variance Or Shift Details"
-                        className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1981EC]"
+                        className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1054AE]"
                       />
                     </div>
 
@@ -1065,7 +1065,7 @@ export default function CageVaultMarkersDrawer({
                           value={dropManagerPin}
                           onChange={(e) => setDropManagerPin(e.target.value.replace(/\D/g, ''))}
                           placeholder="Enter Manager PIN"
-                          className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#DC2626]/60 text-sm font-bold text-[#FFFFFF] tracking-widest focus:outline-none focus:border-[#1981EC]"
+                          className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#DC2626]/60 text-sm font-bold text-[#FFFFFF] tracking-widest focus:outline-none focus:border-[#1054AE]"
                         />
                       </div>
                     )}
@@ -1073,7 +1073,7 @@ export default function CageVaultMarkersDrawer({
                     <button
                       type="submit"
                       disabled={savingDrop}
-                      className="w-full py-3 rounded-xl bg-[#0C55C0] hover:bg-[#1981EC] text-[#FFFFFF] text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+                      className="w-full py-3 rounded-xl bg-[#0C55C0] hover:bg-[#1054AE] text-[#FFFFFF] text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
                     >
                       {savingDrop ? (
                         <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -1086,7 +1086,7 @@ export default function CageVaultMarkersDrawer({
 
                   {/* Recent Drop Reconciliations */}
                   <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3.5 space-y-2.5">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
                       Recent Drop Reconciliations ({dropReconciliations.length})
                     </h3>
                     {dropReconciliations.length === 0 ? (
@@ -1129,19 +1129,19 @@ export default function CageVaultMarkersDrawer({
                                 </span>
                                 <span>
                                   Counted:{' '}
-                                  <strong className="text-[#22D3EE]">
+                                  <strong className="text-[#F2F7FF]">
                                     {formatCurrency(item.counted_drop_usd)}
                                   </strong>
                                 </span>
                                 <span>
                                   Variance:{' '}
-                                  <strong className="text-[#86DAFF]">
+                                  <strong className="text-[#F2F7FF]">
                                     {Number(item.variance_usd) > 0 ? '+' : ''}
                                     {formatCurrency(item.variance_usd)}
                                   </strong>
                                 </span>
                                 {item.manager_signoff_verified && (
-                                  <span className="text-[#5AA9FF] font-semibold">
+                                  <span className="text-[#F2F7FF] font-semibold">
                                     Signed By {item.manager_signoff_actor || 'Manager'}
                                   </span>
                                 )}
@@ -1163,27 +1163,27 @@ export default function CageVaultMarkersDrawer({
                 <div className="space-y-4">
                   {/* Ageing Summary Cards */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    <div className="p-3 rounded-xl bg-[#0A1829] border border-[#5AA9FF]/40">
+                    <div className="p-3 rounded-xl bg-[#0A1829] border border-[#1054AE]/40">
                       <p className="text-xs font-semibold text-[#BDD0E2]">Current (0-7d)</p>
-                      <p className="text-sm font-extrabold text-[#5AA9FF] mt-0.5">
+                      <p className="text-sm font-extrabold text-[#F2F7FF] mt-0.5">
                         {formatCurrency(markerAgeing.current_0_7d.amountUsd)}
                       </p>
                       <p className="text-xs text-[#7F97B0]">
                         {markerAgeing.current_0_7d.count} Markers
                       </p>
                     </div>
-                    <div className="p-3 rounded-xl bg-[#0A1829] border border-[#22D3EE]/40">
+                    <div className="p-3 rounded-xl bg-[#0A1829] border border-[#1054AE]/40">
                       <p className="text-xs font-semibold text-[#BDD0E2]">Watch (8-14d)</p>
-                      <p className="text-sm font-extrabold text-[#22D3EE] mt-0.5">
+                      <p className="text-sm font-extrabold text-[#F2F7FF] mt-0.5">
                         {formatCurrency(markerAgeing.watch_8_14d.amountUsd)}
                       </p>
                       <p className="text-xs text-[#7F97B0]">
                         {markerAgeing.watch_8_14d.count} Markers
                       </p>
                     </div>
-                    <div className="p-3 rounded-xl bg-[#0A1829] border border-[#5AA9FF]/40">
+                    <div className="p-3 rounded-xl bg-[#0A1829] border border-[#1054AE]/40">
                       <p className="text-xs font-semibold text-[#BDD0E2]">Overdue (15-30d)</p>
-                      <p className="text-sm font-extrabold text-[#5AA9FF] mt-0.5">
+                      <p className="text-sm font-extrabold text-[#F2F7FF] mt-0.5">
                         {formatCurrency(markerAgeing.overdue_15_30d.amountUsd)}
                       </p>
                       <p className="text-xs text-[#7F97B0]">
@@ -1207,12 +1207,12 @@ export default function CageVaultMarkersDrawer({
                     className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 space-y-3"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
                         Issue VIP Player Marker
                       </h3>
                       <span className="text-xs text-[#BDD0E2]">
                         Total Outstanding:{' '}
-                        <strong className="text-[#22D3EE]">
+                        <strong className="text-[#F2F7FF]">
                           {formatCurrency(markerAgeing.totalOutstandingUsd)}
                         </strong>
                       </span>
@@ -1232,7 +1232,7 @@ export default function CageVaultMarkersDrawer({
                           value={markerPlayerName}
                           onChange={(e) => setMarkerPlayerName(e.target.value)}
                           placeholder="VIP Player Name"
-                          className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm text-[#FFFFFF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1981EC]"
+                          className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm text-[#FFFFFF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1054AE]"
                         />
                       </div>
                       <div>
@@ -1250,7 +1250,7 @@ export default function CageVaultMarkersDrawer({
                           value={markerLimitUsd}
                           onChange={(e) => setMarkerLimitUsd(e.target.value)}
                           placeholder="5000"
-                          className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                          className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1054AE]"
                         />
                       </div>
                       <div>
@@ -1268,7 +1268,7 @@ export default function CageVaultMarkersDrawer({
                           value={markerRequestUsd}
                           onChange={(e) => setMarkerRequestUsd(e.target.value)}
                           placeholder="1000"
-                          className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm font-bold text-[#22D3EE] focus:outline-none focus:border-[#1981EC]"
+                          className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm font-bold text-[#F2F7FF] focus:outline-none focus:border-[#1054AE]"
                         />
                       </div>
                     </div>
@@ -1286,7 +1286,7 @@ export default function CageVaultMarkersDrawer({
                           className={
                             liveMarkerEval.code === 'CREDIT_LIMIT_EXCEEDED'
                               ? 'text-[#F87171]'
-                              : 'text-[#5AA9FF]'
+                              : 'text-[#F2F7FF]'
                           }
                         >
                           {formatCurrency(liveMarkerEval.availableCreditUsd)}
@@ -1310,7 +1310,7 @@ export default function CageVaultMarkersDrawer({
                         value={markerNote}
                         onChange={(e) => setMarkerNote(e.target.value)}
                         placeholder="Game Stakes Or Approval Reference"
-                        className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1981EC]"
+                        className="w-full px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1054AE]"
                       />
                     </div>
 
@@ -1331,7 +1331,7 @@ export default function CageVaultMarkersDrawer({
                           value={markerManagerPin}
                           onChange={(e) => setMarkerManagerPin(e.target.value.replace(/\D/g, ''))}
                           placeholder="Enter Manager PIN"
-                          className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#DC2626]/60 text-sm font-bold text-[#FFFFFF] tracking-widest focus:outline-none focus:border-[#1981EC]"
+                          className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#DC2626]/60 text-sm font-bold text-[#FFFFFF] tracking-widest focus:outline-none focus:border-[#1054AE]"
                         />
                       </div>
                     )}
@@ -1339,7 +1339,7 @@ export default function CageVaultMarkersDrawer({
                     <button
                       type="submit"
                       disabled={issuingMarker || !liveMarkerEval.allowed}
-                      className="w-full py-3 rounded-xl bg-[#0C55C0] hover:bg-[#1981EC] text-[#FFFFFF] text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-45"
+                      className="w-full py-3 rounded-xl bg-[#0C55C0] hover:bg-[#1054AE] text-[#FFFFFF] text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-45"
                     >
                       {issuingMarker ? (
                         <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -1353,7 +1353,7 @@ export default function CageVaultMarkersDrawer({
                   {/* Marker Ledger List */}
                   <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3.5 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
                         Player Marker Ledger ({visibleMarkers.length})
                       </h3>
                       <div className="flex items-center gap-1.5">
@@ -1368,7 +1368,7 @@ export default function CageVaultMarkersDrawer({
                             onClick={() => setMarkerFilter(tab.key)}
                             className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${
                               markerFilter === tab.key
-                                ? 'bg-[#0C55C0] border-[#1981EC] text-[#FFFFFF]'
+                                ? 'bg-[#0C55C0] border-[#1054AE] text-[#FFFFFF]'
                                 : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
                             }`}
                           >
@@ -1398,7 +1398,7 @@ export default function CageVaultMarkersDrawer({
                                   <span className="text-sm font-bold text-[#F2F7FF] truncate">
                                     {m.player_name}
                                   </span>
-                                  <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-[#132A42] text-[#86DAFF]">
+                                  <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-[#132A42] text-[#F2F7FF]">
                                     {m.marker_number || 'MRK'}
                                   </span>
                                   <span
@@ -1423,13 +1423,13 @@ export default function CageVaultMarkersDrawer({
                                   </span>
                                   <span>
                                     Repaid:{' '}
-                                    <strong className="text-[#5AA9FF]">
+                                    <strong className="text-[#F2F7FF]">
                                       {formatCurrency(m.repaid_usd || 0)}
                                     </strong>
                                   </span>
                                   <span>
                                     Remaining:{' '}
-                                    <strong className="text-[#22D3EE]">
+                                    <strong className="text-[#F2F7FF]">
                                       {formatCurrency(m.remaining_usd || 0)}
                                     </strong>
                                   </span>
@@ -1448,7 +1448,7 @@ export default function CageVaultMarkersDrawer({
                                         setRepayNote('');
                                       }
                                     }}
-                                    className="px-2.5 py-1 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-[#FFFFFF] text-xs font-bold"
+                                    className="px-2.5 py-1 rounded-lg bg-[#0C55C0] hover:bg-[#1054AE] text-[#FFFFFF] text-xs font-bold"
                                   >
                                     {isRepayOpen ? 'Close Repayment' : 'Record Repayment'}
                                   </button>
@@ -1456,7 +1456,7 @@ export default function CageVaultMarkersDrawer({
                               </div>
 
                               {m.manager_pin_verified && (
-                                <p className="text-xs text-[#5AA9FF] font-semibold">
+                                <p className="text-xs text-[#F2F7FF] font-semibold">
                                   Manager Co-Sign: {m.manager_pin_actor || 'Verified'}
                                 </p>
                               )}
@@ -1473,7 +1473,7 @@ export default function CageVaultMarkersDrawer({
                                       value={repayAmount}
                                       onChange={(e) => setRepayAmount(e.target.value)}
                                       placeholder="Repayment Amount ($)"
-                                      className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1981EC]"
+                                      className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-sm font-bold text-[#FFFFFF] focus:outline-none focus:border-[#1054AE]"
                                     />
                                     <div className="grid grid-cols-4 gap-1">
                                       {PAYMENT_METHODS.map((pm) => (
@@ -1483,7 +1483,7 @@ export default function CageVaultMarkersDrawer({
                                           onClick={() => setRepayMethod(pm.key)}
                                           className={`py-2 rounded-lg text-xs font-bold border ${
                                             repayMethod === pm.key
-                                              ? 'bg-[#0C55C0] border-[#1981EC] text-[#FFFFFF]'
+                                              ? 'bg-[#0C55C0] border-[#1054AE] text-[#FFFFFF]'
                                               : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
                                           }`}
                                         >
@@ -1499,7 +1499,7 @@ export default function CageVaultMarkersDrawer({
                                       value={repayNote}
                                       onChange={(e) => setRepayNote(e.target.value)}
                                       placeholder="Repayment Note (Optional)"
-                                      className="flex-1 min-w-[160px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs text-[#F2F7FF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1981EC]"
+                                      className="flex-1 min-w-[160px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs text-[#F2F7FF] placeholder-[#7F97B0] focus:outline-none focus:border-[#1054AE]"
                                     />
                                     <button
                                       type="button"

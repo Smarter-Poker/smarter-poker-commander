@@ -37,18 +37,18 @@ function resolvePriorityStyle(priority) {
     case 'high':
       return {
         label: 'High Priority',
-        border: '#22D3EE',
+        border: '#1054AE',
         badgeBg: '#0D192E',
-        badgeBorder: '#22D3EE',
-        badgeText: '#22D3EE',
+        badgeBorder: '#1054AE',
+        badgeText: '#1054AE',
       };
     case 'medium':
       return {
         label: 'Medium Priority',
-        border: '#1981EC',
+        border: '#1054AE',
         badgeBg: '#0D192E',
-        badgeBorder: '#1981EC',
-        badgeText: '#86DAFF',
+        badgeBorder: '#1054AE',
+        badgeText: '#1054AE',
       };
     default:
       return {
@@ -167,8 +167,8 @@ export default function TableDemandAdvisorPanel({
               alignItems: 'center',
               justifyContent: 'center',
               background: '#132A42',
-              border: '1px solid #22D3EE',
-              color: '#22D3EE',
+              border: '1px solid #1054AE',
+              color: '#F2F7FF',
               flexShrink: 0,
             }}
           >
@@ -187,8 +187,8 @@ export default function TableDemandAdvisorPanel({
                     padding: '2px 8px',
                     borderRadius: 999,
                     background: '#132A42',
-                    border: '1px solid #22D3EE',
-                    color: '#22D3EE',
+                    border: '1px solid #1054AE',
+                    color: '#F2F7FF',
                   }}
                 >
                   {highPriorityCount} High-Priority Action{highPriorityCount === 1 ? '' : 's'}
@@ -227,7 +227,7 @@ export default function TableDemandAdvisorPanel({
               opacity: loading ? 0.65 : 1,
             }}
           >
-            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} color="#86DAFF" aria-hidden="true" />
+            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} color="#F2F7FF" aria-hidden="true" />
             <span>Refresh</span>
           </button>
           {typeof onClose === 'function' && (
@@ -258,7 +258,7 @@ export default function TableDemandAdvisorPanel({
       <div style={{ padding: compact ? 14 : 16, display: 'grid', gap: 14 }}>
         {loading ? (
           <div style={{ padding: '24px 0', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, color: '#BDD0E2' }}>
-            <Loader2 size={22} className="animate-spin" color="#86DAFF" aria-hidden="true" />
+            <Loader2 size={22} className="animate-spin" color="#F2F7FF" aria-hidden="true" />
             <span style={{ fontSize: 12, fontWeight: 600 }}>Forecasting Wait Times And Table Demand...</span>
           </div>
         ) : errorMsg ? (
@@ -313,28 +313,28 @@ export default function TableDemandAdvisorPanel({
                   key: 'occupancy',
                   label: 'Occupancy %',
                   value: `${occupancyPct}%`,
-                  accent: occupancyPct >= 85 ? '#22D3EE' : '#5AA9FF',
+                  accent: occupancyPct >= 85 ? '#1054AE' : '#1054AE',
                   Icon: Activity,
                 },
                 {
                   key: 'waiting',
                   label: 'Waiting Players',
                   value: String(totalWaiting),
-                  accent: totalWaiting >= 7 ? '#22D3EE' : '#86DAFF',
+                  accent: totalWaiting >= 7 ? '#1054AE' : '#1054AE',
                   Icon: Users,
                 },
                 {
                   key: 'idle',
                   label: 'Idle Tables',
                   value: String(idleTables),
-                  accent: idleTables > 0 ? '#5AA9FF' : '#7F97B0',
+                  accent: idleTables > 0 ? '#1054AE' : '#7F97B0',
                   Icon: Layers,
                 },
                 {
                   key: 'high_priority',
                   label: 'High-Priority Actions',
                   value: String(highPriorityCount),
-                  accent: highPriorityCount > 0 ? '#22D3EE' : '#86DAFF',
+                  accent: highPriorityCount > 0 ? '#1054AE' : '#1054AE',
                   Icon: TrendingUp,
                 },
               ].map((pill) => {
@@ -365,7 +365,7 @@ export default function TableDemandAdvisorPanel({
 
             {/* Actionable Recommendation Cards */}
             <div style={{ display: 'grid', gap: 8 }}>
-              <h4 style={{ margin: 0, fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#86DAFF' }}>
+              <h4 style={{ margin: 0, fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#F2F7FF' }}>
                 Actionable Floor Recommendations
               </h4>
 
@@ -375,13 +375,13 @@ export default function TableDemandAdvisorPanel({
                     padding: 14,
                     borderRadius: 10,
                     background: '#040D18',
-                    border: '1px solid #5AA9FF',
+                    border: '1px solid #1054AE',
                     display: 'flex',
                     alignItems: 'center',
                     gap: 10,
                   }}
                 >
-                  <Activity size={18} color="#5AA9FF" aria-hidden="true" />
+                  <Activity size={18} color="#F2F7FF" aria-hidden="true" />
                   <div>
                     <p style={{ margin: 0, fontSize: 13, fontWeight: 700, color: '#FFFFFF' }}>
                       Floor Capacity Is Balanced
@@ -435,7 +435,7 @@ export default function TableDemandAdvisorPanel({
                                 padding: '2px 8px',
                                 borderRadius: 999,
                                 background: '#132A42',
-                                color: '#86DAFF',
+                                color: '#F2F7FF',
                               }}
                             >
                               {gameLabel}
@@ -456,7 +456,7 @@ export default function TableDemandAdvisorPanel({
                                   borderRadius: 999,
                                   background: '#0D192E',
                                   border: '1px solid #445E77',
-                                  color: '#86DAFF',
+                                  color: '#F2F7FF',
                                 }}
                               >
                                 <Clock size={11} aria-hidden="true" />
@@ -471,8 +471,8 @@ export default function TableDemandAdvisorPanel({
                                   padding: '2px 8px',
                                   borderRadius: 999,
                                   background: '#0D192E',
-                                  border: '1px solid #5AA9FF',
-                                  color: '#5AA9FF',
+                                  border: '1px solid #1054AE',
+                                  color: '#F2F7FF',
                                 }}
                               >
                                 Table {rec.recommended_table_number}
@@ -508,7 +508,7 @@ export default function TableDemandAdvisorPanel({
                                 padding: '6px 12px',
                                 borderRadius: 8,
                                 background: '#0C55C0',
-                                border: '1px solid #1981EC',
+                                border: '1px solid #1054AE',
                                 color: '#FFFFFF',
                                 fontSize: 12,
                                 fontWeight: 700,
@@ -550,7 +550,7 @@ export default function TableDemandAdvisorPanel({
                                 padding: '6px 12px',
                                 borderRadius: 8,
                                 background: '#0C55C0',
-                                border: '1px solid #1981EC',
+                                border: '1px solid #1054AE',
                                 color: '#FFFFFF',
                                 fontSize: 12,
                                 fontWeight: 700,
@@ -574,7 +574,7 @@ export default function TableDemandAdvisorPanel({
 
             {/* Per-Game Wait-Time Forecast Table */}
             <div style={{ display: 'grid', gap: 8 }}>
-              <h4 style={{ margin: 0, fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#86DAFF' }}>
+              <h4 style={{ margin: 0, fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#F2F7FF' }}>
                 Per-Game Wait-Time Forecast
               </h4>
               {demandByGame.length === 0 ? (
@@ -594,7 +594,7 @@ export default function TableDemandAdvisorPanel({
                 <div className="cmd-satin-table" style={{ overflowX: 'auto' }}>
                   <table style={{ width: '100%', fontSize: 12 }}>
                     <thead>
-                      <tr style={{ background: '#0D192E', color: '#86DAFF', textAlign: 'left' }}>
+                      <tr style={{ background: '#0D192E', color: '#F2F7FF', textAlign: 'left' }}>
                         <th style={{ padding: '8px 10px', fontWeight: 700 }}>Game</th>
                         <th style={{ padding: '8px 10px', fontWeight: 700 }}>Running Tables</th>
                         <th style={{ padding: '8px 10px', fontWeight: 700 }}>Seated / Seats</th>
@@ -613,13 +613,13 @@ export default function TableDemandAdvisorPanel({
                             <td style={{ padding: '8px 10px', color: '#BDD0E2' }}>
                               {row.seated_players} / {row.total_seats}
                             </td>
-                            <td style={{ padding: '8px 10px', fontWeight: 700, color: row.occupancy_pct >= 85 ? '#22D3EE' : '#5AA9FF' }}>
+                            <td style={{ padding: '8px 10px', fontWeight: 700, color: row.occupancy_pct >= 85 ? '#F2F7FF' : '#F2F7FF' }}>
                               {row.occupancy_pct}%
                             </td>
-                            <td style={{ padding: '8px 10px', fontWeight: 700, color: row.waitlist_count >= 7 ? '#22D3EE' : '#F2F7FF' }}>
+                            <td style={{ padding: '8px 10px', fontWeight: 700, color: row.waitlist_count >= 7 ? '#F2F7FF' : '#F2F7FF' }}>
                               {row.waitlist_count}
                             </td>
-                            <td style={{ padding: '8px 10px', fontWeight: 700, color: row.estimated_wait_minutes > 0 ? '#86DAFF' : '#7F97B0' }}>
+                            <td style={{ padding: '8px 10px', fontWeight: 700, color: row.estimated_wait_minutes > 0 ? '#F2F7FF' : '#7F97B0' }}>
                               {row.estimated_wait_minutes > 0 ? `${row.estimated_wait_minutes} Min` : 'Immediate'}
                             </td>
                           </tr>

@@ -82,8 +82,8 @@ export default function ShiftHandoverPanel() {
     <section className="rounded-2xl bg-[#0A1829] border border-[#2A4560] p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-[#1981EC]/15 flex items-center justify-center">
-            <ClipboardList className="w-4 h-4 text-[#86DAFF]" />
+          <div className="w-9 h-9 rounded-xl bg-[#1054AE]/15 flex items-center justify-center">
+            <ClipboardList className="w-4 h-4 text-[#F2F7FF]" />
           </div>
           <div>
             <h2 className="text-sm font-bold text-white">Shift Handover Brief &amp; Floor Incident Log</h2>
@@ -97,7 +97,7 @@ export default function ShiftHandoverPanel() {
             type="button"
             onClick={loadBrief}
             disabled={loading}
-            className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF] flex items-center gap-1"
+            className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
           >
             {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
             Refresh
@@ -105,7 +105,7 @@ export default function ShiftHandoverPanel() {
           <button
             type="button"
             onClick={() => setShowLogForm((v) => !v)}
-            className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-xs font-bold text-white flex items-center gap-1"
+            className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1054AE] text-xs font-bold text-white flex items-center gap-1"
           >
             <Plus className="w-3.5 h-3.5" />
             Log Floor Ruling
@@ -117,7 +117,7 @@ export default function ShiftHandoverPanel() {
         <div
           className={`rounded-xl px-3 py-2 text-xs font-semibold border ${
             notice.type === 'success'
-              ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+              ? 'bg-[#0C55C0]/15 border-[#1054AE]/40 text-[#F2F7FF]'
               : 'bg-[#2A0A0A] border-[#EF4444]/40 text-[#EF4444]'
           }`}
         >
@@ -133,11 +133,11 @@ export default function ShiftHandoverPanel() {
           </div>
           <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
             <p className="text-xs text-[#9FB3C8]">Active Waitlist</p>
-            <p className="text-lg font-bold text-[#86DAFF] mt-0.5">{brief.active_waitlist_count ?? 0}</p>
+            <p className="text-lg font-bold text-[#F2F7FF] mt-0.5">{brief.active_waitlist_count ?? 0}</p>
           </div>
           <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
             <p className="text-xs text-[#9FB3C8]">Unresolved Calls</p>
-            <p className="text-lg font-bold text-[#22D3EE] mt-0.5">{brief.unresolved_calls_count ?? 0}</p>
+            <p className="text-lg font-bold text-[#F2F7FF] mt-0.5">{brief.unresolved_calls_count ?? 0}</p>
           </div>
           <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
             <p className="text-xs text-[#9FB3C8] flex items-center gap-1">
@@ -149,14 +149,14 @@ export default function ShiftHandoverPanel() {
       )}
 
       {brief?.current_high_hand && (
-        <div className="rounded-xl bg-[#040D18] border border-[#22D3EE]/40 px-3.5 py-2.5 flex items-center justify-between gap-2">
+        <div className="rounded-xl bg-[#040D18] border border-[#1054AE]/40 px-3.5 py-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Trophy className="w-4 h-4 text-[#22D3EE]" />
+            <Trophy className="w-4 h-4 text-[#F2F7FF]" />
             <span className="text-xs font-bold text-white">
               High Hand Leader: {brief.current_high_hand.player_display} ({brief.current_high_hand.hand_rank})
             </span>
           </div>
-          <span className="text-xs font-bold text-[#5AA9FF]">
+          <span className="text-xs font-bold text-[#F2F7FF]">
             ${Number(brief.current_high_hand.prize_amount || 0).toLocaleString()}
           </span>
         </div>
@@ -261,7 +261,7 @@ export default function ShiftHandoverPanel() {
                   Logged By {inc.logged_by} ({inc.category})
                 </p>
               </div>
-              <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-[#132A42] text-[#86DAFF] shrink-0">
+              <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-[#132A42] text-[#F2F7FF] shrink-0">
                 {inc.severity}
               </span>
             </div>

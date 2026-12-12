@@ -691,7 +691,7 @@ export default function TDResults() {
         return (
             <CommanderLayout title="Final Results" backHref={backHref}>
                 <div className="min-h-[50vh] bg-[#040D18] flex items-center justify-center">
-                    <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+                    <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
                 </div>
             </CommanderLayout>
         );
@@ -749,7 +749,7 @@ export default function TDResults() {
 
                     {/* Champion */}
                     <div className="bg-gradient-to-br from-[#0A1829] to-[#132A42] border border-[#5A7590] rounded-xl p-5 text-center">
-                        <Trophy className="w-8 h-8 text-[#22D3EE] mx-auto mb-2" />
+                        <Trophy className="w-8 h-8 text-[#F2F7FF] mx-auto mb-2" />
                         <p className="text-xs uppercase tracking-wider text-[#BDD0E2]">
                             {isCompleted ? 'Champion' : 'Current Chip Leader Or Winner'}
                         </p>
@@ -758,15 +758,15 @@ export default function TDResults() {
                         </p>
                         {winner && Number(winner.amount) > 0 && (
                             winner.is_seat ? (
-                                <p className="text-lg font-bold text-[#86DAFF] mt-1 flex items-center justify-center gap-2">
+                                <p className="text-lg font-bold text-[#F2F7FF] mt-1 flex items-center justify-center gap-2">
                                     <Ticket className="w-5 h-5" /> Seat, {formatMoney(winner.amount)} Value
                                 </p>
                             ) : (
-                                <p className="text-lg font-bold text-[#5AA9FF] mt-1">{formatMoney(winner.amount)}</p>
+                                <p className="text-lg font-bold text-[#F2F7FF] mt-1">{formatMoney(winner.amount)}</p>
                             )
                         )}
                         {winner?.projected && (
-                            <p className="text-xs text-[#22D3EE] mt-2">
+                            <p className="text-xs text-[#F2F7FF] mt-2">
                                 Provisional. Finalize To Lock This In.
                             </p>
                         )}
@@ -780,19 +780,19 @@ export default function TDResults() {
                             disabled={busy}
                             className="min-h-[44px] px-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42] disabled:opacity-50"
                         >
-                            <Scale className="w-4 h-4 text-[#86DAFF]" /> Export Hendon Mob CSV
+                            <Scale className="w-4 h-4 text-[#F2F7FF]" /> Export Hendon Mob CSV
                         </button>
                         <button
                             onClick={() => downloadPacket('csv', `results_${tournamentId}.csv`)}
                             disabled={busy}
                             className="min-h-[44px] px-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42] disabled:opacity-50"
                         >
-                            <FileSpreadsheet className="w-4 h-4 text-[#5AA9FF]" /> Official Results CSV
+                            <FileSpreadsheet className="w-4 h-4 text-[#F2F7FF]" /> Official Results CSV
                         </button>
                         {!isCashier && <button
                             onClick={publishToClubPage}
                             disabled={publishing || !tournament}
-                            className="col-span-2 min-h-[44px] px-4 rounded-xl bg-[#0C55C0]/20 border border-[#1981EC]/40 text-[#86DAFF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#0C55C0]/30 disabled:opacity-50"
+                            className="col-span-2 min-h-[44px] px-4 rounded-xl bg-[#0C55C0]/20 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#0C55C0]/30 disabled:opacity-50"
                         >
                             {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Share2 className="w-4 h-4" />}
                             {publishing ? 'Publishing Results...' : 'Publish Official Results To Club Page'}
@@ -801,8 +801,8 @@ export default function TDResults() {
 
                     {/* Money summary */}
                     <div className="grid grid-cols-2 gap-3">
-                        <SummaryCard label="Prize Pool" value={formatMoney(payoutData?.prize_pool)} color="#5AA9FF" />
-                        <SummaryCard label="Total Awarded" value={formatMoney(totalPaid)} color="#5AA9FF" />
+                        <SummaryCard label="Prize Pool" value={formatMoney(payoutData?.prize_pool)} color="#F2F7FF" />
+                        <SummaryCard label="Total Awarded" value={formatMoney(totalPaid)} color="#F2F7FF" />
                         <SummaryCard label="Collected" value={formatMoney(payoutData?.collected_pool)} />
                         <SummaryCard
                             label="Overlay"
@@ -810,19 +810,19 @@ export default function TDResults() {
                             color={Number(payoutData?.overlay) > 0 ? '#EF4444' : '#BDD0E2'}
                         />
                         <SummaryCard label="Entries" value={formatCount(payoutData?.total_entries ?? liveEntries.length)} />
-                        <SummaryCard label="House Fees" value={formatMoney(payoutData?.house_fees)} color="#22D3EE" />
+                        <SummaryCard label="House Fees" value={formatMoney(payoutData?.house_fees)} color="#F2F7FF" />
                         <SummaryCard label="Rebuys" value={formatCount(payoutData?.total_rebuys)} />
                         <SummaryCard label="Add-Ons" value={formatCount(payoutData?.total_addons)} />
                         {isSatellite && (
                             <>
-                                <SummaryCard label="Seats Awarded" value={formatCount(payoutData?.seats_awarded)} color="#86DAFF" />
-                                <SummaryCard label="Seat Value" value={formatMoney(seatValue)} color="#86DAFF" />
+                                <SummaryCard label="Seats Awarded" value={formatCount(payoutData?.seats_awarded)} color="#F2F7FF" />
+                                <SummaryCard label="Seat Value" value={formatMoney(seatValue)} color="#F2F7FF" />
                             </>
                         )}
                         {Number(payoutData?.bounty_pool) > 0 && (
                             <>
-                                <SummaryCard label="Bounty Pool" value={formatMoney(payoutData?.bounty_pool)} color="#22D3EE" />
-                                <SummaryCard label="Bounties Paid" value={formatMoney(totalBountyWinnings)} color="#22D3EE" />
+                                <SummaryCard label="Bounty Pool" value={formatMoney(payoutData?.bounty_pool)} color="#F2F7FF" />
+                                <SummaryCard label="Bounties Paid" value={formatMoney(totalBountyWinnings)} color="#F2F7FF" />
                             </>
                         )}
                     </div>
@@ -885,7 +885,7 @@ export default function TDResults() {
                         <div className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
                             <div className="px-4 py-2 border-b border-[#445E77] flex items-center justify-between">
                                 <div className="flex items-center gap-2">
-                                    <Coins className="w-4 h-4 text-[#22D3EE]" />
+                                    <Coins className="w-4 h-4 text-[#F2F7FF]" />
                                     <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Bounty Winnings</h3>
                                 </div>
                                 <span className="text-xs text-[#BDD0E2]">
@@ -901,7 +901,7 @@ export default function TDResults() {
                                                 {formatCount(r.knockouts)} Knockout{r.knockouts === 1 ? '' : 's'}
                                             </p>
                                         </div>
-                                        <span className="text-sm font-bold text-[#22D3EE] flex-shrink-0">
+                                        <span className="text-sm font-bold text-[#F2F7FF] flex-shrink-0">
                                             {formatMoney(r.winnings)}
                                         </span>
                                     </div>
@@ -942,8 +942,8 @@ export default function TDResults() {
                                 </div>
                             ) : standings.map(r => (
                                 <div key={`${r.position}-${r.entry_id || r.player_name}`} className="px-4 py-3 flex items-center gap-3">
-                                    <span className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${r.position === 1 ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
-                                        : r.position <= 3 ? 'bg-[#0C55C0]/20 text-[#86DAFF]'
+                                    <span className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${r.position === 1 ? 'bg-[#1054AE]/20 text-[#F2F7FF]'
+                                        : r.position <= 3 ? 'bg-[#0C55C0]/20 text-[#F2F7FF]'
                                             : 'bg-[#132A42] text-[#BDD0E2]'
                                         }`}>
                                         {r.position}
@@ -963,7 +963,7 @@ export default function TDResults() {
                                     </div>
                                     <span className={`text-sm font-bold flex-shrink-0 ${Number(r.amount) <= 0
                                         ? 'text-[#BDD0E2]'
-                                        : r.is_seat ? 'text-[#86DAFF]' : 'text-[#5AA9FF]'}`}>
+                                        : r.is_seat ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                                         {Number(r.amount) <= 0 ? '--' : (r.is_seat ? 'Seat' : formatMoney(r.amount))}
                                     </span>
                                 </div>
@@ -975,13 +975,13 @@ export default function TDResults() {
                     <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3 no-print">
                         <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2">
-                                <ClipboardCheck className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
+                                <ClipboardCheck className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
                                 <h3 className="text-sm font-bold text-[#F2F7FF]">Post-Tournament Closeout Checklist</h3>
                             </div>
                             <span
                                 className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${closeoutStatus.completedCount === 4
-                                    ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
-                                    : 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'}`}
+                                    ? 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'
+                                    : 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'}`}
                             >
                                 {closeoutStatus.completedCount} / 4 Complete
                             </span>
@@ -1061,9 +1061,9 @@ export default function TDResults() {
                             </div>
 
                             {playersRemaining > 1 && (
-                                <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-[#22D3EE]/10 border border-[#22D3EE]/30">
-                                    <AlertTriangle className="w-4 h-4 text-[#22D3EE] flex-shrink-0 mt-0.5" />
-                                    <p className="text-xs text-[#22D3EE]">
+                                <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-[#1054AE]/10 border border-[#1054AE]/30">
+                                    <AlertTriangle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
+                                    <p className="text-xs text-[#F2F7FF]">
                                         {playersRemaining} Players Are Still In. Finalizing Now Ends The Event Early
                                         And Locks The Provisional Order Above.
                                     </p>
@@ -1099,9 +1099,9 @@ export default function TDResults() {
                     )}
 
                     {isCompleted && (
-                        <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-[#5AA9FF]/10 border border-[#5AA9FF]/30">
-                            <CheckCircle2 className="w-5 h-5 text-[#5AA9FF] flex-shrink-0" />
-                            <p className="text-sm text-[#5AA9FF] font-medium">This Tournament Is Completed.</p>
+                        <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-[#1054AE]/10 border border-[#1054AE]/30">
+                            <CheckCircle2 className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
+                            <p className="text-sm text-[#F2F7FF] font-medium">This Tournament Is Completed.</p>
                         </div>
                     )}
                 </div>
@@ -1191,7 +1191,7 @@ export default function TDResults() {
                             const isActive = item.key === 'reports';
                             return (
                                 <button key={item.key} onClick={() => navigateTo(item.path)}
-                                    className={`flex flex-col items-center justify-center gap-0.5 w-14 h-14 rounded-lg ${isActive ? 'text-[#86DAFF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'}`}>
+                                    className={`flex flex-col items-center justify-center gap-0.5 w-14 h-14 rounded-lg ${isActive ? 'text-[#F2F7FF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'}`}>
                                     <Icon className="w-5 h-5" />
                                     <span className="text-xs font-medium">{item.label}</span>
                                 </button>
@@ -1216,13 +1216,13 @@ function CloseoutChecklistRow({ checked, title, detail, onToggle, actionLabel, o
             >
                 <span
                     className={`w-5 h-5 rounded-md flex items-center justify-center border flex-shrink-0 transition-colors ${checked
-                        ? 'bg-[#0C55C0] border-[#5AA9FF] text-[#040D18]'
+                        ? 'bg-[#0C55C0] border-[#1054AE] text-[#040D18]'
                         : 'bg-[#132240] border-[#445E77] text-transparent'}`}
                 >
                     <CheckCircle2 className="w-3.5 h-3.5" />
                 </span>
                 <span className="min-w-0">
-                    <span className={`block text-xs font-bold truncate ${checked ? 'text-[#5AA9FF]' : 'text-[#F2F7FF]'}`}>
+                    <span className={`block text-xs font-bold truncate ${checked ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                         {title}
                     </span>
                     <span className="block text-xs text-[#9FB3C8] truncate">{detail}</span>
@@ -1232,7 +1232,7 @@ function CloseoutChecklistRow({ checked, title, detail, onToggle, actionLabel, o
                 <button
                     type="button"
                     onClick={onAction}
-                    className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#132240] border border-[#445E77] text-[#86DAFF] text-xs font-semibold flex-shrink-0 active:bg-[#1E3A5F]"
+                    className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#132240] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex-shrink-0 active:bg-[#1E3A5F]"
                 >
                     {actionLabel}
                 </button>
@@ -1246,16 +1246,16 @@ function ChecklistRow({ ok, label, actionLabel, onAction }) {
         <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77]">
             <div className="flex items-center gap-2 min-w-0">
                 {ok
-                    ? <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] flex-shrink-0" />
-                    : <AlertTriangle className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />}
-                <span className={`text-xs font-medium truncate ${ok ? 'text-[#5AA9FF]' : 'text-[#F2F7FF]'}`}>
+                    ? <CheckCircle2 className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                    : <AlertTriangle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />}
+                <span className={`text-xs font-medium truncate ${ok ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                     {label}
                 </span>
             </div>
             {actionLabel && onAction && (
                 <button
                     onClick={onAction}
-                    className="px-2.5 py-1 rounded-lg bg-[#132A42] text-[#86DAFF] text-xs font-semibold flex-shrink-0 active:bg-[#1B3753]"
+                    className="px-2.5 py-1 rounded-lg bg-[#132A42] text-[#F2F7FF] text-xs font-semibold flex-shrink-0 active:bg-[#1B3753]"
                 >
                     {actionLabel}
                 </button>
@@ -1280,7 +1280,7 @@ function ExportOption({ icon: Icon, title, subtitle, onClick, disabled }) {
             disabled={disabled}
             className="w-full min-h-[56px] px-4 py-3 rounded-xl bg-[#132A42] text-left flex items-center gap-3 active:bg-[#1B3753] disabled:opacity-50"
         >
-            <Icon className="w-5 h-5 text-[#86DAFF] flex-shrink-0" />
+            <Icon className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
             <span className="flex-1 min-w-0">
                 <span className="block text-sm font-semibold text-[#F2F7FF]">{title}</span>
                 <span className="block text-xs text-[#BDD0E2] leading-snug">{subtitle}</span>

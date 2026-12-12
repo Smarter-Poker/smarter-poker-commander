@@ -20,9 +20,9 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getVenueId } from '../../../lib/commander/clientAuth';
 import { legibleText } from '../../../lib/commander/sdBlue';
 
-const TIER_COLORS = { daily: '#2D53D3', weekly: '#2D53D3', monthly: '#2D53D3', yearly: '#2D53D3' };
+const TIER_COLORS = { daily: '#1054AE', weekly: '#1054AE', monthly: '#1054AE', yearly: '#1054AE' };
 const TIER_LABELS = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
-const STATUS_COLORS = { active: '#2D53D3', suspended: '#EF4444', expired: '#9FB3C8', banned: '#DC2626' };
+const STATUS_COLORS = { active: '#1054AE', suspended: '#EF4444', expired: '#9FB3C8', banned: '#DC2626' };
 
 const US_STATES = [
     'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA',
@@ -298,7 +298,7 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
     const addr = activeMember.address || {};
     const fullAddress = [addr.street, addr.city, addr.state, addr.zip].filter(Boolean).join(', ');
 
-    const inputClass = "w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#2D53D3] focus:outline-none";
+    const inputClass = "w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none";
     const selectClass = inputClass;
 
     return (
@@ -507,7 +507,7 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
                                         onClick={() => window.location.href = `/commander/cashier?action=addtime&member=${encodeURIComponent((activeMember.first_name + ' ' + activeMember.last_name).trim())}&member_id=${activeMember.id}`}
                                         className="bg-[#0A1829] rounded-lg p-3 text-center border border-[#445E77] hover:bg-[#132A42]/50 transition-colors cursor-pointer block w-full"
                                     >
-                                        <div className="w-8 h-8 rounded-full mx-auto mb-2 flex items-center justify-center bg-[#2D53D3]/20">
+                                        <div className="w-8 h-8 rounded-full mx-auto mb-2 flex items-center justify-center bg-[#1054AE]/20">
                                             <Clock className="w-4 h-4 text-[#F2F7FF]" />
                                         </div>
                                         <div className="text-sm font-bold text-[#F2F7FF]">
@@ -576,7 +576,7 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
                             onChange={e => { setPinValue(e.target.value.replace(/\D/g, '')); setPinError(''); }}
                             onKeyDown={e => { if (e.key === 'Enter') verifyPinAndSave(); }}
                             placeholder="Enter PIN"
-                            className="w-full px-4 py-3 bg-[#040D18] border-2 border-[#445E77] rounded-xl text-center text-2xl font-mono text-[#F2F7FF] tracking-[0.5em] focus:border-[#2D53D3] focus:outline-none mb-3"
+                            className="w-full px-4 py-3 bg-[#040D18] border-2 border-[#445E77] rounded-xl text-center text-2xl font-mono text-[#F2F7FF] tracking-[0.5em] focus:border-[#1054AE] focus:outline-none mb-3"
                         />
 
                         {pinError && (

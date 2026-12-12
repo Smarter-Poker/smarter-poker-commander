@@ -440,7 +440,7 @@ export default function StreamingPage() {
     return (
       <CommanderLayout title="Streaming" backHref="/commander/dashboard?card=displays">
         <div className="cmd-page flex items-center justify-center">
-          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+          <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
       </CommanderLayout>
     );
@@ -481,9 +481,9 @@ export default function StreamingPage() {
             </p>
           </div>
           <nav aria-label="Streaming Tools" className="flex flex-wrap gap-2">
-            <a className="cmd-panel px-4 py-2 font-semibold text-[#86DAFF]" href="#broadcast-overlay">Set Up OBS Overlay</a>
-            <a className="cmd-panel px-4 py-2 font-semibold text-[#86DAFF]" href="#obs-bridge">OBS Bridge &amp; TV Push</a>
-            <a className="cmd-panel px-4 py-2 font-semibold text-[#86DAFF]" href="#feature-table-streams">Manage Feature Tables</a>
+            <a className="cmd-panel px-4 py-2 font-semibold text-[#F2F7FF]" href="#broadcast-overlay">Set Up OBS Overlay</a>
+            <a className="cmd-panel px-4 py-2 font-semibold text-[#F2F7FF]" href="#obs-bridge">OBS Bridge &amp; TV Push</a>
+            <a className="cmd-panel px-4 py-2 font-semibold text-[#F2F7FF]" href="#feature-table-streams">Manage Feature Tables</a>
           </nav>
 
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
@@ -496,14 +496,14 @@ export default function StreamingPage() {
             </SatinPanel>
             <SatinPanel depth="raised" className="p-4">
               <div className="flex items-center gap-2 text-xs text-[#93A9C0] uppercase font-semibold">
-                <Tv className="w-4 h-4 text-[#38BDF8]" />
+                <Tv className="w-4 h-4 text-[#F2F7FF]" />
                 Configured Tables
               </div>
               <p className="text-2xl font-bold text-white mt-1">{summary.configured_count}</p>
             </SatinPanel>
             <SatinPanel depth="raised" className="p-4">
               <div className="flex items-center gap-2 text-xs text-[#93A9C0] uppercase font-semibold">
-                <Video className="w-4 h-4 text-[#5AA9FF]" />
+                <Video className="w-4 h-4 text-[#F2F7FF]" />
                 Total Tables
               </div>
               <p className="text-2xl font-bold text-white mt-1">{summary.total_tables}</p>
@@ -540,7 +540,7 @@ export default function StreamingPage() {
 
           {initialLoading ? (
             <div className="flex justify-center py-12">
-              <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+              <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
             </div>
           ) : loadError ? (
             <LoadError message={loadError} onRetry={() => fetchStreams(null, false)} />

@@ -42,17 +42,17 @@ function resolvePriorityBadge(priority) {
   if (Number(priority) <= 1) {
     return {
       label: 'Priority 1',
-      bg: 'rgba(34, 211, 238, 0.14)',
-      border: '#22D3EE',
-      color: '#22D3EE',
+      bg: 'rgba(16, 84, 174, 0.14)',
+      border: '#1054AE',
+      color: '#F2F7FF',
     };
   }
   if (Number(priority) === 2) {
     return {
       label: 'Priority 2',
-      bg: 'rgba(25, 129, 236, 0.16)',
-      border: '#1981EC',
-      color: '#86DAFF',
+      bg: 'rgba(16, 84, 174, 0.16)',
+      border: '#1054AE',
+      color: '#F2F7FF',
     };
   }
   return {
@@ -68,16 +68,16 @@ function resolveStatusBadge(status) {
   if (normalized === 'acknowledged') {
     return {
       label: 'Acknowledged',
-      bg: 'rgba(25, 129, 236, 0.2)',
-      border: '#5AA9FF',
-      color: '#86DAFF',
+      bg: 'rgba(16, 84, 174, 0.2)',
+      border: '#1054AE',
+      color: '#F2F7FF',
     };
   }
   return {
     label: 'Pending',
-    bg: 'rgba(34, 211, 238, 0.14)',
-    border: '#22D3EE',
-    color: '#22D3EE',
+    bg: 'rgba(16, 84, 174, 0.14)',
+    border: '#1054AE',
+    color: '#F2F7FF',
   };
 }
 
@@ -265,15 +265,15 @@ export default function TableConciergeQueuePanel({
               width: 32,
               height: 32,
               borderRadius: 9,
-              background: 'rgba(34, 211, 238, 0.14)',
-              border: '1px solid #22D3EE',
+              background: 'rgba(16, 84, 174, 0.14)',
+              border: '1px solid #1054AE',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               flexShrink: 0,
             }}
           >
-            <QrCode size={17} color="#22D3EE" aria-hidden="true" />
+            <QrCode size={17} color="#F2F7FF" aria-hidden="true" />
           </div>
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -293,9 +293,9 @@ export default function TableConciergeQueuePanel({
                   fontWeight: 800,
                   padding: '2px 8px',
                   borderRadius: 999,
-                  background: orderedRequests.length > 0 ? 'rgba(34, 211, 238, 0.18)' : '#132A42',
-                  border: `1px solid ${orderedRequests.length > 0 ? '#22D3EE' : '#445E77'}`,
-                  color: orderedRequests.length > 0 ? '#22D3EE' : '#BDD0E2',
+                  background: orderedRequests.length > 0 ? 'rgba(16, 84, 174, 0.18)' : '#132A42',
+                  border: `1px solid ${orderedRequests.length > 0 ? '#1054AE' : '#445E77'}`,
+                  color: orderedRequests.length > 0 ? '#F2F7FF' : '#BDD0E2',
                 }}
               >
                 {orderedRequests.length} Active
@@ -309,7 +309,7 @@ export default function TableConciergeQueuePanel({
                     borderRadius: 999,
                     background: '#132A42',
                     border: '1px solid #445E77',
-                    color: '#86DAFF',
+                    color: '#F2F7FF',
                   }}
                 >
                   Table {tableNumber}
@@ -336,7 +336,7 @@ export default function TableConciergeQueuePanel({
               borderRadius: 9,
               background: '#132A42',
               border: '1px solid #445E77',
-              color: '#86DAFF',
+              color: '#F2F7FF',
               fontSize: 12,
               fontWeight: 700,
               cursor: refreshing ? 'wait' : 'pointer',
@@ -380,7 +380,7 @@ export default function TableConciergeQueuePanel({
             padding: '8px 14px',
             background: '#040D18',
             borderBottom: '1px solid #445E77',
-            color: '#86DAFF',
+            color: '#F2F7FF',
             fontSize: 12,
             fontWeight: 700,
             display: 'flex',
@@ -388,7 +388,7 @@ export default function TableConciergeQueuePanel({
             gap: 8,
           }}
         >
-          <AlertTriangle size={14} color="#22D3EE" aria-hidden="true" />
+          <AlertTriangle size={14} color="#F2F7FF" aria-hidden="true" />
           <span>{errorText}</span>
         </div>
       )}
@@ -408,7 +408,7 @@ export default function TableConciergeQueuePanel({
               fontWeight: 600,
             }}
           >
-            <Loader2 size={16} color="#86DAFF" />
+            <Loader2 size={16} color="#F2F7FF" />
             <span>Loading QR Table Concierge...</span>
           </div>
         ) : orderedRequests.length === 0 ? (
@@ -443,7 +443,7 @@ export default function TableConciergeQueuePanel({
                   key={item.id}
                   style={{
                     background: '#040D18',
-                    border: `1px solid ${isPending ? '#22D3EE' : '#445E77'}`,
+                    border: `1px solid ${isPending ? '#1054AE' : '#445E77'}`,
                     borderRadius: 12,
                     overflow: 'hidden',
                   }}
@@ -483,7 +483,7 @@ export default function TableConciergeQueuePanel({
                           style={{
                             fontSize: 12,
                             fontWeight: 700,
-                            color: '#86DAFF',
+                            color: '#F2F7FF',
                             background: '#132A42',
                             border: '1px solid #445E77',
                             padding: '3px 8px',
@@ -506,7 +506,7 @@ export default function TableConciergeQueuePanel({
                             borderRadius: 8,
                           }}
                         >
-                          <TypeIcon size={13} color="#86DAFF" aria-hidden="true" />
+                          <TypeIcon size={13} color="#F2F7FF" aria-hidden="true" />
                           {item.label || typeMeta?.label || 'Floor Assistance'}
                         </span>
                         {Number(item.amount_usd) > 0 && (
@@ -514,9 +514,9 @@ export default function TableConciergeQueuePanel({
                             style={{
                               fontSize: 12,
                               fontWeight: 800,
-                              color: '#5AA9FF',
-                              background: 'rgba(90, 169, 255, 0.14)',
-                              border: '1px solid #5AA9FF',
+                              color: '#F2F7FF',
+                              background: 'rgba(16, 84, 174, 0.14)',
+                              border: '1px solid #1054AE',
                               padding: '3px 8px',
                               borderRadius: 8,
                             }}
@@ -563,8 +563,8 @@ export default function TableConciergeQueuePanel({
                             padding: '3px 8px',
                             borderRadius: 999,
                             background: '#132A42',
-                            border: '1px solid #1981EC',
-                            color: '#86DAFF',
+                            border: '1px solid #1054AE',
+                            color: '#F2F7FF',
                           }}
                         >
                           <Clock size={11} aria-hidden="true" />
@@ -619,7 +619,7 @@ export default function TableConciergeQueuePanel({
                           background: 'transparent',
                           border: 'none',
                           borderRight: '1px solid #132A42',
-                          color: '#22D3EE',
+                          color: '#F2F7FF',
                           fontSize: 13,
                           fontWeight: 700,
                           cursor: isBusy ? 'wait' : 'pointer',
@@ -641,10 +641,10 @@ export default function TableConciergeQueuePanel({
                         flex: 1,
                         minHeight: 40,
                         padding: '8px 10px',
-                        background: 'rgba(90, 169, 255, 0.12)',
+                        background: 'rgba(16, 84, 174, 0.12)',
                         border: 'none',
                         borderRight: '1px solid #132A42',
-                        color: '#5AA9FF',
+                        color: '#F2F7FF',
                         fontSize: 13,
                         fontWeight: 700,
                         cursor: isBusy ? 'wait' : 'pointer',

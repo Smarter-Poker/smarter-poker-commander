@@ -184,7 +184,7 @@ export default function RecordHighHandModal({ isOpen, onClose, onSubmit, onError
             type="checkbox"
             checked={formData.auto_verify}
             onChange={(e) => setFormData((prev) => ({ ...prev, auto_verify: e.target.checked }))}
-            className="w-5 h-5 text-[#86DAFF] border-[#445E77] rounded focus:ring-[#1981EC]"
+            className="w-5 h-5 text-[#F2F7FF] border-[#445E77] rounded focus:ring-[#1054AE]"
           />
           <div>
             <p className="font-medium text-white">Auto-Verify This Hand</p>

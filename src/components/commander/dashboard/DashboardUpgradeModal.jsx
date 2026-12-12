@@ -74,7 +74,7 @@ export default function DashboardUpgradeModal({
         .cmd-upgrade__scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, .7); }
         .cmd-upgrade__card { position: relative; width: min(100%, 460px); display: grid; gap: 12px; }
         .cmd-upgrade__body { margin: 0; color: #BDD0E2; line-height: 1.55; }
-        .cmd-upgrade__body strong { color: #86DAFF; }
+        .cmd-upgrade__body strong { color: #F2F7FF; }
         .cmd-upgrade__actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
       `} />
     </>

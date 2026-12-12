@@ -124,7 +124,7 @@ export default function ConflictResolutionDrawer() {
                 <div
                   className={`rounded-xl px-3 py-2 text-xs font-semibold border ${
                     feedback.type === 'success'
-                      ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+                      ? 'bg-[#0C55C0]/15 border-[#1054AE]/40 text-[#F2F7FF]'
                       : 'bg-[#2A0A0A] border-[#EF4444]/40 text-[#EF4444]'
                   }`}
                 >
@@ -147,7 +147,7 @@ export default function ConflictResolutionDrawer() {
                         <p className="text-sm font-bold text-white">{item.label}</p>
                         <p className="text-xs text-[#EF4444] mt-0.5">{item.error}</p>
                       </div>
-                      <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-[#132A42] text-[#86DAFF]">
+                      <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-[#132A42] text-[#F2F7FF]">
                         409
                       </span>
                     </div>
@@ -164,7 +164,7 @@ export default function ConflictResolutionDrawer() {
                     {item.serverState && (
                       <div className="rounded-lg bg-[#0A1829] border border-[#2A4560] p-2">
                         <p className="text-xs font-semibold text-[#9FB3C8] mb-1">Latest Server State</p>
-                        <pre className="text-xs font-mono text-[#86DAFF] overflow-x-auto whitespace-pre-wrap break-all">
+                        <pre className="text-xs font-mono text-[#F2F7FF] overflow-x-auto whitespace-pre-wrap break-all">
                           {JSON.stringify(item.serverState, null, 2)}
                         </pre>
                       </div>
@@ -175,7 +175,7 @@ export default function ConflictResolutionDrawer() {
                         type="button"
                         disabled={retryingId === item.id}
                         onClick={() => handleForceRetry(item)}
-                        className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                        className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1054AE] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
                       >
                         {retryingId === item.id ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />

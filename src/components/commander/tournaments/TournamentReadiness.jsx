@@ -71,6 +71,6 @@ export default function TournamentReadiness({ event, onClose }) {
     <p className="mt-2">{event.name}</p>
     <ul className="mt-4 divide-y divide-slate-700">{readinessRows(event, resources?.tables, resources?.screens).map(([name, value, href]) =>
       <li key={name}><Link href={href} className="block py-3"><span className="block text-sm text-slate-300">{name}</span>
-        <span className="text-sky-200">{!resources && ['Seating', 'Clock Screen'].includes(name) ? 'Checking…' : value}</span></Link></li>)}</ul>
+        <span className="text-[#F2F7FF]">{!resources && ['Seating', 'Clock Screen'].includes(name) ? 'Checking…' : value}</span></Link></li>)}</ul>
   </dialog>;
 }

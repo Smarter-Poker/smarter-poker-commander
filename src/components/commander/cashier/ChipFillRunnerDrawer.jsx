@@ -37,25 +37,25 @@ const TICKET_TYPES = [
 const STATUS_META = {
   requested: {
     label: 'Requested',
-    classes: 'bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40',
+    classes: 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/40',
     nextStatus: 'dispatched',
     nextLabel: 'Dispatch',
   },
   dispatched: {
     label: 'Dispatched',
-    classes: 'bg-[#1981EC]/15 text-[#86DAFF] border border-[#1981EC]/40',
+    classes: 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/40',
     nextStatus: 'in_transit',
     nextLabel: 'Mark In Transit',
   },
   in_transit: {
     label: 'In Transit',
-    classes: 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/45',
+    classes: 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/45',
     nextStatus: 'verified_signed',
     nextLabel: 'Verify & Sign',
   },
   verified_signed: {
     label: 'Signed',
-    classes: 'bg-[#0C55C0]/15 text-[#5AA9FF] border border-[#5AA9FF]/40',
+    classes: 'bg-[#0C55C0]/15 text-[#F2F7FF] border border-[#1054AE]/40',
     nextStatus: null,
     nextLabel: null,
   },
@@ -394,10 +394,10 @@ export default function ChipFillRunnerDrawer({
         <div className="px-4 py-3.5 bg-[#0A1829] border-b border-[#445E77] flex items-center justify-between gap-2">
           <div className="min-w-0">
             <h2 className="text-base font-extrabold text-[#F2F7FF] flex items-center gap-2">
-              <Coins className="w-5 h-5 text-[#22D3EE] shrink-0" aria-hidden="true" />
+              <Coins className="w-5 h-5 text-[#F2F7FF] shrink-0" aria-hidden="true" />
               <span>Chip Runner &amp; Table Fills</span>
               {activeCount > 0 && (
-                <span className="px-2 py-0.5 rounded-full bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE] text-xs font-bold">
+                <span className="px-2 py-0.5 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold">
                   {activeCount} Active
                 </span>
               )}
@@ -413,8 +413,8 @@ export default function ChipFillRunnerDrawer({
                 onClick={handleConnectPrinter}
                 className={`px-2.5 py-2 rounded-lg border text-xs font-bold flex items-center gap-1.5 ${
                   printerConnected
-                    ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
-                    : 'bg-[#132A42] border-[#445E77] text-[#86DAFF]'
+                    ? 'bg-[#0C55C0]/15 border-[#1054AE]/40 text-[#F2F7FF]'
+                    : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF]'
                 }`}
               >
                 <Printer className="w-3.5 h-3.5" aria-hidden="true" />
@@ -446,7 +446,7 @@ export default function ChipFillRunnerDrawer({
             role="status"
             className={`mx-4 mt-3 px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-2 ${
               localToast.type === 'success'
-                ? 'bg-[#0C55C0]/15 text-[#5AA9FF] border border-[#5AA9FF]/40'
+                ? 'bg-[#0C55C0]/15 text-[#F2F7FF] border border-[#1054AE]/40'
                 : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40'
             }`}
           >
@@ -473,7 +473,7 @@ export default function ChipFillRunnerDrawer({
                 onClick={() => setFilterTab(t.key)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${
                   filterTab === t.key
-                    ? 'bg-[#0C55C0] border-[#1981EC] text-[#F2F7FF]'
+                    ? 'bg-[#0C55C0] border-[#1054AE] text-[#F2F7FF]'
                     : 'bg-[#040D18] border-[#2A4560] text-[#BDD0E2]'
                 }`}
               >
@@ -507,11 +507,11 @@ export default function ChipFillRunnerDrawer({
                     onClick={() => setTicketType(key)}
                     className={`py-2.5 px-2 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 ${
                       ticketType === key
-                        ? 'bg-[#0C55C0]/30 border-[#22D3EE] text-[#F2F7FF]'
+                        ? 'bg-[#0C55C0]/30 border-[#1054AE] text-[#F2F7FF]'
                         : 'bg-[#040D18] border-[#2A4560] text-[#BDD0E2]'
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5 text-[#22D3EE]" aria-hidden="true" />
+                    <Icon className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
                     {label}
                   </button>
                 ))}
@@ -529,7 +529,7 @@ export default function ChipFillRunnerDrawer({
                         onClick={() => setTableNumber(num)}
                         className={`px-2.5 py-1 rounded-md text-xs font-bold border ${
                           String(tableNumber) === num
-                            ? 'bg-[#0C55C0] border-[#86DAFF] text-[#F2F7FF]'
+                            ? 'bg-[#0C55C0] border-[#1054AE] text-[#F2F7FF]'
                             : 'bg-[#040D18] border-[#2A4560] text-[#BDD0E2]'
                         }`}
                       >
@@ -553,7 +553,7 @@ export default function ChipFillRunnerDrawer({
                     onChange={(e) => setTableNumber(e.target.value)}
                     placeholder="Table #"
                     required
-                    className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-[#F2F7FF] focus:outline-none focus:border-[#22D3EE]"
+                    className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-[#F2F7FF] focus:outline-none focus:border-[#1054AE]"
                   />
                 </div>
                 <div>
@@ -568,7 +568,7 @@ export default function ChipFillRunnerDrawer({
                     onChange={(e) => setAmount(e.target.value)}
                     placeholder="1000"
                     required
-                    className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-[#F2F7FF] font-mono focus:outline-none focus:border-[#22D3EE]"
+                    className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-[#F2F7FF] font-mono focus:outline-none focus:border-[#1054AE]"
                   />
                 </div>
               </div>
@@ -581,7 +581,7 @@ export default function ChipFillRunnerDrawer({
                     onClick={() => setAmount(String(amt))}
                     className={`px-2.5 py-1 rounded-md text-xs font-bold border ${
                       Number(amount) === amt
-                        ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
+                        ? 'bg-[#1054AE]/20 border-[#1054AE] text-[#F2F7FF]'
                         : 'bg-[#040D18] border-[#2A4560] text-[#BDD0E2]'
                     }`}
                   >
@@ -591,7 +591,7 @@ export default function ChipFillRunnerDrawer({
               </div>
 
               {parsedFormAmount >= DUAL_SIGNOFF_THRESHOLD && (
-                <div className="px-3 py-2 rounded-lg bg-[#22D3EE]/10 border border-[#22D3EE]/40 text-xs font-bold text-[#22D3EE] flex items-center gap-2">
+                <div className="px-3 py-2 rounded-lg bg-[#1054AE]/10 border border-[#1054AE]/40 text-xs font-bold text-[#F2F7FF] flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>Dual-Custody Manager PIN Required On Final Signoff</span>
                 </div>
@@ -609,7 +609,7 @@ export default function ChipFillRunnerDrawer({
                     value={seatNumber}
                     onChange={(e) => setSeatNumber(e.target.value)}
                     placeholder="Seat #"
-                    className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-[#F2F7FF] focus:outline-none focus:border-[#22D3EE]"
+                    className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-[#F2F7FF] focus:outline-none focus:border-[#1054AE]"
                   />
                 </div>
                 <div>
@@ -621,7 +621,7 @@ export default function ChipFillRunnerDrawer({
                     value={runnerName}
                     onChange={(e) => setRunnerName(e.target.value)}
                     placeholder="Chip Runner Name"
-                    className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-[#F2F7FF] focus:outline-none focus:border-[#22D3EE]"
+                    className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-[#F2F7FF] focus:outline-none focus:border-[#1054AE]"
                   />
                 </div>
               </div>
@@ -636,7 +636,7 @@ export default function ChipFillRunnerDrawer({
                     value={playerName}
                     onChange={(e) => setPlayerName(e.target.value)}
                     placeholder="Seated Player Name"
-                    className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-[#F2F7FF] focus:outline-none focus:border-[#22D3EE]"
+                    className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-[#F2F7FF] focus:outline-none focus:border-[#1054AE]"
                   />
                 </div>
               )}
@@ -650,14 +650,14 @@ export default function ChipFillRunnerDrawer({
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="Optional Rack Breakdown Or Note"
-                  className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-[#F2F7FF] focus:outline-none focus:border-[#22D3EE]"
+                  className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-[#F2F7FF] focus:outline-none focus:border-[#1054AE]"
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full py-2.5 rounded-xl bg-[#0C55C0] border border-[#1981EC] text-[#F2F7FF] text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+                className="w-full py-2.5 rounded-xl bg-[#0C55C0] border border-[#1054AE] text-[#F2F7FF] text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
               >
                 {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
                 {submitting ? 'Creating Ticket...' : `Create ${getTypeLabel(ticketType)} Ticket`}
@@ -675,7 +675,7 @@ export default function ChipFillRunnerDrawer({
           {/* Tickets List */}
           {loading ? (
             <div className="py-12 flex items-center justify-center">
-              <Loader2 className="w-7 h-7 text-[#22D3EE] animate-spin" />
+              <Loader2 className="w-7 h-7 text-[#F2F7FF] animate-spin" />
             </div>
           ) : visibleTickets.length === 0 ? (
             <div className="py-12 text-center bg-[#0A1829] border border-[#2A4560] rounded-xl px-4">
@@ -709,7 +709,7 @@ export default function ChipFillRunnerDrawer({
                             Table {ticket.table_number}
                             {ticket.seat_number ? ` · Seat ${ticket.seat_number}` : ''}
                           </span>
-                          <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[#132A42] text-[#86DAFF]">
+                          <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[#132A42] text-[#F2F7FF]">
                             {ticket.ticket_number || 'FILL'}
                           </span>
                           <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${meta.classes}`}>
@@ -723,11 +723,11 @@ export default function ChipFillRunnerDrawer({
                         </p>
                       </div>
                       <div className="text-right shrink-0">
-                        <div className="text-base font-extrabold font-mono text-[#22D3EE]">
+                        <div className="text-base font-extrabold font-mono text-[#F2F7FF]">
                           {formatCurrency(ticket.amount)}
                         </div>
                         {Number(ticket.amount) >= DUAL_SIGNOFF_THRESHOLD && (
-                          <div className="text-[10px] font-bold text-[#86DAFF] flex items-center justify-end gap-1 mt-0.5">
+                          <div className="text-[10px] font-bold text-[#F2F7FF] flex items-center justify-end gap-1 mt-0.5">
                             <Lock className="w-3 h-3" aria-hidden="true" />
                             {ticket.co_sign_verified ? 'Dual Co-Signed' : 'Dual PIN $1K+'}
                           </div>
@@ -743,8 +743,8 @@ export default function ChipFillRunnerDrawer({
 
                     {/* Dual-Custody Manager PIN Input */}
                     {showPinBox && needsDualPin && (
-                      <div className="p-3 rounded-lg bg-[#040D18] border border-[#22D3EE]/50 space-y-2">
-                        <p className="text-xs font-bold text-[#22D3EE] flex items-center gap-1.5">
+                      <div className="p-3 rounded-lg bg-[#040D18] border border-[#1054AE]/50 space-y-2">
+                        <p className="text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5">
                           <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
                           <span>Manager Or Owner PIN Required To Sign {formatCurrency(ticket.amount)}</span>
                         </p>
@@ -757,7 +757,7 @@ export default function ChipFillRunnerDrawer({
                             onChange={(e) => setCoSignPin(e.target.value.replace(/\D/g, ''))}
                             placeholder="Enter Manager PIN"
                             autoFocus
-                            className="flex-1 px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-sm text-[#F2F7FF] font-mono tracking-widest focus:outline-none focus:border-[#22D3EE]"
+                            className="flex-1 px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-sm text-[#F2F7FF] font-mono tracking-widest focus:outline-none focus:border-[#1054AE]"
                           />
                           <button
                             type="button"
@@ -809,7 +809,7 @@ export default function ChipFillRunnerDrawer({
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleAdvanceTicket(ticket, meta.nextStatus)}
-                          className="flex-1 py-2 px-3 rounded-lg bg-[#0C55C0] border border-[#1981EC] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                          className="flex-1 py-2 px-3 rounded-lg bg-[#0C55C0] border border-[#1054AE] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
                         >
                           {isBusy ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -824,7 +824,7 @@ export default function ChipFillRunnerDrawer({
                       <button
                         type="button"
                         onClick={() => handlePrintSlip(ticket)}
-                        className="py-2 px-3 rounded-lg bg-[#132A42] border border-[#445E77] text-[#86DAFF] text-xs font-bold flex items-center gap-1.5"
+                        className="py-2 px-3 rounded-lg bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5"
                       >
                         <Printer className="w-3.5 h-3.5" aria-hidden="true" />
                         Print Slip

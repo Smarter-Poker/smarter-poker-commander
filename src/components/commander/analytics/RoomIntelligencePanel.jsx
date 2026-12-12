@@ -43,8 +43,8 @@ export default function RoomIntelligencePanel({ venueId, days = 7 } = {}) {
     <section className="cmd-panel overflow-hidden">
       <div className="p-4 border-b border-[#445E77] flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-[#1981EC]/15 flex items-center justify-center">
-            <Gauge className="w-5 h-5 text-[#86DAFF]" />
+          <div className="w-9 h-9 rounded-lg bg-[#1054AE]/15 flex items-center justify-center">
+            <Gauge className="w-5 h-5 text-[#F2F7FF]" />
           </div>
           <div>
             <h2 className="text-base font-semibold text-white">Room Intelligence</h2>
@@ -57,7 +57,7 @@ export default function RoomIntelligencePanel({ venueId, days = 7 } = {}) {
           type="button"
           onClick={loadIntel}
           disabled={loading}
-          className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF] inline-flex items-center gap-1.5"
+          className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1.5"
         >
           {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
           Refresh

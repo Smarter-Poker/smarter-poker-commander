@@ -42,7 +42,7 @@ export default function DeviceActions({ venueName }) {
           <p className="text-xs text-[#BDD0E2]">Entries Made Here While Offline{venueName ? ` · ${venueName}` : ''}. They Send Themselves When The Connection Returns.</p>
         </div>
         {actions !== null && (
-          <span className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${pending ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]' : 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'}`}>
+          <span className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${pending ? 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]' : 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'}`}>
             {pending ? `${pending} Waiting To Send` : 'Nothing Waiting'}
           </span>
         )}

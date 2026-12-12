@@ -254,7 +254,7 @@
   border: 1px solid #477587;
   border-radius: 50%;
   background: #103344;
-  color: #8cefff;
+  color: #f2f7ff;
 }
 
 .errorIcon {
@@ -264,9 +264,9 @@
 }
 
 .successIcon {
-  border-color: #285681;
+  border-color: #1054ae;
   background: #132A42;
-  color: #86DAFF;
+  color: #f2f7ff;
 }
 
 .loadingIcon {
@@ -305,7 +305,7 @@
   padding: 12px 13px;
   border: 1px solid #8c9da8;
   border-radius: 5px;
-  background: linear-gradient(158deg, #142c40, #091722 62%);
+  background: #071422;
   box-shadow: var(--sd-field-depth);
   color: #f1f6fa;
   font-family: inherit;
@@ -320,8 +320,8 @@
 }
 
 .shell input.input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):focus {
-  border-color: #82f1ff;
-  box-shadow: var(--sd-field-depth), 0 0 0 2px #82f1ff88;
+  border-color: #f2f7ff;
+  box-shadow: var(--sd-field-depth), 0 0 0 2px #1054aecc;
 }
 
 .passwordField {
@@ -458,7 +458,7 @@
 
 /* Repeated root specificity keeps focus visible under the global cmd-sd skin. */
 .shell.shell :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
-  outline: 3px solid #82f1ff;
+  outline: 3px solid #1054ae;
   outline-offset: 3px;
 }
 

@@ -302,7 +302,7 @@ export default function SystemInfoPage() {
           <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
             {loading ? (
               <div className="py-16 text-center">
-                <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF] mx-auto" />
+                <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF] mx-auto" />
               </div>
             ) : !info ? (
               <LoadError
@@ -321,7 +321,7 @@ export default function SystemInfoPage() {
                     <p className="text-xs text-[#BDD0E2]">
                       Redacted JSON Snapshot Of Version, SHA, Health Checks, And Hardware Fleet
                     </p>
-                    {diagNotice && <p role="status" className="mt-1 text-xs font-semibold text-[#22D3EE]">{diagNotice}</p>}
+                    {diagNotice && <p role="status" className="mt-1 text-xs font-semibold text-[#F2F7FF]">{diagNotice}</p>}
                   </div>
                   <div className="flex items-center gap-2">
                     <SatinButton
@@ -330,7 +330,7 @@ export default function SystemInfoPage() {
                       onClick={handleCopyDiagnostics}
                       className="min-h-[44px] px-3.5 text-xs font-semibold flex items-center gap-1.5"
                     >
-                      {copiedDiag ? <Check className="w-4 h-4 text-[#5AA9FF]" /> : <Copy className="w-4 h-4" />}
+                      {copiedDiag ? <Check className="w-4 h-4 text-[#F2F7FF]" /> : <Copy className="w-4 h-4" />}
                       {copiedDiag ? 'Copied JSON' : 'Copy Support Diagnostics'}
                     </SatinButton>
                     <SatinButton
@@ -363,7 +363,7 @@ export default function SystemInfoPage() {
                   <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
                     <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
                       <div className="w-10 h-10 bg-[#0C55C0]/10 rounded-lg flex items-center justify-center">
-                        <Server className="w-5 h-5 text-[#86DAFF]" />
+                        <Server className="w-5 h-5 text-[#F2F7FF]" />
                       </div>
                       <h2 className="font-semibold text-white">Platform &amp; Build</h2>
                     </div>
@@ -382,8 +382,8 @@ export default function SystemInfoPage() {
                   {info.venue && (
                     <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
                       <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
-                        <div className="w-10 h-10 bg-[#5AA9FF]/10 rounded-lg flex items-center justify-center">
-                          <Layout className="w-5 h-5 text-[#5AA9FF]" />
+                        <div className="w-10 h-10 bg-[#1054AE]/10 rounded-lg flex items-center justify-center">
+                          <Layout className="w-5 h-5 text-[#F2F7FF]" />
                         </div>
                         <h2 className="font-semibold text-white">Venue</h2>
                       </div>
@@ -400,8 +400,8 @@ export default function SystemInfoPage() {
                 {/* Resource Counts (clean gap-px separator grid) */}
                 <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
                   <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
-                    <div className="w-10 h-10 bg-[#5AA9FF]/10 rounded-lg flex items-center justify-center">
-                      <Gamepad2 className="w-5 h-5 text-[#5AA9FF]" />
+                    <div className="w-10 h-10 bg-[#1054AE]/10 rounded-lg flex items-center justify-center">
+                      <Gamepad2 className="w-5 h-5 text-[#F2F7FF]" />
                     </div>
                     <h2 className="font-semibold text-white">Resources</h2>
                   </div>
@@ -463,8 +463,8 @@ export default function SystemInfoPage() {
                 {/* Support */}
                 <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
                   <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
-                    <div className="w-10 h-10 bg-[#5AA9FF]/10 rounded-lg flex items-center justify-center">
-                      <HelpCircle className="w-5 h-5 text-[#5AA9FF]" />
+                    <div className="w-10 h-10 bg-[#1054AE]/10 rounded-lg flex items-center justify-center">
+                      <HelpCircle className="w-5 h-5 text-[#F2F7FF]" />
                     </div>
                     <h2 className="font-semibold text-white">Support &amp; Troubleshooting</h2>
                   </div>
@@ -474,7 +474,7 @@ export default function SystemInfoPage() {
                       className="p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors"
                     >
                       <span className="text-sm text-white">Troubleshooting Guide</span>
-                      <ExternalLink className="w-4 h-4 text-[#86DAFF]" />
+                      <ExternalLink className="w-4 h-4 text-[#F2F7FF]" />
                     </Link>
                     <a
                       href="mailto:support@smarter.poker"
@@ -508,7 +508,7 @@ function InfoRow({ label, value, badge, mono }) {
     <div className="p-4 flex items-center justify-between gap-4">
       <span className="text-sm text-[#BDD0E2]">{label}</span>
       {badge ? (
-        <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-[#5AA9FF]/10 text-[#5AA9FF] uppercase">
+        <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-[#1054AE]/10 text-[#F2F7FF] uppercase">
           {value}
         </span>
       ) : (

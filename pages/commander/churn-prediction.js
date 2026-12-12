@@ -60,17 +60,17 @@ const RISK_STYLES = {
     label: 'High Risk',
   },
   medium: {
-    badgeBg: 'bg-[#22D3EE]/15',
-    badgeTextClass: 'text-[#22D3EE]',
-    border: 'border-[#22D3EE]/40',
-    bar: '#22D3EE',
+    badgeBg: 'bg-[#1054AE]/15',
+    badgeTextClass: 'text-[#F2F7FF]',
+    border: 'border-[#1054AE]/40',
+    bar: '#1054AE',
     label: 'Medium Risk',
   },
   low: {
-    badgeBg: 'bg-[#5AA9FF]/15',
-    badgeTextClass: 'text-[#5AA9FF]',
+    badgeBg: 'bg-[#1054AE]/15',
+    badgeTextClass: 'text-[#F2F7FF]',
     border: 'border-[#445E77]',
-    bar: '#5AA9FF',
+    bar: '#1054AE',
     label: 'Low Risk',
   },
 };
@@ -343,7 +343,7 @@ export default function ChurnPrediction() {
             onClick={() => setShowRoomEconomics((prev) => !prev)}
             className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
           >
-            <Gift className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+            <Gift className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
             Room Economics &amp; VIP Win-Back
           </SatinButton>
           <SatinButton
@@ -354,7 +354,7 @@ export default function ChurnPrediction() {
             className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
             aria-label="Export CSV"
           >
-            <Download className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+            <Download className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
             CSV
           </SatinButton>
           <SatinButton
@@ -372,7 +372,7 @@ export default function ChurnPrediction() {
           <div className="max-w-4xl mx-auto px-4 pt-3">
             <div className={`px-4 py-2.5 rounded-xl text-sm font-medium ${
               toast.type === 'success'
-                ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30'
+                ? 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30'
                 : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30'
             }`}>
               {toast.text}
@@ -423,7 +423,7 @@ export default function ChurnPrediction() {
               ].map(c => (
                 <CommanderMetricCard
                   key={c.label}
-                  className="p-3.5 text-xl cursor-pointer hover:border-[#1981EC] transition-colors"
+                  className="p-3.5 text-xl cursor-pointer hover:border-[#1054AE] transition-colors"
                   label={c.label}
                   value={c.val}
                   role="button"
@@ -459,7 +459,7 @@ export default function ChurnPrediction() {
                 disabled={attributionLoading}
                 className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
               >
-                <RefreshCw className={`w-3.5 h-3.5 text-[#86DAFF] ${attributionLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                <RefreshCw className={`w-3.5 h-3.5 text-[#F2F7FF] ${attributionLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
                 <span>Refresh Attribution</span>
               </SatinButton>
             </div>
@@ -470,11 +470,11 @@ export default function ChurnPrediction() {
                 <p className="text-xs text-[#BDD0E2]">Offers Sent</p>
               </div>
               <div className="bg-[#132A42]/60 border border-[#445E77]/60 rounded-xl p-3 text-center">
-                <p className="text-lg font-bold text-[#5AA9FF]">{asNumber(attribution?.returned_count, 0)}</p>
+                <p className="text-lg font-bold text-[#F2F7FF]">{asNumber(attribution?.returned_count, 0)}</p>
                 <p className="text-xs text-[#BDD0E2]">Returned (14d)</p>
               </div>
               <div className="bg-[#132A42]/60 border border-[#445E77]/60 rounded-xl p-3 text-center">
-                <p className="text-lg font-bold text-[#22D3EE]">{asNumber(attribution?.conversion_rate_pct, 0)}%</p>
+                <p className="text-lg font-bold text-[#F2F7FF]">{asNumber(attribution?.conversion_rate_pct, 0)}%</p>
                 <p className="text-xs text-[#BDD0E2]">Return Conversion</p>
               </div>
             </div>
@@ -489,9 +489,9 @@ export default function ChurnPrediction() {
                     <div className="min-w-0">
                       <p className="font-semibold text-[#F2F7FF] truncate">
                         {row.player_name}
-                        {row.offer_code ? <span className="ml-2 text-[#86DAFF] font-mono">[{row.offer_code}]</span> : null}
+                        {row.offer_code ? <span className="ml-2 text-[#F2F7FF] font-mono">[{row.offer_code}]</span> : null}
                         {row.comp_credited && Number(row.comp_amount) > 0 ? (
-                          <span className="ml-2 inline-flex items-center px-1.5 py-0.5 rounded bg-[#22D3EE]/15 text-[#22D3EE] font-semibold">
+                          <span className="ml-2 inline-flex items-center px-1.5 py-0.5 rounded bg-[#1054AE]/15 text-[#F2F7FF] font-semibold">
                             +${Number(row.comp_amount).toFixed(0)} Comp
                           </span>
                         ) : null}
@@ -502,7 +502,7 @@ export default function ChurnPrediction() {
                     </div>
                     <div className="shrink-0 text-right">
                       {row.returned ? (
-                        <span className="inline-flex items-center px-2.5 py-1 rounded-full font-semibold bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/40">
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-full font-semibold bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/40">
                           Returned In {row.days_to_return ?? 0}d
                         </span>
                       ) : (
@@ -531,14 +531,14 @@ export default function ChurnPrediction() {
                 onChange={e => setSearchQuery(e.target.value)}
                 placeholder="Search Players Or Risk Factors..."
                 aria-label="Search Players"
-                className="w-full pl-9 pr-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#93A9C0] focus:border-[#1981EC] focus:outline-none"
+                className="w-full pl-9 pr-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#93A9C0] focus:border-[#1054AE] focus:outline-none"
               />
             </div>
             <select
               value={sortBy}
               onChange={e => setSortBy(e.target.value)}
               aria-label="Sort Players"
-              className="px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none"
+              className="px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none"
             >
               <option value="risk">Sort By Risk Score</option>
               <option value="days">Sort By Days Away</option>
@@ -569,7 +569,7 @@ export default function ChurnPrediction() {
           {/* List */}
           {loading ? (
             <div className="flex justify-center py-16">
-              <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+              <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
             </div>
           ) : loadError ? (
             <LoadError message={loadError} onRetry={() => fetchPredictions()} />
@@ -625,13 +625,13 @@ export default function ChurnPrediction() {
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-bold text-sm text-white truncate">{p.player_name}</span>
                             {offerSentAmt !== undefined && (
-                              <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] font-semibold">
+                              <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] font-semibold">
                                 <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
                                 {offerSentAmt > 0 ? `Offer Sent ($${offerSentAmt})` : 'Offer Sent'}
                               </span>
                             )}
                             {offerSentAmt === undefined && p.outreach_status === 'contacted' && (
-                              <span className="text-xs px-2 py-0.5 rounded-full bg-[#5AA9FF]/15 text-[#5AA9FF] font-semibold">
+                              <span className="text-xs px-2 py-0.5 rounded-full bg-[#1054AE]/15 text-[#F2F7FF] font-semibold">
                                 Contacted
                               </span>
                             )}
@@ -644,7 +644,7 @@ export default function ChurnPrediction() {
                           <div className="text-xs text-[#BDD0E2] flex flex-wrap gap-3 mt-0.5">
                             <span>{p.days_since_visit}d Ago</span>
                             <span>{p.visits_last_30} Visits/30d</span>
-                            {p.membership_tier && <span className="text-[#86DAFF] capitalize">{p.membership_tier}</span>}
+                            {p.membership_tier && <span className="text-[#F2F7FF] capitalize">{p.membership_tier}</span>}
                           </div>
                         </div>
                       </SatinButton>
@@ -704,11 +704,11 @@ export default function ChurnPrediction() {
 
                         <div className="grid grid-cols-3 gap-2">
                           <div className={`p-2.5 rounded-lg text-center ${
-                            p.visits_last_30 < p.visits_prev_30 ? 'bg-[#EF4444]/10' : 'bg-[#5AA9FF]/10'
+                            p.visits_last_30 < p.visits_prev_30 ? 'bg-[#EF4444]/10' : 'bg-[#1054AE]/10'
                           }`}>
                             <div className="text-xs text-[#BDD0E2]">Last 30d</div>
                             <div className={`text-lg font-extrabold ${
-                              p.visits_last_30 < p.visits_prev_30 ? 'text-[#EF4444]' : 'text-[#5AA9FF]'
+                              p.visits_last_30 < p.visits_prev_30 ? 'text-[#EF4444]' : 'text-[#F2F7FF]'
                             }`}>
                               {p.visits_last_30}
                             </div>
@@ -753,7 +753,7 @@ export default function ChurnPrediction() {
                             onClick={() => handleMarkStatus(p, 'contacted')}
                             className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                           >
-                            <CheckCircle2 className="w-3.5 h-3.5 text-[#5AA9FF]" aria-hidden="true" />
+                            <CheckCircle2 className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
                             Mark Contacted
                           </SatinButton>
                           <SatinButton

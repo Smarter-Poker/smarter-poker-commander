@@ -310,7 +310,7 @@ export default function TableUtilization() {
                   onClick={handleExportCsv}
                   className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                 >
-                  <Download className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" /> CSV
+                  <Download className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" /> CSV
                 </SatinButton>
                 <SatinButton
                   variant="primary"
@@ -411,7 +411,7 @@ export default function TableUtilization() {
             />
           </div>
         ) : loading ? (
-          <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" /></div>
+          <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" /></div>
         ) : loadError ? (
           <LoadError message={loadError} onRetry={() => fetchData()} />
         ) : (
@@ -428,7 +428,7 @@ export default function TableUtilization() {
               ].map((c) => (
                 <CommanderMetricCard
                   key={c.label}
-                  className="p-3.5 text-xl cursor-pointer hover:border-[#1981EC] transition-colors"
+                  className="p-3.5 text-xl cursor-pointer hover:border-[#1054AE] transition-colors"
                   label={c.label}
                   value={c.value}
                   labelFirst
@@ -479,7 +479,7 @@ export default function TableUtilization() {
                           const intensity = v / maxWeeklyCell;
                           const bg = v === 0
                             ? '#132A42'
-                            : `rgba(25, 129, 236, ${Math.min(1, 0.22 + intensity * 0.78)})`;
+                            : `rgba(16, 84, 174, ${Math.min(1, 0.22 + intensity * 0.78)})`;
                           return (
                             <div
                               key={hour}
@@ -513,7 +513,7 @@ export default function TableUtilization() {
                     {hourlyHeatmap.map((count, hour) => {
                       const v = asNumber(count);
                       const intensity = v / maxHourHeat;
-                      const bg = v === 0 ? '#132A42' : `rgba(34, 211, 238, ${Math.min(1, 0.2 + intensity * 0.8)})`;
+                      const bg = v === 0 ? '#132A42' : `rgba(16, 84, 174, ${Math.min(1, 0.2 + intensity * 0.8)})`;
                       return (
                         <div key={hour} className="flex flex-col items-center gap-1">
                           <div
@@ -537,13 +537,13 @@ export default function TableUtilization() {
               <h2 className="text-sm font-bold text-white mb-3">Per-Table Utilization ({sortedTables.length})</h2>
               <div className="space-y-3">
                 {sortedTables.map((t) => {
-                  const uptimeColor = t.uptime_percent >= 60 ? '#5AA9FF' : t.uptime_percent >= 30 ? '#22D3EE' : '#EF4444';
+                  const uptimeColor = t.uptime_percent >= 60 ? '#1054AE' : t.uptime_percent >= 30 ? '#1054AE' : '#EF4444';
                   return (
                     <div key={t.table_number} className="bg-[#132A42]/40 rounded-xl p-3.5 border border-[#445E77]/60">
                       <div className="flex items-center justify-between mb-2">
                         <div className="flex items-center gap-2.5">
                           <div className="w-10 h-10 rounded-full bg-[#0C55C0]/20 flex items-center justify-center">
-                            <span className="text-sm font-bold text-[#86DAFF]">T{t.table_number}</span>
+                            <span className="text-sm font-bold text-[#F2F7FF]">T{t.table_number}</span>
                           </div>
                           <div>
                             <p className="text-sm font-semibold text-white">{t.table_name || `Table ${t.table_number}`}</p>
@@ -560,11 +560,11 @@ export default function TableUtilization() {
                       </div>
                       <div className="grid grid-cols-3 md:grid-cols-6 gap-2 text-center">
                         <div><p className="text-sm font-bold text-white">{t.total_hours}h</p><p className="text-xs text-[#93A9C0]">Table Hrs</p></div>
-                        <div><p className="text-sm font-bold text-[#86DAFF]">{t.seat_hours}h</p><p className="text-xs text-[#93A9C0]">Seat Hrs</p></div>
-                        <div><p className="text-sm font-bold text-[#5AA9FF]">{t.seat_occupancy_percent}%</p><p className="text-xs text-[#93A9C0]">Occupancy</p></div>
+                        <div><p className="text-sm font-bold text-[#F2F7FF]">{t.seat_hours}h</p><p className="text-xs text-[#93A9C0]">Seat Hrs</p></div>
+                        <div><p className="text-sm font-bold text-[#F2F7FF]">{t.seat_occupancy_percent}%</p><p className="text-xs text-[#93A9C0]">Occupancy</p></div>
                         <div><p className="text-sm font-bold text-white">{t.avg_players}</p><p className="text-xs text-[#93A9C0]">Avg Players</p></div>
                         <div><p className="text-sm font-bold text-white">{t.session_count}</p><p className="text-xs text-[#93A9C0]">Sessions</p></div>
-                        <div><p className="text-sm font-bold text-[#22D3EE]">{fmtHour(t.peak_hour)}</p><p className="text-xs text-[#93A9C0]">Peak Hour</p></div>
+                        <div><p className="text-sm font-bold text-[#F2F7FF]">{fmtHour(t.peak_hour)}</p><p className="text-xs text-[#93A9C0]">Peak Hour</p></div>
                       </div>
                     </div>
                   );

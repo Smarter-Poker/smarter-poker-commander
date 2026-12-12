@@ -39,9 +39,9 @@ const INCIDENT_TYPES = [
 ];
 
 const SEVERITY_LEVELS = [
-  { value: 'low', label: 'Low', color: '#5AA9FF', icon: Shield },
-  { value: 'medium', label: 'Medium', color: '#38BDF8', icon: AlertTriangle },
-  { value: 'high', label: 'High', color: '#22D3EE', icon: Flame },
+  { value: 'low', label: 'Low', color: '#F2F7FF', icon: Shield },
+  { value: 'medium', label: 'Medium', color: '#F2F7FF', icon: AlertTriangle },
+  { value: 'high', label: 'High', color: '#F2F7FF', icon: Flame },
   { value: 'critical', label: 'Critical', color: '#EF4444', icon: Zap },
 ];
 
@@ -96,7 +96,7 @@ function IncidentCard({ incident, now, onClick }) {
       variant="card"
       onClick={onClick}
       className="w-full text-left block p-3.5 transition-all active:scale-[0.99]"
-      style={{ borderLeft: `4px solid ${incident.resolved ? '#5AA9FF' : sev.color}` }}
+      style={{ borderLeft: `4px solid ${incident.resolved ? '#1054AE' : sev.color}` }}
     >
       <div className="flex items-start justify-between mb-2 gap-2">
         <div className="flex items-center gap-2 flex-wrap">
@@ -125,7 +125,7 @@ function IncidentCard({ incident, now, onClick }) {
           {incident.action_taken && (
             <span style={{
               background: '#0C55C025',
-              color: '#86DAFF',
+              color: '#F2F7FF',
               padding: '2px 8px',
               borderRadius: 6,
               fontSize: 12,
@@ -140,7 +140,7 @@ function IncidentCard({ incident, now, onClick }) {
           {incident.follow_up_required && (
             <span style={{
               background: '#22D3EE18',
-              color: '#22D3EE',
+              color: '#F2F7FF',
               border: '1px solid #22D3EE40',
               padding: '2px 8px',
               borderRadius: 6,
@@ -157,7 +157,7 @@ function IncidentCard({ incident, now, onClick }) {
         {incident.resolved ? (
           <span style={{
             background: '#5AA9FF18',
-            color: '#5AA9FF',
+            color: '#F2F7FF',
             padding: '2px 8px',
             borderRadius: 6,
             fontSize: 12,
@@ -203,7 +203,7 @@ function IncidentCard({ incident, now, onClick }) {
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 12, color: '#BDD0E2', flexWrap: 'wrap' }}>
         {incident.table_number && (
-          <span style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#86DAFF', fontWeight: 600 }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#F2F7FF', fontWeight: 600 }}>
             <MapPin size={13} /> T{incident.table_number}
           </span>
         )}
@@ -469,7 +469,7 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, onSubmit, on
                     }}
                   >
                     <span>{`${m.first_name || ''} ${m.last_name || ''}`.trim() || m.display_name || 'Member'}</span>
-                    <span style={{ fontSize: 12, color: '#86DAFF' }}>{m.member_number || m.membership_status || 'Link'}</span>
+                    <span style={{ fontSize: 12, color: '#F2F7FF' }}>{m.member_number || m.membership_status || 'Link'}</span>
                   </button>
                 ))}
               </div>
@@ -508,7 +508,7 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, onSubmit, on
                 variant="secondary"
                 size="sm"
                 onClick={() => setShowRulebook(true)}
-                className="px-2.5 py-1 text-xs font-bold text-[#22D3EE] inline-flex items-center gap-1.5"
+                className="px-2.5 py-1 text-xs font-bold text-[#F2F7FF] inline-flex items-center gap-1.5"
               >
                 <BookOpen size={13} /> Cite TDA Rule
               </SatinButton>
@@ -686,7 +686,7 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
               onClick={handlePrintComplianceReport}
               title="Print Compliance Report"
               aria-label="Print Compliance Report"
-              className="p-2 text-[#86DAFF] flex items-center"
+              className="p-2 text-[#F2F7FF] flex items-center"
             >
               <Printer size={16} />
             </SatinButton>
@@ -722,12 +722,12 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
               {typeInfo.label}
             </span>
             {incident.resolved && (
-              <span style={{ background: '#5AA9FF18', color: '#5AA9FF', padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span style={{ background: '#5AA9FF18', color: '#F2F7FF', padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
                 <Check size={12} /> Resolved
               </span>
             )}
             {incident.follow_up_required && (
-              <span style={{ background: '#22D3EE18', color: '#22D3EE', border: '1px solid #22D3EE40', padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span style={{ background: '#22D3EE18', color: '#F2F7FF', border: '1px solid #22D3EE40', padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
                 <Flag size={12} /> Follow-Up Needed
               </span>
             )}
@@ -744,7 +744,7 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
             {incident.table_number && (
               <div>
                 <div style={{ fontSize: 12, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5 }}>Table</div>
-                <div style={{ fontSize: 13, color: '#86DAFF', fontWeight: 600 }}>Table {incident.table_number}</div>
+                <div style={{ fontSize: 13, color: '#F2F7FF', fontWeight: 600 }}>Table {incident.table_number}</div>
               </div>
             )}
             <div>
@@ -754,7 +754,7 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
             {incident.action_taken && (
               <div>
                 <div style={{ fontSize: 12, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5 }}>Floor Ruling</div>
-                <div style={{ fontSize: 13, color: '#86DAFF', fontWeight: 600 }}>{incident.action_taken}</div>
+                <div style={{ fontSize: 13, color: '#F2F7FF', fontWeight: 600 }}>{incident.action_taken}</div>
               </div>
             )}
             {asArray(incident.players_involved).length > 0 && (
@@ -790,7 +790,7 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
           {incident.resolved ? (
             <div style={{ background: '#5AA9FF14', border: '1px solid #5AA9FF35', borderRadius: 10, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div>
-                <div style={{ fontSize: 12, color: '#5AA9FF', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 }}>Resolution</div>
+                <div style={{ fontSize: 12, color: '#F2F7FF', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 }}>Resolution</div>
                 <div style={{ fontSize: 14, color: '#F2F7FF', lineHeight: 1.5 }}>{incident.resolution || 'Resolved'}</div>
                 <div style={{ fontSize: 12, color: '#9FB3C8', marginTop: 6 }}>
                   {incident.resolved_by_name ? `Resolved By ${incident.resolved_by_name}` : 'Resolved'}
@@ -801,7 +801,7 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
                 variant="secondary"
                 disabled={loading}
                 onClick={handleReopenClick}
-                className="w-full h-10 text-[13px] font-semibold text-[#86DAFF] flex items-center justify-center gap-1.5"
+                className="w-full h-10 text-[13px] font-semibold text-[#F2F7FF] flex items-center justify-center gap-1.5"
               >
                 {loading ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />}
                 Reopen Incident
@@ -830,7 +830,7 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
                     variant="secondary"
                     size="sm"
                     onClick={() => setShowRulebook(true)}
-                    className="px-2.5 py-1 text-xs font-bold text-[#22D3EE] inline-flex items-center gap-1.5"
+                    className="px-2.5 py-1 text-xs font-bold text-[#F2F7FF] inline-flex items-center gap-1.5"
                   >
                     <BookOpen size={13} /> Cite TDA Rule
                   </SatinButton>
@@ -1184,7 +1184,7 @@ export default function IncidentsPage() {
     return (
       <CommanderLayout title="Incidents" backHref="/commander/dashboard?card=staff">
         <div style={{ minHeight: '100vh', background: '#040D18', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <Loader2 size={28} className="animate-spin" color="#1981EC" />
+          <Loader2 size={28} className="animate-spin" color="#1054AE" />
         </div>
       </CommanderLayout>
     );
@@ -1205,7 +1205,7 @@ export default function IncidentsPage() {
               variant="secondary"
               size="sm"
               onClick={() => setShowRulebookModal(true)}
-              className="px-3 min-h-[44px] text-[13px] font-bold text-[#22D3EE] flex items-center gap-1.5"
+              className="px-3 min-h-[44px] text-[13px] font-bold text-[#F2F7FF] flex items-center gap-1.5"
             >
               <BookOpen size={15} /> TDA Rulebook
             </SatinButton>
@@ -1215,7 +1215,7 @@ export default function IncidentsPage() {
                 size="sm"
                 onClick={handleExportCsv}
                 aria-label="Export Incidents CSV"
-                className="px-3 min-h-[44px] text-[13px] font-semibold text-[#86DAFF] flex items-center gap-1.5"
+                className="px-3 min-h-[44px] text-[13px] font-semibold text-[#F2F7FF] flex items-center gap-1.5"
               >
                 <Download size={15} /> CSV
               </SatinButton>
@@ -1240,11 +1240,11 @@ export default function IncidentsPage() {
               <div style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600 }}>Open</div>
             </div>
             <div style={{ background: '#0A1829', borderRadius: 10, padding: 12, textAlign: 'center', border: criticalCount > 0 ? '1px solid #22D3EE40' : '1px solid #2A4560' }}>
-              <div style={{ fontSize: 24, fontWeight: 800, color: criticalCount > 0 ? '#22D3EE' : '#9FB3C8' }}>{criticalCount}</div>
+              <div style={{ fontSize: 24, fontWeight: 800, color: criticalCount > 0 ? '#F2F7FF' : '#9FB3C8' }}>{criticalCount}</div>
               <div style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600 }}>High / Critical</div>
             </div>
             <div style={{ background: '#0A1829', borderRadius: 10, padding: 12, textAlign: 'center', border: '1px solid #2A4560' }}>
-              <div style={{ fontSize: 24, fontWeight: 800, color: resolvedCount > 0 ? '#5AA9FF' : '#9FB3C8' }}>{resolvedCount}</div>
+              <div style={{ fontSize: 24, fontWeight: 800, color: resolvedCount > 0 ? '#F2F7FF' : '#9FB3C8' }}>{resolvedCount}</div>
               <div style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600 }}>Resolved</div>
             </div>
           </div>
@@ -1281,7 +1281,7 @@ export default function IncidentsPage() {
             </div>
 
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-              {[{ value: 'all', label: 'All Severity', color: '#86DAFF' }, ...SEVERITY_LEVELS].map((s) => (
+              {[{ value: 'all', label: 'All Severity', color: '#F2F7FF' }, ...SEVERITY_LEVELS].map((s) => (
                 <SatinChip
                   key={s.value}
                   selected={severityFilter === s.value}
@@ -1318,7 +1318,7 @@ export default function IncidentsPage() {
           {/* Load Error OR Incidents List */}
           {loading ? (
             <div style={{ textAlign: 'center', padding: 48 }}>
-              <Loader2 size={28} className="animate-spin" color="#1981EC" style={{ margin: '0 auto' }} />
+              <Loader2 size={28} className="animate-spin" color="#1054AE" style={{ margin: '0 auto' }} />
             </div>
           ) : loadError ? (
             <LoadError message={loadError} onRetry={() => fetchIncidents()} />
@@ -1400,7 +1400,7 @@ export default function IncidentsPage() {
           style={{
             position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
             padding: '12px 20px', borderRadius: 12,
-            background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+            background: toast.type === 'success' ? '#1054AE' : '#EF4444',
             color: '#FFFFFF', fontSize: 13, fontWeight: 600,
             boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
             display: 'flex', alignItems: 'center', gap: 8,

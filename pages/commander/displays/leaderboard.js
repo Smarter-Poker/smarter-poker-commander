@@ -42,7 +42,7 @@ const TvEmergencyOverlay = dynamic(
 );
 
 // Medal inks are the light end of the room palette so they hold 4.5:1 on the TV rows.
-const MEDAL = ['#67E8F9', '#DCE8F5', '#9CCBFF'];
+const MEDAL = ['#F2F7FF', '#DCE8F5', '#BDD0E2'];
 const MEDAL_LABEL = ['1st', '2nd', '3rd'];
 
 const PERIOD_OPTIONS = [
@@ -53,13 +53,13 @@ const PERIOD_OPTIONS = [
 
 const TIERS = {
   platinum: { l: 'Platinum', c: '#F2F7FF' },
-  gold: { l: 'Gold', c: '#22D3EE' },
-  vip: { l: 'VIP', c: '#22D3EE' },
+  gold: { l: 'Gold', c: '#F2F7FF' },
+  vip: { l: 'VIP', c: '#F2F7FF' },
   silver: { l: 'Silver', c: '#BDD0E2' },
-  annual: { l: 'Annual', c: '#5AA9FF' },
-  monthly: { l: 'Monthly', c: '#3B82F6' },
-  weekly: { l: 'Weekly', c: '#5AA9FF' },
-  daily: { l: 'Daily', c: '#7F97B0' },
+  annual: { l: 'Annual', c: '#F2F7FF' },
+  monthly: { l: 'Monthly', c: '#DCE8F5' },
+  weekly: { l: 'Weekly', c: '#BDD0E2' },
+  daily: { l: 'Daily', c: '#BDD0E2' },
 };
 
 function ti(t) {
@@ -545,11 +545,11 @@ export default function LeaderboardDisplay() {
         <div className="cmd-device-band bg-[#0C55C0] px-4 sm:px-8 py-4 flex flex-wrap items-center justify-between flex-shrink-0 gap-4">
           <div className="min-w-[min(100%,12rem)] flex-1">
             <div className="flex items-center gap-3">
-              <Trophy className="w-8 h-8 text-[#86DAFF] shrink-0" />
+              <Trophy className="w-8 h-8 text-[#F2F7FF] shrink-0" />
               <h1 className="text-3xl font-extrabold truncate">{board?.title || 'Leaderboard'}</h1>
               {board?.source === 'custom' && <span className="text-lg bg-[#040D18]/60 border border-white/30 px-2.5 py-0.5 rounded-full font-bold">CUSTOM</span>}
-              {board?.source === 'league' && <span className="text-lg bg-cyan-500/30 text-cyan-200 px-2.5 py-0.5 rounded-full font-bold">LEAGUE</span>}
-              {board?.source === 'poy' && <span className="text-lg bg-[#040D18]/45 text-[#86DAFF] border border-[#22D3EE]/50 px-2.5 py-0.5 rounded-full font-bold">POY STANDINGS</span>}
+              {board?.source === 'league' && <span className="text-lg bg-[#1054AE]/30 text-[#F2F7FF] px-2.5 py-0.5 rounded-full font-bold">LEAGUE</span>}
+              {board?.source === 'poy' && <span className="text-lg bg-[#040D18]/45 text-[#F2F7FF] border border-[#1054AE]/50 px-2.5 py-0.5 rounded-full font-bold">POY STANDINGS</span>}
             </div>
             <p className="text-lg text-[#DCE8F5] mt-0.5 truncate">
               {venueName ? `${venueName} · ` : ''}{board?.subtitle}
@@ -612,7 +612,7 @@ export default function LeaderboardDisplay() {
         <div className="cmd-tv-split-row flex-1 overflow-hidden min-h-0 flex">
           {loading ? (
             <div className="flex-1 flex items-center justify-center">
-              <Loader2 className="w-12 h-12 text-[#86DAFF] animate-spin" />
+              <Loader2 className="w-12 h-12 text-[#F2F7FF] animate-spin" />
             </div>
           ) : !board || board.entries.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center gap-6 px-8">
@@ -621,10 +621,10 @@ export default function LeaderboardDisplay() {
                 <p className="text-3xl font-bold text-[#9FB3C8] mb-4">No Leaderboard Data Yet</p>
                 <div className="cmd-device-sheet text-left rounded-xl p-6 border border-white/10 space-y-3">
                   <p className="text-lg text-[#9FB3C8] font-semibold uppercase tracking-wider mb-3">How To Get Started:</p>
-                  <div className="flex items-start gap-3 text-lg text-[#9FB3C8]"><span className="font-bold text-[#86DAFF]">1.</span><p><strong className="text-white">Add Members</strong> - Register Players In Members</p></div>
-                  <div className="flex items-start gap-3 text-lg text-[#9FB3C8]"><span className="font-bold text-[#86DAFF]">2.</span><p><strong className="text-white">Check In Players</strong> - Track Visits Via Kiosk Or Manual Check-In</p></div>
-                  <div className="flex items-start gap-3 text-lg text-[#9FB3C8]"><span className="font-bold text-[#86DAFF]">3.</span><p><strong className="text-white">Create Custom Boards</strong> - Use Leaderboard Builder For Custom Boards</p></div>
-                  <div className="flex items-start gap-3 text-lg text-[#9FB3C8]"><span className="font-bold text-[#86DAFF]">4.</span><p><strong className="text-white">Create A League</strong> - Set Up A Poker League With Custom Points</p></div>
+                  <div className="flex items-start gap-3 text-lg text-[#9FB3C8]"><span className="font-bold text-[#F2F7FF]">1.</span><p><strong className="text-white">Add Members</strong> - Register Players In Members</p></div>
+                  <div className="flex items-start gap-3 text-lg text-[#9FB3C8]"><span className="font-bold text-[#F2F7FF]">2.</span><p><strong className="text-white">Check In Players</strong> - Track Visits Via Kiosk Or Manual Check-In</p></div>
+                  <div className="flex items-start gap-3 text-lg text-[#9FB3C8]"><span className="font-bold text-[#F2F7FF]">3.</span><p><strong className="text-white">Create Custom Boards</strong> - Use Leaderboard Builder For Custom Boards</p></div>
+                  <div className="flex items-start gap-3 text-lg text-[#9FB3C8]"><span className="font-bold text-[#F2F7FF]">4.</span><p><strong className="text-white">Create A League</strong> - Set Up A Poker League With Custom Points</p></div>
                 </div>
               </div>
             </div>
@@ -656,7 +656,7 @@ export default function LeaderboardDisplay() {
                       {/* Rank */}
                       <div className="w-20 flex items-center justify-center flex-shrink-0 gap-1">
                         {rank === 1 ? (
-                          <span className="inline-flex items-center gap-1 text-2xl font-black text-[#22D3EE]">
+                          <span className="inline-flex items-center gap-1 text-2xl font-black text-[#F2F7FF]">
                             <Crown className="w-6 h-6" /> 1st
                           </span>
                         ) : isTop3 ? (
@@ -687,13 +687,13 @@ export default function LeaderboardDisplay() {
                               </span>
                             )}
                             {board?.source === 'poy' && entry.wins > 0 && (
-                              <span className="inline-flex items-center gap-1 text-lg font-extrabold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#5AA9FF]/20 text-[#5AA9FF] border border-[#5AA9FF]/45">
+                              <span className="inline-flex items-center gap-1 text-lg font-extrabold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#1054AE]/20 text-[#F2F7FF] border border-[#1054AE]/45">
                                 <Trophy className="w-3.5 h-3.5" />
                                 {entry.wins} {entry.wins === 1 ? 'Win' : 'Wins'}
                               </span>
                             )}
                             {board?.source === 'poy' && entry.finalTables > 0 && (
-                              <span className="inline-flex items-center gap-1 text-lg font-bold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#0C55C0]/25 text-[#86DAFF] border border-[#38BDF8]/40">
+                              <span className="inline-flex items-center gap-1 text-lg font-bold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#0C55C0]/25 text-[#F2F7FF] border border-[#1054AE]/40">
                                 <Award className="w-3.5 h-3.5" />
                                 {entry.finalTables} Final {entry.finalTables === 1 ? 'Table' : 'Tables'}
                               </span>
@@ -707,7 +707,7 @@ export default function LeaderboardDisplay() {
                                 style={{
                                   width: `${entry.barPct}%`,
                                   animationDelay: `${i * 45 + 150}ms`,
-                                  background: mc ? `linear-gradient(90deg, ${mc}, ${mc}88)` : 'linear-gradient(90deg, #1981EC, #38BDF8)',
+                                  background: mc ? `linear-gradient(90deg, ${mc}, ${mc}88)` : 'linear-gradient(90deg, #1054AE, #1054AE)',
                                 }}
                               />
                             </div>
@@ -730,16 +730,16 @@ export default function LeaderboardDisplay() {
               {hasPrizeLadder && (
                 <div className="cmd-tv-side-rail w-80 cmd-tv-panel m-3 p-6 flex flex-col flex-shrink-0">
                   <div className="flex items-center gap-2 mb-4">
-                    <Award className="w-6 h-6 text-[#22D3EE]" />
-                    <h2 className="text-xl font-extrabold uppercase tracking-wider text-[#67E8F9]">
+                    <Award className="w-6 h-6 text-[#F2F7FF]" />
+                    <h2 className="text-xl font-extrabold uppercase tracking-wider text-[#F2F7FF]">
                       Prize Ladder
                     </h2>
                   </div>
 
                   {board.prizePoolTotal > 0 && (
-                    <div className="bg-[#0A1829] border border-[#22D3EE]/40 rounded-xl p-4 mb-4 text-center">
+                    <div className="bg-[#0A1829] border border-[#1054AE]/40 rounded-xl p-4 mb-4 text-center">
                       <p className="text-lg uppercase tracking-widest text-[#BDD0E2] font-bold">Total Prize Pool</p>
-                      <p className="text-4xl font-black text-[#22D3EE] mt-1">
+                      <p className="text-4xl font-black text-[#F2F7FF] mt-1">
                         ${Number(board.prizePoolTotal).toLocaleString()}
                       </p>
                     </div>
@@ -749,7 +749,7 @@ export default function LeaderboardDisplay() {
                     {asArray(board.prizes).map((p, idx) => (
                       <div key={idx} className="bg-[#0A1829] border border-[#445E77]/60 rounded-xl px-4 py-3 flex items-center justify-between">
                         <span className="text-lg font-bold text-[#BDD0E2]">{p.label}</span>
-                        <span className="text-xl font-black text-[#5AA9FF] font-mono inline-flex items-center gap-0.5">
+                        <span className="text-xl font-black text-[#F2F7FF] font-mono inline-flex items-center gap-0.5">
                           {p.amount > 0 ? <><DollarSign className="w-4 h-4" />{p.amount.toLocaleString()}</> : (p.text || 'Prize')}
                         </span>
                       </div>
@@ -767,7 +767,7 @@ export default function LeaderboardDisplay() {
 
         {/* TICKER */}
         <div className="flex-shrink-0">
-          <DealerTicker accentColor="#86DAFF" bgColor="#000" fontSize={22} borderColor="rgba(255,255,255,0.1)" speed={50} showBorder={true} />
+          <DealerTicker accentColor="#1054AE" bgColor="#000" fontSize={22} borderColor="rgba(255,255,255,0.1)" speed={50} showBorder={true} />
         </div>
 
         {/* FOOTER */}

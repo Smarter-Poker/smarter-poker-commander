@@ -159,7 +159,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
         <div
           className={`rounded-xl px-4 py-3 text-sm font-semibold border flex items-center gap-2 ${
             notice.type === 'success'
-              ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/60 text-[#5AA9FF]'
+              ? 'bg-[#0C55C0]/15 border-[#1054AE]/60 text-[#F2F7FF]'
               : 'bg-[#2A0A0A] border-red-500/50 text-red-400'
           }`}
         >
@@ -176,7 +176,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
       <section className="rounded-2xl bg-[#0A1829] border border-[#445E77] p-5 space-y-4">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2.5">
-            <Gift className="w-5 h-5 text-[#22D3EE]" aria-hidden="true" />
+            <Gift className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
             <div>
               <h3 className="text-base font-bold text-white">Mystery Bounty Envelope Pool &amp; Live Draw</h3>
               <p className="text-xs text-[#BDD0E2]">
@@ -189,7 +189,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
               <span className="px-2.5 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-[#F2F7FF]">
                 {pool.remaining_envelopes}/{pool.total_envelopes} Left
               </span>
-              <span className="px-2.5 py-1 rounded-full bg-[#0C55C0]/20 border border-[#5AA9FF]/50 text-[#5AA9FF]">
+              <span className="px-2.5 py-1 rounded-full bg-[#0C55C0]/20 border border-[#1054AE]/50 text-[#F2F7FF]">
                 Top Prize: ${Number(pool.top_remaining_usd || 0).toLocaleString()}
               </span>
             </div>
@@ -197,11 +197,11 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
         </div>
 
         {lastDraw && (
-          <div className="rounded-xl bg-[#0C55C0]/25 border border-[#86DAFF] p-4 flex items-center justify-between gap-3">
+          <div className="rounded-xl bg-[#0C55C0]/25 border border-[#1054AE] p-4 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <Sparkles className="w-6 h-6 text-[#86DAFF]" aria-hidden="true" />
+              <Sparkles className="w-6 h-6 text-[#F2F7FF]" aria-hidden="true" />
               <div>
-                <div className="text-xs uppercase font-bold tracking-wider text-[#86DAFF]">Latest Reveal</div>
+                <div className="text-xs uppercase font-bold tracking-wider text-[#F2F7FF]">Latest Reveal</div>
                 <div className="text-lg font-extrabold text-white">
                   {lastDraw.winner_name} - ${Number(lastDraw.amount_usd || 0).toLocaleString()} ({lastDraw.label})
                 </div>
@@ -218,7 +218,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Draw Form */}
             <form onSubmit={handleDrawEnvelope} className="rounded-xl bg-[#040D18] border border-[#2A4560] p-4 space-y-3">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">Execute Live Envelope Draw</h4>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">Execute Live Envelope Draw</h4>
               <input
                 type="text"
                 value={winnerName}
@@ -251,7 +251,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
               <button
                 type="submit"
                 disabled={saving || !winnerName.trim() || !pool?.remaining_envelopes}
-                className="w-full py-2.5 rounded-xl bg-[#0C55C0] hover:bg-[#1981EC] text-white text-sm font-bold disabled:opacity-50"
+                className="w-full py-2.5 rounded-xl bg-[#0C55C0] hover:bg-[#1054AE] text-white text-sm font-bold disabled:opacity-50"
               >
                 {saving ? 'Drawing...' : 'Draw & Reveal Mystery Bounty'}
               </button>
@@ -260,13 +260,13 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
             {/* Configure Tiers */}
             <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">Envelope Distribution</h4>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">Envelope Distribution</h4>
                 <button
                   type="button"
                   onClick={() =>
                     setEditTiers((prev) => [...prev, { label: 'Bonus Envelope', amount: 500, total_count: 2 }])
                   }
-                  className="text-xs font-bold text-[#86DAFF] inline-flex items-center gap-1"
+                  className="text-xs font-bold text-[#F2F7FF] inline-flex items-center gap-1"
                 >
                   <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Add Tier
                 </button>
@@ -319,7 +319,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
                 type="button"
                 disabled={saving || editTiers.length === 0}
                 onClick={handleSavePool}
-                className="w-full py-2 rounded-xl bg-[#132A42] border border-[#86DAFF]/60 text-white text-xs font-bold hover:bg-[#1C3D5E] disabled:opacity-50"
+                className="w-full py-2 rounded-xl bg-[#132A42] border border-[#1054AE]/60 text-white text-xs font-bold hover:bg-[#1C3D5E] disabled:opacity-50"
               >
                 Save Envelope Pool
               </button>
@@ -332,7 +332,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
       <section className="rounded-2xl bg-[#0A1829] border border-[#445E77] p-5 space-y-3">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2.5">
-            <Calculator className="w-5 h-5 text-[#5AA9FF]" aria-hidden="true" />
+            <Calculator className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
             <div>
               <h3 className="text-base font-bold text-white">Live Chip-Count Audit &amp; Color-Up Calculator</h3>
               <p className="text-xs text-[#BDD0E2]">
@@ -371,7 +371,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
             <div className="text-xs text-[#BDD0E2]">Discrepancy</div>
             <div
               className={`text-base font-bold font-mono mt-1 ${
-                chipAudit.within_tolerance ? 'text-[#5AA9FF]' : 'text-[#EF4444]'
+                chipAudit.within_tolerance ? 'text-[#F2F7FF]' : 'text-[#EF4444]'
               }`}
             >
               {chipAudit.discrepancy_chips >= 0 ? '+' : ''}
@@ -380,7 +380,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
           </div>
           <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
             <div className="text-xs text-[#BDD0E2]">Race-Off New Chips</div>
-            <div className="text-base font-bold text-[#86DAFF] font-mono mt-1">
+            <div className="text-base font-bold text-[#F2F7FF] font-mono mt-1">
               {chipAudit.race_off_new_chips_to_issue} × {nextMinDenom.toLocaleString()}
             </div>
           </div>

@@ -138,7 +138,7 @@ export default function WaitlistSeatPicker({
 
             return (
               <div key={table.id || table.table_number} role="group" aria-label={`Table ${table.table_number}`} style={{ background: '#0A1829', borderRadius: '12px', border: `1px solid ${c.borderColor}`, marginBottom: '12px', overflow: 'hidden' }}>
-                <div style={{ padding: '10px 16px', background: 'linear-gradient(135deg, #5AA9FF 0%, #5AA9FF 100%)', color: '#FFFFFF', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ padding: '10px 16px', background: 'var(--sd-cobalt, #1054AE)', color: '#FFFFFF', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <div style={{ fontSize: '15px', fontWeight: 800 }}>Table {table.table_number}</div>
                     <div style={{ fontSize: '12px', opacity: 0.92 }}>{tGame} · {tStakes} · {maxSeats}-Max</div>
@@ -147,7 +147,7 @@ export default function WaitlistSeatPicker({
                     {tableRole && <span style={{ padding: '3px 10px', borderRadius: 12, fontSize: 11, fontWeight: 700, background: 'rgba(255,255,255,0.25)', marginRight: 6 }}>{tableRole}</span>}
                     <div style={{ fontSize: 11, marginTop: 4, opacity: 0.9 }}>
                       {occupiedCount}/{maxSeats} Seated
-                      {openCount > 0 && <span style={{ color: '#86DAFF', marginLeft: 4 }}>({openCount} Open)</span>}
+                      {openCount > 0 && <span style={{ color: '#F2F7FF', marginLeft: 4 }}>({openCount} Open)</span>}
                     </div>
                   </div>
                 </div>
@@ -163,7 +163,7 @@ export default function WaitlistSeatPicker({
                       <div style={{ fontSize: sp(18, 12), fontWeight: 800, color: 'rgba(255,255,255,0.9)', textTransform: 'uppercase', letterSpacing: 1 }}>
                         {tStakes} {tGame}
                       </div>
-                      <div style={{ fontSize: sp(12, 9), color: '#86DAFF', marginTop: 6, fontWeight: 700 }}>
+                      <div style={{ fontSize: sp(12, 9), color: '#F2F7FF', marginTop: 6, fontWeight: 700 }}>
                         Tap An Open Seat To Assign
                       </div>
                     </div>
@@ -195,13 +195,13 @@ export default function WaitlistSeatPicker({
                             display: 'flex', flexDirection: badgeDirection, alignItems: 'center', gap: sp(6, 2),
                             background: 'rgba(10,24,41,0.92)', borderRadius: sp(12, 6),
                             padding: `${sp(4, 2)} ${sp(10, 4)} ${sp(4, 2)} ${sp(4, 2)}`,
-                            border: '2px solid rgba(25,129,236,0.55)',
+                            border: '2px solid rgba(16, 84, 174,0.55)',
                             backdropFilter: 'blur(6px)', minWidth: sp(60, 30)
                           }}>
                             <div className="ca-seat__avatar" style={{
                               width: sp(44, 20), height: sp(44, 20), borderRadius: '50%', flexShrink: 0,
-                              background: 'linear-gradient(135deg, #1981EC, #0C55C0)',
-                              border: '2px solid rgba(25,129,236,0.6)',
+                              background: 'var(--sd-cobalt, #1054AE)',
+                              border: '2px solid rgba(16, 84, 174,0.6)',
                               display: 'flex', alignItems: 'center', justifyContent: 'center',
                               fontSize: sp(18, 9), fontWeight: 800, color: '#FFFFFF'
                             }}>{initial}</div>
@@ -225,19 +225,19 @@ export default function WaitlistSeatPicker({
                             display: 'flex', flexDirection: badgeDirection, alignItems: 'center', gap: sp(6, 2),
                             background: 'rgba(10,24,41,0.8)', borderRadius: sp(12, 6),
                             padding: `${sp(4, 2)} ${sp(10, 4)} ${sp(4, 2)} ${sp(4, 2)}`,
-                            border: '2px solid rgba(134,218,255,0.55)',
+                            border: '2px solid rgba(16, 84, 174,0.55)',
                             backdropFilter: 'blur(6px)', minWidth: sp(60, 30),
                             cursor: 'pointer', transition: 'all 0.2s'
                           }}
                         >
                           <div className="ca-seat__avatar" style={{
                             width: sp(44, 20), height: sp(44, 20), borderRadius: '50%', flexShrink: 0,
-                            background: 'rgba(134,218,255,0.18)',
-                            border: '2px solid rgba(134,218,255,0.5)',
+                            background: 'rgba(16, 84, 174,0.18)',
+                            border: '2px solid rgba(16, 84, 174,0.5)',
                             display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            fontSize: sp(16, 8), fontWeight: 800, color: '#86DAFF'
+                            fontSize: sp(16, 8), fontWeight: 800, color: '#F2F7FF'
                           }}>{seat.number}</div>
-                          <div className="ca-seat__name" style={{ fontSize: sp(10, 8), fontWeight: 700, color: '#86DAFF', textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                          <div className="ca-seat__name" style={{ fontSize: sp(10, 8), fontWeight: 700, color: '#F2F7FF', textTransform: 'uppercase', letterSpacing: 0.5 }}>
                             Open
                           </div>
                         </button>

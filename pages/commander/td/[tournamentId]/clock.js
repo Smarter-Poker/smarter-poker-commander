@@ -51,10 +51,10 @@ function computeLateRegRemainingMinutes(structure, currentIndex, remainingSecond
 function formatOverlayRadarLabel(status, overlayAmount) {
   const key = String(status || '').toLowerCase().trim();
   if (key === 'covered' || key === 'met' || overlayAmount <= 0) {
-    return { label: 'Guarantee Covered', colorClass: 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]' };
+    return { label: 'Guarantee Covered', colorClass: 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]' };
   }
   if (key.includes('pace') || key.includes('track') || key === 'projected_covered' || key === 'healthy') {
-    return { label: 'On Pace To Cover', colorClass: 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]' };
+    return { label: 'On Pace To Cover', colorClass: 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]' };
   }
   if (key.includes('locked') || key.includes('closed') || key.includes('confirmed')) {
     return { label: 'Overlay Locked', colorClass: 'bg-[#DC2626]/15 border-[#DC2626]/40 text-[#F2F7FF]' };
@@ -147,12 +147,12 @@ function formatClock(seconds) {
 // break call.
 const FLOOR_ANNOUNCEMENTS = [
   {
-    key: 'break', label: 'Break Time', icon: Coffee, color: '#22D3EE',
+    key: 'break', label: 'Break Time', icon: Coffee, color: '#F2F7FF',
     message: 'Break Time', messageType: 'announcement', durationSeconds: 300,
     notifyType: 'break'
   },
   {
-    key: 'break_ending', label: 'Break Ending, Two Minutes', icon: Timer, color: '#22D3EE',
+    key: 'break_ending', label: 'Break Ending, Two Minutes', icon: Timer, color: '#F2F7FF',
     message: 'Break Ending, Two Minutes', messageType: 'alert', durationSeconds: 120,
     notifyType: 'break_ending'
   },
@@ -163,12 +163,12 @@ const FLOOR_ANNOUNCEMENTS = [
     notifyMessage: 'Registration Is Closing. This Is The Last Call To Enter Or Re-Enter.'
   },
   {
-    key: 'final_table', label: 'Final Table', icon: Star, color: '#1981EC',
+    key: 'final_table', label: 'Final Table', icon: Star, color: '#F2F7FF',
     message: 'Final Table', messageType: 'announcement', durationSeconds: 300,
     notifyType: 'final_table'
   },
   {
-    key: 'color_up', label: 'Color Up', icon: Coins, color: '#5AA9FF',
+    key: 'color_up', label: 'Color Up', icon: Coins, color: '#F2F7FF',
     message: 'Color Up', messageType: 'announcement', durationSeconds: 300,
     notifyType: 'custom',
     notifyMessage: 'Color Up In Progress. Please Stack Your Chips For The Race.'
@@ -888,7 +888,7 @@ export default function TDClock() {
     return (
       <CommanderLayout title="Commander - Clock" backHref={`/commander/td/${tournamentId}`}>
         <div className="min-h-[50vh] bg-[#040D18] flex items-center justify-center">
-          <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+          <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
         </div>
       </CommanderLayout>
     );
@@ -1027,7 +1027,7 @@ export default function TDClock() {
                   </span>
                 )}
                 {isBba && (
-                  <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE]">
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF]">
                     BBA
                   </span>
                 )}
@@ -1046,7 +1046,7 @@ export default function TDClock() {
                 onClick={togglePaAnnouncements}
                 aria-pressed={paEnabled}
                 className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border transition-colors ${paEnabled
-                  ? 'bg-[#22D3EE]/15 border-[#22D3EE]/50 text-[#22D3EE]'
+                  ? 'bg-[#1054AE]/15 border-[#1054AE]/50 text-[#F2F7FF]'
                   : 'bg-[#132240] border-[#445E77] text-[#9FB3C8]'
                   }`}
               >
@@ -1054,13 +1054,13 @@ export default function TDClock() {
                 {paEnabled ? 'Voice PA On' : 'Voice PA Off'}
               </button>
               {nextColorUp && (
-                <div className="w-full pt-2 mt-1 border-t border-[#1E3A5F] flex items-center gap-2 text-xs text-[#86DAFF]">
-                  <Layers className="w-3.5 h-3.5 text-[#22D3EE] flex-shrink-0" />
-                  <span className="font-bold text-[#22D3EE]">Next Color-Up:</span>
+                <div className="w-full pt-2 mt-1 border-t border-[#1E3A5F] flex items-center gap-2 text-xs text-[#F2F7FF]">
+                  <Layers className="w-3.5 h-3.5 text-[#F2F7FF] flex-shrink-0" />
+                  <span className="font-bold text-[#F2F7FF]">Next Color-Up:</span>
                   <span className="truncate text-[#F2F7FF] font-medium">
                     {nextColorUp.color_up ? `${nextColorUp.color_up} Chips` : nextColorUp.label}
                   </span>
-                  <span className="ml-auto flex-shrink-0 px-2 py-0.5 rounded bg-[#132240] border border-[#445E77] text-[#86DAFF] font-semibold">
+                  <span className="ml-auto flex-shrink-0 px-2 py-0.5 rounded bg-[#132240] border border-[#445E77] text-[#F2F7FF] font-semibold">
                     {nextColorUp.minutes_until === 0 ? 'Now' : `In ${nextColorUp.minutes_until} Min`}
                   </span>
                 </div>
@@ -1076,8 +1076,8 @@ export default function TDClock() {
                 tournament.late_registration_levels
               );
               return (
-                <div className="mb-4 px-4 py-2 rounded-xl bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 text-center">
-                  <p className="text-xs font-bold text-[#5AA9FF] uppercase tracking-wider">Late Reg Open</p>
+                <div className="mb-4 px-4 py-2 rounded-xl bg-[#1054AE]/10 border border-[#1054AE]/30 text-center">
+                  <p className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">Late Reg Open</p>
                   {closeAt && (
                     <p className="text-[11px] text-[#BDD0E2] mt-0.5">
                       Late Reg Closes ~{closeAt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
@@ -1088,13 +1088,13 @@ export default function TDClock() {
             })()}
             {/* ON BREAK state, with the scheduled-break countdown */}
             {onBreak && (
-              <div className="w-full max-w-lg mb-5 p-4 rounded-2xl bg-[#22D3EE]/10 border-2 border-[#22D3EE]/40">
+              <div className="w-full max-w-lg mb-5 p-4 rounded-2xl bg-[#1054AE]/10 border-2 border-[#1054AE]/40">
                 <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 rounded-full bg-[#22D3EE]/20 flex items-center justify-center flex-shrink-0">
-                    <Coffee className="w-6 h-6 text-[#22D3EE]" />
+                  <div className="w-11 h-11 rounded-full bg-[#1054AE]/20 flex items-center justify-center flex-shrink-0">
+                    <Coffee className="w-6 h-6 text-[#F2F7FF]" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <h2 className="text-base font-bold text-[#22D3EE] uppercase tracking-wider">On Break</h2>
+                    <h2 className="text-base font-bold text-[#F2F7FF] uppercase tracking-wider">On Break</h2>
                     <p className="text-xs text-[#BDD0E2] truncate">
                       {rowIsBreak
                         ? `${currentRow?.label || 'Scheduled Break'}${breakRowMinutes > 0 ? `, ${breakRowMinutes} Min` : ''}`
@@ -1126,7 +1126,7 @@ export default function TDClock() {
                     <button
                       onClick={() => clockAction('end_break')}
                       disabled={!!actionLoading}
-                      className="flex-1 h-12 rounded-xl bg-[#22D3EE] text-black text-sm font-bold flex items-center justify-center gap-2 active:bg-[#0EA5C6] disabled:opacity-50"
+                      className="flex-1 h-12 rounded-xl bg-[#1054AE] text-white text-sm font-bold flex items-center justify-center gap-2 active:bg-[#1054AE] disabled:opacity-50"
                     >
                       {actionLoading === 'end_break'
                         ? <><Loader2 className="w-4 h-4 animate-spin" /> Ending Break...</>
@@ -1138,7 +1138,7 @@ export default function TDClock() {
                     <button
                       onClick={() => clockAction('next_level')}
                       disabled={!!actionLoading}
-                      className="flex-1 h-12 rounded-xl bg-[#22D3EE] text-black text-sm font-bold flex items-center justify-center gap-2 active:bg-[#0EA5C6] disabled:opacity-50"
+                      className="flex-1 h-12 rounded-xl bg-[#1054AE] text-white text-sm font-bold flex items-center justify-center gap-2 active:bg-[#1054AE] disabled:opacity-50"
                     >
                       {actionLoading === 'next_level'
                         ? <><Loader2 className="w-4 h-4 animate-spin" /> Starting Level...</>
@@ -1167,13 +1167,13 @@ export default function TDClock() {
               {isRunning ? (
                 <button onClick={() => clockAction('pause')} disabled={!!actionLoading}
                   aria-label="Pause Clock"
-                  className="w-24 h-24 rounded-3xl bg-[#22D3EE] flex items-center justify-center active:opacity-90 disabled:opacity-50 shadow-lg shadow-[#22D3EE]/20">
+                  className="w-24 h-24 rounded-3xl bg-[#1054AE] flex items-center justify-center active:opacity-90 disabled:opacity-50 shadow-lg shadow-[#1054AE]/20">
                   {actionLoading === 'pause' ? <Loader2 className="w-10 h-10 text-[#0A1829] animate-spin" /> : <Pause className="w-10 h-10 text-[#0A1829]" />}
                 </button>
               ) : (
                 <button onClick={() => clockAction(isNotStarted ? 'start' : isPaused ? 'resume' : 'start')} disabled={!!actionLoading}
                   aria-label={isNotStarted ? 'Start Tournament' : 'Resume Clock'}
-                  className="w-24 h-24 rounded-3xl bg-[#0C55C0] flex items-center justify-center active:opacity-90 disabled:opacity-50 shadow-lg shadow-[#5AA9FF]/20">
+                  className="w-24 h-24 rounded-3xl bg-[#0C55C0] flex items-center justify-center active:opacity-90 disabled:opacity-50 shadow-lg shadow-[#1054AE]/20">
                   {actionLoading === 'start' || actionLoading === 'resume'
                     ? <Loader2 className="w-10 h-10 text-white animate-spin" />
                     : <Play className="w-10 h-10 text-white ml-1" />}
@@ -1206,7 +1206,7 @@ export default function TDClock() {
                   type="button"
                   onClick={() => clockAction('adjust_time', { delta_seconds: btn.delta })}
                   disabled={!!actionLoading || isNotStarted}
-                  className="min-h-[44px] rounded-xl bg-[#0D192E] border border-[#445E77] text-[#86DAFF] text-xs font-bold active:bg-[#132240] disabled:opacity-40"
+                  className="min-h-[44px] rounded-xl bg-[#0D192E] border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#132240] disabled:opacity-40"
                 >
                   {btn.label}
                 </button>
@@ -1215,7 +1215,7 @@ export default function TDClock() {
 
             {/* Keyboard shortcuts legend */}
             <div className="hidden sm:flex items-center gap-2 text-xs text-[#9FB3C8] mb-5">
-              <Keyboard className="w-3.5 h-3.5 text-[#86DAFF]" />
+              <Keyboard className="w-3.5 h-3.5 text-[#F2F7FF]" />
               <span>Space Play Or Pause • Left Or Right ±1 Min • N Or P Next Or Previous Level • B Toggle Break</span>
             </div>
 
@@ -1233,7 +1233,7 @@ export default function TDClock() {
                       const lvl = parseInt(e.target.value, 10);
                       if (Number.isInteger(lvl)) clockAction('set_level', { level_index: lvl });
                     }}
-                    className="w-full min-h-[44px] bg-[#132240] border border-[#445E77] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] focus:outline-none focus:border-[#1981EC] disabled:opacity-50"
+                    className="w-full min-h-[44px] bg-[#132240] border border-[#445E77] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] focus:outline-none focus:border-[#1054AE] disabled:opacity-50"
                   >
                     {blindStructure.map((row, idx) => {
                       let playNum = 0;
@@ -1268,7 +1268,7 @@ export default function TDClock() {
                     onChange={(e) => setSetTimeInput(e.target.value)}
                     placeholder={formatClock(clockSeconds ?? clockState.remaining_seconds)}
                     disabled={!!actionLoading || isNotStarted}
-                    className="flex-1 min-w-0 min-h-[44px] bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm font-mono text-[#F2F7FF] placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1981EC] disabled:opacity-50"
+                    className="flex-1 min-w-0 min-h-[44px] bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm font-mono text-[#F2F7FF] placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE] disabled:opacity-50"
                   />
                   <button
                     type="submit"
@@ -1285,11 +1285,11 @@ export default function TDClock() {
             <div className="flex flex-wrap gap-2 justify-center max-w-lg">
               <ActionChip icon={Coffee} label={manualBreak ? 'End Break' : 'Start Break'}
                 onClick={() => clockAction(manualBreak ? 'end_break' : 'start_break')}
-                active={manualBreak} activeColor="#22D3EE" disabled={!!actionLoading || isNotStarted} />
+                active={manualBreak} activeColor="#1054AE" disabled={!!actionLoading || isNotStarted} />
               <ActionChip icon={Hand} label={h4hActive ? 'End H4H' : 'H4H'}
                 onClick={toggleH4H} active={h4hActive} activeColor="#DC2626" disabled={h4hBusy === 'toggle'} />
               <ActionChip icon={Star} label="Final" onClick={triggerFinalTable}
-                active={floor?.tournament?.status === 'final_table'} activeColor="#1981EC"
+                active={floor?.tournament?.status === 'final_table'} activeColor="#1054AE"
                 disabled={stats.players_remaining > 10} />
               <ActionChip icon={Clock} label="Shot Clock" onClick={() => setShotClockOpen(v => !v)}
                 active={shotClockOpen} activeColor="#0C55C0" />
@@ -1301,13 +1301,13 @@ export default function TDClock() {
 
             {/* Live Hand-For-Hand Table Tracker Readout */}
             {h4hActive && (
-              <div className="w-full max-w-lg mt-4 p-4 rounded-2xl bg-[#0A1829] border-2 border-[#22D3EE]/50 space-y-3">
+              <div className="w-full max-w-lg mt-4 p-4 rounded-2xl bg-[#0A1829] border-2 border-[#1054AE]/50 space-y-3">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2">
-                    <Hand className="w-5 h-5 text-[#22D3EE]" />
+                    <Hand className="w-5 h-5 text-[#F2F7FF]" />
                     <div>
                       <h3 className="text-sm font-bold text-[#F2F7FF]">Hand-For-Hand Table Tracker</h3>
-                      <p className="text-xs font-semibold text-[#86DAFF]">
+                      <p className="text-xs font-semibold text-[#F2F7FF]">
                         Round #{h4hRoundNumber} · {h4hCompletedCount} Of {h4hTotalTables} Tables Complete
                       </p>
                     </div>
@@ -1319,7 +1319,7 @@ export default function TDClock() {
                     className={`min-h-[44px] px-4 rounded-xl text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] disabled:opacity-50 ${
                       h4hAllComplete
                         ? 'bg-[#0C55C0] text-white'
-                        : 'bg-[#0C55C0] text-white border border-[#86DAFF]/40'
+                        : 'bg-[#0C55C0] text-white border border-[#1054AE]/40'
                     }`}
                   >
                     {h4hBusy === 'next_hand' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
@@ -1328,9 +1328,9 @@ export default function TDClock() {
                 </div>
 
                 {h4hAllComplete && (
-                  <div className="px-3 py-2 rounded-xl bg-[#5AA9FF]/15 border border-[#5AA9FF]/50 flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] flex-shrink-0" />
-                    <span className="text-xs font-bold text-[#5AA9FF]">
+                  <div className="px-3 py-2 rounded-xl bg-[#1054AE]/15 border border-[#1054AE]/50 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                    <span className="text-xs font-bold text-[#F2F7FF]">
                       All Tables Complete - Ready To Deal Next Hand
                     </span>
                   </div>
@@ -1349,7 +1349,7 @@ export default function TDClock() {
                           onClick={() => handleH4HTableToggle(tableNum, isComplete)}
                           className={`min-h-[44px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] disabled:opacity-50 ${
                             isComplete
-                              ? 'bg-[#5AA9FF]/15 border-[#5AA9FF] text-[#5AA9FF]'
+                              ? 'bg-[#1054AE]/15 border-[#1054AE] text-[#F2F7FF]'
                               : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
                           }`}
                         >
@@ -1358,7 +1358,7 @@ export default function TDClock() {
                           ) : isComplete ? (
                             <CheckCircle2 className="w-3.5 h-3.5" />
                           ) : (
-                            <Hand className="w-3.5 h-3.5 text-[#86DAFF]" />
+                            <Hand className="w-3.5 h-3.5 text-[#F2F7FF]" />
                           )}
                           <span>Table {tableNum}: {isComplete ? 'Complete' : 'In Progress'}</span>
                         </button>
@@ -1371,10 +1371,10 @@ export default function TDClock() {
 
             {/* Optional Shot Clock Widget */}
             {shotClockOpen && (
-              <div className="w-full max-w-lg mt-4 p-4 rounded-2xl bg-[#0A1829] border-2 border-[#22D3EE]/40">
+              <div className="w-full max-w-lg mt-4 p-4 rounded-2xl bg-[#0A1829] border-2 border-[#1054AE]/40">
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-2">
-                    <Clock className="w-5 h-5 text-[#22D3EE]" />
+                    <Clock className="w-5 h-5 text-[#F2F7FF]" />
                     <h3 className="text-sm font-bold text-white uppercase tracking-wider">Shot Clock</h3>
                   </div>
                   <div className="flex gap-1.5">
@@ -1382,7 +1382,7 @@ export default function TDClock() {
                       <button
                         key={sec}
                         onClick={() => { setShotClockPreset(sec); setShotClockRemaining(sec); setShotClockRunning(false); }}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-bold ${shotClockPreset === sec ? 'bg-[#1981EC] text-white' : 'bg-[#132240] text-[#9FB3C8]'}`}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold ${shotClockPreset === sec ? 'bg-[#1054AE] text-white' : 'bg-[#132240] text-[#9FB3C8]'}`}
                       >
                         {sec}s
                       </button>
@@ -1390,20 +1390,20 @@ export default function TDClock() {
                   </div>
                 </div>
                 <div className="flex items-center justify-between gap-4">
-                  <div className={`text-4xl font-bold font-mono tabular-nums ${shotClockRemaining <= 5 ? 'text-[#EF4444]' : 'text-[#22D3EE]'}`}>
+                  <div className={`text-4xl font-bold font-mono tabular-nums ${shotClockRemaining <= 5 ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`}>
                     {shotClockRemaining}s
                   </div>
                   <div className="flex gap-2">
                     <button
                       onClick={() => setShotClockRunning(r => !r)}
-                      className={`min-h-[44px] px-4 rounded-xl text-sm font-bold flex items-center gap-1.5 ${shotClockRunning ? 'bg-[#22D3EE] text-[#0A1829]' : 'bg-[#0C55C0] text-white'}`}
+                      className={`min-h-[44px] px-4 rounded-xl text-sm font-bold flex items-center gap-1.5 ${shotClockRunning ? 'bg-[#1054AE] text-white' : 'bg-[#0C55C0] text-white'}`}
                     >
                       {shotClockRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                       {shotClockRunning ? 'Pause' : 'Start'}
                     </button>
                     <button
                       onClick={() => setShotClockRemaining(r => r + 30)}
-                      className="min-h-[44px] px-3 rounded-xl bg-[#1981EC] text-white text-xs font-bold"
+                      className="min-h-[44px] px-3 rounded-xl bg-[#1054AE] text-white text-xs font-bold"
                     >
                       +30s Time Bank
                     </button>
@@ -1422,7 +1422,7 @@ export default function TDClock() {
             {/* ===== FLOOR ANNOUNCEMENTS (single tap: banner + push) ===== */}
             <div className="w-full max-w-lg mt-6">
               <div className="flex items-center gap-2 mb-2">
-                <Megaphone className="w-4 h-4 text-[#86DAFF]" />
+                <Megaphone className="w-4 h-4 text-[#F2F7FF]" />
                 <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider">
                   Floor Announcements
                 </h2>
@@ -1462,7 +1462,7 @@ export default function TDClock() {
               <textarea value={messageText} onChange={e => setMessageText(e.target.value)}
                 placeholder="Message To Show On Clock Displays..."
                 rows={2}
-                className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-[#F2F7FF] text-base placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1981EC] resize-none"
+                className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-[#F2F7FF] text-base placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE] resize-none"
                 autoFocus />
               <div className="flex gap-2 flex-wrap">
                 {['Color Up', 'Break Time', 'Last Hand', 'Seats Open', 'Registration Closed'].map(q => (
@@ -1516,7 +1516,7 @@ export default function TDClock() {
                 const isActive = item.key === 'clock';
                 return (
                   <button key={item.key} onClick={() => navigateTo(item.path)}
-                    className={`flex flex-col items-center justify-center gap-0.5 w-16 h-14 rounded-lg ${isActive ? 'text-[#86DAFF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'
+                    className={`flex flex-col items-center justify-center gap-0.5 w-16 h-14 rounded-lg ${isActive ? 'text-[#F2F7FF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'
                       }`}>
                     <Icon className="w-5 h-5" />
                     <span className="text-[10px] font-medium capitalize">{item.key}</span>
@@ -1533,7 +1533,7 @@ export default function TDClock() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+          background: toast.type === 'success' ? '#1054AE' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

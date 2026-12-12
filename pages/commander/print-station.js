@@ -276,20 +276,20 @@ const JOB_TYPE_LABELS = {
 };
 
 const JOB_TYPE_COLORS = {
-  seat_change: '#1981EC',
-  table_break: '#1981EC',
-  buyin: '#5AA9FF',
-  rebuy: '#22D3EE',
-  addon: '#22D3EE',
-  payout: '#5AA9FF',
-  chip_race: '#22D3EE',
+  seat_change: '#1054AE',
+  table_break: '#1054AE',
+  buyin: '#1054AE',
+  rebuy: '#1054AE',
+  addon: '#1054AE',
+  payout: '#1054AE',
+  chip_race: '#1054AE',
   custom: '#BDD0E2',
 };
 
 const STATUS_COLORS = {
-  queued: '#22D3EE',
-  printing: '#1981EC',
-  printed: '#5AA9FF',
+  queued: '#1054AE',
+  printing: '#1054AE',
+  printed: '#1054AE',
   voided: '#EF4444',
 };
 
@@ -1073,7 +1073,7 @@ export default function PrintStation() {
     return (
       <div
         key={job.id}
-        className={`bg-[#0A1829] border rounded-xl p-4 ${isQueued ? 'border-[#22D3EE]/50' : 'border-[#445E77]'}`}
+        className={`bg-[#0A1829] border rounded-xl p-4 ${isQueued ? 'border-[#1054AE]/50' : 'border-[#445E77]'}`}
       >
         <div className="flex items-start gap-3">
           <div
@@ -1108,7 +1108,7 @@ export default function PrintStation() {
                 </span>
               )}
               {job.status === 'queued' && !isMine(job) && (
-                <span className="text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-lg bg-[#22D3EE]/15 text-[#22D3EE]">
+                <span className="text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-lg bg-[#1054AE]/15 text-[#F2F7FF]">
                   Another Station
                 </span>
               )}
@@ -1145,7 +1145,7 @@ export default function PrintStation() {
               <button
                 onClick={() => runAction(job, 'printed')}
                 disabled={busyId === `${job.id}-printed`}
-                className="flex-1 min-w-[110px] min-h-[44px] rounded-xl bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
+                className="flex-1 min-w-[110px] min-h-[44px] rounded-xl bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
               >
                 <Check className="w-4 h-4" /> Mark Printed
               </button>
@@ -1190,7 +1190,7 @@ export default function PrintStation() {
             <div className="flex-1 min-w-0 min-h-[44px] flex flex-col justify-center" role="status">
               {station.name && (
                 <p className="text-sm font-semibold text-white flex items-center gap-2" aria-hidden="true">
-                  <Printer className="w-4 h-4 text-[#86DAFF]" />
+                  <Printer className="w-4 h-4 text-[#F2F7FF]" />
                   {station.name}
                 </p>
               )}
@@ -1213,7 +1213,7 @@ export default function PrintStation() {
               aria-label={chimeOn ? 'Mute Job Chime' : 'Enable Job Chime'}
               title={chimeOn ? 'New Job Chime On' : 'New Job Chime Off'}
             >
-              {chimeOn ? <Volume2 className="w-5 h-5 text-[#22D3EE]" /> : <VolumeX className="w-5 h-5 text-[#7F97B0]" />}
+              {chimeOn ? <Volume2 className="w-5 h-5 text-[#F2F7FF]" /> : <VolumeX className="w-5 h-5 text-[#7F97B0]" />}
             </button>
             <button
               onClick={manualRefresh}
@@ -1255,10 +1255,10 @@ export default function PrintStation() {
 
             {/* New Cards Flash */}
             {flash && (
-              <div className="bg-[#5AA9FF]/15 border border-[#5AA9FF] rounded-xl p-4 flex items-center gap-3 animate-pulse">
-                <Bell className="w-6 h-6 text-[#5AA9FF] shrink-0" />
+              <div className="bg-[#1054AE]/15 border border-[#1054AE] rounded-xl p-4 flex items-center gap-3 animate-pulse">
+                <Bell className="w-6 h-6 text-[#F2F7FF] shrink-0" />
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-bold text-[#5AA9FF]">
+                  <p className="text-sm font-bold text-[#F2F7FF]">
                     New Cards, {Number(flash.count || 0).toLocaleString()} To Collect
                   </p>
                   <p className="text-xs text-[#BDD0E2] truncate">{flash.label}</p>
@@ -1277,19 +1277,19 @@ export default function PrintStation() {
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <button
                   onClick={handlePrintTestSlip}
-                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#22D3EE] flex items-center justify-center gap-2 active:scale-[0.98]"
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-2 active:scale-[0.98]"
                 >
                   <TestTube2 className="w-4 h-4 shrink-0" /> Print Test Receipt
                 </button>
                 <button
                   onClick={() => setQuickModal('cash_seat')}
-                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#86DAFF] flex items-center justify-center gap-2 active:scale-[0.98]"
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-2 active:scale-[0.98]"
                 >
                   <Armchair className="w-4 h-4 shrink-0" /> Cash Seat Slip
                 </button>
                 <button
                   onClick={openMemberCardModal}
-                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#5AA9FF] flex items-center justify-center gap-2 active:scale-[0.98]"
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-2 active:scale-[0.98]"
                 >
                   <CreditCard className="w-4 h-4 shrink-0" /> Member Club Card
                 </button>
@@ -1315,7 +1315,7 @@ export default function PrintStation() {
                   data-testid="thermal-printer-status"
                   className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${
                     thermalConnected
-                      ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+                      ? 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'
                       : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
                   }`}
                 >
@@ -1338,7 +1338,7 @@ export default function PrintStation() {
                   onClick={handleToggleSilentAutoPrint}
                   className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98] ${
                     silentAutoPrint
-                      ? 'bg-[#5AA9FF]/20 border-[#5AA9FF]/50 text-[#5AA9FF]'
+                      ? 'bg-[#1054AE]/20 border-[#1054AE]/50 text-[#F2F7FF]'
                       : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
                   }`}
                 >
@@ -1349,7 +1349,7 @@ export default function PrintStation() {
                   type="button"
                   onClick={handleTestEscPosPrint}
                   disabled={thermalBusy}
-                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#22D3EE]/40 text-[#22D3EE] text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
                 >
                   <Printer className="w-4 h-4 shrink-0" /> Test ESC/POS Print
                 </button>
@@ -1357,7 +1357,7 @@ export default function PrintStation() {
                   href="/commander/displays/cashier-customer"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-[#86DAFF] text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98]"
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98]"
                 >
                   <Monitor className="w-4 h-4 shrink-0" /> Open Customer Display
                 </Link>
@@ -1498,7 +1498,7 @@ export default function PrintStation() {
               <div
                 className={`rounded-xl px-4 py-3 text-sm font-semibold flex items-center gap-2 ${
                   toast.type === 'success'
-                    ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/40'
+                    ? 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/40'
                     : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40'
                 }`}
               >
@@ -1534,7 +1534,7 @@ export default function PrintStation() {
             {/* List */}
             {loading ? (
               <div className="flex items-center justify-center py-16">
-                <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+                <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
               </div>
             ) : list.length === 0 ? (
               <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-8 text-center">
@@ -1655,7 +1655,7 @@ export default function PrintStation() {
               />
               <div className="flex-1 overflow-y-auto space-y-2">
                 {quickLoading ? (
-                  <div className="py-8 text-center"><Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin mx-auto" /></div>
+                  <div className="py-8 text-center"><Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin mx-auto" /></div>
                 ) : filteredMembers.length === 0 ? (
                   <p className="text-sm text-[#BDD0E2] text-center py-6">No Members Found</p>
                 ) : (
@@ -1688,7 +1688,7 @@ export default function PrintStation() {
               </div>
               <div className="flex-1 overflow-y-auto space-y-2">
                 {quickLoading ? (
-                  <div className="py-8 text-center"><Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin mx-auto" /></div>
+                  <div className="py-8 text-center"><Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin mx-auto" /></div>
                 ) : taxEvents.length === 0 ? (
                   <p className="text-sm text-[#BDD0E2] text-center py-6">No Reportable W-2G Tax Events Found</p>
                 ) : (

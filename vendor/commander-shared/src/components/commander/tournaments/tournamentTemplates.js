@@ -516,7 +516,7 @@ export const TOURNAMENT_TEMPLATES = [
         allows_addon: false,
         bounty_amount: 0,
         icon: 'Trophy',
-        color: '#22D3EE',
+        color: '#F2F7FF',
     },
     {
         id: 'nightly-turbo',
@@ -535,7 +535,7 @@ export const TOURNAMENT_TEMPLATES = [
         allows_addon: false,
         bounty_amount: 0,
         icon: 'Zap',
-        color: '#38BDF8',
+        color: '#F2F7FF',
     },
     {
         id: 'weekend-major',
@@ -554,7 +554,7 @@ export const TOURNAMENT_TEMPLATES = [
         allows_addon: false,
         bounty_amount: 0,
         icon: 'Crown',
-        color: '#5AA9FF',
+        color: '#F2F7FF',
     },
     {
         id: 'bounty-hunter',
@@ -599,7 +599,7 @@ export const TOURNAMENT_TEMPLATES = [
         addon_at_break: 2,
         bounty_amount: 0,
         icon: 'RefreshCw',
-        color: '#86DAFF',
+        color: '#F2F7FF',
     },
     {
         id: 'satellite-qualifier',
@@ -618,7 +618,7 @@ export const TOURNAMENT_TEMPLATES = [
         allows_addon: false,
         bounty_amount: 0,
         icon: 'Rocket',
-        color: '#3B82F6',
+        color: '#F2F7FF',
     },
     {
         id: 'progressive-knockout',
@@ -638,7 +638,7 @@ export const TOURNAMENT_TEMPLATES = [
         bounty_amount: 100,
         is_progressive_knockout: true,
         icon: 'Crosshair',
-        color: '#86DAFF',
+        color: '#F2F7FF',
     },
     {
         id: 'mystery-bounty',
@@ -658,7 +658,7 @@ export const TOURNAMENT_TEMPLATES = [
         bounty_amount: 100,
         mystery_bounty_phase: 'itm',
         icon: 'Gift',
-        color: '#22D3EE',
+        color: '#F2F7FF',
     },
     {
         id: 'hyper-turbo-shootout',
@@ -677,7 +677,7 @@ export const TOURNAMENT_TEMPLATES = [
         allows_addon: false,
         bounty_amount: 0,
         icon: 'Flame',
-        color: '#38BDF8',
+        color: '#F2F7FF',
     },
     {
         id: 'plo-deepstack',
@@ -696,7 +696,7 @@ export const TOURNAMENT_TEMPLATES = [
         allows_addon: false,
         bounty_amount: 0,
         icon: 'Layers',
-        color: '#86DAFF',
+        color: '#F2F7FF',
     },
     {
         id: 'monster-stack-championship',
@@ -718,7 +718,7 @@ export const TOURNAMENT_TEMPLATES = [
         total_days: 2,
         flight_label: 'Day 1A',
         icon: 'Award',
-        color: '#5AA9FF',
+        color: '#F2F7FF',
     },
     {
         id: 'club-freeroll-qualifier',
@@ -737,7 +737,7 @@ export const TOURNAMENT_TEMPLATES = [
         allows_addon: false,
         bounty_amount: 0,
         icon: 'Trophy',
-        color: '#86DAFF',
+        color: '#F2F7FF',
     },
 ];
 

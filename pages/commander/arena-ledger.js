@@ -99,18 +99,18 @@ function categoryStyle(category, actionType, voided) {
   }
   if (category === 'cashier') {
     if (actionType === 'cash_out' || actionType === 'chip_fill') {
-      return { badge: 'bg-[#3B82F6]/15 text-[#86DAFF] border-[#3B82F6]/40', icon: ArrowUpCircle };
+      return { badge: 'bg-[#1054AE]/15 text-[#F2F7FF] border-[#1054AE]/40', icon: ArrowUpCircle };
     }
     if (actionType === 'table_credit') {
-      return { badge: 'bg-[#22D3EE]/15 text-[#22D3EE] border-[#22D3EE]/40', icon: ArrowDownCircle };
+      return { badge: 'bg-[#1054AE]/15 text-[#F2F7FF] border-[#1054AE]/40', icon: ArrowDownCircle };
     }
-    return { badge: 'bg-[#5AA9FF]/15 text-[#5AA9FF] border-[#5AA9FF]/40', icon: ArrowDownCircle };
+    return { badge: 'bg-[#1054AE]/15 text-[#F2F7FF] border-[#1054AE]/40', icon: ArrowDownCircle };
   }
   if (category === 'time_billing') {
-    return { badge: 'bg-[#22D3EE]/15 text-[#22D3EE] border-[#22D3EE]/40', icon: Clock };
+    return { badge: 'bg-[#1054AE]/15 text-[#F2F7FF] border-[#1054AE]/40', icon: Clock };
   }
   if (category === 'comps') {
-    return { badge: 'bg-[#0C55C0]/20 text-[#86DAFF] border-[#1981EC]/40', icon: Gift };
+    return { badge: 'bg-[#0C55C0]/20 text-[#F2F7FF] border-[#1054AE]/40', icon: Gift };
   }
   return { badge: 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]', icon: Shield };
 }
@@ -377,16 +377,16 @@ export default function ArenaLedgerPage() {
                 <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
                   <div className="flex items-center justify-between text-xs text-[#BDD0E2] mb-1">
                     <span>Net Drop</span>
-                    <DollarSign className="w-4 h-4 text-[#86DAFF]" />
+                    <DollarSign className="w-4 h-4 text-[#F2F7FF]" />
                   </div>
-                  <p className={`text-xl font-bold ${summary.net_drop >= 0 ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>
+                  <p className={`text-xl font-bold ${summary.net_drop >= 0 ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`}>
                     {loading ? '...' : formatMoney(summary.net_drop)}
                   </p>
                 </div>
                 <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
                   <div className="flex items-center justify-between text-xs text-[#BDD0E2] mb-1">
                     <span>Total Buy-Ins</span>
-                    <ArrowDownCircle className="w-4 h-4 text-[#5AA9FF]" />
+                    <ArrowDownCircle className="w-4 h-4 text-[#F2F7FF]" />
                   </div>
                   <p className="text-xl font-bold text-white">
                     {loading ? '...' : formatMoney(summary.total_buy_ins)}
@@ -395,25 +395,25 @@ export default function ArenaLedgerPage() {
                 <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
                   <div className="flex items-center justify-between text-xs text-[#BDD0E2] mb-1">
                     <span>Total Cash-Outs</span>
-                    <ArrowUpCircle className="w-4 h-4 text-[#3B82F6]" />
+                    <ArrowUpCircle className="w-4 h-4 text-[#F2F7FF]" />
                   </div>
-                  <p className="text-xl font-bold text-[#86DAFF]">
+                  <p className="text-xl font-bold text-[#F2F7FF]">
                     {loading ? '...' : formatMoney(summary.total_cash_outs)}
                   </p>
                 </div>
                 <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
                   <div className="flex items-center justify-between text-xs text-[#BDD0E2] mb-1">
                     <span>Time Collected</span>
-                    <Clock className="w-4 h-4 text-[#22D3EE]" />
+                    <Clock className="w-4 h-4 text-[#F2F7FF]" />
                   </div>
-                  <p className="text-xl font-bold text-[#22D3EE]">
+                  <p className="text-xl font-bold text-[#F2F7FF]">
                     {loading ? '...' : formatMoney(summary.time_billing_collected)}
                   </p>
                 </div>
                 <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 col-span-2 lg:col-span-1">
                   <div className="flex items-center justify-between text-xs text-[#BDD0E2] mb-1">
                     <span>Comps Issued</span>
-                    <Gift className="w-4 h-4 text-[#86DAFF]" />
+                    <Gift className="w-4 h-4 text-[#F2F7FF]" />
                   </div>
                   <p className="text-xl font-bold text-white">
                     {loading ? '...' : formatMoney(summary.comps_issued)}
@@ -422,8 +422,8 @@ export default function ArenaLedgerPage() {
               </div>
 
               {warnings.length > 0 && (
-                <div className="bg-[#0A1829] border border-[#22D3EE]/40 rounded-xl px-4 py-2.5 flex items-center gap-2 text-xs text-[#86DAFF]">
-                  <AlertTriangle className="w-4 h-4 shrink-0 text-[#22D3EE]" />
+                <div className="bg-[#0A1829] border border-[#1054AE]/40 rounded-xl px-4 py-2.5 flex items-center gap-2 text-xs text-[#F2F7FF]">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-[#F2F7FF]" />
                   <span>Partial Stream Notice: {warnings.join(' • ')}</span>
                 </div>
               )}
@@ -476,7 +476,7 @@ export default function ArenaLedgerPage() {
                       onChange={(e) => setSearchTerm(e.target.value)}
                       placeholder="Search Player, Table, Notes, Or ID..."
                       aria-label="Search Ledger Entries"
-                      className="w-full pl-9 pr-8 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#9FB3C8] focus:border-[#1981EC] focus:outline-none"
+                      className="w-full pl-9 pr-8 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
                     />
                     {searchTerm && (
                       <button
@@ -495,7 +495,7 @@ export default function ArenaLedgerPage() {
                       value={typeFilter}
                       onChange={(e) => setTypeFilter(e.target.value)}
                       aria-label="Filter By Transaction Type"
-                      className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1981EC] focus:outline-none"
+                      className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1054AE] focus:outline-none"
                     >
                       {TYPE_OPTIONS.map((opt) => (
                         <option key={opt.value || 'all'} value={opt.value}>{opt.label}</option>
@@ -511,7 +511,7 @@ export default function ArenaLedgerPage() {
                         value={dateFrom}
                         onChange={(e) => { setDatePreset('custom'); setDateFrom(e.target.value); }}
                         aria-label="Start Date"
-                        className="w-full pl-9 pr-2 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-xs text-white focus:border-[#1981EC] focus:outline-none"
+                        className="w-full pl-9 pr-2 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-xs text-white focus:border-[#1054AE] focus:outline-none"
                       />
                     </div>
                     <div className="relative">
@@ -521,7 +521,7 @@ export default function ArenaLedgerPage() {
                         value={dateTo}
                         onChange={(e) => { setDatePreset('custom'); setDateTo(e.target.value); }}
                         aria-label="End Date"
-                        className="w-full pl-9 pr-2 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-xs text-white focus:border-[#1981EC] focus:outline-none"
+                        className="w-full pl-9 pr-2 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-xs text-white focus:border-[#1054AE] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -532,7 +532,7 @@ export default function ArenaLedgerPage() {
               <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl overflow-hidden thin-scrollbar">
                 {loading ? (
                   <div className="py-16 flex flex-col items-center justify-center gap-3 text-[#9FB3C8]">
-                    <Loader2 className="w-7 h-7 animate-spin text-[#86DAFF]" />
+                    <Loader2 className="w-7 h-7 animate-spin text-[#F2F7FF]" />
                     <p className="text-sm font-medium">Loading Venue Ledger...</p>
                   </div>
                 ) : visibleEntries.length === 0 ? (
@@ -590,8 +590,8 @@ export default function ArenaLedgerPage() {
                                       entry.voided
                                         ? 'line-through text-[#9FB3C8]'
                                         : entry.direction === 'out'
-                                          ? 'text-[#86DAFF]'
-                                          : 'text-[#5AA9FF]'
+                                          ? 'text-[#F2F7FF]'
+                                          : 'text-[#F2F7FF]'
                                     }>
                                       {entry.direction === 'out' ? '-' : '+'}{formatMoney(entry.amount)}
                                     </span>
@@ -643,8 +643,8 @@ export default function ArenaLedgerPage() {
                                   entry.voided
                                     ? 'line-through text-[#9FB3C8]'
                                     : entry.direction === 'out'
-                                      ? 'text-[#86DAFF]'
-                                      : 'text-[#5AA9FF]'
+                                      ? 'text-[#F2F7FF]'
+                                      : 'text-[#F2F7FF]'
                                 }`}>
                                   {entry.direction === 'out' ? '-' : '+'}{formatMoney(entry.amount)}
                                 </span>

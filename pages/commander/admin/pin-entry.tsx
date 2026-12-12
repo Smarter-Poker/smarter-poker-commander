@@ -156,11 +156,11 @@ export default function PinEntry() {
       <main data-admin-pin-gate className="min-h-screen bg-[#040D18] text-[#F2F7FF] flex items-center justify-center p-4 font-sans">
         <div className="w-full max-w-md cmd-panel p-6 sm:p-8 border border-[#445E77] rounded-2xl shadow-2xl">
           <div className="flex flex-col items-center text-center mb-6">
-            <div className="w-14 h-14 rounded-2xl bg-[#0C55C0]/15 border border-[#1981EC]/40 flex items-center justify-center mb-3">
+            <div className="w-14 h-14 rounded-2xl bg-[#0C55C0]/15 border border-[#1054AE]/40 flex items-center justify-center mb-3">
               {lockedMinutes ? (
                 <Lock className="w-7 h-7 text-[#EF4444]" />
               ) : (
-                <Shield className="w-7 h-7 text-[#86DAFF]" />
+                <Shield className="w-7 h-7 text-[#F2F7FF]" />
               )}
             </div>
             <h1 className="text-2xl font-bold text-[#F2F7FF]">
@@ -250,7 +250,7 @@ export default function PinEntry() {
             </div>
 
             {notice && (
-              <div className="p-3 rounded-lg bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 text-[#5AA9FF] text-sm text-center">
+              <div className="p-3 rounded-lg bg-[#1054AE]/10 border border-[#1054AE]/30 text-[#F2F7FF] text-sm text-center">
                 {notice}
               </div>
             )}
@@ -292,7 +292,7 @@ export default function PinEntry() {
               <ArrowLeft className="w-4 h-4" />
               Back
             </button>
-            <Link href="/commander/login" className="text-[#86DAFF] hover:underline">
+            <Link href="/commander/login" className="text-[#F2F7FF] hover:underline">
               Switch Account
             </Link>
           </div>

@@ -16,7 +16,7 @@ export default function PromoCodesTab({ ctx }) {
       <>
         {promoCodesLoading ? (
           <div style={{ display: 'flex', justifyContent: 'center', padding: '60px 0' }}>
-            <Loader2 size={32} color="#5AA9FF" className="animate-spin" />
+            <Loader2 size={32} color="#F2F7FF" className="animate-spin" />
           </div>
         ) : promoCodes.length === 0 ? (
           <div style={{
@@ -37,7 +37,7 @@ export default function PromoCodesTab({ ctx }) {
               style={{
                 display: 'inline-flex', alignItems: 'center', gap: 6,
                 padding: '10px 24px', borderRadius: 8,
-                background: '#5AA9FF', color: '#fff',
+                background: '#1054AE', color: '#fff',
                 border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer',
                 opacity: seedingPromos ? 0.5 : 1,
               }}
@@ -65,16 +65,16 @@ export default function PromoCodesTab({ ctx }) {
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <span style={{
-                        background: 'rgba(90, 169, 255,0.15)', color: '#5AA9FF',
+                        background: 'rgba(16, 84, 174,0.15)', color: '#F2F7FF',
                         padding: '3px 10px', borderRadius: 6,
                         fontFamily: 'monospace', fontSize: 13, fontWeight: 700,
-                        border: '1px solid rgba(90, 169, 255,0.3)',
+                        border: '1px solid rgba(16, 84, 174,0.3)',
                       }}>{code.code}</span>
                       <span style={{
                         fontSize: 12, fontWeight: 700, padding: '2px 8px', borderRadius: 20,
-                        background: code.is_active ? 'rgba(90, 169, 255,0.15)' : '#2A4560',
-                        color: code.is_active ? '#5AA9FF' : '#9FB3C8',
-                        border: `1px solid ${code.is_active ? 'rgba(90, 169, 255,0.3)' : '#3A5873'}`,
+                        background: code.is_active ? '#1054AE' : '#2A4560',
+                        color: code.is_active ? '#FFFFFF' : '#BDD0E2',
+                        border: `1px solid ${code.is_active ? '#1054AE' : '#3A5873'}`,
                       }}>
                         {code.is_active ? 'Active' : 'Inactive'}
                       </span>
@@ -85,7 +85,7 @@ export default function PromoCodesTab({ ctx }) {
                       aria-label={`Toggle ${code.code}`}
                       style={{
                         background: 'none', border: 'none', padding: 4, cursor: 'pointer',
-                        color: code.is_active ? '#5AA9FF' : '#9FB3C8',
+                        color: code.is_active ? '#F2F7FF' : '#9FB3C8',
                       }}
                     >
                       {code.is_active ? <ToggleRight size={26} /> : <ToggleLeft size={26} />}
@@ -107,7 +107,7 @@ export default function PromoCodesTab({ ctx }) {
                       style={{
                         flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5,
                         padding: '9px 12px', borderRadius: 8,
-                        background: 'transparent', color: '#86DAFF',
+                        background: 'transparent', color: '#F2F7FF',
                         border: '1px solid #2A4560', fontSize: 12, fontWeight: 600, cursor: 'pointer',
                       }}
                     >

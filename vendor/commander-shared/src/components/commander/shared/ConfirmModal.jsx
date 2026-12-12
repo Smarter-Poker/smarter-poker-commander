@@ -157,8 +157,8 @@ export function useConfirmAction() {
 
     const colors = {
       danger: { bg: '#EF4444', border: '#EF444444', text: '#EF4444' },
-      warning: { bg: '#22D3EE', border: '#22D3EE44', text: '#22D3EE' },
-      info: { bg: '#1981EC', border: '#1981EC44', text: '#1981EC' },
+      warning: { bg: '#1054AE', border: '#1054AE44', text: '#F2F7FF' },
+      info: { bg: '#1054AE', border: '#1054AE44', text: '#F2F7FF' },
     };
     const c = colors[state.variant] || colors.danger;
     const safeTitle = toSafeText(state.title, '');

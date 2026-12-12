@@ -50,9 +50,9 @@ const FloorReadinessDiagnosticModal = dynamic(
 );
 
 const STATUS_BADGE = {
-    in_use: { bg: '#5AA9FF', label: 'Active' },
-    available: { bg: '#1981EC', label: 'Open' },
-    reserved: { bg: '#22D3EE', label: 'Reserved' },
+    in_use: { bg: '#1054AE', label: 'Active' },
+    available: { bg: '#1054AE', label: 'Open' },
+    reserved: { bg: '#1054AE', label: 'Reserved' },
     maintenance: { bg: '#6B7280', label: 'Maint.' } };
 
 // Full game type name mapping - never show abbreviations to dealers
@@ -116,8 +116,8 @@ function formatTime(seconds) {
 function getTimerColor(seconds) {
     if (seconds <= 0) return '#EF4444';
     if (seconds <= 300) return '#EF4444';   // < 5 min - red
-    if (seconds <= 900) return '#22D3EE';   // < 15 min - yellow
-    return '#5AA9FF';                       // ice blue
+    if (seconds <= 900) return '#1054AE';   // < 15 min - yellow
+    return '#1054AE';                       // ice blue
 }
 
 // ── Haptic feedback for tablet buttons ──
@@ -1555,7 +1555,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                             {venueName || ''}{venueName ? ' · ' : ''}TABLE {tNum}
                         </div>
                         {isTournamentTable(table) && (table.tournament?.name || table._tournamentData?.name) && (
-                            <div style={{ fontSize: sp(isFullscreen ? 16 : 12, 9), fontWeight: 900, color: '#22D3EE', letterSpacing: 0.5, marginBottom: 4, textShadow: '0 0 12px rgba(34, 211, 238,0.3)' }}>
+                            <div style={{ fontSize: sp(isFullscreen ? 16 : 12, 9), fontWeight: 900, color: '#F2F7FF', letterSpacing: 0.5, marginBottom: 4, textShadow: '0 0 12px rgba(16, 84, 174,0.3)' }}>
                                 {table.tournament?.name || table._tournamentData?.name}
                             </div>
                         )}
@@ -1566,7 +1566,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                             {formatStakes(game?.stakes || table.stakes)}
                         </div>
                         {table.table_purpose && (
-                            <div style={{ fontSize: sp(isFullscreen ? 11 : 9, 8), fontWeight: 800, marginTop: 6, padding: '2px 10px', borderRadius: 4, display: 'inline-block', letterSpacing: 1.5, textTransform: 'uppercase', background: isTournamentTable(table) ? 'rgba(34, 211, 238,0.25)' : table.table_purpose === 'must_move' ? 'rgba(34, 211, 238,0.3)' : 'rgba(25, 129, 236,0.25)', color: isTournamentTable(table) ? '#22D3EE' : table.table_purpose === 'must_move' ? '#22D3EE' : '#1981EC', border: `1px solid ${isTournamentTable(table) ? 'rgba(34, 211, 238,0.5)' : table.table_purpose === 'must_move' ? 'rgba(34, 211, 238,0.5)' : 'rgba(25, 129, 236,0.4)'}` }}>
+                            <div style={{ fontSize: sp(isFullscreen ? 11 : 9, 8), fontWeight: 800, marginTop: 6, padding: '2px 10px', borderRadius: 4, display: 'inline-block', letterSpacing: 1.5, textTransform: 'uppercase', background: isTournamentTable(table) ? 'rgba(16, 84, 174,0.25)' : table.table_purpose === 'must_move' ? 'rgba(16, 84, 174,0.3)' : 'rgba(16, 84, 174,0.25)', color: isTournamentTable(table) ? '#1054AE' : table.table_purpose === 'must_move' ? '#1054AE' : '#1054AE', border: `1px solid ${isTournamentTable(table) ? 'rgba(16, 84, 174,0.5)' : table.table_purpose === 'must_move' ? 'rgba(16, 84, 174,0.5)' : 'rgba(16, 84, 174,0.4)'}` }}>
                                 {isTournamentTable(table) ? 'Tournament' : table.table_purpose === 'must_move' ? 'Must Move' : 'Main Game'}
                             </div>
                         )}
@@ -1590,7 +1590,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                     background: 'rgba(36,37,38,0.9)',
                                     borderRadius: sp(12, 6),
                                     padding: `${sp(5, 2)} ${sp(10, 4)} ${sp(5, 2)} ${sp(5, 2)}`,
-                                    border: `2px solid ${isFullscreen ? 'rgba(25, 129, 236,0.8)' : 'rgba(25, 129, 236,0.6)'}`,
+                                    border: `2px solid ${isFullscreen ? 'rgba(16, 84, 174,0.8)' : 'rgba(16, 84, 174,0.6)'}`,
                                     backdropFilter: 'blur(6px)',
                                     minWidth: sp(isFullscreen ? 80 : 70, 30) }}>
                                     {/* D avatar circle */}
@@ -1606,7 +1606,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                             maxWidth: nameMaxWidth }}>
                                             {dealerName}
                                         </div>
-                                        <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), fontWeight: 700, color: '#1981EC', lineHeight: 1.2, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                                        <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), fontWeight: 700, color: '#F2F7FF', lineHeight: 1.2, textTransform: 'uppercase', letterSpacing: 0.5 }}>
                                             {isFullscreen ? 'Tap To Scan' : 'Dealer'}
                                         </div>
                                     </div>
@@ -1692,7 +1692,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                     borderRadius: sp(12, 6),
                                     padding: `${sp(5, 2)} ${sp(10, 4)} ${sp(5, 2)} ${sp(5, 2)}`,
                                     border: `2px solid ${isOccupied
-                                        ? (memberActive ? 'rgba(90, 169, 255,0.7)' : seat.taken?.membership_status ? 'rgba(239,68,68,0.5)' : 'rgba(25, 129, 236,0.5)')
+                                        ? (memberActive ? 'rgba(16, 84, 174,0.7)' : seat.taken?.membership_status ? 'rgba(239,68,68,0.5)' : 'rgba(16, 84, 174,0.5)')
                                         : 'rgba(62,64,66,0.6)'}`,
                                     backdropFilter: 'blur(6px)',
                                     minWidth: sp(isFullscreen ? 80 : 70, 30) }}>
@@ -1701,16 +1701,16 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                     width: avatarSize, height: avatarSize, borderRadius: '50%', flexShrink: 0,
                                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                                     background: isOccupied
-                                        ? 'linear-gradient(135deg, #1981EC 0%, #1565c0 100%)'
+                                        ? 'var(--sd-cobalt, #1054AE)'
                                         : 'rgba(255,255,255,0.06)',
                                     border: `2px solid ${isOccupied
-                                        ? (memberActive ? '#5AA9FF' : seat.taken?.membership_status ? '#EF4444' : '#1981EC')
+                                        ? (memberActive ? '#1054AE' : seat.taken?.membership_status ? '#EF4444' : '#1054AE')
                                         : 'rgba(62,64,66,0.5)'}`,
                                     overflow: 'hidden' }}>
                                     {isOccupied ? (
                                         <span style={{ fontSize: sp(isFullscreen ? 24 : 20, 9), fontWeight: 800, color: '#fff' }}>{firstName.charAt(0).toUpperCase()}</span>
                                     ) : (
-                                        <span style={{ fontSize: sp(isFullscreen ? 18 : 16, 8), fontWeight: 600, color: movingPlayer && isFullscreen ? '#5AA9FF' : '#BDD0E2' }}>{seat.number}</span>
+                                        <span style={{ fontSize: sp(isFullscreen ? 18 : 16, 8), fontWeight: 600, color: movingPlayer && isFullscreen ? '#F2F7FF' : '#BDD0E2' }}>{seat.number}</span>
                                     )}
                                     {/* Missed Blinds Sticker - overlays top-right of avatar */}
                                     {isOccupied && (seat.taken?.missed_blinds || 0) > 0 && (
@@ -1718,7 +1718,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                             position: 'absolute', top: -4, right: -4,
                                             width: sp(isFullscreen ? 22 : 18, 10), height: sp(isFullscreen ? 22 : 18, 10),
                                             borderRadius: '50%',
-                                            background: (seat.taken.missed_blinds >= 2) ? '#EF4444' : '#22D3EE',
+                                            background: (seat.taken.missed_blinds >= 2) ? '#EF4444' : '#1054AE',
                                             border: '2px solid #0A1829',
                                             display: 'flex', alignItems: 'center', justifyContent: 'center',
                                             fontSize: sp(isFullscreen ? 10 : 8, 6), fontWeight: 900, color: '#fff',
@@ -1732,7 +1732,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                 <div className="ca-seat__text" style={{ overflow: 'hidden', textAlign: isRightSide ? 'right' : 'left' }}>
                                     <div className="ca-seat__name" style={{
                                         fontSize, fontWeight: 600, lineHeight: 1.2,
-                                        color: isOccupied ? '#F2F7FF' : (movingPlayer && isFullscreen ? '#5AA9FF' : '#BDD0E2'),
+                                        color: isOccupied ? '#F2F7FF' : (movingPlayer && isFullscreen ? '#F2F7FF' : '#BDD0E2'),
                                         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                                         maxWidth: nameMaxWidth, position: 'relative' }}>
                                         {isOccupied ? fullName : (movingPlayer && isFullscreen ? 'Move Here' : 'Open')}
@@ -1740,12 +1740,12 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                     </div>
                                     {/* Session Status (Paused / Meal Break) */}
                                     {isOccupied && seat.taken?.session_status && seat.taken.session_status !== 'active' && (
-                                        <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), fontWeight: 700, color: seat.taken.session_status === 'meal_break' ? '#5AA9FF' : '#22D3EE', lineHeight: 1.2 }}>
+                                        <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), fontWeight: 700, color: seat.taken.session_status === 'meal_break' ? '#F2F7FF' : '#F2F7FF', lineHeight: 1.2 }}>
                                             {seat.taken.session_status === 'paused' ? 'Paused' : 'Meal Break'}
                                         </div>
                                     )}
                                     {!isOccupied && isFullscreen && (
-                                        <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), color: movingPlayer ? 'rgba(90, 169, 255,0.6)' : 'rgba(255,255,255,0.25)' }}>{movingPlayer ? 'Tap To Confirm' : 'Tap To Seat'}</div>
+                                        <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), color: movingPlayer ? 'rgba(16, 84, 174,0.6)' : 'rgba(255,255,255,0.25)' }}>{movingPlayer ? 'Tap To Confirm' : 'Tap To Seat'}</div>
                                     )}
                                     {timerText && (
                                         <div className="ca-seat__meta" style={{
@@ -1755,7 +1755,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                         </div>
                                     )}
                                     {isOccupied && seat.taken?.time_balance_minutes > 0 && (
-                                        <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), color: '#1981EC', fontWeight: 600 }}>
+                                        <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), color: '#F2F7FF', fontWeight: 600 }}>
                                             {Math.floor(seat.taken.time_balance_minutes / 60)}h Balance
                                         </div>
                                     )}
@@ -1800,9 +1800,9 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                 borderRadius: 10,
                                 fontSize: 13,
                                 fontWeight: 700,
-                                background: toast.type === 'success' ? 'rgba(90, 169, 255, 0.16)' : 'rgba(239, 68, 68, 0.18)',
-                                border: `1px solid ${toast.type === 'success' ? 'rgba(134, 218, 255, 0.5)' : 'rgba(248, 113, 113, 0.55)'}`,
-                                color: toast.type === 'success' ? '#86DAFF' : '#FCA5A5',
+                                background: toast.type === 'success' ? 'rgba(16, 84, 174, 0.16)' : 'rgba(239, 68, 68, 0.18)',
+                                border: `1px solid ${toast.type === 'success' ? 'rgba(16, 84, 174, 0.5)' : 'rgba(248, 113, 113, 0.55)'}`,
+                                color: toast.type === 'success' ? '#F2F7FF' : '#FCA5A5',
                             }}
                         >
                             {toast.text}
@@ -1825,7 +1825,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                 background: 'transparent', border: 'none', cursor: 'pointer', color: '#F2F7FF' }}
                         >
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                <Link2 size={16} color="#1981EC" aria-hidden="true" />
+                                <Link2 size={16} color="#1054AE" aria-hidden="true" />
                                 <span style={{ fontSize: 14, fontWeight: 700 }}>Tablet Assignment</span>
                             </div>
                             {showAssignPanel ? <ChevronUp size={16} color="#BDD0E2" aria-hidden="true" /> : <ChevronDown size={16} color="#BDD0E2" aria-hidden="true" />}
@@ -1856,7 +1856,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
 
                     {loading ? (
                         <div style={{ padding: '80px 0', textAlign: 'center' }}>
-                            <Loader2 size={32} color="#1981EC" style={{ animation: 'spin 1s linear infinite' }} />
+                            <Loader2 size={32} color="#1054AE" style={{ animation: 'spin 1s linear infinite' }} />
                         </div>
                     ) : tables.length === 0 ? (
                         <SatinPanel depth="raised" style={{ padding: 40, textAlign: 'center' }}>
@@ -1876,7 +1876,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                             {/* ACTIVE TOURNAMENT TABLES - amber section */}
                             {activeTournamentTables.length > 0 && (
                                 <>
-                                    <h2 style={{ fontSize: 15, fontWeight: 700, color: '#22D3EE', textTransform: 'uppercase', letterSpacing: 1, margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <h2 style={{ fontSize: 15, fontWeight: 700, color: '#F2F7FF', textTransform: 'uppercase', letterSpacing: 1, margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: 8 }}>
                                         <Trophy size={20} /> Tournament Tables ({activeTournamentTables.length})
                                     </h2>
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(400px, 100%), 1fr))', gap: 8, marginBottom: 16 }}>
@@ -1890,7 +1890,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                 <div key={table.id || tNum}
                                                     onClick={() => setFullscreenTable(table)}
                                                     style={{
-                                                        background: '#1a1a2e', border: '2px solid rgba(34, 211, 238,0.5)', borderRadius: 16,
+                                                        background: '#1a1a2e', border: '2px solid rgba(16, 84, 174,0.5)', borderRadius: 16,
                                                         cursor: 'pointer', overflow: 'hidden', transition: 'border-color 0.2s, transform 0.2s' }}>
 
                                                     {/* Tournament table heading */}
@@ -1943,7 +1943,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                 <div key={table.id || tNum}
                                                     onClick={() => setFullscreenTable(table)}
                                                     style={{
-                                                        background: '#1a1a2e', border: '2px solid rgba(25, 129, 236,0.3)', borderRadius: 16,
+                                                        background: '#1a1a2e', border: '2px solid rgba(16, 84, 174,0.3)', borderRadius: 16,
                                                         cursor: 'pointer', overflow: 'hidden', transition: 'border-color 0.2s, transform 0.2s' }}>
 
                                                     {/* Table header - game info bar */}
@@ -2034,7 +2034,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
 
             <InlineStyle css={`
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-        button:hover { border-color: rgba(25, 129, 236,0.4) !important; }
+        button:hover { border-color: rgba(16, 84, 174,0.4) !important; }
         @keyframes fullscreenIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
         @keyframes pulse { from { transform: scale(1); opacity: 1; } to { transform: scale(1.08); opacity: 0.85; } }
       `} />

@@ -172,9 +172,9 @@ const COMMANDER_JSON_LD = {
 
 function FeatureCard({ icon: Icon, title, description }) {
   return (
-    <div className="cmd-panel p-6 hover:border-[#1981EC]/40 transition-all">
-      <div className="w-12 h-12 rounded-xl flex items-center justify-center mb-4 bg-[#1981EC]/15">
-        <Icon size={24} className="text-[#86DAFF]" />
+    <div className="cmd-panel p-6 hover:border-[#1054AE]/40 transition-all">
+      <div className="w-12 h-12 rounded-xl flex items-center justify-center mb-4 bg-[#1054AE]/15">
+        <Icon size={24} className="text-[#F2F7FF]" />
       </div>
       <h3 className="text-lg font-semibold text-white mb-2">{title}</h3>
       <p className="text-[#BDD0E2] text-sm">{description}</p>
@@ -187,12 +187,12 @@ function PricingCard({ plan, highlighted, onAction }) {
     <div
       className={`cmd-device-sheet p-6 rounded-2xl border flex flex-col ${
         highlighted
-          ? 'border-[#1981EC] ring-2 ring-[#1981EC]/50 bg-[#0F2A3E]'
+          ? 'border-[#1054AE] ring-2 ring-[#1054AE]/50 bg-[#0F2A3E]'
           : 'border-[#445E77] bg-[#0F1D32]'
       }`}
     >
       {highlighted && (
-        <span className="self-start inline-block px-3 py-1 text-xs font-medium rounded-full bg-[#0C55C0]/20 text-[#86DAFF] mb-4">
+        <span className="self-start inline-block px-3 py-1 text-xs font-medium rounded-full bg-[#0C55C0]/20 text-[#F2F7FF] mb-4">
           Most Popular
         </span>
       )}
@@ -200,13 +200,13 @@ function PricingCard({ plan, highlighted, onAction }) {
       <div className="mt-2 mb-4">
         <span className="text-4xl font-bold text-white">{plan.price}</span>
         {plan.period && <span className="text-[#BDD0E2]">{plan.period}</span>}
-        {!COMMANDER_FREE_MODE && <div className="text-sm font-semibold text-[#86DAFF] mt-1">First Month $1</div>}
+        {!COMMANDER_FREE_MODE && <div className="text-sm font-semibold text-[#F2F7FF] mt-1">First Month $1</div>}
       </div>
       <p className="text-[#BDD0E2] mb-6 text-sm">{plan.description}</p>
       <ul className="space-y-3 mb-6 flex-1">
         {plan.features.map((feature, i) => (
           <li key={i} className="flex items-start gap-2 text-sm">
-            <Check size={18} className="text-[#5AA9FF] flex-shrink-0 mt-0.5" />
+            <Check size={18} className="text-[#F2F7FF] flex-shrink-0 mt-0.5" />
             <span className="text-[#A9BDD1]">{feature}</span>
           </li>
         ))}
@@ -223,7 +223,7 @@ function PricingCard({ plan, highlighted, onAction }) {
         </button>
         <Link
           href={`/commander/onboarding?plan=${encodeURIComponent(plan.tier)}`}
-          className="block text-center text-xs text-[#86DAFF] hover:underline py-1"
+          className="block text-center text-xs text-[#F2F7FF] hover:underline py-1"
         >
           Or Request A Guided Demo
         </Link>
@@ -334,8 +334,8 @@ export default function CommanderLanding() {
               <h2 id="commander-capabilities" className="sr-only">Club Commander Capabilities</h2>
               <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#445E77]">
                 <div className="p-8 text-center">
-                  <div className="w-14 h-14 rounded-xl flex items-center justify-center mx-auto mb-4 bg-[#1981EC]/15">
-                    <Users size={28} className="text-[#86DAFF]" />
+                  <div className="w-14 h-14 rounded-xl flex items-center justify-center mx-auto mb-4 bg-[#1054AE]/15">
+                    <Users size={28} className="text-[#F2F7FF]" />
                   </div>
                   <h3 className="text-lg font-semibold text-white mb-2">Waitlist Management</h3>
                   <p className="text-sm text-[#BDD0E2]">
@@ -343,8 +343,8 @@ export default function CommanderLanding() {
                   </p>
                 </div>
                 <div className="p-8 text-center">
-                  <div className="w-14 h-14 rounded-xl flex items-center justify-center mx-auto mb-4 bg-[#1981EC]/15">
-                    <Monitor size={28} className="text-[#86DAFF]" />
+                  <div className="w-14 h-14 rounded-xl flex items-center justify-center mx-auto mb-4 bg-[#1054AE]/15">
+                    <Monitor size={28} className="text-[#F2F7FF]" />
                   </div>
                   <h3 className="text-lg font-semibold text-white mb-2">Table Tracking</h3>
                   <p className="text-sm text-[#BDD0E2]">
@@ -352,8 +352,8 @@ export default function CommanderLanding() {
                   </p>
                 </div>
                 <div className="p-8 text-center">
-                  <div className="w-14 h-14 rounded-xl flex items-center justify-center mx-auto mb-4 bg-[#1981EC]/15">
-                    <Trophy size={28} className="text-[#86DAFF]" />
+                  <div className="w-14 h-14 rounded-xl flex items-center justify-center mx-auto mb-4 bg-[#1054AE]/15">
+                    <Trophy size={28} className="text-[#F2F7FF]" />
                   </div>
                   <h3 className="text-lg font-semibold text-white mb-2">Tournament System</h3>
                   <p className="text-sm text-[#BDD0E2]">
@@ -542,7 +542,7 @@ export default function CommanderLanding() {
                         aria-pressed={active}
                         className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 whitespace-nowrap border transition-colors ${
                           active
-                            ? 'bg-[#0C55C0] border-[#38BDF8] text-white'
+                            ? 'bg-[#0C55C0] border-[#1054AE] text-white'
                             : 'bg-[#0F1D32] border-[#445E77] text-[#BDD0E2] hover:text-white'
                         }`}
                       >
@@ -559,7 +559,7 @@ export default function CommanderLanding() {
                       const ActiveIcon = activeDemo.icon;
                       return (
                         <div className="w-11 h-11 rounded-xl bg-[#0C55C0]/20 flex items-center justify-center">
-                          <ActiveIcon className="w-6 h-6 text-[#86DAFF]" />
+                          <ActiveIcon className="w-6 h-6 text-[#F2F7FF]" />
                         </div>
                       );
                     })()}
@@ -568,7 +568,7 @@ export default function CommanderLanding() {
                   <ul className="space-y-2.5">
                     {activeDemo.bullets.map((bullet, idx) => (
                       <li key={idx} className="flex items-start gap-2.5 text-sm text-[#BDD0E2]">
-                        <Check className="w-4 h-4 text-[#5AA9FF] shrink-0 mt-0.5" />
+                        <Check className="w-4 h-4 text-[#F2F7FF] shrink-0 mt-0.5" />
                         <span>{bullet}</span>
                       </li>
                     ))}

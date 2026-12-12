@@ -98,7 +98,7 @@ test('a selected event and saved preset render the level and scheduled break wit
       await expect(clock.getByText('BREAK', {exact:true})).toBeVisible();
       await expect(clock.getByText(/^(7:00|6:5\d)$/)).toBeVisible();
     }
-    await expect(clock.getByText(/^(12:00|11:5\d|7:00|6:5\d)$/).first()).toHaveCSS('color', 'rgb(134, 218, 255)');
+    await expect(clock.getByText(/^(12:00|11:5\d|7:00|6:5\d)$/).first()).toHaveCSS('color', 'rgb(16, 84, 174)');
     await clock.close();
   }
   expect(writes.filter(p => p.endsWith('/clock') || p.includes('/displays/heartbeat'))).toEqual([]);
@@ -174,7 +174,7 @@ test('an unauthenticated wall clock renders the assigned public preset from the 
   await expect(page.getByText('Night Flight',{exact:true})).toBeVisible();
   const timer = page.getByRole('timer', {name:'Tournament Countdown'});
   await expect(timer).toHaveText('0:43');
-  await expect(timer).toHaveCSS('color','rgb(134, 218, 255)');
+  await expect(timer).toHaveCSS('color','rgb(16, 84, 174)');
   expect(writes.filter(path => path.endsWith('/clock'))).toEqual([]);
 });
 
@@ -199,7 +199,7 @@ test('changing the assigned preset in place updates an already open staff clock'
   const {state} = await screens(context, baseURL);
   await page.goto('/commander/tournaments/' + a + '/clock-display');
   const countdown = page.getByRole('timer', {name:'Tournament Countdown'});
-  await expect(countdown).toHaveCSS('color','rgb(134, 218, 255)');
+  await expect(countdown).toHaveCSS('color','rgb(16, 84, 174)');
   state.presetColor = '#FFFFFF';
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect(countdown).toHaveCSS('color','rgb(255, 255, 255)');
@@ -211,7 +211,7 @@ test('turning off preset rotation returns an already rotating screen to the cloc
   await page.clock.install();
   await page.goto('/commander/tournaments/' + a + '/clock-display');
   const countdown = page.getByRole('timer', {name:'Tournament Countdown'});
-  await expect(countdown).toHaveCSS('color','rgb(134, 218, 255)');
+  await expect(countdown).toHaveCSS('color','rgb(16, 84, 174)');
   await page.clock.runFor(5100);
   await expect(countdown).toHaveCount(0);
   state.presetId = 'silver';

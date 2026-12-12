@@ -135,8 +135,8 @@ export default function PromotionComplianceSettingsModal({
     >
       <div className="flex items-center justify-between gap-3 border-b border-[#2A4560] pb-3">
         <div className="flex items-center gap-2.5">
-          <div className="w-10 h-10 rounded-xl bg-[#0C55C0]/20 border border-[#38BDF8]/40 flex items-center justify-center shrink-0">
-            <ShieldCheck className="w-5 h-5 text-[#86DAFF]" aria-hidden="true" />
+          <div className="w-10 h-10 rounded-xl bg-[#0C55C0]/20 border border-[#1054AE]/40 flex items-center justify-center shrink-0">
+            <ShieldCheck className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
           </div>
           <div>
             <h3 id="promo-compliance-settings-title" className="text-base font-bold text-[#F2F7FF]">
@@ -175,7 +175,7 @@ export default function PromotionComplianceSettingsModal({
 
         {loading ? (
           <div className="flex justify-center py-8">
-            <Loader2 className="w-6 h-6 animate-spin text-[#86DAFF]" />
+            <Loader2 className="w-6 h-6 animate-spin text-[#F2F7FF]" />
           </div>
         ) : (
           <>
@@ -230,7 +230,7 @@ export default function PromotionComplianceSettingsModal({
 
             <SatinPanel depth="inset" className="p-3.5 space-y-3">
               <div className="flex items-center gap-2">
-                <RefreshCw className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" />
+                <RefreshCw className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
                 <h4 className="text-sm font-bold text-[#F2F7FF]">
                   Backup Jackpot Pool Auto-Seed
                 </h4>

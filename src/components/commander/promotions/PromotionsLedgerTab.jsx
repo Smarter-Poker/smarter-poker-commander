@@ -200,7 +200,7 @@ export default function PromotionsLedgerTab({ venueId, today }) {
         <SatinPanel as="section" depth="raised" style={{ padding: 14 }} aria-label="Promo Fund Solvency" data-testid="promo-fund-solvency">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
             <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
-              <ShieldCheck size={17} color={solvency.burn_warning ? '#FCA5A5' : '#86DAFF'} aria-hidden="true" />
+              <ShieldCheck size={17} color={solvency.burn_warning ? '#FCA5A5' : '#1054AE'} aria-hidden="true" />
               Promo Fund Solvency And Burn Rate
             </h2>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -211,9 +211,9 @@ export default function PromotionsLedgerTab({ venueId, today }) {
                   fontWeight: 700,
                   padding: '3px 10px',
                   borderRadius: 999,
-                  background: solvency.burn_warning ? 'rgba(239,68,68,0.18)' : 'rgba(90,169,255,0.15)',
-                  color: solvency.burn_warning ? '#FCA5A5' : '#86DAFF',
-                  border: `1px solid ${solvency.burn_warning ? 'rgba(239,68,68,0.45)' : 'rgba(90,169,255,0.4)'}`,
+                  background: solvency.burn_warning ? 'rgba(239,68,68,0.18)' : 'rgba(16, 84, 174,0.15)',
+                  color: solvency.burn_warning ? '#FCA5A5' : '#F2F7FF',
+                  border: `1px solid ${solvency.burn_warning ? 'rgba(239,68,68,0.45)' : 'rgba(16, 84, 174,0.4)'}`,
                 }}
               >
                 {solvency.status === 'critical'
@@ -260,7 +260,7 @@ export default function PromotionsLedgerTab({ venueId, today }) {
             </div>
             <div style={{ boxShadow: 'var(--sd-row-depth)', borderRadius: 10, padding: '10px 12px', background: '#0A182999' }}>
               <div style={{ fontSize: 12, color: 'var(--sd-silver)' }}>Net Fund Flow</div>
-              <div className="tabular-nums" style={{ fontSize: 18, fontWeight: 700, color: solvency.net_flow < 0 ? '#FCA5A5' : '#86DAFF' }}>
+              <div className="tabular-nums" style={{ fontSize: 18, fontWeight: 700, color: solvency.net_flow < 0 ? '#FCA5A5' : '#F2F7FF' }}>
                 {`${solvency.net_flow < 0 ? '-' : '+'}${money(Math.abs(solvency.net_flow))}`}
               </div>
               <div style={{ fontSize: 11, color: 'var(--sd-silver)' }}>Drops Minus Payouts</div>

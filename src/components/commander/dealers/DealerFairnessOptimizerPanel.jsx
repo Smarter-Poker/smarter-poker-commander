@@ -38,16 +38,16 @@ function getFairnessTone(score) {
   if (score >= 80) {
     return {
       label: 'Balanced',
-      textColor: '#5AA9FF',
-      borderColor: '#5AA9FF',
+      textColor: '#F2F7FF',
+      borderColor: '#F2F7FF',
       bgColor: '#132A42',
     };
   }
   if (score >= 60) {
     return {
       label: 'Watch',
-      textColor: '#22D3EE',
-      borderColor: '#22D3EE',
+      textColor: '#F2F7FF',
+      borderColor: '#F2F7FF',
       bgColor: '#132A42',
     };
   }
@@ -68,15 +68,15 @@ function formatTierLabel(tier) {
 function getTierBadgeStyle(tier) {
   if (tier === 'premium') {
     return {
-      borderColor: '#22D3EE',
-      color: '#22D3EE',
+      borderColor: '#F2F7FF',
+      color: '#F2F7FF',
       backgroundColor: '#132A42',
     };
   }
   if (tier === 'tournament') {
     return {
-      borderColor: '#5AA9FF',
-      color: '#86DAFF',
+      borderColor: '#F2F7FF',
+      color: '#F2F7FF',
       backgroundColor: '#0D192E',
     };
   }
@@ -296,7 +296,7 @@ export default function DealerFairnessOptimizerPanel({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2A4560] pb-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <Scale className="w-4 h-4 text-[#86DAFF] shrink-0" />
+            <Scale className="w-4 h-4 text-[#F2F7FF] shrink-0" />
             <h2 className="text-sm font-bold tracking-wide text-[#F2F7FF] uppercase">
               Fairness Optimizer
             </h2>
@@ -327,7 +327,7 @@ export default function DealerFairnessOptimizerPanel({
             onClick={() => fetchFairness()}
             disabled={loading}
             aria-label="Refresh Fairness Metrics"
-            className="inline-flex h-[40px] w-[40px] items-center justify-center rounded-lg border border-[#2A4560] bg-[#040D18] text-[#BDD0E2] hover:border-[#1981EC] hover:text-[#F2F7FF] disabled:opacity-50"
+            className="inline-flex h-[40px] w-[40px] items-center justify-center rounded-lg border border-[#2A4560] bg-[#040D18] text-[#BDD0E2] hover:border-[#1054AE] hover:text-[#F2F7FF] disabled:opacity-50"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
@@ -336,7 +336,7 @@ export default function DealerFairnessOptimizerPanel({
             type="button"
             onClick={handlePreviewOptimalPush}
             disabled={previewLoading || loading}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#38BDF8] bg-[#132A42] px-3.5 py-2 text-xs font-bold text-[#86DAFF] hover:bg-[#0C55C0] hover:text-[#FFFFFF] disabled:opacity-50"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#1054AE] bg-[#132A42] px-3.5 py-2 text-xs font-bold text-[#F2F7FF] hover:bg-[#0C55C0] hover:text-[#FFFFFF] disabled:opacity-50"
           >
             <Eye className="w-4 h-4 shrink-0" />
             <span>{previewLoading ? 'Calculating Push...' : 'Preview Optimal Push'}</span>
@@ -346,7 +346,7 @@ export default function DealerFairnessOptimizerPanel({
             type="button"
             onClick={handleApplyClick}
             disabled={!canApply}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#1981EC] px-4 py-2 text-xs font-bold text-[#FFFFFF] hover:bg-[#0C55C0] disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#1054AE] px-4 py-2 text-xs font-bold text-[#FFFFFF] hover:bg-[#0C55C0] disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Play className="w-4 h-4 shrink-0" />
             <span>{applying ? 'Applying Rotation...' : 'Apply Fair Rotation'}</span>
@@ -371,9 +371,9 @@ export default function DealerFairnessOptimizerPanel({
           role="status"
           className="mt-3 flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold"
           style={{
-            borderColor: toast.type === 'success' ? '#5AA9FF' : toast.type === 'error' ? '#DC2626' : '#22D3EE',
+            borderColor: toast.type === 'success' ? '#1054AE' : toast.type === 'error' ? '#DC2626' : '#1054AE',
             backgroundColor: toast.type === 'success' ? '#132A42' : toast.type === 'error' ? '#2A0A0A' : '#132A42',
-            color: toast.type === 'success' ? '#F2F7FF' : toast.type === 'error' ? '#F2F7FF' : '#86DAFF',
+            color: toast.type === 'success' ? '#F2F7FF' : toast.type === 'error' ? '#F2F7FF' : '#F2F7FF',
           }}
         >
           <span>{toast.text}</span>
@@ -399,7 +399,7 @@ export default function DealerFairnessOptimizerPanel({
 
       {/* Inline Confirmation Fallback When Parent Does Not Supply ConfirmModal */}
       {pendingInlineConfirm && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#22D3EE] bg-[#132A42] px-3.5 py-2.5">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#1054AE] bg-[#132A42] px-3.5 py-2.5">
           <div className="text-xs font-semibold text-[#F2F7FF]">
             Confirm Applying Fair Rotation Across {previewAssignments.length} {previewAssignments.length === 1 ? 'Table' : 'Tables'}
             {previewBreaks.length > 0 ? ` And Moving ${previewBreaks.length} Overdue ${previewBreaks.length === 1 ? 'Dealer' : 'Dealers'} To Break` : ''}?
@@ -416,7 +416,7 @@ export default function DealerFairnessOptimizerPanel({
               type="button"
               onClick={executeApplyPush}
               disabled={applying}
-              className="min-h-[34px] rounded-lg bg-[#1981EC] px-3 py-1 text-xs font-bold text-[#FFFFFF] hover:bg-[#0C55C0] disabled:opacity-50"
+              className="min-h-[34px] rounded-lg bg-[#1054AE] px-3 py-1 text-xs font-bold text-[#FFFFFF] hover:bg-[#0C55C0] disabled:opacity-50"
             >
               Confirm Apply
             </button>
@@ -445,7 +445,7 @@ export default function DealerFairnessOptimizerPanel({
           className="p-3 text-base lg:text-lg"
           labelFirst label="Overdue Breaks"
           value={loading ? '--' : overdueBreakCount}
-          color={overdueBreakCount > 0 ? '#DC2626' : '#5AA9FF'}
+          color={overdueBreakCount > 0 ? '#DC2626' : '#1054AE'}
           footer={<span className="text-sm text-[#BDD0E2]">Max {asNumber(policy?.maxConsecutiveDowns, 3)} Consecutive Downs</span>}
         />
         <CommanderMetricCard
@@ -465,13 +465,13 @@ export default function DealerFairnessOptimizerPanel({
       {/* Break-Compliance & Fairness Alerts */}
       <div className="mt-4">
         <div className="mb-2 flex items-center gap-1.5 text-xs font-bold tracking-wider text-[#9FB3C8] uppercase">
-          <ShieldAlert className="w-3.5 h-3.5 text-[#22D3EE]" />
+          <ShieldAlert className="w-3.5 h-3.5 text-[#F2F7FF]" />
           <span>Break-Compliance Alerts</span>
         </div>
 
         {imbalanceAlerts.length === 0 ? (
-          <div className="flex items-center gap-2 rounded-xl border border-[#5AA9FF] bg-[#132A42] px-3.5 py-2.5 text-xs font-semibold text-[#F2F7FF]">
-            <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] shrink-0" />
+          <div className="flex items-center gap-2 rounded-xl border border-[#1054AE] bg-[#132A42] px-3.5 py-2.5 text-xs font-semibold text-[#F2F7FF]">
+            <CheckCircle2 className="w-4 h-4 text-[#F2F7FF] shrink-0" />
             <span>All Active Dealers Are Within Break Compliance And Fairness Thresholds</span>
           </div>
         ) : (
@@ -483,7 +483,7 @@ export default function DealerFairnessOptimizerPanel({
                   key={`${alert?.type || 'alert'}-${alert?.dealer_id || idx}`}
                   className="flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold"
                   style={{
-                    borderColor: isCritical ? '#DC2626' : '#22D3EE',
+                    borderColor: isCritical ? '#DC2626' : '#1054AE',
                     backgroundColor: isCritical ? '#2A0A0A' : '#132A42',
                     color: '#F2F7FF',
                   }}
@@ -491,7 +491,7 @@ export default function DealerFairnessOptimizerPanel({
                   <div className="flex items-center gap-2 min-w-0">
                     <AlertTriangle
                       className="w-4 h-4 shrink-0"
-                      style={{ color: isCritical ? '#DC2626' : '#22D3EE' }}
+                      style={{ color: isCritical ? '#DC2626' : '#F2F7FF' }}
                     />
                     <span className="truncate">{alert?.message || 'Fairness Alert'}</span>
                   </div>
@@ -499,8 +499,8 @@ export default function DealerFairnessOptimizerPanel({
                     className="shrink-0 rounded px-2 py-0.5 text-[11px] font-bold uppercase"
                     style={{
                       backgroundColor: '#040D18',
-                      color: isCritical ? '#DC2626' : '#22D3EE',
-                      border: `1px solid ${isCritical ? '#DC2626' : '#22D3EE'}`,
+                      color: isCritical ? '#DC2626' : '#F2F7FF',
+                      border: `1px solid ${isCritical ? '#DC2626' : '#1054AE'}`,
                     }}
                   >
                     {isCritical ? 'Break Overdue' : 'Imbalance'}
@@ -514,16 +514,16 @@ export default function DealerFairnessOptimizerPanel({
 
       {/* Optimal Push Preview Section */}
       {showPreview && (
-        <div className="mt-4 rounded-xl border border-[#1981EC] bg-[#040D18] p-3.5">
+        <div className="mt-4 rounded-xl border border-[#1054AE] bg-[#040D18] p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2A4560] pb-2.5">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-bold tracking-wider text-[#86DAFF] uppercase">
+              <span className="text-xs font-bold tracking-wider text-[#F2F7FF] uppercase">
                 Optimal Push Schedule Preview
               </span>
               <span className="inline-flex items-center gap-1 rounded-md border border-[#2A4560] bg-[#0D192E] px-2 py-0.5 text-xs font-bold text-[#F2F7FF]">
                 <span>{fairnessScore}</span>
-                <ArrowRight className="w-3 h-3 text-[#22D3EE]" />
-                <span style={{ color: scoreDelta >= 0 ? '#5AA9FF' : '#22D3EE' }}>
+                <ArrowRight className="w-3 h-3 text-[#F2F7FF]" />
+                <span style={{ color: scoreDelta >= 0 ? '#F2F7FF' : '#F2F7FF' }}>
                   {projectedScore}
                 </span>
                 <span className="text-[#9FB3C8]">Projected Score</span>
@@ -540,7 +540,7 @@ export default function DealerFairnessOptimizerPanel({
 
           {previewBreaks.length > 0 && (
             <div className="mt-3">
-              <div className="mb-1.5 text-xs font-bold text-[#22D3EE] uppercase">
+              <div className="mb-1.5 text-xs font-bold text-[#F2F7FF] uppercase">
                 Mandatory Breaks ({previewBreaks.length})
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
@@ -553,7 +553,7 @@ export default function DealerFairnessOptimizerPanel({
                       <div className="font-bold text-[#FFFFFF] truncate">{br.dealer_name}</div>
                       <div className="text-[#BDD0E2]">{br.reason}</div>
                     </div>
-                    <Coffee className="w-4 h-4 text-[#22D3EE] shrink-0" />
+                    <Coffee className="w-4 h-4 text-[#F2F7FF] shrink-0" />
                   </div>
                 ))}
               </div>
@@ -561,7 +561,7 @@ export default function DealerFairnessOptimizerPanel({
           )}
 
           <div className="mt-3">
-            <div className="mb-1.5 text-xs font-bold text-[#86DAFF] uppercase">
+            <div className="mb-1.5 text-xs font-bold text-[#F2F7FF] uppercase">
               Recommended Table Assignments ({previewAssignments.length})
             </div>
             {previewAssignments.length === 0 ? (
@@ -597,7 +597,7 @@ export default function DealerFairnessOptimizerPanel({
           </div>
 
           {unassignedTables.length > 0 && (
-            <div className="mt-3 rounded-lg border border-[#22D3EE] bg-[#132A42] px-3 py-2 text-xs font-semibold text-[#F2F7FF]">
+            <div className="mt-3 rounded-lg border border-[#1054AE] bg-[#132A42] px-3 py-2 text-xs font-semibold text-[#F2F7FF]">
               Unassigned Active Tables ({unassignedTables.length}):{' '}
               {unassignedTables.map((t) => `Table ${t.table_number}`).join(', ')}
             </div>
@@ -659,7 +659,7 @@ export default function DealerFairnessOptimizerPanel({
                         {asNumber(row.total_downs, 0)}
                       </td>
                       <td className="px-3 py-2.5 text-right">
-                        <span className="font-bold text-[#86DAFF]">
+                        <span className="font-bold text-[#F2F7FF]">
                           {asNumber(row.premium_downs, 0)}
                         </span>
                         <span className="ml-1 text-[11px] text-[#7F97B0]">
@@ -684,7 +684,7 @@ export default function DealerFairnessOptimizerPanel({
                             Break Overdue
                           </span>
                         ) : isOnBreak ? (
-                          <span className="inline-flex items-center gap-1 rounded-md border border-[#22D3EE] bg-[#132A42] px-2 py-0.5 text-[11px] font-bold text-[#22D3EE]">
+                          <span className="inline-flex items-center gap-1 rounded-md border border-[#1054AE] bg-[#132A42] px-2 py-0.5 text-[11px] font-bold text-[#F2F7FF]">
                             <Coffee className="w-3 h-3" />
                             On Break
                           </span>
@@ -693,8 +693,8 @@ export default function DealerFairnessOptimizerPanel({
                             Off Duty
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 rounded-md border border-[#5AA9FF] bg-[#132A42] px-2 py-0.5 text-[11px] font-bold text-[#F2F7FF]">
-                            <CheckCircle2 className="w-3 h-3 text-[#5AA9FF]" />
+                          <span className="inline-flex items-center gap-1 rounded-md border border-[#1054AE] bg-[#132A42] px-2 py-0.5 text-[11px] font-bold text-[#F2F7FF]">
+                            <CheckCircle2 className="w-3 h-3 text-[#F2F7FF]" />
                             Compliant
                           </span>
                         )}

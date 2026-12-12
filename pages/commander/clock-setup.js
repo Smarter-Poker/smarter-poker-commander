@@ -26,19 +26,19 @@ import { playSoundPack } from '../../src/lib/commander/soundEngine';
 const DEFAULT_THEME = {
     background: '#0D192E',
     text: '#FFFFFF',
-    accent: '#1981EC',
+    accent: '#1054AE',
     blinds: '#FFFFFF',
     headerBg: 'rgba(0,0,0,0.3)'
 };
 
 const DEFAULT_DISPLAY_OPTIONS = {
     chip_denominations: [
-        { value: 25, color: '#5AA9FF', label: '25' },
+        { value: 25, color: '#F2F7FF', label: '25' },
         { value: 100, color: '#000000', label: '100' },
-        { value: 500, color: '#1981EC', label: '500' },
+        { value: 500, color: '#F2F7FF', label: '500' },
         { value: 1000, color: '#FFFFFF', label: '1,000' },
         { value: 5000, color: '#EF4444', label: '5,000' },
-        { value: 25000, color: '#86DAFF', label: '25,000' },
+        { value: 25000, color: '#F2F7FF', label: '25,000' },
     ],
     sound_pack: 'classic',
     show_prize_pool: true,
@@ -69,11 +69,11 @@ const SOUND_PACKS = [
 ];
 
 const STARTER_THEMES = [
-    { name: 'Midnight Blue', theme: { background: '#0D192E', text: '#FFFFFF', accent: '#1981EC', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
-    { name: 'Classic Navy', theme: { background: '#122B46', text: '#FFFFFF', accent: '#5AA9FF', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
-    { name: 'Royal Blue', theme: { background: '#07377E', text: '#FFFFFF', accent: '#86DAFF', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
+    { name: 'Midnight Blue', theme: { background: '#0D192E', text: '#FFFFFF', accent: '#1054AE', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
+    { name: 'Classic Navy', theme: { background: '#122B46', text: '#FFFFFF', accent: '#1054AE', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
+    { name: 'Royal Blue', theme: { background: '#07377E', text: '#FFFFFF', accent: '#1054AE', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
     { name: 'Crimson Red', theme: { background: '#2A0A0A', text: '#FFFFFF', accent: '#EF4444', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
-    { name: 'Ice Elite', theme: { background: '#0A1829', text: '#FFFFFF', accent: '#86DAFF', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
+    { name: 'Ice Elite', theme: { background: '#0A1829', text: '#FFFFFF', accent: '#1054AE', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
     { name: 'Stealth Black', theme: { background: '#000000', text: '#FFFFFF', accent: '#BDD0E2', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
 ];
 
@@ -364,7 +364,7 @@ export default function ClockSetup() {
             <CommanderLayout title="Clock Setup | Commander" backHref="/commander/dashboard?card=tournaments">
                 <SEOHead title="Commander - Clock Setup" description="Tournament clock display presets" noindex={true} />
                 <div style={{ minHeight: '100vh', background: '#040D18', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+                    <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
                 </div>
             </CommanderLayout>
         );
@@ -410,7 +410,7 @@ export default function ClockSetup() {
                                 style={inputStyle}
                             />
                             <label style={{ ...labelStyle, marginTop: 12, display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                                <input type="checkbox" checked={formDefault} onChange={e => setFormDefault(e.target.checked)} style={{ accentColor: '#1981EC' }} />
+                                <input type="checkbox" checked={formDefault} onChange={e => setFormDefault(e.target.checked)} style={{ accentColor: '#1054AE' }} />
                                 Set As Default Preset
                             </label>
                         </div>
@@ -517,11 +517,11 @@ export default function ClockSetup() {
                                 ].map(({ key, label }) => (
                                     <label key={key} style={{
                                         display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 8,
-                                        background: formDisplay[key] ? 'rgba(25, 129, 236,0.12)' : 'rgba(255,255,255,0.03)',
-                                        border: `1px solid ${formDisplay[key] ? 'rgba(25, 129, 236,0.35)' : 'rgba(255,255,255,0.08)'}`,
+                                        background: formDisplay[key] ? 'rgba(16, 84, 174,0.12)' : 'rgba(255,255,255,0.03)',
+                                        border: `1px solid ${formDisplay[key] ? 'rgba(16, 84, 174,0.35)' : 'rgba(255,255,255,0.08)'}`,
                                         cursor: 'pointer', transition: 'all 0.2s'
                                     }}>
-                                        <input type="checkbox" checked={Boolean(formDisplay[key])} onChange={e => setFormDisplay({ ...formDisplay, [key]: e.target.checked })} style={{ accentColor: '#1981EC' }} />
+                                        <input type="checkbox" checked={Boolean(formDisplay[key])} onChange={e => setFormDisplay({ ...formDisplay, [key]: e.target.checked })} style={{ accentColor: '#1054AE' }} />
                                         <span style={{ fontSize: 12, fontWeight: 500 }}>{label}</span>
                                     </label>
                                 ))}
@@ -532,7 +532,7 @@ export default function ClockSetup() {
                         <div style={panelStyle}>
                             <p style={sectionTitle}>Screen Cycling</p>
                             <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, cursor: 'pointer' }}>
-                                <input type="checkbox" checked={Boolean(formDisplay.screen_cycle_enabled)} onChange={e => setFormDisplay({ ...formDisplay, screen_cycle_enabled: e.target.checked })} style={{ accentColor: '#1981EC' }} />
+                                <input type="checkbox" checked={Boolean(formDisplay.screen_cycle_enabled)} onChange={e => setFormDisplay({ ...formDisplay, screen_cycle_enabled: e.target.checked })} style={{ accentColor: '#1054AE' }} />
                                 <span style={{ fontSize: 13, fontWeight: 500 }}>Auto-Rotate Between Display Screens</span>
                             </label>
                             {formDisplay.screen_cycle_enabled && (
@@ -569,7 +569,7 @@ export default function ClockSetup() {
                                             const ok = playTestSound(formDisplay.sound_pack || 'classic');
                                             if (!ok) setToast({ type: 'error', text: 'Audio Playback Unavailable In This Browser.' });
                                         }}
-                                        style={{ ...btnSecondary, whiteSpace: 'nowrap', color: '#86DAFF', borderColor: '#2A4560' }}
+                                        style={{ ...btnSecondary, whiteSpace: 'nowrap', color: '#F2F7FF', borderColor: '#2A4560' }}
                                     >
                                         <Volume2 size={15} /> Test Sound
                                     </button>
@@ -583,8 +583,8 @@ export default function ClockSetup() {
                                     { key: 'voice_announcements', label: 'Voice PA Announcements' },
                                 ].map(({ key, label }) => (
                                     <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
-                                        <input type="checkbox" checked={Boolean(formDisplay[key])} onChange={e => setFormDisplay({ ...formDisplay, [key]: e.target.checked })} style={{ accentColor: '#1981EC' }} />
-                                        {formDisplay[key] ? <Volume2 size={14} color="#1981EC" /> : <VolumeX size={14} color="#9FB3C8" />}
+                                        <input type="checkbox" checked={Boolean(formDisplay[key])} onChange={e => setFormDisplay({ ...formDisplay, [key]: e.target.checked })} style={{ accentColor: '#1054AE' }} />
+                                        {formDisplay[key] ? <Volume2 size={14} color="#F2F7FF" /> : <VolumeX size={14} color="#9FB3C8" />}
                                         {label}
                                     </label>
                                 ))}
@@ -592,8 +592,8 @@ export default function ClockSetup() {
 
                             <p style={{ ...sectionTitle, marginTop: 16 }}>Display Protection</p>
                             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
-                                <input type="checkbox" checked={Boolean(formDisplay.burn_in_prevention)} onChange={e => setFormDisplay({ ...formDisplay, burn_in_prevention: e.target.checked })} style={{ accentColor: '#1981EC' }} />
-                                <MonitorPlay size={14} color={formDisplay.burn_in_prevention ? '#1981EC' : '#9FB3C8'} />
+                                <input type="checkbox" checked={Boolean(formDisplay.burn_in_prevention)} onChange={e => setFormDisplay({ ...formDisplay, burn_in_prevention: e.target.checked })} style={{ accentColor: '#1054AE' }} />
+                                <MonitorPlay size={14} color={formDisplay.burn_in_prevention ? '#1054AE' : '#9FB3C8'} />
                                 Burn-In Prevention (Subtle Pixel Shift For OLED/Plasma TVs)
                             </label>
                         </div>
@@ -730,7 +730,7 @@ export default function ClockSetup() {
                         <div data-tour="cs-list">
                             {loading ? (
                                 <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}>
-                                    <Loader2 size={24} className="animate-spin" color="#1981EC" />
+                                    <Loader2 size={24} className="animate-spin" color="#F2F7FF" />
                                 </div>
                             ) : !loadError && presets.length === 0 ? (
                                 <div style={{ ...panelStyle, textAlign: 'center', padding: 40 }}>
@@ -756,13 +756,13 @@ export default function ClockSetup() {
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                                     {presets.map(preset => (
                                         <div key={preset.id} style={{ ...panelStyle, padding: 0, overflow: 'hidden', display: 'flex', alignItems: 'stretch' }}>
-                                            <div style={{ width: 6, background: preset.theme?.accent || '#1981EC', flexShrink: 0 }} />
+                                            <div style={{ width: 6, background: preset.theme?.accent || '#1054AE', flexShrink: 0 }} />
                                             <div style={{ flex: 1, padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                                                 <div style={{
                                                     width: 44, height: 44, borderRadius: 10, flexShrink: 0,
                                                     background: preset.theme?.background || '#0D192E',
                                                     display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                                    border: `2px solid ${preset.theme?.accent || '#1981EC'}50`
+                                                    border: `2px solid ${preset.theme?.accent || '#1054AE'}50`
                                                 }}>
                                                     <span style={{ fontSize: 16, fontWeight: 800, fontFamily: 'monospace', color: preset.theme?.text || '#fff' }}>12</span>
                                                 </div>
@@ -770,7 +770,7 @@ export default function ClockSetup() {
                                                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                                                         <p style={{ fontSize: 15, fontWeight: 600, margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{preset.name}</p>
                                                         {preset.is_default && (
-                                                            <span style={{ fontSize: 12, fontWeight: 700, color: '#22D3EE', background: 'rgba(34, 211, 238,0.12)', padding: '2px 8px', borderRadius: 4, textTransform: 'uppercase' }}>Default</span>
+                                                            <span style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF', background: 'rgba(16, 84, 174,0.12)', padding: '2px 8px', borderRadius: 4, textTransform: 'uppercase' }}>Default</span>
                                                         )}
                                                     </div>
                                                     <p style={{ fontSize: 12, color: '#9FB3C8', margin: '2px 0 0' }}>
@@ -788,7 +788,7 @@ export default function ClockSetup() {
                                                             onClick={() => handleSetDefault(preset)}
                                                             disabled={settingDefaultId === preset.id}
                                                             title="Set As Default"
-                                                            style={{ ...iconBtn, padding: '6px 10px', gap: 4, fontSize: 12, color: '#22D3EE' }}
+                                                            style={{ ...iconBtn, padding: '6px 10px', gap: 4, fontSize: 12, color: '#F2F7FF' }}
                                                         >
                                                             {settingDefaultId === preset.id ? <Loader2 size={14} className="animate-spin" /> : <Star size={14} />}
                                                             Set Default
@@ -799,7 +799,7 @@ export default function ClockSetup() {
                                                         disabled={!previewTournamentId}
                                                         title="Preview Live TV Clock"
                                                         aria-label="Preview Live Clock"
-                                                        style={{ ...iconBtn, color: '#86DAFF' }}
+                                                        style={{ ...iconBtn, color: '#F2F7FF' }}
                                                     >
                                                         <ExternalLink size={14} />
                                                     </button>
@@ -846,7 +846,7 @@ export default function ClockSetup() {
                 <div style={{
                     position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
                     padding: '12px 20px', borderRadius: 12,
-                    background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+                    background: toast.type === 'success' ? '#1054AE' : '#EF4444',
                     color: '#fff', fontSize: 13, fontWeight: 600,
                     boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
                     display: 'flex', alignItems: 'center', gap: 8,
@@ -882,7 +882,7 @@ const inputStyle = {
 };
 const btnPrimary = {
     display: 'flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 8,
-    border: 'none', background: '#1981EC', color: '#fff', fontSize: 13, fontWeight: 600,
+    border: 'none', background: '#1054AE', color: '#fff', fontSize: 13, fontWeight: 600,
     cursor: 'pointer', fontFamily: 'var(--font-inter), sans-serif'
 };
 const btnSecondary = {

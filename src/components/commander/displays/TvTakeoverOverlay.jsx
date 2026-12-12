@@ -23,10 +23,10 @@ import InlineStyle from '../shared/InlineStyle';
 const KIND_THEMES = {
   high_hand: {
     label: 'High Hand Winner',
-    accent: '#22D3EE',
-    border: '#22D3EE',
-    badgeBg: 'rgba(34, 211, 238, 0.16)',
-    glow: '0 0 80px rgba(34, 211, 238, 0.32)',
+    accent: '#1054AE',
+    border: '#1054AE',
+    badgeBg: 'rgba(16, 84, 174, 0.16)',
+    glow: '0 0 80px rgba(16, 84, 174, 0.32)',
     Icon: Trophy,
   },
   bbj: {
@@ -39,18 +39,18 @@ const KIND_THEMES = {
   },
   break: {
     label: 'Tournament Break',
-    accent: '#86DAFF',
-    border: '#1981EC',
-    badgeBg: 'rgba(25, 129, 236, 0.2)',
-    glow: '0 0 80px rgba(25, 129, 236, 0.32)',
+    accent: '#1054AE',
+    border: '#1054AE',
+    badgeBg: 'rgba(16, 84, 174, 0.2)',
+    glow: '0 0 80px rgba(16, 84, 174, 0.32)',
     Icon: Clock,
   },
   announcement: {
     label: 'Room Announcement',
-    accent: '#1981EC',
-    border: '#22D3EE',
-    badgeBg: 'rgba(25, 129, 236, 0.2)',
-    glow: '0 0 80px rgba(34, 211, 238, 0.28)',
+    accent: '#1054AE',
+    border: '#1054AE',
+    badgeBg: 'rgba(16, 84, 174, 0.2)',
+    glow: '0 0 80px rgba(16, 84, 174, 0.28)',
     Icon: Megaphone,
   },
 };
@@ -238,7 +238,7 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
 
             {/* Footer Countdown Pill */}
             <div className="mt-2 inline-flex items-center gap-2.5 px-5 py-2 rounded-full bg-[#132A42] border border-[#445E77]">
-              <Clock className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+              <Clock className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
               <span className="text-lg font-bold text-[#DCE8F5] tabular-nums">
                 Returning To Live Board In {secondsLeft}s
               </span>

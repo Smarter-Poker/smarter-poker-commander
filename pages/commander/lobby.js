@@ -59,11 +59,11 @@ function tableOccupancy(t) {
 }
 
 const GAME_COLORS = {
-  NLH: '#1981EC',
-  PLO: '#5AA9FF',
-  MIXED: '#22D3EE',
+  NLH: '#1054AE',
+  PLO: '#1054AE',
+  MIXED: '#1054AE',
   OMAHA: '#EF4444',
-  STUD: '#5AA9FF',
+  STUD: '#1054AE',
   CASH: '#BDD0E2'
 };
 
@@ -72,7 +72,7 @@ function getGameColor(name) {
   for (const [key, color] of Object.entries(GAME_COLORS)) {
     if (upper.includes(key)) return color;
   }
-  return '#1981EC';
+  return '#1054AE';
 }
 
 export default function LobbyDisplay() {
@@ -326,7 +326,7 @@ export default function LobbyDisplay() {
                   aria-pressed={lang === c}
                   className={`px-3 py-1 rounded-lg text-xs font-bold ${
                     lang === c
-                      ? 'bg-[#040D18] text-[#86DAFF] border border-[#86DAFF]'
+                      ? 'bg-[#040D18] text-[#F2F7FF] border border-[#1054AE]'
                       : 'text-white/80 border border-transparent'
                   }`}
                 >
@@ -356,7 +356,7 @@ export default function LobbyDisplay() {
             {loading ? (
               <div className="h-full flex items-center justify-center">
                 <div className="text-center">
-                  <Loader2 className="w-10 h-10 text-[#86DAFF] animate-spin mx-auto mb-3" />
+                  <Loader2 className="w-10 h-10 text-[#F2F7FF] animate-spin mx-auto mb-3" />
                   <p className="text-lg text-[#BDD0E2]">{t(lang, 'loadingLiveGames', 'Loading Live Games...')}</p>
                 </div>
               </div>
@@ -381,7 +381,7 @@ export default function LobbyDisplay() {
                           <div className="w-4 h-4 rounded-full" style={{ backgroundColor: color }} />
                           <h2 className="text-xl font-bold text-white">{gameName}</h2>
                           {waitingForGame > 0 && (
-                            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#22D3EE]/20 text-[#22D3EE] border border-[#22D3EE]/40">
+                            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#1054AE]/20 text-[#F2F7FF] border border-[#1054AE]/40">
                               {waitingForGame} {t(lang, 'waiting', 'Waiting')}
                             </span>
                           )}
@@ -413,11 +413,11 @@ export default function LobbyDisplay() {
                                 <span className="text-lg font-bold text-white w-24">Table {tNum}</span>
                                 <div className="flex gap-1.5">
                                   {Array.from({ length: max }).map((_, i) => (
-                                    <div key={i} className={`w-3.5 h-3.5 rounded-full ${i < occupied ? 'bg-[#86DAFF]' : 'bg-white/15'}`} />
+                                    <div key={i} className={`w-3.5 h-3.5 rounded-full ${i < occupied ? 'bg-[#1054AE]' : 'bg-white/15'}`} />
                                   ))}
                                 </div>
                               </div>
-                              <span className={`text-sm font-semibold tabular-nums ${open > 0 ? 'text-[#5AA9FF]' : 'text-[#BDD0E2]/60'}`}>
+                              <span className={`text-sm font-semibold tabular-nums ${open > 0 ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]/60'}`}>
                                 {occupied}/{max}
                               </span>
                             </div>
@@ -437,15 +437,15 @@ export default function LobbyDisplay() {
               {/* Live High Hand Banner */}
               <div className="p-4 border-b border-[#445E77]/60 bg-[#0C55C0]/15">
                 <div className="flex items-center gap-2 mb-2">
-                  <Trophy className="w-4 h-4 text-[#22D3EE]" />
-                  <h3 className="text-xs font-bold text-[#22D3EE] uppercase tracking-wider">{t(lang, 'currentHighHand', 'Current High Hand')}</h3>
+                  <Trophy className="w-4 h-4 text-[#F2F7FF]" />
+                  <h3 className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">{t(lang, 'currentHighHand', 'Current High Hand')}</h3>
                 </div>
                 {highHand ? (
-                  <div className="rounded-xl bg-[#040D18] border border-[#22D3EE]/40 p-3">
+                  <div className="rounded-xl bg-[#040D18] border border-[#1054AE]/40 p-3">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-base font-bold text-white truncate">{highHand.notes || highHand.cards || 'Qualifying Hand'}</p>
                       {highHand.prize_amount && (
-                        <span className="text-base font-bold text-[#5AA9FF] flex-shrink-0">
+                        <span className="text-base font-bold text-[#F2F7FF] flex-shrink-0">
                           ${Number(highHand.prize_amount).toLocaleString()}
                         </span>
                       )}
@@ -462,7 +462,7 @@ export default function LobbyDisplay() {
               {/* Waitlist Depth (Scoped By Game + Stakes) */}
               <div className="p-4 border-b border-[#445E77]/60">
                 <div className="flex items-center gap-2 mb-3">
-                  <Users className="w-4 h-4 text-[#86DAFF]" />
+                  <Users className="w-4 h-4 text-[#F2F7FF]" />
                   <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">{t(lang, 'waitlist', 'Waitlist')}</h3>
                 </div>
                 {Object.keys(waitlists).length === 0 ? (
@@ -472,7 +472,7 @@ export default function LobbyDisplay() {
                     {Object.entries(waitlists).map(([game, count]) => (
                       <div key={game} className="flex items-center justify-between px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77]/50">
                         <span className="text-sm font-semibold text-white">{game}</span>
-                        <span className="text-lg font-bold text-[#22D3EE] tabular-nums">{count}</span>
+                        <span className="text-lg font-bold text-[#F2F7FF] tabular-nums">{count}</span>
                       </div>
                     ))}
                   </div>
@@ -487,8 +487,8 @@ export default function LobbyDisplay() {
                   <div className="space-y-2">
                     {tournaments.map(t => {
                       const statusColors = {
-                        scheduled: '#BDD0E2', registering: '#86DAFF', registration: '#86DAFF',
-                        running: '#5AA9FF', break: '#22D3EE', final_table: '#5AA9FF'
+                        scheduled: '#BDD0E2', registering: '#1054AE', registration: '#1054AE',
+                        running: '#1054AE', break: '#1054AE', final_table: '#1054AE'
                       };
                       const statusLabels = {
                         scheduled: 'Upcoming', registering: 'Reg Open', registration: 'Reg Open',
@@ -525,7 +525,7 @@ export default function LobbyDisplay() {
                     <img src={joinQrSrc} alt="Scan To Join Waitlist QR Code" className="w-20 h-20 block" />
                   </div>
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-[#86DAFF] mb-1">
+                    <div className="flex items-center gap-1.5 text-[#F2F7FF] mb-1">
                       <QrCode className="w-4 h-4 flex-shrink-0" />
                       <span className="text-xs font-bold uppercase tracking-wider">{t(lang, 'scanToJoin', 'Scan To Join')}</span>
                     </div>
@@ -538,7 +538,7 @@ export default function LobbyDisplay() {
               <div onClick={(e) => e.stopPropagation()}>
                 <Link
                   href="/commander/my-promos"
-                  className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-[#445E77] text-xs font-semibold text-[#86DAFF] hover:border-[#86DAFF] flex items-center justify-center gap-1.5 transition-colors"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-[#445E77] text-xs font-semibold text-[#F2F7FF] hover:border-[#1054AE] flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>My Promos &amp; Comps</span>

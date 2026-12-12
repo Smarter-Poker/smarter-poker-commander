@@ -346,7 +346,7 @@ export default function FloorAttention({ staff, tier, handoff = false, venueOver
               </span>
             )}
             {row.severity === 'high' && (
-              <span className="px-2 py-0.5 rounded-full text-xs font-bold uppercase bg-[#22D3EE]/15 border border-[#22D3EE]/50 text-[#67E8F9] shrink-0">
+              <span className="px-2 py-0.5 rounded-full text-xs font-bold uppercase bg-[#1054AE]/15 border border-[#1054AE]/50 text-[#F2F7FF] shrink-0">
                 High
               </span>
             )}
@@ -389,7 +389,7 @@ export default function FloorAttention({ staff, tier, handoff = false, venueOver
           className={`mt-2 rounded-xl border px-3 py-2 text-xs font-semibold ${
             actionFeedback.tone === 'error'
               ? 'border-[#EF4444]/50 bg-[#2A0A0A] text-[#FCA5A5]'
-              : 'border-[#5AA9FF]/50 bg-[#0C55C0]/15 text-[#86DAFF]'
+              : 'border-[#1054AE]/50 bg-[#0C55C0]/15 text-[#F2F7FF]'
           }`}
         >
           {actionFeedback.text}

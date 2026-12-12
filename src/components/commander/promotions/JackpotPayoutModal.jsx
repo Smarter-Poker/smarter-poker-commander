@@ -134,15 +134,15 @@ export default function JackpotPayoutModal({
       <SatinPanel depth="inset" className="p-3.5 space-y-2 text-sm">
         <div className="flex justify-between">
           <span className="text-[#9FB3C8]">{`Loser Share (${payoutForm.loser_pct}%)`}</span>
-          <span className="font-bold text-[#22D3EE]">${payoutPreview.loser.toLocaleString()}</span>
+          <span className="font-bold text-[#F2F7FF]">${payoutPreview.loser.toLocaleString()}</span>
         </div>
         <div className="flex justify-between">
           <span className="text-[#9FB3C8]">{`Winner Share (${payoutForm.winner_pct}%)`}</span>
-          <span className="font-bold text-[#5AA9FF]">${payoutPreview.winner.toLocaleString()}</span>
+          <span className="font-bold text-[#F2F7FF]">${payoutPreview.winner.toLocaleString()}</span>
         </div>
         <div className="flex justify-between">
           <span className="text-[#9FB3C8]">{`Table Share (${payoutForm.table_pct}%, ${payoutPreview.seats} Seats)`}</span>
-          <span className="font-bold text-[#86DAFF]">
+          <span className="font-bold text-[#F2F7FF]">
             {`$${payoutPreview.tableTotal.toLocaleString()} ($${payoutPreview.perSeat.toLocaleString()}/Seat)`}
           </span>
         </div>
@@ -151,7 +151,7 @@ export default function JackpotPayoutModal({
           <span className="font-bold">${Number(payoutJackpot.seed_amount || 0).toLocaleString()}</span>
         </div>
         {backupPoolLabel && (
-          <div className="flex items-center gap-2 pt-1 text-xs text-[#22D3EE] font-semibold">
+          <div className="flex items-center gap-2 pt-1 text-xs text-[#F2F7FF] font-semibold">
             <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>{`Auto-Seed Mapped From ${backupPoolLabel}`}</span>
           </div>

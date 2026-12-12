@@ -408,8 +408,8 @@ export default function CombinedDisplay() {
               {clubName || 'Club Commander'}
             </span>
             {fetchError && !boardLoaded && (
-              <span className="inline-flex items-center gap-1.5 text-lg font-bold bg-black/30 px-2.5 py-0.5 rounded-full text-[#86DAFF]">
-                <AlertTriangle className="w-3.5 h-3.5 text-[#22D3EE]" /> {fetchError}
+              <span className="inline-flex items-center gap-1.5 text-lg font-bold bg-black/30 px-2.5 py-0.5 rounded-full text-[#F2F7FF]">
+                <AlertTriangle className="w-3.5 h-3.5 text-[#F2F7FF]" /> {fetchError}
               </span>
             )}
           </div>
@@ -424,7 +424,7 @@ export default function CombinedDisplay() {
         <div className={`flex-1 grid ${gridClass} cmd-tv-grid gap-px bg-[#445E77] overflow-auto min-h-0`}>
           {loading ? (
             <div className="col-span-full bg-black flex items-center justify-center">
-              <Loader2 className="w-12 h-12 text-[#86DAFF] animate-spin" />
+              <Loader2 className="w-12 h-12 text-[#F2F7FF] animate-spin" />
             </div>
           ) : (
             panels.map(panel => {
@@ -453,7 +453,7 @@ export default function CombinedDisplay() {
         {/* Dealer Push/Break + Promo Ticker */}
         <div className="flex-shrink-0">
           <DealerTicker
-            accentColor="#86DAFF"
+            accentColor="#1054AE"
             bgColor="#000"
             fontSize={22}
             borderColor="rgba(255,255,255,0.1)"
@@ -490,7 +490,7 @@ function ClockPanel({ data, seconds }) {
 
   const { tournament, clock, currentBlind, nextBlind, currentMessage, isBreak } = data;
   const displaySeconds = seconds ?? clock.timeRemaining ?? 0;
-  const timeColor = clock.isPaused ? '#22D3EE' : displaySeconds < 60 ? '#EF4444' : displaySeconds < 120 ? '#22D3EE' : '#FFFFFF';
+  const timeColor = clock.isPaused ? '#1054AE' : displaySeconds < 60 ? '#EF4444' : displaySeconds < 120 ? '#1054AE' : '#FFFFFF';
   const levelNum = currentBlind?.level ?? ((tournament?.current_level ?? 0) + 1);
 
   return (
@@ -517,12 +517,12 @@ function ClockPanel({ data, seconds }) {
 
       <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
         {clock.isPaused && (
-          <span className="inline-flex items-center gap-1.5 px-4 py-1 bg-[#22D3EE]/20 border border-[#22D3EE] text-[#67E8F9] rounded-full text-lg font-extrabold">
+          <span className="inline-flex items-center gap-1.5 px-4 py-1 bg-[#1054AE]/20 border border-[#1054AE] text-[#F2F7FF] rounded-full text-lg font-extrabold">
             <Pause className="w-4 h-4" /> PAUSED
           </span>
         )}
         {isBreak && (
-          <span className="px-4 py-1 bg-[#22D3EE] rounded-full text-lg font-extrabold text-[#040D18] animate-pulse">
+          <span className="px-4 py-1 bg-[#1054AE] rounded-full text-lg font-extrabold text-white animate-pulse">
             BREAK
           </span>
         )}
@@ -631,7 +631,7 @@ function WaitlistPanel({ entries, venueId, showNames = true }) {
             <img src={qrSrc} alt="Scan To Join Waitlist" className="w-11 h-11 block" loading="lazy" />
           </div>
           <div className="min-w-0">
-            <p className="text-lg font-extrabold text-[#67E8F9] uppercase flex items-center gap-1">
+            <p className="text-lg font-extrabold text-[#F2F7FF] uppercase flex items-center gap-1">
               <QrCode className="w-3.5 h-3.5" /> Scan To Join
             </p>
             <p className="text-lg text-[#BDD0E2] truncate">Check In &amp; Join Mobile Waitlist</p>
@@ -687,16 +687,16 @@ function TablesPanel({ tables }) {
                 key={t.id || t.table_number}
                 className={`rounded-xl p-2.5 text-center border ${
                   open > 0 && t.status === 'in_use'
-                    ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40'
+                    ? 'bg-[#1054AE]/15 border-[#1054AE]/40'
                     : seated > 0
-                      ? 'bg-[#0C55C0]/15 border-[#1981EC]/40'
+                      ? 'bg-[#0C55C0]/15 border-[#1054AE]/40'
                       : 'bg-white/5 border-white/10'
                 }`}
               >
                 <p className="text-lg font-extrabold text-white">T{t.table_number}</p>
                 <p className="text-lg text-[#BDD0E2] truncate">{gType}{gStakes ? ` ${gStakes}` : ''}</p>
                 <p className="text-lg font-bold text-[#DCE8F5] mt-0.5">{seated}/{max}</p>
-                {t.status === 'in_use' && open > 0 && <p className="text-lg text-[#5AA9FF] font-extrabold">{open} OPEN</p>}
+                {t.status === 'in_use' && open > 0 && <p className="text-lg text-[#F2F7FF] font-extrabold">{open} OPEN</p>}
               </div>
             );
           })}
@@ -764,12 +764,12 @@ function PromotionsPanel({ promotions, customSlides = [] }) {
         <p className="text-2xl text-[#BDD0E2] font-bold">No Active Promotions</p>
       ) : (
         <div className="max-w-md">
-          <p className="text-lg text-[#67E8F9] font-extrabold uppercase tracking-widest mb-2">
+          <p className="text-lg text-[#F2F7FF] font-extrabold uppercase tracking-widest mb-2">
             {typeLabel}
           </p>
           <p className="text-3xl font-black text-white mb-3 leading-tight">{promo.name}</p>
           {prizeDisplay && (
-            <p className="text-5xl font-black text-[#67E8F9] my-2">
+            <p className="text-5xl font-black text-[#F2F7FF] my-2">
               {prizeDisplay}
             </p>
           )}
@@ -790,9 +790,9 @@ function HighHandPanel({ highHand, recent }) {
 
   return (
     <div className="cmd-tv-panel p-6 flex flex-col items-center justify-center overflow-hidden text-center">
-      <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#22D3EE]/15 border border-[#22D3EE]/50 mb-4">
-        <Trophy className="w-5 h-5 text-[#67E8F9]" />
-        <h2 className="text-lg font-extrabold text-[#67E8F9] uppercase tracking-[0.2em]">Live High Hand</h2>
+      <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/50 mb-4">
+        <Trophy className="w-5 h-5 text-[#F2F7FF]" />
+        <h2 className="text-lg font-extrabold text-[#F2F7FF] uppercase tracking-[0.2em]">Live High Hand</h2>
       </div>
 
       {!highHand ? (
@@ -801,7 +801,7 @@ function HighHandPanel({ highHand, recent }) {
         <div className="w-full max-w-md">
           <p className="text-4xl font-black text-white leading-tight mb-2">{handTitle || 'Qualifying Hand'}</p>
           {Number(highHand.prize_amount) > 0 && (
-            <p className="text-5xl font-black text-[#67E8F9] mb-3">
+            <p className="text-5xl font-black text-[#F2F7FF] mb-3">
               ${Number(highHand.prize_amount).toLocaleString()}
             </p>
           )}
@@ -814,7 +814,7 @@ function HighHandPanel({ highHand, recent }) {
             )}
           </div>
           {cards && (
-            <div className="mt-3 inline-block px-4 py-1.5 rounded-lg bg-[#0A1829] border border-[#445E77] font-mono text-lg font-bold text-[#67E8F9]">
+            <div className="mt-3 inline-block px-4 py-1.5 rounded-lg bg-[#0A1829] border border-[#445E77] font-mono text-lg font-bold text-[#F2F7FF]">
               {cards}
             </div>
           )}

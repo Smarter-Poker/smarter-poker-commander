@@ -156,7 +156,7 @@ export default function WinBackOfferDialog({ open, player, venueId, onClose, onS
       <div className="px-5 py-4 border-b border-[#445E77] flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 id="churn-winback-dialog-title" className="text-base font-bold text-[#F2F7FF] flex items-center gap-2">
-            <Gift className="w-4 h-4 text-[#86DAFF] flex-shrink-0" aria-hidden="true" />
+            <Gift className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" aria-hidden="true" />
             <span>Send Win-Back Offer</span>
           </h2>
           <p className="text-xs text-[#BDD0E2] truncate">
@@ -212,7 +212,7 @@ export default function WinBackOfferDialog({ open, player, venueId, onClose, onS
               setConfirmReady(false);
               setError('');
             }}
-            className="w-full min-h-[44px] px-3 py-2 bg-[#132A42] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none"
+            className="w-full min-h-[44px] px-3 py-2 bg-[#132A42] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none"
           />
         </div>
 
@@ -255,13 +255,13 @@ export default function WinBackOfferDialog({ open, player, venueId, onClose, onS
               setConfirmReady(false);
               setError('');
             }}
-            className="w-full px-3 py-2 bg-[#132A42] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none"
+            className="w-full px-3 py-2 bg-[#132A42] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none"
           />
         </div>
 
         {confirmReady && (
-          <SatinPanel depth="inset" className="rounded-xl p-3 border border-[#5AA9FF]/40 text-xs text-[#86DAFF] flex items-start gap-2" data-testid="winback-confirm-banner">
-            <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] flex-shrink-0 mt-0.5" aria-hidden="true" />
+          <SatinPanel depth="inset" className="rounded-xl p-3 border border-[#1054AE]/40 text-xs text-[#F2F7FF] flex items-start gap-2" data-testid="winback-confirm-banner">
+            <CheckCircle2 className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" aria-hidden="true" />
             <span>
               Manager Approval Confirmation: Issue ${Number(compAmount || 0).toFixed(2)} Comp And Dispatch Over {selectedChannels.map((c) => c.toUpperCase()).join(', ')} To {player.player_name}? Same-Day Idempotency Prevents Duplicate Sends.
             </span>

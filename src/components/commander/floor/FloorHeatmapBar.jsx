@@ -4,19 +4,19 @@
  * #SMARTERDESIGN compliant toolbar for /commander/floor allowing floor managers
  * to toggle live visual heatmap layers over the spatial floor map:
  *   - 'normal'      : Standard View
- *   - 'open_seats'  : Open Seats (#5AA9FF + open count badge)
+ *   - 'open_seats'  : Open Seats (#1054AE + open count badge)
  *   - 'low_time'    : Low Time Alerts (#EF4444 for seated players < 15m remaining)
  *   - 'floor_calls' : Floor Calls (#EF4444 for active pending floor calls)
- *   - 'utilization' : Seat Fill Heat (Full #1981EC, Active #22D3EE, Short-Handed #86DAFF, Idle #445E77)
+ *   - 'utilization' : Seat Fill Heat (Full #1054AE, Active #1054AE, Short-Handed #1054AE, Idle #445E77)
  */
 import { Layers, Users, Clock, Bell, Flame } from 'lucide-react';
 
 export const HEATMAP_MODES = [
-  { id: 'normal', label: 'Standard View', accent: '#86DAFF', icon: Layers },
-  { id: 'open_seats', label: 'Open Seats', accent: '#5AA9FF', icon: Users },
+  { id: 'normal', label: 'Standard View', accent: '#1054AE', icon: Layers },
+  { id: 'open_seats', label: 'Open Seats', accent: '#1054AE', icon: Users },
   { id: 'low_time', label: 'Low Time Alerts', accent: '#EF4444', icon: Clock },
   { id: 'floor_calls', label: 'Floor Calls', accent: '#EF4444', icon: Bell },
-  { id: 'utilization', label: 'Seat Fill Heat', accent: '#22D3EE', icon: Flame },
+  { id: 'utilization', label: 'Seat Fill Heat', accent: '#1054AE', icon: Flame },
 ];
 
 /**
@@ -66,12 +66,12 @@ export function getTableHeatmapStyle(mode, tableMetrics = {}) {
     if (!unavailable && openSeats > 0) {
       return {
         active: true,
-        borderColor: '#5AA9FF',
-        glow: '0 0 18px rgba(90, 169, 255, 0.55)',
+        borderColor: '#1054AE',
+        glow: '0 0 18px rgba(16, 84, 174, 0.55)',
         opacity: 1,
         tier: 'open',
         badgeText: `${openSeats} Open`,
-        badgeColor: '#5AA9FF',
+        badgeColor: '#1054AE',
         badgeTextColor: '#040D18',
       };
     }
@@ -154,35 +154,35 @@ export function getTableHeatmapStyle(mode, tableMetrics = {}) {
     if (occupiedSeats >= maxSeats || fillRatio >= 1) {
       return {
         active: true,
-        borderColor: '#1981EC',
-        glow: '0 0 18px rgba(25, 129, 236, 0.6)',
+        borderColor: '#1054AE',
+        glow: '0 0 18px rgba(16, 84, 174, 0.6)',
         opacity: 1,
         tier: 'full',
         badgeText: 'Full (100%)',
-        badgeColor: '#1981EC',
+        badgeColor: '#1054AE',
         badgeTextColor: '#F2F7FF',
       };
     }
     if (fillRatio >= 0.6) {
       return {
         active: true,
-        borderColor: '#22D3EE',
-        glow: '0 0 16px rgba(34, 211, 238, 0.5)',
+        borderColor: '#1054AE',
+        glow: '0 0 16px rgba(16, 84, 174, 0.5)',
         opacity: 1,
         tier: 'active',
         badgeText: `${Math.round(fillRatio * 100)}% Active`,
-        badgeColor: '#22D3EE',
+        badgeColor: '#1054AE',
         badgeTextColor: '#040D18',
       };
     }
     return {
       active: true,
-      borderColor: '#86DAFF',
-      glow: '0 0 14px rgba(134, 218, 255, 0.45)',
+      borderColor: '#1054AE',
+      glow: '0 0 14px rgba(16, 84, 174, 0.45)',
       opacity: 1,
       tier: 'short_handed',
       badgeText: 'Short-Handed',
-      badgeColor: '#86DAFF',
+      badgeColor: '#1054AE',
       badgeTextColor: '#040D18',
     };
   }
@@ -260,9 +260,9 @@ export default function FloorHeatmapBar({
                   minHeight: 40,
                   padding: '0 12px',
                   borderRadius: 10,
-                  background: isSelected ? `${item.accent}24` : '#132A42',
+                  background: isSelected ? (item.accent === '#EF4444' ? '#2A0A0A' : '#1054AE') : '#132A42',
                   border: `1px solid ${isSelected ? item.accent : '#2A4560'}`,
-                  color: isSelected ? item.accent : '#BDD0E2',
+                  color: isSelected ? (item.accent === '#EF4444' ? '#FCA5A5' : '#FFFFFF') : '#BDD0E2',
                   fontSize: 12,
                   fontWeight: 700,
                   cursor: 'pointer',
@@ -273,7 +273,7 @@ export default function FloorHeatmapBar({
                   transition: 'border-color 0.15s, background 0.15s',
                 }}
               >
-                <Icon size={14} color={isSelected ? item.accent : '#9FB3C8'} aria-hidden="true" />
+                <Icon size={14} color={isSelected ? (item.accent === '#EF4444' ? '#FCA5A5' : '#FFFFFF') : '#9FB3C8'} aria-hidden="true" />
                 <span>{item.label}</span>
                 {showCount && (
                   <span
@@ -283,7 +283,7 @@ export default function FloorHeatmapBar({
                       fontSize: 12,
                       fontWeight: 800,
                       background: item.accent,
-                      color: item.accent === '#EF4444' || item.accent === '#1981EC' ? '#F2F7FF' : '#040D18',
+                      color: item.accent === '#EF4444' || item.accent === '#F2F7FF' ? '#F2F7FF' : '#040D18',
                       lineHeight: 1.3,
                     }}
                   >
@@ -297,10 +297,10 @@ export default function FloorHeatmapBar({
 
         {/* Live Room Summary Counters */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <SummaryChip label="Active Tables" value={activeTables} color="#22D3EE" />
-          <SummaryChip label="Open Seats" value={openSeats} color="#5AA9FF" />
+          <SummaryChip label="Active Tables" value={activeTables} color="#F2F7FF" />
+          <SummaryChip label="Open Seats" value={openSeats} color="#F2F7FF" />
           <SummaryChip label="Floor Calls" value={floorCalls} color={floorCalls > 0 ? '#EF4444' : '#9FB3C8'} />
-          <SummaryChip label="Room Occupancy" value={`${occupancyPct}%`} color="#86DAFF" />
+          <SummaryChip label="Room Occupancy" value={`${occupancyPct}%`} color="#F2F7FF" />
         </div>
       </div>
 
@@ -319,9 +319,9 @@ export default function FloorHeatmapBar({
           }}
         >
           <span style={{ fontWeight: 700, color: '#9FB3C8' }}>Seat Fill Heat:</span>
-          <LegendItem color="#1981EC" label="Full" />
-          <LegendItem color="#22D3EE" label="Active" />
-          <LegendItem color="#86DAFF" label="Short-Handed" />
+          <LegendItem color="#F2F7FF" label="Full" />
+          <LegendItem color="#F2F7FF" label="Active" />
+          <LegendItem color="#F2F7FF" label="Short-Handed" />
           <LegendItem color="#445E77" label="Idle" />
         </div>
       )}

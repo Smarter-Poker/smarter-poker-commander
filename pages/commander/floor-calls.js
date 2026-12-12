@@ -74,29 +74,29 @@ const ServiceRequestsDispatchPanel = dynamic(
 
 const PRIORITY_CONFIG = {
   urgent: { color: '#EF4444', label: 'Urgent', bg: 'rgba(239,68,68,0.14)', border: 'rgba(239,68,68,0.45)' },
-  high: { color: '#22D3EE', label: 'High', bg: 'rgba(34,211,238,0.12)', border: 'rgba(34,211,238,0.35)' },
-  normal: { color: '#1981EC', label: 'Normal', bg: 'rgba(25,129,236,0.10)', border: 'rgba(25,129,236,0.28)' },
+  high: { color: '#F2F7FF', label: 'High', bg: 'rgba(16, 84, 174,0.12)', border: 'rgba(16, 84, 174,0.35)' },
+  normal: { color: '#F2F7FF', label: 'Normal', bg: 'rgba(16, 84, 174,0.10)', border: 'rgba(16, 84, 174,0.28)' },
   low: { color: '#9FB3C8', label: 'Low', bg: 'rgba(159,179,200,0.08)', border: 'rgba(159,179,200,0.24)' },
 };
 
 const STATUS_CONFIG = {
   pending: { color: '#EF4444', label: 'Pending', icon: Bell },
-  acknowledged: { color: '#22D3EE', label: 'Claimed', icon: Check },
-  en_route: { color: '#1981EC', label: 'En Route', icon: ArrowRight },
-  resolved: { color: '#5AA9FF', label: 'Resolved', icon: CheckCircle2 },
+  acknowledged: { color: '#F2F7FF', label: 'Claimed', icon: Check },
+  en_route: { color: '#F2F7FF', label: 'En Route', icon: ArrowRight },
+  resolved: { color: '#F2F7FF', label: 'Resolved', icon: CheckCircle2 },
   cancelled: { color: '#9FB3C8', label: 'Cancelled', icon: X },
 };
 
 const REASON_CONFIG = {
   dispute: { icon: Gavel, label: 'Dispute', color: '#EF4444' },
-  chip_fill: { icon: DollarSign, label: 'Chip Fill', color: '#22D3EE' },
-  buyin: { icon: DollarSign, label: 'Buy-In / Cash', color: '#5AA9FF' },
-  player_issue: { icon: Users, label: 'Player Issue', color: '#38BDF8' },
+  chip_fill: { icon: DollarSign, label: 'Chip Fill', color: '#F2F7FF' },
+  buyin: { icon: DollarSign, label: 'Buy-In / Cash', color: '#F2F7FF' },
+  player_issue: { icon: Users, label: 'Player Issue', color: '#F2F7FF' },
   security: { icon: Shield, label: 'Security', color: '#EF4444' },
-  food_beverage: { icon: Utensils, label: 'Food & Drink', color: '#86DAFF' },
-  table_change: { icon: ArrowLeftRight, label: 'Table Change', color: '#5AA9FF' },
-  dealer_relief: { icon: Coffee, label: 'Dealer Relief', color: '#5AA9FF' },
-  floor_assistance: { icon: Bell, label: 'Floor Assist', color: '#1981EC' },
+  food_beverage: { icon: Utensils, label: 'Food & Drink', color: '#F2F7FF' },
+  table_change: { icon: ArrowLeftRight, label: 'Table Change', color: '#F2F7FF' },
+  dealer_relief: { icon: Coffee, label: 'Dealer Relief', color: '#F2F7FF' },
+  floor_assistance: { icon: Bell, label: 'Floor Assist', color: '#F2F7FF' },
   maintenance: { icon: Wrench, label: 'Maintenance', color: '#9FB3C8' },
   other: { icon: HelpCircle, label: 'Other', color: '#BDD0E2' },
 };
@@ -840,7 +840,7 @@ export default function FloorCalls() {
     return (
       <CommanderLayout title={`Floor Calls${pendingCount > 0 ? ` (${pendingCount})` : ''}`} backHref="/commander/dashboard?card=floor">
         <div style={{ minHeight: '100vh', background: '#040D18', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <Loader2 size={32} color="#86DAFF" style={{ animation: 'spin 1s linear infinite' }} />
+          <Loader2 size={32} color="#1054AE" style={{ animation: 'spin 1s linear infinite' }} />
         </div>
       </CommanderLayout>
     );
@@ -857,7 +857,7 @@ export default function FloorCalls() {
         <div data-page-bar="" style={{ background: '#040D18', borderBottom: '1px solid #2A4560', padding: '8px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
           <div role="status">
             <p style={{ fontSize: 13, fontWeight: 700, color: '#BDD0E2', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Bell size={18} color={pendingCount > 0 ? '#EF4444' : '#86DAFF'} aria-hidden="true" />
+              <Bell size={18} color={pendingCount > 0 ? '#EF4444' : '#1054AE'} aria-hidden="true" />
               {loading ? 'Loading Calls' : loadError ? 'Queue Unavailable' : pendingCount > 0 ? (
                 <span style={{ fontSize: 13, fontWeight: 700, background: '#EF4444', color: '#fff', borderRadius: 12, padding: '2px 10px', minWidth: 22, textAlign: 'center' }}>
                   {pendingCount} Pending
@@ -878,18 +878,18 @@ export default function FloorCalls() {
               style={{
                 height: 44, padding: '0 14px', borderRadius: 10,
                 background: showConciergeQueue ? '#0D192E' : '#132240',
-                color: '#86DAFF',
-                border: `1px solid ${showConciergeQueue ? '#22D3EE' : '#445E77'}`,
+                color: '#F2F7FF',
+                border: `1px solid ${showConciergeQueue ? '#1054AE' : '#445E77'}`,
                 fontSize: 13, fontWeight: 700, cursor: 'pointer',
                 display: 'flex', alignItems: 'center', gap: 6,
               }}
             >
-              <QrCode size={16} color="#22D3EE" />
+              <QrCode size={16} color="#1054AE" />
               QR Table Concierge
               {conciergeCount > 0 && (
                 <span style={{
                   fontSize: 12, fontWeight: 800, padding: '1px 7px', borderRadius: 999,
-                  background: '#0C55C0', color: '#FFFFFF', border: '1px solid #86DAFF',
+                  background: '#0C55C0', color: '#FFFFFF', border: '1px solid #1054AE',
                 }}>
                   {conciergeCount}
                 </span>
@@ -900,7 +900,7 @@ export default function FloorCalls() {
               onClick={() => setShowChipFills(true)}
               style={{
                 height: 44, padding: '0 14px', borderRadius: 10,
-                background: '#132240', color: '#22D3EE', border: '1px solid #445E77',
+                background: '#132240', color: '#F2F7FF', border: '1px solid #445E77',
                 fontSize: 13, fontWeight: 700, cursor: 'pointer',
                 display: 'flex', alignItems: 'center', gap: 6,
               }}
@@ -912,7 +912,7 @@ export default function FloorCalls() {
               onClick={() => setRulebookMode('browse')}
               style={{
                 height: 44, padding: '0 14px', borderRadius: 10,
-                background: '#132240', color: '#22D3EE', border: '1px solid #445E77',
+                background: '#132240', color: '#F2F7FF', border: '1px solid #445E77',
                 fontSize: 13, fontWeight: 700, cursor: 'pointer',
                 display: 'flex', alignItems: 'center', gap: 6,
               }}
@@ -924,7 +924,7 @@ export default function FloorCalls() {
               onClick={() => setShowNewCall(true)}
               style={{
                 height: 44, padding: '0 14px', borderRadius: 10,
-                background: '#0C55C0', color: '#fff', border: '1px solid #1981EC',
+                background: '#0C55C0', color: '#fff', border: '1px solid #1054AE',
                 fontSize: 13, fontWeight: 700, cursor: 'pointer',
                 display: 'flex', alignItems: 'center', gap: 6,
               }}
@@ -933,7 +933,7 @@ export default function FloorCalls() {
             </button>
             <FloorPhoneAlerts venueId={venueId} staff={staff} calls={calls} onNotice={setToast} />
             <button type="button" onClick={() => setSoundOn(!soundOn)} style={iconBtnStyle} title={soundOn ? 'Mute Alerts' : 'Unmute Alerts'} aria-label={soundOn ? 'Mute Alerts' : 'Unmute Alerts'}>
-              {soundOn ? <Volume2 size={18} color="#5AA9FF" /> : <VolumeX size={18} color="#9FB3C8" />}
+              {soundOn ? <Volume2 size={18} color="#1054AE" /> : <VolumeX size={18} color="#9FB3C8" />}
             </button>
             <button type="button" onClick={() => fetchCalls()} style={iconBtnStyle} aria-label="Refresh">
               <RefreshCw size={18} color="#BDD0E2" />
@@ -952,7 +952,7 @@ export default function FloorCalls() {
             aria-live="polite"
             style={{
               background: 'rgba(12,85,192,0.22)',
-              borderBottom: '1px solid rgba(56,189,248,0.55)',
+              borderBottom: '1px solid rgba(16, 84, 174,0.55)',
               padding: '10px 16px',
               display: 'flex',
               alignItems: 'center',
@@ -963,8 +963,8 @@ export default function FloorCalls() {
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}>
               {pendingRecovery.state === 'reconciling'
-                ? <Loader2 size={16} color="#86DAFF" style={{ animation: 'spin 1s linear infinite' }} />
-                : <WifiOff size={16} color="#22D3EE" />}
+                ? <Loader2 size={16} color="#1054AE" style={{ animation: 'spin 1s linear infinite' }} />
+                : <WifiOff size={16} color="#1054AE" />}
               <div>
                 <div>
                   {pendingRecovery.state === 'needs_retry'
@@ -1018,8 +1018,8 @@ export default function FloorCalls() {
         <div style={{ display: 'flex', background: '#040D18', borderBottom: '1px solid #2A4560' }}>
           {[
             { key: 'active', label: loading || loadError ? 'Live Queue' : `Live Queue (${calls.length})`, color: '#EF4444' },
-            { key: 'runner', label: loading || loadError ? 'Runner Queue' : `Runner Queue (${runnerCalls.length})`, color: '#22D3EE' },
-            { key: 'history', label: loading || historyError ? 'History' : `History (${resolved.length})`, color: '#5AA9FF' },
+            { key: 'runner', label: loading || loadError ? 'Runner Queue' : `Runner Queue (${runnerCalls.length})`, color: '#F2F7FF' },
+            { key: 'history', label: loading || historyError ? 'History' : `History (${resolved.length})`, color: '#F2F7FF' },
           ].map(t => (
             <button
               type="button"
@@ -1046,10 +1046,10 @@ export default function FloorCalls() {
             {/* Priority filter pills */}
             <div style={{ display: 'flex', gap: 6, overflowX: 'auto', flexWrap: 'nowrap' }}>
               {[
-                { key: 'all', label: 'All Priorities', color: '#1981EC' },
+                { key: 'all', label: 'All Priorities', color: '#F2F7FF' },
                 { key: 'urgent', label: 'Urgent', color: '#EF4444' },
-                { key: 'high', label: 'High', color: '#22D3EE' },
-                { key: 'normal', label: 'Normal', color: '#1981EC' },
+                { key: 'high', label: 'High', color: '#F2F7FF' },
+                { key: 'normal', label: 'Normal', color: '#F2F7FF' },
                 { key: 'low', label: 'Low', color: '#9FB3C8' },
               ].map(p => (
                 <button
@@ -1083,7 +1083,7 @@ export default function FloorCalls() {
                     padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600,
                     background: reasonFilter === f.key ? '#0C55C0' : '#0A1829',
                     color: reasonFilter === f.key ? '#fff' : '#BDD0E2',
-                    border: `1px solid ${reasonFilter === f.key ? '#1981EC' : '#2A4560'}`,
+                    border: `1px solid ${reasonFilter === f.key ? '#1054AE' : '#2A4560'}`,
                     cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0,
                   }}
                 >
@@ -1099,7 +1099,7 @@ export default function FloorCalls() {
         <FloorDataStatus lastGood={tab === 'history' ? historyGood : lastGood} onRetry={() => fetchCalls()} />
         {loading ? (
           <div style={{ padding: '80px 0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Loader2 size={32} color="#1981EC" style={{ animation: 'spin 1s linear infinite' }} />
+            <Loader2 size={32} color="#1054AE" style={{ animation: 'spin 1s linear infinite' }} />
           </div>
         ) : (tab === 'history' ? historyError : loadError) ? (
           <div style={{ padding: '16px' }}>
@@ -1112,8 +1112,8 @@ export default function FloorCalls() {
             {tab === 'active' && (
               filtered.length === 0 ? (
                 <div style={{ padding: '60px 0', textAlign: 'center' }}>
-                  <div style={{ width: 64, height: 64, borderRadius: 32, background: 'rgba(90, 169, 255,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
-                    <Check size={28} color="#5AA9FF" />
+                  <div style={{ width: 64, height: 64, borderRadius: 32, background: 'rgba(16, 84, 174,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
+                    <Check size={28} color="#1054AE" />
                   </div>
                   <p style={{ fontSize: 18, fontWeight: 700, color: '#fff', margin: '0 0 4px' }}>{calls.length ? 'No Matching Calls' : 'All Clear'}</p>
                   <p style={{ fontSize: 13, color: '#9FB3C8', margin: 0 }}>{calls.length ? 'Change The Priority Or Reason To See More Calls.' : 'No Active Floor Calls'}</p>
@@ -1140,7 +1140,7 @@ export default function FloorCalls() {
                         id={`floor-call-${call.id}`} tabIndex={-1}
                         style={{
                           background: '#0A1829', borderRadius: 14, overflow: 'hidden',
-                          border: `1px solid ${isUrgent ? 'rgba(239,68,68,0.65)' : isSlaWarn ? 'rgba(34,211,238,0.5)' : '#2A4560'}`,
+                          border: `1px solid ${isUrgent ? 'rgba(239,68,68,0.65)' : isSlaWarn ? 'rgba(16, 84, 174,0.5)' : '#2A4560'}`,
                           animation: isUrgent ? 'urgent-pulse 2s ease-in-out infinite' : 'none',
                         }}
                       >
@@ -1166,15 +1166,15 @@ export default function FloorCalls() {
                               {isSlaWarn && (
                                 <span style={{
                                   fontSize: 12, fontWeight: 700, padding: '3px 8px', borderRadius: 6,
-                                  background: 'rgba(34,211,238,0.16)', color: '#22D3EE', border: '1px solid rgba(34,211,238,0.45)',
+                                  background: 'rgba(16, 84, 174,0.16)', color: '#F2F7FF', border: '1px solid rgba(16, 84, 174,0.45)',
                                 }}>
                                   SLA Over 3m
                                 </span>
                               )}
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                              <Clock size={13} color={isSlaCrit ? '#EF4444' : isSlaWarn ? '#22D3EE' : '#9FB3C8'} />
-                              <span style={{ fontSize: 13, color: isSlaCrit ? '#EF4444' : isSlaWarn ? '#22D3EE' : '#BDD0E2', fontWeight: 700 }}>
+                              <Clock size={13} color={isSlaCrit ? '#EF4444' : isSlaWarn ? '#1054AE' : '#9FB3C8'} />
+                              <span style={{ fontSize: 13, color: isSlaCrit ? '#EF4444' : isSlaWarn ? '#F2F7FF' : '#BDD0E2', fontWeight: 700 }}>
                                 {formatElapsed(call.created_at, now)}
                               </span>
                             </div>
@@ -1206,7 +1206,7 @@ export default function FloorCalls() {
                               <span style={{ fontSize: 12, color: '#9FB3C8' }}>By {call.called_by}</span>
                             )}
                             {responderName && (
-                              <span style={{ fontSize: 12, color: '#86DAFF', fontWeight: 600 }}>
+                              <span style={{ fontSize: 12, color: '#F2F7FF', fontWeight: 600 }}>
                                 Claimed By {responderName}{call.responded_at ? ` (${formatElapsed(call.responded_at, now)})` : ''}
                               </span>
                             )}
@@ -1230,7 +1230,7 @@ export default function FloorCalls() {
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => updateCall(call.id, 'acknowledged')}
-                                style={{ ...actionBtnStyle, color: '#22D3EE', borderRight: '1px solid #2A4560' }}
+                                style={{ ...actionBtnStyle, color: '#F2F7FF', borderRight: '1px solid #2A4560' }}
                               >
                                 {isBusy ? <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Check size={14} />}
                                 Claim
@@ -1239,7 +1239,7 @@ export default function FloorCalls() {
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => updateCall(call.id, 'en_route')}
-                                style={{ ...actionBtnStyle, color: '#86DAFF', borderRight: '1px solid #2A4560' }}
+                                style={{ ...actionBtnStyle, color: '#F2F7FF', borderRight: '1px solid #2A4560' }}
                               >
                                 <ArrowRight size={14} /> On My Way
                               </button>
@@ -1247,7 +1247,7 @@ export default function FloorCalls() {
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => { setResolveModal(call); setResolveNote(''); }}
-                                style={{ ...actionBtnStyle, color: '#5AA9FF', borderRight: '1px solid #2A4560' }}
+                                style={{ ...actionBtnStyle, color: '#F2F7FF', borderRight: '1px solid #2A4560' }}
                               >
                                 <CheckCircle2 size={14} /> Resolve
                               </button>
@@ -1268,7 +1268,7 @@ export default function FloorCalls() {
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => updateCall(call.id, 'en_route')}
-                                style={{ ...actionBtnStyle, color: '#86DAFF', borderRight: '1px solid #2A4560' }}
+                                style={{ ...actionBtnStyle, color: '#F2F7FF', borderRight: '1px solid #2A4560' }}
                               >
                                 <ArrowRight size={14} /> On My Way
                               </button>
@@ -1284,7 +1284,7 @@ export default function FloorCalls() {
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => { setResolveModal(call); setResolveNote(''); }}
-                                style={{ ...actionBtnStyle, color: '#5AA9FF', borderRight: '1px solid #2A4560' }}
+                                style={{ ...actionBtnStyle, color: '#F2F7FF', borderRight: '1px solid #2A4560' }}
                               >
                                 <CheckCircle2 size={14} /> Resolve
                               </button>
@@ -1313,7 +1313,7 @@ export default function FloorCalls() {
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => { setResolveModal(call); setResolveNote(''); }}
-                                style={{ ...actionBtnStyle, color: '#5AA9FF', borderRight: '1px solid #2A4560' }}
+                                style={{ ...actionBtnStyle, color: '#F2F7FF', borderRight: '1px solid #2A4560' }}
                               >
                                 <CheckCircle2 size={14} /> Mark Resolved
                               </button>
@@ -1412,8 +1412,8 @@ export default function FloorCalls() {
             aria-label="New Floor Call"
             style={{
               position: 'fixed', bottom: 24, right: 20, width: 56, height: 56, borderRadius: 28,
-              background: 'linear-gradient(135deg, #1981EC, #0A4AA8)', color: '#fff',
-              border: 'none', cursor: 'pointer', boxShadow: 'var(--sd-key-depth), 0 4px 20px rgba(25,129,236,0.4)',
+              background: 'var(--sd-cobalt, #1054AE)', color: '#fff',
+              border: 'none', cursor: 'pointer', boxShadow: 'var(--sd-key-depth), 0 4px 20px rgba(16, 84, 174,0.4)',
               display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 30,
             }}
           >
@@ -1464,7 +1464,7 @@ export default function FloorCalls() {
                   onClick={() => setRulebookMode('resolve')}
                   style={{
                     padding: '5px 10px', borderRadius: 8, fontSize: 12, fontWeight: 700,
-                    background: '#132240', color: '#22D3EE', border: '1px solid #22D3EE',
+                    background: '#132240', color: '#F2F7FF', border: '1px solid #1054AE',
                     cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5,
                   }}
                 >
@@ -1488,9 +1488,9 @@ export default function FloorCalls() {
                     onClick={() => setResolveNote(q)}
                     style={{
                       padding: '8px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600,
-                      background: resolveNote === q ? '#5AA9FF' : '#040D18',
+                      background: resolveNote === q ? '#1054AE' : '#040D18',
                       color: resolveNote === q ? '#fff' : '#BDD0E2',
-                      border: `1px solid ${resolveNote === q ? '#5AA9FF' : '#2A4560'}`,
+                      border: `1px solid ${resolveNote === q ? '#1054AE' : '#2A4560'}`,
                       cursor: 'pointer',
                     }}
                   >
@@ -1557,7 +1557,7 @@ export default function FloorCalls() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+          background: toast.type === 'success' ? '#1054AE' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,
@@ -1597,8 +1597,8 @@ function ChipFillHandoffStepper({ call, busy, onAdvance }) {
   return (
     <SatinPanel depth="inset" style={{ marginTop: 10, padding: '10px 12px', borderRadius: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-        <span style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <Coins size={14} color="#22D3EE" aria-hidden="true" />
+        <span style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <Coins size={14} color="#1054AE" aria-hidden="true" />
           Chip Fill Handoff
           {fillStatus.amount ? ` · ${formatFillAmount(fillStatus.amount)}` : ''}
           {fillStatus.ticket_number ? ` · ${fillStatus.ticket_number}` : ''}
@@ -1623,9 +1623,9 @@ function ChipFillHandoffStepper({ call, busy, onAdvance }) {
                 textAlign: 'center',
                 fontSize: 12,
                 fontWeight: isCurrent ? 800 : 600,
-                background: isCurrent ? 'rgba(25,129,236,0.22)' : reached ? 'rgba(90,169,255,0.10)' : '#040D18',
-                color: isCurrent ? '#F2F7FF' : reached ? '#86DAFF' : '#9FB3C8',
-                border: `1px solid ${isCurrent ? '#22D3EE' : reached ? '#1981EC' : '#2A4560'}`,
+                background: isCurrent ? 'rgba(16, 84, 174,0.22)' : reached ? 'rgba(16, 84, 174,0.10)' : '#040D18',
+                color: isCurrent ? '#F2F7FF' : reached ? '#F2F7FF' : '#9FB3C8',
+                border: `1px solid ${isCurrent ? '#1054AE' : reached ? '#1054AE' : '#2A4560'}`,
               }}
             >
               {step.label}

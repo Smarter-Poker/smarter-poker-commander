@@ -224,7 +224,7 @@ test('registration restores the next heading below the header and keeps the veri
   await expect(title).toBeFocused();
   await expect.poll(() => title.evaluate(el => {
     const r = el.getBoundingClientRect();
-    const header = document.querySelector('[data-cobalt-global-header]')!.getBoundingClientRect();
+    const header = document.querySelector('[data-artwork="approved-global-header"], [data-cobalt-global-header]')!.getBoundingClientRect();
     return r.top >= header.bottom && r.bottom <= innerHeight && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
   })).toBe(true);
 });
@@ -243,7 +243,7 @@ for (const width of [390, 1440]) {
       const headings = page.locator('[class*="TableSessionHeading_heading"]');
       await expect(headings).toHaveCount(expected);
       for (const heading of await headings.all()) {
-        await expect(heading).toHaveCSS('background-image', /radial-gradient.*linear-gradient/);
+        await expect(heading).toHaveCSS('background-image', /satin-weave.*linear-gradient/);
         await expect(heading).toHaveCSS('box-shadow', /inset/);
         await expect(heading).toHaveCSS('box-shadow', /rgba?\([^)]+\) 0px [2-9]px/);
         expect(await heading.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);

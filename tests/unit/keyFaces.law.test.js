@@ -27,8 +27,8 @@ describe('Commander key faces', () => {
       expect(lift).toBeGreaterThan(darkest.lum * 1.3);
     });
   }
-  it('defines the approved Add Table blue', () => {
-    expect(css).toMatch(/--sd-blue:\s*#2d53d3;/i);
+  it('defines the approved Add Player blue', () => {
+    expect(css).toMatch(/--sd-blue:\s*#1054ae;/i);
   });
   it('no longer carries the cyan-to-navy fade', () => {
     expect(css).not.toMatch(/#8bd5ff 0%, #168eff 7%/i);

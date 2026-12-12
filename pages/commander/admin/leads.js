@@ -33,13 +33,13 @@ import { apiData, isPlainObject } from '../../../src/lib/commander/apiShape';
 
 const STATUS_CONFIG = {
   new: { label: 'New', dot: 'bg-blue-500', badge: 'bg-blue-500/20 text-blue-300 border-blue-500/40', textColor: 'text-blue-400' },
-  contacted: { label: 'Contacted', dot: 'bg-sky-500', badge: 'bg-sky-500/20 text-sky-300 border-sky-500/40', textColor: 'text-sky-400' },
-  demo_scheduled: { label: 'Demo Scheduled', dot: 'bg-cyan-500', badge: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40', textColor: 'text-cyan-400' },
-  demo_completed: { label: 'Demo Completed', dot: 'bg-sky-400', badge: 'bg-sky-400/20 text-sky-200 border-sky-400/40', textColor: 'text-sky-300' },
+  contacted: { label: 'Contacted', dot: 'bg-[#1054AE]', badge: 'bg-[#1054AE]/20 text-[#F2F7FF] border-[#1054AE]/40', textColor: 'text-[#F2F7FF]' },
+  demo_scheduled: { label: 'Demo Scheduled', dot: 'bg-[#1054AE]', badge: 'bg-[#1054AE]/20 text-[#F2F7FF] border-[#1054AE]/40', textColor: 'text-[#F2F7FF]' },
+  demo_completed: { label: 'Demo Completed', dot: 'bg-[#1054AE]', badge: 'bg-[#1054AE]/20 text-[#F2F7FF] border-[#1054AE]/40', textColor: 'text-[#F2F7FF]' },
   negotiating: { label: 'Negotiating', dot: 'bg-blue-400', badge: 'bg-blue-400/20 text-blue-200 border-blue-400/40', textColor: 'text-blue-300' },
-  signed: { label: 'Signed', dot: 'bg-cyan-400', badge: 'bg-cyan-400/20 text-cyan-200 border-cyan-400/40', textColor: 'text-cyan-300' },
-  setup: { label: 'In Setup', dot: 'bg-sky-500', badge: 'bg-sky-500/20 text-sky-300 border-sky-500/40', textColor: 'text-sky-400' },
-  live: { label: 'Live', dot: 'bg-sky-500', badge: 'bg-sky-500/20 text-sky-300 border-sky-500/40', textColor: 'text-sky-400' },
+  signed: { label: 'Signed', dot: 'bg-[#1054AE]', badge: 'bg-[#1054AE]/20 text-[#F2F7FF] border-[#1054AE]/40', textColor: 'text-[#F2F7FF]' },
+  setup: { label: 'In Setup', dot: 'bg-[#1054AE]', badge: 'bg-[#1054AE]/20 text-[#F2F7FF] border-[#1054AE]/40', textColor: 'text-[#F2F7FF]' },
+  live: { label: 'Live', dot: 'bg-[#1054AE]', badge: 'bg-[#1054AE]/20 text-[#F2F7FF] border-[#1054AE]/40', textColor: 'text-[#F2F7FF]' },
   declined: { label: 'Declined', dot: 'bg-red-500', badge: 'bg-red-500/20 text-red-300 border-red-500/40', textColor: 'text-red-400' },
   lost: { label: 'Lost', dot: 'bg-slate-500', badge: 'bg-slate-500/20 text-slate-300 border-slate-500/40', textColor: 'text-slate-400' },
 };
@@ -310,11 +310,11 @@ export default function LeadManagementPage() {
   const unknownMetric = loading ? 'Loading…' : 'Unavailable';
   const leadMetrics = [
     ['Total Leads', totalLeads, '#F2F7FF'],
-    ['New', stats?.new || 0, '#60A5FA'],
-    ['Demos Scheduled', stats?.demo_scheduled || 0, '#22D3EE'],
-    ['Signed', stats?.signed || 0, '#67E8F9'],
-    ['Live', stats?.live || 0, '#5AA9FF'],
-    ['Conversion', `${conversionRate.toFixed(1)}%`, '#86DAFF'],
+    ['New', stats?.new || 0, '#1054AE'],
+    ['Demos Scheduled', stats?.demo_scheduled || 0, '#1054AE'],
+    ['Signed', stats?.signed || 0, '#1054AE'],
+    ['Live', stats?.live || 0, '#1054AE'],
+    ['Conversion', `${conversionRate.toFixed(1)}%`, '#1054AE'],
   ];
 
   return (
@@ -367,7 +367,7 @@ export default function LeadManagementPage() {
 
         <div className="max-w-7xl mx-auto px-4 py-4">
           {actionMessage && (
-            <div className="mb-4 p-3 rounded-lg bg-[#5AA9FF]/15 border border-[#5AA9FF]/30 text-[#5AA9FF] text-sm font-medium">
+            <div className="mb-4 p-3 rounded-lg bg-[#1054AE]/15 border border-[#1054AE]/30 text-[#F2F7FF] text-sm font-medium">
               {actionMessage}
             </div>
           )}
@@ -452,12 +452,12 @@ export default function LeadManagementPage() {
                           <td className="px-4 py-3">
                             <div className="flex items-center gap-3">
                               <div className="w-10 h-10 bg-[#132A42] border border-[#445E77] rounded-lg flex items-center justify-center shrink-0">
-                                <Building2 className="w-5 h-5 text-[#86DAFF]" />
+                                <Building2 className="w-5 h-5 text-[#F2F7FF]" />
                               </div>
                               <div>
                                 <div className="flex items-center gap-2 flex-wrap">
                                   <span className="font-medium text-white">{displayTitle}</span>
-                                  <span className="px-2 py-0.5 rounded text-xs bg-[#0C55C0]/20 text-[#86DAFF]">
+                                  <span className="px-2 py-0.5 rounded text-xs bg-[#0C55C0]/20 text-[#F2F7FF]">
                                     {sourceBadge}
                                   </span>
                                 </div>
@@ -565,7 +565,7 @@ export default function LeadManagementPage() {
                       <h2 className="text-xl font-bold text-white">
                         {selectedLead.venue_name || selectedLead.email || 'Landing Page Lead'}
                       </h2>
-                      <span className="px-2 py-0.5 rounded text-xs bg-[#0C55C0]/20 text-[#86DAFF]">
+                      <span className="px-2 py-0.5 rounded text-xs bg-[#0C55C0]/20 text-[#F2F7FF]">
                         {selectedLead.source === 'landing' ? 'Landing Page' : 'Onboarding'}
                       </span>
                     </div>
@@ -602,7 +602,7 @@ export default function LeadManagementPage() {
                       <div className="text-xs text-[#BDD0E2] mb-1">Email</div>
                       <a
                         href={`mailto:${selectedLead.email}`}
-                        className="text-[#86DAFF] hover:underline flex items-center gap-2 text-sm"
+                        className="text-[#F2F7FF] hover:underline flex items-center gap-2 text-sm"
                       >
                         <Mail className="w-4 h-4" />
                         {selectedLead.email}
@@ -615,7 +615,7 @@ export default function LeadManagementPage() {
                       <div className="text-xs text-[#BDD0E2] mb-1">Phone</div>
                       <a
                         href={`tel:${selectedLead.phone}`}
-                        className="text-[#86DAFF] hover:underline flex items-center gap-2 text-sm"
+                        className="text-[#F2F7FF] hover:underline flex items-center gap-2 text-sm"
                       >
                         <Phone className="w-4 h-4" />
                         {selectedLead.phone}
@@ -673,7 +673,7 @@ export default function LeadManagementPage() {
                           className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-sm transition-colors disabled:opacity-50 ${
                             selectedLead.status === key
                               ? config.badge
-                              : 'border-[#445E77] text-[#A9BDD1] hover:text-white hover:border-[#86DAFF]'
+                              : 'border-[#445E77] text-[#A9BDD1] hover:text-white hover:border-[#1054AE]'
                           }`}
                         >
                           <span className={`w-2 h-2 rounded-full ${config.dot}`} />
