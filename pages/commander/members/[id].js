@@ -10,6 +10,10 @@
  * - Tabs: Overview, Sessions (member_id filtered), Transactions (Cashier), Comps, Tournaments, Notes
  * NO EMOJIS (per /no-emoji-commander)
  */
+import '../../../src/lib/idscan/registerPdf417Fallback';
+import '../../../src/lib/idscan/registerFaceReader';
+import { releaseFaceReader } from '../../../src/lib/idscan/registerFaceReader';
+
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import dynamic from 'next/dynamic';
 import { useState, useEffect, useCallback, useRef } from 'react';
@@ -18,8 +22,8 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
   Clock, DollarSign, Users, Calendar, Loader2, Plus, Ban, Check,
-  ShieldAlert, Printer, Lock, AlertTriangle, Save, X, ArrowLeft,
-  CreditCard, Award, FileText,
+  ShieldAlert, ShieldCheck, Printer, Lock, AlertTriangle, Save, X, ArrowLeft,
+  CreditCard, Award, FileText, Eye, EyeOff, ScanLine,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
@@ -28,13 +32,13 @@ import { getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { hasRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import PageBar from '../../../src/components/commander/shared/PageBar';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../src/lib/commander/apiShape';
 import { formatDateKey } from '../../../src/lib/commander/businessDate';
 import { displayTxNotes } from '../../../src/components/commander/cashier/cashierUtils';
-import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 function formatSafeDate(raw) {
   if (!raw) return '--';
@@ -58,6 +62,20 @@ const LinkedPlayerAccountCard = dynamic(() => import('../../../src/components/co
 const PlayerAiInsightsCard = dynamic(() => import('../../../src/components/commander/members/PlayerAiInsightsCard'), { ssr: false });
 const MemberPlayRewards = dynamic(() => import('../../../src/components/commander/members/VenueRewards').then((m) => m.MemberPlayRewards), { ssr: false });
 const LoyaltyWalletPassCard = dynamic(() => import('../../../src/components/commander/members/LoyaltyWalletPassCard'), { ssr: false });
+const IdCaptureModal = dynamic(
+  () => import('@smarter-poker/commander-shared/components/commander/members/IdCaptureModal'),
+  { ssr: false },
+);
+
+function collapseCanvas(canvas) {
+  if (!canvas) return;
+  try {
+    canvas.width = 0;
+    canvas.height = 0;
+  } catch (_err) {
+    // Already detached.
+  }
+}
 
 const TIER_COLORS = {
   daily: '#1054AE',
@@ -182,6 +200,39 @@ export default function MemberProfile() {
   const [notesDraft, setNotesDraft] = useState('');
   const [savingNotes, setSavingNotes] = useState(false);
   const [submittingAction, setSubmittingAction] = useState(false);
+
+  // Private Club ID Images (canvas-only rendering; zero object URLs, zero downloads)
+  const [showIdImages, setShowIdImages] = useState(false);
+  const [loadingIdImages, setLoadingIdImages] = useState(false);
+  const [uploadingIdImages, setUploadingIdImages] = useState(false);
+  const [idImagesError, setIdImagesError] = useState('');
+  const [idImageSides, setIdImageSides] = useState({ front: false, back: false });
+  const [idImagesReloadKey, setIdImagesReloadKey] = useState(0);
+  const [showIdCapture, setShowIdCapture] = useState(false);
+  const frontIdCanvasRef = useRef(null);
+  const backIdCanvasRef = useRef(null);
+
+  const collapseIdImageCanvases = useCallback(() => {
+    collapseCanvas(frontIdCanvasRef.current);
+    collapseCanvas(backIdCanvasRef.current);
+    setIdImageSides({ front: false, back: false });
+  }, []);
+
+  // Collapse private ID image canvases on unmount.
+  useEffect(() => {
+    return () => {
+      collapseCanvas(frontIdCanvasRef.current);
+      collapseCanvas(backIdCanvasRef.current);
+    };
+  }, []);
+
+  // Reset ID image view whenever navigating to another member.
+  useEffect(() => {
+    setShowIdImages(false);
+    setShowIdCapture(false);
+    setIdImagesError('');
+    collapseIdImageCanvases();
+  }, [id, collapseIdImageCanvases]);
 
   // PIN modal state
   const [pinModal, setPinModal] = useState(null); // { title, subtitle, action }
@@ -343,6 +394,162 @@ export default function MemberProfile() {
   }, [router.isReady, authReady, id, venueId, fetchMember]);
 
   useCommanderSync(venueId, () => fetchMember(), { entities: ['members'] });
+
+  const canViewClubIdImages = hasRole(staffSession, CASHIER_VIEW_ROLES);
+  const activeMemberId = member?.id || null;
+  const activeFrontIdPath = member?.id_front_storage_path || null;
+  const activeBackIdPath = member?.id_back_storage_path || null;
+  const activeIdCapturedAt = member?.id_images_captured_at || null;
+
+  // Fetch and render private Club ID Images onto ephemeral canvases via createImageBitmap
+  // (zero object URLs, zero download links) and collapse canvases on hide/unmount/tab change.
+  useEffect(() => {
+    if (!showIdImages || !canViewClubIdImages || tab !== 'overview' || !activeMemberId) {
+      collapseIdImageCanvases();
+      setLoadingIdImages(false);
+      return undefined;
+    }
+
+    const frontCanvas = frontIdCanvasRef.current;
+    const backCanvas = backIdCanvasRef.current;
+    const controller = new AbortController();
+    let active = true;
+    setLoadingIdImages(true);
+    setIdImagesError('');
+    collapseCanvas(frontCanvas);
+    collapseCanvas(backCanvas);
+
+    const sidesToFetch = [];
+    if (activeFrontIdPath || (!activeBackIdPath && activeIdCapturedAt)) sidesToFetch.push('front');
+    if (activeBackIdPath || (!activeFrontIdPath && activeIdCapturedAt)) sidesToFetch.push('back');
+    if (sidesToFetch.length === 0) sidesToFetch.push('front', 'back');
+
+    const paintSide = async (side) => {
+      const res = await commanderFetch(
+        `/api/commander/members/${encodeURIComponent(activeMemberId)}/id-images?side=${side}`,
+        { signal: controller.signal },
+      );
+      if (res.status === 404) return { ok: false, missing: true };
+      if (!res.ok) {
+        const errJson = await readJson(res);
+        return {
+          ok: false,
+          error: extractErrText(errJson, `Failed To Load Club ID Images (${res.status})`),
+        };
+      }
+      const blob = await res.blob();
+      if (!active) return { ok: false };
+      if (typeof createImageBitmap !== 'function') {
+        return { ok: false, error: 'This Browser Cannot Render Private ID Images.' };
+      }
+      const bitmap = await createImageBitmap(blob);
+      try {
+        if (!active) return { ok: false };
+        const canvas = side === 'front' ? frontIdCanvasRef.current : backIdCanvasRef.current;
+        if (!canvas) return { ok: false };
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return { ok: false };
+        ctx.drawImage(bitmap, 0, 0);
+        return { ok: true };
+      } finally {
+        if (typeof bitmap.close === 'function') bitmap.close();
+      }
+    };
+
+    Promise.all(sidesToFetch.map(async (side) => [side, await paintSide(side)]))
+      .then((entries) => {
+        if (!active) return;
+        const loaded = { front: false, back: false };
+        let firstError = '';
+        for (const [side, outcome] of entries) {
+          if (outcome.ok) loaded[side] = true;
+          else if (outcome.error && !firstError) firstError = outcome.error;
+        }
+        setIdImageSides(loaded);
+        if (firstError) {
+          setIdImagesError(firstError);
+        } else if (!loaded.front && !loaded.back) {
+          setIdImagesError('No Club ID Images Found On File.');
+        }
+      })
+      .catch((err) => {
+        if (!active || err?.name === 'AbortError') return;
+        setIdImagesError(err?.message || 'Failed To Load Club ID Images.');
+      })
+      .finally(() => {
+        if (active) setLoadingIdImages(false);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+      collapseCanvas(frontCanvas);
+      collapseCanvas(backCanvas);
+      collapseCanvas(frontIdCanvasRef.current);
+      collapseCanvas(backIdCanvasRef.current);
+    };
+  }, [
+    showIdImages,
+    canViewClubIdImages,
+    tab,
+    activeMemberId,
+    activeFrontIdPath,
+    activeBackIdPath,
+    activeIdCapturedAt,
+    idImagesReloadKey,
+    collapseIdImageCanvases,
+  ]);
+
+  const handleIdCaptureComplete = useCallback(async ({ idImages }) => {
+    if (!member?.id) return;
+    if (!idImages || (!idImages.front && !idImages.back)) {
+      setIdImagesError('No ID Images Were Captured. Please Try Again.');
+      return;
+    }
+    setUploadingIdImages(true);
+    setIdImagesError('');
+    try {
+      const res = await commanderFetch(
+        `/api/commander/members/${encodeURIComponent(member.id)}/id-images`,
+        {
+          method: 'POST',
+          body: JSON.stringify(idImages),
+        },
+      );
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setIdImagesError(extractErrText(json, `Failed To Save Club ID Images (${res.status})`));
+        return;
+      }
+      const payload = apiData(json);
+      const metaSource = payload.member && typeof payload.member === 'object' ? payload.member : payload;
+      setMember((prev) => {
+        if (!prev) return prev;
+        const next = { ...prev };
+        if (metaSource.id_front_storage_path !== undefined) {
+          next.id_front_storage_path = metaSource.id_front_storage_path;
+        }
+        if (metaSource.id_back_storage_path !== undefined) {
+          next.id_back_storage_path = metaSource.id_back_storage_path;
+        }
+        if (metaSource.id_images_captured_at !== undefined) {
+          next.id_images_captured_at = metaSource.id_images_captured_at;
+        }
+        return next;
+      });
+      setToast({ type: 'success', text: 'ID Images Saved To Club Database' });
+      if (showIdImages) {
+        setIdImagesReloadKey((k) => k + 1);
+      }
+      broadcastChange('members');
+    } catch (err) {
+      setIdImagesError(err?.message || 'Failed To Save Club ID Images.');
+    } finally {
+      setUploadingIdImages(false);
+    }
+  }, [member, showIdImages]);
 
   // Open Staff PIN modal for protected mutations
   const openPinPrompt = (title, subtitle, action) => {
@@ -598,6 +805,18 @@ export default function MemberProfile() {
   const exclusionExpiry = rgStatus?.exclusion?.expires_at
     ? new Date(rgStatus.exclusion.expires_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
     : 'Permanent';
+  const hasFrontIdImage = Boolean(m?.id_front_storage_path);
+  const hasBackIdImage = Boolean(m?.id_back_storage_path);
+  const hasAnyIdImages = Boolean(hasFrontIdImage || hasBackIdImage || m?.id_images_captured_at);
+  const idImagesStatusLabel = hasFrontIdImage && hasBackIdImage
+    ? 'Front & Back On File'
+    : hasFrontIdImage
+      ? 'Front On File'
+      : hasBackIdImage
+        ? 'Back On File'
+        : m?.id_images_captured_at
+          ? 'ID Images On File'
+          : 'No ID Images On File';
 
   return (
     <CommanderLayout title={memberName || 'Member'} backHref="/commander/members">
@@ -927,6 +1146,96 @@ export default function MemberProfile() {
                         />
                       )}
                     </div>
+
+                    {hasRole(staffSession, CASHIER_VIEW_ROLES) && (
+                      <div
+                        data-testid="club-id-images-card"
+                        className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <ShieldCheck className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                            <h3 className="text-sm font-bold text-[#F2F7FF]">Club ID Images</h3>
+                          </div>
+                          <span className="text-xs font-semibold px-2.5 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-[#F2F7FF]">
+                            {idImagesStatusLabel}
+                          </span>
+                        </div>
+
+                        <p className="text-xs text-[#9FB3C8]">
+                          Stored Privately In Your Club Database Only - Never Saved To Device.
+                          {m.id_images_captured_at && (
+                            <span>
+                              {' '}Captured {new Date(m.id_images_captured_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                            </span>
+                          )}
+                        </p>
+
+                        <div className="flex flex-wrap gap-2">
+                          {hasAnyIdImages && (
+                            <SatinButton
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              disabled={loadingIdImages || uploadingIdImages}
+                              onClick={() => {
+                                setIdImagesError('');
+                                if (showIdImages) collapseIdImageCanvases();
+                                setShowIdImages((v) => !v);
+                              }}
+                              className="flex-1 min-w-[140px]"
+                            >
+                              {showIdImages ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                              {showIdImages ? 'Hide ID Images' : 'View ID Images'}
+                            </SatinButton>
+                          )}
+                          <SatinButton
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            disabled={uploadingIdImages}
+                            onClick={() => {
+                              setIdImagesError('');
+                              setShowIdCapture(true);
+                            }}
+                            className="flex-1 min-w-[140px]"
+                          >
+                            {uploadingIdImages
+                              ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              : <ScanLine className="w-3.5 h-3.5" />}
+                            {uploadingIdImages ? 'Saving ID Images...' : 'Scan / Update ID'}
+                          </SatinButton>
+                        </div>
+
+                        {idImagesError && (
+                          <div role="alert" className="p-2.5 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg text-xs text-[#EF4444]">
+                            {idImagesError}
+                          </div>
+                        )}
+
+                        {showIdImages && (
+                          <div className="space-y-3 pt-1">
+                            {loadingIdImages && (
+                              <div className="flex items-center gap-2 text-xs text-[#BDD0E2]">
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading Club ID Images...
+                              </div>
+                            )}
+                            <div className={idImageSides.front ? 'space-y-1' : 'hidden'}>
+                              <p className="text-[11px] font-medium text-[#BDD0E2]">Front Of ID</p>
+                              <div className="rounded-lg overflow-hidden bg-black border border-[#445E77] p-1">
+                                <canvas ref={frontIdCanvasRef} className="w-full h-auto block rounded" />
+                              </div>
+                            </div>
+                            <div className={idImageSides.back ? 'space-y-1' : 'hidden'}>
+                              <p className="text-[11px] font-medium text-[#BDD0E2]">Back Of ID</p>
+                              <div className="rounded-lg overflow-hidden bg-black border border-[#445E77] p-1">
+                                <canvas ref={backIdCanvasRef} className="w-full h-auto block rounded" />
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     <LinkedPlayerAccountCard
                       member={m}
@@ -1287,6 +1596,13 @@ export default function MemberProfile() {
             </div>
           </div>
         )}
+
+        <IdCaptureModal
+          isOpen={showIdCapture}
+          onClose={() => setShowIdCapture(false)}
+          onComplete={handleIdCaptureComplete}
+          onReleaseFaceReader={releaseFaceReader}
+        />
 
         <ConfirmDialog />
         <InlineStyle css={`
