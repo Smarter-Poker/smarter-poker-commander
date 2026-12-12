@@ -828,9 +828,10 @@ describe('4. Settings floor alerts, role permissions matrix & FloorPhoneAlerts',
     expect(settingsSrc).toContain('Floor Role Permissions');
     expect(settingsSrc).toContain('Brush / Runner');
     expect(settingsSrc).toContain('Floor Lead');
-    for (const key of FLOOR_PERMISSION_KEYS) {
-      expect(settingsSrc, `settings.js missing permission key ${key}`).toContain(`'${key}'`);
-    }
+    expect(settingsSrc).toContain('floorPermissions');
+    expect(settingsSrc).toContain('FLOOR_PERMISSION_KEYS');
+    expect(FLOOR_PERMISSION_KEYS).toHaveLength(14);
+    expect(validateFloorRolePermissions({ manager: { revoke_tablets: false } })).toMatch(/Manager Permissions Cannot Be Disabled/);
 
     const alertsSrc = read('src/components/commander/floor/FloorPhoneAlerts.jsx');
     expect(alertsSrc).toContain('SatinButton');

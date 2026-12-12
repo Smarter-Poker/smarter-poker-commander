@@ -216,8 +216,8 @@ export default async function handler(req, res) {
     if (!(await enforceVenueFloorPermission(sb, res, staff, 'manage_maintenance', 'Updating Table Maintenance'))) return;
 
     const tableId = typeof body.table_id === 'string' ? body.table_id.trim() : '';
-    if (!tableId) {
-      return res.status(400).json({ success: false, error: 'Table ID Is Required' });
+    if (!tableId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tableId)) {
+      return res.status(400).json({ success: false, error: 'Valid Table ID Is Required' });
     }
 
     const { data: table, error: fetchErr } = await sb

@@ -386,6 +386,24 @@ describe('POST / DELETE / PATCH /api/dealer/device-token', () => {
     const newCheck = await callApi(tabletData, { query: { table: '7' }, headers: { 'x-device-credential': res.body.data.token } });
     expect(newCheck.statusCode).toBe(200);
     expect(newCheck.body.data.access).toBe('device');
+
+    // Security regression: PATCH reassign respects venue floor_role_permissions revoke_tablets=false
+    const restrictedStore = createRoomStore({
+      device_credential_version: 2,
+      floor_role_permissions: { floor: { revoke_tablets: false } },
+    });
+    seedInteractiveRoom(restrictedStore);
+    const deniedReassign = await callApi(deviceToken, {
+      method: 'PATCH',
+      headers: { 'x-staff-session': staffHeader(FLOOR_A) },
+      body: { action: 'reassign', device_id: 'aaaa9999bbbb8888', from_table: 3, to_table: 7 },
+    });
+    expect(deniedReassign.statusCode).toBe(403);
+
+    // Security regression: isDeviceCredentialRevoked fails closed on missing/invalid version
+    const parsedTok = dc.parseDeviceCredential(oldTok);
+    expect(dc.isDeviceCredentialRevoked(parsedTok, { version: null })).toEqual({ revoked: true, reason: 'unavailable' });
+    expect(dc.isDeviceCredentialRevoked(parsedTok, { version: -1 })).toEqual({ revoked: true, reason: 'unavailable' });
   });
 });
 

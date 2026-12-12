@@ -278,9 +278,19 @@ export default async function handler(req, res) {
       return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
     }
 
+    const canAccessFill = canRoleAccessRoute(staff.role, '/commander/floor-calls')
+      || hasRole(staff, CASHIER_VIEW_ROLES);
+    if (!canAccessFill) {
+      return res.status(403).json({ success: false, error: 'Floor Or Cage Access Required' });
+    }
+
     const supabase = getSupabase();
 
     if (req.method === 'GET') {
+      const callId = typeof req.query?.call_id === 'string' ? req.query.call_id.trim() : '';
+      if (callId && !UUID_RE.test(callId)) {
+        return res.status(400).json({ success: false, error: 'Valid Call ID Is Required' });
+      }
       const { data: settingsRow, error: settingsErr } = await supabase
         .from('commander_venue_settings')
         .select('desk_customization')
@@ -298,7 +308,6 @@ export default async function handler(req, res) {
       const cashierTickets = Array.isArray(desk.tc_config?.chip_fills) ? desk.tc_config.chip_fills : [];
       const pruned = pruneCallFillMap(desk.floor_call_fills);
 
-      const callId = typeof req.query?.call_id === 'string' ? req.query.call_id.trim() : '';
       if (callId) {
         const entry = pruned[callId] ? enrichWithCashierTickets(pruned[callId], cashierTickets) : null;
         return res.status(200).json({
@@ -326,12 +335,6 @@ export default async function handler(req, res) {
     }
 
     // POST / PATCH — Advance or link a chip-fill floor call's cage handoff status
-    const canUpdateFill = canRoleAccessRoute(staff.role, '/commander/floor-calls')
-      || hasRole(staff, CASHIER_VIEW_ROLES);
-    if (!canUpdateFill) {
-      return res.status(403).json({ success: false, error: 'Floor Or Cage Access Required' });
-    }
-
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const callId = typeof body.call_id === 'string' ? body.call_id.trim().slice(0, 80) : '';
     const requestedStage = body.stage ?? body.status;

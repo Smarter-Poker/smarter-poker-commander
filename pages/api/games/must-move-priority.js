@@ -12,6 +12,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { enforceVenueFloorPermission } from '../../../src/lib/commander/floorPermissions';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -121,8 +122,9 @@ export default async function handler(req, res) {
       });
     }
 
-    // POST / PUT — supervisor role required
+    // POST / PUT — supervisor role + venue manage_must_move permission required
     if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Reordering Must-Move Priority')) return;
+    if (!(await enforceVenueFloorPermission(supabase, res, staff, 'manage_must_move', 'Reordering Must-Move Priority'))) return;
 
     const mainGameId = typeof body.main_game_id === 'string' ? body.main_game_id.trim() : '';
     const rawOrdered = Array.isArray(body.ordered_feeder_ids) ? body.ordered_feeder_ids : null;

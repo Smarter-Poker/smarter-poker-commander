@@ -19,6 +19,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
+import { enforceVenueFloorPermission } from '../../../src/lib/commander/floorPermissions';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../src/lib/commander/audit';
@@ -192,19 +193,38 @@ async function recordPairedDeviceBestEffort(supabase, venueId, record, updatedBy
  */
 async function cleanupDisplayRows(supabase, venueId, { tableNumber = null, pairingId = null }) {
   try {
-    let query = supabase
+    if (!pairingId && tableNumber === null) return;
+    // Fetch bounded venue tablet rows and match exact pairing_id or table_number in JS
+    // so SQL LIKE metacharacters (`_`, `%`) in a pairingId can never wildcard-delete other tablets.
+    const { data: rows, error: listErr } = await supabase
+      .from('commander_table_displays')
+      .select('id, device_id')
+      .eq('venue_id', venueId)
+      .eq('device_type', 'tablet')
+      .limit(500);
+    if (listErr) {
+      console.warn('[dealer/device-token] display row lookup warning:', listErr.message || listErr);
+      return;
+    }
+    const matchedIds = (Array.isArray(rows) ? rows : [])
+      .filter((row) => {
+        const devId = String(row?.device_id || '');
+        if (!devId) return false;
+        if (pairingId) {
+          const parsedPid = extractPairingId(devId);
+          return parsedPid === pairingId || devId === pairingId;
+        }
+        const parsed = parseHeartbeatDeviceId(devId);
+        return parsed !== null && Number(parsed.table_number) === Number(tableNumber);
+      })
+      .map((row) => row.id)
+      .filter(Boolean);
+    if (!matchedIds.length) return;
+    const { error } = await supabase
       .from('commander_table_displays')
       .delete()
       .eq('venue_id', venueId)
-      .eq('device_type', 'tablet');
-    if (pairingId) {
-      query = query.like('device_id', `paired-${venueId}-table-%-${pairingId}-%`);
-    } else if (tableNumber !== null) {
-      query = query.like('device_id', `paired-${venueId}-table-${tableNumber}-%`);
-    } else {
-      return;
-    }
-    const { error } = await query;
+      .in('id', matchedIds);
     if (error) {
       console.warn('[dealer/device-token] display row cleanup warning:', error.message || error);
     }
@@ -441,6 +461,29 @@ async function handlePatch(req, res) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'Source And Destination Tables Must Differ' },
+      });
+    }
+
+    // Reassigning revokes the prior tablet/table pairing and mints a replacement credential,
+    // so enforce the venue's `revoke_tablets` floor permission and verify the destination table exists.
+    if (!(await enforceVenueFloorPermission(sb, res, staff, 'revoke_tablets', 'Reassigning Table Tablets'))) return;
+
+    const { data: destTableRow, error: destTableErr } = await sb
+      .from('commander_tables')
+      .select('id, table_number')
+      .eq('venue_id', staff.venue_id)
+      .eq('table_number', toTable)
+      .maybeSingle();
+    if (destTableErr) {
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DB_ERROR', message: 'Could Not Verify Destination Table' },
+      });
+    }
+    if (!destTableRow) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Destination Table Not Found In This Venue' },
       });
     }
 

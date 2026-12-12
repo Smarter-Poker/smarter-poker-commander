@@ -249,7 +249,10 @@ export function isDeviceCredentialRevoked(credential, revocationState, now = Dat
   if (!credential || typeof credential !== 'object' || !revocationState || typeof revocationState !== 'object') {
     return { revoked: true, reason: 'unavailable' };
   }
-  if (Number.isInteger(revocationState.version) && credential.version !== revocationState.version) {
+  if (!Number.isInteger(revocationState.version) || revocationState.version < 0) {
+    return { revoked: true, reason: 'unavailable' };
+  }
+  if (credential.version !== revocationState.version) {
     return { revoked: true, reason: 'version' };
   }
   if (credential.table_number !== null && credential.table_number !== undefined) {

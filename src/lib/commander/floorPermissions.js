@@ -252,7 +252,14 @@ export async function enforceVenueFloorPermission(
   if (MANAGER_ROLE_SET.has(normalizedRole)) return true;
 
   let deskCustomization = prefetchedDeskCustomization;
-  if (deskCustomization === undefined && supabase && staff.venue_id) {
+  if (deskCustomization === undefined) {
+    if (!supabase || !staff.venue_id) {
+      res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Could Not Verify Floor Role Permissions' },
+      });
+      return false;
+    }
     const { data: settingsRow, error: permErr } = await supabase
       .from('commander_venue_settings')
       .select('desk_customization')

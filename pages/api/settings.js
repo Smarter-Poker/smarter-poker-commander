@@ -30,6 +30,11 @@ import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { DESK_CONFLICT_BODY, setDeskKey, patchDeskKeyIfUnchanged } from '../../src/lib/commander/deskCustomizationWrite';
 import { hasPublicWaitlist } from '../../src/lib/commander/publicWaitlistAccess';
 import { restrictSettingsRoomOpening } from '../../src/lib/commander/roomOpening';
+import {
+  FLOOR_PERMISSION_KEYS as CANONICAL_FLOOR_PERMISSION_KEYS,
+  DEFAULT_FLOOR_PERMISSIONS,
+  sanitizeFloorRoleOverrides,
+} from '../../src/lib/commander/floorPermissions';
 
 export { ALLOWED_VENUE_PROFILE_FIELDS };
 export const VENUE_PROFILE_SELECT = EDITABLE_PROFILE_SELECT + ', is_active, is_suppressed, canonical_venue_id';
@@ -127,88 +132,13 @@ const EXTENDED_CONFIG_KEYS = [
 const FLOOR_ALERT_KEYS = new Set(['floor_alert_push_due', 'floor_alert_tablets', 'floor_alert_clocks', 'urgent_call_phone_alerts']);
 
 export const FLOOR_PERMISSION_ROLES = Object.freeze(['brush', 'floor', 'dualrate', 'manager']);
-export const FLOOR_PERMISSION_KEYS = Object.freeze([
-  'claim_service_calls',
-  'claim_urgent_calls',
-  'seat_waitlist',
-  'open_games',
-  'advance_rotation',
-  'swap_dealers',
-  'undo_push',
-  'manage_must_move',
-  'manage_table_changes',
-  'manage_maintenance',
-  'force_close_table',
-  'revoke_tablets',
-  'edit_floor_layout',
-  'edit_rewards_rules',
-]);
+export const FLOOR_PERMISSION_KEYS = CANONICAL_FLOOR_PERMISSION_KEYS;
 
 export const DEFAULT_FLOOR_ROLE_PERMISSIONS = Object.freeze({
-  brush: Object.freeze({
-    claim_service_calls: true,
-    claim_urgent_calls: false,
-    seat_waitlist: true,
-    open_games: false,
-    advance_rotation: false,
-    swap_dealers: false,
-    undo_push: false,
-    manage_must_move: false,
-    manage_table_changes: true,
-    manage_maintenance: false,
-    force_close_table: false,
-    revoke_tablets: false,
-    edit_floor_layout: false,
-    edit_rewards_rules: false,
-  }),
-  floor: Object.freeze({
-    claim_service_calls: true,
-    claim_urgent_calls: true,
-    seat_waitlist: true,
-    open_games: true,
-    advance_rotation: true,
-    swap_dealers: true,
-    undo_push: true,
-    manage_must_move: true,
-    manage_table_changes: true,
-    manage_maintenance: true,
-    force_close_table: false,
-    revoke_tablets: false,
-    edit_floor_layout: false,
-    edit_rewards_rules: false,
-  }),
-  dualrate: Object.freeze({
-    claim_service_calls: true,
-    claim_urgent_calls: true,
-    seat_waitlist: true,
-    open_games: true,
-    advance_rotation: true,
-    swap_dealers: true,
-    undo_push: true,
-    manage_must_move: true,
-    manage_table_changes: true,
-    manage_maintenance: true,
-    force_close_table: false,
-    revoke_tablets: false,
-    edit_floor_layout: false,
-    edit_rewards_rules: false,
-  }),
-  manager: Object.freeze({
-    claim_service_calls: true,
-    claim_urgent_calls: true,
-    seat_waitlist: true,
-    open_games: true,
-    advance_rotation: true,
-    swap_dealers: true,
-    undo_push: true,
-    manage_must_move: true,
-    manage_table_changes: true,
-    manage_maintenance: true,
-    force_close_table: true,
-    revoke_tablets: true,
-    edit_floor_layout: true,
-    edit_rewards_rules: true,
-  }),
+  brush: DEFAULT_FLOOR_PERMISSIONS.brush,
+  floor: DEFAULT_FLOOR_PERMISSIONS.floor,
+  dualrate: DEFAULT_FLOOR_PERMISSIONS.dualrate,
+  manager: DEFAULT_FLOOR_PERMISSIONS.manager,
 });
 
 const HH_MM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -232,21 +162,24 @@ export function validateFloorRolePermissions(raw) {
       if (typeof val !== 'boolean') {
         return `${settingLabel(permKey)} Must Be True Or False`;
       }
+      if (role === 'manager' && val === false) {
+        return 'Manager Permissions Cannot Be Disabled';
+      }
     }
   }
   return null;
 }
 
 export function normalizeFloorRolePermissions(raw) {
-  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const sanitized = sanitizeFloorRoleOverrides(raw);
   const out = {};
   for (const role of FLOOR_PERMISSION_ROLES) {
-    const incoming = src[role] && typeof src[role] === 'object' && !Array.isArray(src[role]) ? src[role] : {};
+    const incoming = role === 'manager' ? {} : (sanitized[role] || {});
     out[role] = {};
     for (const key of FLOOR_PERMISSION_KEYS) {
-      out[role][key] = typeof incoming[key] === 'boolean'
-        ? incoming[key]
-        : DEFAULT_FLOOR_ROLE_PERMISSIONS[role][key];
+      out[role][key] = role === 'manager'
+        ? true
+        : (typeof incoming[key] === 'boolean' ? incoming[key] : DEFAULT_FLOOR_ROLE_PERMISSIONS[role][key]);
     }
   }
   return out;
@@ -863,7 +796,7 @@ export default async function handler(req, res) {
               continue;
             }
             if (extKey === 'floor_role_permissions') {
-              nextTcConfig[extKey] = normalizeFloorRolePermissions(updates[extKey]);
+              nextTcConfig[extKey] = sanitizeFloorRoleOverrides(updates[extKey]);
               continue;
             }
             if (FLOOR_ALERT_KEYS.has(extKey)) {

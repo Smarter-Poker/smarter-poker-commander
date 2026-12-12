@@ -306,7 +306,7 @@ async function loadPeople(sb, venueId, subs, { loadEscalationRoster = false, loa
       ? sb.from('commander_staff').select('id, role, is_active, phone, display_name').eq('venue_id', venueId).in('role', ESCALATION_ROLES).limit(MAX_STAFF)
       : Promise.resolve({ data: [], error: null }),
     needSubQuery
-      ? sb.from('commander_subscriptions').select('owner_id, status, max_sms_per_month, sms_used_this_month').eq('venue_id', venueId).limit(50)
+      ? sb.from('commander_subscriptions').select('id, owner_id, status, max_sms_per_month, sms_used_this_month').eq('venue_id', venueId).limit(50)
       : Promise.resolve({ data: [], error: null }),
   ]);
   if (staffRes.error) throw staffRes.error;
@@ -336,6 +336,8 @@ async function loadPeople(sb, venueId, subs, { loadEscalationRoster = false, loa
     }
     if (loadSmsQuota && ['active', 'trialing'].includes(r?.status) && Number(r.max_sms_per_month) > 0) {
       smsQuota = {
+        subId: r.id || null,
+        venueId,
         limit: Number(r.max_sms_per_month),
         used: Number(r.sms_used_this_month) || 0,
       };
@@ -420,7 +422,23 @@ async function deliverStage2SmsFallback(sb, call, candidates, {
       });
       if (result?.success || result?.ok) {
         outcome.sent += 1;
-        if (smsQuota) smsQuota.used += 1;
+        if (smsQuota) {
+          smsQuota.used += 1;
+          if (smsQuota.subId && sb && typeof sb.from === 'function') {
+            try {
+              const { error: quotaErr } = await sb
+                .from('commander_subscriptions')
+                .update({ sms_used_this_month: smsQuota.used })
+                .eq('id', smsQuota.subId)
+                .eq('venue_id', smsQuota.venueId ?? call.venue_id);
+              if (quotaErr) {
+                console.warn('[floor-call-alerts] SMS quota persist warning:', quotaErr.message || quotaErr);
+              }
+            } catch (quotaEx) {
+              console.warn('[floor-call-alerts] SMS quota persist warning:', quotaEx?.message || quotaEx);
+            }
+          }
+        }
       } else {
         outcome.failed += 1;
         if (result?.reason && !outcome.skipped_reason) {

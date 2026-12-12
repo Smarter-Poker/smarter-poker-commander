@@ -13,7 +13,7 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
-import { denyUnlessAnyPermission, WAITLIST_FLOOR_KEYS } from '../../../../src/lib/commander/roleGuard';
+import { enforceVenueFloorPermission } from '../../../../src/lib/commander/floorPermissions';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
@@ -64,11 +64,12 @@ async function resolveVerifiedPlayerPhone(supabase, { venueId, memberId, playerN
   }
 
   if (playerName) {
+    const escapedName = String(playerName).replace(/[\\%_]/g, (ch) => `\\${ch}`);
     const { data: wlRows, error: wlErr } = await supabase
       .from('commander_waitlist')
       .select('id, player_phone, player_name, status')
       .eq('venue_id', venueId)
-      .ilike('player_name', playerName)
+      .ilike('player_name', escapedName)
       .order('created_at', { ascending: false })
       .limit(5);
     if (wlErr) {
@@ -102,7 +103,8 @@ export default async function handler(req, res) {
     const staff = await guardStaff(req, res);
     if (!staff) return;
 
-    if (denyUnlessAnyPermission(res, staff, WAITLIST_FLOOR_KEYS, 'Notifying A Must-Move Player')) return;
+    const supabase = getSupabase();
+    if (!(await enforceVenueFloorPermission(supabase, res, staff, 'manage_must_move', 'Notifying A Must-Move Player'))) return;
 
     const gameId = typeof req.query?.id === 'string' ? req.query.id.trim() : '';
     if (!UUID_RE.test(gameId)) {
@@ -130,7 +132,6 @@ export default async function handler(req, res) {
     }
 
     const sendSmsRequested = body.send_sms === true;
-    const supabase = getSupabase();
 
     // 1. Load feeder game and verify venue ownership
     const { data: game, error: gameErr } = await supabase
@@ -163,50 +164,96 @@ export default async function handler(req, res) {
       });
     }
 
-    // 2. Resolve player name, seat number, member/player ID, and destination table
-    let resolvedPlayerName = typeof body.player_name === 'string'
-      ? body.player_name.replace(/\s+/g, ' ').trim().slice(0, 80)
-      : '';
-    let resolvedSeatNumber = body.seat_number != null && body.seat_number !== ''
+    if (game.is_must_move !== true) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'NOT_MUST_MOVE_GAME', message: 'Only Active Must-Move Feeder Games Can Send Move Notices' },
+      });
+    }
+
+    // 2. Resolve seated player authoritatively from occupied commander_seats rows for this game.
+    // Never trust caller-supplied player_name or unverified member_id for outbound SMS text or targeting.
+    const requestedSeatNumber = body.seat_number != null && body.seat_number !== ''
       ? Number(body.seat_number)
       : null;
-    let resolvedSeatId = typeof body.seat_id === 'string' && UUID_RE.test(body.seat_id.trim())
+    if (requestedSeatNumber !== null && (!Number.isInteger(requestedSeatNumber) || requestedSeatNumber < 1 || requestedSeatNumber > 12)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Seat Number Is Required' },
+      });
+    }
+    const requestedSeatId = typeof body.seat_id === 'string' && body.seat_id.trim()
       ? body.seat_id.trim()
       : null;
-    let resolvedMemberId = typeof (body.member_id || body.player_id) === 'string'
-      && UUID_RE.test(String(body.member_id || body.player_id).trim())
+    if (requestedSeatId && !UUID_RE.test(requestedSeatId)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Seat ID Is Required' },
+      });
+    }
+    const requestedMemberId = typeof (body.member_id || body.player_id) === 'string' && String(body.member_id || body.player_id).trim()
       ? String(body.member_id || body.player_id).trim()
       : null;
 
-    if (!resolvedPlayerName || !Number.isInteger(resolvedSeatNumber) || !resolvedMemberId) {
-      const { data: seats, error: seatsErr } = await supabase
-        .from('commander_seats')
-        .select('id, seat_number, player_id, player_name, status, seated_at')
-        .eq('game_id', game.id)
-        .eq('status', 'occupied')
-        .order('seated_at', { ascending: true })
-        .limit(20);
-      if (seatsErr) {
-        console.warn('[must-move-notify] Seat lookup warning:', seatsErr.message || seatsErr);
-      } else if (Array.isArray(seats) && seats.length > 0) {
-        const matchedSeat = (resolvedSeatId && seats.find((s) => String(s.id) === resolvedSeatId))
-          || (Number.isInteger(resolvedSeatNumber) && seats.find((s) => Number(s.seat_number) === resolvedSeatNumber))
-          || seats[0];
-        if (matchedSeat) {
-          if (!resolvedPlayerName) resolvedPlayerName = String(matchedSeat.player_name || '').trim();
-          if (!Number.isInteger(resolvedSeatNumber)) resolvedSeatNumber = Number(matchedSeat.seat_number);
-          if (!resolvedSeatId) resolvedSeatId = matchedSeat.id || null;
-          if (!resolvedMemberId && matchedSeat.player_id && UUID_RE.test(String(matchedSeat.player_id))) {
-            resolvedMemberId = String(matchedSeat.player_id);
-          }
-        }
-      }
+    const { data: seats, error: seatsErr } = await supabase
+      .from('commander_seats')
+      .select('id, seat_number, player_id, player_name, status, seated_at')
+      .eq('game_id', game.id)
+      .eq('status', 'occupied')
+      .order('seated_at', { ascending: true })
+      .limit(20);
+
+    if (seatsErr) {
+      console.error('[must-move-notify] Seat lookup failed:', seatsErr.message || seatsErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Seated Must-Move Player' },
+      });
     }
 
-    if (!resolvedPlayerName || !Number.isInteger(resolvedSeatNumber) || resolvedSeatNumber < 1 || resolvedSeatNumber > 12) {
+    const occupiedSeats = Array.isArray(seats) ? seats : [];
+    if (occupiedSeats.length === 0) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'NO_OCCUPIED_SEATS', message: 'No Seated Players Found On This Must-Move Game' },
+      });
+    }
+
+    let matchedSeat = null;
+    if (requestedSeatId) {
+      matchedSeat = occupiedSeats.find((s) => String(s.id) === requestedSeatId) || null;
+    } else if (requestedSeatNumber !== null) {
+      matchedSeat = occupiedSeats.find((s) => Number(s.seat_number) === requestedSeatNumber) || null;
+    } else {
+      matchedSeat = occupiedSeats[0];
+    }
+
+    if (!matchedSeat) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'SEAT_NOT_OCCUPIED', message: 'Selected Seat Is Not Occupied On This Must-Move Game' },
+      });
+    }
+
+    const seatMemberId = matchedSeat.player_id && UUID_RE.test(String(matchedSeat.player_id))
+      ? String(matchedSeat.player_id)
+      : null;
+    if (requestedMemberId && (!seatMemberId || requestedMemberId !== seatMemberId)) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'SEAT_MEMBER_MISMATCH', message: 'Player Does Not Match The Occupied Seat On This Table' },
+      });
+    }
+
+    const resolvedPlayerName = String(matchedSeat.player_name || 'Player').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Player';
+    const resolvedSeatNumber = Number(matchedSeat.seat_number);
+    const resolvedSeatId = matchedSeat.id || null;
+    const resolvedMemberId = seatMemberId;
+
+    if (!Number.isInteger(resolvedSeatNumber) || resolvedSeatNumber < 1 || resolvedSeatNumber > 12) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Valid Player Name And Seat Number Are Required' },
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Seat Number Is Required' },
       });
     }
 

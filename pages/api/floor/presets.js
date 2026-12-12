@@ -18,6 +18,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { denyUnlessPermission } from '../../../src/lib/commander/roleGuard';
+import { enforceVenueFloorPermission } from '../../../src/lib/commander/floorPermissions';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -334,6 +335,10 @@ export default async function handler(req, res) {
     if (!VALID_PRESET_KINDS.includes(kind)) {
       return res.status(400).json({ success: false, error: 'Preset Kind Must Be Open Game Or Floor Layout' });
     }
+
+    const permKey = kind === 'floor_layout' ? 'edit_floor_layout' : 'open_games';
+    const permLabel = kind === 'floor_layout' ? 'Editing Floor Layout Templates' : 'Managing Open Game Presets';
+    if (!(await enforceVenueFloorPermission(sb, res, staff, permKey, permLabel, settingsRow?.desk_customization || null))) return;
 
     const deskKey = kind === 'open_game' ? 'open_game_presets' : 'floor_layout_templates';
     const existingList = kind === 'open_game' ? openGamePresets : floorLayoutTemplates;

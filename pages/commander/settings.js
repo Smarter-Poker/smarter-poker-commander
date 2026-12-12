@@ -39,6 +39,11 @@ const VenueRewardRules = dynamic(
 import { apiData, apiFailed, apiError, asArray, isPlainObject } from '../../src/lib/commander/apiShape';
 import s from '../../src/components/commander/settings/SettingsPage.module.css';
 import { FLOOR_ALERT_SWITCHES, floorAlertSwitches } from '../../src/lib/commander/floorAttention';
+import {
+  FLOOR_PERMISSION_KEYS,
+  FLOOR_PERMISSION_LABELS,
+  DEFAULT_FLOOR_PERMISSIONS,
+} from '../../src/lib/commander/floorPermissions';
 
 const FloorReadinessDiagnosticModal = dynamic(
   () => import('../../src/components/commander/tablets/FloorReadinessDiagnosticModal'),
@@ -151,103 +156,33 @@ const FLOOR_ROLE_COLUMNS = [
   { key: 'brush', label: 'Brush / Runner' },
   { key: 'floor', label: 'Floor Lead' },
   { key: 'dualrate', label: 'Dual-Rate' },
-  { key: 'manager', label: 'Manager' },
+  { key: 'manager', label: 'Manager', locked: true },
 ];
 
-const FLOOR_PERMISSION_ROWS = [
-  { key: 'claim_service_calls', label: 'Claim Service Calls' },
-  { key: 'claim_urgent_calls', label: 'Claim Urgent Calls' },
-  { key: 'seat_waitlist', label: 'Seat Waitlist' },
-  { key: 'open_games', label: 'Open Games' },
-  { key: 'advance_rotation', label: 'Advance Rotation' },
-  { key: 'swap_dealers', label: 'Swap Dealers' },
-  { key: 'undo_push', label: 'Undo Push' },
-  { key: 'manage_must_move', label: 'Manage Must-Move' },
-  { key: 'manage_table_changes', label: 'Manage Table Changes' },
-  { key: 'manage_maintenance', label: 'Manage Maintenance' },
-  { key: 'force_close_table', label: 'Force Close Table' },
-  { key: 'revoke_tablets', label: 'Revoke Tablets' },
-  { key: 'edit_floor_layout', label: 'Edit Floor Layout' },
-  { key: 'edit_rewards_rules', label: 'Edit Rewards Rules' },
-];
+const FLOOR_PERMISSION_ROWS = FLOOR_PERMISSION_KEYS.map((key) => ({
+  key,
+  label: FLOOR_PERMISSION_LABELS[key],
+}));
 
 const DEFAULT_FLOOR_ROLE_PERMISSIONS = {
-  brush: {
-    claim_service_calls: true,
-    claim_urgent_calls: false,
-    seat_waitlist: true,
-    open_games: false,
-    advance_rotation: false,
-    swap_dealers: false,
-    undo_push: false,
-    manage_must_move: false,
-    manage_table_changes: true,
-    manage_maintenance: false,
-    force_close_table: false,
-    revoke_tablets: false,
-    edit_floor_layout: false,
-    edit_rewards_rules: false,
-  },
-  floor: {
-    claim_service_calls: true,
-    claim_urgent_calls: true,
-    seat_waitlist: true,
-    open_games: true,
-    advance_rotation: true,
-    swap_dealers: true,
-    undo_push: true,
-    manage_must_move: true,
-    manage_table_changes: true,
-    manage_maintenance: true,
-    force_close_table: false,
-    revoke_tablets: false,
-    edit_floor_layout: false,
-    edit_rewards_rules: false,
-  },
-  dualrate: {
-    claim_service_calls: true,
-    claim_urgent_calls: true,
-    seat_waitlist: true,
-    open_games: true,
-    advance_rotation: true,
-    swap_dealers: true,
-    undo_push: true,
-    manage_must_move: true,
-    manage_table_changes: true,
-    manage_maintenance: true,
-    force_close_table: false,
-    revoke_tablets: false,
-    edit_floor_layout: false,
-    edit_rewards_rules: false,
-  },
-  manager: {
-    claim_service_calls: true,
-    claim_urgent_calls: true,
-    seat_waitlist: true,
-    open_games: true,
-    advance_rotation: true,
-    swap_dealers: true,
-    undo_push: true,
-    manage_must_move: true,
-    manage_table_changes: true,
-    manage_maintenance: true,
-    force_close_table: true,
-    revoke_tablets: true,
-    edit_floor_layout: true,
-    edit_rewards_rules: true,
-  },
+  brush: DEFAULT_FLOOR_PERMISSIONS.brush,
+  floor: DEFAULT_FLOOR_PERMISSIONS.floor,
+  dualrate: DEFAULT_FLOOR_PERMISSIONS.dualrate,
+  manager: DEFAULT_FLOOR_PERMISSIONS.manager,
 };
 
 function hydrateFloorRolePermissions(raw) {
   const src = isPlainObject(raw) ? raw : {};
   const out = {};
   for (const col of FLOOR_ROLE_COLUMNS) {
-    const incoming = isPlainObject(src[col.key]) ? src[col.key] : {};
+    const incoming = col.locked ? {} : (isPlainObject(src[col.key]) ? src[col.key] : {});
     out[col.key] = {};
     for (const row of FLOOR_PERMISSION_ROWS) {
-      out[col.key][row.key] = typeof incoming[row.key] === 'boolean'
-        ? incoming[row.key]
-        : DEFAULT_FLOOR_ROLE_PERMISSIONS[col.key][row.key];
+      out[col.key][row.key] = col.locked
+        ? true
+        : (typeof incoming[row.key] === 'boolean'
+          ? incoming[row.key]
+          : DEFAULT_FLOOR_ROLE_PERMISSIONS[col.key][row.key]);
     }
   }
   return out;
@@ -1907,7 +1842,8 @@ export default function CommanderSettingsPage() {
                         <tr key={row.key}>
                           <td className="py-2.5 px-4 text-sm font-medium text-white whitespace-nowrap">{row.label}</td>
                           {FLOOR_ROLE_COLUMNS.map((col) => {
-                            const checked = matrix[col.key]?.[row.key] === true;
+                            const isLocked = col.locked === true;
+                            const checked = isLocked ? true : matrix[col.key]?.[row.key] === true;
                             return (
                               <td key={col.key} className="py-1.5 px-2 text-center">
                                 <button
@@ -1915,8 +1851,9 @@ export default function CommanderSettingsPage() {
                                   role="switch"
                                   aria-checked={checked}
                                   aria-label={`${col.label}: ${row.label}`}
-                                  disabled={controlsDisabled}
+                                  disabled={controlsDisabled || isLocked}
                                   onClick={() => {
+                                    if (isLocked) return;
                                     const next = hydrateFloorRolePermissions(settings.floor_role_permissions);
                                     next[col.key] = { ...next[col.key], [row.key]: !checked };
                                     handleChange('floor_role_permissions', next);

@@ -185,6 +185,20 @@ describe('POST /api/dealers/swap', () => {
     const closedIds = [];
 
     mockState.fromImpl = (table) => {
+      if (table === 'commander_seats') {
+        return makeBuilder({
+          data: [{
+            id: '77777777-7777-4777-8777-777777777703',
+            game_id: UUID_G_F1,
+            seat_number: 3,
+            player_id: UUID_MEM1,
+            player_name: 'Phil Ivey',
+            status: 'occupied',
+            seated_at: '2026-12-12T00:00:00Z',
+          }],
+          error: null,
+        });
+      }
       if (table === 'commander_tables') {
         return makeBuilder({
           data: [
@@ -307,6 +321,20 @@ describe('POST /api/dealers/swap', () => {
     // Rollback on insert failure reopens original rows
     let reopenedOriginal = false;
     mockState.fromImpl = (table) => {
+      if (table === 'commander_seats') {
+        return makeBuilder({
+          data: [{
+            id: '77777777-7777-4777-8777-777777777703',
+            game_id: UUID_G_F1,
+            seat_number: 3,
+            player_id: UUID_MEM1,
+            player_name: 'Phil Ivey',
+            status: 'occupied',
+            seated_at: '2026-12-12T00:00:00Z',
+          }],
+          error: null,
+        });
+      }
       if (table === 'commander_tables') {
         return makeBuilder({
           data: [
@@ -489,6 +517,20 @@ describe('GET /api/dealers/rotation upgrades', () => {
           error: null,
         });
       }
+      if (table === 'commander_seats') {
+        return makeBuilder({
+          data: [{
+            id: '77777777-7777-4777-8777-777777777703',
+            game_id: UUID_G_F1,
+            seat_number: 3,
+            player_id: UUID_MEM1,
+            player_name: 'Phil Ivey',
+            status: 'occupied',
+            seated_at: '2026-12-12T00:00:00Z',
+          }],
+          error: null,
+        });
+      }
       if (table === 'commander_tables') {
         return makeBuilder({
           data: [
@@ -581,6 +623,20 @@ describe('POST /api/games/[id]/must-move-notify', () => {
           };
         });
       }
+      if (table === 'commander_seats') {
+        return makeBuilder({
+          data: [{
+            id: '77777777-7777-4777-8777-777777777703',
+            game_id: UUID_G_F1,
+            seat_number: 3,
+            player_id: UUID_MEM1,
+            player_name: 'Phil Ivey',
+            status: 'occupied',
+            seated_at: '2026-12-12T00:00:00Z',
+          }],
+          error: null,
+        });
+      }
       if (table === 'commander_tables') {
         return makeBuilder({ data: [{ id: UUID_T2, table_number: 4 }], error: null });
       }
@@ -646,6 +702,58 @@ describe('POST /api/games/[id]/must-move-notify', () => {
     expect(mockState.smsCalls).toHaveLength(1);
     expect(mockState.smsCalls[0].to).toBe('+15125550199');
     expect(mockState.smsCalls[0].body).toContain('Table 1');
+
+    // Case 3 (Security Regression): caller-supplied phishing player_name cannot override DB seat name,
+    // mismatched member_id is rejected 409, unoccupied seat is rejected 409, and brush is rejected 403
+    const rPhish = mockReqRes({
+      method: 'POST',
+      query: { id: UUID_G_F1 },
+      body: {
+        player_name: '% Click Evil Link',
+        seat_number: 3,
+        destination_table: 1,
+        send_sms: true,
+      },
+    });
+    await handler(rPhish.req, rPhish.res);
+    expect(rPhish.res.statusCode).toBe(200);
+    expect(rPhish.res.body.data.must_move_notice.player_name).toBe('Phil Ivey');
+    expect(mockState.smsCalls[1].body).toContain('Phil Ivey');
+    expect(mockState.smsCalls[1].body).not.toContain('Evil Link');
+
+    const rMismatch = mockReqRes({
+      method: 'POST',
+      query: { id: UUID_G_F1 },
+      body: {
+        seat_number: 3,
+        member_id: '66666666-6666-4666-8666-666666666699',
+        destination_table: 1,
+      },
+    });
+    await handler(rMismatch.req, rMismatch.res);
+    expect(rMismatch.res.statusCode).toBe(409);
+
+    const rEmptySeat = mockReqRes({
+      method: 'POST',
+      query: { id: UUID_G_F1 },
+      body: {
+        seat_number: 8,
+        destination_table: 1,
+      },
+    });
+    await handler(rEmptySeat.req, rEmptySeat.res);
+    expect(rEmptySeat.res.statusCode).toBe(409);
+
+    const prevRole = mockState.staff.role;
+    mockState.staff.role = 'brush';
+    const rBrush = mockReqRes({
+      method: 'POST',
+      query: { id: UUID_G_F1 },
+      body: { seat_number: 3, destination_table: 1 },
+    });
+    await handler(rBrush.req, rBrush.res);
+    mockState.staff.role = prevRole;
+    expect(rBrush.res.statusCode).toBe(403);
     expect(mockState.smsCalls[0].body).toContain('7 Minutes');
     expect(JSON.stringify(rSms.res.body)).not.toContain('5550199');
   });
