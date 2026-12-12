@@ -25,6 +25,9 @@ import useClientNow, { formatClientTime, formatClientDate } from '../../../src/h
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { toDateTimeLocalValue } from '../../../src/lib/commander/businessDate';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
+import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
+import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { playUrgentFloorCall } from '../../../src/lib/commander/soundEngine';
 import { announcementScheduleError, blankAnnouncementForm, rerunAnnouncementForm, announcementPhase, announcementCountLabel } from '../../../src/lib/commander/announcementForm';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
@@ -58,8 +61,8 @@ function playUrgentChime() {
 }
 
 const PRIORITY_CONFIG = {
-  urgent: { color: '#EF4444', label: 'Urgent', bg: 'rgba(239,68,68,0.15)', border: 'rgba(239,68,68,0.5)', text: '#EF4444', pulse: true },
-  high: { color: '#22D3EE', label: 'Important', bg: 'rgba(34, 211, 238,0.12)', border: 'rgba(34, 211, 238,0.4)', text: '#22D3EE', pulse: false },
+  urgent: { color: '#EF4444', label: 'Urgent', bg: 'rgba(239,68,68,0.15)', border: 'rgba(239,68,68,0.5)', text: '#FF9C9C', pulse: true },
+  high: { color: '#22D3EE', label: 'Important', bg: 'rgba(34, 211, 238,0.12)', border: 'rgba(34, 211, 238,0.4)', text: '#67E8F9', pulse: false },
   normal: { color: '#1981EC', label: 'Normal', bg: 'rgba(25, 129, 236,0.08)', border: 'rgba(25, 129, 236,0.25)', text: '#1981EC', pulse: false },
   low: { color: '#93A9C0', label: 'Low', bg: 'rgba(255,255,255,0.04)', border: 'rgba(255,255,255,0.08)', text: '#93A9C0', pulse: false },
 };
@@ -136,7 +139,8 @@ export default function AnnouncementsDisplay() {
   });
   const [venueId, setVenueId] = useState(null);
   const [toast, setToast] = useState(null);
-  useDisplayHeartbeat({ venueId, currentScreen: 'announcements' });
+  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'announcements' });
+  const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
 
   useEffect(() => {
     showPanelRef.current = showPanel;
@@ -170,6 +174,7 @@ export default function AnnouncementsDisplay() {
         const sorted = sortAnnouncementsByPriority(raw);
         setAnnouncements(sorted);
         setFeedState('ready');
+        markGood();
 
         // Trigger urgent chime for genuinely new urgent announcements
         const urgentIds = sorted.filter(a => a.priority === 'urgent' && a.id).map(a => a.id);
@@ -198,7 +203,7 @@ export default function AnnouncementsDisplay() {
     } catch { /* non-fatal */ }
 
     setNow(new Date());
-  }, [venueId, chimeEnabled, setNow]);
+  }, [venueId, chimeEnabled, setNow, markGood]);
 
   // Fetch ALL announcements (for management panel)
   const fetchAllAnnouncements = useCallback(async (signal) => {
@@ -485,15 +490,15 @@ export default function AnnouncementsDisplay() {
               Announcements
             </h1>
             {roomOpen !== null && <span style={{
-              padding: '4px 14px', borderRadius: 20, fontSize: 12, fontWeight: 700, letterSpacing: 1,
+              padding: '4px 14px', borderRadius: 20, fontSize: 18, fontWeight: 700, letterSpacing: 1,
               background: roomOpen ? 'rgba(90, 169, 255,0.2)' : 'rgba(239,68,68,0.2)',
-              color: roomOpen ? '#5AA9FF' : '#EF4444',
+              color: roomOpen ? '#9CCBFF' : '#FF9C9C',
               border: `1px solid ${roomOpen ? 'rgba(90, 169, 255,0.35)' : 'rgba(239,68,68,0.35)'}`,
             }}>
               {roomOpen ? 'ROOM OPEN' : 'ROOM CLOSED'}
             </span>}
             {announcements.length > 0 && (
-              <span style={{ padding: '4px 12px', borderRadius: 20, background: '#132A42', fontSize: 12, fontWeight: 700, color: '#86DAFF' }}>
+              <span style={{ padding: '4px 12px', borderRadius: 20, background: '#132A42', fontSize: 18, fontWeight: 700, color: '#86DAFF' }}>
                 {announcements.length} Active
               </span>
             )}
@@ -504,7 +509,7 @@ export default function AnnouncementsDisplay() {
               <p style={{ fontSize: 28, fontWeight: 700, fontFamily: 'monospace', margin: 0, fontVariantNumeric: 'tabular-nums', color: '#F2F7FF' }}>
                 {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
               </p>
-              <p style={{ fontSize: 12, color: '#BDD0E2', margin: 0 }}>
+              <p style={{ fontSize: 18, color: '#BDD0E2', margin: 0 }}>
                 {formatClientDate(now, { weekday: 'long', month: 'long', day: 'numeric' })}
               </p>
             </div>
@@ -529,7 +534,7 @@ export default function AnnouncementsDisplay() {
                   style={{
                     padding: '10px 18px', borderRadius: 10, border: '1px solid #2A4560', cursor: 'pointer',
                     background: showPanel ? '#1981EC' : '#132A42', color: showPanel ? '#fff' : '#BDD0E2',
-                    display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600,
+                    display: 'flex', alignItems: 'center', gap: 8, fontSize: 18, fontWeight: 600,
                   }}
                 >
                   <Settings size={16} /> Manage
@@ -543,7 +548,8 @@ export default function AnnouncementsDisplay() {
         <div className="announcements-body" data-managing={showPanel && !isTvOnly} style={{ flex: 1, display: 'flex', overflow: 'hidden', minHeight: 0 }}>
           {/* DISPLAY AREA */}
           <div className="announcements-area" style={{ flex: 1, minWidth: 0, padding: 24, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {feedState === 'error' && <p role="status">Live Announcements Unavailable. Reconnecting.</p>}
+            {/* After the first good feed a failed refresh keeps the cards and shows the freshness note instead. */}
+            {feedState === 'error' && !boardLoaded && <p role="status" style={{ fontSize: 20, margin: 0 }}>Live Announcements Unavailable. Reconnecting.</p>}
             {announcements.length === 0 ? (
               <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <div style={{ textAlign: 'center' }}>
@@ -553,14 +559,14 @@ export default function AnnouncementsDisplay() {
                   </p>
                   {!isTvOnly && (
                     <>
-                      <p style={{ fontSize: 16, color: '#7F97B0', margin: '0 0 24px' }}>
+                      <p style={{ fontSize: 18, color: '#7F97B0', margin: '0 0 24px' }}>
                         Click Manage To Create Your First Announcement
                       </p>
                       <button
                         onClick={(e) => { e.stopPropagation(); setShowPanel(true); }}
                         style={{
                           padding: '12px 24px', borderRadius: 10, backgroundColor: '#1981EC', border: 'none',
-                          color: '#fff', cursor: 'pointer', fontSize: 14, fontWeight: 600,
+                          color: '#fff', cursor: 'pointer', fontSize: 18, fontWeight: 600,
                           display: 'inline-flex', alignItems: 'center', gap: 8,
                         }}
                       >
@@ -605,7 +611,7 @@ export default function AnnouncementsDisplay() {
                           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6, flexWrap: 'wrap' }}>
                             {cfg.label && cfg.label !== 'Normal' && cfg.label !== 'Low' && (
                               <span style={{
-                                color: cfg.text, fontSize: 12, fontWeight: 800, letterSpacing: 1.2,
+                                color: cfg.text, fontSize: 18, fontWeight: 800, letterSpacing: 1.2,
                                 textTransform: 'uppercase', padding: '3px 10px', borderRadius: 8,
                                 background: cfg.bg, border: `1px solid ${cfg.border}`,
                               }}>
@@ -620,10 +626,10 @@ export default function AnnouncementsDisplay() {
                             {expiryLabel && (
                               <span style={{
                                 display: 'inline-flex', alignItems: 'center', gap: 4,
-                                fontSize: 12, fontWeight: 700, color: '#86DAFF',
+                                fontSize: 18, fontWeight: 700, color: '#86DAFF',
                                 background: 'rgba(134, 218, 255, 0.12)', padding: '2px 10px', borderRadius: 8,
                               }}>
-                                <Clock size={12} /> {expiryLabel}
+                                <Clock size={16} /> {expiryLabel}
                               </span>
                             )}
                           </div>
@@ -631,7 +637,7 @@ export default function AnnouncementsDisplay() {
                             {a.message || a.content}
                           </p>
                         </div>
-                        <span style={{ fontSize: 13, color: '#93A9C0', flexShrink: 0, whiteSpace: 'nowrap' }}>
+                        <span style={{ fontSize: 18, color: '#93A9C0', flexShrink: 0, whiteSpace: 'nowrap' }}>
                           {a.created_at ? new Date(a.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : ''}
                         </span>
                       </div>
@@ -811,13 +817,16 @@ export default function AnnouncementsDisplay() {
           )}
         </div>
 
+        <TvStaleNote label={staleLabel} />
+
+        <TvDimOverlay config={deviceConfig} />
         {/* Dealer Ticker */}
-        <DealerTicker accentColor="#1981EC" bgColor="#0A1829" fontSize={16} borderColor="#2A4560" speed={60} showBorder={true} />
+        <DealerTicker accentColor="#86DAFF" bgColor="#0A1829" fontSize={22} borderColor="#2A4560" speed={60} showBorder={true} />
 
         {/* Bottom bar */}
         <div className="cmd-device-band" style={{ borderTop: '1px solid #2A4560', padding: '10px 32px', backgroundColor: '#0A1829', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-          <p style={{ fontSize: 13, color: '#93A9C0', margin: 0 }}>See The Front Desk For Assistance</p>
-          <p style={{ fontSize: 12, color: '#445E77', letterSpacing: 1.5, margin: 0 }}>Powered By Smarter.Poker</p>
+          <p style={{ fontSize: 18, color: '#BDD0E2', margin: 0 }}>See The Front Desk For Assistance</p>
+          <p style={{ fontSize: 18, color: '#9FB3C8', letterSpacing: 1.5, margin: 0 }}>Powered By Smarter.Poker</p>
         </div>
       </div>
 

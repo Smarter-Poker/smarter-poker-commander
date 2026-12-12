@@ -28,3 +28,7 @@ tests/e2e/title31-currency-reports.spec.ts
 tests/e2e/pin-gate.spec.ts
 tests/e2e/accounting-connections.spec.ts
 tests/e2e/reports-systems-polish.spec.ts
+tests/e2e/tv-screens.spec.ts
+tests/e2e/tv-readability.spec.ts
+tests/e2e/tv-soak.spec.ts
+tests/e2e/field-tablet.spec.ts

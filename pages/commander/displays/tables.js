@@ -22,6 +22,9 @@ import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/c
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
+import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
+import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 
 const TvTakeoverOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
@@ -178,7 +181,8 @@ export default function TablesDisplay() {
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [clubLogoUrl, setClubLogoUrl] = useState('');
-  useDisplayHeartbeat({ venueId, currentScreen: 'tables', disabled: isOverlay });
+  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'tables', disabled: isOverlay });
+  const { staleLabel, markGood } = useTvScreen();
 
   // Single Toast Auto-Dismiss
   useEffect(() => {
@@ -408,13 +412,14 @@ export default function TablesDisplay() {
 
         setTables(tablesArr);
         lastFetchAt.current = Date.now();
+        if (wlJson?.success) markGood();
       }
     } catch (err) {
       if (err?.name !== 'AbortError') console.warn('[displays/tables]', err);
     } finally {
       setLoading(false);
     }
-  }, [venueId, showVibes]);
+  }, [venueId, showVibes, markGood]);
 
   const fetchDealers = useCallback(async (signal) => {
     if (!venueId) return;
@@ -1258,7 +1263,7 @@ export default function TablesDisplay() {
             )}
           </div>
 
-          <DealerTicker accentColor="#1981EC" bgColor="#000" fontSize={18} borderColor="rgba(255,255,255,0.1)" speed={50} showBorder={true} />
+          <DealerTicker accentColor="#86DAFF" bgColor="#000" fontSize={22} borderColor="rgba(255,255,255,0.1)" speed={50} showBorder={true} />
 
           <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', padding: '6px 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
             <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.35)', margin: 0 }}>Locked To Table {lockedTableNum} - Manager PIN Required To Unlock</p>
@@ -1429,6 +1434,8 @@ export default function TablesDisplay() {
             </div>
           )}
         </div>
+        <TvStaleNote label={staleLabel} />
+        <TvDimOverlay config={deviceConfig} />
         <TvTakeoverOverlay venueId={venueId} />
       </>
     );
@@ -1452,29 +1459,29 @@ export default function TablesDisplay() {
           <div className="flex items-center gap-6">
             <h1 className="text-3xl font-bold tracking-wide">TABLE STATUS</h1>
             <div className="flex gap-4">
-              <span className="text-lg opacity-90">
+              <span className="text-lg text-[#F2F7FF]">
                 <strong>{allTables.length}</strong> Tables
               </span>
-              <span className="text-lg opacity-90">
+              <span className="text-lg text-[#F2F7FF]">
                 <strong>{totalSeated}</strong> Playing
               </span>
-              <span className="text-lg opacity-90">
-                <strong className={totalOpen > 0 ? 'text-[#5AA9FF]' : ''}>{totalOpen}</strong> Open
+              <span className="text-lg text-[#F2F7FF]">
+                <strong className={totalOpen > 0 ? 'text-[#B5E8FF]' : ''}>{totalOpen}</strong> Open
               </span>
               {waitlists.length > 0 && (
-                <span className="text-lg opacity-90">
-                  <strong className="text-[#86DAFF]">{waitlists.length}</strong> Waiting
+                <span className="text-lg text-[#F2F7FF]">
+                  <strong className="text-[#B5E8FF]">{waitlists.length}</strong> Waiting
                 </span>
               )}
               {totalTablePages > 1 && (
-                <span className="text-sm font-bold bg-white/15 px-3 py-1 rounded-full">
+                <span className="text-lg font-bold bg-white/15 px-3 py-1 rounded-full">
                   Page {tablePage + 1}/{totalTablePages}
                 </span>
               )}
             </div>
           </div>
           <div className="flex items-center gap-4">
-            <p className="text-sm text-white/70">Tap A Table To Lock Display</p>
+            <p className="text-lg text-[#DCE8F5]">Tap A Table To Lock Display</p>
             <p className="text-3xl font-mono font-bold tabular-nums">
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
             </p>
@@ -1489,7 +1496,7 @@ export default function TablesDisplay() {
             </div>
           ) : visibleTables.length === 0 ? (
             <div className="flex items-center justify-center h-full">
-              <p className="text-4xl font-bold text-white/20">No Active Tables</p>
+              <p className="text-4xl font-bold text-[#9FB3C8]">No Active Tables</p>
             </div>
           ) : (
             <div className={`grid gap-4 h-full ${
@@ -1556,7 +1563,7 @@ export default function TablesDisplay() {
 
                     {/* Color-coded Game + Stakes badge */}
                     <div
-                      className="mt-0.5 px-2.5 py-0.5 rounded-full text-xs font-bold truncate max-w-full"
+                      className="mt-0.5 px-2.5 py-0.5 rounded-full text-lg font-bold truncate max-w-full"
                       style={{ background: badgeStyle.bg, border: `1px solid ${badgeStyle.border}`, color: badgeStyle.text }}
                     >
                       {gType}{gStakes ? ` ${gStakes}` : ''}
@@ -1564,14 +1571,14 @@ export default function TablesDisplay() {
 
                     {/* Dealer */}
                     {dealer && (
-                      <p className="text-xs text-[#86DAFF] font-semibold truncate max-w-full mt-0.5">
+                      <p className="text-lg text-[#86DAFF] font-semibold truncate max-w-full mt-0.5">
                         Dealer: {dealer}
                       </p>
                     )}
 
                     {/* Optional Table Vibe Badge */}
                     {vibeLabel && (
-                      <span className="mt-1 inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40">
+                      <span className="mt-1 inline-flex items-center gap-1 text-lg font-bold px-2 py-0.5 rounded-full bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40">
                         <Sparkles className="w-3 h-3" /> {vibeLabel}
                       </span>
                     )}
@@ -1582,7 +1589,7 @@ export default function TablesDisplay() {
                         {tableRuleLabels.map((ruleLabel) => (
                           <span
                             key={ruleLabel}
-                            className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/45 truncate max-w-full"
+                            className="text-lg font-extrabold px-2 py-0.5 rounded-full bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/45 truncate max-w-full"
                           >
                             {ruleLabel}
                           </span>
@@ -1592,24 +1599,24 @@ export default function TablesDisplay() {
 
                     {/* Seat count + Waitlist */}
                     <div className="mt-1 flex items-center gap-1.5 flex-wrap justify-center">
-                      <span className="text-sm font-medium text-white/80">{seated}/{maxSeats}</span>
+                      <span className="text-lg font-medium text-[#DCE8F5]">{seated}/{maxSeats}</span>
                       {isActive && open > 0 && (
-                        <span className="text-xs font-bold text-[#5AA9FF] bg-[#5AA9FF]/20 px-2 py-0.5 rounded-full">
+                        <span className="text-lg font-bold text-[#9CCBFF] bg-[#5AA9FF]/20 px-2 py-0.5 rounded-full">
                           {open} OPEN
                         </span>
                       )}
                       {isActive && isFull && (
-                        <span className="text-xs font-bold text-[#86DAFF] bg-[#0C55C0]/25 px-2 py-0.5 rounded-full">
+                        <span className="text-lg font-bold text-[#86DAFF] bg-[#0C55C0]/25 px-2 py-0.5 rounded-full">
                           FULL
                         </span>
                       )}
                       {isActive && waitingForGame > 0 && (
-                        <span className="text-xs font-bold text-[#22D3EE] bg-[#22D3EE]/15 px-2 py-0.5 rounded-full">
+                        <span className="text-lg font-bold text-[#22D3EE] bg-[#22D3EE]/15 px-2 py-0.5 rounded-full">
                           {waitingForGame} WAIT
                         </span>
                       )}
                       {!isActive && (
-                        <span className="text-xs font-bold text-white/40 bg-white/5 px-2 py-0.5 rounded-full">
+                        <span className="text-lg font-bold text-[#9FB3C8] bg-white/5 px-2 py-0.5 rounded-full">
                           {table.status === 'reserved' ? 'RSVD' : table.status === 'maintenance' ? 'MAINT' : 'IDLE'}
                         </span>
                       )}
@@ -1617,7 +1624,7 @@ export default function TablesDisplay() {
 
                     {/* Lock hint on hover */}
                     <div className="absolute inset-0 rounded-2xl flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity bg-black/40">
-                      <span className="text-white text-sm font-bold bg-black/60 px-4 py-2 rounded-xl">Tap To Lock</span>
+                      <span className="text-white text-lg font-bold bg-black/60 px-4 py-2 rounded-xl">Tap To Lock</span>
                     </div>
                   </div>
                 );
@@ -1628,9 +1635,9 @@ export default function TablesDisplay() {
 
         {/* Dealer Push/Break + Promo Ticker */}
         <DealerTicker
-          accentColor="#1981EC"
+          accentColor="#86DAFF"
           bgColor="#000"
-          fontSize={18}
+          fontSize={22}
           borderColor="rgba(255,255,255,0.1)"
           speed={50}
           showBorder={true}
@@ -1638,10 +1645,12 @@ export default function TablesDisplay() {
 
         {/* Footer */}
         <div className="border-t border-white/10 px-8 py-2 flex items-center justify-between flex-shrink-0">
-          <p className="text-sm text-white/30">See The Front Desk Or Join The Waitlist For An Open Seat</p>
-          <p className="text-white/25 text-xs tracking-wider">Powered By Smarter.Poker</p>
+          <p className="text-lg text-[#BDD0E2]">See The Front Desk Or Join The Waitlist For An Open Seat</p>
+          <p className="text-[#9FB3C8] text-lg tracking-wider">Powered By Smarter.Poker</p>
         </div>
       </div>
+      <TvStaleNote label={staleLabel} />
+      <TvDimOverlay config={deviceConfig} />
       <TvTakeoverOverlay venueId={venueId} />
     </>
   );

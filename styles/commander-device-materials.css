@@ -182,3 +182,56 @@
   outline-offset: 4px;
   border-radius: 4px;
 }
+
+/* Room TV floor strip (2026-12-11): dealer rotations and table breaks are read
+   from across the room. 28 px text at 1920 px wide, never below 18 px, and
+   the icons follow the type size. */
+.cmd-tv-floor-strip {
+  font-size: max(18px, min(28px, 1.4584vw));
+  line-height: 1.2;
+  padding: .35em .75em;
+  column-gap: 1.25em;
+  row-gap: .2em;
+}
+.cmd-tv-floor-strip svg {
+  width: 1.2em;
+  height: 1.2em;
+}
+
+/* Room TV freshness note (2026-12-11): shown over the last good board while
+   refreshes fail. Small, readable from the floor, never a blocking error. It
+   sits in the empty right end of the public screen header so it covers no
+   board content; a takeover (z 90) still covers it. */
+.cmd-tv-stale-note {
+  position: fixed;
+  top: 12px;
+  right: 16px;
+  z-index: 85;
+  display: inline-flex;
+  align-items: center;
+  gap: .45em;
+  padding: .3em .75em;
+  border-radius: 999px;
+  border: 1px solid #546e85;
+  background: #0a1829f2;
+  box-shadow: 0 6px 20px #01091699;
+  color: #f2f7ff;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
+  pointer-events: none;
+}
+.cmd-tv-stale-note svg {
+  width: 1.1em;
+  height: 1.1em;
+  color: #86daff;
+}
+
+/* Room TV scheduled dimming (2026-12-11): above the board, below takeovers. */
+.cmd-tv-dim {
+  position: fixed;
+  inset: 0;
+  z-index: 88;
+  background: rgba(0, 0, 0, .85);
+  pointer-events: none;
+}
