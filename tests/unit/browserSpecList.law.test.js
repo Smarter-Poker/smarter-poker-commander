@@ -55,6 +55,11 @@ describe('browser spec list', () => {
     const runLine = step.split('\n').find((l) => l.includes('npx playwright test "${SPECS[@]}"'));
     expect(runLine).not.toMatch(/tests\/e2e\//);
   });
+
+  it('disables Playwright video on every listed shard spec (no ffmpeg binary on CI system-Chrome shards)', () => {
+    const missingVideoOff = listed.filter((f) => !/\bvideo:\s*'off'/.test(read(f)));
+    expect(missingVideoOff, 'every spec in scripts/ci/browser-specs.txt must disable video so CI system-Chrome shards never require ffmpeg').toEqual([]);
+  });
 });
 
 describe('excluded specs still run somewhere', () => {

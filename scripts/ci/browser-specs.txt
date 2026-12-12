@@ -26,3 +26,4 @@ tests/e2e/promotions-operations.spec.ts
 tests/e2e/r3-owner-reports.spec.ts
 tests/e2e/title31-currency-reports.spec.ts
 tests/e2e/pin-gate.spec.ts
+tests/e2e/accounting-connections.spec.ts

@@ -159,3 +159,25 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* "Protect Your Club" prompt (2026-12-11): a panel pinned above the bottom
+   edge that never blocks the page. Global #SmarterDesign panel and keys. */
+.promptHost {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  z-index: 9000;
+  display: flex;
+  justify-content: center;
+  padding: 0 10px;
+  pointer-events: none;
+}
+
+.prompt {
+  width: min(100%, 440px);
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  pointer-events: auto;
+}

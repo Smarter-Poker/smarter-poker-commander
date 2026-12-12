@@ -325,7 +325,8 @@ describe('Wave 1B Page P0 Fixes & Table Captain 1:1+ Upgrades', () => {
     // P0-12: Active table panel no longer renders invalid Set Available button
     expect(src).not.toMatch(/\['available',\s*'reserved'\]\.filter\(s => s !== table\.status\)/);
     // P0-13: Bulk add submits batch array in one request and computes next table number from max
-    expect(src).toMatch(/tables:\s*payload/);
+    // (the write itself moved to src/lib/commander/tableActions.js on 2026-12-11, loaded on tap)
+    expect(read('src/lib/commander/tableActions.js')).toMatch(/tables:\s*payload/);
     expect(src).toMatch(/Math\.max\(0,\s*\.\.\.tables\.map/);
     // P0-14: Single sessions-batch call instead of N+1 dealer/sessions loop
     expect(src).toContain('/api/commander/dealer/sessions-batch?tables=');

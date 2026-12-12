@@ -11,10 +11,28 @@
  *  - the jackpot pool ledger (commander_jackpot_ledger, or its mirror in
  *    desk_customization.tc_config.jackpot_pools.entries): drops, seeds,
  *    payouts and transfers of the pool funds.
- * Not recorded anywhere, so not listed: a drop added on a progressive jackpot
- * card ("Add Drop" on the Promotions page) changes the pool's amount and
- * writes no row; the daily report counts the pool's current amount as held.
+ *  - the progressive jackpot cards' rows in commander_jackpot_ledger
+ *    (pool_key progressive:<jackpot id>, progressiveJackpotLedger.js, since
+ *    2026-12-11): seed, drop, payout, reset, adjust, close, reopen, listed
+ *    with the jackpot's name. Drops made before that change wrote no row; the
+ *    report says from which day they are itemized (itemized_since) rather
+ *    than inventing them.
+ * A progressive payout also wrote a cage row (promo-payout:bbj:...). Its
+ * ledger row names that cage row (Cage Ref), so the money is counted once:
+ * from the cage row (which knows about a void), or from the ledger row when
+ * the cage row was never written.
  */
+import { cageKeyFromNotes, jackpotIdFromPoolKey } from './progressiveJackpotLedger';
+
+const PROGRESSIVE_EVENT = {
+  seed: 'Jackpot Seed',
+  drop: 'Jackpot Drop',
+  payout: 'Jackpot Payout',
+  reset: 'Jackpot Reset',
+  adjust: 'Jackpot Adjustment',
+  close: 'Jackpot Closed',
+  reopen: 'Jackpot Reopened',
+};
 
 export function payoutSource(idempotencyKey) {
   const k = String(idempotencyKey || '');
@@ -48,6 +66,7 @@ function round2(n) {
 export function buildPromotionsLedger({
   startIso, endIso, awards = [], payouts = [], highHands = [], poolEntries = [],
   jackpots = [], pools = {}, staffNames = new Map(), promoNames = new Map(),
+  progressiveEntries = [], itemizedSince = null,
 }) {
   const who = (id, fallback = '') => (id && staffNames.get(id)) || fallback;
   const rows = [];
@@ -94,12 +113,41 @@ export function buildPromotionsLedger({
     rows.push({ at: e.at, event: label, source: `Pool: ${e.pool_label || e.pool}`, player: '', amount: round2(e.amount), by: e.actor || '', ref: e.id, note: e.note || '' });
   }
 
+  const jackpotName = new Map(jackpots.map((j) => [String(j.id), j.name]));
+  const progressive = progressiveEntries.filter((e) => inRange(e.created_at, startIso, endIso));
+  for (const e of progressive) {
+    const id = jackpotIdFromPoolKey(e.pool_key);
+    const name = jackpotName.get(String(id)) || 'Progressive Jackpot';
+    const type = String(e.entry_type || '');
+    rows.push({
+      at: e.created_at,
+      event: PROGRESSIVE_EVENT[type] || 'Jackpot Entry',
+      source: `Jackpot: ${name}`,
+      player: '',
+      amount: round2((Number(e.amount_cents) || 0) / 100),
+      balance_after: round2((Number(e.balance_after_cents) || 0) / 100),
+      by: e.created_by || '',
+      ref: String(e.id),
+      note: String(e.notes || '').replace(/\s*\|?\s*Cage Ref \S+/, '').trim(),
+      kind: 'progressive',
+    });
+  }
+
   rows.sort((x, y) => new Date(y.at) - new Date(x.at));
 
   const livePayouts = payouts.filter((p) => !p.voided_at && inRange(p.created_at, startIso, endIso));
   const sumKind = (k) => round2(livePayouts.filter((p) => payoutSource(p.idempotency_key) === k).reduce((s, p) => s + (Number(p.amount) || 0), 0));
   const poolPaid = round2(poolEntries.filter((e) => e.entry_type === 'payout' && inRange(e.at, startIso, endIso)).reduce((s, e) => s + (Number(e.amount) || 0), 0));
   const poolDrops = round2(poolEntries.filter((e) => e.entry_type === 'drop' && inRange(e.at, startIso, endIso)).reduce((s, e) => s + (Number(e.amount) || 0), 0));
+  const sumProgressive = (types) => round2(progressive.filter((e) => types.includes(e.entry_type)).reduce((s, e) => s + (Number(e.amount_cents) || 0), 0) / 100);
+  const progressiveDrops = sumProgressive(['drop']);
+  const progressiveAdjust = sumProgressive(['adjust', 'reset']);
+  // A progressive payout's money is its cage row when that row exists (in
+  // any state, since a voided one gave the money back); else its own amount.
+  const cageKeys = new Set(payouts.map((p) => String(p.idempotency_key || '').replace(/^promo-payout:/, '')));
+  const progressivePaidWithoutCage = round2(progressive
+    .filter((e) => e.entry_type === 'payout' && !cageKeys.has(cageKeyFromNotes(e.notes)))
+    .reduce((s, e) => s + (Number(e.amount_cents) || 0), 0) / 100);
   const awardsPaid = awards.filter((a) => a.paid_at && a.status === 'paid' && inRange(a.paid_at, startIso, endIso));
   const awardsVoided = awards.filter((a) => a.status === 'void' && inRange(a.metadata?.updated_at || a.created_at, startIso, endIso));
   const heldProgressive = round2(jackpots.filter((j) => String(j.status || 'active').toLowerCase() === 'active').reduce((s, j) => s + (Number(j.current_amount) || 0), 0));
@@ -109,8 +157,13 @@ export function buildPromotionsLedger({
     jackpot_held: round2(heldProgressive + heldPools),
     jackpot_held_progressive: heldProgressive,
     jackpot_held_pools: heldPools,
-    jackpot_paid_out: round2(sumKind('bad_beat') + poolPaid),
-    jackpot_drops: poolDrops,
+    jackpot_paid_out: round2(sumKind('bad_beat') + poolPaid + progressivePaidWithoutCage),
+    jackpot_drops: round2(poolDrops + progressiveDrops),
+    jackpot_drops_progressive: progressiveDrops,
+    jackpot_drops_pools: poolDrops,
+    jackpot_adjustments: progressiveAdjust,
+    jackpot_paid_without_cage_row: progressivePaidWithoutCage,
+    progressive_itemized_since: itemizedSince,
     high_hand_paid: sumKind('high_hand'),
     awards_paid_count: awardsPaid.length,
     awards_paid_amount: round2(awardsPaid.reduce((s, a) => s + (Number(a.prize_value) || 0), 0)),
