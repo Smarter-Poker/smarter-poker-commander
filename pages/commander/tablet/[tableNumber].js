@@ -884,10 +884,14 @@ export default function TabletDisplay() {
             const {
                 buildEscPosReceipt,
                 printEscPosReceipt,
+                tryReconnectThermalPrinter,
                 connectThermalPrinter,
                 isThermalPrinterConnected,
             } = await import('../../../src/lib/commander/escposPrinter');
             const bytes = buildEscPosReceipt(receiptConfig);
+            if (!isThermalPrinterConnected()) {
+                await tryReconnectThermalPrinter();
+            }
             if (!isThermalPrinterConnected()) {
                 await connectThermalPrinter();
             }

@@ -2070,18 +2070,25 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1000
     await page.screenshot({ path: info.outputPath('staged-payment.png') });
     await page.getByRole('button', { name: 'Close Payment Modal' }).click();
     await page.getByRole('button', { name: /^Completed \(1\)/ }).click();
-    // Freeze the application's deferred print callback so the receipt can be
-    // inspected without invoking an operating-system printer.
+    // Freeze the application's deferred print callback so the auto-print
+    // receipt iframe can be inspected without invoking an operating-system printer.
     await page.clock.install({ time: new Date('2026-12-09T18:00:00Z') });
     await page.clock.pauseAt(new Date('2026-12-09T18:01:00Z'));
-    const [receipt] = await Promise.all([
-      page.waitForEvent('popup'),
-      page.getByRole('button', { name: 'Print Receipt' }).click(),
-    ]);
-    await expect(receipt.getByText('Sample Member')).toBeVisible();
-    await expect(receipt.getByText('$12.00', { exact: true })).toBeVisible();
-    await receipt.screenshot({ path: info.outputPath('staged-receipt.png') });
-    await receipt.close();
+    await page.getByRole('button', { name: 'Print Receipt' }).click();
+    const receiptFrame = page.frameLocator('iframe[data-commander-print-frame="1"]');
+    await expect(receiptFrame.locator('body')).toContainText('Sample Member');
+    await expect(receiptFrame.locator('body')).toContainText('$12.00');
+    await page.evaluate(() => {
+      const iframe = document.querySelector('iframe[data-commander-print-frame="1"]');
+      if (iframe instanceof HTMLIFrameElement) {
+        iframe.style.width = '340px';
+        iframe.style.height = '480px';
+        iframe.style.visibility = 'visible';
+        iframe.style.background = '#fff';
+      }
+    });
+    await page.locator('iframe[data-commander-print-frame="1"]').screenshot({ path: info.outputPath('staged-receipt.png') });
+    await page.evaluate(() => document.querySelector('iframe[data-commander-print-frame="1"]')?.remove());
     await page.clock.resume();
 
     await page.route('**/api/commander/tournaments/42/dealers', route => {

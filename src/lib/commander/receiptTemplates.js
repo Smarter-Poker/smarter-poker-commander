@@ -1232,6 +1232,7 @@ function printHtmlViaIframe(html, opts = {}) {
       : (hasImages ? 350 : 120);
 
     setTimeout(() => {
+      if (cleaned || !iframe.isConnected) return;
       try {
         frameWin.focus();
         frameWin.print();
