@@ -19,7 +19,7 @@ import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
+import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
@@ -141,10 +141,14 @@ async function listExports(req, res, staff) {
     if (error) throw error;
 
     const exportsList = (Array.isArray(data) ? data : []).map(decorateExportRow);
+    // The venue's business today, so the page's date presets count from the
+    // same day the export window uses (r3 sweep 2026-12-11).
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), targetVenueId);
+    const businessToday = businessDateKey(new Date(), timeZone, rolloverHour);
 
     return res.status(200).json({
       success: true,
-      data: { exports: exportsList },
+      data: { exports: exportsList, business_today: businessToday },
       exports: exportsList,
     });
   } catch (error) {
