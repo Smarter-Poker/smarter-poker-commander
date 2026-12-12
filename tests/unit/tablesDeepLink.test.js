@@ -12,7 +12,7 @@ describe('Tables deep links from Needs Attention', () => {
     expect(tables).toMatch(/const TablesAddons = dynamic\(\(\) => import\('..\/..\/src\/components\/commander\/tables\/TablesAddons'\), \{ ssr: false \}\)/);
     expect(tables).toContain('tables={tables} openSeat={setSeatDrawer} />');
     const addons = readFileSync('src/components/commander/tables/TablesAddons.jsx', 'utf8');
-    expect(addons).toContain('<TablesDeepLink tables={tables} openSeat={openSeat} />');
+    expect(addons).toContain('<TablesDeepLink tables={tables} openSeat={openSeat} selectTable={selectTable} />');
     expect(addons).toContain('<FloorSuggestions venueId={venueId} games={games} onMoveGames={onMoveGames} />');
     expect(tables).not.toContain("from '../../src/lib/commander/useFocusParam'");
   });

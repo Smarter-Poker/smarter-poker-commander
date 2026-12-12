@@ -25,6 +25,7 @@
  */
 import { sendWebPushNotification, isWebPushConfigured, pruneExpiredVenueSettingsSubs } from './webPushSender';
 import { FIRST_ALERT_MS, ESCALATION_MS, STALE_AFTER_MS, STAGE_AFTER_MS, dueStages, nextDueMs } from './floorCallAlertTiming';
+import { canRoleAccessRoute } from './roleAccess';
 
 export { FIRST_ALERT_MS, ESCALATION_MS, STALE_AFTER_MS, dueStages, nextDueMs };
 
@@ -33,6 +34,7 @@ export const RELAY_PURPOSE_FLOOR_CALL_ALERTS = 'commander-floor-call-alerts';
 export const ESCALATION_ROLES = Object.freeze(['owner', 'manager', 'admin']);
 export const ALERT_TTL_SECONDS = 300;
 const MAX_CALLS = 200;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const CALL_COLUMNS = 'id, venue_id, table_number, reason, priority, status, created_at, urgent_alert_stage';
 
@@ -87,19 +89,24 @@ export function staffSubscriptions(settingsRow) {
 }
 
 /**
- * Who gets a stage. Stage 1: an active staff member with an open clock-in.
- * Stage 2: an active manager, owner or admin (an owner who signs in without a
- * staff row is known by the owner role the registration recorded).
+ * Who gets a stage. Stage 1: an active staff member with Floor Calls access
+ * and an open clock-in. Stage 2: an active manager, owner or admin (or an
+ * active/trialing subscription owner who signed in without a staff row).
  */
-export function recipientsFor(stage, subs, { staffById, onShift }) {
+export function recipientsFor(stage, subs, { staffById, onShift, activeOwnerIds = new Set() }) {
   const seen = new Set();
   const out = [];
   for (const s of subs) {
     const id = String(s.staff_id);
     const row = staffById.get(id) || null;
     let ok;
-    if (stage === 1) ok = Boolean(row) && onShift.has(id);
-    else ok = row ? ESCALATION_ROLES.includes(row.role) : s.actor_role === 'owner';
+    if (stage === 1) {
+      ok = Boolean(row?.is_active) && (canRoleAccessRoute(row.role, '/commander/floor-calls') || ESCALATION_ROLES.includes(row.role)) && onShift.has(id);
+    } else if (row) {
+      ok = Boolean(row.is_active) && ESCALATION_ROLES.includes(row.role);
+    } else {
+      ok = s.actor_role === 'owner' && activeOwnerIds.has(id);
+    }
     if (!ok || seen.has(s.endpoint)) continue;
     seen.add(s.endpoint);
     out.push(s);
@@ -108,19 +115,32 @@ export function recipientsFor(stage, subs, { staffById, onShift }) {
 }
 
 async function loadPeople(sb, venueId, subs) {
-  const ids = [...new Set(subs.map((s) => String(s.staff_id)))];
+  // Filter to valid UUIDs so a malformed staff_id in JSON can never throw 22P02
+  // and abort alerts for the entire venue.
+  const ids = [...new Set(subs.map((s) => String(s.staff_id)).filter((id) => UUID_RE.test(id)))];
   const staffById = new Map();
   const onShift = new Set();
-  if (!ids.length) return { staffById, onShift };
-  const [staffRes, clockRes] = await Promise.all([
-    sb.from('commander_staff').select('id, role, is_active').eq('venue_id', venueId).eq('is_active', true).in('id', ids),
+  const activeOwnerIds = new Set();
+  if (!ids.length) return { staffById, onShift, activeOwnerIds };
+  const ownerCandidateIds = [...new Set(subs.filter((s) => s.actor_role === 'owner').map((s) => String(s.staff_id)).filter((id) => UUID_RE.test(id)))];
+  const [staffRes, clockRes, subRes] = await Promise.all([
+    // Include inactive rows so a deactivated owner/staff row is recognized as
+    // inactive rather than falling through to the no-staff-row owner fallback.
+    sb.from('commander_staff').select('id, role, is_active').eq('venue_id', venueId).in('id', ids),
     sb.from('commander_time_clock').select('staff_id').eq('venue_id', venueId).is('clock_out', null).in('staff_id', ids),
+    ownerCandidateIds.length
+      ? sb.from('commander_subscriptions').select('owner_id, status').eq('venue_id', venueId).in('owner_id', ownerCandidateIds)
+      : Promise.resolve({ data: [], error: null }),
   ]);
   if (staffRes.error) throw staffRes.error;
   if (clockRes.error) throw clockRes.error;
+  if (subRes.error) throw subRes.error;
   for (const r of staffRes.data || []) staffById.set(String(r.id), r);
   for (const r of clockRes.data || []) onShift.add(String(r.staff_id));
-  return { staffById, onShift };
+  for (const r of subRes.data || []) {
+    if (r?.owner_id && ['active', 'trialing'].includes(r.status)) activeOwnerIds.add(String(r.owner_id));
+  }
+  return { staffById, onShift, activeOwnerIds };
 }
 
 /** Move the call to `stage` if, and only if, this run is the one that does it. */

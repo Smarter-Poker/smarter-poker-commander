@@ -14,7 +14,11 @@ export function invalidRequestId(res) {
 
 /** The HTTP answer for a floor transaction error, in staff wording; null when it is not a floor rejection. */
 export function floorRejection(error, fallbackCode = 'FLOOR_OPERATION_REJECTED') {
-  if (!error || !/^P04(00|03|04|09)$/.test(error.code || '')) return null;
+  if (!error) return null;
+  if (error.code === '23514' && /game from this room/i.test(String(error.message || ''))) {
+    return { status: 400, error: { code: 'VALIDATION_ERROR', message: floorErrorMessage(error.message) } };
+  }
+  if (!/^P04(00|03|04|09)$/.test(error.code || '')) return null;
   return { status: Number(error.code.slice(2)), error: { code: error.details || fallbackCode, message: floorErrorMessage(error.message) } };
 }
 

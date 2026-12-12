@@ -30,6 +30,9 @@ import { lighten, darken } from '../../../src/lib/commander/colorUtils';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../src/lib/commander/sdPalette';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import FloorStatusStrip from '../../../src/components/commander/displays/FloorStatusStrip';
+import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
+import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
+import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import useClientNow from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
@@ -45,6 +48,8 @@ const TvTakeoverOverlay = dynamic(
 
 
 const ROTATE_INTERVAL = 10000;
+// Access loss clears the board for privacy and is always announced, even after a good load.
+const ACCESS_LOST = 'Waitlist Access Unavailable';
 // Long announcements appear as successive readable sentences on the same footer.
 function messageSlides(message) {
   const words = String(message || '').trim().split(/\s+/);
@@ -129,7 +134,8 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const [pixelShift, setPixelShift] = useState({ x: 0, y: 0 });
   const [now] = useClientNow({ intervalMs: 30000 });
   useWakeLock();
-  useDisplayHeartbeat({ venueId, currentScreen: 'waitlist' });
+  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'waitlist' });
+  const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
 
   // Subtle 2px OLED/LED burn-in prevention shift every 5 minutes
   useEffect(() => {
@@ -215,7 +221,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         setWaitlists([]);
         setTables([]);
         setLastSuccessAt(null);
-        setFetchError('Waitlist Access Unavailable');
+        setFetchError(ACCESS_LOST);
         return;
       }
       let tablesOk = false;
@@ -242,11 +248,10 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         }
       }
 
+      // A failed read keeps the last good banner; only a good read replaces it.
       if (hhRes?.ok) {
         const handFeed = readDisplayHighHand(hhJson);
-        setHighHand(handFeed?.current ?? null);
-      } else {
-        setHighHand(null);
+        if (handFeed) setHighHand(handFeed.current ?? null);
       }
 
       let resolvedBbj = null;
@@ -270,7 +275,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         resolvedBbj ??= promos.find(p => p.promotion_type === 'bad_beat' && p.status === 'active') || null;
       }
 
-      setBadBeatJackpot(resolvedBbj);
+      if (bbjRes?.ok || promoRes?.ok) setBadBeatJackpot(resolvedBbj);
       if (announcementRes?.ok) {
         if (announcementJson?.success) setAnnouncements(asArray(announcementJson.data));
       }
@@ -280,6 +285,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       } else {
         setLastSuccessAt(new Date());
         setFetchError('');
+        markGood();
       }
     } catch (err) {
       if (isCurrent() && err?.name !== 'AbortError') {
@@ -289,7 +295,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [venueId]);
+  }, [venueId, markGood]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -492,12 +498,13 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
             {isPreview && <button onClick={e => { e.stopPropagation(); goFullscreen(); }} aria-label="Fullscreen"><Maximize2 size={17} /></button>}
           </div>
         </section>
-        {fetchError && <div role="alert" className={styles.error}><AlertTriangle size={18} />
+        {/* After the first good board a failed refresh keeps the board and shows the freshness note instead. */}
+        {fetchError && (!boardLoaded || fetchError === ACCESS_LOST) && <div role="alert" className={styles.error}><AlertTriangle size={18} />
           {fetchError} {lastSuccessAt && <span>Last Updated <time dateTime={lastSuccessAt.toISOString()}>{lastSuccessAt.toLocaleTimeString()}</time></span>} {venueId && <button onClick={e => { e.stopPropagation(); fetchData(); }}><RefreshCw size={15} /> Retry</button>}
         </div>}
         <section className={styles.grid} aria-label="Game Queues" ref={boardRef} style={{ '--columns': capacity.columns }}>
           {gameEntries.length === 0 && <div className={styles.empty}><Users size={36} />
-            <p>{fetchError ? 'Waiting For Live Connection' : 'No Games Currently Running'}</p>
+            <p>{fetchError && !boardLoaded ? 'Waiting For Live Connection' : 'No Games Currently Running'}</p>
           </div>}
           {visibleGames.map(([label, entries]) => {
             const waiting = entries.filter(e => e.status === 'waiting');
@@ -547,6 +554,8 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
           </a> : <span className={styles.join}>Join At The Desk</span>}
         </footer></div>
       </main>
+      <TvStaleNote label={fetchError === ACCESS_LOST ? '' : staleLabel} />
+      <TvDimOverlay config={deviceConfig} />
       <TvTakeoverOverlay venueId={venueId} />
     </>
   );

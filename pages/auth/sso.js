@@ -86,7 +86,7 @@ export default function SSOPage() {
         const data = await res.json().catch(() => ({}));
 
         if (!res.ok || !data.token) {
-          setError(data.error || 'SSO failed. The link may have expired. Please sign in again.');
+          setError(data.error || 'SSO Failed. The Link May Have Expired. Please Sign In Again.');
           setStatus('error');
           return;
         }

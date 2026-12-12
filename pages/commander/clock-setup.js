@@ -724,7 +724,7 @@ export default function ClockSetup() {
                                     </label>
                                     <button style={btnPrimary} onClick={() => openLiveClockPreview()}>Preview Clock</button>
                                 </div>
-                            ) : <p role="status">{previewEventError || 'A scheduled or completed event is needed to preview its structure.'}</p>}
+                            ) : <p role="status">{previewEventError || 'A Scheduled Or Completed Event Is Needed To Preview Its Structure.'}</p>}
                         </section>
 
                         <div data-tour="cs-list">

@@ -32,7 +32,7 @@
  *   FLOOR_SANDBOX_FAKE=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:3506 CI=1 \
  *     npx playwright test tests/e2e/floor-sandbox.spec.ts --project=chromium
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertProbeSecrets, HAVE_PROBE_SECRETS, passwordGrant } from './probeSession';
@@ -95,6 +95,34 @@ async function signInToSandbox(page: Page): Promise<number | string | null> {
   return staff?.venue_id ?? null;
 }
 
+/** Out-of-page staff API client for finally-block teardown so a dead/crashed page cannot skip baseline restore. */
+async function captureSessionHeaders(page: Page): Promise<Record<string, string>> {
+  return page.evaluate(() => {
+    const headers: Record<string, string> = {};
+    const staff = localStorage.getItem('commander_staff');
+    if (staff) headers['x-staff-session'] = staff;
+    try {
+      const auth = JSON.parse(localStorage.getItem('smarter-poker-auth') || '{}');
+      if (auth.access_token) headers.Authorization = `Bearer ${auth.access_token}`;
+    } catch {}
+    return headers;
+  });
+}
+
+function requestApi(request: APIRequestContext, sessionHeaders: Record<string, string>): Api {
+  return async (method, path, body) => {
+    const headers: Record<string, string> = { ...sessionHeaders };
+    const options: Parameters<APIRequestContext['fetch']>[1] = { method, headers };
+    if (method !== 'GET' && body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      options.data = body;
+    }
+    const res = await request.fetch(path, options);
+    let parsed = null;
+    try { parsed = await res.json(); } catch { parsed = null; }
+    return { status: res.status(), body: parsed };
+  };
+}
 /** Staff routes called from inside the signed-in page, exactly as the screens call them. */
 function pageApi(page: Page): Api {
   return (method, path, body) => page.evaluate(async ({ method, path, body }) => {
@@ -152,12 +180,13 @@ function screens(page: Page) {
   };
 }
 
-test('the floor workflow runs end to end in the sandbox and leaves it at its baseline', async ({ page }) => {
+test('the floor workflow runs end to end in the sandbox and leaves it at its baseline', async ({ page, request }) => {
   test.setTimeout(20 * 60_000);
   page.setDefaultTimeout(30_000);
   const sessionVenueId = await signInToSandbox(page);
   const room = FAKE ? createSandboxRoom({ venueId: FAKE_VENUE }) : null;
   const api: Api = room ? room.api : pageApi(page);
+  const teardownApi: Api = room ? room.api : requestApi(request, await captureSessionHeaders(page));
   const guardInput = { configuredVenueId: CONFIGURED_VENUE, sessionVenueId };
   // The guard. A refusal throws here, before a single write.
   await assertSandbox(api, guardInput);
@@ -181,7 +210,7 @@ test('the floor workflow runs end to end in the sandbox and leaves it at its bas
     log(`FAILED: ${(err as Error).message}`);
     await shot(page, 'failure').catch(() => {});
   } finally {
-    const teardown = await teardownFloorSandbox(api, guardInput);
+    const teardown = await teardownFloorSandbox(teardownApi, guardInput);
     log(teardown.restored ? 'teardown: sandbox restored to its baseline' : `TEARDOWN FAILED: ${teardown.error}`);
     if (!failure && !teardown.restored) failure = new Error(`Teardown did not restore the sandbox: ${teardown.error}`);
   }

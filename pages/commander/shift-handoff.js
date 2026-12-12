@@ -365,8 +365,8 @@ export default function ShiftHandoff() {
     ${h.cage_snapshot ? `
     <tr><td>Cage Buy-Ins / Cash-Outs / Net Drop</td><td class="val">${escapeHtml(formatMoney(cage.total_buy_ins))} / ${escapeHtml(formatMoney(cage.total_cash_outs))} / ${escapeHtml(formatMoney(cage.net_drop))}</td></tr>
     <tr><td>Cash Drawer Count / Expected / Variance</td><td class="val">${cage.cash_drawer_count != null ? escapeHtml(formatMoney(cage.cash_drawer_count)) : 'N/A'} / ${escapeHtml(formatMoney(cage.expected_cash_drawer))} / ${cage.cash_variance != null ? escapeHtml(formatMoney(cage.cash_variance)) : 'N/A'}</td></tr>
-    <tr><td>Opening bank</td><td class="val">${cage.opening_bank_recorded ? escapeHtml(formatMoney(cage.opening_bank)) : 'Unrecorded'}</td></tr>
-    <tr><td>Outstanding card minutes / reported pending device actions</td><td class="val">${escapeHtml(cage.outstanding_card_minutes ?? 'Unknown')} / ${escapeHtml(cage.device_pending_count ?? 'Unknown')}</td></tr>
+    <tr><td>Opening Bank</td><td class="val">${cage.opening_bank_recorded ? escapeHtml(formatMoney(cage.opening_bank)) : 'Unrecorded'}</td></tr>
+    <tr><td>Outstanding Card Minutes / Reported Pending Device Actions</td><td class="val">${escapeHtml(cage.outstanding_card_minutes ?? 'Unknown')} / ${escapeHtml(cage.device_pending_count ?? 'Unknown')}</td></tr>
     <tr><td>Chip Rack Count</td><td class="val">${cage.chip_rack_count != null ? escapeHtml(formatMoney(cage.chip_rack_count)) : 'N/A'}</td></tr>
     ` : ''}
   </table>

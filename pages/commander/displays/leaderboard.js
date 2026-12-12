@@ -22,8 +22,13 @@ import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow'
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { prizePlaceTitle, prizeTextOf } from '../../../src/lib/commander/leaderboardPrizes';
+import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
+import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
+import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { SatinChip } from '../../../src/components/commander/shared/Satin';
 
-const MEDAL = ['#22D3EE', '#BDD0E2', '#5AA9FF'];
+// Medal inks are the light end of the room palette so they hold 4.5:1 on the TV rows.
+const MEDAL = ['#67E8F9', '#DCE8F5', '#9CCBFF'];
 const MEDAL_LABEL = ['1st', '2nd', '3rd'];
 
 const PERIOD_OPTIONS = [
@@ -52,6 +57,19 @@ function mName(m) {
   const l = m.last_name || '';
   if (f && l) return `${f} ${l.charAt(0)}.`;
   return f || m.member_number || 'Member';
+}
+
+// Read at fetch time. It used to be a callback on the 1-second wall clock,
+// which re-created fetchData every second and restarted the polling effect,
+// so every leaderboard TV re-read every board once a second (2026-12-11).
+function tAgo(d) {
+  if (!d) return '-';
+  const m = Math.floor((Date.now() - new Date(d).getTime()) / 60000);
+  if (m < 1) return 'Just Now';
+  if (m < 60) return `${m}m Ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h Ago`;
+  return `${Math.floor(h / 24)}d Ago`;
 }
 
 function mSince(d) {
@@ -103,7 +121,8 @@ export default function LeaderboardDisplay() {
   const [venueId, setVenueId] = useState(null);
   const [totalMembers, setTotalMembers] = useState(0);
   useWakeLock();
-  useDisplayHeartbeat({ venueId, currentScreen: 'leaderboard' });
+  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'leaderboard' });
+  const { staleLabel, markGood } = useTvScreen();
 
   useEffect(() => {
     try {
@@ -128,15 +147,6 @@ export default function LeaderboardDisplay() {
     }
   }, [router.query.venue_id, router.query.venue, router.query.period, router.query.mode, router.query.formula]);
 
-  const tAgo = useCallback((d) => {
-    if (!d || !now) return '-';
-    const m = Math.floor((now.getTime() - new Date(d).getTime()) / 60000);
-    if (m < 1) return 'Just Now';
-    if (m < 60) return `${m}m Ago`;
-    const h = Math.floor(m / 60);
-    if (h < 24) return `${h}h Ago`;
-    return `${Math.floor(h / 24)}d Ago`;
-  }, [now]);
 
   // Fetch full-field member roster (paginated beyond 200 so veteran regulars/VIPs are never dropped)
   const fetchFullRoster = async (vid, fetchOpts) => {
@@ -144,9 +154,10 @@ export default function LeaderboardDisplay() {
     const all = [];
     let offset = 0;
     let total = 0;
+    let ok = true;
     for (let page = 0; page < 4; page++) {
       const mRes = await commanderFetch(`/api/commander/members?venue_id=${vid}&limit=${PAGE_SIZE}&offset=${offset}`, fetchOpts);
-      if (!mRes.ok) break;
+      if (!mRes.ok) { ok = false; break; }
       const mJson = await mRes.json().catch(() => null);
       const d = apiData(mJson);
       const batch = asArray(d.members).length > 0 ? asArray(d.members) : asArray(mJson?.members);
@@ -155,7 +166,7 @@ export default function LeaderboardDisplay() {
       if (batch.length < PAGE_SIZE || all.length >= total) break;
       offset += PAGE_SIZE;
     }
-    return { members: all.filter(m => m.membership_status === 'active'), total: total || all.length };
+    return { ok, members: all.filter(m => m.membership_status === 'active'), total: total || all.length };
   };
 
   const fetchData = useCallback(async (signal) => {
@@ -204,19 +215,25 @@ export default function LeaderboardDisplay() {
             };
           }),
         };
+        if (!poyRes.ok || !poyJson?.success) return;
         setBoards([poyBoard]);
         setActiveIdx(0);
+        markGood();
         return;
       }
 
-      const { members, total } = await fetchFullRoster(venueId, fetchOpts);
-      setTotalMembers(total || members.length);
+      const roster = await fetchFullRoster(venueId, fetchOpts);
+      const { members, total } = roster;
+      // Any section that failed to read makes this refresh incomplete: the TV
+      // keeps its last good boards instead of showing a shorter or empty set.
+      let readFailed = !roster.ok;
 
       const built = [];
 
       // SECTION A: CUSTOM LEADERBOARDS (staff-created, first priority)
       try {
         const lbRes = await commanderFetch(`/api/commander/leaderboards?venue_id=${venueId}&status=active`, fetchOpts);
+        if (!lbRes.ok) readFailed = true;
         if (lbRes.ok) {
           const lbJson = await lbRes.json().catch(() => null);
           const customs = asArray(lbJson?.leaderboards).length > 0
@@ -271,11 +288,12 @@ export default function LeaderboardDisplay() {
             }
           });
         }
-      } catch (e) { console.warn('[leaderboard.js]', e); }
+      } catch (e) { readFailed = true; console.warn('[leaderboard.js]', e); }
 
       // SECTION B: LEAGUE STANDINGS
       try {
         const lgRes = await commanderFetch(`/api/commander/leagues?venue_id=${venueId}&status=active`, fetchOpts);
+        if (!lgRes.ok) readFailed = true;
         if (lgRes.ok) {
           const lgJson = await lgRes.json().catch(() => null);
           const leagues = asArray(apiData(lgJson).leagues).length > 0
@@ -313,11 +331,12 @@ export default function LeaderboardDisplay() {
             } catch (e) { console.warn('[leaderboard.js]', e); }
           }
         }
-      } catch (e) { console.warn('[leaderboard.js]', e); }
+      } catch (e) { readFailed = true; console.warn('[leaderboard.js]', e); }
 
       // SECTION C1: Server-Aggregated Full-Field Hours Played
       try {
         const hRes = await commanderFetch(`/api/commander/members/hours?venue_id=${venueId}&period=${period}&limit=15`, fetchOpts);
+        if (!hRes.ok) readFailed = true;
         if (hRes.ok) {
           const hJson = await hRes.json().catch(() => null);
           const hd = apiData(hJson);
@@ -344,7 +363,7 @@ export default function LeaderboardDisplay() {
             });
           }
         }
-      } catch (e) { console.warn('[leaderboard.js]', e); }
+      } catch (e) { readFailed = true; console.warn('[leaderboard.js]', e); }
 
       // SECTION C2: Full-Field Most Visits
       const byVisits = [...members]
@@ -437,13 +456,20 @@ export default function LeaderboardDisplay() {
         });
       }
 
+      if (fetchOpts.signal?.aborted) return;
+      if (readFailed) {
+        setBoards(previous => (previous.length > 0 ? previous : built));
+        return;
+      }
+      setTotalMembers(total || members.length);
       setBoards(built);
+      markGood();
     } catch (err) {
       if (err?.name !== 'AbortError') console.warn('[LeaderboardDisplay]', err);
     } finally {
       setLoading(false);
     }
-  }, [venueId, period, displayMode, poyFormula, tAgo]);
+  }, [venueId, period, displayMode, poyFormula, markGood]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -501,45 +527,43 @@ export default function LeaderboardDisplay() {
             <div className="flex items-center gap-3">
               <Trophy className="w-8 h-8 text-[#86DAFF] shrink-0" />
               <h1 className="text-3xl font-extrabold truncate">{board?.title || 'Leaderboard'}</h1>
-              {board?.source === 'custom' && <span className="text-xs bg-white/20 px-2.5 py-0.5 rounded-full font-bold">CUSTOM</span>}
-              {board?.source === 'league' && <span className="text-xs bg-cyan-500/30 text-cyan-200 px-2.5 py-0.5 rounded-full font-bold">LEAGUE</span>}
-              {board?.source === 'poy' && <span className="text-xs bg-[#040D18]/45 text-[#86DAFF] border border-[#22D3EE]/50 px-2.5 py-0.5 rounded-full font-bold">POY STANDINGS</span>}
+              {board?.source === 'custom' && <span className="text-lg bg-[#040D18]/60 border border-white/30 px-2.5 py-0.5 rounded-full font-bold">CUSTOM</span>}
+              {board?.source === 'league' && <span className="text-lg bg-cyan-500/30 text-cyan-200 px-2.5 py-0.5 rounded-full font-bold">LEAGUE</span>}
+              {board?.source === 'poy' && <span className="text-lg bg-[#040D18]/45 text-[#86DAFF] border border-[#22D3EE]/50 px-2.5 py-0.5 rounded-full font-bold">POY STANDINGS</span>}
             </div>
-            <p className="text-base text-white/80 mt-0.5 truncate">
+            <p className="text-lg text-[#DCE8F5] mt-0.5 truncate">
               {venueName ? `${venueName} · ` : ''}{board?.subtitle}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-4 min-w-0">
-            <div className="flex items-center gap-1 bg-[#040D18]/35 p-1 rounded-lg border border-white/15" onClick={e => e.stopPropagation()}>
-              <button
-                type="button"
+            <div className="flex items-center gap-1.5 bg-[#040D18]/35 p-1 rounded-full border border-white/15" onClick={e => e.stopPropagation()}>
+              <SatinChip
+                selected={displayMode === 'standard'}
                 onClick={() => setDisplayMode('standard')}
-                aria-pressed={displayMode === 'standard'}
-                className="cmd-device-key px-3 py-1 rounded-md text-xs font-bold"
+                className="px-3 py-1 text-lg font-bold"
               >
                 Room Boards
-              </button>
-              <button
-                type="button"
+              </SatinChip>
+              <SatinChip
+                selected={displayMode === 'poy'}
                 onClick={() => setDisplayMode('poy')}
-                aria-pressed={displayMode === 'poy'}
-                className="cmd-device-key px-3 py-1 rounded-md text-xs font-bold"
+                className="px-3 py-1 text-lg font-bold"
               >
                 POY Standings
-              </button>
+              </SatinChip>
             </div>
             {isPreview && displayMode === 'standard' && (
-              <div className="flex items-center gap-1 bg-black/25 p-1 rounded-lg" onClick={e => e.stopPropagation()}>
+              <div className="flex items-center gap-1.5 bg-black/25 p-1 rounded-full" onClick={e => e.stopPropagation()}>
                 {PERIOD_OPTIONS.map(opt => (
-                  <button
+                  <SatinChip
                     key={opt.value}
+                    selected={period === opt.value}
                     onClick={() => setPeriod(opt.value)}
-                    aria-pressed={period === opt.value}
-                    className="cmd-device-key px-3 py-1 rounded-md text-xs font-bold"
+                    className="px-3 py-1 text-lg font-bold"
                   >
                     {opt.label}
-                  </button>
+                  </SatinChip>
                 ))}
               </div>
             )}
@@ -572,15 +596,15 @@ export default function LeaderboardDisplay() {
             </div>
           ) : !board || board.entries.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center gap-6 px-8">
-              <Trophy className="w-20 h-20 text-white/20" />
+              <Trophy className="w-20 h-20 text-[#9FB3C8]" />
               <div className="text-center max-w-lg">
-                <p className="text-3xl font-bold text-white/50 mb-4">No Leaderboard Data Yet</p>
+                <p className="text-3xl font-bold text-[#9FB3C8] mb-4">No Leaderboard Data Yet</p>
                 <div className="cmd-device-sheet text-left rounded-xl p-6 border border-white/10 space-y-3">
-                  <p className="text-sm text-white/60 font-semibold uppercase tracking-wider mb-3">How To Get Started:</p>
-                  <div className="flex items-start gap-3 text-base text-white/60"><span className="font-bold text-[#86DAFF]">1.</span><p><strong className="text-white">Add Members</strong> - Register Players In Members</p></div>
-                  <div className="flex items-start gap-3 text-base text-white/60"><span className="font-bold text-[#86DAFF]">2.</span><p><strong className="text-white">Check In Players</strong> - Track Visits Via Kiosk Or Manual Check-In</p></div>
-                  <div className="flex items-start gap-3 text-base text-white/60"><span className="font-bold text-[#86DAFF]">3.</span><p><strong className="text-white">Create Custom Boards</strong> - Use Leaderboard Builder For Custom Boards</p></div>
-                  <div className="flex items-start gap-3 text-base text-white/60"><span className="font-bold text-[#86DAFF]">4.</span><p><strong className="text-white">Create A League</strong> - Set Up A Poker League With Custom Points</p></div>
+                  <p className="text-lg text-[#9FB3C8] font-semibold uppercase tracking-wider mb-3">How To Get Started:</p>
+                  <div className="flex items-start gap-3 text-lg text-[#9FB3C8]"><span className="font-bold text-[#86DAFF]">1.</span><p><strong className="text-white">Add Members</strong> - Register Players In Members</p></div>
+                  <div className="flex items-start gap-3 text-lg text-[#9FB3C8]"><span className="font-bold text-[#86DAFF]">2.</span><p><strong className="text-white">Check In Players</strong> - Track Visits Via Kiosk Or Manual Check-In</p></div>
+                  <div className="flex items-start gap-3 text-lg text-[#9FB3C8]"><span className="font-bold text-[#86DAFF]">3.</span><p><strong className="text-white">Create Custom Boards</strong> - Use Leaderboard Builder For Custom Boards</p></div>
+                  <div className="flex items-start gap-3 text-lg text-[#9FB3C8]"><span className="font-bold text-[#86DAFF]">4.</span><p><strong className="text-white">Create A League</strong> - Set Up A Poker League With Custom Points</p></div>
                 </div>
               </div>
             </div>
@@ -588,7 +612,7 @@ export default function LeaderboardDisplay() {
             <>
               {/* Rankings Column — 10ft Readable TV Typography */}
               <div className="flex-1 overflow-y-auto px-8 py-4">
-                <div className="flex items-center px-4 py-2 text-sm text-white/40 uppercase tracking-widest font-bold border-b border-white/10 mb-2">
+                <div className="flex items-center px-4 py-2 text-lg text-[#9FB3C8] uppercase tracking-widest font-bold border-b border-white/10 mb-2">
                   <span className="w-20 text-center">Rank</span>
                   <span className="flex-1 pl-3">Player</span>
                   <span className="w-44 text-right">{board.scoreHeader}</span>
@@ -618,7 +642,7 @@ export default function LeaderboardDisplay() {
                         ) : isTop3 ? (
                           <span className="text-2xl font-extrabold" style={{ color: mc }}>{MEDAL_LABEL[rank - 1]}</span>
                         ) : (
-                          <span className="text-xl font-bold text-white/40 font-mono">{rank}</span>
+                          <span className="text-xl font-bold text-[#9FB3C8] font-mono">{rank}</span>
                         )}
                       </div>
 
@@ -630,32 +654,32 @@ export default function LeaderboardDisplay() {
                         >
                           {entry.avatar
                             ? <img src={entry.avatar} alt={entry.name} className="w-full h-full object-cover" loading="lazy" />
-                            : <span className="text-lg font-extrabold" style={{ color: mc || 'rgba(255,255,255,0.5)' }}>{entry.name?.charAt(0)?.toUpperCase()}</span>}
+                            : <span className="text-lg font-extrabold" style={{ color: mc || '#BDD0E2' }}>{entry.name?.charAt(0)?.toUpperCase()}</span>}
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-3 flex-wrap">
-                            <span className={`font-bold truncate ${isTop3 ? 'text-white text-3xl' : 'text-white/90 text-2xl'}`}>
+                            <span className={`font-bold truncate ${isTop3 ? 'text-white text-3xl' : 'text-[#DCE8F5] text-2xl'}`}>
                               {entry.name}
                             </span>
                             {entry.tierBadge && (
-                              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full flex-shrink-0" style={{ background: `${t.c}22`, color: t.c, border: `1px solid ${t.c}44` }}>
+                              <span className="text-lg font-bold px-2.5 py-0.5 rounded-full flex-shrink-0" style={{ background: `${t.c}22`, color: t.c, border: `1px solid ${t.c}44` }}>
                                 {t.l}
                               </span>
                             )}
                             {board?.source === 'poy' && entry.wins > 0 && (
-                              <span className="inline-flex items-center gap-1 text-xs font-extrabold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#5AA9FF]/20 text-[#5AA9FF] border border-[#5AA9FF]/45">
+                              <span className="inline-flex items-center gap-1 text-lg font-extrabold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#5AA9FF]/20 text-[#5AA9FF] border border-[#5AA9FF]/45">
                                 <Trophy className="w-3.5 h-3.5" />
                                 {entry.wins} {entry.wins === 1 ? 'Win' : 'Wins'}
                               </span>
                             )}
                             {board?.source === 'poy' && entry.finalTables > 0 && (
-                              <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#0C55C0]/25 text-[#86DAFF] border border-[#38BDF8]/40">
+                              <span className="inline-flex items-center gap-1 text-lg font-bold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#0C55C0]/25 text-[#86DAFF] border border-[#38BDF8]/40">
                                 <Award className="w-3.5 h-3.5" />
                                 {entry.finalTables} Final {entry.finalTables === 1 ? 'Table' : 'Tables'}
                               </span>
                             )}
                           </div>
-                          {entry.detail && <p className="text-sm text-white/45 truncate mt-0.5">{entry.detail}</p>}
+                          {entry.detail && <p className="text-lg text-[#9FB3C8] truncate mt-0.5">{entry.detail}</p>}
                           {entry.barPct > 0 && (
                             <div className="h-1.5 bg-white/10 rounded-full mt-1.5 overflow-hidden" style={{ maxWidth: '280px' }}>
                               <div
@@ -673,7 +697,7 @@ export default function LeaderboardDisplay() {
 
                       {/* Score */}
                       <div className="w-44 text-right flex-shrink-0 pl-3">
-                        <div className={`font-mono font-extrabold ${isTop3 ? 'text-3xl' : 'text-2xl text-white/75'}`} style={mc ? { color: mc } : {}}>
+                        <div className={`font-mono font-extrabold ${isTop3 ? 'text-3xl' : 'text-2xl text-[#DCE8F5]'}`} style={mc ? { color: mc } : {}}>
                           {entry.scoreDisplay}
                         </div>
                       </div>
@@ -687,14 +711,14 @@ export default function LeaderboardDisplay() {
                 <div className="w-80 cmd-tv-panel m-3 p-6 flex flex-col flex-shrink-0">
                   <div className="flex items-center gap-2 mb-4">
                     <Award className="w-6 h-6 text-[#22D3EE]" />
-                    <h2 className="text-xl font-extrabold uppercase tracking-wider text-[#22D3EE]">
+                    <h2 className="text-xl font-extrabold uppercase tracking-wider text-[#67E8F9]">
                       Prize Ladder
                     </h2>
                   </div>
 
                   {board.prizePoolTotal > 0 && (
                     <div className="bg-[#0A1829] border border-[#22D3EE]/40 rounded-xl p-4 mb-4 text-center">
-                      <p className="text-xs uppercase tracking-widest text-[#BDD0E2] font-bold">Total Prize Pool</p>
+                      <p className="text-lg uppercase tracking-widest text-[#BDD0E2] font-bold">Total Prize Pool</p>
                       <p className="text-4xl font-black text-[#22D3EE] mt-1">
                         ${Number(board.prizePoolTotal).toLocaleString()}
                       </p>
@@ -716,20 +740,22 @@ export default function LeaderboardDisplay() {
             </>
           )}
         </div>
+        <TvStaleNote label={staleLabel} />
+        <TvDimOverlay config={deviceConfig} />
 
         {/* TICKER */}
         <div className="flex-shrink-0">
-          <DealerTicker accentColor="#3B82F6" bgColor="#000" fontSize={18} borderColor="rgba(255,255,255,0.1)" speed={50} showBorder={true} />
+          <DealerTicker accentColor="#86DAFF" bgColor="#000" fontSize={22} borderColor="rgba(255,255,255,0.1)" speed={50} showBorder={true} />
         </div>
 
         {/* FOOTER */}
         <div className="border-t border-white/10 px-6 py-2 flex items-center justify-between flex-shrink-0">
-          <p className="text-white/35 text-xs">
+          <p className="text-[#9FB3C8] text-lg">
             {boards.length > 1 ? `Board ${activeIdx + 1}/${boards.length} · ` : ''}
             {totalMembers > 0 ? `${totalMembers} Members · ` : ''}
             Auto-Refreshes
           </p>
-          <p className="text-white/30 text-xs tracking-wider">Powered By Smarter.Poker</p>
+          <p className="text-[#9FB3C8] text-lg tracking-wider">Powered By Smarter.Poker</p>
         </div>
       </div>
     </>

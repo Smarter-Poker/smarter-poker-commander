@@ -265,16 +265,29 @@ async function handlePost(req, res, staff) {
   return await advanceDealerString(req, res, venueId, staff);
 }
 
+const SLOT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const validOptionalUuid = (v) => v === null || v === undefined || v === '' || SLOT_UUID_RE.test(String(v));
+
 export async function advanceDealerString(req, res, venueId, staff) {
   const { slots, table_ids, request_id, incoming_dealer_id } = req.body || {};
+  if (!validOptionalUuid(incoming_dealer_id)) {
+    return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid Incoming Dealer ID' } });
+  }
   let plan;
   if (Array.isArray(slots)) {
+    const badSlot = slots.some((s) => !s || typeof s !== 'object'
+      || !SLOT_UUID_RE.test(String(s.table_id || ''))
+      || !validOptionalUuid(s.rotation_id)
+      || !validOptionalUuid(s.dealer_id));
+    if (badSlot) {
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid Rotation Slot Data' } });
+    }
     plan = { slots, incoming_id: incoming_dealer_id || null, all_tables: !table_ids };
   } else {
     // Older tablets do not send the preview. Validate their current positions in the same transaction.
     const { tables, activeRots, dealers, lastEndedByDealer } = await loadVenueStringContext(venueId);
     const ordered = table_ids ? table_ids.map(id => tables.find(t => t.id === id)) : tables;
-    if (ordered.some(t => !t)) return res.status(409).json({ success: false, error: { message: 'The Rotation Tables Changed.' } });
+    if (ordered.some(t => !t)) return res.status(409).json({ success: false, error: { code: 'ROTATION_TABLES_CHANGED', message: 'The Rotation Tables Changed.' } });
     const slotsNow = ordered.map(t => {
       const r = findRotationForTable(activeRots, t);
       return { table_id: t.id, rotation_id: r?.id || null, dealer_id: r?.dealer_id || null };

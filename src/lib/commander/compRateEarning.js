@@ -89,6 +89,20 @@ export async function seatRateComps(client, session, minutes) {
       .maybeSingle();
     if (memberErr) return { ...empty, error: memberErr };
     if (member?.membership_tier) memberTier = member.membership_tier;
+    // Earned VIP tier from recorded play (venue rewards program) qualifies for
+    // the room's VIP comp multiplier alongside legacy VIP membership rows.
+    if (String(memberTier || '').toLowerCase() !== 'vip' && typeof client.rpc === 'function') {
+      try {
+        const { data: rewardRow } = await client.rpc('commander_member_play_rewards', {
+          p_venue: session.venue_id,
+          p_member: session.member_id,
+        });
+        const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
+        if (earned && earned.enabled !== false && String(earned.tier || '').toLowerCase() === 'vip') {
+          memberTier = 'vip';
+        }
+      } catch { /* non-fatal: keep stored tier if rewards RPC is unavailable */ }
+    }
   }
 
   const timeZone = await fetchVenueTimeZone(client, session.venue_id);

@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { floorTransaction, isFloorRequestId, invalidRequestId } from '../../src/lib/commander/floorOperationServer';
-import { floorErrorMessage } from '../../src/lib/commander/floorErrorMessage';
+import { floorTransaction, floorRejection, floorStepKey, isFloorRequestId, invalidRequestId } from '../../src/lib/commander/floorOperationServer';
 /**
  * Table Assignment API
  * GET  /api/commander/table-assignments - List all tables with current assignments
@@ -307,9 +306,9 @@ async function assignSingleTable({ tableId, mode, gameType, stakes, tournamentId
 }
 
 function transactionFailure(error) {
-  const status = /^P04(00|03|04|09)$/.test(error.code) ? Number(error.code.slice(2)) : 500;
-  return { status, body: { success: false, error: { code: error.details || 'ASSIGNMENT_FAILED',
-    message: status === 500 ? 'Could Not Change The Assignment.' : floorErrorMessage(error.message) } } };
+  const rejected = floorRejection(error, 'ASSIGNMENT_FAILED');
+  if (rejected) return { status: rejected.status, body: { success: false, error: rejected.error } };
+  return { status: 500, body: { success: false, error: { code: error?.details || 'ASSIGNMENT_FAILED', message: 'Could Not Change The Assignment.' } } };
 }
 
 const SNAPSHOT_FIELDS = { status: 'status', mode: 'mode', game: 'current_game_id', tournament: 'tournament_id', game_type: 'game_type', stakes: 'stakes' };
@@ -374,6 +373,13 @@ async function handlePut(req, res, venueId, staffUserId) {
     }
   }
 
+  if (mode === 'tournament' && !tournament_id) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Tournament Selection Is Required For Tournament Mode' },
+    });
+  }
+
   if (isBulk && mode !== 'cash') {
     if (req.body.request_id && !isFloorRequestId(req.body.request_id)) return invalidRequestId(res);
     // The allocation transaction stops at the first table that changed. Name
@@ -395,11 +401,28 @@ async function handlePut(req, res, venueId, staffUserId) {
     }));
   }
   if (isBulk) {
+    if (req.body.request_id && !isFloorRequestId(req.body.request_id)) return invalidRequestId(res);
+    const uniqueIds = [...new Set(table_ids)];
+    const changed = await changedTables(venueId, uniqueIds, req.body.expected);
+    if (changed.length) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'TABLES_CHANGED', message: `${changed.length} Table${changed.length === 1 ? '' : 's'} Changed Since This Preview. Review The Assignment Again.` },
+        data: { updated: [], conflicts: changed },
+      });
+    }
+    const { data: tableRows, error: tableRowsErr } = await getSupabase().from('commander_tables')
+      .select('id, table_number').eq('venue_id', venueId).in('id', uniqueIds);
+    if (tableRowsErr) console.warn('[table-assignments] table number lookup failed:', tableRowsErr.message || tableRowsErr);
+    const numById = new Map((tableRows || []).map(r => [String(r.id), r.table_number]));
     const updated = [];
     const conflicts = [];
-    for (const tid of new Set(table_ids)) {
+    for (const tid of uniqueIds) {
       const result = await assignSingleTable({
         tableId: tid,
+        requestId: req.body.request_id ? floorStepKey(req.body.request_id, tid) : undefined,
+        expected: req.body.expected?.[tid],
+        actor: staffUserId,
         mode,
         gameType: game_type,
         stakes,
@@ -411,6 +434,7 @@ async function handlePut(req, res, venueId, staffUserId) {
       } else {
         conflicts.push({
           table_id: tid,
+          table_number: numById.get(String(tid)) ?? null,
           status: result.status,
           error: result.body.error,
           data: result.body.data || null,

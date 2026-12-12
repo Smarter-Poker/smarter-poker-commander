@@ -21,7 +21,7 @@
  * the table, game and venue on the server, so a stale screen cannot write a
  * stale state.
  */
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 export default function useLastGoodData() {
   // When the last good read landed; null until the first load succeeds.
@@ -35,5 +35,5 @@ export default function useLastGoodData() {
     setStaleSince(loadedAt.current);
     return true;
   }, []);
-  return { stale: staleSince != null, loadedAt: staleSince, succeed, fail };
+  return useMemo(() => ({ stale: staleSince != null, loadedAt: staleSince, succeed, fail }), [staleSince, succeed, fail]);
 }

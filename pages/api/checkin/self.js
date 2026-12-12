@@ -365,6 +365,25 @@ export default async function handler(req, res) {
     if (fullAccess) {
       data.time_balance_minutes = member.time_balance_minutes || 0;
       data.comp_balance = Number(member.comp_balance || 0);
+      try {
+        const { data: rewardRow, error: rewardErr } = await getSupabase().rpc('commander_member_play_rewards', {
+          p_venue: member.venue_id,
+          p_member: member.id,
+        });
+        if (rewardErr) {
+          console.warn('[api/checkin/self] play rewards lookup failed:', rewardErr.message || rewardErr);
+        } else {
+          const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
+          if (earned && typeof earned === 'object') {
+            data.play_rewards = {
+              enabled: earned.enabled !== false,
+              tier: earned.tier || 'Standard',
+              points: Number(earned.points || 0),
+              hours_played: Number(earned.hours ?? earned.hours_played ?? 0),
+            };
+          }
+        }
+      } catch { /* non-fatal: check-in works without rewards summary */ }
     }
     return res.status(200).json({ success: true, data });
   } catch (err) {

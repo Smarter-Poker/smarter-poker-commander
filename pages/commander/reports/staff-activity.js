@@ -327,6 +327,7 @@ export default function StaffActivity() {
     () => {
       if (activeTab === 'audit') fetchAuditLogs(auditFilters, 1, false);
       else if (activeTab === 'shifts') fetchShiftSummary();
+      else if (activeTab === 'floor') setFloorRefresh((n) => n + 1);
       else fetchIncidents();
       fetchSlaScorecards();
     },

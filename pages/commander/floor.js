@@ -219,9 +219,9 @@ export default function FloorMap() {
       }
 
       const unavailable = [];
-      if (!fcRes?.success) unavailable.push('floor calls');
-      if (!waitlistRes?.success) unavailable.push('waitlist');
-      if (!rotRes?.success || !dealersRes?.success) unavailable.push('dealers');
+      if (!fcRes?.success) unavailable.push('Floor Calls');
+      if (!waitlistRes?.success) unavailable.push('Waitlist');
+      if (!rotRes?.success || !dealersRes?.success) unavailable.push('Dealers');
 
       let rawTables = Array.isArray(tablesRes?.data)
         ? tablesRes.data
@@ -359,8 +359,8 @@ export default function FloorMap() {
           if (outdated()) return;
           if (batchJson?.success && batchJson.data && typeof batchJson.data === 'object') {
             setSessionsMap(batchJson.data);
-          } else unavailable.push('seat sessions');
-        } catch { unavailable.push('seat sessions'); }
+          } else unavailable.push('Seat Sessions');
+        } catch { unavailable.push('Seat Sessions'); }
       } else {
         setSessionsMap({});
       }
@@ -901,7 +901,7 @@ export default function FloorMap() {
             <SatinButton
               variant="danger"
               onClick={() => fetchAll()}
-              style={{ minHeight: 36, padding: '0 14px', fontWeight: 700, fontSize: 12 }}
+              style={{ minHeight: 44, padding: '0 14px', fontWeight: 700, fontSize: 12 }}
             >
               Retry
             </SatinButton>
@@ -1168,8 +1168,8 @@ export default function FloorMap() {
                           onMouseDown={(e) => e.stopPropagation()}
                           onTouchStart={(e) => e.stopPropagation()}
                           style={{
-                            position: 'absolute', bottom: -12, right: -6,
-                            width: 28, height: 28, minHeight: 28, borderRadius: 14,
+                            position: 'absolute', bottom: -16, right: -10,
+                            width: 44, height: 44, minHeight: 44, borderRadius: 22,
                             zIndex: 14, padding: 0,
                           }}
                         >

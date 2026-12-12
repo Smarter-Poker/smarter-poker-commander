@@ -92,3 +92,23 @@ describe('the PostgreSQL invariants', () => {
     expect(job('verify')).not.toMatch(/Recorded room opening PostgreSQL invariants/);
   });
 });
+
+describe('single shared Next.js build artifact across CI shards', () => {
+  it('builds Next.js exactly once (inside verify) and shares it with browser and device shards', () => {
+    const buildSteps = ci.match(/^\s+run:\s*npm run build\s*$/gm) || [];
+    expect(buildSteps.length, 'ci.yml should compile Next.js once and reuse the artifact across shards').toBe(1);
+    const verify = job('verify');
+    const browser = job('browser');
+    const device = job('device');
+    expect(verify).toMatch(/^\s+run:\s*npm run build\s*$/m);
+    expect(verify).toContain('Upload shared Next.js production build');
+    expect(verify).toContain('public/zxing/');
+    expect(verify).toContain('public/tesseract/');
+    expect(browser).toMatch(/^ {4}needs: \[verify\]$/m);
+    expect(browser).toContain('Download shared Next.js production build');
+    expect(browser).not.toMatch(/^\s+run:\s*npm run build\s*$/m);
+    expect(device).toMatch(/^ {4}needs: \[verify\]$/m);
+    expect(device).toContain('Download shared Next.js production build');
+    expect(device).not.toMatch(/^\s+run:\s*npm run build\s*$/m);
+  });
+});
