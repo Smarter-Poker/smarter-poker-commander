@@ -1,4 +1,5 @@
 import { test, expect, type BrowserContext } from '@playwright/test';
+import bwipjs from 'bwip-js/node';
 
 test.use({ serviceWorkers: 'block', video: 'off' });
 
@@ -10,6 +11,9 @@ type MockMember = {
   id_number?: string;
   id_type?: string;
   id_state?: string;
+  id_front_storage_path?: string | null;
+  id_back_storage_path?: string | null;
+  id_images_captured_at?: string | null;
   membership_status: string;
   membership_tier: string;
   member_number: string;
@@ -163,6 +167,9 @@ async function setupMembersScannerFixture(
     }
   }, { enableSerial: withWebSerial, simulateNoCamera: noCamera });
 
+  const createdMembers: Array<Record<string, unknown>> = [];
+  const uploadedIdImages: Array<{ memberId: string; body: Record<string, unknown> }> = [];
+
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
     const headers = {
@@ -173,6 +180,26 @@ async function setupMembersScannerFixture(
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
     if (url.pathname.startsWith('/api/')) {
       const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+      if (path === '/members' && route.request().method() === 'POST') {
+        const body = (route.request().postDataJSON?.() || {}) as Record<string, unknown>;
+        createdMembers.push(body);
+        const created: MockMember = {
+          id: `mem-created-${createdMembers.length}`,
+          first_name: String(body.first_name || ''),
+          last_name: String(body.last_name || ''),
+          date_of_birth: body.date_of_birth ? String(body.date_of_birth) : undefined,
+          id_number: body.id_number ? String(body.id_number) : undefined,
+          id_type: body.id_type ? String(body.id_type) : 'drivers_license',
+          id_state: body.id_state ? String(body.id_state) : undefined,
+          membership_status: 'active',
+          membership_tier: String(body.membership_tier || 'standard'),
+          member_number: `CMD-${2000 + createdMembers.length}`,
+          time_balance_minutes: 0,
+          comp_balance: 0,
+        };
+        rows.unshift(created);
+        return route.fulfill({ headers, json: { success: true, data: { member: created } } });
+      }
       if (path === '/members') {
         const q = (url.searchParams.get('search') || '').trim().toLowerCase();
         const filtered = q
@@ -183,6 +210,32 @@ async function setupMembersScannerFixture(
         return route.fulfill({
           headers,
           json: { success: true, data: { members: filtered, total: filtered.length } },
+        });
+      }
+      const idImagesMatch = path.match(/^\/members\/([^/]+)\/id-images$/);
+      if (idImagesMatch && route.request().method() === 'POST') {
+        const memberId = decodeURIComponent(idImagesMatch[1]);
+        const body = (route.request().postDataJSON?.() || {}) as Record<string, unknown>;
+        uploadedIdImages.push({ memberId, body });
+        const capturedAt = new Date().toISOString();
+        const frontPath = body.front ? `venue-990001/${memberId}/front.jpg` : null;
+        const backPath = body.back ? `venue-990001/${memberId}/back.jpg` : null;
+        const target = rows.find((m) => m.id === memberId);
+        if (target) {
+          target.id_front_storage_path = frontPath;
+          target.id_back_storage_path = backPath;
+          target.id_images_captured_at = capturedAt;
+        }
+        return route.fulfill({
+          headers,
+          json: {
+            success: true,
+            data: {
+              id_front_storage_path: frontPath,
+              id_back_storage_path: backPath,
+              id_images_captured_at: capturedAt,
+            },
+          },
         });
       }
       if (path.startsWith('/members/')) {
@@ -196,6 +249,8 @@ async function setupMembersScannerFixture(
     if (url.origin !== origin) return route.abort('blockedbyclient');
     return route.continue();
   });
+
+  return { createdMembers, uploadedIdImages };
 }
 
 test('Scan ID paints above AddMemberModal (z-index 100000) and switches to USB ID Scanner on no-camera desktop', async ({ page, context, baseURL }) => {
@@ -448,4 +503,254 @@ test('Unsupported browser (Safari/iPad) falls back cleanly to Keyboard-Wedge sca
   await expect(dialog.locator('input[placeholder="John"]')).toHaveValue('Sophia');
   await expect(dialog.locator('input[placeholder="Smith"]')).toHaveValue('Rivera');
   await expect(dialog.locator('input[placeholder="DL12345678"]')).toHaveValue('CA112233');
+});
+
+test('iPad Scan ID (no native BarcodeDetector): decodes PDF417 via zxing-wasm, populates New Club Member fields, uploads Front & Back ID images to Club DB only, and never saves to device storage', async ({ page, context, baseURL }) => {
+  const { createdMembers, uploadedIdImages } = await setupMembersScannerFixture(context, baseURL, {
+    withWebSerial: false,
+  });
+
+  // Generate a real, scannable AAMVA PDF417 barcode PNG carrying all member fields.
+  const aamvaPayload = '@\n\x1e\rANSI 636014080001DL00410160DLDAQNV8877665\nDCSRIVERA\nDACMAYA\nDBB04181992\nDBA04182030\nDAG420 FLAMINGO RD\nDAILAS VEGAS\nDAJNV\nDAK891090000\r';
+  const barcodeOpts = {
+    bcid: 'pdf417',
+    text: aamvaPayload,
+    scale: 3,
+    columns: 8,
+    paddingwidth: 12,
+    paddingheight: 12,
+    backgroundcolor: 'FFFFFF',
+  } as unknown as Parameters<typeof bwipjs.toBuffer>[0];
+  const barcodePng = await bwipjs.toBuffer(barcodeOpts);
+  const barcodeDataUrl = `data:image/png;base64,${Buffer.from(barcodePng as Uint8Array).toString('base64')}`;
+
+  // Track real /zxing/zxing_reader.wasm response from the local Next server.
+  const wasmStatuses: number[] = [];
+  page.on('response', (res) => {
+    if (res.url().includes('/zxing/zxing_reader.wasm')) {
+      wasmStatuses.push(res.status());
+    }
+  });
+
+  // Simulate iPad Safari: no window.BarcodeDetector + mock getUserMedia canvas stream
+  // serving Front Of ID on call #1 and the real PDF417 Back Of ID on call #2.
+  await context.addInitScript(({ backBarcodeUrl }) => {
+    try {
+      delete (window as unknown as Record<string, unknown>).BarcodeDetector;
+    } catch (_err) {
+      // Fallback below when property is non-configurable.
+    }
+    try {
+      Object.defineProperty(window, 'BarcodeDetector', {
+        configurable: true,
+        writable: true,
+        value: undefined,
+      });
+    } catch (_err) { /* ignore */ }
+
+    let cameraCall = 0;
+    const barcodeImgPromise = new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = (e) => reject(e);
+      img.src = backBarcodeUrl;
+    });
+
+    const mockMediaDevices = {
+      enumerateDevices: async () => [{ kind: 'videoinput', deviceId: 'ipad-rear', label: 'Back Camera' }],
+      getUserMedia: async () => {
+        cameraCall += 1;
+        const callIndex = cameraCall;
+        const canvas = document.createElement('canvas');
+        canvas.width = 1280;
+        canvas.height = 960;
+        const ctx = canvas.getContext('2d')!;
+        const barcodeImg = await barcodeImgPromise;
+
+        const paintFrame = (tick: number) => {
+          // Dark desk background + crisp white ID-1 card centered inside fallbackQuad.
+          ctx.fillStyle = '#101820';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(100, 160, 1080, 640);
+
+          if (callIndex === 1) {
+            // Front of ID mockup
+            ctx.fillStyle = '#0C55C0';
+            ctx.fillRect(100, 160, 1080, 96);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = 'bold 38px sans-serif';
+            ctx.fillText('NEVADA DRIVER LICENSE', 140, 222);
+            ctx.fillStyle = '#CBD5E1';
+            ctx.fillRect(140, 290, 220, 280);
+            ctx.fillStyle = '#0F172A';
+            ctx.font = 'bold 30px sans-serif';
+            ctx.fillText('1 RIVERA', 410, 340);
+            ctx.fillText('2 MAYA', 410, 395);
+            ctx.fillText('3 DOB 04/18/1992', 410, 460);
+            ctx.fillText('4d NV8877665', 410, 520);
+            ctx.fillText('4b EXP 04/18/2030', 410, 580);
+          } else {
+            // Back of ID with crisp real AAMVA PDF417 barcode
+            ctx.imageSmoothingEnabled = false;
+            const targetW = 960;
+            const targetH = Math.min(460, Math.round((barcodeImg.height / barcodeImg.width) * targetW));
+            const dx = Math.round((canvas.width - targetW) / 2);
+            const dy = Math.round((canvas.height - targetH) / 2);
+            ctx.drawImage(barcodeImg, dx, dy, targetW, targetH);
+          }
+          // Repaint a 1px corner tick so headless captureStream continuously produces video frames.
+          ctx.fillStyle = tick % 2 === 0 ? '#101820' : '#111921';
+          ctx.fillRect(0, 0, 2, 2);
+        };
+
+        paintFrame(0);
+        let tick = 1;
+        const interval = window.setInterval(() => paintFrame(tick++), 100);
+        const stream = canvas.captureStream(30);
+        for (const track of stream.getTracks()) {
+          const origStop = track.stop.bind(track);
+          track.stop = () => {
+            window.clearInterval(interval);
+            origStop();
+          };
+        }
+        return stream;
+      },
+    };
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: mockMediaDevices,
+    });
+  }, { backBarcodeUrl: barcodeDataUrl });
+
+  await page.setViewportSize({ width: 1024, height: 844 });
+  await page.goto('/commander/members');
+
+  // Confirm native BarcodeDetector is absent (iPad Safari behavior)
+  expect(await page.evaluate(() => typeof (window as unknown as Record<string, unknown>).BarcodeDetector)).toBe('undefined');
+
+  // Open New Club Member -> Scan ID
+  await page.getByRole('button', { name: 'Add Member' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(page.getByRole('heading', { name: 'New Club Member' })).toBeVisible();
+  await dialog.getByRole('button', { name: /Scan ID/i }).click();
+
+  await expect(page.getByText('Front Of ID - Step 1 Of 2')).toBeVisible();
+  await expect(page.getByText(/ID Images Are Never Saved To This Device/i)).toBeVisible();
+
+  // Switch to Manual capture so test drives exact shutter timing cleanly
+  const manualBtn = page.getByRole('button', { name: 'Manual', exact: true });
+  if (await manualBtn.isVisible()) {
+    await manualBtn.click();
+  }
+  await page.waitForFunction(() => {
+    const v = document.querySelector('video');
+    return Boolean(v && v.videoWidth > 0 && v.videoHeight > 0);
+  });
+
+  // Capture Front Of ID
+  await page.getByRole('button', { name: 'Capture', exact: true }).click();
+  await expect(page.getByText('Front Captured. Now Turn The ID Over To Read The Barcode.')).toBeVisible();
+
+  // Advance to Back Of ID (PDF417)
+  await page.getByRole('button', { name: /Scan The Back/i }).click();
+  await expect(page.getByText('Back Of ID - Step 2 Of 2')).toBeVisible();
+  await page.waitForFunction(() => {
+    const v = document.querySelector('video');
+    return Boolean(v && v.videoWidth > 0 && v.videoHeight > 0);
+  });
+
+  // Capture Back Of ID -> triggers lazy zxing-wasm WASM decode!
+  await page.getByRole('button', { name: 'Capture', exact: true }).click();
+  await expect(page.getByText('Details Read From The ID', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Maya Rivera')).toBeVisible();
+
+  // Verify the real self-hosted WASM binary loaded with HTTP 200
+  expect(wasmStatuses).toContain(200);
+
+  // Confirm scanned details back into New Club Member
+  await page.getByRole('button', { name: 'Use These Details', exact: true }).click();
+
+  // Verify Step 1 fields populated accurately
+  await expect(dialog.locator('input[placeholder="John"]')).toHaveValue('Maya');
+  await expect(dialog.locator('input[placeholder="Smith"]')).toHaveValue('Rivera');
+  await expect(dialog.locator('input[type="date"]').nth(0)).toHaveValue('1992-04-18');
+  await expect(dialog.locator('input[placeholder="DL12345678"]')).toHaveValue('NV8877665');
+  await expect(dialog.locator('select').nth(1)).toHaveValue('NV');
+  await expect(dialog.locator('input[type="date"]').nth(1)).toHaveValue('2030-04-18');
+
+  // Verify Satin private Club DB badge on Step 1
+  const step1Badge = dialog.getByTestId('id-images-ready-badge');
+  await expect(step1Badge).toBeVisible();
+  await expect(step1Badge).toContainText('ID Images Ready (Club Database Only - Never Saved To Device)');
+  await expect(step1Badge).toContainText('Front & Back');
+
+  // Step 2: verify address fields populated
+  await dialog.getByRole('button', { name: 'Next' }).click();
+  await expect(dialog.locator('input[placeholder="123 Main St"]')).toHaveValue('420 Flamingo Rd');
+  await expect(dialog.locator('input[placeholder="City"]')).toHaveValue('Las Vegas');
+  await expect(dialog.locator('select').first()).toHaveValue('NV');
+  await expect(dialog.locator('input[placeholder="40202"]')).toHaveValue('89109');
+
+  // Step 3 -> Step 4 Review
+  await dialog.getByRole('button', { name: 'Next' }).click();
+  await dialog.getByRole('button', { name: 'Next' }).click();
+  const reviewBadge = dialog.getByTestId('review-id-images-ready-badge');
+  await expect(reviewBadge).toBeVisible();
+  await expect(reviewBadge).toContainText('ID Images Ready (Club Database Only - Never Saved To Device)');
+
+  // Submit -> POST /api/commander/members AND POST /api/commander/members/:id/id-images
+  await dialog.getByRole('button', { name: 'Create Member' }).click();
+  await expect(page.getByRole('heading', { name: 'New Club Member' })).toHaveCount(0);
+
+  expect(createdMembers).toHaveLength(1);
+  expect(createdMembers[0]).toMatchObject({
+    first_name: 'Maya',
+    last_name: 'Rivera',
+    date_of_birth: '1992-04-18',
+    id_number: 'NV8877665',
+    id_state: 'NV',
+    id_expiry: '2030-04-18',
+    address: {
+      street: '420 Flamingo Rd',
+      city: 'Las Vegas',
+      state: 'NV',
+      zip: '89109',
+    },
+  });
+
+  expect(uploadedIdImages).toHaveLength(1);
+  expect(uploadedIdImages[0].memberId).toBe('mem-created-1');
+  const frontPayload = uploadedIdImages[0].body.front as { data: string; contentType: string };
+  const backPayload = uploadedIdImages[0].body.back as { data: string; contentType: string };
+  expect(frontPayload?.contentType).toBe('image/jpeg');
+  expect(backPayload?.contentType).toBe('image/jpeg');
+
+  const frontBytes = Buffer.from(frontPayload.data, 'base64');
+  const backBytes = Buffer.from(backPayload.data, 'base64');
+  expect(frontBytes.length).toBeGreaterThan(500);
+  expect(backBytes.length).toBeGreaterThan(500);
+  expect([frontBytes[0], frontBytes[1], frontBytes[2]]).toEqual([0xFF, 0xD8, 0xFF]);
+  expect([backBytes[0], backBytes[1], backBytes[2]]).toEqual([0xFF, 0xD8, 0xFF]);
+
+  // Verify ZERO ID image bytes or base64 leaked to device storage
+  const deviceStorageDump = await page.evaluate(() => {
+    const dump: Record<string, Record<string, string | null>> = { localStorage: {}, sessionStorage: {} };
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i)!;
+      dump.localStorage[k] = localStorage.getItem(k);
+    }
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const k = sessionStorage.key(i)!;
+      dump.sessionStorage[k] = sessionStorage.getItem(k);
+    }
+    return JSON.stringify(dump);
+  });
+  expect(deviceStorageDump).not.toContain('/9j/');
+  expect(deviceStorageDump).not.toContain('data:image/');
+  expect(deviceStorageDump).not.toContain('id_front');
+  expect(deviceStorageDump).not.toContain('id_back');
+  expect(deviceStorageDump).not.toContain('pendingIdImages');
 });

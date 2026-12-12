@@ -32,7 +32,7 @@ export function installPdf417Fallback() {
     if (registered) return;
     registered = true;
     registerPdf417Fallback(
-        createZxingPdf417Decoder(async () => {
+        async () => createZxingPdf417Decoder(async () => {
             const mod = await import('zxing-wasm/reader');
             // Point the module at our own copy before the first read.
             if (typeof mod.prepareZXingModule === 'function') {
@@ -42,6 +42,11 @@ export function installPdf417Fallback() {
         }),
         { lazy: true },
     );
+}
+
+/** Test seam: allow re-registering after resetPdf417ForTests(). */
+export function resetPdf417FallbackRegistrationForTests() {
+    registered = false;
 }
 
 installPdf417Fallback();
