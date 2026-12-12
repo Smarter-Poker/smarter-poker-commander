@@ -12760,5 +12760,13 @@
   "Felt Proof": "Prueba Del Paño",
   "High Hand Payout Slip": "Comprobante De Pago De Mano Alta",
   "{{1}} ({{2}} Recorded Days": "{{1}} ({{2}} Días Registrados",
-  "Select A Date Window Or Run An On-Demand Analytics Rollup Below": "Selecciona Una Ventana De Fechas O Ejecuta Un Resumen Analítico Bajo Demanda Abajo"
+  "Select A Date Window Or Run An On-Demand Analytics Rollup Below": "Selecciona Una Ventana De Fechas O Ejecuta Un Resumen Analítico Bajo Demanda Abajo",
+  "Scanner Data Received But Not Recognized As An ID. Check Baud Rate Or Try Again": "Datos Del Escáner Recibidos Pero No Reconocidos Como Identificación. Verifica La Velocidad En Baudios O Intenta De Nuevo",
+  "New ID Scanned: {{1}}": "Nueva Identificación Escaneada: {{1}}",
+  "New ID Scanned - Review Member Details": "Nueva Identificación Escaneada - Revisa Los Detalles Del Miembro",
+  "USB ID Scanner": "Escáner De Identificación USB",
+  "Connected: {{1}} - Ready To Scan IDs": "Conectado: {{1}} - Listo Para Escanear Identificaciones",
+  "ID Scanner Connected": "Escáner De Identificación Conectado",
+  "{{1}} Connected ({{2}} Baud) - Click For Scanner Controls": "{{1}} Conectado ({{2}} Baudios) - Haz Clic Para Controles Del Escáner",
+  "Scanner Ready": "Escáner Listo"
 }

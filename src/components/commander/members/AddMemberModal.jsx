@@ -28,7 +28,8 @@ import {
   DEFAULT_BAUD_RATE,
   isWebSerialSupported,
   normalizeBaudRate,
-  createSerialScanner,
+  diagnoseRawScanPayload,
+  getSharedSerialScanner,
 } from '@smarter-poker/commander-shared/lib/idscan/serialScanner.mjs';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
@@ -127,7 +128,14 @@ const EMPTY_FORM = {
   photo_url: '',
 };
 
-export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
+export default function AddMemberModal({
+  isOpen,
+  onClose,
+  onSubmit,
+  venueId,
+  initialIdData = null,
+  initialOpenScanner = false,
+}) {
   const [step, setStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -144,11 +152,13 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
   });
   const [serialBaudRate, setSerialBaudRate] = useState(DEFAULT_BAUD_RATE);
   const [serialError, setSerialError] = useState('');
+  const [serialActivity, setSerialActivity] = useState(null);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const wedgeRef = useRef(null);
   const wedgeTimerRef = useRef(null);
   const serialRef = useRef(null);
+  const appliedInitialIdRef = useRef(null);
 
   const [form, setForm] = useState(EMPTY_FORM);
   const [selectedProfile, setSelectedProfile] = useState(null);
@@ -317,18 +327,34 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
   }, [wedgeOpen]);
 
   useEffect(() => {
+    if (!isOpen) {
+      appliedInitialIdRef.current = null;
+      return;
+    }
+    if (initialOpenScanner) setWedgeOpen(true);
+    if (initialIdData && initialIdData.fields && appliedInitialIdRef.current !== initialIdData) {
+      appliedInitialIdRef.current = initialIdData;
+      applyIdFields(initialIdData.fields, initialIdData.meta || {}, initialIdData.source || 'scanner');
+    }
+  }, [isOpen, initialIdData, initialOpenScanner, applyIdFields]);
+
+  useEffect(() => {
     const supported = isWebSerialSupported();
     setSerialSupported(supported);
     const savedBaud = readSavedBaudRate();
     setSerialBaudRate(savedBaud);
     if (!isOpen || !supported) return undefined;
 
-    const scanner = createSerialScanner({
-      onPayload: (payload) => {
+    const scanner = getSharedSerialScanner();
+    serialRef.current = scanner;
+    const unsubscribe = scanner.subscribe({
+      priority: 10,
+      onPayload: (payload, diag) => {
         if (!looksLikeAamva(payload)) {
+          const info = diag || diagnoseRawScanPayload(payload);
           setIdNotice({
             tone: 'warn',
-            text: 'Scanner Data Received But Not Recognized As An ID. Check Baud Rate Or Try Again.',
+            text: info.suggestion || 'Scanner Data Received But Not Recognized As An ID. Check Baud Rate Or Try Again.',
           });
           return;
         }
@@ -336,13 +362,16 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
       },
       onStatusChange: (next) => {
         setSerialState(next);
+        if (next.baudRate) setSerialBaudRate(next.baudRate);
         if (next.status === 'connected') setSerialError('');
       },
       onError: (msg) => {
         setSerialError(msg);
       },
+      onActivity: (activity) => {
+        setSerialActivity(activity);
+      },
     });
-    serialRef.current = scanner;
     scanner.reconnectAuthorized({ baudRate: savedBaud }).catch(() => {});
 
     return () => {
@@ -350,8 +379,8 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
         clearTimeout(wedgeTimerRef.current);
         wedgeTimerRef.current = null;
       }
+      unsubscribe();
       serialRef.current = null;
-      scanner.dispose().catch(() => {});
     };
   }, [isOpen, processScannerPayload]);
 
@@ -405,9 +434,6 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
     if (wedgeTimerRef.current) {
       clearTimeout(wedgeTimerRef.current);
       wedgeTimerRef.current = null;
-    }
-    if (serialRef.current) {
-      serialRef.current.disconnect().catch(() => {});
     }
     setShowIdCapture(false);
     setWedgeOpen(false);
@@ -673,6 +699,13 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                             </select>
                           </label>
                         </div>
+
+                        {serialState.status === 'connected' && serialActivity && (
+                          <p data-testid="usb-scanner-activity" className="text-[11px] text-[#9FB3C8]">
+                            Last Signal: {serialActivity.byteLength} Bytes
+                            {serialActivity.likelyBaudMismatch ? ' - Unreadable (Check Baud Rate)' : ''}
+                          </p>
+                        )}
 
                         {serialError && (
                           <p className="text-xs text-[#EF4444]" role="alert">{serialError}</p>
@@ -1176,6 +1209,7 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
         isOpen={showIdCapture}
         onClose={() => setShowIdCapture(false)}
         onComplete={({ fields, meta, source }) => applyIdFields(fields, meta, source)}
+        onUseHardwareScanner={() => setWedgeOpen(true)}
       />
     </div>
   );
