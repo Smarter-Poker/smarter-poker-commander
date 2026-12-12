@@ -134,12 +134,11 @@ function MapAccountsDialog({ provider, label, venueId, onClose, onSaved }) {
 
   return (
     <SatinDialog
-      id="exports-map-accounts"
+      id="accounting-account-map"
       open
       onDismiss={() => { if (!saving) onClose(); }}
       labelledBy={titleId}
-      className="fixed inset-0 bg-black/75 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-      sheetClassName="bg-[#0A1829] border border-[#445E77] w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl"
+      sheetClassName="w-full max-w-2xl max-h-[90vh] overflow-y-auto"
     >
       <div ref={panelRef} data-accounting-map={provider}>
         <div className={styles.sheetHead}>
