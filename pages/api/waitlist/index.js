@@ -17,6 +17,7 @@ import { withCallDelivery } from '../../../src/lib/commander/waitlistCallDeliver
 import { expireSeatCalls } from '../../../src/lib/commander/waitlistTimeout';
 import { deadlineElapsed } from '../../../src/lib/commander/waitlistDeadline';
 import { expireRemoteHolds, withHoldExpiry } from '../../../src/lib/commander/remoteHold';
+import { resolveMemberUserId } from '../../../src/lib/commander/resolveMemberUserId';
 
 let _supabase = null;
 function getSupabase() {
@@ -145,6 +146,7 @@ export default async function handler(req, res) {
         game_type: rawGameType,
         stakes: rawStakes,
         player_id,
+        member_id,
         player_name,
         player_phone,
         notes: rawNotes,
@@ -169,7 +171,7 @@ export default async function handler(req, res) {
         });
       }
 
-      if (!player_id && !String(player_name || '').trim()) {
+      if (!player_id && !member_id && !String(player_name || '').trim()) {
         return res.status(400).json({
           success: false,
           error: {
@@ -202,6 +204,34 @@ export default async function handler(req, res) {
         });
       }
 
+      // Automatically propagate commander_members.user_id to player_id when a club member
+      // is added by member_id or unambiguous venue roster match (only non-null UUIDs to
+      // respect the profiles(id) FK).
+      const resolvedMember = await resolveMemberUserId(getSupabase(), {
+        venueId: venue_id,
+        memberId: member_id || null,
+        playerId: player_id || null,
+        playerName: player_name || null,
+        playerPhone: player_phone || null,
+      });
+      const effectivePlayerId = resolvedMember.playerId || null;
+      const effectivePlayerName = String(player_name || '').trim()
+        || (resolvedMember.member
+          ? `${resolvedMember.member.first_name || ''} ${resolvedMember.member.last_name || ''}`.trim()
+          : '');
+      const effectivePlayerPhone = String(player_phone || '').trim()
+        || (resolvedMember.member?.phone ? String(resolvedMember.member.phone).trim() : '');
+
+      if (!effectivePlayerId && !effectivePlayerName) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Player Name Or Player ID Is Required'
+          }
+        });
+      }
+
       const normTargetStakes = normalizeStakes(stakes);
 
       const clientId = req.body?.client_entry_id;
@@ -216,9 +246,9 @@ export default async function handler(req, res) {
         if (error) throw error;
         if (!prior) return false;
         if (prior.game_type !== game_type || normalizeStakes(prior.stakes) !== normTargetStakes ||
-            String(prior.player_id || '') !== String(player_id || '') ||
-            String(prior.player_name || '') !== String(player_name || '').trim() ||
-            String(prior.player_phone || '') !== String(player_phone || '').trim()) {
+            String(prior.player_id || '') !== String(effectivePlayerId || '') ||
+            String(prior.player_name || '') !== effectivePlayerName ||
+            String(prior.player_phone || '') !== effectivePlayerPhone) {
           res.status(409).json({ success: false, error: { code: 'REQUEST_CONFLICT', message: 'Signup Request Details Changed' } });
         } else {
           res.status(200).json({ success: true, data: { entry: prior, position: prior.position, replayed: true,
@@ -229,14 +259,14 @@ export default async function handler(req, res) {
       }
       if (await replyToReplay()) return;
 
-      // Check if player already on this waitlist (if player_id provided) using normalized stakes
-      if (player_id) {
+      // Check if player already on this waitlist (if player_id provided or resolved) using normalized stakes
+      if (effectivePlayerId) {
         const { data: existingRows, error: existingErr } = await getSupabase()
           .from('commander_waitlist')
           .select('id, stakes')
           .eq('venue_id', venue_id)
           .ilike('game_type', game_type)
-          .eq('player_id', player_id)
+          .eq('player_id', effectivePlayerId)
           .in('status', ['waiting', 'called']);
 
         if (existingErr) {
@@ -256,11 +286,11 @@ export default async function handler(req, res) {
           });
         }
 
-        // RESPONSIBLE GAMING: Check for active venue or network self-exclusions (single .or() — never chained!)
+        // RESPONSIBLE GAMING: Check for active venue or network self-exclusions (single .or() - never chained!)
         const { data: exclusions, error: exclusionErr } = await getSupabase()
           .from('commander_self_exclusions')
           .select('id, exclusion_type, expires_at')
-          .eq('player_id', player_id)
+          .eq('player_id', effectivePlayerId)
           .is('lifted_at', null)
           .or(`venue_id.eq.${venue_id},scope.eq.network`)
           .limit(20);
@@ -349,9 +379,9 @@ export default async function handler(req, res) {
         game_id: activeGame?.id || null,
         game_type,
         stakes,
-        player_id: player_id || null,
-        player_name: player_name ? String(player_name).trim() : null,
-        player_phone: player_phone ? String(player_phone).trim() : null,
+        player_id: effectivePlayerId || null,
+        player_name: effectivePlayerName || null,
+        player_phone: effectivePlayerPhone || null,
         position,
         signup_method,
         status: 'waiting',
@@ -393,14 +423,14 @@ export default async function handler(req, res) {
       }
 
       // Award XP for joining waitlist (5 XP) - non-blocking
-      if (player_id) {
+      if (effectivePlayerId) {
         try {
           const XP_FOR_WAITLIST_JOIN = 5;
           const { data: existingSession, error: sessErr } = await getSupabase()
             .from('commander_player_sessions')
             .select('id, metadata')
             .eq('venue_id', venue_id)
-            .eq('player_id', player_id)
+            .eq('player_id', effectivePlayerId)
             .is('check_out_at', null)
             .maybeSingle();
 
@@ -423,7 +453,7 @@ export default async function handler(req, res) {
               .from('commander_player_sessions')
               .insert({
                 venue_id,
-                player_id,
+                player_id: effectivePlayerId,
                 check_in_at: new Date().toISOString(),
                 metadata: { xp_earned: XP_FOR_WAITLIST_JOIN }
               });
@@ -440,7 +470,7 @@ export default async function handler(req, res) {
             staffId: _authResult.id,
             targetId: entry.id,
             targetType: 'commander_waitlist',
-            targetName: player_name || 'Player',
+            targetName: effectivePlayerName || 'Player',
             metadata: { game_type, stakes, signup_method },
             req
           });
@@ -459,7 +489,7 @@ export default async function handler(req, res) {
           // players and a usable phone is on file (QA wave 2 A20: the kiosk
           // promised SMS alerts in a room with texting off).
           sms_alerts: venue.auto_text_enabled !== false
-            && String(player_phone || '').replace(/\D/g, '').length >= 10
+            && String(effectivePlayerPhone || '').replace(/\D/g, '').length >= 10
         }
       });
     } catch (error) {
