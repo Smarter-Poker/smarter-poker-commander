@@ -78,9 +78,20 @@ describe('member identity documents by role', () => {
     });
   }
 
-  it('restricted: a session that is not sent the ID fields cannot blank them with a save', async () => {
-    const res = await call(detailRoute, {
+  it('restricted: a session that is not sent the ID fields cannot blank them with a save (direct PUT is 403; override still preserves ID docs)', async () => {
+    const directDenied = await call(detailRoute, {
       method: 'PUT', headers: await staffHeader(BRUSH), query: { id: 'm-1' },
+      body: { notes: 'Checked In At Kiosk', date_of_birth: null, id_number: null, id_expiry: null },
+    });
+    expect(directDenied.statusCode).toBe(403);
+    expect(stored().id_number).toBe('D1234567');
+    expect(stored().date_of_birth).toBe('1980-02-03');
+
+    const floorOverride = (await staffHeader(FLOOR))['x-staff-session'];
+    const res = await call(detailRoute, {
+      method: 'PUT',
+      headers: { ...(await staffHeader(BRUSH)), 'x-staff-override': floorOverride },
+      query: { id: 'm-1' },
       body: { notes: 'Checked In At Kiosk', date_of_birth: null, id_number: null, id_expiry: null },
     });
     expect(res.statusCode).toBe(200);

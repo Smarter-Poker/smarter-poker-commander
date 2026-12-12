@@ -19,8 +19,8 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { businessDateKey, yearOfKey, zonedDayStart } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { businessDateKey, DEFAULT_TIME_ZONE, isDateKey, yearOfKey, zonedDayStart } from '../../../src/lib/commander/businessDate';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
@@ -111,11 +111,27 @@ export function escapeCsvCell(val) {
   return safe;
 }
 
+function resolveEventDateKey(raw, timeZone = DEFAULT_TIME_ZONE, rolloverHour = 0) {
+  if (!raw) return '';
+  const str = String(raw).trim();
+  if (!str) return '';
+  if (isDateKey(str)) return str;
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) return str.slice(0, 10);
+  return businessDateKey(parsed, timeZone, rolloverHour);
+}
+
 /**
  * Pure aggregation helper for IRS W-2G reportable wins and Annual Win/Loss statements.
  * Flags poker tournament wins where net_win (payout minus buy-in) >= $5,000 per IRC 3402(q).
  */
-export function buildTaxPacketSummary({ taxEvents = [], entries = [], year } = {}) {
+export function buildTaxPacketSummary({
+  taxEvents = [],
+  entries = [],
+  year,
+  timeZone = DEFAULT_TIME_ZONE,
+  rolloverHour = 0,
+} = {}) {
   const safeTaxEvents = Array.isArray(taxEvents) ? taxEvents : [];
   const safeEntries = (Array.isArray(entries) ? entries : []).filter(
     (e) => e && String(e.status || '').toLowerCase() !== 'cancelled'
@@ -144,7 +160,7 @@ export function buildTaxPacketSummary({ taxEvents = [], entries = [], year } = {
       player_id: evt.player_id || null,
       player_name: evt.player_name || extractNotePlayerName(evt.notes) || 'Unknown Player',
       event_type: evt.event_type || 'tournament_win',
-      event_date: evt.event_date || (evt.created_at ? String(evt.created_at).slice(0, 10) : ''),
+      event_date: evt.event_date || resolveEventDateKey(evt.created_at, timeZone, rolloverHour),
       gross_amount: gross,
       buy_in: buyIn,
       net_win: computedNet,
@@ -228,7 +244,7 @@ export function buildTaxPacketSummary({ taxEvents = [], entries = [], year } = {
           player_id: playerId,
           player_name: playerName,
           event_type: 'tournament_win',
-          event_date: rawDate ? String(rawDate).slice(0, 10) : '',
+          event_date: resolveEventDateKey(rawDate, timeZone, rolloverHour),
           gross_amount: payout,
           buy_in: buyIn,
           net_win: netWin,
@@ -432,8 +448,8 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Tax Packet Report')) return;
 
     const supabase = getSupabase();
-    const timeZone = await fetchVenueTimeZone(supabase, venueId);
-    const defaultYear = yearOfKey(businessDateKey(new Date(), timeZone)) || new Date().getFullYear();
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
+    const defaultYear = yearOfKey(businessDateKey(new Date(), timeZone, rolloverHour)) || new Date().getFullYear();
     const parsedYear = rawYear ? parseInt(rawYear, 10) : defaultYear;
 
     if (!Number.isInteger(parsedYear) || parsedYear < 2000 || parsedYear > 2100) {
@@ -641,6 +657,8 @@ export default async function handler(req, res) {
       taxEvents: enrichedTaxEvents,
       entries: enrichedEntries,
       year: parsedYear,
+      timeZone,
+      rolloverHour,
     });
 
     const scopedTournamentName = tournamentId ? (tournaments[0]?.name || '') : '';

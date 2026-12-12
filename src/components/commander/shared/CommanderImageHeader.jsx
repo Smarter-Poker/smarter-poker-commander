@@ -54,7 +54,7 @@ export default function CommanderImageHeader({ title: layoutTitle }) {
           alt=""
           width="1200"
           height="240"
-          fetchpriority="high"
+          fetchPriority="high"
           decoding="async"
           aria-hidden="true"
         />

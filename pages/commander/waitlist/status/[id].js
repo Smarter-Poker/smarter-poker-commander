@@ -19,16 +19,14 @@ import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
 import { getMemberCardQrPayload } from '../../../../src/lib/commander/memberCardQr';
 import SEOHead from '../../../../src/components/seo/SEOHead';
-import { supabase } from '../../../../src/lib/supabase';
 import {
   Clock, CheckCircle2, AlertTriangle, Loader2, Bell, XCircle, RefreshCw,
   LogOut, UserCheck, Navigation, SkipForward, Layers, QrCode, ChevronDown,
   ChevronUp, ShieldCheck, Coins,
 } from 'lucide-react';
 import { getToken } from '../../../../src/lib/commander/clientAuth';
-import { apiData } from '../../../../src/lib/commander/apiShape';
+import { apiData, readJson } from '../../../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, SUPPORTED_LANGS, LANG_LABELS, t } from '../../../../src/lib/commander/i18n';
-import { subscribeToCommanderPush } from '../../../../src/lib/commander/webPushClient';
 
 import { deadlineElapsed } from '../../../../src/lib/commander/waitlistDeadline';
 import useClientNow from '../../../../src/hooks/useClientNow';
@@ -151,7 +149,7 @@ function PersonalStatus({ router, id }) {
       }
 
       const res = await fetch(`/api/commander/waitlist/${id}`, fetchOpts);
-      const json = await res.json().catch(() => ({}));
+      const json = (await readJson(res)) || {};
       if (!isCurrent()) return;
       if (!res.ok || !json.success) {
         setError(extractErr(json, res.status === 404 ? 'Entry Not Found' : 'Failed To Load Status'));
@@ -213,15 +211,30 @@ function PersonalStatus({ router, id }) {
   }, []);
 
 
-  // Supabase Realtime - instant updates when waitlist entry changes (guarded for null supabase)
+  // Supabase Realtime - instant updates when waitlist entry changes (dynamically loaded post-mount)
+  const [supabase, setSupabase] = useState(null);
   const channelRef = useRef(null);
   const reconnectsRef = useRef(0);
+  const alertsBusyRef = useRef(false);
+
+  useEffect(() => {
+    let alive = true;
+    import('../../../../src/lib/supabase')
+      .then((mod) => {
+        if (alive && mod?.supabase) setSupabase(mod.supabase);
+      })
+      .catch(() => { /* realtime optional; 15s poll remains active */ });
+    return () => { alive = false; };
+  }, []);
+
   useEffect(() => {
     if (!supabase || !router.isReady || !id) return;
     const MAX_RECONNECT = 3;
+    let alive = true;
     let reconnectTimer = null;
 
     function connectChannel() {
+      if (!alive) return;
       if (channelRef.current) {
         try { supabase.removeChannel(channelRef.current); } catch { /* ignore */ }
         channelRef.current = null;
@@ -230,6 +243,7 @@ function PersonalStatus({ router, id }) {
         .channel(`waitlist-status-${id}-${Date.now()}`)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_waitlist', filter: `id=eq.${id}` }, () => fetchStatus())
         .subscribe((status) => {
+          if (!alive) return;
           if (status === 'SUBSCRIBED') {
             reconnectsRef.current = 0;
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
@@ -244,33 +258,46 @@ function PersonalStatus({ router, id }) {
     }
 
     connectChannel();
+
     return () => {
+      alive = false;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (channelRef.current) {
         try { supabase.removeChannel(channelRef.current); } catch { /* ignore */ }
         channelRef.current = null;
       }
     };
-  }, [router.isReady, id, fetchStatus]);
+  }, [supabase, router.isReady, id, fetchStatus]);
 
   const handleEnableAlerts = async () => {
-    const result = await subscribeToCommanderPush({
-      venueId: entry?.venue_id,
-      scope: 'waitlist',
-      waitlistEntryId: id,
-      waitlistCapability: selfKey,
-    });
-    if (!mounted.current) return;
-    if (result.ok) {
-      setAlertsEnabled(true);
-      setNotice({
-        type: 'success',
-        text: result.mode === 'web_push'
-          ? 'Lock-Screen Push Seat Alerts Enabled!'
-          : 'Seat-Ready Browser Alerts Enabled!',
+    if (alertsBusyRef.current) return;
+    alertsBusyRef.current = true;
+    try {
+      const { subscribeToCommanderPush } = await import('../../../../src/lib/commander/webPushClient');
+      const result = await subscribeToCommanderPush({
+        venueId: entry?.venue_id,
+        scope: 'waitlist',
+        waitlistEntryId: id,
+        waitlistCapability: selfKey,
       });
-    } else {
-      setNotice({ type: 'info', text: result.error || 'Unable To Enable Alerts On This Device.' });
+      if (!mounted.current) return;
+      if (result.ok) {
+        setAlertsEnabled(true);
+        setNotice({
+          type: 'success',
+          text: result.mode === 'web_push'
+            ? 'Lock-Screen Push Seat Alerts Enabled!'
+            : 'Seat-Ready Browser Alerts Enabled!',
+        });
+      } else {
+        setNotice({ type: 'info', text: result.error || 'Unable To Enable Alerts On This Device.' });
+      }
+    } catch {
+      if (mounted.current) {
+        setNotice({ type: 'info', text: 'Unable To Enable Alerts On This Device.' });
+      }
+    } finally {
+      alertsBusyRef.current = false;
     }
   };
 

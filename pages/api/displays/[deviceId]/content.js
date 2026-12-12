@@ -8,7 +8,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { businessDayStartISO } from '../../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { comparableHandScore, stripPaidTag } from '../../../../src/lib/commander/handScore';
 import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
 import { isSameVenue } from '../../../../src/lib/commander/venueScope';
@@ -122,7 +122,8 @@ export default async function handler(req, res) {
 
       // Determine which screen to show. 2026-12-11 (lane 2): the TV's
       // time-of-day schedule decides when no screen is named.
-      const scheduled = evaluateTvSchedule(display, new Date(), await fetchVenueTimeZone(getSupabase(), display.venue_id));
+      const businessContext = await fetchVenueBusinessContext(getSupabase(), display.venue_id);
+      const scheduled = evaluateTvSchedule(display, new Date(), businessContext.timeZone);
       const currentScreen = screen || scheduled.display_mode;
       let content = {};
 
@@ -140,7 +141,7 @@ export default async function handler(req, res) {
           break;
 
         case 'high_hand':
-          content = await getHighHandContent(display.venue_id);
+          content = await getHighHandContent(display.venue_id, businessContext);
           break;
 
         case 'leaderboard':
@@ -153,7 +154,7 @@ export default async function handler(req, res) {
           content = {
             waitlist: await getWaitlistContent(display.venue_id),
             promotions: await getPromotionsContent(display.venue_id),
-            high_hand: await getHighHandContent(display.venue_id),
+            high_hand: await getHighHandContent(display.venue_id, businessContext),
             leaderboard: await getLeaderboardContent(display.venue_id)
           };
           break;
@@ -316,9 +317,10 @@ async function getPromotionsContent(venueId) {
   };
 }
 
-async function getHighHandContent(venueId) {
-  // Today is the venue's business day, from its local midnight.
-  const today = businessDayStartISO(new Date(), await fetchVenueTimeZone(getSupabase(), venueId));
+async function getHighHandContent(venueId, businessContext = null) {
+  // Today is the venue's business day (honoring timezone + rollover hour).
+  const { timeZone, rolloverHour } = businessContext || await fetchVenueBusinessContext(getSupabase(), venueId);
+  const today = businessDayStartISO(new Date(), timeZone, rolloverHour);
 
   // Get today's high hands. Live schema (information_schema verified):
   // commander_high_hands has hand_rank, cards and board_cards - there is no

@@ -5,11 +5,11 @@
  * Payment is taken by Stripe; this panel never sees a card.
  * Prices: Home Game $49, Charity $199, Club $299 a month, first month $1.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { CreditCard, Check, Loader2, ExternalLink, AlertTriangle } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiData, asArray } from '../../../lib/commander/apiShape';
+import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 
 const STATUS_TEXT = {
   active: 'Active',
@@ -40,29 +40,45 @@ export default function PlanBillingPanel() {
   const [notice, setNotice] = useState(null);
   const [busy, setBusy] = useState('');
   const [choice, setChoice] = useState('');
+  const loadSeqRef = useRef(0);
+  const busyRef = useRef(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal = undefined) => {
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
+    const seq = ++loadSeqRef.current;
+    const isCurrent = () => !validSignal?.aborted && seq === loadSeqRef.current;
     try {
-      const res = await commanderFetch('/api/commander/billing');
-      const body = await res.json().catch(() => ({}));
+      const res = await commanderFetch('/api/commander/billing', validSignal ? { signal: validSignal } : {});
+      const body = (await readJson(res)) || {};
+      if (!isCurrent()) return;
       if (!res.ok || !body.success) throw new Error(body?.error?.message || 'Billing Could Not Be Loaded');
       const data = apiData(body);
       if (typeof data.status !== 'string') throw new Error('Billing Could Not Be Loaded');
       setState(data);
       setChoice((c) => c || data.tier);
     } catch (err) {
+      if (err?.name === 'AbortError' || !isCurrent()) return;
       setError(err.message);
     }
   }, []);
 
   useEffect(() => {
-    if (!router.isReady) return;
+    if (!router.isReady) return undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let scrollTimer = null;
     const sessionId = typeof router.query.session_id === 'string' ? router.query.session_id : '';
     if (router.query.billing) {
-      setTimeout(() => { try { document.getElementById('plan-billing')?.scrollIntoView({ block: 'start' }); } catch { /* no element */ } }, 300);
+      scrollTimer = setTimeout(() => { try { document.getElementById('plan-billing')?.scrollIntoView({ block: 'start' }); } catch { /* no element */ } }, 300);
     }
     if (router.query.billing === 'canceled') setNotice({ ok: false, text: 'Payment Was Not Completed. Your Plan Has Not Started.' });
-    if (!sessionId) { load(); return; }
+    if (!sessionId) {
+      load(signal);
+      return () => {
+        if (scrollTimer) clearTimeout(scrollTimer);
+        controller.abort();
+      };
+    }
     (async () => {
       setBusy('confirm');
       try {
@@ -70,8 +86,10 @@ export default function PlanBillingPanel() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'confirm', session_id: sessionId }),
+          signal,
         });
-        const body = await res.json().catch(() => ({}));
+        const body = (await readJson(res)) || {};
+        if (signal.aborted) return;
         if (!res.ok || !body.success) throw new Error(body?.error?.message || 'Payment Could Not Be Confirmed');
         const data = apiData(body);
         if (typeof data.status !== 'string') throw new Error('Payment Could Not Be Confirmed');
@@ -82,15 +100,22 @@ export default function PlanBillingPanel() {
           : { ok: false, text: 'Payment Is Still Processing. This Page Will Update Once Stripe Confirms It.' });
         router.replace('/commander/settings?billing=1', undefined, { shallow: true });
       } catch (err) {
+        if (err?.name === 'AbortError' || signal.aborted) return;
         setError(err.message);
-        load();
+        load(signal);
       } finally {
-        setBusy('');
+        if (!signal.aborted) setBusy('');
       }
     })();
+    return () => {
+      if (scrollTimer) clearTimeout(scrollTimer);
+      controller.abort();
+    };
   }, [router.isReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function go(action, extra = {}) {
+    if (busy || busyRef.current) return;
+    busyRef.current = true;
     setBusy(action);
     setError(null);
     try {
@@ -99,12 +124,13 @@ export default function PlanBillingPanel() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, ...extra }),
       });
-      const body = await res.json().catch(() => ({}));
+      const body = (await readJson(res)) || {};
       const url = apiData(body).url;
       if (!res.ok || !body.success || !url) throw new Error(body?.error?.message || 'Billing Is Not Available Right Now');
       window.location.href = url;
     } catch (err) {
       setError(err.message);
+      busyRef.current = false;
       setBusy('');
     }
   }

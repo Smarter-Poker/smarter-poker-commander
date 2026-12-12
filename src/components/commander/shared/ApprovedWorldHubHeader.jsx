@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
-import { supabase } from '../../../lib/supabase';
 import { approvedHeaderAssets, approvedHeaderCss, HEADER_DEFAULT_AVATAR } from './approvedHeaderSkin';
 
 const HUB = 'https://smarter.poker';
@@ -29,6 +28,8 @@ export default function ApprovedWorldHubHeader({
 
     (async () => {
       try {
+        const { supabase } = await import('../../../lib/supabase');
+        if (!alive || !supabase) return;
         const { data } = await supabase.auth.getSession();
         const userId = data?.session?.user?.id;
         if (!userId || !alive) return;
@@ -59,7 +60,7 @@ export default function ApprovedWorldHubHeader({
         data-public-commander-header=""
       >
         {Object.entries(approvedHeaderAssets).map(([name, asset]) => (
-          <link key={name} rel="preload" as="image" href={asset.avif} type="image/avif" fetchpriority="high" />
+          <link key={name} rel="preload" as="image" href={asset.avif} type="image/avif" fetchPriority="high" />
         ))}
         <style dangerouslySetInnerHTML={{ __html: approvedHeaderCss }} />
         <div className="sp-header-frame sp-header-frame--public" data-membership="standard">
@@ -74,7 +75,7 @@ export default function ApprovedWorldHubHeader({
   return (
     <header className="approved-global-header" data-artwork="approved-global-header">
       {Object.entries(approvedHeaderAssets).map(([name, asset]) => (
-        <link key={name} rel="preload" as="image" href={asset.avif} type="image/avif" fetchpriority="high" />
+        <link key={name} rel="preload" as="image" href={asset.avif} type="image/avif" fetchPriority="high" />
       ))}
       <style dangerouslySetInnerHTML={{ __html: approvedHeaderCss }} />
       <div className="sp-header-frame" data-membership={isVip ? 'vip' : 'standard'}>

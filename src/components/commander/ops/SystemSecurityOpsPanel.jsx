@@ -2,14 +2,14 @@
  * System Security, First-Party Telemetry, Device Kill-Switch & Regulatory ZIP Panel
  * Lazy-loaded inside /commander/system-info via next/dynamic({ ssr: false }).
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Activity, Shield, Smartphone, Lock, Unlock, Download, RefreshCw, Plus, Loader2, CheckCircle2, AlertTriangle,
 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getPerfSnapshot, clearPerfSnapshot } from '../../../lib/commander/perfTelemetry';
 import { useBusinessToday } from '../../../hooks/useVenueTimeZone';
-import { apiData, asArray } from '../../../lib/commander/apiShape';
+import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 
 /**
  * The packet URL. With no date chosen the route picks the venue's current
@@ -35,29 +35,37 @@ export default function SystemSecurityOpsPanel() {
   const venueToday = useBusinessToday();
   const [downloadingZip, setDownloadingZip] = useState(false);
   const [notice, setNotice] = useState(null);
+  const devicesSeqRef = useRef(0);
 
   const refreshPerf = useCallback(() => {
     setPerf(getPerfSnapshot());
   }, []);
 
-  const fetchDevices = useCallback(async () => {
+  const fetchDevices = useCallback(async (signal = undefined) => {
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
+    const seq = ++devicesSeqRef.current;
+    const isCurrent = () => !validSignal?.aborted && seq === devicesSeqRef.current;
     setLoadingDevices(true);
     try {
-      const res = await commanderFetch('/api/commander/devices/revoke');
-      const json = await res.json().catch(() => ({}));
+      const res = await commanderFetch('/api/commander/devices/revoke', validSignal ? { signal: validSignal } : {});
+      const json = await readJson(res);
+      if (!isCurrent()) return;
       if (res.ok && json?.success) {
         setDevices(asArray(apiData(json).devices));
       }
-    } catch {
+    } catch (err) {
+      if (err?.name === 'AbortError' || !isCurrent()) return;
       // non-fatal
     } finally {
-      setLoadingDevices(false);
+      if (isCurrent()) setLoadingDevices(false);
     }
   }, []);
 
   useEffect(() => {
+    const controller = new AbortController();
     refreshPerf();
-    fetchDevices();
+    fetchDevices(controller.signal);
+    return () => controller.abort();
   }, [refreshPerf, fetchDevices]);
 
   const handleRegisterDevice = async (e) => {

@@ -300,7 +300,12 @@ export default async function handler(req, res) {
       .maybeSingle();
     if (venueErr) console.warn('[games/interest-trigger] Venue lookup warning:', venueErr.message);
 
-    const excludedIds = await getExcludedPlayerIdsForVenue(supabase, venueId);
+    let excludedIds = null;
+    try {
+      excludedIds = await getExcludedPlayerIdsForVenue(supabase, venueId);
+    } catch (exErr) {
+      console.error('[games/interest-trigger] Self-exclusion lookup failed; suppressing promotional push:', exErr?.message || exErr);
+    }
     const interestedPlayerIds = matched.map((w) => w.player_id).filter(Boolean);
 
     const [socialResult, pushResult] = await Promise.all([
@@ -317,22 +322,24 @@ export default async function handler(req, res) {
           called_count: calledIds.length,
         },
       }),
-      sendWebPushToVenue(supabase, {
-        venueId,
-        playerIds: interestedPlayerIds.length > 0 ? interestedPlayerIds : null,
-        excludePlayerIds: excludedIds,
-        payload: {
-          title: `New Game Running: ${stakes} ${gameType}`,
-          body: `Table ${tableRow.table_number} Is Now Open At ${venue?.name || 'The Poker Room'}!`,
-          tag: `interest-launch-${createdGame.id}`,
-          data: {
-            type: 'interest_launched',
-            venue_id: venueId,
-            game_id: createdGame.id,
-            table_number: tableRow.table_number,
-          },
-        },
-      }),
+      excludedIds === null
+        ? Promise.resolve({ sent: 0, skipped: 'exclusion_check_unavailable' })
+        : sendWebPushToVenue(supabase, {
+            venueId,
+            playerIds: interestedPlayerIds.length > 0 ? interestedPlayerIds : null,
+            excludePlayerIds: excludedIds,
+            payload: {
+              title: `New Game Running: ${stakes} ${gameType}`,
+              body: `Table ${tableRow.table_number} Is Now Open At ${venue?.name || 'The Poker Room'}!`,
+              tag: `interest-launch-${createdGame.id}`,
+              data: {
+                type: 'interest_launched',
+                venue_id: venueId,
+                game_id: createdGame.id,
+                table_number: tableRow.table_number,
+              },
+            },
+          }),
     ]);
 
     try {

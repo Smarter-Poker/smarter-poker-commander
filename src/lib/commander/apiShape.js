@@ -98,11 +98,12 @@ export function apiError(res, json, what) {
   return `Could Not Load ${label}${status}${reason ? `: ${reason}` : ''}`;
 }
 
-/** res.json() that never throws: a broken or empty body reads as null. */
+/** res.json() that returns null on a broken or empty body, while re-throwing AbortError. */
 export async function readJson(res) {
   try {
     return await res.json();
-  } catch {
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
     return null;
   }
 }

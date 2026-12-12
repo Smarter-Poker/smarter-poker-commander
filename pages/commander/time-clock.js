@@ -39,7 +39,6 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../src/lib/commander/apiShape';
 import { browserTimeZone, businessDateKey, zonedParts } from '../../src/lib/commander/businessDate';
-import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import useClientNow from '../../src/hooks/useClientNow';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 
@@ -126,6 +125,8 @@ export default function TimeClock() {
   const [manualQR, setManualQR] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
+  const forceClockOutRef = useRef(false);
+  const saveTimecardRef = useRef(false);
 
   // Camera QR state
   const [scanning, setScanning] = useState(false);
@@ -209,6 +210,7 @@ export default function TimeClock() {
         ...(signal ? { signal } : {}),
       });
       const data = await readJson(res);
+      if (signal?.aborted) return;
       if (apiFailed(res, data)) {
         setLoadError(apiError(res, data, 'Time Clock Entries'));
         return;
@@ -231,7 +233,7 @@ export default function TimeClock() {
       setLoadError('Could Not Load Time Clock Entries');
       console.warn('Fetch entries error:', err);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [venueId, rangeMode, customStart, customEnd]);
 
@@ -439,6 +441,8 @@ export default function TimeClock() {
       setTimeout(() => setConfirmForceOutId((prev) => (prev === entry.id ? null : prev)), 4000);
       return;
     }
+    if (forceClockOutRef.current) return;
+    forceClockOutRef.current = true;
     setConfirmForceOutId(null);
     setError('');
     try {
@@ -460,11 +464,15 @@ export default function TimeClock() {
       }
     } catch {
       setError('Network Error. Please Try Again.');
+    } finally {
+      forceClockOutRef.current = false;
     }
   };
 
   // Manager Save Edited Timecard
   const handleSaveTimecard = async (entryId, updates) => {
+    if (saveTimecardRef.current) return { success: false, error: 'Save Already In Progress' };
+    saveTimecardRef.current = true;
     try {
       const res = await commanderFetch('/api/commander/time-clock', {
         method: 'PATCH',
@@ -485,12 +493,15 @@ export default function TimeClock() {
       return { success: false, error: extractError(data, 'Failed To Update Timecard') };
     } catch {
       return { success: false, error: 'Network Error. Please Try Again.' };
+    } finally {
+      saveTimecardRef.current = false;
     }
   };
 
-  // Zero-dependency Payroll CSV Export
-  const handleExportPayrollCsv = () => {
+  // Zero-dependency Payroll CSV Export (dynamically imports reportExport on click)
+  const handleExportPayrollCsv = async () => {
     if (entries.length === 0) return;
+    const { escapeCsvCell } = await import('../../src/lib/commander/reportExport');
     const headers = [
       'Employee',
       'Role',
