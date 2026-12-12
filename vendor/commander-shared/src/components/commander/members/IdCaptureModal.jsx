@@ -4,15 +4,17 @@
  * Replaces a hardware ID scanner. The camera finds the card in frame, corrects
  * its perspective, and the back's PDF417 barcode is decoded into the AAMVA
  * record: name, date of birth, address, licence number, expiry and state. Those
- * fields are handed to the member form. A hardware scanner, where a club has
+ * fields (and ephemeral scaled JPEG crops for the club's private Smarter.Poker
+ * database) are handed to the member form. A hardware scanner, where a club has
  * one, produces the same payload and goes through the same parser.
  *
  * NO EMOJIS - Lucide icons only (per /no-emoji-commander)
  *
  * ─────────────────────────────────────────────────────────────────────────────
- * WHY NO IMAGE EVER REACHES THE DEVICE, AND WHAT THAT DOES NOT COVER
+ * WHY NO IMAGE EVER REACHES THIS DEVICE
  * ─────────────────────────────────────────────────────────────────────────────
- * Four decisions, each of which closes a way an ID photograph normally escapes:
+ * Four decisions close every way an ID photograph normally escapes onto the
+ * tablet or phone:
  *
  *  1. getUserMedia ONLY. There is deliberately no file input in this component.
  *     `<input type="file" capture>` hands the job to the native camera app,
@@ -20,28 +22,23 @@
  *     roll, where it stays after the member is registered. A MediaStream frame
  *     never touches the photo library.
  *
- *  2. No object URLs and no data URLs. Frames are drawn straight from
- *     ImageData to a canvas. A blob: or data: URL is a savable, shareable
- *     handle to the image and can outlive the component; there is none here.
+ *  2. No object URLs, no data URLs, no downloads in this modal. Frames are
+ *     drawn straight from ImageData to a canvas. Ephemeral JPEG encoding for
+ *     private club database storage is delegated exclusively to
+ *     ephemeralIdImage.mjs, which collapses every temporary canvas in finally.
  *
- *  3. No storage API. Nothing is written to localStorage, sessionStorage,
- *     IndexedDB or a cache. Nothing is uploaded: the modal returns parsed text
- *     fields, never pixels.
+ *  3. No storage API and no network upload inside this modal. Nothing is
+ *     written to localStorage, sessionStorage, IndexedDB or a cache.
  *
  *  4. Buffers are overwritten with zeroes before being dropped, and the canvas
- *     backing stores are collapsed to 0x0, on every exit path.
- *
- * What this honestly cannot do: JavaScript cannot scrub a heap it does not
- * control, so a copy the garbage collector has already moved is beyond reach,
- * and neither can it stop an operating-system screenshot or a device backup of
- * the browser's own memory. What it does guarantee is that this feature writes
- * no image to storage, keeps no handle to one, and sends none anywhere.
+ *     backing stores are collapsed to 0x0, on every exit path and before
+ *     onComplete() runs.
  */
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
-    X, Camera, RotateCcw, Check, AlertCircle, Loader2, ShieldCheck,
+    X, RotateCcw, Check, AlertCircle, Loader2, ShieldCheck,
     ScanLine, ChevronRight, CreditCard,
 } from 'lucide-react';
 
@@ -53,9 +50,11 @@ import {
 import { decodePdf417FromCandidates } from '../../../lib/idscan/pdf417.mjs';
 import { parseAamva, ageOn, isExpired } from '../../../lib/idscan/aamva.mjs';
 import { readLicenceFace, hasFaceReader } from '../../../lib/idscan/licenceFace.mjs';
+import { encodeEphemeralIdCrop } from '../../../lib/idscan/ephemeralIdImage.mjs';
 
 const LIVE_DETECT_DIM = 384;
 const DETECT_INTERVAL_MS = 120;
+const FACE_READ_TIMEOUT_MS = 15000;
 
 const AUTO = {
     minConfidence: 0.40,
@@ -97,16 +96,52 @@ function collapseCanvas(canvas) {
     } catch (_err) { /* already detached */ }
 }
 
-export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardwareScanner }) {
-    // choose | camera | processing | confirm | done
+function buildRotated180Canvas(sourceCanvas) {
+    const rotated = document.createElement('canvas');
+    rotated.width = sourceCanvas.width;
+    rotated.height = sourceCanvas.height;
+    const ctx = rotated.getContext('2d');
+    ctx.translate(rotated.width, rotated.height);
+    ctx.rotate(Math.PI);
+    ctx.drawImage(sourceCanvas, 0, 0);
+    return rotated;
+}
+
+function withTimeout(promise, ms) {
+    let timer = null;
+    return Promise.race([
+        promise.finally(() => {
+            if (timer !== null) {
+                clearTimeout(timer);
+                timer = null;
+            }
+        }),
+        new Promise((resolve) => {
+            timer = setTimeout(() => {
+                timer = null;
+                resolve(null);
+            }, ms);
+        }),
+    ]);
+}
+
+export default function IdCaptureModal({
+    isOpen,
+    onClose,
+    onComplete,
+    onUseHardwareScanner,
+    onReleaseFaceReader,
+}) {
+    // camera | processing | confirm
     const [phase, setPhase] = useState('camera');
     const [side, setSide] = useState('front');
     const [status, setStatus] = useState('Position The ID Inside The Frame');
+    const [processingLabel, setProcessingLabel] = useState('Straightening ID...');
     const [detected, setDetected] = useState(false);
     const [stability, setStability] = useState(0);
     const [autoCapture, setAutoCapture] = useState(true);
     const [cameraError, setCameraError] = useState(null);
-    const [decodeState, setDecodeState] = useState(null); // null | 'unsupported' | 'not-found' | 'ok'
+    const [decodeState, setDecodeState] = useState(null); // null | 'unsupported' | 'not-found' | 'face' | 'ok'
     const [parsed, setParsed] = useState(null);
     const [captured, setCaptured] = useState({ front: false, back: false });
     const [busy, setBusy] = useState(false);
@@ -120,6 +155,7 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardw
     const timerRef = useRef(null);
     const rafRef = useRef(null);
     const mountedRef = useRef(true);
+    const sessionTokenRef = useRef(0);
     const capturingRef = useRef(false);
     const detectBusyRef = useRef(false);
     const pausedRef = useRef(false);
@@ -130,10 +166,9 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardw
     const detectWidthRef = useRef(0);
     const stableCountRef = useRef(0);
 
-    // The only places pixels live. Both are wiped, never uploaded, never named.
+    // The only places raw pixels live. Both are wiped on every exit path.
     const cropRef = useRef(null);       // { data, width, height } current side
-    const frontCropRef = useRef(null);  // the front, kept only until the back decodes
-    const captureRef = useRef(null);
+    const frontCropRef = useRef(null);  // front side, kept until finish or cancel
 
     if (!clientRef.current && typeof window !== 'undefined' && isOpen) {
         clientRef.current = createScanClient();
@@ -157,8 +192,8 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardw
     /** Every exit runs this. There is no path out that leaves pixels behind. */
     const destroyImages = useCallback(() => {
         if (cropRef.current) { wipe(cropRef.current.data); cropRef.current = null; }
-        // The front is kept only long enough for the barcode to fail. It is a
-        // photograph of somebody's licence and obeys the same rule as the rest.
+        // The front is kept only for fallback face OCR and private club DB
+        // handoff on finish, and obeys the exact same zero-fill wipe rule.
         if (frontCropRef.current) { wipe(frontCropRef.current.data); frontCropRef.current = null; }
         smoothQuadRef.current = null;
         lastQuadRef.current = null;
@@ -166,31 +201,45 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardw
         collapseCanvas(overlayRef.current);
     }, []);
 
+    const releaseFaceReader = useCallback(() => {
+        if (typeof onReleaseFaceReader === 'function') {
+            try { onReleaseFaceReader(); } catch (_err) { /* ignore release failures */ }
+        }
+    }, [onReleaseFaceReader]);
+
     useEffect(() => {
         mountedRef.current = true;
         return () => {
             mountedRef.current = false;
+            sessionTokenRef.current += 1;
             stopCamera();
             destroyImages();
+            releaseFaceReader();
             if (clientRef.current) { clientRef.current.dispose(); clientRef.current = null; }
         };
-    }, [stopCamera, destroyImages]);
+    }, [stopCamera, destroyImages, releaseFaceReader]);
 
     const handleClose = useCallback(() => {
+        sessionTokenRef.current += 1;
         stopCamera();
         destroyImages();
+        releaseFaceReader();
+        capturingRef.current = false;
+        setBusy(false);
         setParsed(null);
         setCaptured({ front: false, back: false });
         setSide('front');
         setPhase('camera');
         setDecodeState(null);
         setCameraError(null);
+        setProcessingLabel('Straightening ID...');
         onClose();
-    }, [stopCamera, destroyImages, onClose]);
+    }, [stopCamera, destroyImages, releaseFaceReader, onClose]);
 
     // ── camera ──────────────────────────────────────────────────────────────
 
     const startCamera = useCallback(async () => {
+        const token = sessionTokenRef.current;
         if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
             setCameraError({
                 title: 'Camera Unavailable',
@@ -230,6 +279,11 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardw
             }
         }
 
+        if (!mountedRef.current || sessionTokenRef.current !== token) {
+            if (stream) stream.getTracks().forEach((t) => t.stop());
+            return;
+        }
+
         if (!stream) {
             const name = lastError && lastError.name;
             setCameraError({
@@ -245,23 +299,36 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardw
             });
             return;
         }
-        if (!mountedRef.current) { stream.getTracks().forEach((t) => t.stop()); return; }
 
-        streamRef.current = stream;
         const video = videoRef.current;
-        if (!video) return;
+        if (!video) {
+            stream.getTracks().forEach((t) => t.stop());
+            return;
+        }
+        streamRef.current = stream;
         video.srcObject = stream;
         try { await video.play(); } catch (_err) { /* resumes on first gesture */ }
-        if (mountedRef.current) setPhase('camera');
     }, [stopCamera]);
 
+    // Advance session token when modal opens or closes; wipe on close.
     useEffect(() => {
-        if (!isOpen) return undefined;
+        sessionTokenRef.current += 1;
+        if (!isOpen) {
+            stopCamera();
+            destroyImages();
+            releaseFaceReader();
+        }
+    }, [isOpen, stopCamera, destroyImages, releaseFaceReader]);
+
+    // Drive camera lifecycle strictly after the <video> element mounts for
+    // phase === 'camera', preventing the retake()/goToBack() mount race.
+    useEffect(() => {
+        if (!isOpen || phase !== 'camera' || cameraError) return undefined;
         startCamera();
-        return undefined;
-        // startCamera is stable; re-running would restart the stream.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isOpen]);
+        return () => {
+            stopCamera();
+        };
+    }, [isOpen, phase, side, cameraError, startCamera, stopCamera]);
 
     useEffect(() => {
         if (typeof document === 'undefined') return undefined;
@@ -280,6 +347,7 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardw
         if (!video || !client || capturingRef.current || pausedRef.current || detectBusyRef.current) return;
         if (!video.videoWidth) return;
 
+        const token = sessionTokenRef.current;
         detectBusyRef.current = true;
         try {
             const frame = frameFromVideo(video, LIVE_DETECT_DIM);
@@ -293,7 +361,7 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardw
                 // is what keeps it on the card instead of the desk it lies on.
                 preferAspect: CARD_ASPECT,
             });
-            if (!mountedRef.current || capturingRef.current) return;
+            if (!mountedRef.current || capturingRef.current || sessionTokenRef.current !== token) return;
 
             if (!detection) {
                 stableCountRef.current = 0;
@@ -402,7 +470,7 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardw
                     const offY = (h - vh * cover) / 2;
                     const pts = quad.map((p) => ({ x: p.x * s * cover + offX, y: p.y * s * cover + offY }));
                     const ready = stableCountRef.current >= AUTO.stableFrames;
-                    const accent = ready ? '#1054AE' : '#1054AE';
+                    const accent = '#1054AE';
 
                     ctx.beginPath();
                     ctx.moveTo(pts[0].x, pts[0].y);
@@ -443,67 +511,9 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardw
         );
     }, []);
 
-    const captureSide = useCallback(async (detectQuad, detectWidth) => {
-        const video = videoRef.current;
-        const client = clientRef.current;
-        if (!video || !video.videoWidth || !client) return;
-        if (capturingRef.current) return;
-        capturingRef.current = true;
-        if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
-        setPhase('processing');
-
-        const full = frameFromVideo(video);
-        stopCamera();
-        if (!full) { capturingRef.current = false; setPhase('camera'); return; }
-
-        let quad = detectQuad && detectWidth ? scaleQuad(detectQuad, full.width / detectWidth) : null;
-        if (!quad || !validateQuad(quad, full.width, full.height).ok) {
-            quad = fallbackQuad(full.width, full.height, 0.06);
-        }
-
-        try {
-            const outSize = outputSizeFor(quad, 1800);
-            const rect = await client.rectify({
-                image: { data: full.data, width: full.width, height: full.height },
-                quad,
-                outSize,
-                filter: 'original',
-                quarterTurns: 0,
-            });
-            if (!mountedRef.current) return;
-
-            if (cropRef.current) wipe(cropRef.current.data);
-            cropRef.current = {
-                data: new Uint8ClampedArray(rect.buffer),
-                width: rect.width,
-                height: rect.height,
-            };
-
-            // The source frame has served its purpose.
-            wipe(full.data);
-
-            if (side === 'back') {
-                await decodeBack();
-            } else {
-                setCaptured((c) => ({ ...c, front: true }));
-                setPhase('confirm');
-            }
-        } catch (err) {
-            console.warn('[idscan] capture failed:', err && err.message);
-            if (mountedRef.current) { capturingRef.current = false; setPhase('camera'); startCamera(); }
-        }
-        // decodeBack is stable.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [side, stopCamera, startCamera]);
-
-    useEffect(() => { captureSideRef.current = captureSide; }, [captureSide]);
-
-    useEffect(() => {
-        if (phase === 'confirm') paintPreview();
-    }, [phase, paintPreview]);
-
     /**
-     * The barcode would not scan. Read the printed face of the front instead.
+     * The barcode would not scan. Read the printed face of the front instead
+     * (trying both 0 deg and 180 deg orientations under a 15-second bound).
      *
      * Returns a parsed record only when it is worth offering: a read that
      * produced an address and no identity is not an identification, and
@@ -513,47 +523,89 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardw
     const readFrontFace = useCallback(async () => {
         const front = frontCropRef.current;
         if (!front || !hasFaceReader()) return null;
+        const token = sessionTokenRef.current;
+        if (mountedRef.current) setProcessingLabel('Reading Front Of ID...');
+        let canvas = null;
+        let rotated = null;
         try {
-            const canvas = document.createElement('canvas');
+            canvas = document.createElement('canvas');
             canvas.width = front.width;
             canvas.height = front.height;
             canvas.getContext('2d').putImageData(
                 new ImageData(new Uint8ClampedArray(front.data), front.width, front.height), 0, 0,
             );
-            const read = await readLicenceFace(canvas);
-            collapseCanvas(canvas);
+            rotated = buildRotated180Canvas(canvas);
+
+            const attempt = (async () => {
+                const first = await readLicenceFace(canvas);
+                if (!mountedRef.current || sessionTokenRef.current !== token) return null;
+                if (first && first.ok) return first;
+                const flipped = await readLicenceFace(rotated);
+                if (!mountedRef.current || sessionTokenRef.current !== token) return null;
+                return flipped;
+            })();
+
+            const read = await withTimeout(attempt, FACE_READ_TIMEOUT_MS);
+            if (!mountedRef.current || sessionTokenRef.current !== token) return null;
             return read && read.ok ? read : null;
         } catch (_err) {
             // The barcode already failed; this failing too just means the
             // operator types it, which is what happened before either existed.
             return null;
+        } finally {
+            collapseCanvas(rotated);
+            collapseCanvas(canvas);
         }
     }, []);
 
-    /** Decode the barcode from the crop, then from the crop rotated, then give up. */
-    const decodeBack = useCallback(async () => {
+    /** Decode the barcode from corrected 0 deg, rotated 180 deg, and full frame. */
+    const decodeBack = useCallback(async (full, expectedToken) => {
         const crop = cropRef.current;
         if (!crop) return;
+        const token = expectedToken ?? sessionTokenRef.current;
         setBusy(true);
+        setProcessingLabel('Reading ID Barcode...');
+        let canvas = null;
+        let rotated = null;
+        let fullCanvas = null;
         try {
-            const canvas = document.createElement('canvas');
+            canvas = document.createElement('canvas');
             canvas.width = crop.width;
             canvas.height = crop.height;
             canvas.getContext('2d').putImageData(
                 new ImageData(new Uint8ClampedArray(crop.data), crop.width, crop.height), 0, 0,
             );
+            rotated = buildRotated180Canvas(canvas);
 
-            const result = await decodePdf417FromCandidates([
+            const candidates = [
                 { label: 'corrected', source: canvas },
-            ]);
+                { label: 'rotated-180', source: rotated },
+            ];
 
+            if (full && full.data && full.width > 0 && full.height > 0) {
+                fullCanvas = document.createElement('canvas');
+                fullCanvas.width = full.width;
+                fullCanvas.height = full.height;
+                fullCanvas.getContext('2d').putImageData(
+                    new ImageData(new Uint8ClampedArray(full.data), full.width, full.height), 0, 0,
+                );
+                candidates.push({ label: 'full-frame', source: fullCanvas });
+            }
+
+            const result = await decodePdf417FromCandidates(candidates);
+
+            collapseCanvas(fullCanvas);
+            collapseCanvas(rotated);
             collapseCanvas(canvas);
+            fullCanvas = null;
+            rotated = null;
+            canvas = null;
 
-            if (!mountedRef.current) return;
+            if (!mountedRef.current || sessionTokenRef.current !== token) return;
 
             if (!result.ok) {
                 const read = await readFrontFace();
-                if (!mountedRef.current) return;
+                if (!mountedRef.current || sessionTokenRef.current !== token) return;
                 if (read) {
                     setParsed(read);
                     setDecodeState('face');
@@ -572,7 +624,7 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardw
             // read once, turned into fields, and not kept.
             if (!record.ok) {
                 const read = await readFrontFace();
-                if (!mountedRef.current) return;
+                if (!mountedRef.current || sessionTokenRef.current !== token) return;
                 if (read) {
                     setParsed(read);
                     setDecodeState('face');
@@ -590,11 +642,84 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardw
             setCaptured((c) => ({ ...c, back: true }));
             setPhase('confirm');
         } finally {
-            if (mountedRef.current) setBusy(false);
+            collapseCanvas(fullCanvas);
+            collapseCanvas(rotated);
+            collapseCanvas(canvas);
+            if (mountedRef.current && sessionTokenRef.current === token) setBusy(false);
         }
     }, [readFrontFace]);
 
+    const captureSide = useCallback(async (detectQuad, detectWidth) => {
+        const video = videoRef.current;
+        const client = clientRef.current;
+        if (!video || !video.videoWidth || !client) return;
+        if (capturingRef.current) return;
+        capturingRef.current = true;
+        if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+
+        const token = sessionTokenRef.current;
+        const full = frameFromVideo(video);
+        if (!full) {
+            capturingRef.current = false;
+            return;
+        }
+        stopCamera();
+        setProcessingLabel('Straightening ID...');
+        setPhase('processing');
+
+        let quad = detectQuad && detectWidth ? scaleQuad(detectQuad, full.width / detectWidth) : null;
+        if (!quad || !validateQuad(quad, full.width, full.height).ok) {
+            quad = fallbackQuad(full.width, full.height, 0.06);
+        }
+
+        try {
+            const outSize = outputSizeFor(quad, 1800);
+            const rect = await client.rectify({
+                image: { data: full.data, width: full.width, height: full.height },
+                quad,
+                outSize,
+                filter: 'original',
+                quarterTurns: 0,
+            });
+            const rectData = new Uint8ClampedArray(rect.buffer);
+            if (!mountedRef.current || sessionTokenRef.current !== token) {
+                wipe(rectData);
+                return;
+            }
+
+            if (cropRef.current) wipe(cropRef.current.data);
+            cropRef.current = {
+                data: rectData,
+                width: rect.width,
+                height: rect.height,
+            };
+
+            if (side === 'back') {
+                await decodeBack(full, token);
+            } else {
+                setCaptured((c) => ({ ...c, front: true }));
+                setPhase('confirm');
+            }
+        } catch (err) {
+            console.warn('[idscan] capture failed:', err && err.message);
+            if (mountedRef.current && sessionTokenRef.current === token) {
+                capturingRef.current = false;
+                setPhase('camera');
+            }
+        } finally {
+            // The source frame has served its purpose; zero-fill on every exit path.
+            wipe(full.data);
+        }
+    }, [side, stopCamera, decodeBack]);
+
+    useEffect(() => { captureSideRef.current = captureSide; }, [captureSide]);
+
+    useEffect(() => {
+        if (phase === 'confirm') paintPreview();
+    }, [phase, paintPreview]);
+
     const retake = useCallback(() => {
+        sessionTokenRef.current += 1;
         if (cropRef.current) { wipe(cropRef.current.data); cropRef.current = null; }
         // Retaking the FRONT invalidates the copy held for the fallback; a
         // stale one would be read against a card the operator has replaced.
@@ -603,13 +728,15 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardw
             frontCropRef.current = null;
         }
         collapseCanvas(previewRef.current);
+        setParsed(null);
         setDecodeState(null);
+        setBusy(false);
         capturingRef.current = false;
         setPhase('camera');
-        startCamera();
-    }, [startCamera, side]);
+    }, [side]);
 
     const goToBack = useCallback(() => {
+        sessionTokenRef.current += 1;
         // KEEP THE FRONT. If the barcode on the back will not scan - a worn
         // card, which is the normal case - the printed face is the only other
         // place these fields exist, and by then the camera is pointed at the
@@ -625,18 +752,25 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardw
             cropRef.current = null;
         }
         collapseCanvas(previewRef.current);
+        setParsed(null);
+        setDecodeState(null);
         setSide('back');
         capturingRef.current = false;
         setPhase('camera');
-        startCamera();
-    }, [startCamera]);
+    }, []);
 
     const finish = useCallback(() => {
-        const payload = parsed
-            ? { fields: parsed.fields, meta: parsed.meta, source: 'camera' }
-            : { fields: {}, meta: {}, source: 'camera' };
-        // Images are destroyed BEFORE the caller is handed anything, so there
-        // is no window in which a parent component could reach for them.
+        const frontImg = frontCropRef.current ? encodeEphemeralIdCrop(frontCropRef.current) : null;
+        const backImg = cropRef.current ? encodeEphemeralIdCrop(cropRef.current) : null;
+        const idImages = (frontImg || backImg)
+            ? { ...(frontImg ? { front: frontImg } : {}), ...(backImg ? { back: backImg } : {}) }
+            : null;
+        const payload = {
+            fields: parsed ? parsed.fields : {},
+            meta: parsed ? parsed.meta : {},
+            source: 'camera',
+            ...(idImages ? { idImages } : {}),
+        };
         destroyImages();
         stopCamera();
         onComplete(payload);
@@ -687,8 +821,7 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardw
                 <div className="mx-4 mt-3 p-2.5 bg-[#0C55C0]/10 border border-[#1054AE]/30 rounded-lg flex items-start gap-2">
                     <ShieldCheck className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
                     <p className="text-xs text-[#BDD0E2]">
-                        ID Images Are Never Saved To This Device And Are Never Uploaded. Only The
-                        Details Read From The Card Are Kept.
+                        ID Images Are Never Saved To This Device. Stored Privately In Your Club's Smarter.Poker Database Only.
                     </p>
                 </div>
 
@@ -712,7 +845,7 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardw
                                         Use USB ID Scanner
                                     </button>
                                 )}
-                                <button onClick={startCamera} className="px-3 py-2 bg-[#132A42] text-[#F2F7FF] rounded-lg text-sm">Try Again</button>
+                                <button onClick={() => setCameraError(null)} className="px-3 py-2 bg-[#132A42] text-[#F2F7FF] rounded-lg text-sm">Try Again</button>
                                 <button onClick={handleClose} className="px-3 py-2 bg-[#132A42] text-[#BDD0E2] rounded-lg text-sm">Enter By Hand</button>
                             </div>
                         </div>
@@ -737,7 +870,10 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardw
 
                                 {phase === 'processing' && (
                                     <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
-                                        <Loader2 className="w-7 h-7 text-[#F2F7FF] animate-spin" />
+                                        <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-full bg-[#0A1829]/90 border border-[#445E77]">
+                                            <Loader2 className="w-5 h-5 text-[#F2F7FF] animate-spin" />
+                                            <span className="text-sm font-medium text-[#F2F7FF]">{processingLabel}</span>
+                                        </div>
                                     </div>
                                 )}
                             </div>
@@ -776,55 +912,73 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardw
 
                             {side === 'back' && busy && (
                                 <div className="flex items-center gap-2 text-sm text-[#BDD0E2]">
-                                    <Loader2 className="w-4 h-4 animate-spin" /> Reading The Barcode
+                                    <Loader2 className="w-4 h-4 animate-spin" /> {processingLabel}
                                 </div>
                             )}
 
-                            {side === 'back' && !busy && decodeState === 'ok' && parsed && (
-                                <div className="bg-[#040D18] rounded-xl p-4 space-y-3 border border-[#1054AE]/30">
-                                    <div className="flex items-center gap-2">
-                                        <Check className="w-4 h-4 text-[#F2F7FF]" />
-                                        <p className="text-sm font-medium text-[#F2F7FF]">Details Read From The ID</p>
-                                    </div>
-                                    <div className="grid grid-cols-2 gap-2 text-sm">
-                                        <Detail label="Name" value={`${parsed.fields.first_name || ''} ${parsed.fields.last_name || ''}`.trim()} span />
-                                        {/* Date and age share a row: at 375px a
-                                            two-column split wraps the year onto
-                                            its own line, which reads as a typo. */}
-                                        <Detail
-                                            label="Date Of Birth"
-                                            span
-                                            value={parsed.fields.date_of_birth
-                                                ? `${parsed.fields.date_of_birth}${age == null ? '' : `  (Age ${age})`}`
-                                                : null}
-                                        />
-                                        <Detail label="ID Number" value={parsed.fields.id_number} />
-                                        <Detail label="State" value={parsed.fields.id_state} />
-                                        <Detail label="Expires" value={parsed.fields.id_expiry} />
-                                        <Detail
-                                            label="Address"
-                                            span
-                                            value={[parsed.fields.address_street, parsed.fields.address_city, parsed.fields.address_state, parsed.fields.address_zip]
-                                                .filter(Boolean).join(', ')}
-                                        />
-                                    </div>
-                                    {expired && (
-                                        <div className="flex items-center gap-2 p-2 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg">
-                                            <AlertCircle className="w-4 h-4 text-[#EF4444]" />
-                                            <p className="text-xs text-[#EF4444]">This ID Expired On {parsed.fields.id_expiry}</p>
+                            {side === 'back' && !busy && (decodeState === 'ok' || decodeState === 'face') && parsed && (
+                                <div className="space-y-3">
+                                    {decodeState === 'face' && (
+                                        <div className="p-3 bg-[#1054AE]/15 border border-[#1054AE]/40 rounded-lg space-y-1">
+                                            <div className="flex items-center gap-2">
+                                                <AlertCircle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                                                <p className="text-sm font-medium text-[#F2F7FF]">
+                                                    Read From The Front Of The Card - Check Them Against The Card Before You Continue
+                                                </p>
+                                            </div>
+                                            <p className="text-xs text-[#BDD0E2]">
+                                                The Barcode Would Not Scan, So These Details Come From The Printed Side.
+                                            </p>
                                         </div>
                                     )}
-                                    {age != null && age < 21 && (
-                                        <div className="flex items-center gap-2 p-2 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-lg">
-                                            <AlertCircle className="w-4 h-4 text-[#F2F7FF]" />
-                                            <p className="text-xs text-[#F2F7FF]">This Member Is {age}. Check Your Venue Age Policy.</p>
+
+                                    <div className="bg-[#040D18] rounded-xl p-4 space-y-3 border border-[#1054AE]/30">
+                                        <div className="flex items-center gap-2">
+                                            <Check className="w-4 h-4 text-[#F2F7FF]" />
+                                            <p className="text-sm font-medium text-[#F2F7FF]">
+                                                {decodeState === 'face' ? 'Details Read From Front Of ID' : 'Details Read From The ID'}
+                                            </p>
                                         </div>
-                                    )}
-                                    {parsed.meta.truncatedNames && parsed.meta.truncatedNames.length > 0 && (
-                                        <p className="text-xs text-[#9FB3C8]">
-                                            The Card Truncates The {parsed.meta.truncatedNames.join(' And ')} Name. Check It Against The Front.
-                                        </p>
-                                    )}
+                                        <div className="grid grid-cols-2 gap-2 text-sm">
+                                            <Detail label="Name" value={`${parsed.fields.first_name || ''} ${parsed.fields.last_name || ''}`.trim()} span />
+                                            {/* Date and age share a row: at 375px a
+                                                two-column split wraps the year onto
+                                                its own line, which reads as a typo. */}
+                                            <Detail
+                                                label="Date Of Birth"
+                                                span
+                                                value={parsed.fields.date_of_birth
+                                                    ? `${parsed.fields.date_of_birth}${age == null ? '' : `  (Age ${age})`}`
+                                                    : null}
+                                            />
+                                            <Detail label="ID Number" value={parsed.fields.id_number} />
+                                            <Detail label="State" value={parsed.fields.id_state} />
+                                            <Detail label="Expires" value={parsed.fields.id_expiry} />
+                                            <Detail
+                                                label="Address"
+                                                span
+                                                value={[parsed.fields.address_street, parsed.fields.address_city, parsed.fields.address_state, parsed.fields.address_zip]
+                                                    .filter(Boolean).join(', ')}
+                                            />
+                                        </div>
+                                        {expired && (
+                                            <div className="flex items-center gap-2 p-2 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg">
+                                                <AlertCircle className="w-4 h-4 text-[#EF4444]" />
+                                                <p className="text-xs text-[#EF4444]">This ID Expired On {parsed.fields.id_expiry}</p>
+                                            </div>
+                                        )}
+                                        {age != null && age < 21 && (
+                                            <div className="flex items-center gap-2 p-2 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-lg">
+                                                <AlertCircle className="w-4 h-4 text-[#F2F7FF]" />
+                                                <p className="text-xs text-[#F2F7FF]">This Member Is {age}. Check Your Venue Age Policy.</p>
+                                            </div>
+                                        )}
+                                        {parsed.meta && parsed.meta.truncatedNames && parsed.meta.truncatedNames.length > 0 && (
+                                            <p className="text-xs text-[#9FB3C8]">
+                                                The Card Truncates The {parsed.meta.truncatedNames.join(' And ')} Name. Check It Against The Front.
+                                            </p>
+                                        )}
+                                    </div>
                                 </div>
                             )}
 
@@ -833,16 +987,6 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete, onUseHardw
                                     <p className="text-sm font-medium text-[#F2F7FF]">Barcode Not Read</p>
                                     <p className="text-xs text-[#BDD0E2]">
                                         Retake With The Barcode Flat And Well Lit, Or Continue And Enter The Details By Hand.
-                                    </p>
-                                </div>
-                            )}
-
-                            {side === 'back' && !busy && decodeState === 'face' && (
-                                <div className="p-3 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-lg space-y-1">
-                                    <p className="text-sm font-medium text-[#F2F7FF]">Read From The Front Of The Card</p>
-                                    <p className="text-xs text-[#BDD0E2]">
-                                        The Barcode Would Not Scan, So These Details Come From The Printed Side.
-                                        Check Them Against The Card Before You Continue.
                                     </p>
                                 </div>
                             )}

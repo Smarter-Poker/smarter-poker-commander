@@ -29,7 +29,7 @@
  * fields as read or as suggestions.
  */
 
-/** Two-letter codes, and the state names printed across the top of a card. */
+/** Two-letter codes, and the state/province/territory names printed across the top of a card. */
 const STATE_NAMES = {
     ALABAMA: 'AL', ALASKA: 'AK', ARIZONA: 'AZ', ARKANSAS: 'AR', CALIFORNIA: 'CA',
     COLORADO: 'CO', CONNECTICUT: 'CT', DELAWARE: 'DE', FLORIDA: 'FL', GEORGIA: 'GA',
@@ -42,6 +42,13 @@ const STATE_NAMES = {
     'SOUTH DAKOTA': 'SD', TENNESSEE: 'TN', TEXAS: 'TX', UTAH: 'UT', VERMONT: 'VT',
     VIRGINIA: 'VA', WASHINGTON: 'WA', 'WEST VIRGINIA': 'WV', WISCONSIN: 'WI', WYOMING: 'WY',
     'DISTRICT OF COLUMBIA': 'DC',
+    'PUERTO RICO': 'PR', 'US VIRGIN ISLANDS': 'VI', 'VIRGIN ISLANDS': 'VI',
+    GUAM: 'GU', 'AMERICAN SAMOA': 'AS', 'NORTHERN MARIANA ISLANDS': 'MP',
+    ALBERTA: 'AB', 'BRITISH COLUMBIA': 'BC', MANITOBA: 'MB', 'NEW BRUNSWICK': 'NB',
+    'NEWFOUNDLAND AND LABRADOR': 'NL', NEWFOUNDLAND: 'NL', 'NOVA SCOTIA': 'NS',
+    'NORTHWEST TERRITORIES': 'NT', NUNAVUT: 'NU', ONTARIO: 'ON',
+    'PRINCE EDWARD ISLAND': 'PE', QUEBEC: 'QC', 'QUÉBEC': 'QC',
+    SASKATCHEWAN: 'SK', YUKON: 'YT',
 };
 
 const STATE_CODES = new Set(Object.values(STATE_NAMES));
@@ -85,8 +92,8 @@ function valueFor(lines, labels) {
     for (const label of labels) {
         const numeric = /^\d/.test(label);
         const pattern = numeric
-            ? new RegExp(`^\\s*${label}\\b[\\s:.]*(.+)$`, 'i')
-            : new RegExp(`\\b${label}\\b[\\s:.#]*(.+)$`, 'i');
+            ? new RegExp(`^\\s*${label}\\b[\\s:.]*(.*)$`, 'i')
+            : new RegExp(`\\b${label}\\b[\\s:.#]*(.*)$`, 'i');
         for (let i = 0; i < lines.length; i++) {
             const m = lines[i].match(pattern);
             if (!m) continue;
@@ -134,7 +141,7 @@ export function findState(lines) {
         if (upper.some((l) => re.test(l))) return code;
     }
     for (const line of upper) {
-        const withZip = line.match(/,?\s*\b([A-Z]{2})\s+\d{5}(?:-\d{4})?\b/);
+        const withZip = line.match(/,?\s*\b([A-Z]{2})\s+(?:\d{5}(?:-\d{4})?|[A-Z]\d[A-Z]\s?\d[A-Z]\d)\b/);
         if (withZip && STATE_CODES.has(withZip[1])) return withZip[1];
     }
     return null;
@@ -156,12 +163,15 @@ export function findIdNumber(lines) {
     // The whole value is checked, not the fragment that survived matching.
     if (faceDate(found.value)) return '';
     // Five characters minimum. No US licence number is four, and every
-    // shorter match is a fragment of something else.
-    const m = found.value.match(/\b([A-Z0-9][A-Z0-9-]{4,19})\b/i);
-    if (!m) return '';
-    const candidate = m[1].toUpperCase();
-    if (/^(19|20)\d{2}$/.test(candidate)) return '';
-    return /\d/.test(candidate) ? candidate : '';
+    // shorter match is a fragment of something else. Iterate all tokens so a
+    // leading word like "LICENSE" in "DL LICENSE 12345678" is skipped instead
+    // of aborting the match.
+    for (const m of found.value.matchAll(/\b([A-Z0-9][A-Z0-9-]{4,19})\b/gi)) {
+        const candidate = m[1].toUpperCase();
+        if (/^(19|20)\d{2}$/.test(candidate)) continue;
+        if (/\d/.test(candidate)) return candidate;
+    }
+    return '';
 }
 
 function findNames(lines) {

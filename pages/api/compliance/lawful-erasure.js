@@ -27,6 +27,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { resolveWitnessSigningSecret } from '../../../src/lib/commander/auditWitness';
 import { sanitizeIpAddress } from '../../../src/lib/commander/exportPermissions';
+import { isMemberIdObjectPathForVenue, removeMemberIdImages } from '../../../src/lib/commander/memberIdStorage';
 
 export const LAWFUL_ERASURE_ROLES = Object.freeze(['owner']);
 export const VALID_LEGAL_BASES = Object.freeze([
@@ -47,6 +48,9 @@ export const REDACTED_MEMBER_FIELDS = Object.freeze([
   'id_number',
   'id_state',
   'id_expiry',
+  'id_front_storage_path',
+  'id_back_storage_path',
+  'id_images_captured_at',
   'photo_url',
   'qr_code',
   'notes',
@@ -176,7 +180,7 @@ export default async function handler(req, res) {
 
     const { data: member, error: memberErr } = await supabase
       .from('commander_members')
-      .select('id, venue_id, member_number, first_name, last_name, email, phone, address, date_of_birth, id_type, id_number, id_state, id_expiry, photo_url, qr_code, notes, membership_status, membership_active')
+      .select('id, venue_id, member_number, first_name, last_name, email, phone, address, date_of_birth, id_type, id_number, id_state, id_expiry, id_front_storage_path, id_back_storage_path, id_images_captured_at, photo_url, qr_code, notes, membership_status, membership_active')
       .eq('id', memberId)
       .maybeSingle();
 
@@ -238,6 +242,9 @@ export default async function handler(req, res) {
         id_number: null,
         id_state: null,
         id_expiry: null,
+        id_front_storage_path: null,
+        id_back_storage_path: null,
+        id_images_captured_at: null,
         photo_url: null,
         qr_code: null,
         notes: `[LAWFUL-ERASURE-TOMBSTONE: basis=${normalizedBasis}; sha256=${tombstoneSha256.slice(0, 16)}; at=${nowIso}]`,
@@ -261,6 +268,16 @@ export default async function handler(req, res) {
           message: 'Member Record Could Not Be Redacted; No Tombstone Was Written',
         },
       });
+    }
+
+    const idImagePaths = [member.id_front_storage_path, member.id_back_storage_path].filter(
+      (p) => isMemberIdObjectPathForVenue(p, venueId, member.id)
+    );
+    if (idImagePaths.length > 0 && supabase?.storage && typeof supabase.storage.from === 'function') {
+      const rmRes = await removeMemberIdImages(supabase, idImagePaths);
+      if (rmRes.error) {
+        console.warn('[compliance/lawful-erasure] ID image storage removal warning:', rmRes.error.message || rmRes.error);
+      }
     }
 
     const ipAddress = sanitizeIpAddress(

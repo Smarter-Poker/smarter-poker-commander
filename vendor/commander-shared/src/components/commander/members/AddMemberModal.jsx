@@ -28,9 +28,14 @@ import {
 } from '../../../lib/idscan/serialScanner.mjs';
 import {
     isWebUsbSupported,
+    renderM280FrameToCanvases,
     decodeM280FlatbedFrame,
     getSharedFlatbedScanner,
 } from '../../../lib/idscan/m280Flatbed.mjs';
+import {
+    encodeEphemeralIdCanvas,
+    isValidIdImagePayload,
+} from '../../../lib/idscan/ephemeralIdImage.mjs';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 
 const SCANNER_BAUD_PREF_KEY = 'commander_id_scanner_baud';
@@ -88,7 +93,9 @@ const US_STATES = [
     'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA',
     'KS', 'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ',
     'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC', 'SD', 'TN', 'TX', 'UT', 'VT',
-    'VA', 'WA', 'WV', 'WI', 'WY', 'DC'
+    'VA', 'WA', 'WV', 'WI', 'WY', 'DC',
+    'PR', 'VI', 'GU', 'AS', 'MP',
+    'AB', 'BC', 'MB', 'NB', 'NL', 'NS', 'NT', 'NU', 'ON', 'PE', 'QC', 'SK', 'YT',
 ];
 
 // Values the form starts with because a control needs one, not because a
@@ -158,19 +165,38 @@ export default function AddMemberModal({
     });
     const [flatbedError, setFlatbedError] = useState('');
     const [pingingSlot, setPingingSlot] = useState(false);
+    const [idImagesAttached, setIdImagesAttached] = useState({ front: false, back: false });
     const videoRef = useRef(null);
     const streamRef = useRef(null);
     const wedgeRef = useRef(null);
     const wedgeTimerRef = useRef(null);
     const serialRef = useRef(null);
     const flatbedRef = useRef(null);
+    // In-memory only (never persisted to device storage). Cleared on close,
+    // Clear button, unmount, and immediately after private club DB upload.
+    const pendingIdImagesRef = useRef(null);
 
     const [form, setForm] = useState(EMPTY_FORM);
+    const formRef = useRef(EMPTY_FORM);
+    formRef.current = form;
     const saving = useRef(false);
     const requestId = useRef(null);
-    const dirty = Object.keys(EMPTY_FORM).some(key => form[key] !== EMPTY_FORM[key]);
+    const dirty = Object.keys(EMPTY_FORM).some(key => form[key] !== EMPTY_FORM[key])
+        || idImagesAttached.front
+        || idImagesAttached.back;
     const canLeave = useFormExitGuard(isOpen && dirty, isOpen && submitting);
     const overlay = useFormViewport(isOpen);
+
+    const clearPendingIdImages = useCallback(() => {
+        pendingIdImagesRef.current = null;
+        setIdImagesAttached({ front: false, back: false });
+    }, []);
+
+    useEffect(() => {
+        return () => {
+            pendingIdImagesRef.current = null;
+        };
+    }, []);
 
     const updateForm = (field, value) => {
         setForm(prev => ({ ...prev, [field]: value }));
@@ -218,21 +244,36 @@ export default function AddMemberModal({
     // back of the licence; a hardware ID scanner types the identical AAMVA
     // payload into the field below. Both arrive here as parsed fields.
 
-    const applyIdFields = useCallback((fields, meta, source) => {
-        if (!fields || !Object.keys(fields).length) {
+    const attachPendingIdImages = useCallback((idImages) => {
+        const frontImg = idImages && isValidIdImagePayload(idImages.front) ? idImages.front : null;
+        const backImg = idImages && isValidIdImagePayload(idImages.back) ? idImages.back : null;
+        if (!frontImg && !backImg) return false;
+        const merged = {
+            ...(pendingIdImagesRef.current || {}),
+            ...(frontImg ? { front: frontImg } : {}),
+            ...(backImg ? { back: backImg } : {}),
+        };
+        pendingIdImagesRef.current = merged;
+        setIdImagesAttached({ front: Boolean(merged.front), back: Boolean(merged.back) });
+        return true;
+    }, []);
+
+    const applyIdFields = useCallback((fields, meta, source, idImages = null) => {
+        const attachedNow = attachPendingIdImages(idImages);
+        const incomingEntries = fields && typeof fields === 'object'
+            ? Object.entries(fields).filter(([key, val]) => (key in EMPTY_FORM) && val !== '' && val !== null && val !== undefined)
+            : [];
+        if (!incomingEntries.length) {
+            setIdSource(source || null);
             setIdNotice({
-                tone: 'warn',
-                text: 'No Details Could Be Read. Enter Them By Hand Below.',
+                tone: attachedNow ? 'ok' : 'warn',
+                text: attachedNow
+                    ? 'ID Images Attached For Club Database Only. Enter Member Details Below.'
+                    : 'No Details Could Be Read. Enter Them By Hand Below.',
             });
             return;
         }
-        // Merge, never clobber: anything staff already typed stays. The parser
-        // omits empty keys precisely so this cannot blank a filled field.
-        //
-        // A field still sitting at its initial default counts as untouched.
-        // id_type starts as 'drivers_license' because the select needs a
-        // value, not because anybody chose it, and treating that as staff
-        // input meant scanning a State ID silently filed it as a licence.
+        const currentForm = formRef.current || EMPTY_FORM;
         setForm((prev) => {
             const next = { ...prev };
             for (const [key, value] of Object.entries(fields)) {
@@ -243,6 +284,14 @@ export default function AddMemberModal({
             }
             return next;
         });
+        let populatedCount = 0;
+        let keptCount = 0;
+        for (const [key] of incomingEntries) {
+            const current = String(currentForm[key] || '').trim();
+            const untouched = !current || current === FIELD_DEFAULTS[key];
+            if (untouched) populatedCount += 1;
+            else keptCount += 1;
+        }
         setIdSource(source);
         setError('');
 
@@ -255,13 +304,23 @@ export default function AddMemberModal({
             flags.push(`The Card Truncates The ${meta.truncatedNames.join(' And ')} Name`);
         }
 
+        if (populatedCount === 0 && keptCount > 0) {
+            setIdNotice({
+                tone: flags.length ? 'warn' : 'ok',
+                text: flags.length
+                    ? `ID Scanned - Existing Form Entries Kept. ${flags.join('. ')}.`
+                    : 'ID Scanned - Existing Form Entries Kept.',
+            });
+            return;
+        }
+
         setIdNotice({
             tone: flags.length ? 'warn' : 'ok',
             text: flags.length
                 ? `Details Filled In. ${flags.join('. ')}.`
                 : `Details Filled In From The ID${age != null ? ` - Age ${age}` : ''}.`,
         });
-    }, []);
+    }, [attachPendingIdImages]);
 
     const processScannerPayload = useCallback((rawValue) => {
         if (!looksLikeAamva(rawValue)) return false;
@@ -321,7 +380,12 @@ export default function AddMemberModal({
         if (initialOpenScanner) setWedgeOpen(true);
         if (initialIdData && initialIdData.fields && appliedInitialIdRef.current !== initialIdData) {
             appliedInitialIdRef.current = initialIdData;
-            applyIdFields(initialIdData.fields, initialIdData.meta || {}, initialIdData.source || 'scanner');
+            applyIdFields(
+                initialIdData.fields,
+                initialIdData.meta || {},
+                initialIdData.source || 'scanner',
+                initialIdData.idImages || null,
+            );
         }
     }, [isOpen, initialIdData, initialOpenScanner, applyIdFields]);
 
@@ -381,20 +445,50 @@ export default function AddMemberModal({
             if (frame && !frame.busy && frame.error) setFlatbedError(frame.error);
             return;
         }
-        const decoded = await decodeM280FlatbedFrame(frame, {
-            decodePdf417FromCandidates,
-            parseAamva,
-            readLicenceFace,
-            hasFaceReader,
-        });
-        if (!decoded.ok) {
-            setIdNotice({
-                tone: 'warn',
-                text: 'No ID Detected On Flatbed Glass - Place The ID Face-Down On The Glass (Back Barcode Recommended) And Click Scan.',
+        // Snapshot pixels before decodeM280FlatbedFrame wipes frame.rgba in its
+        // finally block so a successful decode can also encode the cropped card
+        // image for private club database storage.
+        const rgbaSnapshot = frame.rgba ? new Uint8ClampedArray(frame.rgba) : null;
+        try {
+            const decoded = await decodeM280FlatbedFrame(frame, {
+                decodePdf417FromCandidates,
+                parseAamva,
+                readLicenceFace,
+                hasFaceReader,
             });
-            return;
+            if (!decoded.ok) {
+                setIdNotice({
+                    tone: 'warn',
+                    text: 'No ID Detected On Flatbed Glass - Place The ID Face-Down On The Glass (Back Barcode Recommended) And Click Scan.',
+                });
+                return;
+            }
+            let flatbedImages = null;
+            if (rgbaSnapshot && frame.width > 0 && frame.height > 0) {
+                const rendered = renderM280FrameToCanvases(
+                    rgbaSnapshot,
+                    frame.width,
+                    frame.height,
+                    frame.info,
+                );
+                if (rendered) {
+                    try {
+                        const encoded = encodeEphemeralIdCanvas(rendered.croppedCanvas);
+                        if (encoded) {
+                            const sideKey = (decoded.via === 'face' || decoded.mode === 'face') ? 'front' : 'back';
+                            flatbedImages = { [sideKey]: encoded };
+                        }
+                    } finally {
+                        rendered.dispose();
+                    }
+                }
+            }
+            applyIdFields(decoded.fields, decoded.meta || {}, 'scanner', flatbedImages);
+        } finally {
+            if (rgbaSnapshot) {
+                try { rgbaSnapshot.fill(0); } catch (_err) { /* ignore */ }
+            }
         }
-        applyIdFields(decoded.fields, decoded.meta || {}, 'scanner');
     }, [applyIdFields]);
 
     // WebUSB M280 flatbed lifecycle: shares one tab-wide flatbed session (priority 10).
@@ -555,7 +649,54 @@ export default function AddMemberModal({
                 throw new Error('Failed To Create Member');
             }
 
-            onSubmit?.(payload.member);
+            let createdMember = payload.member;
+            const pendingImages = pendingIdImagesRef.current;
+            if (pendingImages && (pendingImages.front || pendingImages.back) && createdMember.id) {
+                try {
+                    const imgRes = await commanderFetch(
+                        `/api/commander/members/${encodeURIComponent(createdMember.id)}/id-images`,
+                        {
+                            method: 'POST',
+                            body: JSON.stringify(pendingImages),
+                        },
+                    );
+                    const imgJson = await imgRes.json().catch(() => null);
+                    if (imgRes.ok && imgJson?.success) {
+                        const imgData = apiData(imgJson);
+                        const metaSource = isPlainObject(imgData.member) ? imgData.member : imgData;
+                        const mergedMeta = {};
+                        if (metaSource.id_front_storage_path !== undefined) {
+                            mergedMeta.id_front_storage_path = metaSource.id_front_storage_path;
+                        }
+                        if (metaSource.id_back_storage_path !== undefined) {
+                            mergedMeta.id_back_storage_path = metaSource.id_back_storage_path;
+                        }
+                        if (metaSource.id_images_captured_at !== undefined) {
+                            mergedMeta.id_images_captured_at = metaSource.id_images_captured_at;
+                        }
+                        createdMember = { ...createdMember, ...mergedMeta };
+                    } else {
+                        const uploadErr = extractError(imgJson, `ID Image Upload Failed (${imgRes.status})`);
+                        console.warn('[AddMemberModal] Private ID image upload failed:', uploadErr);
+                        createdMember = {
+                            ...createdMember,
+                            id_images_upload_warning: `Member Created, But ID Images Could Not Be Saved (${uploadErr}).`,
+                        };
+                    }
+                } catch (imgErr) {
+                    const uploadErr = imgErr?.message || 'Network Error';
+                    console.warn('[AddMemberModal] Private ID image upload error:', uploadErr);
+                    createdMember = {
+                        ...createdMember,
+                        id_images_upload_warning: `Member Created, But ID Images Could Not Be Saved (${uploadErr}).`,
+                    };
+                } finally {
+                    pendingIdImagesRef.current = null;
+                    setIdImagesAttached({ front: false, back: false });
+                }
+            }
+
+            onSubmit?.(createdMember);
             resetAndClose();
         } catch (err) {
             setError(err?.message || 'Failed To Create Member');
@@ -565,9 +706,10 @@ export default function AddMemberModal({
         }
     };
 
-    const resetAndClose = () => {
+    const resetAndClose = useCallback(() => {
         requestId.current = null;
         stopCamera();
+        clearPendingIdImages();
         if (wedgeTimerRef.current) {
             clearTimeout(wedgeTimerRef.current);
             wedgeTimerRef.current = null;
@@ -582,20 +724,20 @@ export default function AddMemberModal({
         setForm(EMPTY_FORM);
         setError('');
         onClose();
-    };
+    }, [stopCamera, clearPendingIdImages, onClose]);
 
-    const handleClose = () => {
+    const handleClose = useCallback(() => {
         if (!saving.current && canLeave()) resetAndClose();
-    };
+    }, [canLeave, resetAndClose]);
 
     useEffect(() => {
-        if (!isOpen || showIdCapture) return;
+        if (!isOpen || showIdCapture) return undefined;
         function onKey(event) {
             if (event.key === 'Escape' && !event.defaultPrevented) handleClose();
         }
         document.addEventListener('keydown', onKey);
         return () => document.removeEventListener('keydown', onKey);
-    });
+    }, [isOpen, showIdCapture, handleClose]);
 
     if (!isOpen) return null;
 
@@ -911,14 +1053,30 @@ export default function AddMemberModal({
                                         {idNotice.tone === 'ok'
                                             ? <ShieldCheck className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
                                             : <AlertCircle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" />}
-                                        <p className={`text-xs ${idNotice.tone === 'ok' ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
+                                        <p className="text-xs text-[#F2F7FF]">
                                             {idNotice.text}
-                                            {idSource && idNotice.tone === 'ok' && (
-                                                <span className="text-[#9FB3C8]">
-                                                    {idSource === 'camera' ? ' Image Discarded.' : ''}
-                                                </span>
+                                            {idSource === 'camera' && idNotice.tone === 'ok' && !idImagesAttached.front && !idImagesAttached.back && (
+                                                <span className="text-[#9FB3C8]"> Never Saved To Device.</span>
                                             )}
                                         </p>
+                                    </div>
+                                )}
+
+                                {(idImagesAttached.front || idImagesAttached.back) && (
+                                    <div className="p-2.5 rounded-lg bg-[#0C55C0]/10 border border-[#1054AE]/40 flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2 min-w-0">
+                                            <ShieldCheck className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                                            <span className="text-xs text-[#F2F7FF]">
+                                                ID Images Ready (Club Database Only - Never Saved To Device)
+                                            </span>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={clearPendingIdImages}
+                                            className="px-2 py-1 bg-[#132A42] border border-[#445E77] rounded text-xs text-[#BDD0E2] hover:text-[#F2F7FF] flex-shrink-0"
+                                        >
+                                            Clear
+                                        </button>
                                     </div>
                                 )}
 
@@ -1158,6 +1316,24 @@ export default function AddMemberModal({
                                         <div className="col-span-2"><span className="text-[#9FB3C8]">Address:</span> <span className="text-[#F2F7FF]">{form.address_street}{form.address_street && ', '}{form.address_city}, {form.address_state} {form.address_zip}</span></div>
                                     )}
                                 </div>
+
+                                {(idImagesAttached.front || idImagesAttached.back) && (
+                                    <div className="p-2.5 rounded-lg bg-[#0C55C0]/10 border border-[#1054AE]/40 flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2 min-w-0">
+                                            <ShieldCheck className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                                            <span className="text-xs text-[#F2F7FF]">
+                                                ID Images Ready (Club Database Only - Never Saved To Device)
+                                            </span>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={clearPendingIdImages}
+                                            className="px-2 py-1 bg-[#132A42] border border-[#445E77] rounded text-xs text-[#BDD0E2] hover:text-[#F2F7FF] flex-shrink-0"
+                                        >
+                                            Clear
+                                        </button>
+                                    </div>
+                                )}
                             </div>
                         </>
                     )}
@@ -1187,12 +1363,13 @@ export default function AddMemberModal({
                 </div>
             </div>
 
-            {/* Front and back capture. Returns parsed fields only: the images
+            {/* Front and back capture. Hands back parsed fields plus ephemeral
+                JPEG crops for private club database upload only; local buffers
                 are destroyed inside the modal before it calls back. */}
             <IdCaptureModal
                 isOpen={showIdCapture}
                 onClose={() => setShowIdCapture(false)}
-                onComplete={({ fields, meta, source }) => applyIdFields(fields, meta, source)}
+                onComplete={({ fields, meta, source, idImages }) => applyIdFields(fields, meta, source, idImages)}
                 onUseHardwareScanner={() => setWedgeOpen(true)}
             />
         </div>

@@ -37,6 +37,23 @@ import {
   decodeM280PixelsToRgba,
 } from '../../vendor/commander-shared/src/lib/idscan/m280Flatbed.mjs';
 import { parseAamva, looksLikeAamva } from '../../vendor/commander-shared/src/lib/idscan/aamva.mjs';
+import {
+  hasPdf417Fallback,
+  resetPdf417ForTests,
+} from '../../vendor/commander-shared/src/lib/idscan/pdf417.mjs';
+import {
+  hasFaceReader,
+  resetFaceReaderForTests,
+} from '../../vendor/commander-shared/src/lib/idscan/licenceFace.mjs';
+import {
+  installPdf417Fallback,
+  resetPdf417FallbackRegistrationForTests,
+} from '../../src/lib/idscan/registerPdf417Fallback.js';
+import {
+  installFaceReader,
+  releaseFaceReader,
+  resetFaceReaderRegistrationForTests,
+} from '../../src/lib/idscan/registerFaceReader.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -204,4 +221,79 @@ test('Shared serial session routes payloads to highest priority subscriber and r
 
   unsubPage();
   await shared.dispose();
+});
+
+test('registerPdf417Fallback wraps createZxingPdf417Decoder inside an async lazy loader (iPad regression guard)', () => {
+  const reg = read('src/lib/idscan/registerPdf417Fallback.js');
+  assert.match(reg, /registerPdf417Fallback\(\s*async \(\) => createZxingPdf417Decoder\(/);
+  assert.match(reg, /\{\s*lazy:\s*true\s*\}/);
+  assert.match(reg, /export function resetPdf417FallbackRegistrationForTests\(/);
+
+  // Runtime check: reset + re-install leaves fallback registered.
+  resetPdf417ForTests();
+  resetPdf417FallbackRegistrationForTests();
+  assert.equal(hasPdf417Fallback(), false);
+  installPdf417Fallback();
+  assert.equal(hasPdf417Fallback(), true);
+});
+
+test('registerFaceReader uses automatic PSM 3, errorHandler, 15s timeout, and keeps lazy loader registered after release', async () => {
+  const reg = read('src/lib/idscan/registerFaceReader.js');
+  assert.match(reg, /tessedit_pageseg_mode:\s*'3'/);
+  assert.match(reg, /errorHandler:\s*\(\) => \{\}/);
+  assert.match(reg, /FACE_READER_TIMEOUT_MS\s*=\s*15000/);
+  assert.match(reg, /withTimeout\(/);
+  assert.match(reg, /if \(registered\)\s*\{\s*registerFaceReader\(createFaceReaderWorker,\s*\{\s*lazy:\s*true\s*\}\)/);
+
+  // Runtime check: releasing worker must NOT permanently unregister faceLoader
+  // so opening Scan ID a second time on the same iPad still has OCR available.
+  resetFaceReaderForTests();
+  resetFaceReaderRegistrationForTests();
+  assert.equal(hasFaceReader(), false);
+  installFaceReader();
+  assert.equal(hasFaceReader(), true);
+  await releaseFaceReader();
+  assert.equal(hasFaceReader(), true);
+});
+
+test('AddMemberModal holds ID images in ref only, uploads to Club DB endpoint, and wipes on close/unmount/post-upload', () => {
+  const modal = read('src/components/commander/members/AddMemberModal.jsx');
+  assert.match(modal, /encodeEphemeralIdCanvas/);
+  assert.match(modal, /onReleaseFaceReader=\{releaseFaceReader\}/);
+  assert.match(modal, /const pendingIdImagesRef = useRef\(null\)/);
+  assert.match(modal, /\/api\/commander\/members\/\$\{encodeURIComponent\(createdMember\.id\)\}\/id-images/);
+  assert.match(modal, /ID Images Ready \(Club Database Only - Never Saved To Device\)/);
+  assert.match(modal, /new Uint8ClampedArray\(frame\.rgba\)/);
+  // Wipes on Clear, unmount, resetAndClose, and post-upload finally.
+  assert.match(modal, /clearPendingIdImages/);
+  assert.match(modal, /return \(\) => \{\s*pendingIdImagesRef\.current = null;\s*\};/);
+  assert.match(modal, /finally\s*\{\s*pendingIdImagesRef\.current = null;/);
+  // Never writes ID images to browser persistent storage or caches.
+  assert.doesNotMatch(modal, /\bsessionStorage\b/);
+  assert.doesNotMatch(modal, /\bindexedDB\b/);
+  assert.doesNotMatch(modal, /\bcaches\./);
+  assert.doesNotMatch(modal, /localStorage\.setItem\([^)]*(?:idImage|pendingId|front|back)/i);
+  // Escape effect has explicit dependency array.
+  assert.match(modal, /\}, \[isOpen, showIdCapture, handleClose\]\);/);
+});
+
+test('Member profile page gates Club ID Images behind CASHIER_VIEW_ROLES and renders canvas-only with zero downloads', () => {
+  const profile = read('pages/commander/members/[id].js');
+  assert.match(profile, /import '\.\.\/\.\.\/\.\.\/src\/lib\/idscan\/registerPdf417Fallback'/);
+  assert.match(profile, /import '\.\.\/\.\.\/\.\.\/src\/lib\/idscan\/registerFaceReader'/);
+  assert.match(profile, /releaseFaceReader/);
+  assert.match(profile, /hasRole\(staffSession, CASHIER_VIEW_ROLES\)/);
+  assert.match(profile, /Club ID Images/);
+  assert.match(profile, /View ID Images/);
+  assert.match(profile, /Hide ID Images/);
+  assert.match(profile, /Scan \/ Update ID/);
+  assert.match(profile, /createImageBitmap\(blob\)/);
+  assert.match(profile, /bitmap\.close\(\)/);
+  assert.match(profile, /<canvas ref=\{frontIdCanvasRef\}/);
+  assert.match(profile, /<canvas ref=\{backIdCanvasRef\}/);
+  assert.match(profile, /onReleaseFaceReader=\{releaseFaceReader\}/);
+  assert.match(profile, /\/api\/commander\/members\/\$\{encodeURIComponent\([^)]+\)\}\/id-images/);
+  assert.doesNotMatch(profile, /createObjectURL/);
+  assert.doesNotMatch(profile, /\bdownload\s*=/);
+  assert.doesNotMatch(profile, /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/u);
 });
