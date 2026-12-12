@@ -38,7 +38,7 @@ export const SETTINGS_TABS = [
   { id: 'alerts', label: 'Notifications', title: 'Notifications', sub: 'Seat-Call Texts, App Alerts, Owner Email Reports And Message Wording',
     keys: ['owner_report_emails_text', 'scheduled_reports', 'sms_cooldown_minutes', 'sms_seat_call_template', 'sms_timeout_template'], profile: [] },
   { id: 'floor', label: 'Waitlist & Floor', title: 'Waitlist & Floor', sub: 'Waitlist Rules, Public Screens, Kiosk Lock, Floor Call Categories And Needs Attention Alerts',
-    keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'kiosk_exit_pin', 'floor_call_types'], profile: [] },
+    keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'kiosk_exit_pin', 'floor_call_types', 'floor_role_permissions'], profile: [] },
   { id: 'billing', label: 'Time Billing', title: 'Time Billing & Comps', sub: 'Hourly Rates, Comp Earn Rate, Per-Game Overrides And Bulk Time Packages',
     keys: ['venue_type', 'time_billing_rate', 'auto_comp_rate', 'game_rate_overrides', 'bulk_time_packages'], profile: [] },
   { id: 'security', label: 'Security & Approvals', title: 'Security & Approvals', sub: 'Your Two-Factor Sign In, PIN Gate For Sensitive Pages And Dollar Limits That Need A Second Sign-Off',
@@ -127,6 +127,112 @@ const TIMEZONE_LABELS = {
 
 const DEFAULT_FLOOR_CALL_TYPES = ['Floor', 'Brush', 'Chip Runner', 'Security', 'Food & Drink', 'Cage'];
 
+const FLOOR_ROLE_COLUMNS = [
+  { key: 'brush', label: 'Brush / Runner' },
+  { key: 'floor', label: 'Floor Lead' },
+  { key: 'dualrate', label: 'Dual-Rate' },
+  { key: 'manager', label: 'Manager' },
+];
+
+const FLOOR_PERMISSION_ROWS = [
+  { key: 'claim_service_calls', label: 'Claim Service Calls' },
+  { key: 'claim_urgent_calls', label: 'Claim Urgent Calls' },
+  { key: 'seat_waitlist', label: 'Seat Waitlist' },
+  { key: 'open_games', label: 'Open Games' },
+  { key: 'advance_rotation', label: 'Advance Rotation' },
+  { key: 'swap_dealers', label: 'Swap Dealers' },
+  { key: 'undo_push', label: 'Undo Push' },
+  { key: 'manage_must_move', label: 'Manage Must-Move' },
+  { key: 'manage_table_changes', label: 'Manage Table Changes' },
+  { key: 'manage_maintenance', label: 'Manage Maintenance' },
+  { key: 'force_close_table', label: 'Force Close Table' },
+  { key: 'revoke_tablets', label: 'Revoke Tablets' },
+  { key: 'edit_floor_layout', label: 'Edit Floor Layout' },
+  { key: 'edit_rewards_rules', label: 'Edit Rewards Rules' },
+];
+
+const DEFAULT_FLOOR_ROLE_PERMISSIONS = {
+  brush: {
+    claim_service_calls: true,
+    claim_urgent_calls: false,
+    seat_waitlist: true,
+    open_games: false,
+    advance_rotation: false,
+    swap_dealers: false,
+    undo_push: false,
+    manage_must_move: false,
+    manage_table_changes: true,
+    manage_maintenance: false,
+    force_close_table: false,
+    revoke_tablets: false,
+    edit_floor_layout: false,
+    edit_rewards_rules: false,
+  },
+  floor: {
+    claim_service_calls: true,
+    claim_urgent_calls: true,
+    seat_waitlist: true,
+    open_games: true,
+    advance_rotation: true,
+    swap_dealers: true,
+    undo_push: true,
+    manage_must_move: true,
+    manage_table_changes: true,
+    manage_maintenance: true,
+    force_close_table: false,
+    revoke_tablets: false,
+    edit_floor_layout: false,
+    edit_rewards_rules: false,
+  },
+  dualrate: {
+    claim_service_calls: true,
+    claim_urgent_calls: true,
+    seat_waitlist: true,
+    open_games: true,
+    advance_rotation: true,
+    swap_dealers: true,
+    undo_push: true,
+    manage_must_move: true,
+    manage_table_changes: true,
+    manage_maintenance: true,
+    force_close_table: false,
+    revoke_tablets: false,
+    edit_floor_layout: false,
+    edit_rewards_rules: false,
+  },
+  manager: {
+    claim_service_calls: true,
+    claim_urgent_calls: true,
+    seat_waitlist: true,
+    open_games: true,
+    advance_rotation: true,
+    swap_dealers: true,
+    undo_push: true,
+    manage_must_move: true,
+    manage_table_changes: true,
+    manage_maintenance: true,
+    force_close_table: true,
+    revoke_tablets: true,
+    edit_floor_layout: true,
+    edit_rewards_rules: true,
+  },
+};
+
+function hydrateFloorRolePermissions(raw) {
+  const src = isPlainObject(raw) ? raw : {};
+  const out = {};
+  for (const col of FLOOR_ROLE_COLUMNS) {
+    const incoming = isPlainObject(src[col.key]) ? src[col.key] : {};
+    out[col.key] = {};
+    for (const row of FLOOR_PERMISSION_ROWS) {
+      out[col.key][row.key] = typeof incoming[row.key] === 'boolean'
+        ? incoming[row.key]
+        : DEFAULT_FLOOR_ROLE_PERMISSIONS[col.key][row.key];
+    }
+  }
+  return out;
+}
+
 const DEFAULT_DUAL_APPROVAL_THRESHOLDS = {
   cage_fill_usd: 1000,
   payout_usd: 5000,
@@ -193,6 +299,9 @@ const DEFAULT_SETTINGS = {
   // Needs Attention alert switches (each saves instantly; ON unless saved off)
   ...floorAlertSwitches(null),
   urgent_call_phone_alerts: true,
+  urgent_call_sms_fallback: false,
+  urgent_call_owner_delegation: true,
+  floor_role_permissions: DEFAULT_FLOOR_ROLE_PERMISSIONS,
 };
 
 /**
@@ -363,6 +472,9 @@ export default function CommanderSettingsPage() {
       dual_approval_thresholds: hydrateDualApprovalThresholds(d.dual_approval_thresholds),
       ...floorAlertSwitches(d),
       urgent_call_phone_alerts: d.urgent_call_phone_alerts !== false,
+      urgent_call_sms_fallback: d.urgent_call_sms_fallback === true,
+      urgent_call_owner_delegation: d.urgent_call_owner_delegation !== false,
+      floor_role_permissions: hydrateFloorRolePermissions(d.floor_role_permissions),
     };
 
     const vp = isPlainObject(d.venue_profile) ? d.venue_profile : {};
@@ -580,6 +692,7 @@ export default function CommanderSettingsPage() {
         sms_timeout_template: settings.sms_timeout_template,
         kiosk_exit_pin: settings.kiosk_exit_pin,
         floor_call_types: settings.floor_call_types,
+        floor_role_permissions: hydrateFloorRolePermissions(settings.floor_role_permissions),
         game_rate_overrides: settings.game_rate_overrides,
         dual_approval_thresholds: hydrateDualApprovalThresholds(settings.dual_approval_thresholds),
         venue_profile: venueProfile,
@@ -1715,6 +1828,79 @@ export default function CommanderSettingsPage() {
                   onChange={() => handleToggle('urgent_call_phone_alerts')}
                   disabled={controlsDisabled || saving || toggleSaving}
                 />
+                <SettingToggle
+                  label="SMS Fallback On Escalation"
+                  description={settings.twilio_configured
+                    ? 'Send An SMS Alert To Escalation Staff If A 3-Minute Urgent Call Push Does Not Reach Anyone'
+                    : 'Text Messaging Is Not Connected Yet; Enable Once Twilio Is Connected'}
+                  enabled={settings.urgent_call_sms_fallback === true}
+                  onChange={() => handleToggle('urgent_call_sms_fallback')}
+                  disabled={controlsDisabled || saving || toggleSaving}
+                />
+                <SettingToggle
+                  label="Delegate Escalations To On-Duty Managers First"
+                  description="Alert Clocked-In Managers First At 3 Minutes Before Escalating To Off-Shift Owners"
+                  enabled={settings.urgent_call_owner_delegation !== false}
+                  onChange={() => handleToggle('urgent_call_owner_delegation')}
+                  disabled={controlsDisabled || saving || toggleSaving}
+                />
+              </div>
+            </section>
+
+            {/* Floor Role Permissions matrix */}
+            <section id="floor-role-permissions" className="cmd-panel scroll-mt-40">
+              <div className="p-4 border-b border-[#445E77]">
+                <h2 className="font-semibold text-white">Floor Role Permissions</h2>
+                <p className="text-xs text-[#BDD0E2]">Choose Which Floor Actions Brush, Floor Lead, Dual-Rate And Manager Roles Can Perform</p>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#445E77] bg-[#040D18]/70">
+                      <th className="py-3 px-4 text-xs font-bold text-[#BDD0E2]">Action</th>
+                      {FLOOR_ROLE_COLUMNS.map((col) => (
+                        <th key={col.key} className="py-3 px-3 text-xs font-bold text-[#BDD0E2] text-center whitespace-nowrap">
+                          {col.label}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#2A4560]">
+                    {FLOOR_PERMISSION_ROWS.map((row) => {
+                      const matrix = hydrateFloorRolePermissions(settings.floor_role_permissions);
+                      return (
+                        <tr key={row.key}>
+                          <td className="py-2.5 px-4 text-sm font-medium text-white whitespace-nowrap">{row.label}</td>
+                          {FLOOR_ROLE_COLUMNS.map((col) => {
+                            const checked = matrix[col.key]?.[row.key] === true;
+                            return (
+                              <td key={col.key} className="py-1.5 px-2 text-center">
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={checked}
+                                  aria-label={`${col.label}: ${row.label}`}
+                                  disabled={controlsDisabled}
+                                  onClick={() => {
+                                    const next = hydrateFloorRolePermissions(settings.floor_role_permissions);
+                                    next[col.key] = { ...next[col.key], [row.key]: !checked };
+                                    handleChange('floor_role_permissions', next);
+                                  }}
+                                  className={s.switch}
+                                  style={{ margin: '0 auto' }}
+                                >
+                                  <span className={s.switchTrack} aria-hidden="true">
+                                    <span className={s.switchThumb} />
+                                  </span>
+                                </button>
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             </section>
 </div>
