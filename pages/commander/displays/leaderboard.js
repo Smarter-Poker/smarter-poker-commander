@@ -10,7 +10,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Trophy, Crown, Award, Loader2, DollarSign } from 'lucide-react';
-import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import useWakeLock from '../../../src/hooks/useWakeLock';
@@ -571,12 +571,13 @@ export default function LeaderboardDisplay() {
       <div
         onClick={goFS}
         className="bg-black text-white font-sans select-none flex flex-col"
-        style={{ height: isPreview ? 'calc(100vh - 56px)' : 'var(--commander-public-viewport, 100vh)' }}
+        style={{ height: 'var(--commander-public-viewport, 100vh)' }}
       >
         {/* HEADER */}
         <div className="cmd-device-band bg-[#0C55C0] px-4 sm:px-8 py-4 flex flex-wrap items-center justify-between flex-shrink-0 gap-4">
           <div className="min-w-[min(100%,12rem)] flex-1">
             <div className="flex items-center gap-3">
+              {isPreview && <DisplayPreviewBackButton />}
               <Trophy className="w-8 h-8 text-[#F2F7FF] shrink-0" />
               <h1 className="text-3xl font-extrabold truncate">{board?.title || 'Leaderboard'}</h1>
               {board?.source === 'custom' && <span className="text-lg bg-[#040D18]/60 border border-white/30 px-2.5 py-0.5 rounded-full font-bold">CUSTOM</span>}
@@ -815,10 +816,5 @@ export default function LeaderboardDisplay() {
     </>
   );
 
-  if (!isPreview) return content;
-  return (
-    <CommanderLayout title="Leaderboard Display" backHref="/commander/dashboard?card=displays">
-      {content}
-    </CommanderLayout>
-  );
+  return content;
 }

@@ -107,21 +107,67 @@ test('Commander uses the World Hub global header everywhere and keeps the origin
   assert.doesNotMatch(publicBranch, /<button|<nav|<a |<Link|<img/);
 });
 
-test('public pages brand their direct view and leave embedded output clean', () => {
+test('display and TV routes never render the global header while non-display player screens keep clean branding', () => {
   const set = (name) => appRoot.match(new RegExp(`^const ${name} = new Set\\(\\[[\\s\\S]*?\\]\\);$`, 'm'))[0];
   const predicate = (name) => appRoot.match(new RegExp(`^export function ${name}\\([\\s\\S]*?^\\}`, 'm'))[0].replace(/^export /, '');
   const shouldShow = runInNewContext(
-    [...['PUBLIC_SCREEN_ROUTES', 'DISPLAY_PREVIEW_LAYOUT_ROUTES', 'OUTPUT_ONLY_ROUTES'].map(set),
-      ...['isPublicScreenRoute', 'shouldShowPublicHeader'].map(predicate), 'shouldShowPublicHeader'].join('\n')
+    [...['PUBLIC_SCREEN_ROUTES', 'DISPLAY_AND_TV_ROUTES', 'OUTPUT_ONLY_ROUTES'].map(set),
+      ...['isPublicScreenRoute', 'isDisplayOrTvRoute', 'shouldShowPublicHeader'].map(predicate), 'shouldShowPublicHeader'].join('\n')
   );
+  // Staff routes own CommanderLayout / StandaloneGlobalHeader, not the public header.
   assert.equal(shouldShow('/commander/cashier'), false);
   assert.equal(shouldShow('/commander/displays'), false);
-  assert.equal(shouldShow('/commander/displays/cashier-customer'), true);
-  assert.equal(shouldShow('/commander/tournaments/[id]/clock-display'), true);
-  assert.equal(shouldShow('/commander/tournaments/[id]/clock-display', { preview: '1' }), false);
-  assert.equal(shouldShow('/commander/displays/tables'), true);
-  assert.equal(shouldShow('/commander/displays/tables', { preview: '1' }), false);
-  assert.equal(shouldShow('/commander/displays/announcements', { manage: '1' }), false);
-  assert.equal(shouldShow('/commander/displays/embed'), false);
-  assert.equal(shouldShow('/commander/displays/stream-overlay'), false);
+
+  // Every TV display and display page must NEVER render the global header in any mode.
+  const displayFiles = walk(join(root, 'pages/commander/displays'))
+    .filter((file) => !file.endsWith('/index.js'));
+  const displayRoutes = [
+    ...displayFiles.map(pageRoute),
+    '/commander/lobby',
+    '/commander/player/[tableNumber]',
+    '/commander/tablet/[tableNumber]',
+    '/commander/dealer/[tableNumber]',
+    '/commander/tournaments/[id]/clock-display',
+    '/commander/tournaments/[id]/seating-display',
+    '/commander/tournaments/[id]/structure-display',
+  ];
+  for (const route of displayRoutes) {
+    assert.equal(shouldShow(route), false, `${route} must not render public global header`);
+    assert.equal(shouldShow(route, { preview: '1' }), false, `${route}?preview=1 must not render public global header`);
+    assert.equal(shouldShow(route, { manage: '1' }), false, `${route}?manage=1 must not render public global header`);
+    assert.equal(shouldShow(route, { tv: '1' }), false, `${route}?tv=1 must not render public global header`);
+  }
+
+  // No display or TV page file may import or mount CommanderLayout or any global header.
+  const displaySourceFiles = [
+    ...displayFiles,
+    join(root, 'pages/commander/lobby.js'),
+    join(root, 'pages/commander/player/[tableNumber].js'),
+    join(root, 'pages/commander/tablet/[tableNumber].js'),
+    join(root, 'pages/commander/dealer/[tableNumber].js'),
+    join(root, 'pages/commander/tournaments/[id]/clock-display.js'),
+    join(root, 'pages/commander/tournaments/[id]/seating-display.js'),
+    join(root, 'pages/commander/tournaments/[id]/structure-display.js'),
+  ];
+  for (const file of displaySourceFiles) {
+    const src = readFileSync(file, 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '');
+    const rel = relative(root, file);
+    assert.doesNotMatch(
+      src,
+      /\b(?:CommanderLayout|GlobalHeader|StandaloneGlobalHeader|ApprovedWorldHubHeader)\b/,
+      `${rel} is a display/TV page and must never mount CommanderLayout or the global header`
+    );
+  }
+
+  // Non-display player self-service / phone screens keep the branding-only header.
+  for (const route of [
+    '/commander/kiosk',
+    '/commander/check-in/[code]',
+    '/commander/waitlist/status/[id]',
+    '/commander/tournaments/[id]/public',
+  ]) {
+    assert.equal(shouldShow(route), true, `${route} retains branding-only public header`);
+  }
 });

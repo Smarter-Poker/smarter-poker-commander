@@ -74,9 +74,10 @@ function loadAppRouteHelpers() {
   const fn = (name) => appSrc.match(new RegExp(`^export function ${name}\\([\\s\\S]*?^\\}`, 'm'))[0].replace(/^export /, '');
   return runInNewContext([
     set('PUBLIC_SCREEN_ROUTES'),
-    set('DISPLAY_PREVIEW_LAYOUT_ROUTES'),
+    set('DISPLAY_AND_TV_ROUTES'),
     set('OUTPUT_ONLY_ROUTES'),
     fn('isPublicScreenRoute'),
+    fn('isDisplayOrTvRoute'),
     fn('isOutputOnlyScreen'),
     fn('shouldShowPublicHeader'),
     '({ isOutputOnlyScreen, shouldShowPublicHeader })',

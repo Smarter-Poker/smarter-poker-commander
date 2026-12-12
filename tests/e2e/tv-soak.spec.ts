@@ -80,9 +80,18 @@ for (const [name, path] of TV_SCREENS) {
     // Wait for the screen itself (in dev the first visit compiles the page).
     await page.waitForFunction(() => document.body.innerText.length > 150, null, { timeout: 120_000, polling: 500 });
     // Settle: a few polling cycles so lazy chunks, fonts and caches are warm.
-    for (let i = 0; i < 4; i++) await advance(page, 2 * RUN_MS);
+    // Record DOM counts across the warm-up cycle so multi-board rotating TVs
+    // (e.g. leaderboard rotating between standard and payout-ladder boards)
+    // baseline against their full slide set rather than one arbitrary slide.
     const cdp = await context.newCDPSession(page);
+    let baselineNodes = 0;
+    for (let i = 0; i < 4; i++) {
+      await advance(page, 2 * RUN_MS);
+      const warmupNodes = await page.evaluate(() => document.getElementsByTagName('*').length);
+      if (warmupNodes > baselineNodes) baselineNodes = warmupNodes;
+    }
     const start = await sample(page, cdp);
+    if (start.nodes > baselineNodes) baselineNodes = start.nodes;
     expect(start.live, 'timer instrumentation is active').toBeGreaterThan(0);
     const samples = [start];
     const requestsBefore = room.requests;
@@ -99,14 +108,14 @@ for (const [name, path] of TV_SCREENS) {
       nodes: Math.max(...samples.map(s => s.nodes)),
       heap: Math.max(...samples.map(s => s.heap)),
     };
-    console.log(`[tv-soak] ${name}: ${steps} steps in ${Math.round((Date.now() - began) / 1000)}s`, JSON.stringify({ start, end, worst, requestsPerStep: Math.round(perStep) }));
+    console.log(`[tv-soak] ${name}: ${steps} steps in ${Math.round((Date.now() - began) / 1000)}s`, JSON.stringify({ start, baselineNodes, end, worst, requestsPerStep: Math.round(perStep) }));
     expect(errors, 'page errors').toEqual([]);
     expect(loads, 'the screen never reloaded').toHaveLength(1);
     // Each step runs one minute of timers; screens poll every 15 to 60 seconds.
     expect(perStep, 'API requests per simulated minute').toBeLessThanOrEqual(MAX_REQUESTS_PER_MINUTE);
     expect(worst.live, 'live timers').toBeLessThanOrEqual(start.live + TIMER_SLACK);
     expect(end.intervals, 'live intervals').toBeLessThanOrEqual(start.intervals + 2);
-    expect(worst.nodes, 'DOM nodes').toBeLessThanOrEqual(Math.ceil(start.nodes * DOM_RATIO));
+    expect(worst.nodes, 'DOM nodes').toBeLessThanOrEqual(Math.ceil(baselineNodes * DOM_RATIO));
     if (start.heap > 0) expect(end.heap, 'JS heap').toBeLessThanOrEqual(start.heap * HEAP_RATIO);
   });
 }

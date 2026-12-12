@@ -8,8 +8,8 @@
  *  - Active Floor Calls with Urgency Icons + Text
  *  - Waitlist Depth By Stakes
  *
- * Auth: follows the displays/dealers.js staff/display pattern (no CommanderLayout
- * header art unless ?preview=1). Live updates via useCommanderSync + 15s refresh.
+ * Auth: follows the displays/dealers.js staff/display pattern (display page;
+ * never mounts CommanderLayout or the global header). Live updates via useCommanderSync + 15s refresh.
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
@@ -18,7 +18,6 @@ import {
   Loader2, AlertTriangle, ShieldAlert, Bell, Clock, Users, Wrench,
   Maximize2, Minimize2, Play, Pause, ArrowLeft, Layers,
 } from 'lucide-react';
-import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
@@ -227,7 +226,6 @@ export function buildWallboardModel({
 export default function FloorWallboardDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-displays-floor-wallboard'); }, []);
   const router = useRouter();
-  const isPreview = router.query.preview === '1';
 
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
@@ -391,7 +389,7 @@ export default function FloorWallboardDisplay() {
       `} />
 
       <TvOrientationFrame orientation={orientation}>
-      <div className={`${isPreview ? 'h-[calc(100vh-56px)]' : 'min-h-screen'} bg-[#040D18] text-[#F2F7FF] font-sans select-none flex flex-col`}>
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none flex flex-col">
         {/* Top Command Header */}
         <header className="bg-[#0A1829] border-b border-[#445E77] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
           <div className="flex flex-wrap items-center gap-3">
@@ -705,10 +703,5 @@ export default function FloorWallboardDisplay() {
     </>
   );
 
-  if (!isPreview) return content;
-  return (
-    <CommanderLayout title="Pit Boss Command Wallboard" backHref="/commander/floor">
-      {content}
-    </CommanderLayout>
-  );
+  return content;
 }

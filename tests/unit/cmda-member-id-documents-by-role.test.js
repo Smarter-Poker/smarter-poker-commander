@@ -28,12 +28,18 @@ const SECURITY = staffRow('sec-a', 12, 'security');
 const CASHIER = staffRow('cashier-a', 12, 'cashier');
 const FLOOR = staffRow('floor-a', 12, 'floor');
 
-const ID_FIELDS = ['date_of_birth', 'id_type', 'id_number', 'id_state', 'id_expiry', 'address'];
+const ID_FIELDS = [
+  'date_of_birth', 'id_type', 'id_number', 'id_state', 'id_expiry', 'address',
+  'id_front_storage_path', 'id_back_storage_path', 'id_images_captured_at',
+];
 const MEMBER = {
   id: 'm-1', venue_id: 12, first_name: 'Pat', last_name: 'Player', member_number: 'A100', qr_code: 'QR-A100',
   phone: '5550100', email: 'pat@example.test', membership_status: 'active', total_visits: 3, notes: null,
   date_of_birth: '1980-02-03', id_type: 'drivers_license', id_number: 'D1234567', id_state: 'IL', id_expiry: '2030-01-01',
   address: { street: '1 Main St', city: 'Oak Lawn', state: 'IL', zip: '60453' },
+  id_front_storage_path: '12/m-1/front-11111111-1111-4111-8111-111111111111.jpg',
+  id_back_storage_path: '12/m-1/back-22222222-2222-4222-8222-222222222222.jpg',
+  id_images_captured_at: '2026-12-12T20:00:00.000Z',
 };
 
 beforeEach(() => {
@@ -65,14 +71,18 @@ describe('member identity documents by role', () => {
       expect(l.body.data.members).toHaveLength(1);
       expect(hasNoIdDocs(l.body.data.members[0])).toBe(true);
       expect(JSON.stringify(l.body)).not.toContain('D1234567');
+      expect(JSON.stringify(l.body)).not.toContain('front-11111111');
+      expect(JSON.stringify(l.body)).not.toContain('back-22222222');
 
       const d = await detail(row);
       expect(d.statusCode).toBe(200);
       expect(hasNoIdDocs(d.body.data.member)).toBe(true);
+      expect(JSON.stringify(d.body)).not.toContain('front-11111111');
 
       const s = await scan(row);
       expect(s.statusCode).toBe(200);
       expect(hasNoIdDocs(s.body.data.member)).toBe(true);
+      expect(JSON.stringify(s.body)).not.toContain('front-11111111');
       expect(s.body.data.member.first_name).toBe('Pat');
       expect(s.body.data.member.member_number).toBe('A100');
     });
@@ -104,7 +114,11 @@ describe('member identity documents by role', () => {
   for (const [label, row] of [['cashier', CASHIER], ['floor', FLOOR]]) {
     it(`allowed: a ${label} session still gets and edits the full record`, async () => {
       expect((await list(row)).body.data.members[0].id_number).toBe('D1234567');
-      expect((await detail(row)).body.data.member.date_of_birth).toBe('1980-02-03');
+      const detailMember = (await detail(row)).body.data.member;
+      expect(detailMember.date_of_birth).toBe('1980-02-03');
+      expect(detailMember.id_front_storage_path).toBe(MEMBER.id_front_storage_path);
+      expect(detailMember.id_back_storage_path).toBe(MEMBER.id_back_storage_path);
+      expect(detailMember.id_images_captured_at).toBe(MEMBER.id_images_captured_at);
       expect((await scan(row)).body.data.member.address.city).toBe('Oak Lawn');
       const res = await call(detailRoute, { method: 'PUT', headers: await staffHeader(row), query: { id: 'm-1' }, body: { id_state: 'WI' } });
       expect(res.statusCode).toBe(200);

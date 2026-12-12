@@ -300,7 +300,7 @@ export default function CommanderLanding() {
 
       <div className="min-h-screen bg-[#040D18] font-sans">
         {/* Sticky Navigation (does not overlap StandaloneGlobalHeader) */}
-        <nav className="sticky top-0 bg-[#0F1D32]/90 backdrop-blur-md z-30 border-b border-[#445E77]">
+        <nav className="sticky bg-[#0F1D32]/90 backdrop-blur-md z-30 border-b border-[#445E77]" style={{ top: 'var(--app-header-height, 0px)' }}>
           <div className="max-w-7xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-[#0C55C0]">

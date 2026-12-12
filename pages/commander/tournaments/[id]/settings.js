@@ -1423,7 +1423,7 @@ export default function TournamentSettings() {
                         <button type="button" key={c.key} onClick={() => setClockColor(c.key)}
                           className={`py-3 rounded-lg text-xs font-bold uppercase tracking-wider transition-all ${selected ? 'ring-2 ring-white ring-offset-2 ring-offset-[#040D18] scale-105' : 'opacity-70 hover:opacity-100'
                             }`}
-                          style={{ background: `linear-gradient(180deg, ${c.from}, ${c.to})`, color: '#FFFFFF' }}>
+                          style={{ background: `linear-gradient(180deg, ${c.from} 0%, ${c.to} 14%, ${c.to} 86%, #040C18 100%)`, color: '#FFFFFF' }}>
                           {c.label}
                         </button>
                       );
