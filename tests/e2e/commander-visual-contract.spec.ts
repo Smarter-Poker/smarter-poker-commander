@@ -544,10 +544,10 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
 
     const roomCategories = ['Waitlist', 'Tournaments & Events', 'Tables & Floor', 'Staff & Operations', 'Promotions & Displays', 'Reports & System'];
     for (const cat of roomCategories) {
-      const cardBtn = page.getByRole('button', { name: new RegExp(cat, 'i') }).first();
+      const cardBtn = page.getByRole('button', { name: `Open ${cat} Tools`, exact: true });
       if (await cardBtn.isVisible().catch(() => false)) {
         await cardBtn.click();
-        const dialog = page.locator('dialog[open], [role="dialog"]').first();
+        const dialog = page.getByRole('dialog', { name: cat, exact: true });
         await expect(dialog, `Room Tools dialog for ${cat}`).toBeVisible({ timeout: 5_000 });
         const audit = await runVisualAuditOnPage(page, `/commander/dashboard#modal-${cat}`, false, false);
         expect(audit.babyBlueViolations, `Room Tools ${cat} baby-blue`).toEqual([]);
@@ -555,7 +555,7 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
         if (AUDIT_SHOTS_DIR && (cat === 'Waitlist' || cat === 'Tournaments & Events')) {
           await page.screenshot({ path: join(AUDIT_SHOTS_DIR, `popup_room_tools_${cat.toLowerCase().replace(/[^a-z0-9]+/g, '_')}.png`) });
         }
-        await page.keyboard.press('Escape');
+        await dialog.getByRole('button', { name: 'Close Tools' }).click();
         await expect(dialog).not.toBeVisible({ timeout: 5_000 });
       }
     }
