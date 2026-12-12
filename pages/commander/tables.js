@@ -463,7 +463,7 @@ export default function CommanderTablesPage() {
             title="Tables And Floor"
             summary="Every Table In The Room With Its Game, Seats And Status. Tap Any Seat On An Oval To Seat From Waitlist, Move, Pause, Add Time, Hold Or Unseat. Add Table Creates One Or Many Tables."
             status={`${venue?.name ? `${venue.name} - ` : ''}${tables.length} Tables (${allActiveCount} Active)`}
-            style={{ position: 'sticky', top: 0, zIndex: 50, padding: '6px 16px', borderBottom: '1px solid #2A4560', background: '#0A1829' }}
+            style={{ position: 'sticky', top: 'var(--app-header-height, 0px)', zIndex: 30, padding: '6px 16px', borderBottom: '1px solid #2A4560', background: '#0A1829' }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               {hasMatchingGames && (

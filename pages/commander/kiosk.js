@@ -1376,7 +1376,7 @@ export default function MembershipKiosk() {
         {/* Top-Right Hardware Controls (NFC + Thermal Printer) & EN / ES Language Toggle */}
         <div
           style={{
-            position: 'fixed', top: '20px', right: '20px', zIndex: 60,
+            position: 'fixed', top: 'calc(var(--app-header-height, clamp(58px, 10.2vw, 168px)) + 12px)', right: '20px', zIndex: 40,
             display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end',
           }}
         >

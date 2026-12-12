@@ -32,11 +32,11 @@ import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import { apiData, isPlainObject } from '../../../src/lib/commander/apiShape';
 
 const STATUS_CONFIG = {
-  new: { label: 'New', dot: 'bg-blue-500', badge: 'bg-blue-500/20 text-blue-300 border-blue-500/40', textColor: 'text-blue-400' },
+  new: { label: 'New', dot: 'bg-[#1054AE]', badge: 'bg-[#1054AE]/20 text-[#F2F7FF] border-[#1054AE]/40', textColor: 'text-[#BDD0E2]' },
   contacted: { label: 'Contacted', dot: 'bg-[#1054AE]', badge: 'bg-[#1054AE]/20 text-[#F2F7FF] border-[#1054AE]/40', textColor: 'text-[#F2F7FF]' },
   demo_scheduled: { label: 'Demo Scheduled', dot: 'bg-[#1054AE]', badge: 'bg-[#1054AE]/20 text-[#F2F7FF] border-[#1054AE]/40', textColor: 'text-[#F2F7FF]' },
   demo_completed: { label: 'Demo Completed', dot: 'bg-[#1054AE]', badge: 'bg-[#1054AE]/20 text-[#F2F7FF] border-[#1054AE]/40', textColor: 'text-[#F2F7FF]' },
-  negotiating: { label: 'Negotiating', dot: 'bg-blue-400', badge: 'bg-blue-400/20 text-blue-200 border-blue-400/40', textColor: 'text-blue-300' },
+  negotiating: { label: 'Negotiating', dot: 'bg-[#1054AE]', badge: 'bg-[#1054AE]/20 text-[#F2F7FF] border-[#1054AE]/40', textColor: 'text-[#BDD0E2]' },
   signed: { label: 'Signed', dot: 'bg-[#1054AE]', badge: 'bg-[#1054AE]/20 text-[#F2F7FF] border-[#1054AE]/40', textColor: 'text-[#F2F7FF]' },
   setup: { label: 'In Setup', dot: 'bg-[#1054AE]', badge: 'bg-[#1054AE]/20 text-[#F2F7FF] border-[#1054AE]/40', textColor: 'text-[#F2F7FF]' },
   live: { label: 'Live', dot: 'bg-[#1054AE]', badge: 'bg-[#1054AE]/20 text-[#F2F7FF] border-[#1054AE]/40', textColor: 'text-[#F2F7FF]' },
