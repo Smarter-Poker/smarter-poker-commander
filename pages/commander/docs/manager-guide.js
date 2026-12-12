@@ -111,13 +111,15 @@ const GUIDE_SECTIONS = [
     icon: AlertTriangle,
     content: [
       {
-        title: 'Needs Attention And Phone Alert Switches',
+        title: 'Needs Attention, Phone Alerts, SMS Escalation And Floor Permissions',
         steps: [
-          'Settings, Waitlist & Floor, Needs Attention Alerts: Turn Push Due, Table Tablets, Clocks Running And Urgent Call Phone Alerts On Or Off For This Room',
-          'Floor Calls, Dealer Coverage And Must-Move Are Always Shown',
-          'Urgent Call Phone Alerts Page On-Shift Floor Staff After 1 Minute And Managers And Owners Once After 3 Minutes. They Stay Quiet While The Room Is Closed',
+          'Settings, Waitlist & Floor, Needs Attention Alerts: Turn Push Due, Table Tablets, Clocks Running, Urgent Call Phone Alerts, SMS Fallback On Escalation And Delegate Escalations To On-Duty Managers First On Or Off For This Room',
+          'Floor Calls, Dealer Coverage, Open Maintenance Issues And Must-Move Surface Automatically. Run Test Floor Readiness From Settings Or Table Tablets Before Opening To Verify API Latency, Realtime WebSocket, Web Push And Paired Tablet Health In 10 Seconds',
+          'Urgent Call Phone Alerts Page On-Shift Floor Staff After 1 Minute And Escalate After 3 Minutes (To Clocked-In Managers First Before Off-Shift Owners, With Optional SMS Fallback If No Push Reaches Anyone). Staff Can Set Personal Quiet Hours On Floor Calls',
+          'Use Floor Role Permissions In Settings To Customize Which Floor Actions Brush / Runner, Floor Lead, Dual-Rate And Manager Roles Can Perform',
+          'Revoke Or Reassign A Single Lost Or Broken Tablet On Table Tablets Without Disconnecting The Rest Of The Room',
         ],
-        tip: 'Staff Only Receive Phone Alerts After Tapping Get Phone Alerts On Floor Calls On Their Own Phone.',
+        tip: 'Staff Only Receive Phone Alerts After Tapping Get Phone Alerts On Floor Calls On Their Own Phone (iPhones Require Adding The Site To The Home Screen First).',
       },
       {
         title: 'Earned Rewards Tiers',
@@ -128,11 +130,11 @@ const GUIDE_SECTIONS = [
         ],
       },
       {
-        title: 'Floor Shift Report, Table History And Closing',
+        title: 'Floor Shift Report, Table History Export And Closing',
         steps: [
-          'Staff Activity, Floor Shift Report: Calls, Time To Claim And Resolve, Dealer Pushes On Time, Must-Move Fill Times And Occupancy By Hour, With CSV Export',
-          'Table History Shows Everything That Happened At One Table In Time Order: Games, Dealers, Calls, Holds, Moves And Sessions',
-          'Close Day Lists Everything Still Open Before The Room Closes, With A Link To Clear Each Item',
+          'Staff Activity, Floor Shift Report: Calls, Time To Claim And Resolve, Dealer Pushes On Time, Per-Dealer Breakdown, 4-Week Same-Weekday Trends, Must-Move Fill Times And Occupancy By Hour, With CSV And Print Export',
+          'Table History Shows Everything That Happened At One Table In Time Order (Games, Dealers, Calls, Holds, Moves, Maintenance And Sessions) With One-Click CSV And Printable Dispute Export',
+          'Open Room Wizard Verifies Presets, Tablets And Clocked-In Certified Dealers; Close Day Lists Everything Still Open Before The Room Closes',
         ],
       },
     ],

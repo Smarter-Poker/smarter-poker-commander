@@ -15,6 +15,7 @@ import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { loadVenueSettings } from '../../src/lib/commander/venueSettings';
 import { resolveFloorCallReason } from '../../src/lib/commander/floorCallCategories';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { pruneCallFillMap } from './floor/call-fill-status';
 
 let _supabase = null;
 function getSupabase() {
@@ -146,13 +147,72 @@ export default async function handler(req, res) {
           }
         }
 
-        const enriched = rows.map(row => ({
-          ...row,
-          claimed_by_me: Boolean(row.responded_by && String(row.responded_by) === String(staffResult.id || staffResult.user_id || staffResult.linked_user_id)),
-          responded_by_name: row.responded_by
-            ? (staffNameMap[row.responded_by] || (UUID_RE.test(String(row.responded_by)) ? 'Floor Staff' : String(row.responded_by)))
-            : null,
-        }));
+        // Attach floor-to-cage chip fill handoff metadata on chip-fill / buy-in calls
+        let floorCallFillsMap = {};
+        let cashierTickets = [];
+        const hasFillCalls = rows.some((r) => r && (r.reason === 'chip_fill' || r.reason === 'buyin'));
+        if (hasFillCalls) {
+          try {
+            const { data: fillSettingsRow, error: fillSettingsErr } = await getSupabase()
+              .from('commander_venue_settings')
+              .select('desk_customization')
+              .eq('venue_id', effectiveVenueId)
+              .maybeSingle();
+            if (fillSettingsErr) {
+              console.warn('Floor calls fill status lookup warning (non-critical):', fillSettingsErr?.message || fillSettingsErr);
+            } else if (fillSettingsRow?.desk_customization && typeof fillSettingsRow.desk_customization === 'object') {
+              floorCallFillsMap = pruneCallFillMap(fillSettingsRow.desk_customization.floor_call_fills);
+              if (Array.isArray(fillSettingsRow.desk_customization.tc_config?.chip_fills)) {
+                cashierTickets = fillSettingsRow.desk_customization.tc_config.chip_fills;
+              }
+            }
+          } catch (fillLookupErr) {
+            console.warn('Floor calls fill status lookup warning (non-critical):', fillLookupErr?.message || fillLookupErr);
+          }
+        }
+
+        const resolveFillStatus = (row) => {
+          const linked = floorCallFillsMap[String(row.id)] || null;
+          if (linked) {
+            const ticket = linked.fill_id
+              ? cashierTickets.find((t) => t && String(t.id) === String(linked.fill_id))
+              : null;
+            return {
+              ...linked,
+              ...(ticket ? {
+                ticket_number: ticket.ticket_number || null,
+                cashier_status: ticket.status || null,
+                amount: linked.amount ?? ticket.amount ?? null,
+                runner_name: linked.runner_name || ticket.runner_name || null,
+              } : {}),
+            };
+          }
+          if (row.reason === 'chip_fill') {
+            return {
+              call_id: String(row.id),
+              table_number: row.table_number ?? null,
+              stage: 'requested',
+              amount: null,
+              fill_id: null,
+              runner_name: null,
+              note: '',
+              updated_at: row.created_at || null,
+            };
+          }
+          return null;
+        };
+
+        const enriched = rows.map(row => {
+          const fillStatus = hasFillCalls ? resolveFillStatus(row) : null;
+          return {
+            ...row,
+            claimed_by_me: Boolean(row.responded_by && String(row.responded_by) === String(staffResult.id || staffResult.user_id || staffResult.linked_user_id)),
+            responded_by_name: row.responded_by
+              ? (staffNameMap[row.responded_by] || (UUID_RE.test(String(row.responded_by)) ? 'Floor Staff' : String(row.responded_by)))
+              : null,
+            ...(fillStatus ? { fill_status: fillStatus } : {}),
+          };
+        });
 
         return res.status(200).json({ success: true, data: enriched });
       }

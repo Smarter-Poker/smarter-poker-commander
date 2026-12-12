@@ -15,9 +15,11 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   ArrowRightLeft, Loader2, RefreshCw, Users, Unlink, Link2,
   CheckCircle2, AlertTriangle, Crown, ArrowRight,
-  Hash, List, ChevronRight, Bell, Armchair
+  Hash, List, ChevronRight, Bell, Armchair,
+  Clock, ArrowUp, ArrowDown, Plus, X, WifiOff, Send
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { useFocusParam } from '../../src/lib/commander/useFocusParam';
 import { busEmit } from '../../src/engine/EventBus';
@@ -62,6 +64,18 @@ function ordinal(n) {
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
 }
 
+function formatGraceCountdown(expiresAt, nowMs) {
+  if (!expiresAt || !nowMs) return { expired: false, label: '--:--', remainingMs: null };
+  const expMs = Date.parse(expiresAt);
+  if (!Number.isFinite(expMs)) return { expired: false, label: '--:--', remainingMs: null };
+  const diff = expMs - nowMs;
+  if (diff <= 0) return { expired: true, label: '00:00', remainingMs: 0 };
+  const totalSec = Math.ceil(diff / 1000);
+  const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
+  const secs = String(totalSec % 60).padStart(2, '0');
+  return { expired: false, label: `${mins}:${secs}`, remainingMs: diff };
+}
+
 export default function MustMoveManager() {
   const router = useRouter();
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
@@ -88,10 +102,40 @@ export default function MustMoveManager() {
   const [chainReview, setChainReview] = useState(null);
   const [chainLoading, setChainLoading] = useState(false);
 
-  // Hydration-safe live timer for elapsed seated minutes
+  // Wave 2: Notify + Grace Countdown, Feeder Priority, Room-Wide Table-Change Queue, Online Auto-Reconcile
+  const [activeView, setActiveView] = useState('all'); // 'all' | 'chains' | 'table_changes'
+  useEffect(() => {
+    const qTab = typeof router.query?.tab === 'string' ? router.query.tab.trim().toLowerCase() : '';
+    if (qTab === 'changes' || qTab === 'table_changes') {
+      setActiveView('table_changes');
+    } else if (qTab === 'chains') {
+      setActiveView('chains');
+    }
+  }, [router.query?.tab]);
+  const [settingsByGame, setSettingsByGame] = useState({});
+  const [graceMinutesByGame, setGraceMinutesByGame] = useState({});
+  const [sendSmsByGame, setSendSmsByGame] = useState({});
+  const [notifyLoadingGame, setNotifyLoadingGame] = useState(null);
+  const [priorityLoadingKey, setPriorityLoadingKey] = useState(null);
+  const [tableChangeQueue, setTableChangeQueue] = useState([]);
+  const [recentTableChanges, setRecentTableChanges] = useState([]);
+  const [showTableChangeHistory, setShowTableChangeHistory] = useState(false);
+  const [tcForm, setTcForm] = useState({
+    player_name: '',
+    from_table: '',
+    to_table: '',
+    game_type: 'NLH',
+    stakes: '1/3',
+    notes: '',
+  });
+  const [tcSubmitting, setTcSubmitting] = useState(false);
+  const [tcActionId, setTcActionId] = useState(null);
+  const [reconcileState, setReconcileState] = useState(null); // null | { status: 'interrupted' | 'reconciling' | 'confirmed' }
+
+  // Hydration-safe 1-second live timer for elapsed seated minutes & grace countdowns
   useEffect(() => {
     setNowMs(Date.now());
-    const iv = setInterval(() => setNowMs(Date.now()), 30000);
+    const iv = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(iv);
   }, []);
 
@@ -120,16 +164,37 @@ export default function MustMoveManager() {
   const { succeed: markGood, fail: markStale } = lastGood;
 
   const fetchData = useCallback(async (signal, silent = false) => {
-    if (!venueId) return;
+    if (!venueId) return null;
     if (!silent) setLoading(true);
     try {
       const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
-      const res = await commanderFetch(`/api/commander/games/must-move-status?venue_id=${venueId}`, fetchOpts);
+      const [res, priorityRes, tcRes] = await Promise.all([
+        commanderFetch(`/api/commander/games/must-move-status?venue_id=${venueId}`, fetchOpts),
+        commanderFetch(`/api/commander/games/must-move-priority?venue_id=${venueId}`, fetchOpts).catch(() => null),
+        commanderFetch(`/api/commander/floor/table-changes?venue_id=${venueId}`, fetchOpts).catch(() => null),
+      ]);
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
-        if (markStale()) return;
+        if (markStale()) return null;
         setLoadError(extractApiError(json, `Failed To Load Must-Move Data (${res.status})`));
-        return;
+        return null;
+      }
+      if (priorityRes && priorityRes.ok) {
+        const pJson = await priorityRes.json().catch(() => ({}));
+        if (pJson?.success) {
+          const pData = apiData(pJson);
+          if (pData?.settings_by_game && typeof pData.settings_by_game === 'object') {
+            setSettingsByGame(pData.settings_by_game);
+          }
+        }
+      }
+      if (tcRes && tcRes.ok) {
+        const tcJson = await tcRes.json().catch(() => ({}));
+        if (tcJson?.success) {
+          const tcData = apiData(tcJson);
+          setTableChangeQueue(Array.isArray(tcData?.active_requests) ? tcData.active_requests : []);
+          setRecentTableChanges(Array.isArray(tcData?.recent_history) ? tcData.recent_history : []);
+        }
       }
       const payload = apiData(json);
       if (payload && typeof payload === 'object') {
@@ -138,12 +203,14 @@ export default function MustMoveManager() {
         markGood();
         return payload;
       }
+      return null;
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn(err);
-        if (markStale()) return;
+        if (markStale()) return null;
         setLoadError('Network Error Loading Must-Move Games');
       }
+      return null;
     } finally {
       if (!silent) setLoading(false);
     }
@@ -295,6 +362,7 @@ export default function MustMoveManager() {
       }
       setMessage({ type: 'success', text: apiData(json)?.message || 'Player Moved Successfully' });
       finishFloorOperation(venueId, 'move');
+      setReconcileState(null);
       // Reset selections for this game
       setTargetSeatByGame(prev => ({ ...prev, [mustMoveGameId]: null }));
       setSelectedPlayerByGame(prev => ({ ...prev, [mustMoveGameId]: null }));
@@ -303,6 +371,7 @@ export default function MustMoveManager() {
       broadcastChange('tables');
     } catch (err) {
       console.warn(err);
+      setReconcileState({ status: 'interrupted' });
       setMessage({ type: 'error', text: 'Network Error Moving Player' });
     } finally {
       setMoveLoading(null);
@@ -333,6 +402,7 @@ export default function MustMoveManager() {
         return;
       }
       finishFloorOperation(venueId, 'decline');
+      setReconcileState(null);
       const nextCandidate = apiData(json)?.next_candidate;
       const nextName = nextCandidate?.player_name;
       setMessage({
@@ -347,6 +417,7 @@ export default function MustMoveManager() {
       broadcastChange('tables');
     } catch (err) {
       console.warn(err);
+      setReconcileState({ status: 'interrupted' });
       setMessage({ type: 'error', text: 'Network Error Recording Must-Move Decline' });
     } finally {
       setMoveLoading(null);
@@ -398,6 +469,7 @@ export default function MustMoveManager() {
         return;
       }
       finishFloorOperation(venueId, 'chain');
+      setReconcileState(null);
       setChainReview(null);
       setMessage({ type: 'success', text: apiData(json)?.message || 'Chain Moved' });
       await fetchData(undefined, true);
@@ -405,9 +477,197 @@ export default function MustMoveManager() {
       broadcastChange('tables');
     } catch (err) {
       console.warn(err);
+      setReconcileState({ status: 'interrupted' });
       setMessage({ type: 'error', text: 'Network Error Moving The Chain. Review It Again To Retry.' });
     } finally {
       setChainLoading(false);
+    }
+  };
+
+  // Online event auto-reconcile when a transfer/decline/notify write drops mid-network
+  useEffect(() => {
+    if (typeof window === 'undefined' || !reconcileState || reconcileState.status === 'confirmed') return;
+    const handleOnline = async () => {
+      setReconcileState({ status: 'reconciling' });
+      const fresh = await fetchData(undefined, true);
+      if (fresh) setReconcileState({ status: 'confirmed' });
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [reconcileState, fetchData]);
+
+  // Notify Must-Move player with configurable grace window and optional SMS
+  const notifyMustMovePlayer = async (game, seat, destinationTableNumber) => {
+    if (!game?.id || !seat || !destinationTableNumber || notifyLoadingGame) return;
+    setNotifyLoadingGame(game.id);
+    try {
+      const graceMinutes = Number(graceMinutesByGame[game.id]) || 5;
+      const sendSms = Boolean(sendSmsByGame[game.id]);
+      const res = await commanderFetch(`/api/commander/games/${encodeURIComponent(game.id)}/must-move-notify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          player_name: seat.player_name || 'Player',
+          seat_number: seat.seat_number,
+          seat_id: seat.id,
+          player_id: seat.player_id || null,
+          destination_table: destinationTableNumber,
+          grace_minutes: graceMinutes,
+          send_sms: sendSms,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setMessage({ type: 'error', text: extractApiError(json, `Failed To Notify Player (${res.status})`) });
+        return;
+      }
+      setReconcileState(null);
+      const payload = apiData(json);
+      if (payload?.must_move_notice) {
+        setSettingsByGame((prev) => ({
+          ...prev,
+          [String(game.id)]: {
+            ...(prev[String(game.id)] || {}),
+            must_move_notice: payload.must_move_notice,
+          },
+        }));
+      }
+      const smsNote = sendSms && !payload?.sms_sent && payload?.reason ? ` (${payload.reason})` : '';
+      setMessage({
+        type: 'success',
+        text: `${payload?.message || 'Player Notified'}${smsNote}`,
+      });
+      await fetchData(undefined, true);
+      broadcastChange('games');
+    } catch (err) {
+      console.warn(err);
+      setReconcileState({ status: 'interrupted' });
+      setMessage({ type: 'error', text: 'Network Error Notifying Player' });
+    } finally {
+      setNotifyLoadingGame(null);
+    }
+  };
+
+  // Reorder feeder chain priority (Move Up / Move Down)
+  const reorderFeederPriority = async (mainGameId, currentOrderedFeeders, feederIndex, direction, groupKey) => {
+    if (!mainGameId || priorityLoadingKey) return;
+    const targetIdx = direction === 'up' ? feederIndex - 1 : feederIndex + 1;
+    if (targetIdx < 0 || targetIdx >= currentOrderedFeeders.length) return;
+    const nextOrder = currentOrderedFeeders.slice();
+    const tmp = nextOrder[targetIdx];
+    nextOrder[targetIdx] = nextOrder[feederIndex];
+    nextOrder[feederIndex] = tmp;
+    const orderedIds = nextOrder.map((g) => g.id);
+
+    setPriorityLoadingKey(groupKey);
+    try {
+      const res = await commanderFetch('/api/commander/games/must-move-priority', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          main_game_id: mainGameId,
+          ordered_feeder_ids: orderedIds,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setMessage({ type: 'error', text: extractApiError(json, `Failed To Reorder Priority (${res.status})`) });
+        return;
+      }
+      setReconcileState(null);
+      setSettingsByGame((prev) => {
+        const next = { ...prev };
+        orderedIds.forEach((fid, i) => {
+          next[String(fid)] = { ...(next[String(fid)] || {}), must_move_priority: i + 1 };
+        });
+        return next;
+      });
+      setMessage({ type: 'success', text: apiData(json)?.message || 'Must-Move Feeder Priority Updated' });
+      await fetchData(undefined, true);
+      broadcastChange('games');
+    } catch (err) {
+      console.warn(err);
+      setReconcileState({ status: 'interrupted' });
+      setMessage({ type: 'error', text: 'Network Error Updating Feeder Priority' });
+    } finally {
+      setPriorityLoadingKey(null);
+    }
+  };
+
+  // Room-wide Table-Change Request Queue actions
+  const submitTableChangeRequest = async (e) => {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    if (tcSubmitting) return;
+    const playerName = tcForm.player_name.trim();
+    const fromTable = Number(tcForm.from_table);
+    const toTable = tcForm.to_table.trim() ? Number(tcForm.to_table) : null;
+    if (!playerName || !Number.isInteger(fromTable) || fromTable < 1) {
+      setMessage({ type: 'error', text: 'Enter Player Name And Valid Origin Table Number' });
+      return;
+    }
+    setTcSubmitting(true);
+    try {
+      const res = await commanderFetch('/api/commander/floor/table-changes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          player_name: playerName,
+          from_table: fromTable,
+          to_table: toTable,
+          game_type: tcForm.game_type.trim() || 'NLH',
+          stakes: tcForm.stakes.trim() || '1/3',
+          notes: tcForm.notes.trim() || undefined,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setMessage({ type: 'error', text: extractApiError(json, `Failed To Add Table-Change Request (${res.status})`) });
+        return;
+      }
+      const payload = apiData(json);
+      if (Array.isArray(payload?.active_requests)) setTableChangeQueue(payload.active_requests);
+      if (Array.isArray(payload?.recent_history)) setRecentTableChanges(payload.recent_history);
+      setTcForm((prev) => ({ ...prev, player_name: '', from_table: '', to_table: '', notes: '' }));
+      setReconcileState(null);
+      setMessage({ type: 'success', text: payload?.message || 'Table-Change Request Added' });
+      broadcastChange('tables');
+    } catch (err) {
+      console.warn(err);
+      setReconcileState({ status: 'interrupted' });
+      setMessage({ type: 'error', text: 'Network Error Adding Table-Change Request' });
+    } finally {
+      setTcSubmitting(false);
+    }
+  };
+
+  const updateTableChangeRequest = async (id, action) => {
+    if (!id || tcActionId) return;
+    setTcActionId(id);
+    try {
+      const res = await commanderFetch('/api/commander/floor/table-changes', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, id, action }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setMessage({ type: 'error', text: extractApiError(json, `Failed To Update Table-Change Request (${res.status})`) });
+        return;
+      }
+      const payload = apiData(json);
+      if (Array.isArray(payload?.active_requests)) setTableChangeQueue(payload.active_requests);
+      if (Array.isArray(payload?.recent_history)) setRecentTableChanges(payload.recent_history);
+      setReconcileState(null);
+      setMessage({ type: 'success', text: payload?.message || 'Table-Change Queue Updated' });
+      broadcastChange('tables');
+    } catch (err) {
+      console.warn(err);
+      setReconcileState({ status: 'interrupted' });
+      setMessage({ type: 'error', text: 'Network Error Updating Table-Change Queue' });
+    } finally {
+      setTcActionId(null);
     }
   };
 
@@ -472,6 +732,58 @@ export default function MustMoveManager() {
         {/* Load Error Banner */}
         <FloorDataStatus lastGood={lastGood} onRetry={() => fetchData(undefined, true)} />
 
+        {/* Online Auto-Reconcile Banner */}
+        {reconcileState && (
+          <div
+            role="status"
+            style={{
+              margin: '12px 16px 0',
+              padding: '12px 16px',
+              borderRadius: 12,
+              background: reconcileState.status === 'confirmed' ? 'rgba(90,169,255,0.14)' : 'rgba(34,211,238,0.12)',
+              border: `1px solid ${reconcileState.status === 'confirmed' ? 'rgba(90,169,255,0.45)' : 'rgba(34,211,238,0.45)'}`,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, color: reconcileState.status === 'confirmed' ? '#86DAFF' : '#22D3EE' }}>
+              {reconcileState.status === 'confirmed' ? <CheckCircle2 size={16} /> : <WifiOff size={16} />}
+              <span>
+                {reconcileState.status === 'confirmed'
+                  ? 'Connection Restored - Must-Move State Confirmed'
+                  : 'Connection Interrupted - Confirming Whether Action Landed...'}
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={async () => {
+                  setReconcileState({ status: 'reconciling' });
+                  const fresh = await fetchData(undefined, true);
+                  if (fresh) setReconcileState(null);
+                }}
+                className="min-h-[44px] px-3 text-xs font-bold"
+              >
+                Reconcile Now
+              </SatinButton>
+              {reconcileState.status === 'confirmed' && (
+                <SatinButton
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setReconcileState(null)}
+                  className="min-h-[44px] px-3 text-xs font-bold"
+                >
+                  Dismiss
+                </SatinButton>
+              )}
+            </div>
+          </div>
+        )}
+
         {loadError && !loading && (
           <div style={{
             margin: '12px 16px 0', padding: '14px 16px', borderRadius: 12,
@@ -501,6 +813,34 @@ export default function MustMoveManager() {
           </div>
         ) : (
           <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 18 }}>
+
+            {/* View Switcher Tabs: Unified Desk / Must-Move Chains / Table-Change Requests */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }} role="group" aria-label="Must-Move And Table-Change Views">
+              <SatinChip
+                selected={activeView === 'all'}
+                onClick={() => setActiveView('all')}
+                className="min-h-[44px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <ArrowRightLeft size={14} />
+                <span>Unified Desk</span>
+              </SatinChip>
+              <SatinChip
+                selected={activeView === 'chains'}
+                onClick={() => setActiveView('chains')}
+                className="min-h-[44px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <Crown size={14} />
+                <span>Must-Move Chains ({groups.length})</span>
+              </SatinChip>
+              <SatinChip
+                selected={activeView === 'table_changes'}
+                onClick={() => setActiveView('table_changes')}
+                className="min-h-[44px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <List size={14} />
+                <span>Table-Change Requests ({tableChangeQueue.length})</span>
+              </SatinChip>
+            </div>
 
             {/* ── Move Ready Auto-Alert Banner (P1-16) ── */}
             {moveAlerts.length > 0 && (
@@ -561,10 +901,25 @@ export default function MustMoveManager() {
             </div>
 
             {/* ── Must-Move Groups ── */}
-            {groups.length > 0 ? orderedGroups.map((group, gi) => {
-              const chain = Array.isArray(group.chain) ? group.chain : (Array.isArray(group.all) ? group.all : []);
+            {activeView !== 'table_changes' && (groups.length > 0 ? orderedGroups.map((group, gi) => {
+              const rawChain = Array.isArray(group.chain) ? group.chain : (Array.isArray(group.all) ? group.all : []);
+              const mainGame = group.main || rawChain[0] || null;
+              const rawFeeders = mainGame
+                ? rawChain.filter((g) => String(g.id) !== String(mainGame.id))
+                : rawChain.slice(1);
+              const orderedFeeders = rawFeeders
+                .slice()
+                .sort((a, b) => {
+                  const pa = settingsByGame[String(a.id)]?.must_move_priority;
+                  const pb = settingsByGame[String(b.id)]?.must_move_priority;
+                  const hasA = Number.isInteger(pa);
+                  const hasB = Number.isInteger(pb);
+                  if (hasA && hasB && pa !== pb) return pa - pb;
+                  if (hasA !== hasB) return hasA ? -1 : 1;
+                  return (a.chain_position ?? 99) - (b.chain_position ?? 99);
+                });
+              const chain = mainGame ? [mainGame, ...orderedFeeders] : rawChain;
               const unlinkedGames = Array.isArray(group.unlinked) ? group.unlinked : [];
-              const mainGame = group.main || chain[0] || null;
               const gameLabel = `${GAME_LABELS[group.game_type] || String(group.game_type || '').toUpperCase()} ${group.stakes || ''}`.trim();
               const chainPlan = planMustMoveChain(group);
               const reviewing = chainReview?.groupKey === group.key ? chainReview : null;
@@ -708,6 +1063,12 @@ export default function MustMoveManager() {
                         : (gameSeats[0]?.id || null);
                       const chosenPlayer = gameSeats.find(s => String(s.id) === String(chosenSeatId)) || gameSeats[0] || null;
                       const canMove = isLinked && targetOpenSeats > 0 && gameSeats.length > 0 && targetGame;
+                      const feederIdx = !isMain ? orderedFeeders.findIndex((f) => String(f.id) === String(game.id)) : -1;
+                      const gameSettings = settingsByGame[String(game.id)] || {};
+                      const activeNotice = gameSettings.must_move_notice || null;
+                      const graceStatus = activeNotice ? formatGraceCountdown(activeNotice.expires_at, nowMs) : null;
+                      const selectedGrace = Number(graceMinutesByGame[game.id]) || 5;
+                      const selectedSendSms = Boolean(sendSmsByGame[game.id]);
 
                       return (
                         <div key={game.id} style={{ display: 'flex', alignItems: 'stretch', flexShrink: 0 }}>
@@ -978,6 +1339,121 @@ export default function MustMoveManager() {
                                   </button>
                                 )}
 
+                                {/* Live Grace Countdown Badge */}
+                                {activeNotice && graceStatus && (
+                                  <div
+                                    role="status"
+                                    style={{
+                                      padding: '8px 10px',
+                                      borderRadius: 8,
+                                      background: graceStatus.expired ? 'rgba(239,68,68,0.16)' : 'rgba(34,211,238,0.12)',
+                                      border: `1px solid ${graceStatus.expired ? 'rgba(239,68,68,0.5)' : 'rgba(34,211,238,0.45)'}`,
+                                      color: graceStatus.expired ? '#FCA5A5' : '#22D3EE',
+                                      fontSize: 11,
+                                      fontWeight: 800,
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      gap: 2,
+                                    }}
+                                  >
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                      {graceStatus.expired ? <AlertTriangle size={13} /> : <Clock size={13} />}
+                                      <span>
+                                        {graceStatus.expired
+                                          ? 'Grace Expired - Stalled Move'
+                                          : `Grace Countdown: ${graceStatus.label} Remaining`}
+                                      </span>
+                                    </div>
+                                    <div style={{ fontSize: 11, fontWeight: 600, color: '#BDD0E2' }}>
+                                      {activeNotice.player_name} (S{activeNotice.seat_number}) → Table {activeNotice.destination_table}
+                                      {activeNotice.sms_sent ? ' · SMS Sent' : ''}
+                                    </div>
+                                  </div>
+                                )}
+
+                                {/* Notify Player + Grace Window + Optional SMS */}
+                                {isLinked && chosenPlayer && targetGame && (
+                                  <div style={{
+                                    padding: '8px 10px',
+                                    borderRadius: 8,
+                                    background: '#061220',
+                                    border: '1px solid #2A4560',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: 6,
+                                  }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                      <label htmlFor={`grace-${game.id}`} style={{ fontSize: 11, fontWeight: 700, color: '#9FB3C8', whiteSpace: 'nowrap' }}>
+                                        Grace:
+                                      </label>
+                                      <select
+                                        id={`grace-${game.id}`}
+                                        aria-label={`Grace Window For Table ${game.table_number}`}
+                                        value={selectedGrace}
+                                        onChange={(e) => setGraceMinutesByGame((prev) => ({ ...prev, [game.id]: Number(e.target.value) }))}
+                                        style={{
+                                          flex: 1, minHeight: 44, padding: '0 8px', borderRadius: 6,
+                                          background: '#0A1829', border: '1px solid #3A5873', color: '#F2F7FF',
+                                          fontSize: 12, fontWeight: 700,
+                                        }}
+                                      >
+                                        <option value={3}>3 Minutes</option>
+                                        <option value={5}>5 Minutes (Default)</option>
+                                        <option value={10}>10 Minutes</option>
+                                        <option value={15}>15 Minutes</option>
+                                      </select>
+                                    </div>
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 600, color: '#BDD0E2', cursor: 'pointer', minHeight: 44 }}>
+                                      <input
+                                        type="checkbox"
+                                        checked={selectedSendSms}
+                                        onChange={(e) => setSendSmsByGame((prev) => ({ ...prev, [game.id]: e.target.checked }))}
+                                        style={{ width: 16, height: 16 }}
+                                      />
+                                      <span>Send SMS If Phone On File</span>
+                                    </label>
+                                    <SatinButton
+                                      variant="secondary"
+                                      size="sm"
+                                      disabled={notifyLoadingGame === game.id}
+                                      onClick={() => notifyMustMovePlayer(game, chosenPlayer, targetGame.table_number)}
+                                      className="w-full min-h-[44px] px-3 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                                    >
+                                      {notifyLoadingGame === game.id ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+                                      <span>Notify Player</span>
+                                    </SatinButton>
+                                  </div>
+                                )}
+
+                                {/* Feeder Priority Reorder (When Main Has 2+ Feeders) */}
+                                {orderedFeeders.length >= 2 && feederIdx >= 0 && mainGame && (
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                    <span style={{ fontSize: 11, fontWeight: 700, color: '#9FB3C8', marginRight: 'auto' }}>
+                                      Feeder Priority #{feederIdx + 1}
+                                    </span>
+                                    <SatinButton
+                                      variant="ghost"
+                                      size="sm"
+                                      disabled={feederIdx === 0 || priorityLoadingKey === group.key}
+                                      onClick={() => reorderFeederPriority(mainGame.id, orderedFeeders, feederIdx, 'up', group.key)}
+                                      aria-label={`Move Table ${game.table_number} Priority Up`}
+                                      className="min-h-[44px] px-2.5 text-xs font-bold inline-flex items-center gap-1"
+                                    >
+                                      <ArrowUp size={13} /> Move Up
+                                    </SatinButton>
+                                    <SatinButton
+                                      variant="ghost"
+                                      size="sm"
+                                      disabled={feederIdx === orderedFeeders.length - 1 || priorityLoadingKey === group.key}
+                                      onClick={() => reorderFeederPriority(mainGame.id, orderedFeeders, feederIdx, 'down', group.key)}
+                                      aria-label={`Move Table ${game.table_number} Priority Down`}
+                                      className="min-h-[44px] px-2.5 text-xs font-bold inline-flex items-center gap-1"
+                                    >
+                                      <ArrowDown size={13} /> Move Down
+                                    </SatinButton>
+                                  </div>
+                                )}
+
                                 {/* Secondary Controls: Promote Main + Unlink */}
                                 <div style={{ display: 'flex', gap: 6 }}>
                                   {mainGame && (
@@ -1116,10 +1592,243 @@ export default function MustMoveManager() {
                 </p>
                 <Link href="/commander/open-game" className="inline-flex mt-4 rounded-lg bg-[#0C55C0] px-4 py-3 text-white font-semibold">Open Cash Game</Link>
               </div>
+            ))}
+
+            {/* ── Room-Wide Table-Change Request Queue ── */}
+            {activeView !== 'chains' && (
+              <SatinPanel as="section" depth="raised" aria-label="Room-Wide Table-Change Requests" style={{ padding: 16 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15, fontWeight: 800, color: '#F2F7FF' }}>
+                      <ArrowRightLeft size={16} color="#86DAFF" />
+                      <span>Table-Change Requests ({tableChangeQueue.length})</span>
+                    </div>
+                    <div style={{ fontSize: 12, color: '#9FB3C8', marginTop: 2 }}>
+                      Unified Desk For Seated Players Requesting A Move To Another Table In The Room.
+                    </div>
+                  </div>
+                  {recentTableChanges.length > 0 && (
+                    <SatinButton
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setShowTableChangeHistory((prev) => !prev)}
+                      className="min-h-[44px] px-3 text-xs font-bold"
+                    >
+                      {showTableChangeHistory ? 'Hide Recent History' : `Recent History (${recentTableChanges.length})`}
+                    </SatinButton>
+                  )}
+                </div>
+
+                {/* Add Table-Change Request Form */}
+                <form
+                  onSubmit={submitTableChangeRequest}
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                    gap: 8,
+                    marginBottom: 14,
+                    padding: 12,
+                    borderRadius: 10,
+                    background: '#061220',
+                    border: '1px solid #2A4560',
+                  }}
+                >
+                  <input
+                    type="text"
+                    aria-label="Player Name For Table Change"
+                    placeholder="Player Name"
+                    value={tcForm.player_name}
+                    onChange={(e) => setTcForm((prev) => ({ ...prev, player_name: e.target.value }))}
+                    style={{
+                      minHeight: 44, padding: '0 10px', borderRadius: 8,
+                      background: '#0A1829', border: '1px solid #3A5873', color: '#F2F7FF', fontSize: 13,
+                    }}
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    aria-label="From Table Number"
+                    placeholder="From Table #"
+                    value={tcForm.from_table}
+                    onChange={(e) => setTcForm((prev) => ({ ...prev, from_table: e.target.value }))}
+                    style={{
+                      minHeight: 44, padding: '0 10px', borderRadius: 8,
+                      background: '#0A1829', border: '1px solid #3A5873', color: '#F2F7FF', fontSize: 13,
+                    }}
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    aria-label="Destination Table Number Optional"
+                    placeholder="To Table # (Or Any)"
+                    value={tcForm.to_table}
+                    onChange={(e) => setTcForm((prev) => ({ ...prev, to_table: e.target.value }))}
+                    style={{
+                      minHeight: 44, padding: '0 10px', borderRadius: 8,
+                      background: '#0A1829', border: '1px solid #3A5873', color: '#F2F7FF', fontSize: 13,
+                    }}
+                  />
+                  <input
+                    type="text"
+                    aria-label="Game Type For Table Change"
+                    placeholder="Game (NLH / PLO)"
+                    value={tcForm.game_type}
+                    onChange={(e) => setTcForm((prev) => ({ ...prev, game_type: e.target.value }))}
+                    style={{
+                      minHeight: 44, padding: '0 10px', borderRadius: 8,
+                      background: '#0A1829', border: '1px solid #3A5873', color: '#F2F7FF', fontSize: 13,
+                    }}
+                  />
+                  <input
+                    type="text"
+                    aria-label="Stakes For Table Change"
+                    placeholder="Stakes (1/3)"
+                    value={tcForm.stakes}
+                    onChange={(e) => setTcForm((prev) => ({ ...prev, stakes: e.target.value }))}
+                    style={{
+                      minHeight: 44, padding: '0 10px', borderRadius: 8,
+                      background: '#0A1829', border: '1px solid #3A5873', color: '#F2F7FF', fontSize: 13,
+                    }}
+                  />
+                  <input
+                    type="text"
+                    aria-label="Notes For Table Change"
+                    placeholder="Notes (Optional)"
+                    value={tcForm.notes}
+                    onChange={(e) => setTcForm((prev) => ({ ...prev, notes: e.target.value }))}
+                    style={{
+                      minHeight: 44, padding: '0 10px', borderRadius: 8,
+                      background: '#0A1829', border: '1px solid #3A5873', color: '#F2F7FF', fontSize: 13,
+                    }}
+                  />
+                  <SatinButton
+                    type="submit"
+                    variant="primary"
+                    disabled={tcSubmitting}
+                    className="min-h-[44px] px-4 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                  >
+                    {tcSubmitting ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
+                    <span>Add Request</span>
+                  </SatinButton>
+                </form>
+
+                {/* Active Table-Change Queue */}
+                {tableChangeQueue.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '20px 12px', fontSize: 13, color: '#9FB3C8' }}>
+                    No Active Table-Change Requests Right Now.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {tableChangeQueue.map((reqItem, idx) => (
+                      <SatinPanel key={reqItem.id} depth="row" style={{ padding: '10px 12px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                            <span style={{
+                              minWidth: 28, height: 28, borderRadius: 7,
+                              background: 'rgba(90,169,255,0.16)', border: '1px solid rgba(90,169,255,0.4)',
+                              color: '#86DAFF', fontSize: 12, fontWeight: 800,
+                              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                            }}>
+                              #{idx + 1}
+                            </span>
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>
+                                {reqItem.player_name}
+                              </div>
+                              <div style={{ fontSize: 12, color: '#9FB3C8', marginTop: 2 }}>
+                                <span style={{ color: '#22D3EE', fontWeight: 700 }}>
+                                  Table {reqItem.from_table} → {reqItem.to_table ? `Table ${reqItem.to_table}` : 'Any Table'}
+                                </span>
+                                {' · '}{reqItem.game_type} {reqItem.stakes}
+                                {reqItem.created_at ? ` · ${formatSeatedAgo(reqItem.created_at, nowMs)}` : ''}
+                                {reqItem.notes ? ` · ${reqItem.notes}` : ''}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <SatinButton
+                              variant="ghost"
+                              size="sm"
+                              disabled={idx === 0 || tcActionId === reqItem.id}
+                              onClick={() => updateTableChangeRequest(reqItem.id, 'move_up')}
+                              aria-label={`Move ${reqItem.player_name} Up`}
+                              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center"
+                            >
+                              <ArrowUp size={14} />
+                            </SatinButton>
+                            <SatinButton
+                              variant="ghost"
+                              size="sm"
+                              disabled={idx === tableChangeQueue.length - 1 || tcActionId === reqItem.id}
+                              onClick={() => updateTableChangeRequest(reqItem.id, 'move_down')}
+                              aria-label={`Move ${reqItem.player_name} Down`}
+                              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center"
+                            >
+                              <ArrowDown size={14} />
+                            </SatinButton>
+                            <SatinButton
+                              variant="primary"
+                              size="sm"
+                              disabled={tcActionId === reqItem.id}
+                              onClick={() => updateTableChangeRequest(reqItem.id, 'complete')}
+                              className="min-h-[44px] px-3 text-xs font-bold inline-flex items-center gap-1"
+                            >
+                              <CheckCircle2 size={13} /> Mark Moved
+                            </SatinButton>
+                            <SatinButton
+                              variant="danger"
+                              size="sm"
+                              disabled={tcActionId === reqItem.id}
+                              onClick={() => updateTableChangeRequest(reqItem.id, 'cancel')}
+                              className="min-h-[44px] px-3 text-xs font-bold inline-flex items-center gap-1"
+                            >
+                              <X size={13} /> Cancel
+                            </SatinButton>
+                          </div>
+                        </div>
+                      </SatinPanel>
+                    ))}
+                  </div>
+                )}
+
+                {/* Recent Completed / Canceled History */}
+                {showTableChangeHistory && recentTableChanges.length > 0 && (
+                  <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid #2A4560' }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#9FB3C8', marginBottom: 8 }}>
+                      Recent Completed &amp; Canceled Requests
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {recentTableChanges.slice(0, 10).map((item) => (
+                        <div
+                          key={item.id}
+                          style={{
+                            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+                            padding: '6px 10px', borderRadius: 8, background: '#061220',
+                            border: '1px solid #1E3A52', fontSize: 12, color: '#9FB3C8',
+                          }}
+                        >
+                          <span>
+                            <b style={{ color: '#F2F7FF' }}>{item.player_name}</b> · Table {item.from_table} → {item.to_table ? `Table ${item.to_table}` : 'Any Table'} ({item.game_type} {item.stakes})
+                          </span>
+                          <span style={{
+                            fontSize: 11, fontWeight: 700,
+                            color: item.status === 'completed' ? '#86DAFF' : '#F87171',
+                          }}>
+                            {item.status === 'completed' ? 'Moved' : 'Canceled'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </SatinPanel>
             )}
 
             {/* Single-Table Games */}
-            {singles.length > 0 && (
+            {activeView !== 'table_changes' && singles.length > 0 && (
               <div style={{
                 background: '#0A1829', border: '1px solid #2A4560',
                 borderRadius: 14, padding: 16

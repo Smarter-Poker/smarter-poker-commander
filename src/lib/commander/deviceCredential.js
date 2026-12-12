@@ -1,5 +1,5 @@
 /**
- * Floor device credential (2026-12-08).
+ * Floor device credential (2026-12-08; Wave 2 per-tablet & per-table revocation 2026-12-12).
  *
  * WHY THIS FILE EXISTS
  * Table tablets and kiosks sit on the floor with no staff signed in, so the
@@ -15,21 +15,24 @@
  *   payload = { v, k: kind, vn: venue_id, t: table_number|null, r: version, i: issued_at, d?: tablet_pairing_id }
  *   token   = base64url(JSON(payload)) + "." + base64url(HMAC-SHA256(key, payload part))
  *
- *   - minted only by POST /api/dealer/device-token, which requires a verified
+ *   - minted only by POST/PATCH /api/dealer/device-token, which requires a verified
  *     staff session and takes the room from that session, never the request;
  *   - bound to one room, and for a table tablet to one table number;
+ *   - carries a unique pairing id `d` (legacy tokens without `d` remain valid
+ *     and derive a stable pairing id from their SHA-256 prefix);
  *   - signed with a key derived from the one staff-session secret
  *     (auth.js deriveSessionSubkey), so there is no second secret to store;
- *   - revocable by the room: every token carries the room's credential
- *     version at issue, kept in
- *     commander_venue_settings.desk_customization.tc_config.device_credential_version
- *     (the same store as the device registry). A manager raising the version
- *     (DELETE /api/dealer/device-token) refuses every older token at once;
+ *   - revocable at three granularities inside
+ *     commander_venue_settings.desk_customization.tc_config:
+ *       1) room-wide: `device_credential_version` (DELETE without target)
+ *       2) per-table: `revoked_table_versions` (`{ [table_number]: cutoffMs }`)
+ *       3) per-device: `revoked_device_ids` (`{ [pairing_id]: isoTimestamp }`,
+ *          pruned to the active 180-day TTL window)
  *   - expires 180 days after issue.
  *
  * FAIL CLOSED
- * A token that cannot be parsed, verified or version-checked is never treated
- * as valid, and a version read that errors is "could not tell", which refuses.
+ * A token that cannot be parsed, verified or revocation-checked is never treated
+ * as valid, and a settings read that errors is "could not tell", which refuses.
  */
 import crypto from 'crypto';
 import { deriveSessionSubkey, verifyStaffSession } from './auth';
@@ -43,6 +46,10 @@ const TOKEN_VERSION = 1;
 const SUBKEY_LABEL = 'floor-device-credential-v1';
 const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 const MAX_TOKEN_LENGTH = 600;
+const MAX_REVOKED_DEVICE_IDS = 2000;
+
+const PAIRING_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
+const HEARTBEAT_DEVICE_ID_RE = /^paired-[^-]+-table-(\d+)-v(\d+)-([a-zA-Z0-9_-]{4,64})-(\d+)$/;
 
 function sign(payloadPart) {
   return crypto.createHmac('sha256', deriveSessionSubkey(SUBKEY_LABEL))
@@ -57,16 +64,92 @@ function normalizeTable(value) {
 }
 
 /**
+ * Extract the canonical pairing id (`d`) from either a raw pairing id or a
+ * commander_table_displays heartbeat device_id (`paired-<v>-table-<n>-v<r>-<d>-<i>`).
+ * Returns null if the input is not a safe pairing identifier.
+ */
+export function extractPairingId(rawDeviceId) {
+  if (typeof rawDeviceId !== 'string') return null;
+  const trimmed = rawDeviceId.trim();
+  if (!trimmed || trimmed.length > 160) return null;
+  const hb = HEARTBEAT_DEVICE_ID_RE.exec(trimmed);
+  if (hb) return hb[3];
+  return PAIRING_ID_RE.test(trimmed) ? trimmed : null;
+}
+
+/**
+ * Parse a `commander_table_displays.device_id` generated for a paired tablet.
+ */
+export function parseHeartbeatDeviceId(rawDeviceId) {
+  if (typeof rawDeviceId !== 'string') return null;
+  const m = HEARTBEAT_DEVICE_ID_RE.exec(rawDeviceId.trim());
+  if (!m) return null;
+  return {
+    table_number: Number(m[1]),
+    version: Number(m[2]),
+    pairing_id: m[3],
+    issued_at: Number(m[4]),
+  };
+}
+
+/**
+ * Prune `revoked_device_ids` to entries within the active 180-day token TTL
+ * window (expired tokens are already rejected by parseDeviceCredential).
+ */
+export function pruneRevokedDeviceIds(rawMap, now = Date.now()) {
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return {};
+  const kept = [];
+  for (const [key, value] of Object.entries(rawMap)) {
+    const cleanKey = extractPairingId(key) || (PAIRING_ID_RE.test(key) ? key : null);
+    if (!cleanKey) continue;
+    const ts = typeof value === 'number' ? value : Date.parse(String(value || ''));
+    if (!Number.isFinite(ts)) continue;
+    if (now - ts > DEVICE_CREDENTIAL_TTL_MS) continue;
+    kept.push([cleanKey, ts, new Date(ts).toISOString()]);
+  }
+  kept.sort((a, b) => b[1] - a[1]);
+  const out = {};
+  for (const [k, , iso] of kept.slice(0, MAX_REVOKED_DEVICE_IDS)) {
+    if (!(k in out)) out[k] = iso;
+  }
+  return out;
+}
+
+function normalizeRevokedTableVersions(rawMap) {
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return {};
+  const out = {};
+  for (const [rawKey, rawVal] of Object.entries(rawMap)) {
+    const t = normalizeTable(rawKey);
+    const cutoff = Number(rawVal);
+    if (t !== null && !Number.isNaN(t) && Number.isFinite(cutoff) && cutoff > 0) {
+      out[String(t)] = cutoff;
+    }
+  }
+  return out;
+}
+
+/**
  * Mint a credential. Call ONLY after the caller's staff session has been
  * verified, and pass that session's venue. Throws when the input is not a
  * credential this module would accept back, or when no secret is configured.
  */
-export function signDeviceCredential({ kind, venue_id, table_number = null, version = 0, issued_at = Date.now() }) {
+export function signDeviceCredential({
+  kind,
+  venue_id,
+  table_number = null,
+  version = 0,
+  issued_at = Date.now(),
+  pairing_id = null,
+}) {
   if (!DEVICE_KINDS.includes(kind)) throw new Error('[device-credential] unknown kind');
   if (venue_id === undefined || venue_id === null || venue_id === '') throw new Error('[device-credential] venue required');
   const table = normalizeTable(table_number);
   if (Number.isNaN(table)) throw new Error('[device-credential] invalid table');
   if (kind === 'tablet' && table === null) throw new Error('[device-credential] a tablet is bound to a table');
+  const explicitId = typeof pairing_id === 'string' && PAIRING_ID_RE.test(pairing_id.trim())
+    ? pairing_id.trim()
+    : null;
+  const resolvedPairingId = explicitId || crypto.randomBytes(8).toString('hex');
   const payload = {
     v: TOKEN_VERSION,
     k: kind,
@@ -74,7 +157,7 @@ export function signDeviceCredential({ kind, venue_id, table_number = null, vers
     t: kind === 'tablet' ? table : null,
     r: Number.isInteger(Number(version)) ? Number(version) : 0,
     i: Number(issued_at),
-    ...(kind === 'tablet' ? { d: crypto.randomBytes(8).toString('hex') } : {}),
+    d: resolvedPairingId,
   };
   const payloadPart = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   return `${payloadPart}.${sign(payloadPart)}`;
@@ -82,7 +165,7 @@ export function signDeviceCredential({ kind, venue_id, table_number = null, vers
 
 /**
  * Check a token's shape, signature and age. Does NOT check revocation (that
- * needs the room's current version; see checkDeviceCredential).
+ * needs the room's current revocation state; see checkDeviceCredential).
  * Returns { credential } or { error: <code> }.
  */
 export function parseDeviceCredential(token, now = Date.now()) {
@@ -113,6 +196,9 @@ export function parseDeviceCredential(token, now = Date.now()) {
   if (typeof payload.vn !== 'string' || !payload.vn) return { error: 'MALFORMED' };
   if (!Number.isInteger(payload.r) || payload.r < 0) return { error: 'MALFORMED' };
   if (!Number.isFinite(payload.i)) return { error: 'MALFORMED' };
+  if (payload.d !== undefined && (typeof payload.d !== 'string' || !PAIRING_ID_RE.test(payload.d))) {
+    return { error: 'MALFORMED' };
+  }
   const table = normalizeTable(payload.t);
   if (Number.isNaN(table)) return { error: 'MALFORMED' };
   if (payload.k === 'tablet' && table === null) return { error: 'MALFORMED' };
@@ -127,7 +213,7 @@ export function parseDeviceCredential(token, now = Date.now()) {
       table_number: table,
       version: payload.r,
       issued_at: payload.i,
-      // Older signed credentials acquire the same display identity on every poll.
+      // Legacy tokens without `d` derive a deterministic pairing id from the token hash.
       pairing_id: payload.d || crypto.createHash('sha256').update(token).digest('hex').slice(0, 16),
       expires_at: payload.i + DEVICE_CREDENTIAL_TTL_MS,
     },
@@ -142,10 +228,62 @@ export function deviceCredentialVersionOf(settingsRow) {
 }
 
 /**
- * Read a room's current credential version.
- * Returns { version } or { error } - an unreadable version is never "0".
+ * Extract the full revocation state (room-wide version, per-table cutoffs, and
+ * active per-device pairing ID revocations) from a commander_venue_settings row.
  */
-export async function readDeviceCredentialVersion(supabase, venueId) {
+export function deviceRevocationStateOf(settingsRow, now = Date.now()) {
+  const tc = settingsRow?.desk_customization?.tc_config;
+  return {
+    version: deviceCredentialVersionOf(settingsRow),
+    revoked_table_versions: normalizeRevokedTableVersions(tc?.revoked_table_versions),
+    revoked_device_ids: pruneRevokedDeviceIds(tc?.revoked_device_ids, now),
+  };
+}
+
+/**
+ * Evaluate whether a parsed credential is revoked under a room's revocation state.
+ * Fails closed when either input is missing.
+ * Returns { revoked: boolean, reason: 'version' | 'table' | 'device' | 'unavailable' | null }.
+ */
+export function isDeviceCredentialRevoked(credential, revocationState, now = Date.now()) {
+  if (!credential || typeof credential !== 'object' || !revocationState || typeof revocationState !== 'object') {
+    return { revoked: true, reason: 'unavailable' };
+  }
+  if (!Number.isInteger(revocationState.version) || revocationState.version < 0) {
+    return { revoked: true, reason: 'unavailable' };
+  }
+  if (credential.version !== revocationState.version) {
+    return { revoked: true, reason: 'version' };
+  }
+  if (credential.table_number !== null && credential.table_number !== undefined) {
+    const tableCutoff = Number(revocationState.revoked_table_versions?.[String(credential.table_number)]);
+    if (Number.isFinite(tableCutoff) && tableCutoff > 0 && Number(credential.issued_at) <= tableCutoff) {
+      return { revoked: true, reason: 'table' };
+    }
+  }
+  const revokedDevices = revocationState.revoked_device_ids;
+  if (revokedDevices && typeof revokedDevices === 'object') {
+    const pid = credential.pairing_id;
+    const fullHeartbeatId = credential.table_number !== null && credential.table_number !== undefined
+      ? `paired-${credential.venue_id}-table-${credential.table_number}-v${credential.version}-${pid}-${credential.issued_at}`
+      : null;
+    const rawRevoked = (pid && revokedDevices[pid]) || (fullHeartbeatId && revokedDevices[fullHeartbeatId]) || null;
+    if (rawRevoked) {
+      const revokedTs = typeof rawRevoked === 'number' ? rawRevoked : Date.parse(String(rawRevoked));
+      if (!Number.isFinite(revokedTs) || now - revokedTs <= DEVICE_CREDENTIAL_TTL_MS) {
+        return { revoked: true, reason: 'device' };
+      }
+    }
+  }
+  return { revoked: false, reason: null };
+}
+
+/**
+ * Read a room's full device revocation state.
+ * Returns { version, revoked_table_versions, revoked_device_ids, row } or { error }.
+ * An unreadable settings row fails closed (never treated as "not revoked").
+ */
+export async function readDeviceRevocationState(supabase, venueId, now = Date.now()) {
   if (venueId === undefined || venueId === null || venueId === '') return { error: new Error('venue required') };
   try {
     const { data, error } = await supabase
@@ -154,10 +292,18 @@ export async function readDeviceCredentialVersion(supabase, venueId) {
       .eq('venue_id', venueId)
       .maybeSingle();
     if (error) return { error };
-    return { version: deviceCredentialVersionOf(data), row: data || null };
+    return { ...deviceRevocationStateOf(data, now), row: data || null };
   } catch (error) {
     return { error };
   }
+}
+
+/**
+ * Read a room's current credential version (and revocation state).
+ * Returns { version, revoked_table_versions, revoked_device_ids, row } or { error }.
+ */
+export async function readDeviceCredentialVersion(supabase, venueId) {
+  return readDeviceRevocationState(supabase, venueId);
 }
 
 /**
@@ -190,6 +336,84 @@ export async function raiseDeviceCredentialVersion(supabase, venueId) {
   return { error: new Error('device credential version did not persist') };
 }
 
+/**
+ * Revoke every existing tablet credential bound to ONE table without bumping
+ * the room-wide `device_credential_version` or disconnecting other tables.
+ * Stores a monotonic issued_at cutoff in `tc_config.revoked_table_versions`.
+ * Returns { table_number, revoked_before_ms, version, row } or { error }.
+ */
+export async function revokeTableDeviceCredentials(supabase, venueId, tableNumber, { now = Date.now(), updatedBy = null } = {}) {
+  const table = normalizeTable(tableNumber);
+  if (table === null || Number.isNaN(table)) return { error: new Error('valid table number required') };
+  const tableKey = String(table);
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const current = await readDeviceRevocationState(supabase, venueId, now);
+    if (current.error) return { error: current.error };
+    const prevCutoff = Number(current.revoked_table_versions[tableKey]) || 0;
+    const cutoff = prevCutoff >= now ? prevCutoff + 1 : now;
+    const nextMap = { ...current.revoked_table_versions, [tableKey]: cutoff };
+    const saved = await patchDeskKeyIfUnchanged(supabase, {
+      venueId,
+      readRow: current.row,
+      path: ['tc_config', 'revoked_table_versions'],
+      value: nextMap,
+      updatedBy,
+    });
+    if (saved.conflict) continue;
+    if (saved.error) return { error: saved.error };
+    const after = await readDeviceRevocationState(supabase, venueId, now);
+    if (after.error) return { error: after.error };
+    if (Number(after.revoked_table_versions[tableKey]) >= cutoff) {
+      return {
+        table_number: table,
+        revoked_before_ms: after.revoked_table_versions[tableKey],
+        version: after.version,
+        row: after.row,
+      };
+    }
+  }
+  return { error: new Error('table device revocation did not persist') };
+}
+
+/**
+ * Revoke ONE specific tablet pairing ID without affecting other tablets at the
+ * same table or other tables in the room. Prunes expired (>180d) entries on
+ * write so `tc_config.revoked_device_ids` stays bounded.
+ * Returns { device_id, revoked_at, version, row } or { error }.
+ */
+export async function revokeSingleDeviceCredential(supabase, venueId, rawDeviceId, { now = Date.now(), updatedBy = null } = {}) {
+  const pairingId = extractPairingId(rawDeviceId);
+  if (!pairingId) return { error: new Error('valid device_id required') };
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const current = await readDeviceRevocationState(supabase, venueId, now);
+    if (current.error) return { error: current.error };
+    const revokedAt = new Date(now).toISOString();
+    const nextMap = pruneRevokedDeviceIds({ ...current.revoked_device_ids, [pairingId]: revokedAt }, now);
+    const saved = await patchDeskKeyIfUnchanged(supabase, {
+      venueId,
+      readRow: current.row,
+      path: ['tc_config', 'revoked_device_ids'],
+      value: nextMap,
+      updatedBy,
+    });
+    if (saved.conflict) continue;
+    if (saved.error) return { error: saved.error };
+    const after = await readDeviceRevocationState(supabase, venueId, now);
+    if (after.error) return { error: after.error };
+    if (after.revoked_device_ids[pairingId]) {
+      return {
+        device_id: pairingId,
+        revoked_at: after.revoked_device_ids[pairingId],
+        version: after.version,
+        row: after.row,
+      };
+    }
+  }
+  return { error: new Error('single device revocation did not persist') };
+}
+
 const DEVICE_ERRORS = {
   invalid: { status: 401, code: 'DEVICE_CREDENTIAL_INVALID', message: 'This Device Is No Longer Paired - A Staff Member Must Pair It Again' },
   revoked: { status: 401, code: 'DEVICE_CREDENTIAL_REVOKED', message: 'This Device Was Unpaired By The Room - A Staff Member Must Pair It Again' },
@@ -197,27 +421,36 @@ const DEVICE_ERRORS = {
 };
 
 /**
- * Fully verify a presented token, revocation included.
- * `knownVersion` lets a route that already read the room's settings skip the
- * extra read. Returns { device } or { error: { status, code, message } }.
+ * Fully verify a presented token, room-wide + per-table + per-device revocation
+ * included. `revocationState` (or `knownVersion` when no supabase client is
+ * passed) lets a route that already read settings skip an extra DB read.
+ * Returns { device } or { error: { status, code, message } }.
  */
-export async function checkDeviceCredential(token, supabase, { knownVersion } = {}) {
-  const parsed = parseDeviceCredential(token);
+export async function checkDeviceCredential(token, supabase, { knownVersion, revocationState, now = Date.now() } = {}) {
+  const parsed = parseDeviceCredential(token, now);
   if (parsed.error) return { error: DEVICE_ERRORS.invalid };
   const credential = parsed.credential;
 
-  let version = knownVersion;
-  if (!Number.isInteger(version)) {
-    const read = await readDeviceCredentialVersion(supabase, credential.venue_id);
-    if (read.error) {
-      console.warn('[device-credential] version read failed:', read.error?.message || read.error);
-      return { error: DEVICE_ERRORS.unavailable };
+  let state = revocationState && typeof revocationState === 'object' ? revocationState : null;
+  if (!state) {
+    if (Number.isInteger(knownVersion) && !supabase) {
+      state = { version: knownVersion, revoked_table_versions: {}, revoked_device_ids: {} };
+    } else {
+      const read = await readDeviceRevocationState(supabase, credential.venue_id, now);
+      if (read.error) {
+        console.warn('[device-credential] revocation read failed:', read.error?.message || read.error);
+        return { error: DEVICE_ERRORS.unavailable };
+      }
+      state = read;
     }
-    version = read.version;
   }
-  if (credential.version !== version) return { error: DEVICE_ERRORS.revoked };
+  const verdict = isDeviceCredentialRevoked(credential, state, now);
+  if (verdict.revoked) return { error: DEVICE_ERRORS.revoked };
   return { device: credential };
 }
+
+/** Alias of checkDeviceCredential for callers using verifyDeviceCredential naming. */
+export const verifyDeviceCredential = checkDeviceCredential;
 
 function headerValue(req, name) {
   const raw = req?.headers?.[name];
@@ -281,12 +514,21 @@ const deviceCredential = {
   DEVICE_CREDENTIAL_HEADER,
   DEVICE_CREDENTIAL_TTL_MS,
   DEVICE_KINDS,
+  extractPairingId,
+  parseHeartbeatDeviceId,
+  pruneRevokedDeviceIds,
   signDeviceCredential,
   parseDeviceCredential,
   checkDeviceCredential,
+  verifyDeviceCredential,
+  deviceCredentialVersionOf,
+  deviceRevocationStateOf,
+  isDeviceCredentialRevoked,
+  readDeviceRevocationState,
   readDeviceCredentialVersion,
   raiseDeviceCredentialVersion,
-  deviceCredentialVersionOf,
+  revokeTableDeviceCredentials,
+  revokeSingleDeviceCredential,
   resolveFloorCaller,
   shortDisplayName,
 };

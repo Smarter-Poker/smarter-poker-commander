@@ -1,13 +1,15 @@
 /**
- * End-of-shift floor report (2026-12-11), a tab of Staff Activity.
+ * End-of-shift floor report (2026-12-11, Wave 2 Dealer Breakdown & Trends).
  *
  * GET /api/commander/reports/floor-shift for a venue business day, or one
  * shift of it: floor call counts with median and 90th percentile time to
- * claim, dealer pushes on time vs late, must-move fill times and table
- * occupancy by hour. Exports CSV and prints like the other reports.
+ * claim, dealer pushes on time vs late, must-move fill times, table
+ * occupancy by hour, per-dealer breakdown, and shift-over-shift comparison
+ * against the trailing 4 same-weekday shifts. Exports CSV and prints like
+ * the other reports (including dealer breakdown and trends).
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Download, Loader2, Printer } from 'lucide-react';
+import { Download, Loader2, Printer, TrendingUp, Users } from 'lucide-react';
 import CommanderMetricCard from '../shared/CommanderMetricCard';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../../lib/commander/apiShape';
@@ -17,10 +19,74 @@ import { formatDurationSec, floorReportSections } from '../../../lib/commander/f
 const INTERVALS = [15, 20, 30, 40, 45, 60];
 const input = 'min-h-11 rounded-lg border border-[#445E77] bg-[#040D18] px-2 text-sm text-white';
 
-function Section({ title, children }) {
+const TREND_METRIC_DEFS = [
+  { key: 'call_claim_avg_sec', label: 'Average Time To Claim', kind: 'sec', lowerIsBetter: true },
+  { key: 'call_resolve_avg_sec', label: 'Average Time To Resolve', kind: 'sec', lowerIsBetter: true },
+  { key: 'on_time_push_pct', label: 'On-Time Push Rate', kind: 'pct', lowerIsBetter: false },
+  { key: 'must_move_avg_sec', label: 'Average Must-Move Fill', kind: 'sec', lowerIsBetter: true },
+  { key: 'peak_occupied_seats', label: 'Peak Occupied Seats', kind: 'num', lowerIsBetter: false },
+];
+
+export function formatTrendValue(value, kind) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return 'No Data';
+  if (kind === 'sec') return formatDurationSec(value);
+  if (kind === 'pct') return `${value}%`;
+  return String(value);
+}
+
+export function formatTrendDelta(delta, kind) {
+  if (delta === null || delta === undefined || !Number.isFinite(Number(delta))) return 'No Prior Data';
+  const n = Number(delta);
+  const sign = n > 0 ? '+' : n < 0 ? '-' : '';
+  const abs = Math.abs(n);
+  if (kind === 'sec') return `${sign}${formatDurationSec(abs)}`;
+  if (kind === 'pct') return `${sign}${abs}%`;
+  return `${sign}${abs}`;
+}
+
+export function buildExtendedFloorReportSections(report) {
+  const baseSections = floorReportSections(report);
+  const dealerRows = asArray(report?.dealer_breakdown).map((d) => [
+    d.dealer_name || 'Dealer',
+    d.downs_dealt ?? 0,
+    d.total_minutes ?? 0,
+    d.avg_down_minutes === null || d.avg_down_minutes === undefined ? 'No Data' : `${d.avg_down_minutes} Min`,
+    d.late_pushes ?? 0,
+    d.break_count ?? 0,
+  ]);
+  const dealerSection = {
+    title: 'Per-Dealer Breakdown',
+    headers: ['Dealer', 'Downs Dealt', 'Total Minutes', 'Average Down', 'Late Pushes', 'Breaks'],
+    rows: dealerRows,
+  };
+
+  const trend = asObject(report?.trend_comparison);
+  const metrics = asObject(trend.metrics);
+  const trendSection = {
+    title: `Shift-Over-Shift Trends (This ${trend.weekday || 'Shift'} Vs ${trend.comparison_label || '4-Week Average'})`,
+    headers: ['Metric', 'Selected Shift', trend.comparison_label || '4-Week Average', 'Delta', 'Prior Shifts Sampled'],
+    rows: TREND_METRIC_DEFS.map((def) => {
+      const m = asObject(metrics[def.key]);
+      return [
+        def.label,
+        formatTrendValue(m.current, def.kind),
+        m.baseline_avg === null || m.baseline_avg === undefined ? 'No Prior Data' : formatTrendValue(m.baseline_avg, def.kind),
+        formatTrendDelta(m.delta, def.kind),
+        `${m.sample_shifts ?? 0} Of 4`,
+      ];
+    }),
+  };
+
+  return [...baseSections, dealerSection, trendSection];
+}
+
+function Section({ title, icon: Icon = null, children }) {
   return (
     <section className="cmd-panel rounded-xl border border-[#445E77] bg-[#0A1829] p-4">
-      <h3 className="mb-3 text-sm font-bold text-white">{title}</h3>
+      <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-white">
+        {Icon && <Icon className="h-4 w-4 text-[#86DAFF]" aria-hidden="true" />}
+        <span>{title}</span>
+      </h3>
       {children}
     </section>
   );
@@ -94,11 +160,15 @@ export default function FloorShiftReport({ venueId, venueName = '', refreshKey =
   const pushes = asObject(report?.dealer_pushes);
   const moves = asObject(report?.must_move);
   const occupancy = asArray(report?.occupancy);
-  const sections = report ? floorReportSections(report) : [];
+  const dealerBreakdown = asArray(report?.dealer_breakdown);
+  const trendComparison = asObject(report?.trend_comparison);
+  const trendMetrics = asObject(trendComparison.metrics);
+  const baseSections = report ? floorReportSections(report) : [];
+  const exportSections = report ? buildExtendedFloorReportSections(report) : [];
   const shiftLabel = report?.shift ? ` ${report.shift.start_time || 'Day Start'} To ${report.shift.end_time || 'Day End'}` : '';
   const fileStem = `floor-report-${report?.business_date || 'day'}`;
 
-  const exportCsv = () => downloadCsv({ filename: `${fileStem}.csv`, sections });
+  const exportCsv = () => downloadCsv({ filename: `${fileStem}.csv`, sections: exportSections });
   const print = () => openPrintReport({
     title: 'End-Of-Shift Floor Report',
     subtitle: `Business Day ${report?.business_date || ''}${shiftLabel}`,
@@ -109,7 +179,7 @@ export default function FloorShiftReport({ venueId, venueName = '', refreshKey =
       { label: 'Pushes On Time', value: `${pushes.on_time ?? 0} Of ${pushes.total ?? 0}` },
       { label: 'Must-Move Transfers', value: String(moves.transfers ?? 0) },
     ],
-    sections,
+    sections: exportSections,
   });
 
   return (
@@ -168,7 +238,61 @@ export default function FloorShiftReport({ venueId, venueName = '', refreshKey =
           {(calls.total ?? 0) > 0 && !calls.resolve?.recorded && (
             <p className="text-xs text-[#9FB3C8]">No Resolved Calls In This Window Have A Recorded Resolve Timestamp.</p>
           )}
-          {sections.map((s) => (
+
+          {/* Shift-Over-Shift Trends (Trailing 4 Same-Weekday Shifts) */}
+          <Section
+            icon={TrendingUp}
+            title={`Shift-Over-Shift Trends: This ${trendComparison.weekday || 'Shift'} Vs ${trendComparison.comparison_label || '4-Week Average'}`}
+          >
+            {trendComparison.prior_shifts_with_data === 0 ? (
+              <p className="text-xs text-[#9FB3C8] mb-3">
+                No Prior {trendComparison.weekday || 'Same-Weekday'} Shift Data Recorded In The Last 4 Weeks.
+              </p>
+            ) : (
+              <p className="text-xs text-[#9FB3C8] mb-3">
+                Compared Against {trendComparison.prior_shifts_with_data} Prior {trendComparison.weekday || 'Same-Weekday'} {trendComparison.prior_shifts_with_data === 1 ? 'Shift' : 'Shifts'} With Recorded Data.
+              </p>
+            )}
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5" data-trend-comparison="">
+              {TREND_METRIC_DEFS.map((def) => {
+                const m = asObject(trendMetrics[def.key]);
+                const hasDelta = m.delta !== null && m.delta !== undefined && Number.isFinite(Number(m.delta));
+                const improved = hasDelta && (def.lowerIsBetter ? Number(m.delta) < 0 : Number(m.delta) > 0);
+                const regressed = hasDelta && (def.lowerIsBetter ? Number(m.delta) > 0 : Number(m.delta) < 0);
+                const deltaColor = improved ? 'text-[#5AA9FF]' : regressed ? 'text-[#EF4444]' : 'text-[#BDD0E2]';
+                return (
+                  <div key={def.key} className="rounded-xl border border-[#2A4560] bg-[#040D18] p-3 space-y-1">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-[#9FB3C8]">{def.label}</p>
+                    <p className="text-lg font-extrabold text-white">{formatTrendValue(m.current, def.kind)}</p>
+                    <p className="text-xs text-[#BDD0E2]">
+                      Avg: {m.baseline_avg === null || m.baseline_avg === undefined ? 'No Prior Data' : formatTrendValue(m.baseline_avg, def.kind)}
+                    </p>
+                    <p className={`text-xs font-bold ${deltaColor}`}>
+                      {hasDelta ? `Delta: ${formatTrendDelta(m.delta, def.kind)}` : 'No Prior Baseline'}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </Section>
+
+          {/* Per-Dealer Breakdown */}
+          <Section icon={Users} title={`Per-Dealer Breakdown (${dealerBreakdown.length})`}>
+            <Table
+              headers={['Dealer', 'Downs Dealt', 'Total Minutes', 'Average Down', 'Late Pushes', 'Breaks']}
+              rows={dealerBreakdown.map((d) => [
+                d.dealer_name || 'Dealer',
+                d.downs_dealt ?? 0,
+                d.total_minutes ?? 0,
+                d.avg_down_minutes === null || d.avg_down_minutes === undefined ? 'No Data' : `${d.avg_down_minutes} Min`,
+                d.late_pushes ?? 0,
+                d.break_count ?? 0,
+              ])}
+              empty="No Dealer Rotations Recorded In This Window"
+            />
+          </Section>
+
+          {baseSections.map((s) => (
             <Section key={s.title} title={s.title}>
               <Table headers={s.headers} rows={s.rows} empty="Nothing Recorded In This Window" />
             </Section>
