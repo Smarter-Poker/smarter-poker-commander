@@ -69,7 +69,8 @@ export function summarizeDayCloseAdjustments(closeRows = []) {
     if (!row || typeof row !== 'object') continue;
     const closeDate = typeof row.close_date === 'string' ? row.close_date : null;
     const totals = row.totals && typeof row.totals === 'object' ? row.totals : {};
-    const list = Array.isArray(totals.adjustments) ? totals.adjustments : [];
+    const hasAdjustmentsArray = Array.isArray(totals.adjustments);
+    const list = hasAdjustmentsArray ? totals.adjustments : [];
 
     if (list.length > 0) {
       for (const adj of list) {
@@ -103,7 +104,7 @@ export function summarizeDayCloseAdjustments(closeRows = []) {
           byDate[normalized.close_date].entries.push(normalized);
         }
       }
-    } else if (Number.isFinite(Number(totals.adjustments_net_delta)) && roundMoney(totals.adjustments_net_delta) !== 0) {
+    } else if (!hasAdjustmentsArray && Number.isFinite(Number(totals.adjustments_net_delta)) && roundMoney(totals.adjustments_net_delta) !== 0) {
       const rounded = roundMoney(totals.adjustments_net_delta);
       totalDelta = roundMoney(totalDelta + rounded);
       byCategory.other = roundMoney((byCategory.other || 0) + rounded);

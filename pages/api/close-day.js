@@ -33,6 +33,7 @@ import {
   computeCageReconciliation,
   assertBusinessDateUnlocked,
   validateAdjustingEntry,
+  summarizeDayCloseAdjustments,
 } from '../../src/lib/commander/accountingPeriodLock';
 
 async function runWithConcurrency(items, concurrency, worker) {
@@ -1037,9 +1038,27 @@ async function closeDay(req, res, staff) {
     const existingAdjustments = Array.isArray(existingToday?.totals?.adjustments)
       ? existingToday.totals.adjustments
       : [];
+    const existingAdjSummary = summarizeDayCloseAdjustments([
+      { close_date: targetCloseDate, totals: { adjustments: existingAdjustments } },
+    ]);
+    const existingAdjVersion = Number.isInteger(existingToday?.totals?.adjustments_version)
+      ? existingToday.totals.adjustments_version
+      : existingAdjustments.length;
+    const existingAdjUpdatedAt = existingToday?.totals?.adjustments_updated_at || null;
+
+    // Strip server-authoritative adjustment & lock fields from client-supplied `totals`
+    // so callers cannot inject unaudited phantom adjustments or corrupt CAS versions.
+    const safeClientTotals =
+      totals && typeof totals === 'object' && !Array.isArray(totals) ? { ...totals } : {};
+    delete safeClientTotals.adjustments;
+    delete safeClientTotals.adjustments_net_delta;
+    delete safeClientTotals.adjustments_version;
+    delete safeClientTotals.adjustments_updated_at;
+    delete safeClientTotals.period_locked;
+    delete safeClientTotals.period_locked_at;
 
     const mergedTotals = {
-      ...(totals && typeof totals === 'object' ? totals : {}),
+      ...safeClientTotals,
       ...(actual_cash_count !== undefined && actual_cash_count !== null && actual_cash_count !== ''
         ? { actual_cash_count: roundMoney(actual_cash_count) }
         : {}),
@@ -1057,10 +1076,13 @@ async function closeDay(req, res, staff) {
       period_locked: true,
       period_locked_at: new Date().toISOString(),
       adjustments: existingAdjustments,
+      adjustments_net_delta: existingAdjSummary.adjustments_net_delta,
+      adjustments_version: existingAdjVersion,
+      ...(existingAdjUpdatedAt ? { adjustments_updated_at: existingAdjUpdatedAt } : {}),
     };
 
     const mergedSnapshot = {
-      ...(report_snapshot && typeof report_snapshot === 'object' ? report_snapshot : {}),
+      ...(report_snapshot && typeof report_snapshot === 'object' && !Array.isArray(report_snapshot) ? report_snapshot : {}),
       time_zone: timeZone,
       closed_by_role: verifiedCloserRole,
       amended: Boolean(existingToday),

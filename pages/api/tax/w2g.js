@@ -23,6 +23,7 @@ import { denyExportPermission, logExportAudit } from '../../../src/lib/commander
 import {
   W2G_DELIVERY_METHODS,
   extractW2gDeliveryTag,
+  stripW2gDeliveryTags,
   stripW2gInternalTags,
   parseW2gDeliveryReceipt,
   stampW2gDeliveryNotes,
@@ -407,7 +408,10 @@ async function createManualTaxEvent(req, res, staff) {
   if (!(gross > 0)) {
     return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Gross Winnings Must Be Greater Than Zero' } });
   }
-  if (!player_id && (!player_name || !String(player_name).trim())) {
+  const safePlayerName = player_name
+    ? stripW2gInternalTags(player_name).replace(/[\[\]\r\n]/g, ' ').replace(/\s+/g, ' ').trim()
+    : '';
+  if (!player_id && !safePlayerName) {
     return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Winner Name Is Required' } });
   }
 
@@ -427,8 +431,8 @@ async function createManualTaxEvent(req, res, staff) {
   const withholdAmt = withhold ? backupWithholdingAmount(safeType, gross, net) : 0;
 
   const trimmedNotes = stripW2gInternalTags(notes);
-  const taggedNotes = !player_id && player_name
-    ? `[Player: ${String(player_name).trim()}]${trimmedNotes ? ` ${trimmedNotes}` : ''}`
+  const taggedNotes = !player_id && safePlayerName
+    ? `[Player: ${safePlayerName}]${trimmedNotes ? ` ${trimmedNotes}` : ''}`
     : (trimmedNotes || null);
 
   try {
@@ -811,6 +815,9 @@ async function updateTaxEvent(req, res, staff) {
           deliveredByName: staff.display_name || staff.name || 'Manager',
           deliveredAt: deliveryRecordedAt,
         });
+      } else if (!ack) {
+        const baseNotes = updates.notes !== undefined ? updates.notes : existing.notes;
+        updates.notes = stripW2gDeliveryTags(baseNotes) || null;
       }
     }
     if (tin_status !== undefined) {

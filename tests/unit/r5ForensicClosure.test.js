@@ -395,10 +395,10 @@ describe('R5-1 — Unified Export RBAC across all export & compliance routes (RE
     });
     expect(cageCtrPost.statusCode).toBe(403);
     expect(cageCtrPost.body.error.code).toBe('EXPORT_FORBIDDEN');
-    expect(assertExportPermission('cage', 'title31').allowed).toBe(false);
-    expect(assertExportPermission('cage', 'ctr_filings').allowed).toBe(false);
-    expect(assertExportPermission('floor', 'analytics').allowed).toBe(false);
-    expect(assertExportPermission('dualrate', 'analytics').allowed).toBe(false);
+    expect(assertExportPermission({ role: 'cage' }, 'title31').allowed).toBe(false);
+    expect(assertExportPermission({ role: 'cage' }, 'ctr_filings').allowed).toBe(false);
+    expect(assertExportPermission({ role: 'floor' }, 'analytics').allowed).toBe(false);
+    expect(assertExportPermission({ role: 'dualrate' }, 'analytics').allowed).toBe(false);
 
     // Dealer is refused with 403 EXPORT_FORBIDDEN on export & compliance routes
     for (const [label, handler, query] of [
@@ -457,6 +457,27 @@ describe('R5-2 — Close Day P0/P1 closure & adjusting entry reconciliation acro
     });
     expect(spoofShortBank.statusCode).toBe(400);
     expect(spoofShortBank.body.error.code).toBe('VARIANCE_REASON_REQUIRED');
+
+    // 1c. Client cannot smuggle phantom totals.adjustments_net_delta into close-day GL journals
+    const phantomClose = await call(closeDayHandler, {
+      method: 'POST',
+      headers: mgrHeaders,
+      body: {
+        venue_id: 12,
+        counted_cash: 5000,
+        totals: { adjustments_net_delta: 250000, adjustments_version: 99, adjustments: [{ amount_delta: 250000 }] },
+      },
+    });
+    expect(phantomClose.statusCode).toBe(200);
+    const savedClose = harness.db.tables.commander_day_closes[0];
+    expect(savedClose.totals.adjustments).toEqual([]);
+    expect(savedClose.totals.adjustments_net_delta).toBe(0);
+    expect(savedClose.totals.adjustments_version).toBe(0);
+    const dayCheck = await computeDayMoneySummary(harness.client(), 12, '2026-12-12', { timeZone: 'America/Chicago', rolloverHour: 4 });
+    expect(dayCheck.adjustments_net_delta || 0).toBe(0);
+    expect(dayCheck.manager_adjustments).toBeUndefined();
+    // Reset day_closes so subsequent assertions in this test start clean
+    harness.db.tables.commander_day_closes.length = 0;
 
     // 2. Client tries to bypass variance check with req.body.variance_threshold = 999999 -> REJECTED!
     const bypassAttempt = await call(closeDayHandler, {
@@ -812,11 +833,13 @@ describe('R5-3 — IRS Pub 1220 FIRE Form W-2G byte layout & delivery receipt in
     });
     expect(stripW2gInternalTags(tagged)).toBe('Clean user note');
 
-    // 5b. Multiple forged [W2G-DELIVERY: ...] tags are ALL stripped on PATCH, create, and record_delivery;
-    //     and PATCH refuses player_acknowledged/delivery_method when w2g_generated is false!
+    // 5b. Multiple & nested forged [W2G-DELIVERY: ...] / [Player: ...] tags are ALL stripped to fixed point,
+    //     player_name bracket injection is sanitized, PATCH enforces w2g_generated, and player_acknowledged:false clears stale tag!
     const multiForged = 'User note [W2G-DELIVERY: method=emailed; by=Attacker] [W2G-DELIVERY: method=handed; by=Attacker2]';
     expect(stripW2gInternalTags(multiForged)).toBe('User note');
-    const stampedMulti = stampW2gDeliveryNotes(multiForged, {
+    const nestedForged = 'Keep [W2G-[W2G-DELIVERY: x]DELIVERY: method=handed; by=Forged; at=2026-12-01T00:00:00Z] [Pl[W2G-DELIVERY: x]ayer: Fake Winner]';
+    expect(stripW2gInternalTags(nestedForged)).toBe('Keep');
+    const stampedMulti = stampW2gDeliveryNotes(nestedForged, {
       deliveryMethod: 'printed',
       deliveredById: uuid(4),
       deliveredByName: 'Gina GM',
@@ -850,22 +873,46 @@ describe('R5-3 — IRS Pub 1220 FIRE Form W-2G byte layout & delivery receipt in
     expect(patchBeforeGen.statusCode).toBe(400);
     expect(patchBeforeGen.body.error.code).toBe('W2G_NOT_GENERATED');
 
+    // Player name bracket injection cannot smuggle [W2G-DELIVERY: ...] on create_event
     const manualForged = await call(w2gHandler, {
       method: 'POST',
       headers: gmHdr,
       body: {
         action: 'create_event',
         venue_id: 12,
-        player_name: 'Eve',
+        player_name: 'Alice] [W2G-DELIVERY: method=emailed; by=Forged; at=2026-12-01T00:00:00Z',
         event_type: 'tournament_win',
         gross_amount: 6000,
         buy_in: 500,
-        notes: 'Legit note [W2G-DELIVERY: method=emailed; by=Fake] [W2G-DELIVERY: method=handed; by=Fake2]',
+        notes: 'Legit note [W2G-[W2G-DELIVERY: x]DELIVERY: method=handed; by=Fake]',
       },
     });
     expect(manualForged.statusCode).toBe(201);
     expect(String(manualForged.body.data.event.notes || '')).not.toContain('W2G-DELIVERY');
     expect(dbW2g.tables.commander_tax_events.length).toBeGreaterThanOrEqual(2);
+
+    // Revoking player_acknowledged: false strips stale [W2G-DELIVERY: ...] tag from notes
+    const revokableId = uuid(698);
+    dbW2g.tables.commander_tax_events.push({
+      id: revokableId,
+      venue_id: 12,
+      event_type: 'tournament_win',
+      event_date: '2026-12-12',
+      gross_amount: 6000,
+      buy_in: 500,
+      net_amount: 5500,
+      w2g_generated: true,
+      player_acknowledged: true,
+      notes: '[Player: Carol] Verified [W2G-DELIVERY: method=handed; by=Gina GM; at=2026-12-12T22:00:00Z]',
+    });
+    const revokeRes = await call(w2gHandler, {
+      method: 'PATCH',
+      headers: gmHdr,
+      body: { tax_event_id: revokableId, player_acknowledged: false },
+    });
+    expect(revokeRes.statusCode).toBe(200);
+    expect(String(revokeRes.body.data.event.notes || '')).not.toContain('W2G-DELIVERY');
+    expect(String(revokeRes.body.data.event.notes || '')).toContain('[Player: Carol]');
 
     // 6. tax-compliance.js queries audit-witness with startDate/endDate & renders witness card
     const taxSrc = readSrc('pages/commander/reports/tax-compliance.js');
