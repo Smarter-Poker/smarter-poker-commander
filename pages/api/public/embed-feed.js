@@ -123,6 +123,23 @@ function sanitizeTableHouseRulesMap(rawMap) {
   return out;
 }
 
+function deriveHighHandIntervalMinutes(promotions, explicitIntervalMinutes) {
+  if (explicitIntervalMinutes !== undefined && explicitIntervalMinutes !== null) {
+    const explicit = Number(explicitIntervalMinutes);
+    return Number.isFinite(explicit) && explicit > 0 ? explicit : null;
+  }
+  const list = Array.isArray(promotions) ? promotions : [];
+  for (const p of list) {
+    if (!p || typeof p !== 'object') continue;
+    if (p.status && String(p.status).toLowerCase() !== 'active') continue;
+    if (String(p.promotion_type || '').toLowerCase() !== 'high_hand') continue;
+    const settings = p.settings && typeof p.settings === 'object' ? p.settings : {};
+    const candidate = Number(settings.interval_minutes ?? settings.period_minutes ?? settings.reset_minutes);
+    if (Number.isFinite(candidate) && candidate > 0) return candidate;
+  }
+  return null;
+}
+
 /**
  * Pure serializer that strips every non-allowlisted field so zero PII can ever
  * leak to public embed widgets (never exposes phone, email, player_name,
@@ -138,7 +155,7 @@ export function sanitizePublicEmbedPayload({
   tableHouseRules = {},
   jackpots = [],
   highHands = [],
-  highHandIntervalMinutes = 60,
+  highHandIntervalMinutes = undefined,
   updatedAt = null,
 } = {}) {
   const safeVenue = venue && typeof venue === 'object'
@@ -349,6 +366,7 @@ export function sanitizePublicEmbedPayload({
 
   const resolvedUpdatedAt = updatedAt || new Date().toISOString();
   const baseNowMs = Date.parse(resolvedUpdatedAt) || Date.now();
+  const resolvedIntervalMinutes = deriveHighHandIntervalMinutes(rawPromotions, highHandIntervalMinutes);
   const safeHighHand = topHand
     ? {
         id: topHand.id ?? null,
@@ -357,7 +375,7 @@ export function sanitizePublicEmbedPayload({
         table_number: safeNullableNumber(topHand.table_number),
         cards: Array.isArray(topHand.cards) ? topHand.cards.map((c) => String(c).slice(0, 4)).slice(0, 7) : [],
         created_at: topHand.created_at ? String(topHand.created_at) : null,
-        next_reset_at: nextPeriodBoundaryIso(baseNowMs, highHandIntervalMinutes),
+        ...(resolvedIntervalMinutes ? { next_reset_at: nextPeriodBoundaryIso(baseNowMs, resolvedIntervalMinutes) } : {}),
       }
     : null;
 
@@ -383,6 +401,7 @@ export function sanitizePublicEmbedPayload({
 }
 
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
   try {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
@@ -407,7 +426,19 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
     const lookbackIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-    const [venueRes, gamesRes, waitlistRes, tournamentsRes, promotionsRes, tablesRes, settingsRes, sessionsRes, jackpotsRes, highHandsRes] = await Promise.all([
+    const [
+      venueRes,
+      gamesRes,
+      waitlistRes,
+      liveTournamentsRes,
+      upcomingTournamentsRes,
+      promotionsRes,
+      tablesRes,
+      settingsRes,
+      sessionsRes,
+      jackpotsRes,
+      highHandsRes,
+    ] = await Promise.all([
       supabase
         .from('poker_venues')
         .select('id, name, city, state, logo_url, timezone')
@@ -426,17 +457,26 @@ export default async function handler(req, res) {
         .eq('venue_id', venueId)
         .in('status', ['waiting', 'called'])
         .limit(500),
+      // Active / in-flight tournaments (including multi-day Day-2 events started >24h ago)
       supabase
         .from('commander_tournaments')
         .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open')
         .eq('venue_id', venueId)
-        .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table'])
+        .in('status', ['running', 'paused', 'final_table'])
+        .order('scheduled_start', { ascending: true })
+        .limit(25),
+      // Upcoming / registration tournaments within lookback window
+      supabase
+        .from('commander_tournaments')
+        .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open')
+        .eq('venue_id', venueId)
+        .in('status', ['scheduled', 'registration'])
         .gte('scheduled_start', lookbackIso)
         .order('scheduled_start', { ascending: true })
         .limit(25),
       supabase
         .from('commander_promotions')
-        .select('id, name, description, promotion_type, prize_type, prize_value, prize_description, start_time, end_time, days_of_week, is_featured, status')
+        .select('id, name, description, promotion_type, prize_type, prize_value, prize_description, start_time, end_time, days_of_week, is_featured, status, settings')
         .eq('venue_id', venueId)
         .eq('status', 'active')
         .order('is_featured', { ascending: false })
@@ -476,7 +516,8 @@ export default async function handler(req, res) {
     const { data: venue, error: venueError } = venueRes;
     const { data: games, error: gamesError } = gamesRes;
     const { data: waitlist, error: waitlistError } = waitlistRes;
-    const { data: tournaments, error: tournamentsError } = tournamentsRes;
+    const { data: liveTournaments, error: liveTournamentsError } = liveTournamentsRes;
+    const { data: upcomingTournaments, error: upcomingTournamentsError } = upcomingTournamentsRes;
     const { data: promotions, error: promotionsError } = promotionsRes;
     const { data: tables, error: tablesError } = tablesRes;
     const { data: settingsRow, error: settingsError } = settingsRes;
@@ -487,33 +528,35 @@ export default async function handler(req, res) {
     const outcome = lookupOutcome({ error: venueError, record: venue, noun: 'Venue' });
     if (sendLookupFailure(res, outcome)) return;
 
-    if (gamesError) {
-      console.warn('[public/embed-feed] Games query warning:', gamesError?.message || gamesError);
+    const coreErrors = [
+      gamesError,
+      waitlistError,
+      liveTournamentsError,
+      upcomingTournamentsError,
+      promotionsError,
+      tablesError,
+      settingsError,
+      sessionsError,
+      jackpotsError,
+      highHandsError,
+    ].filter(Boolean);
+    if (coreErrors.length > 0) {
+      throw coreErrors[0];
     }
-    if (waitlistError) {
-      console.warn('[public/embed-feed] Waitlist query warning:', waitlistError?.message || waitlistError);
+
+    const tournamentById = new Map();
+    for (const t of [...(liveTournaments || []), ...(upcomingTournaments || [])]) {
+      if (!t) continue;
+      const key = t.id != null ? String(t.id) : `${t.name || ''}:${t.scheduled_start || ''}`;
+      if (!tournamentById.has(key)) tournamentById.set(key, t);
     }
-    if (tournamentsError) {
-      console.warn('[public/embed-feed] Tournaments query warning:', tournamentsError?.message || tournamentsError);
-    }
-    if (promotionsError) {
-      console.warn('[public/embed-feed] Promotions query warning:', promotionsError?.message || promotionsError);
-    }
-    if (tablesError) {
-      console.warn('[public/embed-feed] Tables query warning:', tablesError?.message || tablesError);
-    }
-    if (settingsError) {
-      console.warn('[public/embed-feed] Settings query warning:', settingsError?.message || settingsError);
-    }
-    if (sessionsError) {
-      console.warn('[public/embed-feed] Sessions query warning:', sessionsError?.message || sessionsError);
-    }
-    if (jackpotsError) {
-      console.warn('[public/embed-feed] Jackpots query warning:', jackpotsError?.message || jackpotsError);
-    }
-    if (highHandsError) {
-      console.warn('[public/embed-feed] High hands query warning:', highHandsError?.message || highHandsError);
-    }
+    const tournaments = Array.from(tournamentById.values())
+      .sort((a, b) => {
+        const aTime = a.scheduled_start ? Date.parse(a.scheduled_start) : 0;
+        const bTime = b.scheduled_start ? Date.parse(b.scheduled_start) : 0;
+        return (Number.isFinite(aTime) ? aTime : 0) - (Number.isFinite(bTime) ? bTime : 0);
+      })
+      .slice(0, 25);
 
     const liveGames = mergeLiveTablesWithGames(tables || [], activeSessions || [], games || []);
 
@@ -523,7 +566,7 @@ export default async function handler(req, res) {
       venue,
       games: liveGames,
       waitlist: waitlist || [],
-      tournaments: tournaments || [],
+      tournaments,
       promotions: promotions || [],
       tables: tables || [],
       tableHouseRules: rawTableHouseRules,
@@ -540,6 +583,7 @@ export default async function handler(req, res) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[public/embed-feed] API error:', err?.message || err);
     if (!res.headersSent) {
+      res.setHeader('Cache-Control', 'no-store');
       return res.status(500).json({
         success: false,
         error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' },
