@@ -94,11 +94,11 @@ export default function CageReconciliationBar({
       {/* Primary Summary Metrics Strip */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2 p-2">
         {[
-          ['Buy-Ins', formatCurrency(rec.buyIns), '#1054AE'],
+          ['Buy-Ins', formatCurrency(rec.buyIns), '#F2F7FF'],
           ['Cash-Outs', formatCurrency(rec.cashOuts), '#EF4444'],
-          ['Net Chip Drop', formatCurrency(rec.netChipDrop), rec.netChipDrop >= 0 ? '#1054AE' : '#EF4444'],
-          ['Time', formatCurrency(rec.timeCollected), '#1054AE'],
-          ['Memberships', formatCurrency(rec.memberships), '#1054AE'],
+          ['Net Chip Drop', formatCurrency(rec.netChipDrop), rec.netChipDrop >= 0 ? '#F2F7FF' : '#EF4444'],
+          ['Time', formatCurrency(rec.timeCollected), '#F2F7FF'],
+          ['Memberships', formatCurrency(rec.memberships), '#F2F7FF'],
           ['Voids', rec.voidCount > 0 ? `${rec.voidCount} (${formatCurrency(rec.voidTotal)})` : '0', '#EF4444'],
         ].map(([label, value, color]) => (
           <CommanderMetricCard key={label} className="text-sm p-2" label={label} value={value} color={color} labelFirst />

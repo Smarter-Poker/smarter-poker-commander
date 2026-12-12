@@ -47,16 +47,16 @@ const TvEmergencyOverlay = dynamic(
 );
 
 const PROMO_TYPE_STYLES = {
-  high_hand: { bg: 'from-cyan-900/40 to-cyan-700/20', accent: '#1054AE', label: 'HIGH HAND' },
+  high_hand: { bg: 'from-blue-900/40 to-blue-800/20', accent: '#1054AE', label: 'HIGH HAND' },
   bad_beat: { bg: 'from-red-900/40 to-red-700/20', accent: '#FF7A7A', label: 'BAD BEAT JACKPOT' },
   splash_pot: { bg: 'from-blue-900/40 to-blue-700/20', accent: '#1054AE', label: 'SPLASH POT' },
-  happy_hour: { bg: 'from-cyan-900/40 to-cyan-700/20', accent: '#1054AE', label: 'HAPPY HOUR' },
-  new_player: { bg: 'from-sky-900/40 to-sky-700/20', accent: '#1054AE', label: 'NEW PLAYER BONUS' },
-  referral: { bg: 'from-sky-900/40 to-sky-700/20', accent: '#1054AE', label: 'REFERRAL BONUS' },
-  loyalty: { bg: 'from-cyan-900/40 to-cyan-700/20', accent: '#1054AE', label: 'LOYALTY REWARD' },
-  drawing: { bg: 'from-sky-900/40 to-blue-800/20', accent: '#1054AE', label: 'DRAWING' },
-  tournament_bonus: { bg: 'from-sky-900/40 to-sky-700/20', accent: '#1054AE', label: 'TOURNAMENT BONUS' },
-  cash_back: { bg: 'from-blue-900/40 to-sky-800/20', accent: '#6FA8FF', label: 'CASH BACK' },
+  happy_hour: { bg: 'from-blue-900/40 to-blue-800/20', accent: '#1054AE', label: 'HAPPY HOUR' },
+  new_player: { bg: 'from-blue-900/40 to-blue-800/20', accent: '#1054AE', label: 'NEW PLAYER BONUS' },
+  referral: { bg: 'from-blue-900/40 to-blue-800/20', accent: '#1054AE', label: 'REFERRAL BONUS' },
+  loyalty: { bg: 'from-blue-900/40 to-blue-800/20', accent: '#1054AE', label: 'LOYALTY REWARD' },
+  drawing: { bg: 'from-blue-900/40 to-blue-800/20', accent: '#1054AE', label: 'DRAWING' },
+  tournament_bonus: { bg: 'from-blue-900/40 to-blue-800/20', accent: '#1054AE', label: 'TOURNAMENT BONUS' },
+  cash_back: { bg: 'from-blue-900/40 to-blue-800/20', accent: '#1054AE', label: 'CASH BACK' },
   custom: { bg: 'from-slate-900/60 to-slate-800/30', accent: '#1054AE', label: 'PROMOTION' },
   default: { bg: 'from-blue-900/40 to-blue-700/20', accent: '#1054AE', label: 'PROMOTION' },
 };

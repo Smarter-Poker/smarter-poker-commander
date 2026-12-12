@@ -747,13 +747,13 @@ export default function MembersPage() {
                                 >
                                   <span
                                     className="text-xs px-2 py-0.5 rounded-full font-medium"
-                                    style={{ backgroundColor: `${tierColor}20`, color: tierColor }}
+                                    style={{ backgroundColor: tierColor === '#1054AE' ? '#1054AE' : `${tierColor}20`, color: tierColor === '#1054AE' ? '#FFFFFF' : tierColor }}
                                   >
                                     {formatTierLabel(m.membership_tier)}
                                   </span>
                                   <span
                                     className="text-xs px-1.5 py-0.5 rounded-full font-medium"
-                                    style={{ backgroundColor: `${statusColor}20`, color: statusColor }}
+                                    style={{ backgroundColor: statusColor === '#1054AE' ? '#1054AE' : `${statusColor}20`, color: statusColor === '#1054AE' ? '#FFFFFF' : statusColor }}
                                   >
                                     {formatStatusLabel(m.membership_status)}
                                   </span>
@@ -860,13 +860,13 @@ export default function MembersPage() {
                                 <div className="flex flex-wrap items-center gap-1 mt-0.5">
                                   <span
                                     className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
-                                    style={{ backgroundColor: `${tierColor}20`, color: tierColor }}
+                                    style={{ backgroundColor: tierColor === '#1054AE' ? '#1054AE' : `${tierColor}20`, color: tierColor === '#1054AE' ? '#FFFFFF' : tierColor }}
                                   >
                                     {formatTierLabel(m.membership_tier)}
                                   </span>
                                   <span
                                     className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
-                                    style={{ backgroundColor: `${statusColor}20`, color: statusColor }}
+                                    style={{ backgroundColor: statusColor === '#1054AE' ? '#1054AE' : `${statusColor}20`, color: statusColor === '#1054AE' ? '#FFFFFF' : statusColor }}
                                   >
                                     {formatStatusLabel(m.membership_status)}
                                   </span>

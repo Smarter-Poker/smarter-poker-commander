@@ -77,14 +77,14 @@ const COMP_CATEGORIES = [
   { key: 'free_food', label: 'Food & Beverage', icon: UtensilsCrossed, color: '#EF4444', desc: 'Meals, Drinks, Snacks' },
   { key: 'cash_bonus', label: 'Cash Bonus', icon: DollarSign, color: '#F2F7FF', desc: 'Straight Cash Comp' },
   { key: 'tournament_entry', label: 'Tournament Entry', icon: Ticket, color: '#F2F7FF', desc: 'Free Tournament Seat' },
-  { key: 'merchandise', label: 'Merchandise', icon: ShoppingBag, color: '#06B6D4', desc: 'Club Store Items' },
+  { key: 'merchandise', label: 'Merchandise', icon: ShoppingBag, color: '#F2F7FF', desc: 'Club Store Items' },
   { key: 'other', label: 'Other', icon: FileText, color: '#9FB3C8', desc: 'Custom Comp' },
 ];
 
 // ─── Comp Redemption Desk Categories ───────────────────────────────
 const REDEMPTION_CATEGORIES = [
   { key: 'food_beverage', label: 'Food & Beverage', icon: UtensilsCrossed, color: '#EF4444', desc: 'Bistro, Bar, Kitchen Voucher' },
-  { key: 'merchandise', label: 'Merchandise', icon: ShoppingBag, color: '#06B6D4', desc: 'Pro Shop & Club Gear' },
+  { key: 'merchandise', label: 'Merchandise', icon: ShoppingBag, color: '#F2F7FF', desc: 'Pro Shop & Club Gear' },
   { key: 'tournament_credit', label: 'Tournament Credit', icon: Ticket, color: '#F2F7FF', desc: 'Apply Toward Tournament Entry' },
   { key: 'cash_time', label: 'Cash Time', icon: Timer, color: '#F2F7FF', desc: 'Convert Comps To Table Time' },
 ];

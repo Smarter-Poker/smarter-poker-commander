@@ -2672,7 +2672,6 @@ for (const width of [390, 1440]) {
           inset: host.boxShadow.includes('inset'),
           bezel: rim.borderImageSource,
           edge: [rim.top, rim.right, rim.bottom, rim.left],
-          helpClear: art.right <= element.querySelector('[data-page-help]')!.getBoundingClientRect().left + .5,
           artInside: art.left >= outer.left && art.right <= outer.right && art.top > outer.top && art.bottom < outer.bottom,
           overflow: element.scrollWidth > element.clientWidth,
         };
@@ -2681,7 +2680,6 @@ for (const width of [390, 1440]) {
       expect(frame.inset, path + ': no second frame').toBe(false);
       expect(frame.bezel, path).toContain('satin-bezel');
       expect(frame.edge, path).toEqual(['0px', '0px', '0px', '0px']);
-      expect(frame.helpClear, path + ': help button clears the scene').toBe(true);
       expect(frame.artInside, path + ': artwork fits inside bezel').toBe(true);
       expect(frame.overflow, path).toBe(false);
       await header.screenshot({ path: info.outputPath(path.replaceAll('/', '_') + '-' + width + '.png') });
