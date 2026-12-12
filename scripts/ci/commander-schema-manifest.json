@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 114,
+  "tableCount": 116,
   "tables": {
     "commander_activity_log": {
       "actor_id": "string | null",
@@ -84,6 +84,22 @@
       "rate_limit": "number | null",
       "use_count": "number | null",
       "venue_id": "number | null"
+    },
+    "commander_audit_chain_anchors": {
+      "anchor_date": "string",
+      "anchored_at": "string",
+      "head_hash": "string | null",
+      "head_seq": "number | null",
+      "id": "number",
+      "reason": "string | null",
+      "venue_key": "number",
+      "verified": "boolean"
+    },
+    "commander_audit_chain_checkpoints": {
+      "chain_seq": "number",
+      "checked_at": "string",
+      "entry_hash": "string",
+      "venue_key": "number"
     },
     "commander_audit_logs": {
       "action": "string",
@@ -2503,6 +2519,14 @@
         "p_delta"
       ]
     },
+    "commander_audit_chain_nightly": {
+      "params": []
+    },
+    "commander_verify_audit_chain_since_checkpoint": {
+      "params": [
+        "p_venue_id"
+      ]
+    },
     "commander_claim_finish_position": {
       "params": [
         "p_entry_id",
@@ -2986,5 +3010,5 @@
       ]
     }
   },
-  "rpcCount": 70
+  "rpcCount": 72
 }

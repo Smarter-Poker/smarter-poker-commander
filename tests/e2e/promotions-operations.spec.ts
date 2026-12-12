@@ -225,3 +225,23 @@ test('Analytics tab shows promotion results as plain numbers', async ({ page, ba
   await page.getByTestId('promotion-results').scrollIntoViewIfNeeded();
   await shot(page, 'promotion-results');
 });
+
+test('every tab loads its own content the first time it is opened, with no page error', async ({ page, baseURL }) => {
+  const state: State = { role: 'owner', empty: true, sent: [] };
+  await fixture(page, baseURL, state);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto('/commander/promotions');
+  await expect(page.getByText('Progressive Bad Beat Jackpot (BBJ)')).toBeVisible({ timeout: 60000 });
+  await expect(page.getByText('High Hand Every Hour').first()).toBeVisible();
+  await page.getByRole('button', { name: 'High Hands', exact: true }).click();
+  await expect(page.getByText('No High Hands Recorded Yet')).toBeVisible({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Promo Codes', exact: true }).click();
+  await expect(page.getByText('No Promo Codes Yet')).toBeVisible({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Analytics', exact: true }).click();
+  await expect(page.getByText('Promotions Analytics')).toBeVisible({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Promotions', exact: true }).click();
+  await expect(page.getByText('Progressive Bad Beat Jackpot (BBJ)')).toBeVisible();
+  expect(errors).toEqual([]);
+});
