@@ -31,6 +31,7 @@ import FloorDataStatus from '../../src/components/commander/shared/FloorDataStat
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 import { apiData, asArray, apiError } from '../../src/lib/commander/apiShape';
 import { TABLE_MODE_LABELS, planBulkAssignment, describeBulkPlan, parseChangedTables, changedTablesNotice } from '../../src/lib/commander/floorLabels';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const MODE_COLORS = {
   inactive: { bg: '#2A4560', border: '#3A5873', text: '#BDD0E2', label: TABLE_MODE_LABELS.inactive, icon: Power },
@@ -444,19 +445,19 @@ export default function TableAssignments() {
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
           <div className="flex items-center gap-1.5">
-            <button
+            <SatinButton variant={bulkMode ? 'primary' : 'secondary'}
               type="button"
               aria-pressed={bulkMode}
               onClick={() => { setBulkMode(v => !v); setBulkSelectedIds([]); }}
               className={`px-3 min-h-[44px] rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
                 bulkMode
-                  ? 'bg-[#1054AE]/15 border-[#1054AE] text-[#F2F7FF]'
-                  : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:bg-[#1B3753]'
+                  ? 'border-[#1054AE] text-[#F2F7FF]'
+                  : 'border-[#445E77] text-[#BDD0E2] hover:bg-[#1B3753]'
               }`}
             >
               <Layers className="w-4 h-4" />
               {bulkMode ? 'Done Bulk' : 'Bulk Assign'}
-            </button>
+            </SatinButton>
             <button
               type="button"
               onClick={() => fetchData()}
@@ -492,13 +493,13 @@ export default function TableAssignments() {
             </div>
             <div className="flex items-center gap-2 flex-shrink-0">
               {errorInfo.code === 'TABLE_OCCUPIED' && errorInfo.tournamentId && (
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={() => router.push(`/commander/td/${errorInfo.tournamentId}/tables`)}
-                  className="px-3 py-2 rounded-lg bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
+                  className="px-3 py-2 rounded-lg border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
                 >
                   <ExternalLink className="w-3.5 h-3.5" /> Open TD Console
-                </button>
+                </SatinButton>
               )}
               <button
                 type="button"
@@ -523,20 +524,20 @@ export default function TableAssignments() {
                 </p>
               </div>
               <div className="flex gap-2">
-                <button
+                <SatinButton variant="secondary"
                   type="button"
                   onClick={() => setBulkSelectedIds(tables.filter(t => t.mode === 'inactive' || !t.mode).map(t => t.id))}
-                  className="px-3 py-2 rounded-lg bg-[#132A42] text-xs font-semibold text-[#F2F7FF]"
+                  className="px-3 py-2 rounded-lg text-xs font-semibold text-[#F2F7FF]"
                 >
                   Select All Idle
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="secondary"
                   type="button"
                   onClick={() => setBulkSelectedIds([])}
-                  className="px-3 py-2 rounded-lg bg-[#132A42] text-xs font-semibold text-[#BDD0E2]"
+                  className="px-3 py-2 rounded-lg text-xs font-semibold text-[#BDD0E2]"
                 >
                   Clear
-                </button>
+                </SatinButton>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -553,23 +554,23 @@ export default function TableAssignments() {
                   ))}
                 </select>
               )}
-              <button
+              <SatinButton variant="primary"
                 type="button"
                 disabled={bulkSelectedIds.length === 0 || !bulkTournamentId || bulkWorking}
                 onClick={() => reviewBulk('tournament')}
-                className="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#0C55C0] text-white text-xs font-semibold disabled:opacity-40 flex items-center gap-1.5"
+                className="px-4 py-2.5 min-h-[44px] rounded-xl text-white text-xs font-semibold disabled:opacity-40 flex items-center gap-1.5"
               >
                 {bulkWorking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trophy className="w-3.5 h-3.5" />}
                 Assign To Tournament ({bulkSelectedIds.length})
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant="secondary"
                 type="button"
                 disabled={bulkSelectedIds.length === 0 || bulkWorking}
                 onClick={() => reviewBulk('inactive')}
-                className="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-semibold disabled:opacity-40 flex items-center gap-1.5"
+                className="px-4 py-2.5 min-h-[44px] rounded-xl border border-[#445E77] text-[#BDD0E2] text-xs font-semibold disabled:opacity-40 flex items-center gap-1.5"
               >
                 <Power className="w-3.5 h-3.5" /> Release To Inactive
-              </button>
+              </SatinButton>
             </div>
           </div>
         )}
@@ -724,13 +725,13 @@ export default function TableAssignments() {
                       <span className="text-xs text-[#F2F7FF] font-medium">{errorInfo.message}</span>
                     </div>
                     {errorInfo.code === 'TABLE_OCCUPIED' && errorInfo.tournamentId && (
-                      <button
+                      <SatinButton variant="primary"
                         type="button"
                         onClick={() => router.push(`/commander/td/${errorInfo.tournamentId}/tables`)}
-                        className="w-full py-2.5 rounded-lg bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5"
+                        className="w-full py-2.5 rounded-lg border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5"
                       >
                         <ExternalLink className="w-3.5 h-3.5" /> Break Table In TD Console
-                      </button>
+                      </SatinButton>
                     )}
                   </div>
                 )}
@@ -774,7 +775,7 @@ export default function TableAssignments() {
                         const code = String(gt.short_code || 'NLH').toUpperCase();
                         const isPicked = String(cashGameType).toUpperCase() === code && String(cashStakes).trim() === String(gt.stakes || '').trim();
                         return (
-                          <button
+                          <SatinButton variant="primary"
                             key={gt.id || `${code}-${gt.stakes}`}
                             aria-pressed={isPicked}
                             type="button"
@@ -784,12 +785,12 @@ export default function TableAssignments() {
                             }}
                             className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors ${
                               isPicked
-                                ? 'bg-[#1054AE]/20 border-[#1054AE] text-[#F2F7FF]'
-                                : 'bg-[#0A1829] border-[#445E77] text-[#F2F7FF] hover:border-[#1054AE]'
+                                ? 'border-[#1054AE] text-[#F2F7FF]'
+                                : 'border-[#445E77] text-[#F2F7FF] hover:border-[#1054AE]'
                             }`}
                           >
                             {code} {gt.stakes}
-                          </button>
+                          </SatinButton>
                         );
                       })}
                     </div>
@@ -863,22 +864,22 @@ export default function TableAssignments() {
 
                 {/* Save Button */}
                 <div className="flex gap-3 pt-2">
-                  <button
+                  <SatinButton variant="secondary"
                     type="button"
                     onClick={() => { setSelectedTable(null); setErrorInfo(null); }}
-                    className="flex-1 py-3.5 min-h-[44px] rounded-xl bg-[#132A42] text-[#F2F7FF] font-semibold active:bg-[#1B3753]"
+                    className="flex-1 py-3.5 min-h-[44px] rounded-xl text-[#F2F7FF] font-semibold active:bg-[#1B3753]"
                   >
                     Cancel
-                  </button>
-                  <button
+                  </SatinButton>
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={saveAssignment}
                     disabled={saving || (assignMode === 'cash' && (!String(cashGameType || '').trim() || !String(cashStakes || '').trim()))}
-                    className="flex-1 py-3.5 min-h-[44px] rounded-xl bg-[#0C55C0] text-white font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
+                    className="flex-1 py-3.5 min-h-[44px] rounded-xl text-white font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
                   >
                     {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
                     {saving ? 'Saving...' : 'Save Assignment'}
-                  </button>
+                  </SatinButton>
                 </div>
               </div>
             </div>

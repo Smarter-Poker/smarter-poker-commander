@@ -226,12 +226,14 @@ test.describe('room TV outputs at 1920x1080', () => {
           const s = getComputedStyle(el);
           return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none';
         });
+        const globalHeaders = shown('[data-artwork="approved-global-header"], [data-public-commander-header]').length;
         const headerControls = shown('[data-artwork="approved-global-header"] button, [data-artwork="approved-global-header"] a[href], [data-artwork="approved-global-header"] summary')
           .map((el) => (el.getAttribute('aria-label') || (el as HTMLElement).innerText || el.tagName).trim().slice(0, 40));
         return {
           scrollX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
           scrollY: document.documentElement.scrollHeight - document.documentElement.clientHeight,
           screen,
+          globalHeaders,
           headerControls,
           menu: shown('.cmd-menu-panel, .standalone-approved-menu, [aria-label="Open Menu"]').length,
           masthead: shown('.cmd-sd-header, [data-page-image-header]').length,
@@ -243,6 +245,7 @@ test.describe('room TV outputs at 1920x1080', () => {
       expect.soft(tv.screen.w, `${path}: screen width`).toBeGreaterThanOrEqual(1920 - 2);
       expect.soft(tv.screen.h, `${path}: screen height`).toBeGreaterThanOrEqual(1080 - 72);
       expect.soft(tv.bottomCovered, `${path}: the screen reaches the bottom edge`).toBe(true);
+      expect.soft(tv.globalHeaders, `${path}: no global header on TV displays`).toBe(0);
       expect.soft(tv.headerControls, `${path}: no navigation controls in the TV header`).toEqual([]);
       expect.soft(tv.menu, `${path}: no menu`).toBe(0);
       expect.soft(tv.masthead, `${path}: no staff masthead`).toBe(0);

@@ -13,7 +13,7 @@ import {
   Plus, Edit3, Trash2, X, Send, Loader2, ChevronDown, Settings, Megaphone,
   RefreshCw, AlertTriangle, Sparkles, Calendar, Bell, Wrench, Info, Volume2, VolumeX, Clock
 } from 'lucide-react';
-import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import { busEmit } from '../../../src/engine/EventBus';
@@ -32,6 +32,7 @@ import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverla
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { playUrgentFloorCall } from '../../../src/lib/commander/soundEngine';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 const TvTakeoverOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
@@ -450,9 +451,9 @@ export default function AnnouncementsDisplay() {
 
   const activePage = Math.min(currentPage, totalPages - 1);
   const pageAnnouncements = announcements.slice(activePage * perPage, (activePage + 1) * perPage);
-  const useChrome = isPreview || isManageQuery;
+  const showPreviewControls = isPreview || isManageQuery;
 
-  const content = (
+  return (
     <>
       <SEOHead
         title="Commander - Announcement Display"
@@ -483,7 +484,7 @@ export default function AnnouncementsDisplay() {
       <div
         onClick={goFullscreen}
         style={{
-          height: useChrome ? 'calc(100vh - 56px)' : 'var(--commander-public-viewport, 100vh)',
+          height: 'var(--commander-public-viewport, 100vh)',
           background: '#040D18',
           color: '#F2F7FF',
           fontFamily: "var(--font-inter), sans-serif",
@@ -499,6 +500,7 @@ export default function AnnouncementsDisplay() {
           backgroundColor: '#0A1829', borderBottom: '1px solid #2A4560', flexShrink: 0,
         }}>
           <div className="announcements-title" style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+            {showPreviewControls && <DisplayPreviewBackButton />}
             <Megaphone size={26} style={{ color: '#F2F7FF' }} />
             <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: 2, textTransform: 'uppercase', margin: 0, color: '#F2F7FF' }}>
               Announcements
@@ -530,29 +532,21 @@ export default function AnnouncementsDisplay() {
 
             {!isTvOnly && (
               <>
-                <button
+                <SatinButton variant={chimeEnabled ? 'primary' : 'secondary'}
                   onClick={(e) => { e.stopPropagation(); setChimeEnabled(v => !v); }}
                   aria-label={chimeEnabled ? 'Mute Urgent Chime' : 'Enable Urgent Chime'}
                   title={chimeEnabled ? 'Urgent Audio Chime On' : 'Urgent Audio Chime Off'}
-                  style={{
-                    padding: '10px', borderRadius: 10, border: '1px solid #2A4560', cursor: 'pointer',
-                    background: chimeEnabled ? '#0C55C0' : '#132A42', color: chimeEnabled ? '#fff' : '#BDD0E2',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  }}
+                  style={{ padding: '10px', borderRadius: 10, border: '1px solid #2A4560', cursor: 'pointer', color: chimeEnabled ? '#fff' : '#BDD0E2', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                 >
                   {chimeEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant={showPanel ? 'primary' : 'secondary'}
                   onClick={(e) => { e.stopPropagation(); setShowPanel(v => !v); }}
                   aria-expanded={showPanel}
-                  style={{
-                    padding: '10px 18px', borderRadius: 10, border: '1px solid #2A4560', cursor: 'pointer',
-                    background: showPanel ? '#1054AE' : '#132A42', color: showPanel ? '#fff' : '#BDD0E2',
-                    display: 'flex', alignItems: 'center', gap: 8, fontSize: 18, fontWeight: 600,
-                  }}
+                  style={{ padding: '10px 18px', borderRadius: 10, border: '1px solid #2A4560', cursor: 'pointer', color: showPanel ? '#fff' : '#BDD0E2', display: 'flex', alignItems: 'center', gap: 8, fontSize: 18, fontWeight: 600 }}
                 >
                   <Settings size={16} /> Manage
-                </button>
+                </SatinButton>
               </>
             )}
           </div>
@@ -576,16 +570,12 @@ export default function AnnouncementsDisplay() {
                       <p style={{ fontSize: 18, color: '#7F97B0', margin: '0 0 24px' }}>
                         Click Manage To Create Your First Announcement
                       </p>
-                      <button
+                      <SatinButton variant="primary"
                         onClick={(e) => { e.stopPropagation(); setShowPanel(true); }}
-                        style={{
-                          padding: '12px 24px', borderRadius: 10, backgroundColor: '#1054AE', border: 'none',
-                          color: '#fff', cursor: 'pointer', fontSize: 18, fontWeight: 600,
-                          display: 'inline-flex', alignItems: 'center', gap: 8,
-                        }}
+                        style={{ padding: '12px 24px', borderRadius: 10, border: 'none', color: '#fff', cursor: 'pointer', fontSize: 18, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 8 }}
                       >
                         <Plus size={16} /> Create Announcement
-                      </button>
+                      </SatinButton>
                     </>
                   )}
                 </div>
@@ -691,26 +681,26 @@ export default function AnnouncementsDisplay() {
                   Manage Announcements
                 </h3>
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <button
+                  <SatinButton variant="secondary"
                     onClick={() => { fetchAllAnnouncements(); fetchData(); }}
                     aria-label="Refresh Announcements"
-                    style={{ padding: 6, borderRadius: 8, backgroundColor: '#132A42', border: 'none', color: '#BDD0E2', cursor: 'pointer' }}
+                    style={{ padding: 6, borderRadius: 8, border: 'none', color: '#BDD0E2', cursor: 'pointer' }}
                   >
                     <RefreshCw size={14} />
-                  </button>
-                  <button
+                  </SatinButton>
+                  <SatinButton variant="primary"
                     onClick={openCreate}
-                    style={{ padding: '6px 14px', borderRadius: 8, backgroundColor: '#1054AE', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 600 }}
+                    style={{ padding: '6px 14px', borderRadius: 8, border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 600 }}
                   >
                     <Plus size={13} /> New
-                  </button>
-                  <button
+                  </SatinButton>
+                  <SatinButton variant="secondary"
                     onClick={() => setShowPanel(false)}
                     aria-label="Close Panel"
-                    style={{ padding: 6, borderRadius: 8, backgroundColor: '#132A42', border: 'none', color: '#BDD0E2', cursor: 'pointer' }}
+                    style={{ padding: 6, borderRadius: 8, border: 'none', color: '#BDD0E2', cursor: 'pointer' }}
                   >
                     <X size={14} />
-                  </button>
+                  </SatinButton>
                 </div>
               </div>
 
@@ -721,7 +711,7 @@ export default function AnnouncementsDisplay() {
                 </p>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
                   {TEMPLATES.map((tpl, i) => (
-                    <button
+                    <SatinButton variant="secondary"
                       key={i}
                       onClick={() => {
                         // A template starts a NEW announcement: the dates of
@@ -731,15 +721,11 @@ export default function AnnouncementsDisplay() {
                         setShowTemplates(false);
                         setShowForm(true);
                       }}
-                      style={{
-                        padding: '8px 10px', borderRadius: 8, backgroundColor: '#040D18', border: '1px solid #2A4560',
-                        color: '#F2F7FF', cursor: 'pointer', textAlign: 'left',
-                        display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 600,
-                      }}
+                      style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #2A4560', color: '#F2F7FF', cursor: 'pointer', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 600 }}
                     >
                       {renderTypeIcon(tpl.type, (PRIORITY_CONFIG[tpl.priority] || PRIORITY_CONFIG.normal).color, 14)}
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tpl.name}</span>
-                    </button>
+                    </SatinButton>
                   ))}
                 </div>
               </div>
@@ -766,12 +752,12 @@ export default function AnnouncementsDisplay() {
                   <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 12 }}>
                     <Megaphone size={36} style={{ color: '#2A4560' }} />
                     <p style={{ fontSize: 13, color: '#93A9C0', margin: 0 }}>{showExpired ? 'No Announcements Yet' : 'No Live Or Scheduled Announcements'}</p>
-                    <button
+                    <SatinButton variant="primary"
                       onClick={openCreate}
-                      style={{ padding: '10px 20px', borderRadius: 10, backgroundColor: '#1054AE', border: 'none', color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}
+                      style={{ padding: '10px 20px', borderRadius: 10, border: 'none', color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}
                     >
                       <Plus size={14} /> Create First Announcement
-                    </button>
+                    </SatinButton>
                   </div>
                 ) : (
                   allAnnouncements.map(a => {
@@ -801,26 +787,26 @@ export default function AnnouncementsDisplay() {
                         )}
                         <div style={{ display: 'flex', gap: 6 }}>
                           {isExpired ? (
-                            <button
+                            <SatinButton variant="primary"
                               onClick={() => openRunAgain(a)}
-                              style={{ flex: 1, padding: '8px', borderRadius: 6, backgroundColor: '#1054AE', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}
+                              style={{ flex: 1, padding: '8px', borderRadius: 6, border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}
                             >
                               <RefreshCw size={12} /> Run Again
-                            </button>
+                            </SatinButton>
                           ) : (
-                            <button
+                            <SatinButton variant="secondary"
                               onClick={() => openEdit(a)}
-                              style={{ flex: 1, padding: '8px', borderRadius: 6, backgroundColor: '#132A42', border: 'none', color: '#BDD0E2', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}
+                              style={{ flex: 1, padding: '8px', borderRadius: 6, border: 'none', color: '#BDD0E2', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}
                             >
                               <Edit3 size={12} /> Edit
-                            </button>
+                            </SatinButton>
                           )}
-                          <button
+                          <SatinButton variant="danger"
                             onClick={() => deleteAnnouncement(a.id)}
-                            style={{ flex: 1, padding: '8px', borderRadius: 6, background: 'rgba(239,68,68,0.12)', border: 'none', color: '#EF4444', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}
+                            style={{ flex: 1, padding: '8px', borderRadius: 6, border: 'none', color: '#EF4444', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}
                           >
                             <Trash2 size={12} /> Delete
-                          </button>
+                          </SatinButton>
                         </div>
                       </div>
                     );
@@ -862,24 +848,24 @@ export default function AnnouncementsDisplay() {
             <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
               {!editingAnnouncement && (
                 <div>
-                  <button
+                  <SatinButton variant={showTemplates ? 'primary' : 'secondary'}
                     onClick={() => setShowTemplates(!showTemplates)}
-                    style={{ width: '100%', padding: '10px 14px', borderRadius: 10, background: showTemplates ? '#1054AE' : '#132A42', border: 'none', color: showTemplates ? '#fff' : '#BDD0E2', fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                    style={{ width: '100%', padding: '10px 14px', borderRadius: 10, border: 'none', color: showTemplates ? '#fff' : '#BDD0E2', fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
                   >
                     {showTemplates ? 'Hide Templates' : 'Use A Template'}
                     <ChevronDown size={14} style={{ transform: showTemplates ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }} />
-                  </button>
+                  </SatinButton>
                   {showTemplates && (
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 10, maxHeight: 200, overflow: 'auto', padding: 2 }}>
                       {TEMPLATES.map((tpl, i) => (
-                        <button
+                        <SatinButton variant="secondary"
                           key={i}
                           onClick={() => applyTemplate(tpl)}
-                          style={{ padding: '10px 12px', borderRadius: 10, backgroundColor: '#040D18', border: '1px solid #2A4560', color: '#F2F7FF', cursor: 'pointer', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 600 }}
+                          style={{ padding: '10px 12px', borderRadius: 10, border: '1px solid #2A4560', color: '#F2F7FF', cursor: 'pointer', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 600 }}
                         >
                           {renderTypeIcon(tpl.type, (PRIORITY_CONFIG[tpl.priority] || PRIORITY_CONFIG.normal).color, 15)}
                           <span>{tpl.name}</span>
-                        </button>
+                        </SatinButton>
                       ))}
                     </div>
                   )}
@@ -972,20 +958,20 @@ export default function AnnouncementsDisplay() {
             </div>
 
             <div style={{ display: 'flex', gap: 10, padding: '16px 20px', borderTop: '1px solid #2A4560' }}>
-              <button
+              <SatinButton variant="secondary"
                 onClick={closeForm}
-                style={{ flex: 1, padding: '12px', borderRadius: 10, backgroundColor: '#132A42', border: 'none', color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
+                style={{ flex: 1, padding: '12px', borderRadius: 10, border: 'none', color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
               >
                 Cancel
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant="primary"
                 onClick={saveAnnouncement}
                 disabled={saving}
-                style={{ flex: 1, padding: '12px', borderRadius: 10, backgroundColor: '#1054AE', border: 'none', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: saving ? 0.6 : 1 }}
+                style={{ flex: 1, padding: '12px', borderRadius: 10, border: 'none', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: saving ? 0.6 : 1 }}
               >
                 {saving ? <Loader2 size={16} className="animate-spin" /> : <Send size={15} />}
                 {editingAnnouncement ? 'Save Changes' : (formData.starts_at ? 'Schedule' : 'Publish')}
-              </button>
+              </SatinButton>
             </div>
           </div>
         </div>
@@ -1010,12 +996,5 @@ export default function AnnouncementsDisplay() {
 
       <ConfirmDialog />
     </>
-  );
-
-  if (!useChrome) return content;
-  return (
-    <CommanderLayout title="Announcements Display" backHref="/commander/dashboard?card=displays">
-      {content}
-    </CommanderLayout>
   );
 }

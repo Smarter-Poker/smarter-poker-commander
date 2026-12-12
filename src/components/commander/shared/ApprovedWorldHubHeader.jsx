@@ -5,11 +5,12 @@ import { approvedHeaderAssets, approvedHeaderAssetVars, HEADER_DEFAULT_AVATAR } 
 const HUB = 'https://smarter.poker';
 
 /**
- * World Hub Global Header rendered across every Club Commander page and sub-page
- * (owner direction, 2026-12-12). Matches World Hub's ApprovedHeaderSurface
- * pixel-for-pixel while wiring the Menu button to Commander's layout drawer,
- * Back to router.back(), and Hub/Profile/Wallet/VIP/Messages/Notifications to
- * Smarter.Poker World Hub. Public room displays/kiosks render branding only.
+ * World Hub Global Header rendered across Club Commander staff pages and
+ * sub-pages. Matches World Hub's ApprovedHeaderSurface pixel-for-pixel while
+ * wiring the Menu button to Commander's layout drawer, Back to router.back(),
+ * and Hub/Profile/Wallet/VIP/Messages/Notifications to Smarter.Poker World Hub.
+ * Non-display public player screens/kiosks render branding only; TV displays
+ * and display pages never mount this header.
  */
 export default function ApprovedWorldHubHeader({
   profileAvatar,

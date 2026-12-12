@@ -12,7 +12,7 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Lock, Unlock, Users, Armchair, ScanLine, Camera, Loader2, Delete, AlertTriangle, Sparkles } from 'lucide-react';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
-import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import useCommanderSync, { broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../src/engine/EventBus';
@@ -27,6 +27,7 @@ import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverla
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 const TvTakeoverOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
@@ -799,14 +800,7 @@ export default function TablesDisplay() {
 
   const lockedTable = lockedTableNum ? tables.find(t => (t.table_number || t.number) === lockedTableNum) : null;
 
-  const wrapIfPreview = (content) => {
-    if (!isPreview) return content;
-    return (
-      <CommanderLayout title="Table Status Display" backHref="/commander/dashboard?card=displays">
-        {content}
-      </CommanderLayout>
-    );
-  };
+  const wrapIfPreview = (content) => content;
 
   /* ─── LOCKED KIOSK VIEW ──────────────────────────── */
 
@@ -1040,18 +1034,13 @@ export default function TablesDisplay() {
             <div style={{ fontSize: 18, fontWeight: 700, color: 'rgba(255,255,255,0.5)', fontFamily: 'monospace' }}>
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
             </div>
-            <button
+            <SatinButton variant="danger"
               onClick={() => { setShowPinModal(true); setPinValue(''); setPinError(''); }}
-              style={{
-                width: 40, height: 40, borderRadius: 10,
-                background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)',
-                color: '#EF4444', cursor: 'pointer',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-              }}
+              style={{ width: 40, height: 40, borderRadius: 10, border: '1px solid rgba(239,68,68,0.35)', color: '#EF4444', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
               aria-label="Unlock Display"
             >
               <Unlock size={18} aria-hidden="true" />
-            </button>
+            </SatinButton>
           </div>
 
           {/* Toast Notification */}
@@ -1075,15 +1064,12 @@ export default function TablesDisplay() {
               boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
             }}>
               <Armchair size={16} aria-hidden="true" /> Moving {movingPlayer.player_name} - Tap An Empty Seat
-              <button
+              <SatinButton variant="ghost"
                 onClick={() => { setMovingPlayer(null); setToast({ type: 'success', text: 'Move Cancelled' }); }}
-                style={{
-                  padding: '4px 12px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.3)',
-                  background: 'rgba(255,255,255,0.15)', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                }}
+                style={{ padding: '4px 12px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.3)', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
               >
                 Cancel
-              </button>
+              </SatinButton>
             </div>
           )}
 
@@ -1304,27 +1290,23 @@ export default function TablesDisplay() {
                     { label: 'Missed Blinds', color: '#EF4444', action: () => markMissedBlinds(showPlayerMenu) },
                     { label: '30-Min Meal Break', color: '#F2F7FF', action: () => addMealBreak(showPlayerMenu) },
                   ].map((btn, i) => (
-                    <button
+                    <SatinButton variant="secondary"
                       key={i}
                       onClick={btn.action}
                       disabled={playerActionLoading}
-                      style={{
-                        padding: '14px', borderRadius: 12, border: 'none', cursor: 'pointer',
-                        background: `${btn.color}18`, color: btn.color, fontSize: 15, fontWeight: 700,
-                        textAlign: 'left', display: 'flex', alignItems: 'center', gap: 10,
-                      }}
+                      style={{ padding: '14px', borderRadius: 12, border: 'none', cursor: 'pointer', color: btn.color, fontSize: 15, fontWeight: 700, textAlign: 'left', display: 'flex', alignItems: 'center', gap: 10 }}
                     >
                       {btn.label}
-                    </button>
+                    </SatinButton>
                   ))}
                 </div>
 
-                <button
+                <SatinButton variant="secondary"
                   onClick={() => setShowPlayerMenu(null)}
-                  style={{ width: '100%', marginTop: 12, padding: '12px', borderRadius: 12, background: '#2A4560', border: 'none', color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
+                  style={{ width: '100%', marginTop: 12, padding: '12px', borderRadius: 12, border: 'none', color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
                 >
                   Cancel
-                </button>
+                </SatinButton>
               </div>
             </div>
           )}
@@ -1367,19 +1349,19 @@ export default function TablesDisplay() {
                   style={{ flex: 1, padding: '12px 16px', borderRadius: 12, border: '2px solid #2A4560', background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none' }}
                   autoComplete="off"
                 />
-                <button
+                <SatinButton variant="primary"
                   type="submit"
-                  style={{ padding: '12px 20px', borderRadius: 12, background: '#1054AE', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                  style={{ padding: '12px 20px', borderRadius: 12, border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
                 >
                   Submit
-                </button>
+                </SatinButton>
               </form>
-              <button
+              <SatinButton variant="danger"
                 onClick={closeScanner}
-                style={{ marginTop: 12, padding: '14px 48px', borderRadius: 12, background: '#EF4444', border: 'none', color: '#fff', fontSize: 16, fontWeight: 700, cursor: 'pointer' }}
+                style={{ marginTop: 12, padding: '14px 48px', borderRadius: 12, border: 'none', color: '#fff', fontSize: 16, fontWeight: 700, cursor: 'pointer' }}
               >
                 Cancel
-              </button>
+              </SatinButton>
             </div>
           )}
 
@@ -1405,39 +1387,27 @@ export default function TablesDisplay() {
                     if (key === null) return <div key={i} />;
                     const isDelete = key === 'del';
                     return (
-                      <button
+                      <SatinButton variant="secondary"
                         key={i}
                         onClick={() => {
                           if (isDelete) setPinValue(v => v.slice(0, -1));
                           else if (pinValue.length < 4) setPinValue(v => v + key);
                         }}
                         aria-label={isDelete ? 'Backspace' : `Digit ${key}`}
-                        style={{
-                          padding: '14px', borderRadius: 12, fontSize: isDelete ? 14 : 22,
-                          fontWeight: 700, cursor: 'pointer',
-                          background: isDelete ? '#2A4560' : '#132A42',
-                          border: '1px solid #445E77', color: '#F2F7FF',
-                          display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        }}
+                        style={{ padding: '14px', borderRadius: 12, fontSize: isDelete ? 14 : 22, fontWeight: 700, cursor: 'pointer', border: '1px solid #445E77', color: '#F2F7FF', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                       >
                         {isDelete ? <Delete size={20} aria-hidden="true" /> : key}
-                      </button>
+                      </SatinButton>
                     );
                   })}
                 </div>
-                <button
+                <SatinButton variant={pinValue.length === 4 ? 'primary' : 'secondary'}
                   onClick={handleUnlockAttempt}
                   disabled={pinLoading || pinValue.length !== 4}
-                  style={{
-                    width: '100%', padding: '14px', borderRadius: 12,
-                    background: pinValue.length === 4 ? '#1054AE' : '#2A4560',
-                    color: '#fff', border: 'none', fontSize: 16, fontWeight: 700,
-                    cursor: pinValue.length === 4 ? 'pointer' : 'default',
-                    opacity: pinLoading ? 0.6 : 1,
-                  }}
+                  style={{ width: '100%', padding: '14px', borderRadius: 12, color: '#fff', border: 'none', fontSize: 16, fontWeight: 700, cursor: pinValue.length === 4 ? 'pointer' : 'default', opacity: pinLoading ? 0.6 : 1 }}
                 >
                   {pinLoading ? 'Verifying...' : 'Unlock Display'}
-                </button>
+                </SatinButton>
               </div>
             </div>
           )}
@@ -1460,11 +1430,12 @@ export default function TablesDisplay() {
       />
       <div
         onClick={goFullscreen}
-        className={`${isPreview ? 'min-h-[calc(100vh-56px)]' : 'h-screen'} bg-black text-white font-sans select-none overflow-hidden flex flex-col`}
+        className="h-screen bg-black text-white font-sans select-none overflow-hidden flex flex-col"
       >
         {/* Header */}
         <div className="cmd-device-band bg-[#0C55C0] px-8 py-4 flex items-center justify-between flex-shrink-0">
           <div className="flex items-center gap-6">
+            {isPreview && <DisplayPreviewBackButton />}
             <h1 className="text-3xl font-bold tracking-wide">TABLE STATUS</h1>
             <div className="flex gap-4">
               <span className="text-lg text-[#F2F7FF]">

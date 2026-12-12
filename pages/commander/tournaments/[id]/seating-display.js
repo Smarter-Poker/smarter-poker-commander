@@ -20,6 +20,7 @@ import InlineStyle from '../../../../src/components/commander/shared/InlineStyle
 import useClientNow, { formatClientTime } from '../../../../src/hooks/useClientNow';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
 import { requestElementFullscreen } from '../../../../src/lib/commander/tvViewportFit';
+import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 const SEATED_LIVE_STATUSES = ['active', 'seated', 'playing', 'registered'];
 const TABLES_PER_PAGE = 6;
@@ -243,17 +244,17 @@ export default function SeatingDisplay() {
                 { key: 'alpha', label: 'A-Z List' },
                 { key: 'split', label: 'Split' },
               ].map((m) => (
-                <button
+                <SatinButton variant={viewMode === m.key ? 'primary' : 'secondary'}
                   type="button"
                   key={m.key}
                   onClick={() => setViewMode(m.key)}
                   aria-pressed={viewMode === m.key}
                   className={`px-3 py-1.5 text-xs font-bold transition-colors ${
-                    viewMode === m.key ? 'bg-[#1054AE] text-white' : 'text-[#BDD0E2] hover:text-white'
+                    viewMode === m.key ? 'text-white' : 'text-[#BDD0E2] hover:text-white'
                   }`}
                 >
                   {m.label}
-                </button>
+                </SatinButton>
               ))}
             </div>
 
@@ -303,14 +304,14 @@ export default function SeatingDisplay() {
               </div>
             )}
 
-            <button
+            <SatinButton variant="secondary"
               type="button"
               onClick={goFullscreen}
               aria-label="Enter Fullscreen"
-              className="p-2 rounded-lg bg-[#040D18]/50 border border-white/25 text-white hover:bg-[#040D18]/80"
+              className="p-2 rounded-lg border border-white/25 text-white hover:bg-[#040D18]/80"
             >
               <Maximize2 className="w-4 h-4" />
-            </button>
+            </SatinButton>
 
             <p className="text-2xl font-mono font-bold tabular-nums text-white pl-2">
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
@@ -324,13 +325,13 @@ export default function SeatingDisplay() {
             <div className="h-full flex flex-col items-center justify-center gap-4 text-center">
               <p className="text-2xl font-bold text-[#EF4444]">Seating Chart Unavailable</p>
               <p className="text-base text-[#BDD0E2] max-w-md">{loadError}</p>
-              <button
+              <SatinButton variant="primary"
                 type="button"
                 onClick={() => { setLoadError(null); setLoading(true); fetchData(); }}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#0C55C0] text-white text-base font-bold"
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-white text-base font-bold"
               >
                 <RefreshCw className="w-4 h-4" /> Try Again
-              </button>
+              </SatinButton>
             </div>
           ) : loading && active.length === 0 ? (
             <div className="h-full flex items-center justify-center">

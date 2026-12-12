@@ -16,6 +16,7 @@ import {
   Wifi, WifiOff, ArrowRightLeft, AlertTriangle, Zap, Trophy, Bell, X, Check, Play,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 const SkeletonDark = dynamic(() => import('../../src/components/ui/SkeletonDark'), { ssr: false });
 const OpenRoomWizardModal = dynamic(() => import('../../src/components/commander/ops/OpenRoomWizardModal'), { ssr: false });
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -407,7 +408,7 @@ export default function PokerRoomFunctions() {
 
         {/* Room Status Banner */}
         <div className="px-4 pt-4 pb-2">
-          <button
+          <SatinButton variant="secondary"
             type="button"
             onClick={handleToggleRoomClick}
             disabled={toggling || !canManageRoom}
@@ -415,8 +416,8 @@ export default function PokerRoomFunctions() {
               canManageRoom ? 'active:scale-[0.99] cursor-pointer' : 'cursor-default'
             } ${
               roomOpen
-                ? 'bg-[#1054AE]/10 border-[#1054AE]/40'
-                : 'bg-[#EF4444]/10 border-[#EF4444]/40'
+                ? 'border-[#1054AE]/40'
+                : 'border-[#EF4444]/40'
             }`}
           >
             <div className="flex items-center gap-4">
@@ -451,7 +452,7 @@ export default function PokerRoomFunctions() {
                     : <Power className="w-6 h-6 text-white" />}
               </div>
             )}
-          </button>
+          </SatinButton>
         </div>
 
         {/* Dismissible Advisory Banner when Room Is Closed while Tables Are Active (Replaces Destructive Auto-Open) */}
@@ -466,14 +467,14 @@ export default function PokerRoomFunctions() {
               </div>
               <div className="flex items-center gap-2">
                 {canManageRoom && (
-                  <button
+                  <SatinButton variant="primary"
                     type="button"
                     disabled={toggling}
                     onClick={() => updateRoomOpenState(true)}
-                    className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold"
+                    className="px-3 py-1.5 rounded-lg text-white text-xs font-semibold"
                   >
                     Re-Open Room
-                  </button>
+                  </SatinButton>
                 )}
                 <button
                   type="button"
@@ -491,10 +492,10 @@ export default function PokerRoomFunctions() {
         {/* Active Floor Calls Alert Strip */}
         {floorCalls.length > 0 && (
           <div className="px-4 py-1.5">
-            <button
+            <SatinButton variant="danger"
               type="button"
               onClick={() => router.push('/commander/floor-calls')}
-              className="w-full bg-[#EF4444]/15 border border-[#EF4444]/40 rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-transform"
+              className="w-full border border-[#EF4444]/40 rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-left active:scale-[0.99] transition-transform"
             >
               <div className="flex items-center gap-3">
                 <div className="w-9 h-9 rounded-lg bg-[#EF4444]/20 flex items-center justify-center">
@@ -510,7 +511,7 @@ export default function PokerRoomFunctions() {
               <span className="px-3 py-1.5 rounded-lg bg-[#EF4444] text-white text-xs font-bold">
                 View Calls
               </span>
-            </button>
+            </SatinButton>
           </div>
         )}
 
@@ -610,16 +611,16 @@ export default function PokerRoomFunctions() {
                 const isTournament = (table.mode || table.table_purpose) === 'tournament';
 
                 return (
-                  <button
+                  <SatinButton variant={isActive ? 'primary' : 'secondary'}
                     key={table.id || table.table_number}
                     type="button"
                     onClick={() => router.push(`/commander/table/${table.id || table.table_number}`)}
                     className={`rounded-xl border p-3 text-center active:scale-[0.97] transition-transform relative ${
                       isActive
                         ? isTournament
-                          ? 'bg-[#0A1829] border-[#1054AE]/40'
-                          : 'bg-[#0A1829] border-[#1054AE]/40'
-                        : 'bg-[#0A1829]/60 border-[#445E77]/50 opacity-70'
+                          ? 'border-[#1054AE]/40'
+                          : 'border-[#1054AE]/40'
+                        : 'border-[#445E77]/50 opacity-70'
                     }`}
                   >
                     <div
@@ -665,7 +666,7 @@ export default function PokerRoomFunctions() {
                             : 'Available'}
                       </div>
                     )}
-                  </button>
+                  </SatinButton>
                 );
               })}
             </div>
@@ -673,13 +674,13 @@ export default function PokerRoomFunctions() {
             <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-8 text-center">
               <LayoutGrid className="w-10 h-10 text-[#7F97B0] mx-auto mb-2" />
               <p className="text-[#BDD0E2] text-sm">No Tables Configured</p>
-              <button
+              <SatinButton variant="primary"
                 type="button"
                 onClick={() => router.push('/commander/tables')}
-                className="mt-3 px-4 py-2 rounded-lg bg-[#0C55C0] text-white text-sm font-medium active:bg-[#0A4AA8]"
+                className="mt-3 px-4 py-2 rounded-lg text-white text-sm font-medium active:bg-[#0A4AA8]"
               >
                 Set Up Tables
-              </button>
+              </SatinButton>
             </div>
           )}
         </div>
@@ -755,35 +756,35 @@ export default function PokerRoomFunctions() {
             </div>
 
             <div className="space-y-2">
-              <button
+              <SatinButton variant="primary"
                 type="button"
                 disabled={toggling || closingNight}
                 onClick={async () => {
                   await updateRoomOpenState(false);
                   setShowCloseoutModal(false);
                 }}
-                className="w-full py-3 min-h-[44px] rounded-xl bg-[#0C55C0] text-white text-sm font-semibold active:bg-[#0A4AA8] disabled:opacity-50"
+                className="w-full py-3 min-h-[44px] rounded-xl text-white text-sm font-semibold active:bg-[#0A4AA8] disabled:opacity-50"
               >
                 Close Room Only (Stop New Signups)
-              </button>
+              </SatinButton>
               {cashTables.length > 0 && (
-                <button
+                <SatinButton variant="danger"
                   type="button"
                   disabled={toggling || closingNight}
                   onClick={handleCloseAllCashAndRoom}
-                  className="w-full py-3 min-h-[44px] rounded-xl bg-[#EF4444] text-white text-sm font-semibold active:bg-[#EF4444]/80 disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="w-full py-3 min-h-[44px] rounded-xl text-white text-sm font-semibold active:bg-[#EF4444]/80 disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {closingNight && <Loader2 className="w-4 h-4 animate-spin" />}
                   Close All Cash Tables & Close Room
-                </button>
+                </SatinButton>
               )}
-              <button
+              <SatinButton variant="secondary"
                 type="button"
                 onClick={() => setShowCloseoutModal(false)}
-                className="w-full py-3 min-h-[44px] rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-semibold"
+                className="w-full py-3 min-h-[44px] rounded-xl text-[#BDD0E2] text-sm font-semibold"
               >
                 Cancel
-              </button>
+              </SatinButton>
             </div>
           </div>
         </div>
@@ -839,10 +840,10 @@ function StatCard({ value, label, icon: Icon, color }) {
 
 function QuickAction({ icon: Icon, label, desc, path, router }) {
   return (
-    <button
+    <SatinButton variant="secondary"
       type="button"
       onClick={() => router.push(path)}
-      className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3.5 flex items-start gap-3 active:bg-[#132A42] text-left"
+      className="rounded-xl border border-[#445E77] p-3.5 flex items-start gap-3 active:bg-[#132A42] text-left"
     >
       <div className="w-9 h-9 rounded-lg bg-[#0C55C0]/15 flex items-center justify-center flex-shrink-0 mt-0.5">
         <Icon className="w-4 h-4 text-[#F2F7FF]" />
@@ -851,6 +852,6 @@ function QuickAction({ icon: Icon, label, desc, path, router }) {
         <p className="text-sm font-semibold text-white">{label}</p>
         <p className="text-xs text-[#BDD0E2]">{desc}</p>
       </div>
-    </button>
+    </SatinButton>
   );
 }

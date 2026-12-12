@@ -30,6 +30,7 @@ import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, t } from '../../src/lib/commander/i18n';
 import { requestElementFullscreen } from '../../src/lib/commander/tvViewportFit';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const GAMES_PER_PAGE = 6;
 
@@ -317,19 +318,19 @@ export default function LobbyDisplay() {
               className="inline-flex items-center rounded-xl bg-[#040D18]/45 border border-white/25 p-1"
             >
               {['en', 'es'].map(c => (
-                <button
+                <SatinButton variant={lang === c ? 'primary' : 'secondary'}
                   key={c}
                   type="button"
                   onClick={e => handleLangChange(c, e)}
                   aria-pressed={lang === c}
                   className={`px-3 py-1 rounded-lg text-xs font-bold ${
                     lang === c
-                      ? 'bg-[#040D18] text-[#F2F7FF] border border-[#1054AE]'
+                      ? 'text-[#F2F7FF] border border-[#1054AE]'
                       : 'text-white/80 border border-transparent'
                   }`}
                 >
                   {c.toUpperCase()}
-                </button>
+                </SatinButton>
               ))}
             </div>
             <p className="text-4xl font-mono font-bold tabular-nums text-white">

@@ -120,6 +120,11 @@ html[data-sd-contrast="high"] .cmd-sd :is(.cmd-satin-btn, .cmd-satin-chip, .cmd-
   border-image: url("./materials/satin-bezel.webp") 25 32 / var(--cmd-header-rim) stretch;
   box-shadow: inset 0 1px 2px #a1c5e575, inset 0 -2px 3px #010914;
 }
+.cmd-sd-header__scene-picture {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
 .cmd-sd-header__scene {
   position: absolute;
   /* Extend flush to the right bezel (matching the approved Members reference,
@@ -212,7 +217,12 @@ html[data-sd-contrast="high"] .cmd-sd :is(.cmd-satin-btn, .cmd-satin-chip, .cmd-
 }
 @media (max-width: 600px) {
   .cmd-sd-header.cmd-sd-header { --seal-size: clamp(49px, 14vw, 75px); gap: 10px; padding: 13px 12px; }
-  .cmd-sd-header__scene {
+  .cmd-sd-header__scene-picture {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.cmd-sd-header__scene {
     min-width: calc(38% - var(--cmd-header-rim));
     max-width: calc(58% - var(--cmd-header-rim));
   }
@@ -223,6 +233,12 @@ html[data-sd-contrast="high"] .cmd-sd :is(.cmd-satin-btn, .cmd-satin-chip, .cmd-
 /* A PageBar under an image header is the page's toolbar: no second frame,
    and it collapses when the page put nothing in it. */
 .cmd-page-bar--toolbar:not(:has(> div > div > *)) { display: none; }
+/* Sticky toolbars and page bars dock cleanly below the sticky World Hub Global Header
+   instead of covering or sliding beneath it during scroll. */
+.cmd-sd :is(.cmd-page-bar.sticky, [data-page-bar].sticky) {
+  top: var(--app-header-height, 0px);
+  z-index: 30;
+}
 
 /* The page's own "?" when it has no image header (TV/kiosk routes keep the
    painted icon, inline). */
@@ -725,8 +741,11 @@ html[data-sd-contrast="high"] .cmd-sd :is(.cmd-satin-btn, .cmd-satin-chip, .cmd-
 .commander-global-header-loading { display: flex; align-items: center; justify-content: center; min-height: calc(clamp(58px, 10.2vw, 168px) + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) 24px 0; box-sizing: border-box; background: #000; color: #f7fafc; font: 800 20px/1.1 Arial, sans-serif; letter-spacing: -.8px; }
 .commander-global-header-loading span { color: #f2f7ff; }
 
-/* Public room screens retain a full viewport below the shared World Hub brand bar. */
+/* Public room screens retain a full viewport; subtract the World Hub brand bar only when shown. */
 .commander-public-screen {
+  --commander-public-viewport: 100dvh;
+}
+.commander-public-screen--with-header {
   --commander-public-viewport: calc(100dvh - clamp(58px, 10.2vw, 168px) - env(safe-area-inset-top, 0px));
 }
 .commander-public-screen > .h-screen,

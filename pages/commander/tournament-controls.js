@@ -21,6 +21,7 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 import useClientNow from '../../src/hooks/useClientNow';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const LIVE_STATUSES = ['running', 'break', 'final_table', 'hand_for_hand'];
 const CURRENT_STATUSES = ['running', 'paused', 'break', 'final_table', 'hand_for_hand', 'registration', 'registering'];
@@ -294,33 +295,33 @@ export default function TournamentDirector() {
                         steps={TD_STEPS}
                     >
                         <div className="flex flex-1 gap-2 items-center" data-tour="td-tabs">
-                            <button
+                            <SatinButton variant={tab === 'current' ? 'primary' : 'secondary'}
                                 onClick={() => setTab('current')}
                                 className={`flex-1 py-2.5 rounded-lg text-sm font-semibold transition-colors ${tab === 'current'
-                                    ? 'bg-[#0C55C0] text-white'
-                                    : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
+                                    ? 'text-white'
+                                    : 'text-[#BDD0E2] hover:bg-[#1B3753]'
                                     }`}
                             >
                                 Current ({currentTournaments.length})
-                            </button>
-                            <button
+                            </SatinButton>
+                            <SatinButton variant={tab === 'upcoming' ? 'primary' : 'secondary'}
                                 onClick={() => setTab('upcoming')}
                                 className={`flex-1 py-2.5 rounded-lg text-sm font-semibold transition-colors ${tab === 'upcoming'
-                                    ? 'bg-[#0C55C0] text-white'
-                                    : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
+                                    ? 'text-white'
+                                    : 'text-[#BDD0E2] hover:bg-[#1B3753]'
                                     }`}
                             >
                                 Upcoming ({upcomingTournaments.length})
-                            </button>
-                            <button
+                            </SatinButton>
+                            <SatinButton variant="secondary"
                                 onClick={() => fetchTournaments(undefined, true)}
                                 disabled={refreshing}
                                 aria-label="Refresh Tournaments"
                                 title="Refresh"
-                                className="min-h-[44px] min-w-[44px] rounded-lg bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753] flex items-center justify-center flex-shrink-0"
+                                className="min-h-[44px] min-w-[44px] rounded-lg text-[#BDD0E2] hover:bg-[#1B3753] flex items-center justify-center flex-shrink-0"
                             >
                                 <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-                            </button>
+                            </SatinButton>
                         </div>
                     </PageBar>
 
@@ -343,12 +344,12 @@ export default function TournamentDirector() {
                                 >
                                     <Plus className="w-4 h-4" /> Tournament Manager
                                 </button>
-                                <button
+                                <SatinButton variant="secondary"
                                     onClick={() => router.push('/commander/tournament-settings')}
-                                    className="px-4 py-2.5 bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] rounded-lg text-sm font-medium"
+                                    className="px-4 py-2.5 hover:bg-[#1B3753] text-[#F2F7FF] rounded-lg text-sm font-medium"
                                 >
                                     Launch From Template
-                                </button>
+                                </SatinButton>
                             </div>
                         </div>
                     ) : (
@@ -407,14 +408,14 @@ export default function TournamentDirector() {
                                                         </span>
                                                     )}
                                                     {(isLive || isPaused) && (
-                                                        <button
+                                                        <SatinButton variant="primary"
                                                             onClick={() => toggleQuickClock(t)}
                                                             disabled={clockBusyId === t.id}
                                                             title={isPaused ? 'Resume Clock' : 'Pause Clock'}
                                                             aria-label={isPaused ? 'Resume Clock' : 'Pause Clock'}
                                                             className={`min-h-[36px] px-3 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${isPaused
-                                                                ? 'bg-[#0C55C0] text-white'
-                                                                : 'bg-[#132A42] text-[#F2F7FF] border border-[#1054AE]/30 hover:bg-[#1B3753]'
+                                                                ? 'text-white'
+                                                                : 'text-[#F2F7FF] border border-[#1054AE]/30 hover:bg-[#1B3753]'
                                                                 }`}
                                                         >
                                                             {clockBusyId === t.id ? (
@@ -424,7 +425,7 @@ export default function TournamentDirector() {
                                                             ) : (
                                                                 <><Pause className="w-3.5 h-3.5" /> Pause</>
                                                             )}
-                                                        </button>
+                                                        </SatinButton>
                                                     )}
                                                 </div>
                                             </div>

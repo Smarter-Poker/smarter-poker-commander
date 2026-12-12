@@ -23,6 +23,7 @@ import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { getVenueId } from '../../../../src/lib/commander/clientAuth';
 import { useCommanderSync, broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
+import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 /** One shape for this screen's answer, whatever the server sent (2026-11-28). */
 function normalise(d) {
@@ -193,10 +194,10 @@ export default function TDDealers() {
       <CommanderLayout title="Commander - Dealer Rotation" backHref={`/commander/td/${tournamentId}`}>
         <div className="bg-[#040D18] p-4">
           <LoadError message={error || 'Tournament Not Found'} onRetry={() => { setLoading(true); fetchDealers(); }}>
-            <button onClick={() => returnToPreviousPage(router, `/commander/td/${tournamentId}`)}
-              className="min-h-[44px] px-6 py-3 bg-[#132A42] text-[#F2F7FF] rounded-lg text-base font-medium">
+            <SatinButton variant="secondary" onClick={() => returnToPreviousPage(router, `/commander/td/${tournamentId}`)}
+              className="min-h-[44px] px-6 py-3 text-[#F2F7FF] rounded-lg text-base font-medium">
               Back
-            </button>
+            </SatinButton>
           </LoadError>
         </div>
       </CommanderLayout>
@@ -266,16 +267,16 @@ export default function TDDealers() {
             </div>
             <div className="flex items-center gap-1.5">
               {PUSH_INTERVALS.map(mins => (
-                <button
+                <SatinButton variant={limit === mins ? 'primary' : 'secondary'}
                   key={mins}
                   onClick={() => push({ action: 'set_interval', downTimeLimitMinutes: mins })}
                   disabled={busy === 'interval'}
                   className={`min-h-[36px] px-2.5 rounded-lg text-xs font-bold transition-colors ${limit === mins
-                    ? 'bg-[#0C55C0] text-white'
-                    : 'bg-[#132A42] text-[#BDD0E2] active:bg-[#1B3753]'}`}
+                    ? 'text-white'
+                    : 'text-[#BDD0E2] active:bg-[#1B3753]'}`}
                 >
                   {mins}m
-                </button>
+                </SatinButton>
               ))}
             </div>
           </div>
@@ -283,15 +284,15 @@ export default function TDDealers() {
 
         {/* ===== PUSH ALL ===== */}
         <div className="px-4 pt-3">
-          <button
+          <SatinButton variant="primary"
             onClick={() => push({ action: 'push_all' })}
             disabled={busy === 'push_all' || manned === 0}
-            className="w-full min-h-[52px] rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8] disabled:opacity-50">
+            className="w-full min-h-[52px] rounded-xl text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8] disabled:opacity-50">
             {busy === 'push_all'
               ? <Loader2 className="w-5 h-5 animate-spin" />
               : <ArrowRightLeft className="w-5 h-5" />}
             {busy === 'push_all' ? 'Pushing...' : 'Push Every Dealer Up One Table'}
-          </button>
+          </SatinButton>
           {manned === 0 && (
             <p className="text-xs text-[#BDD0E2] mt-2">
               No Dealers Are Down On This Tournament Yet. Bring One In From A Table Below.
@@ -348,38 +349,38 @@ export default function TDDealers() {
                 </div>
 
                 <div className="flex gap-2 mt-3">
-                  <button
+                  <SatinButton variant="secondary"
                     onClick={() => push({ action: 'push_table', tableNumber: t.table_number })}
                     disabled={isBusy || !t.next_dealer}
-                    className="flex-1 min-h-[44px] rounded-lg bg-[#132A42] text-[#F2F7FF] text-sm font-medium flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-40">
+                    className="flex-1 min-h-[44px] rounded-lg text-[#F2F7FF] text-sm font-medium flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-40">
                     {isBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRightLeft className="w-4 h-4" />}
                     Push This Table
-                  </button>
-                  <button
+                  </SatinButton>
+                  <SatinButton variant="primary"
                     onClick={() => setAssignTable(assignTable === t.table_number ? null : t.table_number)}
-                    className="flex-1 min-h-[44px] rounded-lg bg-[#0C55C0]/10 border border-[#1054AE]/30 text-[#F2F7FF] text-sm font-medium flex items-center justify-center gap-2 active:bg-[#0C55C0]/20">
+                    className="flex-1 min-h-[44px] rounded-lg border border-[#1054AE]/30 text-[#F2F7FF] text-sm font-medium flex items-center justify-center gap-2 active:bg-[#0C55C0]/20">
                     <UserPlus className="w-4 h-4" />
                     Bring A Dealer In
-                  </button>
+                  </SatinButton>
                 </div>
 
                 {/* P1-21: Relief Break & Dead Spread Actions */}
                 {d && (
                   <div className="flex gap-2 mt-2">
-                    <button
+                    <SatinButton variant="primary"
                       onClick={() => push({ action: 'send_on_break', tableNumber: t.table_number })}
                       disabled={isBusy}
-                      className="flex-1 min-h-[40px] rounded-lg bg-[#1054AE]/10 border border-[#1054AE]/30 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1054AE]/20 disabled:opacity-40"
+                      className="flex-1 min-h-[40px] rounded-lg border border-[#1054AE]/30 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1054AE]/20 disabled:opacity-40"
                     >
                       <Coffee className="w-3.5 h-3.5" /> Send On Break
-                    </button>
-                    <button
+                    </SatinButton>
+                    <SatinButton variant="secondary"
                       onClick={() => push({ action: 'clear_table', tableNumber: t.table_number })}
                       disabled={isBusy}
-                      className="flex-1 min-h-[40px] rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-40"
+                      className="flex-1 min-h-[40px] rounded-lg border border-[#445E77] text-[#BDD0E2] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-40"
                     >
                       <PauseCircle className="w-3.5 h-3.5" /> Dead Spread
-                    </button>
+                    </SatinButton>
                   </div>
                 )}
 
@@ -390,22 +391,22 @@ export default function TDDealers() {
                     ) : (
                       <>
                         {(data.available_dealers || []).map(dealer => (
-                          <button key={dealer.id}
+                          <SatinButton variant="secondary" key={dealer.id}
                             onClick={() => push({ action: 'push_table', tableNumber: t.table_number, dealerId: dealer.id })}
-                            className="w-full min-h-[44px] px-3 rounded-lg bg-[#132A42] text-left text-sm text-[#F2F7FF] flex items-center justify-between active:bg-[#1B3753]">
+                            className="w-full min-h-[44px] px-3 rounded-lg text-left text-sm text-[#F2F7FF] flex items-center justify-between active:bg-[#1B3753]">
                             <span className="truncate">{dealer.name}</span>
                             <span className="text-xs text-[#F2F7FF] flex-shrink-0">Available</span>
-                          </button>
+                          </SatinButton>
                         ))}
                         {(data.on_break_dealers || []).map(dealer => (
-                          <button key={dealer.id}
+                          <SatinButton variant="secondary" key={dealer.id}
                             onClick={() => push({ action: 'push_table', tableNumber: t.table_number, dealerId: dealer.id })}
-                            className="w-full min-h-[44px] px-3 rounded-lg bg-[#132A42] text-left text-sm text-[#F2F7FF] flex items-center justify-between active:bg-[#1B3753]">
+                            className="w-full min-h-[44px] px-3 rounded-lg text-left text-sm text-[#F2F7FF] flex items-center justify-between active:bg-[#1B3753]">
                             <span className="truncate">{dealer.name}</span>
                             <span className="text-xs text-[#F2F7FF] flex-shrink-0">
                               On Break {dealer.minutes_on_break != null ? `${Number(dealer.minutes_on_break).toLocaleString()}m` : ''}
                             </span>
-                          </button>
+                          </SatinButton>
                         ))}
                       </>
                     )}

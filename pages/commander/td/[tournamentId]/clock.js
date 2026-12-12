@@ -22,6 +22,7 @@ import { apiData, asArray, readJson } from '../../../../src/lib/commander/apiSha
 import { playLevelEnd, playClockWarning, playTone } from '../../../../src/lib/commander/soundEngine';
 import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
 import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
+import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 function computeLateRegRemainingMinutes(structure, currentIndex, remainingSeconds, lateRegLevels) {
   if (!Array.isArray(structure) || structure.length === 0) return 0;
@@ -232,9 +233,9 @@ function ClockMirror({ tournamentId, isFullscreen, toggleFullscreen }) {
         }}
       />
       {isFullscreen && (
-        <button onClick={toggleFullscreen} aria-label="Exit Fullscreen" className="absolute top-4 right-4 z-50 p-3 bg-black/50 hover:bg-black/80 rounded-full backdrop-blur">
+        <SatinButton variant="secondary" onClick={toggleFullscreen} aria-label="Exit Fullscreen" className="absolute top-4 right-4 z-50 p-3 hover:bg-black/80 rounded-full backdrop-blur">
           <Minimize className="w-6 h-6 text-white" />
-        </button>
+        </SatinButton>
       )}
     </div>
   );
@@ -1041,18 +1042,18 @@ export default function TDClock() {
                   </span>
                 )}
               </div>
-              <button
+              <SatinButton variant={paEnabled ? 'primary' : 'secondary'}
                 type="button"
                 onClick={togglePaAnnouncements}
                 aria-pressed={paEnabled}
                 className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border transition-colors ${paEnabled
-                  ? 'bg-[#1054AE]/15 border-[#1054AE]/50 text-[#F2F7FF]'
-                  : 'bg-[#132240] border-[#445E77] text-[#9FB3C8]'
+                  ? 'border-[#1054AE]/50 text-[#F2F7FF]'
+                  : 'border-[#445E77] text-[#9FB3C8]'
                   }`}
               >
                 {paEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
                 {paEnabled ? 'Voice PA On' : 'Voice PA Off'}
-              </button>
+              </SatinButton>
               {nextColorUp && (
                 <div className="w-full pt-2 mt-1 border-t border-[#1E3A5F] flex items-center gap-2 text-xs text-[#F2F7FF]">
                   <Layers className="w-3.5 h-3.5 text-[#F2F7FF] flex-shrink-0" />
@@ -1123,28 +1124,28 @@ export default function TDClock() {
 
                 <div className="mt-3 flex gap-2">
                   {manualBreak && (
-                    <button
+                    <SatinButton variant="primary"
                       onClick={() => clockAction('end_break')}
                       disabled={!!actionLoading}
-                      className="flex-1 h-12 rounded-xl bg-[#1054AE] text-white text-sm font-bold flex items-center justify-center gap-2 active:bg-[#1054AE] disabled:opacity-50"
+                      className="flex-1 h-12 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:bg-[#1054AE] disabled:opacity-50"
                     >
                       {actionLoading === 'end_break'
                         ? <><Loader2 className="w-4 h-4 animate-spin" /> Ending Break...</>
                         : <><Play className="w-4 h-4" /> End Break And Resume Play</>
                       }
-                    </button>
+                    </SatinButton>
                   )}
                   {rowIsBreak && !manualBreak && (
-                    <button
+                    <SatinButton variant="primary"
                       onClick={() => clockAction('next_level')}
                       disabled={!!actionLoading}
-                      className="flex-1 h-12 rounded-xl bg-[#1054AE] text-white text-sm font-bold flex items-center justify-center gap-2 active:bg-[#1054AE] disabled:opacity-50"
+                      className="flex-1 h-12 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:bg-[#1054AE] disabled:opacity-50"
                     >
                       {actionLoading === 'next_level'
                         ? <><Loader2 className="w-4 h-4 animate-spin" /> Starting Level...</>
                         : <><SkipForward className="w-4 h-4" /> End Break, Start Next Level</>
                       }
-                    </button>
+                    </SatinButton>
                   )}
                 </div>
               </div>
@@ -1152,45 +1153,45 @@ export default function TDClock() {
 
             {/* Controls */}
             <div className="flex items-center gap-3 mb-3">
-              <button onClick={() => clockAction('prev_level')} disabled={!!actionLoading || isNotStarted}
+              <SatinButton variant="secondary" onClick={() => clockAction('prev_level')} disabled={!!actionLoading || isNotStarted}
                 aria-label="Previous Level"
-                className="w-14 h-14 rounded-xl bg-[#132240] border border-[#1E3A5F] flex items-center justify-center active:bg-[#1E3A5F] disabled:opacity-50">
+                className="w-14 h-14 rounded-xl border border-[#1E3A5F] flex items-center justify-center active:bg-[#1E3A5F] disabled:opacity-50">
                 <SkipBack className="w-6 h-6 text-[#F2F7FF]" />
-              </button>
+              </SatinButton>
 
-              <button onClick={() => clockAction('adjust_time', { delta_seconds: -60 })} disabled={!!actionLoading || isNotStarted}
+              <SatinButton variant="secondary" onClick={() => clockAction('adjust_time', { delta_seconds: -60 })} disabled={!!actionLoading || isNotStarted}
                 aria-label="Subtract One Minute"
-                className="w-14 h-14 rounded-xl bg-[#132240] border border-[#1E3A5F] flex items-center justify-center active:bg-[#1E3A5F] disabled:opacity-50">
+                className="w-14 h-14 rounded-xl border border-[#1E3A5F] flex items-center justify-center active:bg-[#1E3A5F] disabled:opacity-50">
                 <Minus className="w-6 h-6 text-[#F2F7FF]" />
-              </button>
+              </SatinButton>
 
               {isRunning ? (
-                <button onClick={() => clockAction('pause')} disabled={!!actionLoading}
+                <SatinButton variant="primary" onClick={() => clockAction('pause')} disabled={!!actionLoading}
                   aria-label="Pause Clock"
-                  className="w-24 h-24 rounded-3xl bg-[#1054AE] flex items-center justify-center active:opacity-90 disabled:opacity-50 shadow-lg shadow-[#1054AE]/20">
+                  className="w-24 h-24 rounded-3xl flex items-center justify-center active:opacity-90 disabled:opacity-50 shadow-lg shadow-[#1054AE]/20">
                   {actionLoading === 'pause' ? <Loader2 className="w-10 h-10 text-[#0A1829] animate-spin" /> : <Pause className="w-10 h-10 text-[#0A1829]" />}
-                </button>
+                </SatinButton>
               ) : (
-                <button onClick={() => clockAction(isNotStarted ? 'start' : isPaused ? 'resume' : 'start')} disabled={!!actionLoading}
+                <SatinButton variant="primary" onClick={() => clockAction(isNotStarted ? 'start' : isPaused ? 'resume' : 'start')} disabled={!!actionLoading}
                   aria-label={isNotStarted ? 'Start Tournament' : 'Resume Clock'}
-                  className="w-24 h-24 rounded-3xl bg-[#0C55C0] flex items-center justify-center active:opacity-90 disabled:opacity-50 shadow-lg shadow-[#1054AE]/20">
+                  className="w-24 h-24 rounded-3xl flex items-center justify-center active:opacity-90 disabled:opacity-50 shadow-lg shadow-[#1054AE]/20">
                   {actionLoading === 'start' || actionLoading === 'resume'
                     ? <Loader2 className="w-10 h-10 text-white animate-spin" />
                     : <Play className="w-10 h-10 text-white ml-1" />}
-                </button>
+                </SatinButton>
               )}
 
-              <button onClick={() => clockAction('adjust_time', { delta_seconds: 60 })} disabled={!!actionLoading || isNotStarted}
+              <SatinButton variant="secondary" onClick={() => clockAction('adjust_time', { delta_seconds: 60 })} disabled={!!actionLoading || isNotStarted}
                 aria-label="Add One Minute"
-                className="w-14 h-14 rounded-xl bg-[#132240] border border-[#1E3A5F] flex items-center justify-center active:bg-[#1E3A5F] disabled:opacity-50">
+                className="w-14 h-14 rounded-xl border border-[#1E3A5F] flex items-center justify-center active:bg-[#1E3A5F] disabled:opacity-50">
                 <Plus className="w-6 h-6 text-[#F2F7FF]" />
-              </button>
+              </SatinButton>
 
-              <button onClick={() => clockAction('next_level')} disabled={!!actionLoading || isNotStarted}
+              <SatinButton variant="secondary" onClick={() => clockAction('next_level')} disabled={!!actionLoading || isNotStarted}
                 aria-label="Next Level"
-                className="w-14 h-14 rounded-xl bg-[#132240] border border-[#1E3A5F] flex items-center justify-center active:bg-[#1E3A5F] disabled:opacity-50">
+                className="w-14 h-14 rounded-xl border border-[#1E3A5F] flex items-center justify-center active:bg-[#1E3A5F] disabled:opacity-50">
                 <SkipForward className="w-6 h-6 text-[#F2F7FF]" />
-              </button>
+              </SatinButton>
             </div>
 
             {/* Quick Adjust ±1 Min / ±5 Min */}
@@ -1201,15 +1202,15 @@ export default function TDClock() {
                 { label: '+1 Min', delta: 60 },
                 { label: '+5 Min', delta: 300 }
               ].map(btn => (
-                <button
+                <SatinButton variant="secondary"
                   key={btn.delta}
                   type="button"
                   onClick={() => clockAction('adjust_time', { delta_seconds: btn.delta })}
                   disabled={!!actionLoading || isNotStarted}
-                  className="min-h-[44px] rounded-xl bg-[#0D192E] border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#132240] disabled:opacity-40"
+                  className="min-h-[44px] rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#132240] disabled:opacity-40"
                 >
                   {btn.label}
-                </button>
+                </SatinButton>
               ))}
             </div>
 
@@ -1270,13 +1271,13 @@ export default function TDClock() {
                     disabled={!!actionLoading || isNotStarted}
                     className="flex-1 min-w-0 min-h-[44px] bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm font-mono text-[#F2F7FF] placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE] disabled:opacity-50"
                   />
-                  <button
+                  <SatinButton variant="primary"
                     type="submit"
                     disabled={!!actionLoading || isNotStarted || !setTimeInput.trim()}
-                    className="min-h-[44px] px-4 rounded-lg bg-[#0C55C0] text-white text-xs font-bold active:bg-[#0A4AA8] disabled:opacity-40"
+                    className="min-h-[44px] px-4 rounded-lg text-white text-xs font-bold active:bg-[#0A4AA8] disabled:opacity-40"
                   >
                     Set
-                  </button>
+                  </SatinButton>
                 </div>
               </form>
             </div>
@@ -1312,19 +1313,19 @@ export default function TDClock() {
                       </p>
                     </div>
                   </div>
-                  <button
+                  <SatinButton variant="primary"
                     type="button"
                     disabled={!!h4hBusy}
                     onClick={handleH4HNextHand}
                     className={`min-h-[44px] px-4 rounded-xl text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] disabled:opacity-50 ${
                       h4hAllComplete
-                        ? 'bg-[#0C55C0] text-white'
-                        : 'bg-[#0C55C0] text-white border border-[#1054AE]/40'
+                        ? 'text-white'
+                        : 'text-white border border-[#1054AE]/40'
                     }`}
                   >
                     {h4hBusy === 'next_hand' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
                     Deal Next Hand
-                  </button>
+                  </SatinButton>
                 </div>
 
                 {h4hAllComplete && (
@@ -1342,15 +1343,15 @@ export default function TDClock() {
                       const isComplete = h4hCompletedSet.has(Number(tableNum));
                       const isBusy = h4hBusy === `table-${tableNum}`;
                       return (
-                        <button
+                        <SatinButton variant={isComplete ? 'primary' : 'secondary'}
                           key={tableNum}
                           type="button"
                           disabled={!!h4hBusy}
                           onClick={() => handleH4HTableToggle(tableNum, isComplete)}
                           className={`min-h-[44px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] disabled:opacity-50 ${
                             isComplete
-                              ? 'bg-[#1054AE]/15 border-[#1054AE] text-[#F2F7FF]'
-                              : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                              ? 'border-[#1054AE] text-[#F2F7FF]'
+                              : 'border-[#445E77] text-[#BDD0E2]'
                           }`}
                         >
                           {isBusy ? (
@@ -1361,7 +1362,7 @@ export default function TDClock() {
                             <Hand className="w-3.5 h-3.5 text-[#F2F7FF]" />
                           )}
                           <span>Table {tableNum}: {isComplete ? 'Complete' : 'In Progress'}</span>
-                        </button>
+                        </SatinButton>
                       );
                     })}
                   </div>
@@ -1379,13 +1380,13 @@ export default function TDClock() {
                   </div>
                   <div className="flex gap-1.5">
                     {[15, 30, 60].map(sec => (
-                      <button
+                      <SatinButton variant={shotClockPreset === sec ? 'primary' : 'secondary'}
                         key={sec}
                         onClick={() => { setShotClockPreset(sec); setShotClockRemaining(sec); setShotClockRunning(false); }}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-bold ${shotClockPreset === sec ? 'bg-[#1054AE] text-white' : 'bg-[#132240] text-[#9FB3C8]'}`}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold ${shotClockPreset === sec ? 'text-white' : 'text-[#9FB3C8]'}`}
                       >
                         {sec}s
-                      </button>
+                      </SatinButton>
                     ))}
                   </div>
                 </div>
@@ -1394,26 +1395,26 @@ export default function TDClock() {
                     {shotClockRemaining}s
                   </div>
                   <div className="flex gap-2">
-                    <button
+                    <SatinButton variant="primary"
                       onClick={() => setShotClockRunning(r => !r)}
-                      className={`min-h-[44px] px-4 rounded-xl text-sm font-bold flex items-center gap-1.5 ${shotClockRunning ? 'bg-[#1054AE] text-white' : 'bg-[#0C55C0] text-white'}`}
+                      className={`min-h-[44px] px-4 rounded-xl text-sm font-bold flex items-center gap-1.5 ${shotClockRunning ? 'text-white' : 'text-white'}`}
                     >
                       {shotClockRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                       {shotClockRunning ? 'Pause' : 'Start'}
-                    </button>
-                    <button
+                    </SatinButton>
+                    <SatinButton variant="primary"
                       onClick={() => setShotClockRemaining(r => r + 30)}
-                      className="min-h-[44px] px-3 rounded-xl bg-[#1054AE] text-white text-xs font-bold"
+                      className="min-h-[44px] px-3 rounded-xl text-white text-xs font-bold"
                     >
                       +30s Time Bank
-                    </button>
-                    <button
+                    </SatinButton>
+                    <SatinButton variant="secondary"
                       onClick={() => { setShotClockRunning(false); setShotClockRemaining(shotClockPreset); }}
                       aria-label="Reset Shot Clock"
-                      className="min-h-[44px] px-3 rounded-xl bg-[#132240] text-[#F2F7FF] flex items-center justify-center"
+                      className="min-h-[44px] px-3 rounded-xl text-[#F2F7FF] flex items-center justify-center"
                     >
                       <RotateCcw className="w-4 h-4" />
-                    </button>
+                    </SatinButton>
                   </div>
                 </div>
               </div>
@@ -1435,18 +1436,18 @@ export default function TDClock() {
                   const Icon = item.icon;
                   const busy = announcing === item.key;
                   return (
-                    <button
+                    <SatinButton variant="secondary"
                       key={item.key}
                       onClick={() => sendFloorAnnouncement(item)}
                       disabled={!!announcing}
-                      className="h-14 px-4 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center gap-3 text-left active:bg-[#132A42] transition-colors disabled:opacity-50"
+                      className="h-14 px-4 rounded-xl border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center gap-3 text-left active:bg-[#132A42] transition-colors disabled:opacity-50"
                     >
                       {busy
                         ? <Loader2 className="w-5 h-5 animate-spin flex-shrink-0" style={{ color: item.color }} />
                         : <Icon className="w-5 h-5 flex-shrink-0" style={{ color: item.color }} />
                       }
                       <span className="flex-1 min-w-0 truncate">{item.label}</span>
-                    </button>
+                    </SatinButton>
                   );
                 })}
               </div>
@@ -1466,17 +1467,17 @@ export default function TDClock() {
                 autoFocus />
               <div className="flex gap-2 flex-wrap">
                 {['Color Up', 'Break Time', 'Last Hand', 'Seats Open', 'Registration Closed'].map(q => (
-                  <button key={q} onClick={() => setMessageText(q)}
-                    className="px-3 py-2 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs active:bg-[#1B3753]">{q}</button>
+                  <SatinButton variant="secondary" key={q} onClick={() => setMessageText(q)}
+                    className="px-3 py-2 rounded-lg text-[#BDD0E2] text-xs active:bg-[#1B3753]">{q}</SatinButton>
                 ))}
               </div>
               <div className="flex gap-3">
-                <button onClick={() => setShowMessage(false)}
-                  className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</button>
-                <button onClick={sendMessage} disabled={!messageText.trim()}
-                  className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white font-medium active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2">
+                <SatinButton variant="secondary" onClick={() => setShowMessage(false)}
+                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</SatinButton>
+                <SatinButton variant="primary" onClick={sendMessage} disabled={!messageText.trim()}
+                  className="flex-1 py-3 rounded-xl text-white font-medium active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2">
                   <Volume2 className="w-4 h-4" /> Broadcast
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>
@@ -1495,13 +1496,13 @@ export default function TDClock() {
                 <p className="text-sm text-[#BDD0E2] mt-1">This Marks The Tournament Completed And Stops The Clock. This Cannot Be Undone.</p>
               </div>
               <div className="flex gap-3">
-                <button onClick={() => setShowEndConfirm(false)}
-                  className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</button>
-                <button onClick={async () => { setShowEndConfirm(false); await clockAction('end'); }}
+                <SatinButton variant="secondary" onClick={() => setShowEndConfirm(false)}
+                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</SatinButton>
+                <SatinButton variant="danger" onClick={async () => { setShowEndConfirm(false); await clockAction('end'); }}
                   disabled={actionLoading === 'end'}
-                  className="flex-1 py-3 rounded-xl bg-[#EF4444] text-white font-bold active:opacity-80 disabled:opacity-50">
+                  className="flex-1 py-3 rounded-xl text-white font-bold active:opacity-80 disabled:opacity-50">
                   {actionLoading === 'end' ? 'Ending...' : 'End Tournament'}
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>
@@ -1553,14 +1554,14 @@ export default function TDClock() {
 
 function ActionChip({ icon: Icon, label, onClick, active, activeColor, disabled }) {
   return (
-    <button onClick={onClick} disabled={disabled}
+    <SatinButton variant="secondary" onClick={onClick} disabled={disabled}
       className={`px-4 py-2.5 rounded-xl text-sm font-medium flex items-center gap-2 active:scale-[0.97] transition-transform disabled:opacity-40 ${active
         ? `text-white`
-        : 'bg-[#132A42] text-[#BDD0E2] active:bg-[#1B3753]'
+        : 'text-[#BDD0E2] active:bg-[#1B3753]'
         }`}
       style={active ? { backgroundColor: activeColor } : undefined}>
       <Icon className="w-4 h-4" />
       {label}
-    </button>
+    </SatinButton>
   );
 }

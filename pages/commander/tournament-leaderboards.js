@@ -23,6 +23,7 @@ import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/a
 import { endOfYearKey, formatDateKey, isDateKey } from '../../src/lib/commander/businessDate';
 import { downloadCsv, openPrintReport } from '../../src/lib/commander/reportExport';
 import { useBusinessToday } from '../../src/hooks/useVenueTimeZone';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const SeriesPoyPanel = dynamic(
     () => import('../../src/components/commander/tournaments/SeriesPoyPanel'),
@@ -416,25 +417,25 @@ export default function TournamentLeaderboards() {
                     innerClassName="max-w-3xl mx-auto"
                 >
                     <div className="flex items-center gap-2 flex-shrink-0">
-                        <button
+                        <SatinButton variant={activeTab === 'poy' ? 'primary' : 'secondary'}
                             type="button"
                             onClick={() => setActiveTab(activeTab === 'poy' ? 'seasons' : 'poy')}
                             className={`h-11 px-3.5 rounded-xl text-sm font-semibold flex items-center gap-2 border flex-shrink-0 ${
                                 activeTab === 'poy'
-                                    ? 'bg-[#1054AE] border-[#1054AE] text-[#FFFFFF]'
-                                    : 'bg-[#132A42] border-[#2A4560] text-[#F2F7FF] hover:text-[#FFFFFF]'
+                                    ? 'border-[#1054AE] text-[#FFFFFF]'
+                                    : 'border-[#2A4560] text-[#F2F7FF] hover:text-[#FFFFFF]'
                             }`}
                         >
                             <Trophy className="w-4 h-4" />
                             Series POY Engine
-                        </button>
+                        </SatinButton>
                         {activeTab === 'seasons' && (
-                            <button
+                            <SatinButton variant="primary"
                                 onClick={() => (showCreate ? (setShowCreate(false), setEditingBoardId(null)) : openCreateForm())}
-                                className="h-11 px-4 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center gap-2 active:opacity-90 flex-shrink-0"
+                                className="h-11 px-4 rounded-xl text-white text-sm font-semibold flex items-center gap-2 active:opacity-90 flex-shrink-0"
                             >
                                 {showCreate ? <><X className="w-4 h-4" /> Close</> : <><Plus className="w-4 h-4" /> New Season</>}
-                            </button>
+                            </SatinButton>
                         )}
                     </div>
                 </PageBar>
@@ -443,28 +444,28 @@ export default function TournamentLeaderboards() {
 
                     {/* Mode Switcher Tabs */}
                     <div className="flex items-center gap-2 bg-[#0A1829] border border-[#2A4560] rounded-xl p-1.5 print:hidden">
-                        <button
+                        <SatinButton variant={activeTab === 'seasons' ? 'primary' : 'secondary'}
                             type="button"
                             onClick={() => setActiveTab('seasons')}
                             className={`flex-1 min-h-[40px] px-3 rounded-lg text-xs font-bold transition-colors ${
                                 activeTab === 'seasons'
-                                    ? 'bg-[#0C55C0] text-[#FFFFFF]'
+                                    ? 'text-[#FFFFFF]'
                                     : 'text-[#BDD0E2] hover:text-[#FFFFFF]'
                             }`}
                         >
                             Season Leaderboards
-                        </button>
-                        <button
+                        </SatinButton>
+                        <SatinButton variant={activeTab === 'poy' ? 'primary' : 'secondary'}
                             type="button"
                             onClick={() => setActiveTab('poy')}
                             className={`flex-1 min-h-[40px] px-3 rounded-lg text-xs font-bold transition-colors ${
                                 activeTab === 'poy'
-                                    ? 'bg-[#0C55C0] text-[#FFFFFF]'
+                                    ? 'text-[#FFFFFF]'
                                     : 'text-[#BDD0E2] hover:text-[#FFFFFF]'
                             }`}
                         >
                             Series POY Engine
-                        </button>
+                        </SatinButton>
                     </div>
 
                     {activeTab === 'poy' ? (
@@ -540,13 +541,13 @@ export default function TournamentLeaderboards() {
                                     <label className="block text-xs text-[#BDD0E2] uppercase tracking-wider mb-1">
                                         {editingBoardId ? 'Season Status' : 'Activate On Create'}
                                     </label>
-                                    <button
+                                    <SatinButton variant={form.is_active ? 'primary' : 'secondary'}
                                         onClick={() => setForm({ ...form, is_active: !form.is_active })}
-                                        className={`w-full h-12 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 ${form.is_active ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}
+                                        className={`w-full h-12 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 ${form.is_active ? 'text-white' : 'text-[#BDD0E2]'}`}
                                     >
                                         {form.is_active ? <Check className="w-4 h-4" /> : <Power className="w-4 h-4" />}
                                         {form.is_active ? 'Active' : 'Inactive'}
-                                    </button>
+                                    </SatinButton>
                                     <p className="text-xs text-[#BDD0E2] mt-1">Deactivates Any Other Active Season</p>
                                 </div>
                             </div>
@@ -555,18 +556,18 @@ export default function TournamentLeaderboards() {
                                 <div className="flex items-center justify-between mb-2">
                                     <label className="text-xs text-[#BDD0E2] uppercase tracking-wider">Points By Finishing Position</label>
                                     <div className="flex gap-2">
-                                        <button
+                                        <SatinButton variant="secondary"
                                             onClick={removePlace}
-                                            className="h-10 px-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-xs font-medium active:bg-[#1B3753]"
+                                            className="h-10 px-3 rounded-xl text-[#F2F7FF] text-xs font-medium active:bg-[#1B3753]"
                                         >
                                             Remove Place
-                                        </button>
-                                        <button
+                                        </SatinButton>
+                                        <SatinButton variant="secondary"
                                             onClick={addPlace}
-                                            className="h-10 px-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-xs font-medium active:bg-[#1B3753]"
+                                            className="h-10 px-3 rounded-xl text-[#F2F7FF] text-xs font-medium active:bg-[#1B3753]"
                                         >
                                             Add Place
-                                        </button>
+                                        </SatinButton>
                                     </div>
                                 </div>
                                 <div className="grid grid-cols-2 gap-2">
@@ -589,21 +590,21 @@ export default function TournamentLeaderboards() {
                             </div>
 
                             <div className="flex gap-2">
-                                <button
+                                <SatinButton variant="secondary"
                                     onClick={() => { setShowCreate(false); setEditingBoardId(null); }}
                                     disabled={busy}
-                                    className="flex-1 h-12 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-bold active:bg-[#1B3753] disabled:opacity-50"
+                                    className="flex-1 h-12 rounded-xl text-[#F2F7FF] text-sm font-bold active:bg-[#1B3753] disabled:opacity-50"
                                 >
                                     Cancel
-                                </button>
-                                <button
+                                </SatinButton>
+                                <SatinButton variant="primary"
                                     onClick={saveSeason}
                                     disabled={busy}
-                                    className="flex-1 h-12 rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50"
+                                    className="flex-1 h-12 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50"
                                 >
                                     {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : editingBoardId ? <Check className="w-5 h-5" /> : <Plus className="w-5 h-5" />}
                                     {editingBoardId ? 'Save Changes' : 'Create Season'}
-                                </button>
+                                </SatinButton>
                             </div>
                         </div>
                     )}
@@ -647,22 +648,22 @@ export default function TournamentLeaderboards() {
                                             {' '}{standings.length.toLocaleString()} Player{standings.length === 1 ? '' : 's'}
                                         </p>
                                     </button>
-                                    <button
+                                    <SatinButton variant="secondary"
                                         onClick={() => openEditForm(board)}
                                         disabled={busy}
                                         title="Edit Season"
                                         aria-label="Edit Season"
-                                        className="h-11 px-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 flex-shrink-0"
+                                        className="h-11 px-3 rounded-xl text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 flex-shrink-0"
                                     >
                                         <Edit2 className="w-3.5 h-3.5" /> Edit
-                                    </button>
-                                    <button
+                                    </SatinButton>
+                                    <SatinButton variant={board.is_active ? 'danger' : 'primary'}
                                         onClick={() => toggleActive(board)}
                                         disabled={busy}
-                                        className={`h-11 px-3 rounded-xl text-xs font-bold flex-shrink-0 disabled:opacity-50 ${board.is_active ? 'bg-[#132A42] text-[#EF4444]' : 'bg-[#0C55C0] text-white'}`}
+                                        className={`h-11 px-3 rounded-xl text-xs font-bold flex-shrink-0 disabled:opacity-50 ${board.is_active ? 'text-[#EF4444]' : 'text-white'}`}
                                     >
                                         {board.is_active ? 'Deactivate' : 'Activate'}
-                                    </button>
+                                    </SatinButton>
                                     <button
                                         onClick={() => toggleExpandBoard(board.id)}
                                         aria-label="Toggle Standings"
@@ -680,18 +681,18 @@ export default function TournamentLeaderboards() {
                                                 Tap Any Player To Inspect Event History
                                             </span>
                                             <div className="flex items-center gap-2">
-                                                <button
+                                                <SatinButton variant="secondary"
                                                     onClick={() => printBoard(board, standings)}
-                                                    className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
+                                                    className="px-3 py-1.5 rounded-lg hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
                                                 >
                                                     <Printer className="w-3.5 h-3.5" /> Print
-                                                </button>
-                                                <button
+                                                </SatinButton>
+                                                <SatinButton variant="secondary"
                                                     onClick={() => exportBoardCsv(board, standings)}
-                                                    className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
+                                                    className="px-3 py-1.5 rounded-lg hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
                                                 >
                                                     <Download className="w-3.5 h-3.5" /> Export CSV
-                                                </button>
+                                                </SatinButton>
                                             </div>
                                         </div>
 

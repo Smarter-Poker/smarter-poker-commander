@@ -695,13 +695,13 @@ export default function OpenGame() {
         <div className="bg-[#0A1829] border-b border-[#445E77]/60 px-4 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             {step > 1 && (
-              <button
+              <SatinButton variant="secondary"
                 type="button"
                 onClick={() => setStep(s => Math.max(1, s - 1))}
-                className="px-3 py-1.5 min-h-[36px] rounded-lg bg-[#132A42] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1 hover:bg-[#1B3753]"
+                className="px-3 py-1.5 min-h-[36px] rounded-lg text-[#F2F7FF] text-xs font-semibold flex items-center gap-1 hover:bg-[#1B3753]"
               >
                 <ChevronLeft className="w-4 h-4" /> Back
-              </button>
+              </SatinButton>
             )}
             <span className="text-xs text-[#BDD0E2] font-medium">
               Step {step} Of 3: {step === 1 ? 'Game & Stakes' : step === 2 ? 'Select Table' : 'Confirm & Call Players'}
@@ -808,13 +808,13 @@ export default function OpenGame() {
                     <div key={row.key} className="flex items-center justify-between gap-3 flex-wrap">
                       <span className="text-sm font-bold text-white">{row.label}</span>
                       {row.item && (
-                        <button
+                        <SatinButton variant="primary"
                           type="button"
                           onClick={() => quickPickInterestList(row.item)}
-                          className="min-h-11 px-3 rounded-lg bg-[#132A42] border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold"
+                          className="min-h-11 px-3 rounded-lg border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold"
                         >
                           Choose This Game
-                        </button>
+                        </SatinButton>
                       )}
                     </div>
                   ))}
@@ -832,18 +832,18 @@ export default function OpenGame() {
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {interestLists.map(item => (
-                      <button
+                      <SatinButton variant="primary"
                         key={item.key}
                         type="button"
                         onClick={() => quickPickInterestList(item)}
-                        className="px-3.5 py-2.5 rounded-xl bg-[#132A42] border border-[#1054AE]/40 hover:border-[#1054AE] text-left flex items-center gap-2.5 transition-colors"
+                        className="px-3.5 py-2.5 rounded-xl border border-[#1054AE]/40 hover:border-[#1054AE] text-left flex items-center gap-2.5 transition-colors"
                       >
                         <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: item.color }} />
                         <span className="text-sm font-bold text-white">{item.type} {item.stakes}</span>
                         <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#1054AE]/20 text-[#F2F7FF]">
                           {item.count} Waiting
                         </span>
-                      </button>
+                      </SatinButton>
                     ))}
                   </div>
                 </div>
@@ -866,12 +866,12 @@ export default function OpenGame() {
                     const isSelected = selectedGame?.type === game.type;
                     const waitingTotal = waitlistCountByCode[game.type] || 0;
                     return (
-                      <button
+                      <SatinButton variant="secondary"
                         key={game.type}
                         aria-pressed={isSelected}
                         type="button"
                         onClick={() => { setAppliedPresetMeta(null); setSelectedGame(game); setSelectedStakes(game.stakesList?.length === 1 ? game.stakesList[0] : null); setCustomStakes(''); }}
-                        className="w-full px-4 py-3.5 rounded-xl text-left flex items-center justify-between gap-3 border-2 transition-colors bg-[#0A1829]"
+                        className="w-full px-4 py-3.5 rounded-xl text-left flex items-center justify-between gap-3 border-2 transition-colors"
                         style={isSelected
                           ? { borderColor: game.color, backgroundColor: `${game.color}18` }
                           : { borderColor: '#445E77' }}
@@ -888,7 +888,7 @@ export default function OpenGame() {
                             {waitingTotal} Waiting
                           </span>
                         )}
-                      </button>
+                      </SatinButton>
                     );
                   })}
                 </div>
@@ -902,15 +902,15 @@ export default function OpenGame() {
                       const count = waitlistCountByKey[`${selectedGame.type}|${normalizeStakesKey(s)}`] || 0;
                       const picked = selectedStakes === s;
                       return (
-                        <button
+                        <SatinButton variant="primary"
                           key={s}
                           aria-pressed={picked}
                           type="button"
                           onClick={() => { setSelectedStakes(s); setCustomStakes(''); }}
                           className={`py-3 px-3 rounded-xl text-sm font-semibold border transition-colors flex flex-col items-center gap-0.5 ${
                             picked
-                              ? 'bg-[#0C55C0] border-[#1054AE] text-white'
-                              : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF] hover:border-[#1054AE]'
+                              ? 'border-[#1054AE] text-white'
+                              : 'border-[#445E77] text-[#F2F7FF] hover:border-[#1054AE]'
                           }`}
                         >
                           <span>{s}</span>
@@ -919,7 +919,7 @@ export default function OpenGame() {
                               {count} Waiting
                             </span>
                           )}
-                        </button>
+                        </SatinButton>
                       );
                     })}
                   </div>
@@ -936,13 +936,13 @@ export default function OpenGame() {
               {selectedGame && stakes && (
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center gap-2.5">
-                    <button
+                    <SatinButton variant="primary"
                       type="button"
                       onClick={() => setStep(2)}
-                      className="flex-1 py-4 min-h-[52px] rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8]"
+                      className="flex-1 py-4 min-h-[52px] rounded-xl text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8]"
                     >
                       Choose Table <ChevronRight className="w-5 h-5" />
-                    </button>
+                    </SatinButton>
                     <SatinButton
                       variant="secondary"
                       onClick={openSavePresetPanel}
@@ -1078,14 +1078,14 @@ export default function OpenGame() {
                     const tNum = t.table_number || t.number;
                     const isSelected = selectedTable?.id === t.id;
                     return (
-                      <button
+                      <SatinButton variant="primary"
                         key={t.id || tNum}
                         type="button"
                         onClick={() => setSelectedTable(t)}
                         className={`w-full px-4 py-4 rounded-xl text-left flex items-center justify-between border-2 transition-colors ${
                           isSelected
-                            ? 'border-[#1054AE] bg-[#0C55C0]/15'
-                            : 'border-[#445E77] bg-[#0A1829] hover:border-[#1054AE]'
+                            ? 'border-[#1054AE]'
+                            : 'border-[#445E77] hover:border-[#1054AE]'
                         }`}
                       >
                         <div>
@@ -1096,7 +1096,7 @@ export default function OpenGame() {
                           </p>
                         </div>
                         {isSelected && <Check className="w-6 h-6 text-[#F2F7FF]" />}
-                      </button>
+                      </SatinButton>
                     );
                   })}
                 </div>
@@ -1113,21 +1113,21 @@ export default function OpenGame() {
               </section>}
               {!selectedTable && availableTables.length > 0 && <p className="text-sm">Select A Table To Review The Game.</p>}
               <div className="flex gap-3 pt-2">
-                <button
+                <SatinButton variant="secondary"
                   type="button"
                   onClick={() => setStep(1)}
-                  className="px-5 py-4 min-h-[52px] rounded-xl bg-[#132A42] text-[#F2F7FF] font-semibold flex items-center gap-1.5"
+                  className="px-5 py-4 min-h-[52px] rounded-xl text-[#F2F7FF] font-semibold flex items-center gap-1.5"
                 >
                   <ChevronLeft className="w-5 h-5" /> Back
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="primary"
                   type="button"
                   disabled={!selectedTable}
                   onClick={reviewGame}
-                  className="flex-1 py-4 min-h-[52px] rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8] disabled:opacity-40"
+                  className="flex-1 py-4 min-h-[52px] rounded-xl text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8] disabled:opacity-40"
                 >
                   Review & Confirm <ChevronRight className="w-5 h-5" />
-                </button>
+                </SatinButton>
               </div>
             </>
           )}
@@ -1170,17 +1170,17 @@ export default function OpenGame() {
                         </p>
                       </div>
                     </div>
-                    <button
+                    <SatinButton variant={linkMustMove ? 'primary' : 'secondary'}
                       type="button"
                       onClick={() => setLinkMustMove(v => !v)}
                       className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors ${
                         linkMustMove
-                          ? 'bg-[#1054AE]/20 border-[#1054AE] text-[#F2F7FF]'
-                          : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                          ? 'border-[#1054AE] text-[#F2F7FF]'
+                          : 'border-[#445E77] text-[#BDD0E2]'
                       }`}
                     >
                       {linkMustMove ? 'Linked' : 'Off'}
-                    </button>
+                    </SatinButton>
                   </div>
 
                   {linkMustMove && (
@@ -1214,25 +1214,25 @@ export default function OpenGame() {
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button
+                    <SatinButton variant="secondary"
                       type="button"
                       onClick={() => setShowAnyStakes(v => !v)}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#132A42] text-xs font-semibold text-[#F2F7FF]"
+                      className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#F2F7FF]"
                     >
                       {showAnyStakes ? 'Exact Stakes Only' : 'Show All Stakes'}
-                    </button>
+                    </SatinButton>
                     {matchingWaitlist.length > 0 && (
-                      <button
+                      <SatinButton variant="secondary"
                         type="button"
                         onClick={() => {
                           setSelectedWaitlistIds(prev =>
                             prev.length > 0 ? [] : matchingWaitlist.slice(0, gameSeatLimit).map(p => p.id).filter(Boolean)
                           );
                         }}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#132A42] text-xs font-semibold text-[#BDD0E2]"
+                        className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#BDD0E2]"
                       >
                         {selectedWaitlistIds.length > 0 ? 'Clear' : 'Select Top'}
-                      </button>
+                      </SatinButton>
                     )}
                   </div>
                 </div>
@@ -1244,15 +1244,15 @@ export default function OpenGame() {
                     {matchingWaitlist.slice(0, 15).map((p, i) => {
                       const checked = selectedWaitlistIds.includes(p.id);
                       return (
-                        <button
+                        <SatinButton variant={checked ? 'primary' : 'secondary'}
                           key={p.id || i}
                           type="button"
                           disabled={!checked && selectedWaitlistIds.length >= gameSeatLimit}
                           onClick={() => p.id && toggleWaitlistPlayer(p.id)}
                           className={`w-full px-3 py-2.5 rounded-xl border flex items-center justify-between gap-2 text-left transition-colors ${
                             checked
-                              ? 'bg-[#1054AE]/15 border-[#1054AE]/50'
-                              : 'bg-[#132A42]/40 border-[#445E77]/40'
+                              ? 'border-[#1054AE]/50'
+                              : 'border-[#445E77]/40'
                           }`}
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
@@ -1265,7 +1265,7 @@ export default function OpenGame() {
                             </span>
                           </div>
                           <span className="text-xs text-[#BDD0E2] flex-shrink-0">{p.stakes || stakes}</span>
-                        </button>
+                        </SatinButton>
                       );
                     })}
                   </div>
@@ -1275,39 +1275,39 @@ export default function OpenGame() {
               {/* Action Buttons */}
               <div className="space-y-2.5 pt-1">
                 {selectedWaitlistIds.length > 0 && (
-                  <button
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={() => openTable({ callSelectedPlayers: true })}
                     disabled={opening}
-                    className="w-full py-4 min-h-[56px] rounded-2xl bg-[#0C55C0] text-white text-lg font-bold flex items-center justify-center gap-2.5 active:bg-[#22558D] disabled:opacity-50"
+                    className="w-full py-4 min-h-[56px] rounded-2xl text-white text-lg font-bold flex items-center justify-center gap-2.5 active:bg-[#22558D] disabled:opacity-50"
                   >
                     {opening ? <Loader2 className="w-5 h-5 animate-spin" /> : <PhoneCall className="w-5 h-5" />}
                     Open Game & Call Top {selectedWaitlistIds.length} Player{selectedWaitlistIds.length !== 1 ? 's' : ''}
-                  </button>
+                  </SatinButton>
                 )}
 
                 <div className="flex gap-3">
-                  <button
+                  <SatinButton variant="secondary"
                     type="button"
                     onClick={() => setStep(2)}
                     disabled={opening}
-                    className="px-5 py-4 min-h-[52px] rounded-xl bg-[#132A42] text-[#F2F7FF] font-semibold flex items-center gap-1.5"
+                    className="px-5 py-4 min-h-[52px] rounded-xl text-[#F2F7FF] font-semibold flex items-center gap-1.5"
                   >
                     <ChevronLeft className="w-5 h-5" /> Back
-                  </button>
-                  <button
+                  </SatinButton>
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={() => openTable({ callSelectedPlayers: false })}
                     disabled={opening}
                     className={`flex-1 py-4 min-h-[52px] rounded-xl text-white text-base font-semibold flex items-center justify-center gap-2 disabled:opacity-50 ${
                       selectedWaitlistIds.length > 0
-                        ? 'bg-[#0C55C0] active:bg-[#0A4AA8]'
-                        : 'bg-[#0C55C0] active:bg-[#22558D]'
+                        ? 'active:bg-[#0A4AA8]'
+                        : 'active:bg-[#22558D]'
                     }`}
                   >
                     {opening ? <Loader2 className="w-5 h-5 animate-spin" /> : <Play className="w-5 h-5" />}
                     {selectedWaitlistIds.length > 0 ? 'Open Table Only' : 'Open Table'}
-                  </button>
+                  </SatinButton>
                 </div>
               </div>
             </>

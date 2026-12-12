@@ -579,14 +579,14 @@ export default function MembershipPlansPage() {
         innerClassName="max-w-4xl mx-auto"
       >
         <div className="flex items-center gap-2">
-          <button
+          <SatinButton variant="secondary"
             type="button"
             onClick={() => openAutoRenewModal(plans[0] || null)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#132240] hover:bg-[#1E3A5F] border border-[#445E77] text-[#F2F7FF] rounded-lg text-sm font-semibold transition-colors"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 hover:bg-[#1E3A5F] border border-[#445E77] text-[#F2F7FF] rounded-lg text-sm font-semibold transition-colors"
           >
             <QrCode className="w-4 h-4" /> Auto-Renew & Self-Renewal QR
-          </button>
-          <button
+          </SatinButton>
+          <SatinButton variant="primary"
             type="button"
             onClick={() => {
               if (formSaving.current || !canLeave()) return;
@@ -596,10 +596,10 @@ export default function MembershipPlansPage() {
               setCreateForm(emptyCreateForm());
               setShowCreateModal(true);
             }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#1054AE] hover:bg-[#1054AE] text-white rounded-lg text-sm font-semibold transition-colors"
+            className="inline-flex items-center gap-1.5 px-4 py-2 hover:bg-[#1054AE] text-white rounded-lg text-sm font-semibold transition-colors"
           >
             <Plus className="w-4 h-4" /> Add Custom Plan
-          </button>
+          </SatinButton>
         </div>
       </PageBar>
 
