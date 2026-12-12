@@ -17,6 +17,7 @@ import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { occupyGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { ensureActivePlayerSession } from '../../../src/lib/commander/resolveMemberUserId';
+import { checkMemberScanEligibility } from '../../../src/lib/commander/memberQrLookup';
 
 let _supabase = null;
 function getSupabase() {
@@ -88,12 +89,23 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: `Seat Must Be Between 1 And ${tableRow.max_seats}` });
       }
 
-      // Verify membership is active
-      if (member.membership_status === 'suspended' ||
-        member.membership_status === 'banned' ||
-        member.membership_status === 'expired' ||
-        member.membership_status === 'inactive') {
-        return res.status(400).json({ success: false, error: 'Membership Is Not Active' });
+      // Fail-closed compliance gate: banned, suspended, note-tag & DB self-exclusion
+      const elig = await checkMemberScanEligibility(getSupabase(), {
+        member,
+        venueId: member.venue_id,
+      });
+      if (!elig.ok) {
+        return res.status(elig.status).json({
+          success: false,
+          code: elig.code,
+          error: elig.error,
+        });
+      }
+
+      // Verify membership is active & not expired by date
+      const isExpiredByDate = member.membership_expires && new Date(member.membership_expires) < new Date();
+      if (member.membership_status === 'expired' || member.membership_status === 'inactive' || isExpiredByDate) {
+        return res.status(400).json({ success: false, error: 'Membership Is Not Active Or Has Expired' });
       }
 
       // Verify time balance

@@ -10,7 +10,9 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
-import { Trophy, Search, Users, Loader2, CheckCircle2, AlertTriangle, DollarSign, UserPlus, RotateCcw, X, Printer, ListChecks, Clock, QrCode } from 'lucide-react';
+import { Trophy, Search, Users, Loader2, CheckCircle2, AlertTriangle, DollarSign, UserPlus, RotateCcw, X, Printer, ListChecks, Clock, QrCode, Camera } from 'lucide-react';
+import { HARDWARE_SCAN_EVENT } from '../../../../src/lib/commander/hardwareWedge';
+import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { busEmit } from '../../../../src/engine/EventBus';
 import useDebounce from '../../../../src/hooks/useDebounce';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
@@ -32,7 +34,6 @@ import { apiData, asArray, apiError, apiFailed, readJson } from '../../../../src
 import { CASH_TX_PAYMENT_METHOD_OPTIONS, DEFAULT_PAYMENT_METHOD } from '../../../../src/lib/commander/paymentMethods';
 
 import { ticketNumber, registrationAttempt } from '../../../../src/lib/commander/tournamentTicket';
-import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 const AUTO_PRINT_STORAGE_KEY = 'commander_td_auto_print_ticket';
 
@@ -67,7 +68,7 @@ function computeLateRegMinutes(blindStructure, currentLevelIdx, remainingSeconds
 export default function TDRegisterPlayer() {
   const club = useConfirmationClub();
     const router = useRouter();
-    const { tournamentId, reentry } = router.query;
+    const { tournamentId, reentry, member_id: queryMemberId } = router.query;
     useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-register'); }, []);
 
     const [venueId, setVenueId] = useState(null);
@@ -87,6 +88,11 @@ export default function TDRegisterPlayer() {
     const [searchResults, setSearchResults] = useState([]);
     const [searchLoading, setSearchLoading] = useState(false);
     const [scanningCode, setScanningCode] = useState(false);
+    const [cameraScanOpen, setCameraScanOpen] = useState(false);
+    const qrVideoRef = useRef(null);
+    const qrStreamRef = useRef(null);
+    const qrScanTimerRef = useRef(null);
+    const hydratedMemberParamRef = useRef(null);
     const [highlightedIndex, setHighlightedIndex] = useState(-1);
     const [selectedPlayer, setSelectedPlayer] = useState(null);
     const searchInputRef = useRef(null);
@@ -271,6 +277,144 @@ export default function TDRegisterPlayer() {
         setTimeout(() => { searchInputRef.current?.focus(); }, 0);
     }, []);
 
+    const stopCameraQrScan = useCallback(() => {
+        if (qrScanTimerRef.current) {
+            clearTimeout(qrScanTimerRef.current);
+            qrScanTimerRef.current = null;
+        }
+        if (qrStreamRef.current) {
+            qrStreamRef.current.getTracks().forEach((t) => t.stop());
+            qrStreamRef.current = null;
+        }
+        setCameraScanOpen(false);
+    }, []);
+
+    useEffect(() => () => stopCameraQrScan(), [stopCameraQrScan]);
+
+    const scanMemberByQr = useCallback(async (rawCode) => {
+        const trimmed = String(rawCode || '').trim();
+        const vid = venueId || tournament?.venue_id;
+        if (trimmed.length < 2 || !vid || scanningCode) return { matched: false, terminal: false };
+
+        setScanningCode(true);
+        try {
+            const scanRes = await commanderFetch('/api/commander/members/scan', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ qr_code: trimmed, venue_id: vid, record_visit: false })
+            });
+            const scanJson = await readJson(scanRes);
+            if (scanRes.ok && scanJson?.success) {
+                const member = apiData(scanJson).member;
+                if (member) {
+                    selectPlayer(member);
+                    return { matched: true, terminal: true };
+                }
+            } else if (scanRes.status !== 404) {
+                setMessage({
+                    type: 'error',
+                    text: extractErrorMessage(scanJson?.error, 'Member Is Restricted From Registration.')
+                });
+                return { matched: false, terminal: true };
+            }
+            return { matched: false, terminal: false };
+        } catch {
+            setMessage({ type: 'error', text: 'Could Not Verify Member Card' });
+            return { matched: false, terminal: true };
+        } finally {
+            setScanningCode(false);
+        }
+    }, [venueId, tournament?.venue_id, scanningCode, selectPlayer]);
+
+    const startCameraQrScan = async () => {
+        if (cameraScanOpen) {
+            stopCameraQrScan();
+            return;
+        }
+        if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+            setMessage({ type: 'error', text: 'Camera Access Unavailable On This Device.' });
+            return;
+        }
+        setCameraScanOpen(true);
+        try {
+            let stream;
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } },
+                });
+            } catch {
+                stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+                });
+            }
+            qrStreamRef.current = stream;
+            if (qrVideoRef.current) {
+                qrVideoRef.current.srcObject = stream;
+                await qrVideoRef.current.play().catch(() => {});
+            }
+            const [{ ensureQrFallbackInstalled }, { decodeQrFromSource }] = await Promise.all([
+                import('../../../../src/lib/commander/registerQrFallback'),
+                import('../../../../src/lib/commander/qrDecode'),
+            ]);
+            ensureQrFallbackInstalled();
+            const tick = async () => {
+                if (!qrStreamRef.current || !qrVideoRef.current) return;
+                try {
+                    const decoded = await decodeQrFromSource(qrVideoRef.current);
+                    if (decoded?.ok && decoded.value) {
+                        stopCameraQrScan();
+                        const outcome = await scanMemberByQr(decoded.value);
+                        if (!outcome.matched && !outcome.terminal) {
+                            setMessage({ type: 'error', text: 'Member Card Not Found At This Club.' });
+                        }
+                        return;
+                    }
+                } catch { /* keep scanning */ }
+                if (qrStreamRef.current) qrScanTimerRef.current = setTimeout(tick, 180);
+            };
+            qrScanTimerRef.current = setTimeout(tick, 300);
+        } catch {
+            stopCameraQrScan();
+            setMessage({ type: 'error', text: 'Camera Access Denied. Use USB Scanner Or Search Below.' });
+        }
+    };
+
+    // Hydrate pre-selected ?member_id= from Cashier / Members handoff
+    useEffect(() => {
+        const vid = venueId || tournament?.venue_id;
+        if (!queryMemberId || !vid || hydratedMemberParamRef.current === String(queryMemberId)) return;
+        hydratedMemberParamRef.current = String(queryMemberId);
+        commanderFetch(`/api/commander/members/${encodeURIComponent(queryMemberId)}?venue_id=${encodeURIComponent(vid)}`)
+            .then((r) => readJson(r).then((j) => ({ ok: r.ok, j })))
+            .then(({ ok, j }) => {
+                if (!ok || !j?.success) return;
+                const d = apiData(j);
+                const m = d.member || d;
+                if (m && m.id) selectPlayer(m);
+            })
+            .catch(() => {});
+    }, [queryMemberId, venueId, tournament?.venue_id, selectPlayer]);
+
+    // Global scan-anywhere hardware wedge listener on Tournament Registration
+    useEffect(() => {
+        const vid = venueId || tournament?.venue_id;
+        if (!vid) return undefined;
+        const onHardwareScan = (event) => {
+            const parsed = event?.detail;
+            if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id')) return;
+            const code = parsed.code || parsed.raw;
+            if (!code) return;
+            event.preventDefault();
+            scanMemberByQr(code).then((outcome) => {
+                if (!outcome.matched && !outcome.terminal) {
+                    setMessage({ type: 'error', text: 'Member Card Not Found At This Club.' });
+                }
+            });
+        };
+        window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+        return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    }, [venueId, tournament?.venue_id, scanMemberByQr]);
+
     // Rapid keyboard & USB barcode/QR scanner lookup on Enter
     const handleSearchKeyDown = async (e) => {
         if (e.key === 'ArrowDown' && searchResults.length > 0) {
@@ -304,29 +448,8 @@ export default function TDRegisterPlayer() {
         if (trimmed.length < 2 || !vid || scanningCode) return;
 
         // Attempt direct member card / QR / barcode scan lookup first
-        setScanningCode(true);
-        try {
-            const scanRes = await commanderFetch('/api/commander/members/scan', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ qr_code: trimmed, venue_id: vid, record_visit: false })
-            });
-            const scanJson = await readJson(scanRes);
-            if (scanRes.ok && scanJson?.success) {
-                const member = apiData(scanJson).member;
-                if (member) {
-                    selectPlayer(member);
-                    return;
-                }
-            } else if (scanRes.status !== 404) {
-                setMessage({
-                    type: 'error',
-                    text: extractErrorMessage(scanJson?.error, 'Member Is Restricted From Registration.')
-                });
-                return;
-            }
-        } catch { setMessage({ type: 'error', text: 'Could Not Verify Member Card' }); return; }
-        finally { setScanningCode(false); }
+        const outcome = await scanMemberByQr(trimmed);
+        if (outcome.terminal) return;
 
         // Fall back to immediate name/phone search if Enter was pressed before debounce settled
         await executeSearch(trimmed);
@@ -854,15 +977,39 @@ export default function TDRegisterPlayer() {
 
                 {/* Step 1: Select Player */}
                 <div style={{ background: '#0A1829', borderRadius: 12, padding: 16, marginBottom: 12, border: '1px solid #1E3A5F' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
                         <p style={{ fontSize: 11, fontWeight: 700, color: '#9FB3C8', textTransform: 'uppercase', letterSpacing: '0.05em', margin: 0 }}>
                             Select Player
                         </p>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#F2F7FF', fontWeight: 600 }}>
-                            <QrCode size={13} color="#F2F7FF" />
-                            Barcode Or Keyboard Ready
-                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#F2F7FF', fontWeight: 600 }}>
+                                <QrCode size={13} color="#F2F7FF" />
+                                Barcode Or Keyboard Ready
+                            </span>
+                            <SatinButton
+                                tone={cameraScanOpen ? 'danger' : 'secondary'}
+                                size="sm"
+                                onClick={startCameraQrScan}
+                                className="inline-flex items-center gap-1.5 text-xs"
+                            >
+                                <Camera className="w-3.5 h-3.5" />
+                                {cameraScanOpen ? 'Stop Camera' : 'Scan QR Camera'}
+                            </SatinButton>
+                        </div>
                     </div>
+                    {cameraScanOpen && (
+                        <div style={{ marginBottom: 10, borderRadius: 10, overflow: 'hidden', border: '1px solid #445E77', background: '#040D18', position: 'relative' }}>
+                            <video
+                                ref={qrVideoRef}
+                                playsInline
+                                muted
+                                style={{ width: '100%', maxHeight: 220, objectFit: 'cover', display: 'block' }}
+                            />
+                            <p style={{ fontSize: 11, color: '#BDD0E2', textAlign: 'center', padding: '6px 8px', margin: 0 }}>
+                                Point Camera At Player Member QR Card
+                            </p>
+                        </div>
+                    )}
                     {selectedPlayer ? (
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#1054AE', borderRadius: 10, padding: '10px 14px' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>

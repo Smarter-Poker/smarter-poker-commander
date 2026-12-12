@@ -1,6 +1,12 @@
 import { qrImageUrl } from '../../../lib/commander/qrSymbol';
 import { isEarnedRewardPlan } from '../../../lib/commander/venueRewards';
 import { getMemberCardQrPayload } from '../../../lib/commander/memberCardQr';
+import {
+  buildMemberCardPrintHtml,
+  autoPrintMemberCard,
+  getMemberCardPrintPrefs,
+  setMemberCardPrintPrefs,
+} from '../../../lib/commander/memberCardPrint';
 import { normalizeSdColor } from '../../../lib/commander/sdPaletteRuntime';
 /**
  * Shared Cashier Cage utilities:
@@ -419,50 +425,18 @@ export async function autoPrintThermalReceipt(tx, options = {}) {
   return Boolean(res?.printed);
 }
 
+export {
+  autoPrintMemberCard,
+  getMemberCardPrintPrefs,
+  setMemberCardPrintPrefs,
+};
+
 /**
- * Build printable 86mm x 54mm Member Card HTML.
+ * Build printable Member Card HTML with large centered QR code (black-on-white).
  * Encodes `getMemberCardQrPayload(member)` (`qr_code` or `member_number`) — NEVER `member.id` UUID.
  */
-export function buildMemberCardHtml(member, venueName = 'SMARTER.POKER') {
-  const qrPayload = getMemberCardQrPayload(member);
-  if (!qrPayload) return null;
-
-  const rawName = member.name || `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';
-  const tierRaw = member.membership_tier
-    ? member.membership_tier.charAt(0).toUpperCase() + member.membership_tier.slice(1)
-    : 'Standard';
-  const displayId = member.member_number || qrPayload;
-
-  const safeVenue = escapeHtml(venueName);
-  const safeName = escapeHtml(rawName);
-  const safeTier = escapeHtml(tierRaw);
-  const safeDisplayId = escapeHtml(displayId);
-  const image = qrImageUrl(qrPayload);
-
-  return `<!DOCTYPE html><html><head><title>Member Card</title>
-<style>
-  @page { margin: 0; size: 86mm 54mm; }
-  body { margin: 0; padding: 0; font-family: 'Inter', 'Segoe UI', Arial, sans-serif; }
-  .card { width: 86mm; height: 54mm; background: linear-gradient(135deg, #040D18, #0A1829, #132A42); color: #F2F7FF; position: relative; overflow: hidden; box-sizing: border-box; padding: 4mm; display: flex; flex-direction: column; justify-content: space-between; }
-  .card::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, #1054AE, transparent); }
-  .card::after { content: ''; position: absolute; bottom: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, #1054AE, transparent); }
-  .logo { font-size: 13px; font-weight: 800; letter-spacing: 0.1em; color: #F2F7FF; }
-  .name { font-size: 16px; font-weight: 700; margin: 2mm 0 1mm; max-width: 50mm; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tier { font-size: 10px; font-weight: 600; color: #BDD0E2; text-transform: uppercase; letter-spacing: 0.15em; }
-  .id { font-size: 9px; color: #F2F7FF; margin-top: 1mm; }
-  .qr { position: absolute; right: 4mm; top: 50%; transform: translateY(-50%); }
-  .qr img { width: 22mm; height: 22mm; border-radius: 2px; background: #FFFFFF; padding: 1mm; }
-</style></head><body>
-<div class="card">
-  <div class="logo">${safeVenue}</div>
-  <div>
-    <div class="name">${safeName}</div>
-    <div class="tier">${safeTier} Member</div>
-    <div class="id">ID: ${safeDisplayId}</div>
-  </div>
-  <div class="qr"><img src="${image}" alt="QR Code" /></div>
-</div>
-</body></html>`;
+export function buildMemberCardHtml(member, venueName = 'SMARTER.POKER', options = {}) {
+  return buildMemberCardPrintHtml(member, { venueName, ...options });
 }
 
 export function pricedMembershipTiers(membershipPlans) {

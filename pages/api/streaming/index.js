@@ -95,13 +95,17 @@ export default async function handler(req, res) {
             .limit(300)
         ]);
 
-        if (!streamRes.error && Array.isArray(streamRes.data)) {
+        if (streamRes.error) throw streamRes.error;
+        if (gamesRes.error) throw gamesRes.error;
+        if (tableSeatsRes.error) throw tableSeatsRes.error;
+
+        if (Array.isArray(streamRes.data)) {
           streams = streamRes.data;
         }
-        if (!gamesRes.error && Array.isArray(gamesRes.data)) {
+        if (Array.isArray(gamesRes.data)) {
           games = gamesRes.data;
         }
-        if (!tableSeatsRes.error && Array.isArray(tableSeatsRes.data)) {
+        if (Array.isArray(tableSeatsRes.data)) {
           for (const seat of tableSeatsRes.data) {
             const key = String(seat.table_number);
             if (!tableSeatsByNumber[key]) tableSeatsByNumber[key] = [];
@@ -123,7 +127,8 @@ export default async function handler(req, res) {
             .order('seat_number', { ascending: true })
             .limit(300);
 
-          if (!seatErr && Array.isArray(seatRows)) {
+          if (seatErr) throw seatErr;
+          if (Array.isArray(seatRows)) {
             for (const seat of seatRows) {
               if (!seatsByGame[seat.game_id]) seatsByGame[seat.game_id] = [];
               seatsByGame[seat.game_id].push({

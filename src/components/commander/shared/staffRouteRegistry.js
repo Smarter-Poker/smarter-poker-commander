@@ -129,6 +129,7 @@ export const SATIN_DIALOG_IDS = {
   'schedule-copy-week': 'pages/commander/schedule.js',
   'schedule-shift-form': 'pages/commander/schedule.js',
   'schedule-broadcast': 'pages/commander/schedule.js',
+  'cashier-seat-and-tournament': 'src/components/commander/cashier/CashierSeatAndTournamentModal.jsx',
 };
 
 /**
