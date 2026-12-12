@@ -22,6 +22,12 @@ import {
 } from '../../../src/lib/commander/dedicatedLedgerAdapter';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
+import {
+  readPromoComplianceSettings,
+  enforcePromoDualCustody,
+  draftPromoW2gTaxEvent,
+  enqueuePromoPayoutSlip,
+} from '../../../src/lib/commander/promotionCompliance';
 
 const VALID_POOLS = ['primary_bbj', 'backup_bbj', 'high_hand_pool', 'splash_pot_pool'];
 const VALID_ENTRY_TYPES = ['drop', 'seed', 'payout', 'transfer'];
@@ -190,6 +196,8 @@ export default async function handler(req, res) {
         ? mergeDedicatedJackpotLedger(dedicatedRead.rows, jsonbPools, jsonbEntries)
         : { pools: jsonbPools, entries: jsonbEntries };
 
+    const complianceSettings = readPromoComplianceSettings(currentDesk);
+
     if (req.method === 'GET') {
       return res.status(200).json({
         success: true,
@@ -197,6 +205,7 @@ export default async function handler(req, res) {
           pools: currentPools,
           total_promo_funds: computeTotalPromoFunds(currentPools),
           entries: currentEntries,
+          backup_jackpot_map: complianceSettings.backup_jackpot_map,
         },
       });
     }
@@ -208,6 +217,11 @@ export default async function handler(req, res) {
       amount,
       note,
       target_pool,
+      auto_seed_amount,
+      seed_amount,
+      winner_name,
+      player_id,
+      member_id,
     } = req.body || {};
 
     if (!VALID_POOLS.includes(pool)) {
@@ -258,6 +272,18 @@ export default async function handler(req, res) {
       });
     }
 
+    let dualCustodyApprover = null;
+    if (entry_type === 'payout') {
+      const dual = await enforcePromoDualCustody(supabase, req, res, {
+        venueId: venue_id,
+        amount: parsedAmount,
+        actorStaff: staff,
+        what: 'Jackpot Pool Payout',
+      });
+      if (!dual.ok) return;
+      dualCustodyApprover = dual.approver;
+    }
+
     const nextPools = { ...currentPools };
     if (entry_type === 'drop' || entry_type === 'seed') {
       nextPools[pool] = roundMoney(sourceBalance + parsedAmount);
@@ -270,6 +296,34 @@ export default async function handler(req, res) {
       );
     }
 
+    // Backup BBJ Auto-Seed on reserve pool payout when backup_jackpot_map[pool] is configured
+    let backupAutoSeed = null;
+    if (entry_type === 'payout') {
+      const mappedBackup = complianceSettings.backup_jackpot_map[pool] || null;
+      if (mappedBackup && VALID_POOLS.includes(mappedBackup) && mappedBackup !== pool) {
+        const backupAvail = roundMoney(Number(nextPools[mappedBackup]) || 0);
+        const effectiveSeedInput = auto_seed_amount !== undefined && auto_seed_amount !== null && auto_seed_amount !== ''
+          ? auto_seed_amount
+          : seed_amount;
+        const requestedSeed = effectiveSeedInput !== undefined && effectiveSeedInput !== null && effectiveSeedInput !== ''
+          ? roundMoney(Math.max(0, Number(effectiveSeedInput) || 0))
+          : (nextPools[pool] === 0 ? backupAvail : 0);
+        const transferAmount = roundMoney(Math.min(requestedSeed, backupAvail));
+        if (transferAmount > 0) {
+          nextPools[mappedBackup] = roundMoney(backupAvail - transferAmount);
+          nextPools[pool] = roundMoney(nextPools[pool] + transferAmount);
+          backupAutoSeed = {
+            seeded: true,
+            backup_pool: mappedBackup,
+            main_pool: pool,
+            transfer_amount: transferAmount,
+            backup_balance_after: nextPools[mappedBackup],
+            main_balance_after: nextPools[pool],
+          };
+        }
+      }
+    }
+
     const nowIso = new Date().toISOString();
     const actor = staff.display_name || staff.name || staff.email || 'Manager';
     const cleanNote = typeof note === 'string' ? note.trim().slice(0, 300) : '';
@@ -280,13 +334,46 @@ export default async function handler(req, res) {
       pool,
       entry_type,
       amount: parsedAmount,
-      balance_after: nextPools[pool],
+      balance_after: entry_type === 'payout' && backupAutoSeed
+        ? roundMoney(sourceBalance - parsedAmount)
+        : nextPools[pool],
       actor,
       note: cleanNote,
       target_pool: resolvedTargetPool,
+      ...(dualCustodyApprover ? { dual_custody: dualCustodyApprover } : {}),
     };
 
-    const nextEntries = [entry, ...currentEntries].slice(0, MAX_LEDGER_ENTRIES);
+    const extraMirrorEntries = [];
+    let backupOutEntryId = null;
+    let backupInEntryId = null;
+    if (backupAutoSeed) {
+      backupOutEntryId = crypto.randomUUID();
+      backupInEntryId = crypto.randomUUID();
+      extraMirrorEntries.push({
+        id: backupInEntryId,
+        at: nowIso,
+        pool,
+        entry_type: 'seed',
+        amount: backupAutoSeed.transfer_amount,
+        balance_after: backupAutoSeed.main_balance_after,
+        actor,
+        note: `Auto-Seeded From ${POOL_LABELS[backupAutoSeed.backup_pool] || backupAutoSeed.backup_pool}`,
+        target_pool: null,
+      });
+      extraMirrorEntries.push({
+        id: backupOutEntryId,
+        at: nowIso,
+        pool: backupAutoSeed.backup_pool,
+        entry_type: 'transfer',
+        amount: backupAutoSeed.transfer_amount,
+        balance_after: backupAutoSeed.backup_balance_after,
+        actor,
+        note: `Auto-Seed Transfer Out To ${POOL_LABELS[pool] || pool}`,
+        target_pool: pool,
+      });
+    }
+
+    const nextEntries = [...extraMirrorEntries, entry, ...currentEntries].slice(0, MAX_LEDGER_ENTRIES);
     const totalPromoFunds = computeTotalPromoFunds(nextPools);
 
     // 2026-12-10 (lane CMD-C): the pool balances are only written onto the
@@ -340,6 +427,60 @@ export default async function handler(req, res) {
         created_at: nowIso,
       });
     }
+    if (backupAutoSeed && dedicatedInsert.available) {
+      await insertDedicatedRow(supabase, 'jackpot_ledger', {
+        id: backupOutEntryId,
+        venue_id: toVenueIdInt(venue_id),
+        pool_key: backupAutoSeed.backup_pool,
+        entry_type: 'transfer_out',
+        amount_cents: toCents(backupAutoSeed.transfer_amount),
+        balance_after_cents: toCents(backupAutoSeed.backup_balance_after),
+        notes: `Auto-Seed Transfer Out To ${POOL_LABELS[pool] || pool}`,
+        created_by: actor,
+        created_at: nowIso,
+      });
+      await insertDedicatedRow(supabase, 'jackpot_ledger', {
+        id: backupInEntryId,
+        venue_id: toVenueIdInt(venue_id),
+        pool_key: pool,
+        entry_type: 'seed_in',
+        amount_cents: toCents(backupAutoSeed.transfer_amount),
+        balance_after_cents: toCents(backupAutoSeed.main_balance_after),
+        notes: `Auto-Seeded From ${POOL_LABELS[backupAutoSeed.backup_pool] || backupAutoSeed.backup_pool}`,
+        created_by: actor,
+        created_at: nowIso,
+      });
+    }
+
+    let w2gDraft = { event: null, reportable: false };
+    let printJob = null;
+    if (entry_type === 'payout') {
+      w2gDraft = await draftPromoW2gTaxEvent(supabase, {
+        venueId: venue_id,
+        eventType: pool === 'high_hand_pool' ? 'high_hand' : 'bad_beat_jackpot',
+        amount: parsedAmount,
+        playerId: player_id || null,
+        memberId: member_id || null,
+        playerName: String(winner_name || POOL_LABELS[pool] || 'Jackpot Winner').trim(),
+        sourceKey: `pool-payout:${entry.id}`,
+        description: cleanNote || `${POOL_LABELS[pool] || pool} Payout`,
+        paidAt: nowIso,
+      });
+      printJob = await enqueuePromoPayoutSlip(supabase, {
+        venueId: venue_id,
+        kind: pool === 'high_hand_pool' ? 'high_hand' : 'bad_beat',
+        winnerName: String(winner_name || 'Jackpot Winner').trim(),
+        amount: parsedAmount,
+        promotionName: POOL_LABELS[pool] || pool,
+        handDescription: cleanNote || '',
+        paidAt: nowIso,
+        paidBy: actor,
+        paidById: staff.id || null,
+        dualCustodyApprover,
+        w2gRequired: Boolean(w2gDraft.reportable),
+        referenceId: entry.id,
+      });
+    }
 
     // Best-effort immutable audit log entry
     try {
@@ -380,6 +521,10 @@ export default async function handler(req, res) {
         pools: nextPools,
         total_promo_funds: totalPromoFunds,
         entry,
+        backup_auto_seed: backupAutoSeed,
+        dual_custody: dualCustodyApprover,
+        w2g_event: w2gDraft.event,
+        print_job_id: printJob?.id || null,
       },
     });
   } catch (err) {
