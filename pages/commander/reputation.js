@@ -167,7 +167,7 @@ function StarRating({ label, desc, value, onChange, disabled }) {
               onClick={() => onChange(n === current ? 0 : n)}
               className={styles.starButton}
             >
-              <Star className="w-7 h-7" fill={lit ? '#1054AE' : '#0B1C2E'} color={lit ? '#9BE8FF' : '#4A6785'} strokeWidth={1.5} aria-hidden="true" />
+              <Star className="w-7 h-7" fill={lit ? '#1054AE' : '#0B1C2E'} color={lit ? '#F2F7FF' : '#4A6785'} strokeWidth={1.5} aria-hidden="true" />
             </SatinButton>
           );
         })}

@@ -65,7 +65,7 @@ const ROLES = [
   { value: 'manager', label: 'Manager', color: 'bg-[#2563EB] text-white' },
   { value: 'dualrate', label: 'Dual Rate', color: 'bg-[#22558D] text-white' },
   { value: 'floor', label: 'Floor', color: 'bg-[#22558D] text-white' },
-  { value: 'brush', label: 'Brush', color: 'bg-[#0EA5C6] text-white' },
+  { value: 'brush', label: 'Brush', color: 'bg-[#1D4ED8] text-white' },
   { value: 'cashier', label: 'Cashier', color: 'bg-[#1054AE]/80 text-white' },
   { value: 'dealer', label: 'Dealer', color: 'bg-[#6B7280] text-white' },
   { value: 'security', label: 'Security', color: 'bg-[#DC2626] text-white' },

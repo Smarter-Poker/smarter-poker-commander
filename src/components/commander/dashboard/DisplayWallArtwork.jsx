@@ -13,7 +13,7 @@ export default function DisplayWallArtwork({ assetPrefix, className }) {
       {screens.map(({ x, title, secondLine, clock, lines, values }) => (
         <g key={title} transform={`translate(${x},83)`} data-wall-screen={secondLine ? `${title} ${secondLine}` : title} fontFamily="system-ui, sans-serif">
           <rect width="174" height="104" rx="2" fill="#061b30" fillOpacity=".90" />
-          <path d="M1 103h172M10 31h154" stroke="#5bbcff" strokeOpacity=".66" />
+          <path d="M1 103h172M10 31h154" stroke="#1054ae" strokeOpacity=".66" />
           <text x="87" y={secondLine ? 46 : 23} textAnchor="middle" fill="#f2f7ff" fontSize="16" fontWeight="800">{title}</text>
           {secondLine && <><text x="87" y="66" textAnchor="middle" fill="#f2f7ff" fontSize="16" fontWeight="800">{secondLine}</text><path d="m76 85 11-9 11 9-11 9z" fill="#1054ae" /></>}
           {clock && <><text x="87" y="71" textAnchor="middle" fill="#f2f7ff" fontSize="29" fontWeight="800">18:42</text><text x="87" y="92" textAnchor="middle" fill="#1054ae" fontSize="12">LEVEL 4</text></>}

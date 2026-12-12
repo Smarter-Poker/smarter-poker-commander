@@ -2020,7 +2020,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                             <span>- {table.table_name}</span>
                                                         )}
                                                     </div>
-                                                    <span style={{ color: '#9bd8ff', fontSize: 12, fontWeight: 650 }}>Open Tablet Controls ›</span>
+                                                    <span style={{ color: '#F2F7FF', fontSize: 12, fontWeight: 650 }}>Open Tablet Controls ›</span>
                                                 </SatinButton>
                                             );
                                         })}

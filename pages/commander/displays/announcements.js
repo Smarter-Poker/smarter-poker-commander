@@ -508,7 +508,7 @@ export default function AnnouncementsDisplay() {
             {roomOpen !== null && <span style={{
               padding: '4px 14px', borderRadius: 20, fontSize: 18, fontWeight: 700, letterSpacing: 1,
               background: roomOpen ? 'rgba(16, 84, 174,0.2)' : 'rgba(239,68,68,0.2)',
-              color: roomOpen ? '#9CCBFF' : '#FF9C9C',
+              color: roomOpen ? '#F2F7FF' : '#FF9C9C',
               border: `1px solid ${roomOpen ? 'rgba(16, 84, 174,0.35)' : 'rgba(239,68,68,0.35)'}`,
             }}>
               {roomOpen ? 'ROOM OPEN' : 'ROOM CLOSED'}
