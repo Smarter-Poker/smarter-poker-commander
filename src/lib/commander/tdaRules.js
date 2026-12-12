@@ -25,9 +25,9 @@ export const TDA_RULES = [
     category: 'Floor And Ethics',
     edition: '2024/2026 TDA',
     summary:
-      'The best interest of the game and fairness are top priorities in decision-making. Unusual circumstances occasionally dictate that decisions in the interest of fairness take priority over technical rules. Floor decisions are final.',
+      'The Best Interest Of The Game And Fairness Are Top Priorities In Decision-Making. Unusual Circumstances Occasionally Dictate That Decisions In The Interest Of Fairness Take Priority Over Technical Rules. Floor Decisions Are Final.',
     rulingGuidance:
-      'Hear the dealer first, confirm chip stacks and action sequence, apply the written rule unless extraordinary fairness dictates otherwise, and announce one clear final ruling.',
+      'Hear The Dealer First, Confirm Chip Stacks And Action Sequence, Apply The Written Rule Unless Extraordinary Fairness Dictates Otherwise, And Announce One Clear Final Ruling.',
     searchIndex: 'floor decisions fairness discretion best interest final ruling supervisor authority',
   },
   {
@@ -38,9 +38,9 @@ export const TDA_RULES = [
     category: 'Floor And Ethics',
     edition: '2024/2026 TDA',
     summary:
-      'Players must verify registration and seat assignments, protect their hands, make intentions clear, follow the action, act in turn, defend their right to act, keep cards visible and chips properly stacked, speak up on errors, and comply with all rules.',
+      'Players Must Verify Registration And Seat Assignments, Protect Their Hands, Make Intentions Clear, Follow The Action, Act In Turn, Defend Their Right To Act, Keep Cards Visible And Chips Properly Stacked, Speak Up On Errors, And Comply With All Rules.',
     rulingGuidance:
-      'If a player fails to protect their hand or stays silent through a clear error past substantial action, uphold the active pot state rather than rewinding completed streets.',
+      'If A Player Fails To Protect Their Hand Or Stays Silent Through A Clear Error Past Substantial Action, Uphold The Active Pot State Rather Than Rewinding Completed Streets.',
     searchIndex: 'player responsibilities protect hand act in turn speak up errors registration seat',
   },
   {
@@ -51,9 +51,9 @@ export const TDA_RULES = [
     category: 'Floor And Ethics',
     edition: '2024/2026 TDA',
     summary:
-      'Official betting terms are simple, unmistakable declarations: bet, raise, call, fold, check, all-in, complete, and pot (pot-limit only). Regional slang or unclear gestures are made at the player risk and may be ruled other than intended.',
+      'Official Betting Terms Are Simple, Unmistakable Declarations: Bet, Raise, Call, Fold, Check, All-In, Complete, And Pot (Pot-Limit Only). Regional Slang Or Unclear Gestures Are Made At The Player Risk And May Be Ruled Other Than Intended.',
     rulingGuidance:
-      'Confirm whether the gesture (such as tapping the table) or term was unmistakable. Ambiguous phrases like "I see you" or joking declarations are ruled in the interest of fairness.',
+      'Confirm Whether The Gesture (Such As Tapping The Table) Or Term Was Unmistakable. Ambiguous Phrases Like "I See You" Or Joking Declarations Are Ruled In The Interest Of Fairness.',
     searchIndex: 'terminology gestures tap check bet raise call fold all-in complete slang',
   },
   {
@@ -64,9 +64,9 @@ export const TDA_RULES = [
     category: 'Penalties And Etiquette',
     edition: '2024/2026 TDA',
     summary:
-      'Players may not talk on a phone at the table. Solvers, GTO charts, coaching apps, and real-time assistance tools are strictly prohibited at the table or while in a hand. Audio and screens must not disturb play.',
+      'Players May Not Talk On A Phone At The Table. Solvers, GTO Charts, Coaching Apps, And Real-Time Assistance Tools Are Strictly Prohibited At The Table Or While In A Hand. Audio And Screens Must Not Disturb Play.',
     rulingGuidance:
-      'Issue an immediate warning or penalty for phone calls at the table. Any suspected solver or RTA usage during play warrants immediate floor escalation and potential disqualification.',
+      'Issue An Immediate Warning Or Penalty For Phone Calls At The Table. Any Suspected Solver Or RTA Usage During Play Warrants Immediate Floor Escalation And Potential Disqualification.',
     searchIndex: 'electronic devices phone cell solver rta chart coaching app headphones communication',
   },
   {
@@ -77,9 +77,9 @@ export const TDA_RULES = [
     category: 'Seating And Breaking',
     edition: '2024/2026 TDA',
     summary:
-      'In flop and mixed games, to balance tables, the player who will be next big blind is moved to the worst position at the receiving table, including taking a single big blind when available. Play halts on tables 3 or more players short.',
+      'In Flop And Mixed Games, To Balance Tables, The Player Who Will Be Next Big Blind Is Moved To The Worst Position At The Receiving Table, Including Taking A Single Big Blind When Available. Play Halts On Tables 3 Or More Players Short.',
     rulingGuidance:
-      'Never move a player directly into the small blind when balancing. Confirm the receiving table worst position (closest to big blind) before pulling the next-BB player.',
+      'Never Move A Player Directly Into The Small Blind When Balancing. Confirm The Receiving Table Worst Position (Closest To Big Blind) Before Pulling The Next-BB Player.',
     searchIndex: 'table balancing move player next big blind worst position short handed halt play',
   },
   {
@@ -90,9 +90,9 @@ export const TDA_RULES = [
     category: 'Seating And Breaking',
     edition: '2024/2026 TDA',
     summary:
-      'Players moved from a broken table assume the full rights and responsibilities of their newly drawn seat. They may receive the big blind, small blind, or button; the only spot they cannot be dealt in is between the small blind and the button.',
+      'Players Moved From A Broken Table Assume The Full Rights And Responsibilities Of Their Newly Drawn Seat. They May Receive The Big Blind, Small Blind, Or button; The Only Spot They Cannot Be Dealt In Is Between The Small Blind And The Button.',
     rulingGuidance:
-      'Draw seat cards publicly before moving stacks. A broken-table player landing in the big blind posts and plays immediately without waiting for the button.',
+      'Draw Seat Cards Publicly Before Moving Stacks. A Broken-Table Player Landing In The Big Blind Posts And Plays Immediately Without Waiting For The Button.',
     searchIndex: 'breaking tables broken table seat draw new seat blinds button between sb button',
   },
   {
@@ -103,9 +103,9 @@ export const TDA_RULES = [
     category: 'Seating And Breaking',
     edition: '2024/2026 TDA',
     summary:
-      'Tournament and satellite seats are randomly assigned. A player who starts in the wrong seat with the correct starting stack moves to the correct assigned seat with their current total chip stack.',
+      'Tournament And Satellite Seats Are Randomly Assigned. A Player Who Starts In The Wrong Seat With The Correct Starting Stack Moves To The Correct Assigned Seat With Their Current Total Chip Stack.',
     rulingGuidance:
-      'Verify seat receipts immediately when a wrong seat is discovered. Move the player with their exact current stack; do not void completed hands unless collusion is suspected.',
+      'Verify Seat Receipts Immediately When A Wrong Seat Is Discovered. Move The Player With Their Exact Current stack; Do Not Void Completed Hands Unless Collusion Is Suspected.',
     searchIndex: 'random seating wrong seat assigned seat tournament ticket stack transfer',
   },
   {
@@ -116,9 +116,9 @@ export const TDA_RULES = [
     category: 'Pots And Showdown',
     edition: '2024/2026 TDA',
     summary:
-      'Discarding non-tabled cards face down does not automatically kill them; a player may change their mind and table cards that remain 100% identifiable and retrievable. Cards are killed by the dealer once pushed into the muck or rendered unidentifiable.',
+      'Discarding Non-Tabled Cards Face Down Does Not Automatically Kill them; A Player May Change Their Mind And Table Cards That Remain 100% Identifiable And Retrievable. Cards Are Killed By The Dealer Once Pushed Into The Muck Or Rendered Unidentifiable.',
     rulingGuidance:
-      'Ask the dealer immediately if the two discarded cards touched the muck or stayed clearly separated. If 100% identifiable, retrieve and table them; if mixed into the muck, the hand is dead.',
+      'Ask The Dealer Immediately If The Two Discarded Cards Touched The Muck Or Stayed Clearly Separated. If 100% Identifiable, Retrieve And Table them; If Mixed Into The Muck, The Hand Is Dead.',
     searchIndex: 'live cards showdown muck discarded identifiable retrievable dead hand killed',
   },
   {
@@ -129,9 +129,9 @@ export const TDA_RULES = [
     category: 'Pots And Showdown',
     edition: '2024/2026 TDA',
     summary:
-      'All cards must be turned face up without delay once a player is all-in and all betting action by all other players in the hand is complete. No player who is all-in or has called all betting action may muck without tabling.',
+      'All Cards Must Be Turned Face Up Without Delay Once A Player Is All-In And All Betting Action By All Other Players In The Hand Is Complete. No Player Who Is All-In Or Has Called All Betting Action May Muck Without Tabling.',
     rulingGuidance:
-      'Instruct the dealer to expose all remaining live hands before dealing any further community cards. Even if a player tries to muck an all-in call, retrieve and table the hand.',
+      'Instruct The Dealer To Expose All Remaining Live Hands Before Dealing Any Further Community Cards. Even If A Player Tries To Muck An All-In Call, Retrieve And Table The Hand.',
     searchIndex: 'face up all-ins showdown expose cards table hand mandatory reveal',
   },
   {
@@ -142,9 +142,9 @@ export const TDA_RULES = [
     category: 'Pots And Showdown',
     edition: '2024/2026 TDA',
     summary:
-      'Players not in possession of live cards at showdown lose the right to ask to see any hand. If there was a river bet, any caller who retained or tabled their cards has an inalienable right to see the last aggressor hand on request.',
+      'Players Not In Possession Of Live Cards At Showdown Lose The Right To Ask To See Any Hand. If There Was A River Bet, Any Caller Who Retained Or Tabled Their Cards Has An Inalienable Right To See The Last Aggressor Hand On Request.',
     rulingGuidance:
-      'Honor a caller request to see the river bettor hand ("the hand they paid to see"). All other requests by non-callers or when the river checked through are strictly at floor discretion.',
+      'Honor A Caller Request To See The River Bettor Hand ("The Hand They Paid To See"). All Other Requests By Non-Callers Or When The River Checked Through Are Strictly At Floor Discretion.',
     searchIndex: 'asking to see a hand iwtsthl showdown river bettor caller muck request',
   },
   {
@@ -155,9 +155,9 @@ export const TDA_RULES = [
     category: 'Pots And Showdown',
     edition: '2024/2026 TDA',
     summary:
-      'To claim any part of a pot by playing the board, a player must table all of their hole cards face up (2 cards in Holdem, 4 cards in Omaha). A player who mucks without tabling forfeits their share of the pot.',
+      'To Claim Any Part Of A Pot By Playing The Board, A Player Must Table All Of Their Hole Cards Face Up (2 Cards In Holdem, 4 Cards In Omaha). A Player Who Mucks Without Tabling Forfeits Their Share Of The Pot.',
     rulingGuidance:
-      'Remind players before the dealer sweeps the cards that all hole cards must be shown face up to chop or win when playing the community board.',
+      'Remind Players Before The Dealer Sweeps The Cards That All Hole Cards Must Be Shown Face Up To Chop Or Win When Playing The Community Board.',
     searchIndex: 'playing the board showdown table hole cards chop pot forfeit muck',
   },
   {
@@ -168,9 +168,9 @@ export const TDA_RULES = [
     category: 'Pots And Showdown',
     edition: '2024/2026 TDA',
     summary:
-      'Odd chips are first broken down to the smallest denomination in play. In board games, the odd chip goes to the first seat left of the button. In high-low split pots, the odd chip goes to the high hand.',
+      'Odd Chips Are First Broken Down To The Smallest Denomination In Play. In Board Games, The Odd Chip Goes To The First Seat Left Of The Button. In High-Low Split Pots, The Odd Chip Goes To The High Hand.',
     rulingGuidance:
-      'Confirm the smallest active chip denomination on the table before breaking the pot. Award the indivisible remainder to the first winning seat clockwise from the button.',
+      'Confirm The Smallest Active Chip Denomination On The Table Before Breaking The Pot. Award The Indivisible Remainder To The First Winning Seat Clockwise From The Button.',
     searchIndex: 'awarding odd chips split pot tie left of button high low smallest denomination',
   },
   {
@@ -181,9 +181,9 @@ export const TDA_RULES = [
     category: 'Pots And Showdown',
     edition: '2024/2026 TDA',
     summary:
-      'Players are entitled to a pot count in pot-limit games only; dealers do not count the pot in no-limit or limit games. Pre-flop, a short all-in blind does not reduce the maximum pot-limit bet. Saying "pot" in no-limit is not a valid bet size.',
+      'Players Are Entitled To A Pot Count In Pot-Limit Games only; Dealers Do Not Count The Pot In No-Limit Or Limit Games. Pre-Flop, A Short All-In Blind Does Not Reduce The Maximum Pot-Limit Bet. Saying "Pot" In No-Limit Is Not A Valid Bet Size.',
     rulingGuidance:
-      'For PLO pot calculations use 3x the last bet plus trail and existing pot. In no-limit, if a player declares "pot", bind them to at least a valid minimum bet and warn against non-standard terms.',
+      'For PLO Pot Calculations Use 3x The Last Bet Plus Trail And Existing Pot. In No-Limit, If A Player Declares "Pot", Bind Them To At Least A Valid Minimum Bet And Warn Against Non-Standard Terms.',
     searchIndex: 'pot size pot-limit bets plo count pot no-limit declaration maximum raise',
   },
   {
@@ -194,9 +194,9 @@ export const TDA_RULES = [
     category: 'Color-Up And Chips',
     edition: '2024/2026 TDA',
     summary:
-      'Players must keep their highest denomination chips clearly visible and identifiable at all times in front or on top of stacks. Floor personnel determine acceptable stack counts and visibility.',
+      'Players Must Keep Their Highest Denomination Chips Clearly Visible And Identifiable At All Times In Front Or On Top Of Stacks. Floor Personnel Determine Acceptable Stack Counts And Visibility.',
     rulingGuidance:
-      'Have the player immediately move high-denomination chips to the front or top of their stacks in clean stacks of 20 so every seat can estimate stack sizes accurately.',
+      'Have The Player Immediately Move High-Denomination Chips To The Front Or Top Of Their Stacks In Clean Stacks Of 20 So Every Seat Can Estimate Stack Sizes Accurately.',
     searchIndex: 'chip visibility denomination order big chips front stack hiding chips dirty stack',
   },
   {
@@ -207,9 +207,9 @@ export const TDA_RULES = [
     category: 'Color-Up And Chips',
     edition: '2024/2026 TDA',
     summary:
-      'During a tournament color-up, odd chips below the next denomination are raced off starting from Seat 1 with a maximum of one chip won per player. A player cannot be eliminated from the tournament by a chip race.',
+      'During A Tournament Color-Up, Odd Chips Below The Next Denomination Are Raced Off Starting From Seat 1 With A Maximum Of One Chip Won Per Player. A Player Cannot Be Eliminated From The Tournament By A Chip Race.',
     rulingGuidance:
-      'Verify exact total odd chips before dealing one card per odd chip starting at Seat 1. If a player with only odd chips loses the race, award them one chip of the lowest active denomination.',
+      'Verify Exact Total Odd Chips Before Dealing One Card Per Odd Chip Starting At Seat 1. If A Player With Only Odd Chips Loses The Race, Award Them One Chip Of The Lowest Active Denomination.',
     searchIndex: 'odd chip color-up race off tournament break seat 1 elimination lowest denomination',
   },
   {
@@ -220,9 +220,9 @@ export const TDA_RULES = [
     category: 'Betting And Action',
     edition: '2024/2026 TDA',
     summary:
-      'Substantial Action (SA) is either: (A) any 2 actions in turn, at least one of which puts chips in the pot (any 2 actions except 2 checks or 2 folds), or (B) any combination of 3 actions in turn (check, bet, raise, call, or fold). Posted blinds do not count.',
+      'Substantial Action (SA) Is Either: (A) Any 2 Actions In Turn, At Least One Of Which Puts Chips In The Pot (Any 2 Actions Except 2 Checks Or 2 Folds), Or (B) Any Combination Of 3 Actions In Turn (Check, Bet, Raise, Call, Or Fold). Posted Blinds Do Not Count.',
     rulingGuidance:
-      'Count strictly in-turn actions after blinds. Once Substantial Action occurs, a misdeal cannot be declared and a skipped player right to act may be forfeited.',
+      'Count Strictly In-Turn Actions After Blinds. Once Substantial Action Occurs, A Misdeal Cannot Be Declared And A Skipped Player Right To Act May Be Forfeited.',
     searchIndex: 'substantial action sa two actions three actions misdeal cutoff blinds skipped',
   },
   {
@@ -233,9 +233,9 @@ export const TDA_RULES = [
     category: 'Betting And Action',
     edition: '2024/2026 TDA',
     summary:
-      'Once a reasonable time has elapsed and a clock is called, the floor grants 25 seconds plus a 5-second countdown (30 seconds total) to act. If time expires without action, the hand is dead if facing a bet or checked if not facing a bet.',
+      'Once A Reasonable Time Has Elapsed And A Clock Is Called, The Floor Grants 25 Seconds Plus A 5-Second Countdown (30 Seconds Total) To Act. If Time Expires Without Action, The Hand Is Dead If Facing A Bet Or Checked If Not Facing A Bet.',
     rulingGuidance:
-      'Confirm the player has had reasonable tank time, clearly announce "You have 25 seconds plus a 5-second countdown", and count down the final 5 seconds aloud to zero.',
+      'Confirm The Player Has Had Reasonable Tank Time, Clearly Announce "You Have 25 Seconds Plus A 5-Second Countdown", And Count Down The Final 5 Seconds Aloud To Zero.',
     searchIndex: 'clock time called tanking countdown 25 seconds 30 seconds dead hand stall',
   },
   {
@@ -246,9 +246,9 @@ export const TDA_RULES = [
     category: 'Seating And Breaking',
     edition: '2024/2026 TDA',
     summary:
-      'Tournaments use a dead button rule. The button advances one seat each hand so no player skips a blind; if the small or big blind busts, the button or small blind may occupy an empty seat ("dead button" or "dead small blind").',
+      'Tournaments Use A Dead Button Rule. The Button Advances One Seat Each Hand So No Player Skips A blind; If The Small Or Big Blind Busts, The Button Or Small Blind May Occupy An Empty Seat ("Dead Button" Or "Dead Small Blind").',
     rulingGuidance:
-      'Always advance the big blind forward to the next active player first, then place the small blind and button accordingly—even if the button sits on an empty seat.',
+      'Always Advance The Big Blind Forward To The Next Active Player First, Then Place The Small Blind And Button Accordingly—Even If The Button Sits On An Empty Seat.',
     searchIndex: 'dead button dead small blind busted player button rotation tournament blinds',
   },
   {
@@ -259,9 +259,9 @@ export const TDA_RULES = [
     category: 'Betting And Action',
     edition: '2024/2026 TDA',
     summary:
-      'Bets are made by verbal declaration and/or pushing out chips. If a player does both, whichever came first defines the bet; if simultaneous, a clear and reasonable verbal declaration takes precedence, otherwise the chips play.',
+      'Bets Are Made By Verbal Declaration And/Or Pushing Out Chips. If A Player Does Both, Whichever Came First Defines The bet; If Simultaneous, A Clear And Reasonable Verbal Declaration Takes Precedence, Otherwise The Chips Play.',
     rulingGuidance:
-      'Determine from the dealer whether speech or chip movement happened first. If contradictory and unclear, apply the binding action that occurred first without giving a freeroll.',
+      'Determine From The Dealer Whether Speech Or Chip Movement Happened First. If Contradictory And Unclear, Apply The Binding Action That Occurred First Without Giving A Freeroll.',
     searchIndex: 'methods of betting verbal chips first simultaneous contradictory wager',
   },
   {
@@ -272,9 +272,9 @@ export const TDA_RULES = [
     category: 'Betting And Action',
     edition: '2024/2026 TDA',
     summary:
-      'Verbal declarations in turn regarding wagers are binding. A player who verbally declares an action out of turn may be held to that action if intervening action does not change before reaching them.',
+      'Verbal Declarations In Turn Regarding Wagers Are Binding. A Player Who Verbally Declares An Action Out Of Turn May Be Held To That Action If Intervening Action Does Not Change Before Reaching Them.',
     rulingGuidance:
-      'Confirm the dealer clearly heard the verbal declaration ("call", "raise", "all-in", or a specific dollar amount). Verbal in-turn declarations stand even before chips cross the line.',
+      'Confirm The Dealer Clearly Heard The Verbal Declaration ("Call", "Raise", "All-In", Or A Specific Dollar Amount). Verbal In-Turn Declarations Stand Even Before Chips Cross The Line.',
     searchIndex: 'verbal declarations binding in turn spoke announced amount all-in call raise',
   },
   {
@@ -285,9 +285,9 @@ export const TDA_RULES = [
     category: 'Betting And Action',
     edition: '2024/2026 TDA',
     summary:
-      'A raise must be at least the size of the largest prior full bet or raise of the current street. Putting in 50% or more of a minimum raise without verbal declaration requires completing a full minimum raise; under 50% is a call unless all-in or raise was declared.',
+      'A Raise Must Be At Least The Size Of The Largest Prior Full Bet Or Raise Of The Current Street. Putting In 50% Or More Of A Minimum Raise Without Verbal Declaration Requires Completing A Full Minimum raise; Under 50% Is A Call Unless All-In Or Raise Was Declared.',
     rulingGuidance:
-      'Calculate the exact prior full increment (not total bet). Check whether the chips pushed forward reach 50% of that increment to determine mandatory min-raise versus call.',
+      'Calculate The Exact Prior Full Increment (Not Total Bet). Check Whether The Chips Pushed Forward Reach 50% Of That Increment To Determine Mandatory Min-Raise Versus Call.',
     searchIndex: 'raise sizes half-bet rule 50 percent minimum raise increment under-raise re-open',
   },
   {
@@ -298,9 +298,9 @@ export const TDA_RULES = [
     category: 'Betting And Action',
     edition: '2024/2026 TDA',
     summary:
-      'Facing a bet, tossing a single oversized chip silently is a call only; opening with a single oversized chip is a bet of its full value. Pushing multiple chips silently is a call if removing one chip leaves less than the call amount; otherwise the 50% raise rule applies.',
+      'Facing A Bet, Tossing A Single Oversized Chip Silently Is A Call only; Opening With A Single Oversized Chip Is A Bet Of Its Full Value. Pushing Multiple Chips Silently Is A Call If Removing One Chip Leaves Less Than The Call amount; Otherwise The 50% Raise Rule Applies.',
     rulingGuidance:
-      'First verify if the player declared "raise" before releasing chips. For silent single oversized chip facing a bet, rule a call. For multiple chips, run the remove-one-chip test.',
+      'First Verify If The Player Declared "Raise" Before Releasing Chips. For Silent Single Oversized Chip Facing A Bet, Rule A Call. For Multiple Chips, Run The Remove-One-Chip Test.',
     searchIndex: 'multiple chip betting oversized chip single chip silent call raise one chip rule',
   },
   {
@@ -311,9 +311,9 @@ export const TDA_RULES = [
     category: 'Betting And Action',
     edition: '2024/2026 TDA',
     summary:
-      'Dealers must call string bets and raises. Unless the player verbally declares the raise or full amount beforehand, all chips must be released in a single forward motion without returning to the stack for more.',
+      'Dealers Must Call String Bets And Raises. Unless The Player Verbally Declares The Raise Or Full Amount Beforehand, All Chips Must Be Released In A Single Forward Motion Without Returning To The Stack For More.',
     rulingGuidance:
-      'If no prior verbal declaration was made, keep only the first forward motion (call or min-raise if 50%+) and return the secondary stack to the player.',
+      'If No Prior Verbal Declaration Was Made, Keep Only The First Forward Motion (Call Or Min-Raise If 50%+) And Return The Secondary Stack To The Player.',
     searchIndex: 'string bets motions forward motion multiple trips stack verbal first',
   },
   {
@@ -324,9 +324,9 @@ export const TDA_RULES = [
     category: 'Betting And Action',
     edition: '2024/2026 TDA',
     summary:
-      'Action out of turn (OOT) is subject to penalty and is binding if the action to the OOT player does not change. Checking, calling, or folding does not change action. If a skipped player bets or raises, OOT chips are returned and all options reopen.',
+      'Action Out Of Turn (OOT) Is Subject To Penalty And Is Binding If The Action To The OOT Player Does Not Change. Checking, Calling, Or Folding Does Not Change Action. If A Skipped Player Bets Or Raises, OOT Chips Are Returned And All Options Reopen.',
     rulingGuidance:
-      'Pause play immediately and return action to the skipped player. If they check, call, or fold, enforce the OOT action. If they bet or raise, return the OOT chips and let the player act freely.',
+      'Pause Play Immediately And Return Action To The Skipped Player. If They Check, Call, Or Fold, Enforce The OOT Action. If They Bet Or Raise, Return The OOT Chips And Let The Player Act Freely.',
     searchIndex: 'action out of turn oot skipped player binding action changed return chips',
   },
   {
@@ -337,9 +337,9 @@ export const TDA_RULES = [
     category: 'Betting And Action',
     edition: '2024/2026 TDA',
     summary:
-      'Poker is a game of alert, continuous observation. Callers are responsible for verifying the exact bet amount before calling. Even if given an inaccurate count by a dealer or player, pushing chips forward accepts the true wager or all-in amount.',
+      'Poker Is A Game Of Alert, Continuous Observation. Callers Are Responsible For Verifying The Exact Bet Amount Before Calling. Even If Given An Inaccurate Count By A Dealer Or Player, Pushing Chips Forward Accepts The True Wager Or All-In Amount.',
     rulingGuidance:
-      'Confirm the true counted wager. Unless gross dealer error warrants a Rule 1 fairness adjustment before cards are turned, uphold accepted action for the actual stack or bet amount.',
+      'Confirm The True Counted Wager. Unless Gross Dealer Error Warrants A Rule 1 Fairness Adjustment Before Cards Are Turned, Uphold Accepted Action For The Actual Stack Or Bet Amount.',
     searchIndex: 'accepted action wrong count miscounted all-in caller responsibility gross misunderstanding',
   },
   {
@@ -350,9 +350,9 @@ export const TDA_RULES = [
     category: 'Floor And Ethics',
     edition: '2024/2026 TDA',
     summary:
-      'Misdeals include two or more boxed cards on the initial deal, first card dealt to the wrong seat, cards dealt to an ineligible seat, or a live seat skipped before Substantial Action. Once Substantial Action occurs, a misdeal cannot be called.',
+      'Misdeals Include Two Or More Boxed Cards On The Initial Deal, First Card Dealt To The Wrong Seat, Cards Dealt To An Ineligible Seat, Or A Live Seat Skipped Before Substantial Action. Once Substantial Action Occurs, A Misdeal Cannot Be Called.',
     rulingGuidance:
-      'Verify immediately whether Substantial Action has occurred. Before SA, redeal the hand from the same button; after SA, the hand must play to completion.',
+      'Verify Immediately Whether Substantial Action Has Occurred. Before SA, Redeal The Hand From The Same button; After SA, The Hand Must Play To Completion.',
     searchIndex: 'misdeals boxed cards wrong seat initial deal redeal substantial action',
   },
   {
@@ -363,9 +363,9 @@ export const TDA_RULES = [
     category: 'Floor And Ethics',
     edition: '2024/2026 TDA',
     summary:
-      'If the flop contains 4 cards instead of 3, whether exposed or face down, the dealer must scramble all 4 cards face down. A floor supervisor randomly selects one card to serve as the next burn card, and the remaining 3 cards become the flop.',
+      'If The Flop Contains 4 Cards Instead Of 3, Whether Exposed Or Face Down, The Dealer Must Scramble All 4 Cards Face Down. A Floor Supervisor Randomly Selects One Card To Serve As The Next Burn Card, And The Remaining 3 Cards Become The Flop.',
     rulingGuidance:
-      'Do not let the dealer push a card back into the stub. Scramble all 4 flop cards face down, pick 1 randomly as the turn burn card (no additional burn before turn), and spread the remaining 3.',
+      'Do Not Let The Dealer Push A Card Back Into The Stub. Scramble All 4 Flop Cards Face Down, Pick 1 Randomly As The Turn Burn Card (No Additional Burn Before Turn), And Spread The Remaining 3.',
     searchIndex: 'four-card flop 4 card flop extra card scramble burn card community cards',
   },
   {
@@ -376,9 +376,9 @@ export const TDA_RULES = [
     category: 'Floor And Ethics',
     edition: '2024/2026 TDA',
     summary:
-      'A player exposing their own live cards with action pending may receive a penalty but keeps a live hand. On the initial flop-game deal, exposing the 1st or 2nd card dealt (or any two cards) is a misdeal; any other single exposed card is replaced after the deal and becomes the burn card.',
+      'A Player Exposing Their Own Live Cards With Action Pending May Receive A Penalty But Keeps A Live Hand. On The Initial Flop-Game Deal, Exposing The 1st Or 2nd Card Dealt (Or Any Two Cards) Is A misdeal; Any Other Single Exposed Card Is Replaced After The Deal And Becomes The Burn Card.',
     rulingGuidance:
-      'For a single dealer-exposed card (3rd card or later), complete the deal, give that seat the top card of the deck, and show the exposed card to the table as the flop burn card.',
+      'For A Single Dealer-Exposed Card (3rd Card Or Later), Complete The Deal, Give That Seat The Top Card Of The Deck, And Show The Exposed Card To The Table As The Flop Burn Card.',
     searchIndex: 'exposed cards flashed card dealer error burn card replacement misdeal',
   },
   {
@@ -389,9 +389,9 @@ export const TDA_RULES = [
     category: 'Penalties And Etiquette',
     edition: '2024/2026 TDA',
     summary:
-      'Players, whether in the hand or not, may never disclose live or folded cards, advise or criticize play during a hand, or read an untabled hand. One player to a hand is strictly enforced at all times.',
+      'Players, Whether In The Hand Or Not, May Never Disclose Live Or Folded Cards, Advise Or Criticize Play During A Hand, Or Read An Untabled Hand. One Player To A Hand Is Strictly Enforced At All Times.',
     rulingGuidance:
-      'Stop table talk immediately during multiway or heads-up action. Issue a warning on first minor infraction and escalate to a missed-hand or orbit penalty for coaching or card disclosure.',
+      'Stop Table Talk Immediately During Multiway Or Heads-Up Action. Issue A Warning On First Minor Infraction And Escalate To A Missed-Hand Or Orbit Penalty For Coaching Or Card Disclosure.',
     searchIndex: 'no disclosure one player to a hand optah coaching table talk folded cards advice',
   },
   {
@@ -402,9 +402,9 @@ export const TDA_RULES = [
     category: 'Penalties And Etiquette',
     edition: '2024/2026 TDA',
     summary:
-      'Poker is an individual game. Soft play (intentionally checking down or avoiding bets to favor another player), chip dumping, or sharing hole-card information is strictly prohibited and warrants severe penalties up to disqualification.',
+      'Poker Is An Individual Game. Soft Play (Intentionally Checking Down Or Avoiding Bets To Favor Another Player), Chip Dumping, Or Sharing Hole-Card Information Is Strictly Prohibited And Warrants Severe Penalties Up To Disqualification.',
     rulingGuidance:
-      'Document seats, hand history, and witnesses in the Incident Log. Separate suspected players in cash games or assess immediate tournament penalties/DQ after review.',
+      'Document Seats, Hand History, And Witnesses In The Incident Log. Separate Suspected Players In Cash Games Or Assess Immediate Tournament Penalties/DQ After Review.',
     searchIndex: 'soft play collusion chip dumping cheating team play friends checking down',
   },
   {
@@ -415,9 +415,9 @@ export const TDA_RULES = [
     category: 'Penalties And Etiquette',
     edition: '2024/2026 TDA',
     summary:
-      'Floor personnel may issue verbal warnings, missed-hand penalties, missed-orbit penalties, or disqualification for abuse, stalling, etiquette breaches, or rule violations. Penalized players must step away from the table while blinds and antes continue to be posted.',
+      'Floor Personnel May Issue Verbal Warnings, Missed-Hand Penalties, Missed-Orbit Penalties, Or Disqualification For Abuse, Stalling, Etiquette Breaches, Or Rule Violations. Penalized Players Must Step Away From The Table While Blinds And Antes Continue To Be Posted.',
     rulingGuidance:
-      'Penalties need not be imposed in strict sequential order for severe abuse or cheating. Log any orbit penalty, suspension, or DQ in the Incident Log with staff witness names.',
+      'Penalties Need Not Be Imposed In Strict Sequential Order For Severe Abuse Or Cheating. Log Any Orbit Penalty, Suspension, Or DQ In The Incident Log With Staff Witness Names.',
     searchIndex: 'penalties disqualification warning missed hand orbit suspension abuse ban',
   },
   {
@@ -428,9 +428,9 @@ export const TDA_RULES = [
     category: 'Betting And Action',
     edition: 'Live Cash House',
     summary:
-      'A live straddle (standard 2x Big Blind) is an optional blind raise posted in turn Under The Gun (or Button/Mississippi where permitted by house stakes rules) before cards are dealt, granting last pre-flop action and reopening betting.',
+      'A Live Straddle (Standard 2x Big Blind) Is An Optional Blind Raise Posted In Turn Under The Gun (Or Button/Mississippi Where Permitted By House Stakes Rules) Before Cards Are Dealt, Granting Last Pre-Flop Action And Reopening Betting.',
     rulingGuidance:
-      'Verify straddle chips were placed before the first card left the deck. Confirm house policy on Mississippi or Button straddles and whether re-straddles are capped.',
+      'Verify Straddle Chips Were Placed Before The First Card Left The Deck. Confirm House Policy On Mississippi Or Button Straddles And Whether Re-Straddles Are Capped.',
     searchIndex: 'straddle live straddle utg button mississippi cash game blind raise re-straddle',
   },
   {
@@ -441,9 +441,9 @@ export const TDA_RULES = [
     category: 'Pots And Showdown',
     edition: 'Live Cash House',
     summary:
-      'When action folds around to the Small Blind in a live cash game, the Small Blind and Big Blind may mutually agree to chop and take back their blinds with no flop, subject to house promotion and jackpot drop policies.',
+      'When Action Folds Around To The Small Blind In A Live Cash Game, The Small Blind And Big Blind May Mutually Agree To Chop And Take Back Their Blinds With No Flop, Subject To House Promotion And Jackpot Drop Policies.',
     rulingGuidance:
-      'Both blinds must agree voluntarily without looking at or exposing cards to negotiate the chop. Consistency is encouraged so players do not selectively chop only weak holdings.',
+      'Both Blinds Must Agree Voluntarily Without Looking At Or Exposing Cards To Negotiate The Chop. Consistency Is Encouraged So Players Do Not Selectively Chop Only Weak Holdings.',
     searchIndex: 'chopping blinds chop sb bb walk cash game jackpot drop promotion',
   },
   {
@@ -454,9 +454,9 @@ export const TDA_RULES = [
     category: 'Seating And Breaking',
     edition: 'Live Cash House',
     summary:
-      'When multiple cash tables of the same game and stakes operate, the newer table is designated Must-Move to keep the Main Game full. Players transfer in list order when seats open in the Main Game.',
+      'When Multiple Cash Tables Of The Same Game And Stakes Operate, The Newer Table Is Designated Must-Move To Keep The Main Game Full. Players Transfer In List Order When Seats Open In The Main Game.',
     rulingGuidance:
-      'A player called to move from a Must-Move table must transfer promptly with their full stack. Declining the mandatory move forfeits the Must-Move seat and places the player at the bottom of the waitlist.',
+      'A Player Called To Move From A Must-Move Table Must Transfer Promptly With Their Full Stack. Declining The Mandatory Move Forfeits The Must-Move Seat And Places The Player At The Bottom Of The Waitlist.',
     searchIndex: 'must-move tables feeder table main game cash transfer list order mandatory move',
   },
   {
@@ -467,9 +467,9 @@ export const TDA_RULES = [
     category: 'Color-Up And Chips',
     edition: 'Live Cash House',
     summary:
-      'Cash games enforce strict table stakes: only chips on the table at the start of a hand play, and players may never remove chips from play ("going south" or ratholing) while staying in the game or returning within the room lock window.',
+      'Cash Games Enforce Strict Table Stakes: Only Chips On The Table At The Start Of A Hand Play, And Players May Never Remove Chips From Play ("Going South" Or Ratholing) While Staying In The Game Or Returning Within The Room Lock Window.',
     rulingGuidance:
-      'If a player pockets chips or attempts to re-enter the same stake short within the room lock period (typically 1-2 hours), require them to put their full prior stack back in play.',
+      'If A Player Pockets Chips Or Attempts To Re-Enter The Same Stake Short Within The Room Lock Period (Typically 1-2 Hours), Require Them To Put Their Full Prior Stack Back In Play.',
     searchIndex: 'table stakes going south ratholing pocket chips cash game lock window add on',
   },
 ];

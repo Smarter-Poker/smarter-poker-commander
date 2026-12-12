@@ -284,16 +284,20 @@ export default function OpenGame() {
     .sort((a, b) => (a.table_number || a.number || 0) - (b.table_number || b.number || 0)), [allTables, unavailableReasons]);
 
   const requestedTableId = typeof router.query?.tableId === 'string' ? router.query.tableId : null;
+  const requestedTableNum = typeof router.query?.table === 'string' ? router.query.table.trim() : null;
   const loadedTableLink = useRef(null);
   useEffect(() => {
-    if (!requestedTableId || loading || loadError || !venueId) return;
-    const key = venueId + '/' + requestedTableId;
+    const linkTarget = requestedTableId || (requestedTableNum ? `num:${requestedTableNum}` : null);
+    if (!linkTarget || loading || loadError || !venueId) return;
+    const key = venueId + '/' + linkTarget;
     if (loadedTableLink.current === key) return;
     loadedTableLink.current = key;
-    const table = availableTables.find(t => String(t.id) === requestedTableId);
+    const table = requestedTableId
+      ? availableTables.find(t => String(t.id) === requestedTableId)
+      : availableTables.find(t => String(t.table_number ?? t.number ?? '') === requestedTableNum);
     setSelectedTable(table || null);
     if (!table) setToast({ type: 'error', text: 'This Table Is Unavailable. Choose Another Available Table.' });
-  }, [requestedTableId, loading, loadError, venueId, availableTables]);
+  }, [requestedTableId, requestedTableNum, loading, loadError, venueId, availableTables]);
 
   // Existing running/waiting games of the same type + stakes (for Must-Move Auto-Link)
   const matchingActiveGames = useMemo(() => {
@@ -384,16 +388,29 @@ export default function OpenGame() {
     .map(row => ({ ...row, item: interestLists.find(item => demandKey(item.type, item.stakes) === row.key) || null })),
   [allWaitlist, activeGames, interestLists]);
 
-  // Arriving from a Tables suggestion (?game_type=&stakes=) picks that game once; staff still choose the table and confirm.
+  // Arriving from a Tables/Advisor suggestion (?game_type=&stakes=&must_move=1) picks that game once; staff still choose the table and confirm.
   const suggestedLink = useRef(null);
   useEffect(() => {
-    const { game_type: linkGame, stakes: linkStakes } = router.query || {};
+    const { game_type: linkGame, stakes: linkStakes, must_move: linkMm } = router.query || {};
     if (typeof linkGame !== 'string' || loading || suggestedLink.current) return;
-    const item = interestLists.find(i => demandKey(i.type, i.stakes) === demandKey(linkGame, linkStakes));
     suggestedLink.current = true;
-    if (item) quickPickInterestList(item);
+    if (linkMm === '1' || linkMm === 'true') setLinkMustMove(true);
+    const item = interestLists.find(i => demandKey(i.type, i.stakes) === demandKey(linkGame, linkStakes));
+    if (item) {
+      quickPickInterestList(item);
+      return;
+    }
+    const code = normalizeCode(linkGame);
+    const grp = gameGroups.find(g => g.type === code) || { type: code, name: code, color: '#1981EC', stakesList: linkStakes ? [String(linkStakes)] : [] };
+    setSelectedGame(grp);
+    if (typeof linkStakes === 'string' && linkStakes.trim()) {
+      const match = (grp.stakesList || []).find(st => normalizeStakesKey(st) === normalizeStakesKey(linkStakes));
+      if (match) { setSelectedStakes(match); setCustomStakes(''); }
+      else { setSelectedStakes(''); setCustomStakes(linkStakes.trim()); }
+      setStep(2);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router.query, loading, interestLists]);
+  }, [router.query, loading, interestLists, gameGroups]);
 
   const openTable = async ({ callSelectedPlayers = false } = {}) => {
     if (openingRef.current || !selectedGame || !stakes || !selectedTable || !venueId) return;
@@ -430,7 +447,7 @@ export default function OpenGame() {
         finishFloorOperation(venueId, 'open');
         broadcastChange('games'); broadcastChange('tables'); broadcastChange('waitlist');
         const deliveryNote = result.replayed ? 'Check Notification Delivery On The Waitlist.' :
-          `${result.players_notified || 0} with a confirmed notification.`;
+          `${result.players_notified || 0} With A Confirmed Notification.`;
         setToast({ type: 'success', text: `Table ${result.table_number} Opened. ${result.called_count} Of ${selectedWaitlistIds.length} Marked Called. ${deliveryNote}` });
         setStep(1);
         setSelectedTable(null);

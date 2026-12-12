@@ -283,7 +283,7 @@ ${total > 0 ? `<div class="fin-total-row"><span class="fin-total-label">Total Bu
 <div class="divider"></div>
 <div class="center receipt-num">${escapeHtml(receiptNum)}</div>
 
-<div class="legal">Management reserves the right to modify, suspend, or cancel this promotion at its sole discretion and without prior notice.</div>
+<div class="legal">Management Reserves The Right To Modify, Suspend, Or Cancel This Promotion At Its Sole Discretion And Without Prior Notice.</div>
 
 <div class="center copy-label">${escapeHtml(displayCopy)}</div>
 

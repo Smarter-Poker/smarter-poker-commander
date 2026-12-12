@@ -83,7 +83,8 @@ export default async function handler(req, res) {
     if (!sb) return res.status(503).json({ ok: false, error: 'Database Not Configured' });
     try {
       const summary = await runFloorCallAlerts(sb, { venueId: staff.venue_id });
-      return res.status(200).json({ ok: true, sent: summary.sent, skipped: summary.skipped || summary.skipped_rooms[String(staff.venue_id)] || null, next_due_ms: summary.next_due_ms });
+      const ok = !summary.error;
+      return res.status(ok ? 200 : 500).json({ ok, sent: summary.sent, skipped: summary.skipped || summary.skipped_rooms[String(staff.venue_id)] || null, next_due_ms: summary.next_due_ms });
     } catch (err) {
       console.warn('[floor-call-alerts] room sweep failed:', err?.message || err);
       return res.status(500).json({ ok: false, error: 'Internal Server Error' });

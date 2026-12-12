@@ -114,6 +114,19 @@ describe('GET /api/floor/closeout-checklist', () => {
     expect(res.body.data.blocking_count).toBe(3);
   });
 
+  it('ignores paired tablets whose credential version was revoked by unpairing', async () => {
+    harness.db.tables.commander_venue_settings = [{ venue_id: 12, desk_customization: { tc_config: { device_credential_version: 2 } } }];
+    harness.db.tables.commander_table_displays = [
+      { id: 'd-revoked', venue_id: 12, device_type: 'tablet', device_id: `paired-12-table-4-v1-${Date.now()}`, last_heartbeat: recent(1) },
+      { id: 'd-live', venue_id: 12, device_type: 'tablet', device_id: `paired-12-table-6-v2-${Date.now()}`, last_heartbeat: recent(1) },
+    ];
+    const res = await get(S.manager);
+    expect(res.statusCode).toBe(200);
+    const tablets = res.body.data.items.find((i) => i.key === 'tablets_online');
+    expect(tablets).toMatchObject({ count: 1, open: true });
+    expect(tablets.entries[0].label).toContain('Table 6');
+  });
+
   it('answers the roles that read Close Day status, for their own venue only', async () => {
     expect((await get(S.cashier)).statusCode).toBe(200);
     expect((await get(S.dealer)).statusCode).toBe(403);
@@ -141,6 +154,20 @@ describe('GET /api/tables/timeline', () => {
     expect(JSON.stringify(data.events)).not.toContain('Other');
     expect(JSON.stringify(data.events)).not.toContain('Service');
     expect(reads()).toEqual([]);
+  });
+
+  it('includes call_resolved when resolved_at is present and resolves actor_id on must-move transfers', async () => {
+    harness.db.tables.commander_floor_calls[0].resolved_at = at('14:25');
+    harness.db.tables.commander_activity_log[0] = {
+      id: 'a1', venue_id: 12, event_type: 'must_move_transfer', actor_id: FLOOR_ID, actor_name: null,
+      created_at: at('15:02'), metadata: { from_table: 6, to_table: 4, to_seat: 5, player_name: 'Di' },
+    };
+    const res = await get(S.floor, { table_id: T1, from: '2026-12-10' });
+    expect(res.statusCode).toBe(200);
+    const resolved = res.body.data.events.find((e) => e.kind === 'call_resolved');
+    expect(resolved).toMatchObject({ at: at('14:25'), actor: 'Floor Fay' });
+    const transfer = res.body.data.events.find((e) => e.kind === 'transfer_in');
+    expect(transfer).toMatchObject({ actor: 'Floor Fay' });
   });
 
   it('an empty day is an empty list, not an error', async () => {
@@ -184,14 +211,22 @@ describe('GET /api/reports/floor-shift', () => {
     expect(reads()).toEqual([]);
   });
 
+  it('reports resolved_at duration when calls have resolved_at populated', async () => {
+    harness.db.tables.commander_floor_calls[0].resolved_at = at('14:25');
+    const res = await get(S.manager);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.floor_calls.resolve).toMatchObject({ recorded: true, measured: 1, median_sec: 300, p90_sec: 300 });
+  });
+
   it('a shift narrows every figure and the push interval is the one asked for, within 15 to 60', async () => {
     // 09:00 to 09:30 Chicago is 15:00Z to 15:30Z.
+    // r2 started at 14:30Z (before the shift) and r3 took over at 15:15Z (45 min gap -> on time at 45 min interval).
     const res = await get(S.manager, { start_time: '09:00', end_time: '09:30', push_interval_minutes: '45' });
     expect(res.statusCode).toBe(200);
     const d = res.body.data;
     expect(d.shift).toEqual({ start_time: '09:00', end_time: '09:30' });
     expect(d.floor_calls.total).toBe(1);
-    expect(d.dealer_pushes).toMatchObject({ interval_minutes: 45, total: 0 });
+    expect(d.dealer_pushes).toMatchObject({ interval_minutes: 45, total: 1, on_time: 1 });
     expect(d.occupancy).toHaveLength(1);
     expect(clampPushInterval('5')).toBe(15);
     expect(clampPushInterval('999')).toBe(60);

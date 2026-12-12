@@ -64,7 +64,15 @@ const DISPLAY_STEPS = [
   },
   {
     title: 'Hands Free',
-    body: 'Displays Refresh On Their Own. No Interaction Is Needed Once They Are Up.',
+    body: 'Displays Refresh On Their Own. No Interaction Is Needed Once They Are Up. After A Commander Update, Each TV Reloads Itself Once At A Quiet Moment, Never During A Takeover.',
+  },
+  {
+    title: 'If The Internet Drops',
+    body: 'A TV Keeps Its Last Good Board On Screen. After About 90 Seconds Without A Fresh Update It Shows Updated N Min Ago In The Corner, And The Note Clears As Soon As The Connection Is Back.',
+  },
+  {
+    title: 'Room TV Extras',
+    body: 'Dealer Rotation And Table Breaks Show Along The Bottom Of The Waitlist Board And Tournament Clocks. A Dimmed TV Still Shows Takeovers. The Promotions Board Shows A Scan For Promotions Code When The Room Has A Public Page.',
   },
 ];
 

@@ -66,7 +66,7 @@ export default function FloorAttention({ staff, tier, handoff = false }) {
   return <section className="sd-panel mb-4 p-4" aria-label={handoff ? 'Open Floor Work' : 'Needs Attention'}>
     <h3 className="font-bold">{handoff ? 'Open Floor Work' : 'Needs Attention'}</h3>
     {!current && <p role="status">Checking The Floor…</p>}
-    {missing.length > 0 && <p role="status">{missing.join(', ')} Unavailable. <button type="button" className="underline p-2" onClick={refresh}>Retry</button></p>}
+    {missing.length > 0 && <p role="status">{missing.join(', ')} Unavailable. <button type="button" className="inline-flex min-h-[44px] items-center underline px-3" onClick={refresh}>Retry</button></p>}
     {current && !missing.length && !rows.length && <p className="text-sm">No Outstanding {handoff ? 'Floor Work' : 'Alerts'}.</p>}
     {rows.length > 0 && <ul>{rows.slice(0, 3).map(renderRow)}</ul>}
     {rows.length > 3 && <details><summary className="cursor-pointer py-3">Show {rows.length - 3} More</summary><ul>{rows.slice(3).map(renderRow)}</ul></details>}

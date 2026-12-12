@@ -7,9 +7,9 @@ describe('floor attention and handoff', () => {
   it('distinguishes unclaimed urgent calls from handed-off work and links to the call', () => {
     const queue = [openCall, { ...openCall, id: 'b', status: 'acknowledged', responded_by_name: 'Alex' }, { ...openCall, id: 'c', status: 'resolved' }];
     expect(floorAttentionRows(calls, queue, false, now)).toEqual([expect.objectContaining({
-      href: '/commander/floor-calls?callId=call%2Fa', detail: 'Unclaimed · 9 min',
+      href: '/commander/floor-calls?callId=call%2Fa', detail: 'Unclaimed · 9 Min',
     })]);
-    expect(floorAttentionRows(calls, queue, true, now).map(row => row.detail)).toEqual(['Unclaimed · 9 min', 'Alex · 9 min']);
+    expect(floorAttentionRows(calls, queue, true, now).map(row => row.detail)).toEqual(['Unclaimed · 9 Min', 'Alex · 9 Min']);
   });
   it('links to active uncovered tables and move-ready games only', () => {
     expect(floorAttentionRows(dealers, { string_slots: [{ table_id: 'a', dealer_id: 'b' }, { table_id: 'c', table_number: 3 }] }, false, now))

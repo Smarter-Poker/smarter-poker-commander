@@ -167,7 +167,7 @@ export function floorAttentionRows(feed, data, handoff, now, switches = {}) {
     return rows.filter(call => call?.id && ['pending', 'acknowledged', 'en_route'].includes(call.status) &&
       (handoff || (call.priority === 'urgent' && call.status === 'pending'))).map(call => {
       const minutes = Math.floor((now - Date.parse(call.created_at)) / 60000);
-      const age = Number.isFinite(minutes) ? ' · ' + Math.max(0, minutes) + ' min' : '';
+      const age = Number.isFinite(minutes) ? ' · ' + Math.max(0, minutes) + ' Min' : '';
       return {
         href: feed.route + '?callId=' + encodeURIComponent(call.id),
         label: 'Table ' + call.table_number + ' · ' + priorityLabel(call.priority) + ' ' + reasonLabel(call.reason),
@@ -199,7 +199,7 @@ export function floorAttentionRows(feed, data, handoff, now, switches = {}) {
   }
   return rows.filter(move => move?.must_move_game_id).map(move => ({
     href: feed.route + '?gameId=' + encodeURIComponent(move.must_move_game_id) + '&focus=' + encodeURIComponent('move-' + move.must_move_game_id),
-    label: 'Table ' + move.from_table + ' to Table ' + move.to_table,
+    label: 'Table ' + move.from_table + ' To Table ' + move.to_table,
     detail: 'Seat Available For ' + (move.player_name || 'Next Player'), rank: 3,
   }));
 }

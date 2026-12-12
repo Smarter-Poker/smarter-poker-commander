@@ -636,7 +636,7 @@ export async function verifyStaffSession(req) {
   // Path 1: PIN-based staff terminal - session contains staff row `id`
   if (sessionData.id) {
     if (Date.now() - sessionData.session_ts > PIN_SESSION_TTL_MS) {
-      return { error: { status: 401, code: 'SESSION_EXPIRED', message: 'PIN session expired - please re-enter your PIN' } };
+      return { error: { status: 401, code: 'SESSION_EXPIRED', message: 'PIN Session Expired - Please Re-Enter Your PIN' } };
     }
 
     const { data: staff, error: staffError } = await getAdminClient()

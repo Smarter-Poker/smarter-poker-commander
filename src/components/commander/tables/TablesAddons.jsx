@@ -8,11 +8,11 @@ import TablesDeepLink from './TablesDeepLink';
  * suggestions, and the Needs Attention deep links (open a seat, focus its
  * clearing control).
  */
-export default function TablesAddons({ venueId, games, onMoveGames, tables, openSeat }) {
+export default function TablesAddons({ venueId, games, onMoveGames, tables, openSeat, selectTable }) {
   return (
     <>
       <FloorSuggestions venueId={venueId} games={games} onMoveGames={onMoveGames} />
-      <TablesDeepLink tables={tables} openSeat={openSeat} />
+      <TablesDeepLink tables={tables} openSeat={openSeat} selectTable={selectTable} />
     </>
   );
 }

@@ -6,8 +6,8 @@
  * For one venue business day (default: the current one), or one shift of it
  * given as venue wall-clock times:
  *  - floor calls: counts by status and reason; median and 90th percentile
- *    time to claim. commander_floor_calls stores no resolve time, so time to
- *    resolve is returned as not recorded;
+ *    time to claim and time to resolve (from resolved_at, stamped by trigger
+ *    20261211201000_commander_floor_call_resolved_at);
  *  - dealer pushes on time vs late: gaps between dealer starts on the same
  *    table (commander_dealer_rotations.started_at) against the push interval
  *    (no venue setting stores one: Dealer Rotation's 30 minutes unless the
@@ -105,11 +105,11 @@ export default async function handler(req, res) {
 
     const [calls, rotations, transfers, sessions, games] = await Promise.all([
       read('Floor Calls', unavailable, () => sb.from('commander_floor_calls')
-        .select('id, table_number, reason, priority, status, created_at, responded_at, responded_by')
+        .select('id, table_number, reason, priority, status, created_at, responded_at, resolved_at, responded_by')
         .eq('venue_id', venueId).gte('created_at', start).lt('created_at', end)),
       read('Dealer Rotations', unavailable, () => sb.from('commander_dealer_rotations')
         .select('id, dealer_name, table_id, table_number, started_at, ended_at')
-        .eq('venue_id', venueId).gte('started_at', start).lt('started_at', end)),
+        .eq('venue_id', venueId).gte('started_at', lookback).lt('started_at', end)),
       read('Must-Move Transfers', unavailable, () => sb.from('commander_activity_log')
         .select('id, metadata, created_at')
         .eq('venue_id', venueId).eq('event_type', 'must_move_transfer')
@@ -138,7 +138,7 @@ export default async function handler(req, res) {
         shift: span.shift,
         start, end, time_zone: timeZone,
         floor_calls: floorCallStats(calls),
-        dealer_pushes: dealerPushStats(rotations, interval, PUSH_GRACE_MINUTES),
+        dealer_pushes: dealerPushStats(rotations, interval, PUSH_GRACE_MINUTES, { windowStart: start }),
         must_move: mustMoveFillStats(transfers, fillSessions),
         occupancy: occupancyByHour({ start, end, games: liveGames, sessions: liveSessions, timeZone }),
         unavailable,

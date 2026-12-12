@@ -483,6 +483,32 @@ export async function chainChanges(db, venueId, steps, finished) {
   const gameById = new Map((games.data || []).map(game => [String(game.id), { ...game, table_number: tableNumber.get(String(game.table_id)) ?? null }]));
   const seatById = new Map((seats.data || []).map(seat => [String(seat.id), seat]));
   const occupied = new Set((taken.data || []).map(seat => `${seat.game_id}:${Number(seat.seat_number)}`));
+  // Also include occupied physical seats and live time sessions on target tables
+  // so chain pre-checks match handleGet and commander_floor_move.
+  const targetTableNumbers = [...new Set(targetIds.map(id => gameById.get(String(id))?.table_number).filter(n => n != null))];
+  if (targetTableNumbers.length) {
+    const gamesByTableNum = new Map();
+    for (const id of targetIds) {
+      const n = gameById.get(String(id))?.table_number;
+      if (n != null) {
+        if (!gamesByTableNum.has(n)) gamesByTableNum.set(n, []);
+        gamesByTableNum.get(n).push(String(id));
+      }
+    }
+    const [physRes, sessRes] = await Promise.all([
+      db.from('commander_table_seats').select('table_number, seat_number, status')
+        .eq('venue_id', venueId).in('table_number', targetTableNumbers).neq('status', 'empty'),
+      db.from('commander_table_sessions').select('table_number, seat_number, status')
+        .eq('venue_id', venueId).in('table_number', targetTableNumbers).in('status', ['active', 'paused', 'meal_break']),
+    ]);
+    if (physRes.error) throw physRes.error;
+    if (sessRes.error) throw sessRes.error;
+    for (const row of [...(physRes.data || []), ...(sessRes.data || [])]) {
+      for (const gid of gamesByTableNum.get(row.table_number) || []) {
+        occupied.add(`${gid}:${Number(row.seat_number)}`);
+      }
+    }
+  }
   const live = game => game && ['waiting', 'running'].includes(game.status);
   const changes = [];
   for (const step of pending) {
@@ -531,15 +557,19 @@ async function handleChain(res, staff, body) {
   const { data: receipts, error: receiptsErr } = await db.from('commander_floor_operation_receipts')
     .select('request_id, result').eq('venue_id', staff.venue_id).in('request_id', keys);
   if (receiptsErr) throw receiptsErr;
-  const finishedKeys = new Set((receipts || []).filter(row => row.result).map(row => String(row.request_id).toLowerCase()));
-  const finished = new Set(keys.map((key, i) => (finishedKeys.has(key) ? i : -1)).filter(i => i >= 0));
+  const receiptByKey = new Map((receipts || []).filter(row => row.result).map(row => [String(row.request_id).toLowerCase(), row.result]));
+  const finished = new Set(keys.map((key, i) => (receiptByKey.has(key) ? i : -1)).filter(i => i >= 0));
 
   const changes = await chainChanges(db, staff.venue_id, steps, finished);
   if (changes.length) {
+    const priorMoved = keys.filter((key, i) => finished.has(i)).map(key => receiptByKey.get(key));
+    const message = priorMoved.length > 0
+      ? `${priorMoved.length} Of ${steps.length} Moves Were Already Completed. The Remaining Chain Changed. Review The Updated Preview.`
+      : 'The Chain Changed Since This Preview. Nothing Was Moved. Review The Updated Preview.';
     return res.status(409).json({
       success: false,
-      error: { code: 'CHAIN_CHANGED', message: 'The Chain Changed Since This Preview. Nothing Was Moved. Review The Updated Preview.' },
-      data: { changes, moved: [] },
+      error: { code: 'CHAIN_CHANGED', message },
+      data: { changes, moved: priorMoved },
     });
   }
 
