@@ -33,6 +33,7 @@ import {
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
+import { refuseIfDayClosed } from '../../../src/lib/commander/closedDayGuard';
 
 const MAX_DROP_RECONCILIATIONS = 200;
 const MAX_PLAYER_MARKERS = 500;
@@ -44,6 +45,94 @@ const MAX_MONEY_USD = 50000000;
 // erased the oldest one, paid or not.
 export const MAX_MARKER_AMOUNT_USD = 1000000;
 export const MAX_OPEN_MARKERS = MAX_PLAYER_MARKERS;
+export const DEFAULT_MEMBER_MARKER_LIMIT_USD = 5000;
+
+function parsePolicyLimit(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return roundMoney(Math.min(n, MAX_MARKER_AMOUNT_USD));
+}
+
+function lookupMemberStoredLimit(tcConfig, memberId, playerName) {
+  const maps = [
+    tcConfig?.member_marker_limits,
+    tcConfig?.marker_limits,
+    tcConfig?.marker_config?.member_limits,
+  ].filter((m) => m && typeof m === 'object' && !Array.isArray(m));
+
+  const cleanMemberId = memberId ? String(memberId).trim() : '';
+  const cleanName = String(playerName || '').trim().toLowerCase();
+
+  for (const limitMap of maps) {
+    if (cleanMemberId && Object.prototype.hasOwnProperty.call(limitMap, cleanMemberId)) {
+      const parsed = parsePolicyLimit(limitMap[cleanMemberId]);
+      if (parsed !== null) return parsed;
+    }
+    if (cleanName) {
+      for (const [k, v] of Object.entries(limitMap)) {
+        if (String(k || '').trim().toLowerCase() === cleanName) {
+          const parsed = parsePolicyLimit(v);
+          if (parsed !== null) return parsed;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Authoritative server-side credit limit policy for a player marker request.
+ * Never allows a raw client-supplied `member_limit_usd` to silently raise the
+ * limit above the member's server-stored limit or the venue's marker policy
+ * without a verified second-person manager override.
+ */
+export function resolveServerMarkerLimit(tcConfig, memberId, playerName) {
+  const markerCfg =
+    tcConfig?.marker_config && typeof tcConfig.marker_config === 'object'
+      ? tcConfig.marker_config
+      : {};
+
+  const configuredHardMax =
+    parsePolicyLimit(markerCfg.max_member_limit_usd) ??
+    parsePolicyLimit(tcConfig?.max_marker_limit_usd);
+  const venueHardMaxLimitUsd = configuredHardMax !== null ? configuredHardMax : MAX_MARKER_AMOUNT_USD;
+
+  const configuredVenueDefault =
+    parsePolicyLimit(markerCfg.default_member_limit_usd) ??
+    parsePolicyLimit(tcConfig?.default_marker_limit_usd) ??
+    parsePolicyLimit(tcConfig?.marker_limit_usd);
+  const venueDefaultLimitUsd =
+    configuredVenueDefault !== null ? configuredVenueDefault : DEFAULT_MEMBER_MARKER_LIMIT_USD;
+
+  const memberStoredLimit = lookupMemberStoredLimit(tcConfig, memberId, playerName);
+  if (memberStoredLimit !== null) {
+    return {
+      serverPolicyLimitUsd: roundMoney(Math.min(memberStoredLimit, venueHardMaxLimitUsd)),
+      venueHardMaxLimitUsd,
+      source: 'member_policy',
+    };
+  }
+
+  return {
+    serverPolicyLimitUsd: roundMoney(Math.min(venueDefaultLimitUsd, venueHardMaxLimitUsd)),
+    venueHardMaxLimitUsd,
+    source: 'venue_default',
+  };
+}
+
+function isSameStaffPerson(staff, pinCheck) {
+  if (!staff || !pinCheck) return false;
+  if (pinCheck.staffId && staff.id && String(pinCheck.staffId) === String(staff.id)) {
+    return true;
+  }
+  const requesterUserIds = new Set(
+    [staff.user_id, staff.linked_user_id].filter(Boolean).map(String)
+  );
+  if (pinCheck.userId && requesterUserIds.has(String(pinCheck.userId))) return true;
+  if (pinCheck.linkedUserId && requesterUserIds.has(String(pinCheck.linkedUserId))) return true;
+  return false;
+}
 
 function isOpenMarker(m) {
   if (!m || typeof m !== 'object') return false;
@@ -151,14 +240,14 @@ async function verifyManagerPin(supabase, venueId, pinCode, staff) {
 
   const { data: managerRow, error: staffErr } = await supabase
     .from('commander_staff')
-    .select('id, venue_id, role, is_active, display_name')
+    .select('id, venue_id, role, is_active, display_name, user_id, linked_user_id')
     .eq('id', staffId)
     .eq('is_active', true)
     .maybeSingle();
 
   if (staffErr) {
     console.error('[Vault Markers] Manager staff lookup error:', staffErr.message || staffErr);
-    return { verified: false, actorName: '', error: 'Unable To Verify Manager Role' };
+    return { verified: false, actorName: '', staffId: null, error: 'Unable To Verify Manager Role' };
   }
 
   if (!managerRow || String(managerRow.venue_id) !== String(venueId)) {
@@ -172,7 +261,14 @@ async function verifyManagerPin(supabase, venueId, pinCode, staff) {
   }
 
   const actorName = managerRow.display_name || role.charAt(0).toUpperCase() + role.slice(1);
-  return { verified: true, actorName, error: null };
+  return {
+    verified: true,
+    actorName,
+    staffId: managerRow.id,
+    userId: managerRow.user_id || null,
+    linkedUserId: managerRow.linked_user_id || null,
+    error: null,
+  };
 }
 
 async function logVaultAudit(
@@ -383,11 +479,16 @@ export default async function handler(req, res) {
           player_markers: sortedMarkers,
           marker_ageing: markerAgeing,
           default_denominations: DEFAULT_VAULT_DENOMINATIONS,
+          default_member_limit_usd: resolveServerMarkerLimit(currentTcConfig, null, '').serverPolicyLimitUsd,
           dual_signoff_threshold_usd: DEFAULT_MARKER_DUAL_SIGNOFF_USD,
           drop_tolerance_usd: DEFAULT_DROP_TOLERANCE_USD,
         },
       });
     }
+
+    // Refuse mutating vault, drop-reconciliation, and marker writes when the
+    // venue's business day has been closed (consistent with all cashier money routes).
+    if (await refuseIfDayClosed(supabase, res, venue_id)) return;
 
     // POST mutations
     const body = req.body && typeof req.body === 'object' ? req.body : {};
@@ -533,6 +634,13 @@ export default async function handler(req, res) {
             code: pinCheck.refusal ? pinCheck.refusal.code : 'INVALID_MANAGER_PIN',
           });
         }
+        if (isSameStaffPerson(staff, pinCheck)) {
+          return res.status(403).json({
+            success: false,
+            code: 'CO_SIGNER_IS_REQUESTER',
+            error: 'A Different Manager Must Co-Sign This Action',
+          });
+        }
 
         managerSignoffVerified = true;
         managerSignoffActor = pinCheck.actorName;
@@ -622,11 +730,15 @@ export default async function handler(req, res) {
       }
 
       const memberId = body.member_id ?? body.memberId ?? null;
-      const memberLimitUsd = Number(body.member_limit_usd ?? body.memberLimitUsd ?? 0);
+      const hasClientLimit =
+        body.member_limit_usd !== undefined || body.memberLimitUsd !== undefined;
+      const rawClientLimit = hasClientLimit
+        ? Number(body.member_limit_usd ?? body.memberLimitUsd)
+        : null;
       const requestedAmountUsd = Number(
         body.requested_amount_usd ?? body.requestedAmountUsd ?? body.amount_usd ?? body.amount ?? 0
       );
-      if (!boundedMoney(memberLimitUsd)) {
+      if (hasClientLimit && !boundedMoney(rawClientLimit)) {
         return res.status(400).json({
           success: false,
           code: 'AMOUNT_OUT_OF_RANGE',
@@ -670,8 +782,41 @@ export default async function handler(req, res) {
             ? roundMoney(explicitOutstanding)
             : 0;
 
+      // R6-1: Compute the authoritative server-side credit cap from the member's
+      // server-stored limit or venue marker policy. A client may tighten the cap
+      // (lower member_limit_usd) but can NEVER silently raise it above server policy
+      // without a verified second-person manager override PIN (and never above
+      // venueHardMaxLimitUsd).
+      const serverLimitPolicy = resolveServerMarkerLimit(currentTcConfig, memberId, playerName);
+      const clientRequestedLimitUsd = hasClientLimit
+        ? roundMoney(rawClientLimit)
+        : serverLimitPolicy.serverPolicyLimitUsd;
+      const baseEffectiveLimitUsd = roundMoney(
+        Math.min(clientRequestedLimitUsd, serverLimitPolicy.serverPolicyLimitUsd)
+      );
+      const maxOverridableLimitUsd = roundMoney(
+        Math.min(clientRequestedLimitUsd, serverLimitPolicy.venueHardMaxLimitUsd)
+      );
+      const cleanRequestedAmount = Number.isFinite(requestedAmountUsd)
+        ? roundMoney(requestedAmountUsd)
+        : NaN;
+      const projectedOutstandingUsd = Number.isFinite(cleanRequestedAmount)
+        ? roundMoney(currentOutstandingUsd + cleanRequestedAmount)
+        : NaN;
+
+      const requiresCreditLimitOverride =
+        Number.isFinite(cleanRequestedAmount) &&
+        cleanRequestedAmount > 0 &&
+        projectedOutstandingUsd > baseEffectiveLimitUsd &&
+        clientRequestedLimitUsd > serverLimitPolicy.serverPolicyLimitUsd &&
+        projectedOutstandingUsd <= maxOverridableLimitUsd;
+
+      const authoritativeLimitUsd = requiresCreditLimitOverride
+        ? maxOverridableLimitUsd
+        : baseEffectiveLimitUsd;
+
       const evaluation = evaluateMarkerRequest({
-        memberLimitUsd,
+        memberLimitUsd: authoritativeLimitUsd,
         currentOutstandingUsd,
         requestedAmountUsd,
         dualSignoffThresholdUsd,
@@ -685,20 +830,31 @@ export default async function handler(req, res) {
               ? 'Marker Request Exceeds Player Credit Limit'
               : 'Valid Marker Amount Required',
           code: evaluation.code,
-          data: { evaluation },
+          data: {
+            evaluation,
+            server_policy_limit_usd: serverLimitPolicy.serverPolicyLimitUsd,
+          },
         });
       }
 
+      const requiresManagerApproval = evaluation.requiresManagerPin || requiresCreditLimitOverride;
       let managerPinVerified = false;
       let managerPinActor = null;
+      let managerPinStaffId = null;
 
-      if (evaluation.requiresManagerPin) {
+      if (requiresManagerApproval) {
         if (!String(managerPinInput || '').trim()) {
           return res.status(403).json({
             success: false,
-            error: 'Manager PIN Required For Marker At Or Above Threshold',
+            error: requiresCreditLimitOverride
+              ? 'Manager Override PIN Required To Exceed Server Credit Limit'
+              : 'Manager PIN Required For Marker At Or Above Threshold',
             code: 'MANAGER_PIN_REQUIRED',
-            data: { evaluation },
+            data: {
+              evaluation: { ...evaluation, requiresManagerPin: true },
+              server_policy_limit_usd: serverLimitPolicy.serverPolicyLimitUsd,
+              requires_credit_limit_override: requiresCreditLimitOverride,
+            },
           });
         }
 
@@ -712,8 +868,17 @@ export default async function handler(req, res) {
           });
         }
 
+        if (isSameStaffPerson(staff, pinCheck)) {
+          return res.status(403).json({
+            success: false,
+            code: 'CO_SIGNER_IS_REQUESTER',
+            error: 'A Different Manager Must Co-Sign This Action',
+          });
+        }
+
         managerPinVerified = true;
         managerPinActor = pinCheck.actorName;
+        managerPinStaffId = pinCheck.staffId;
       }
 
       const markerId = crypto.randomUUID();
@@ -724,6 +889,8 @@ export default async function handler(req, res) {
         member_id: memberId ? String(memberId) : null,
         player_name: playerName,
         member_limit_usd: evaluation.memberLimitUsd,
+        server_policy_limit_usd: serverLimitPolicy.serverPolicyLimitUsd,
+        credit_limit_override: requiresCreditLimitOverride,
         amount_usd: evaluation.requestedAmountUsd,
         repaid_usd: 0,
         remaining_usd: evaluation.requestedAmountUsd,
@@ -733,9 +900,10 @@ export default async function handler(req, res) {
         issued_by: actor,
         paid_at: null,
         updated_at: nowIso,
-        requires_manager_pin: evaluation.requiresManagerPin,
+        requires_manager_pin: requiresManagerApproval,
         manager_pin_verified: managerPinVerified,
         manager_pin_actor: managerPinActor,
+        manager_pin_staff_id: managerPinStaffId,
         note: cleanNote,
         repayments: [],
       };
@@ -759,11 +927,14 @@ export default async function handler(req, res) {
         member_id: savedMarker.member_id,
         player_name: playerName,
         member_limit_usd: savedMarker.member_limit_usd,
+        server_policy_limit_usd: savedMarker.server_policy_limit_usd,
+        credit_limit_override: requiresCreditLimitOverride,
         amount_usd: savedMarker.amount_usd,
         new_outstanding_usd: evaluation.newOutstandingUsd,
-        requires_manager_pin: evaluation.requiresManagerPin,
+        requires_manager_pin: requiresManagerApproval,
         manager_pin_verified: managerPinVerified,
         manager_pin_actor: managerPinActor,
+        manager_pin_staff_id: managerPinStaffId,
         note: cleanNote || null,
       };
 
