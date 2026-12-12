@@ -1048,6 +1048,41 @@ export function buildThermalReceiptsForJob(job, options = {}) {
     }];
   }
 
+  if (firstKind === 'member_card') {
+    return receipts
+      .map((d) => {
+        const rec = d || {};
+        const qr = String(rec.qr_code || rec.member_number || '').trim();
+        if (!qr) return null;
+        const venue = rec.venue_name || rec.venueName || rec.venue?.name || fallbackVenue;
+        const name =
+          rec.member_name ||
+          rec.player_name ||
+          rec.name ||
+          `${rec.first_name || ''} ${rec.last_name || ''}`.trim() ||
+          'Member';
+        const tier = String(rec.membership_tier || 'Member').replace(/_/g, ' ').toUpperCase();
+        const since = rec.created_at && !Number.isNaN(new Date(rec.created_at).getTime())
+          ? new Date(rec.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+          : '--';
+        return {
+          venueName: venue,
+          subtitle: `${tier} MEMBER`,
+          title: 'MEMBER CLUB CARD',
+          centeredName: name,
+          qrCode: qr,
+          qrCaption: rec.member_number || qr,
+          lines: [],
+          footer: [
+            `Valid At ${venue} Only`,
+            'Scan At Desk - Cashier - Tables - Tournaments',
+            `Member Since ${since} | CLUB COMMANDER`,
+          ],
+        };
+      })
+      .filter(Boolean);
+  }
+
   if (firstKind === 'test_slip') {
     const d = receipts[0] || {};
     return [{
@@ -1231,7 +1266,7 @@ function printHtmlViaIframe(html, opts = {}) {
       ? Number(opts.delayMs)
       : (hasImages ? 350 : 120);
 
-    setTimeout(() => {
+    const triggerPrint = () => {
       if (cleaned || iframe.isConnected === false) return;
       try {
         frameWin.focus();
@@ -1240,7 +1275,27 @@ function printHtmlViaIframe(html, opts = {}) {
         console.warn('[receiptTemplates] iframe print failed:', e?.message || e);
       }
       setTimeout(cleanup, 60000);
-    }, delay);
+    };
+
+    if (hasImages && typeof frameDoc.querySelectorAll === 'function') {
+      const imgs = Array.from(frameDoc.querySelectorAll('img')).filter((img) => typeof img?.decode === 'function');
+      if (imgs.length > 0) {
+        let fired = false;
+        const once = () => {
+          if (fired) return;
+          fired = true;
+          triggerPrint();
+        };
+        const safetyTimer = setTimeout(once, Math.max(delay, 900));
+        Promise.allSettled(imgs.map((img) => img.decode())).then(() => {
+          clearTimeout(safetyTimer);
+          once();
+        });
+        return true;
+      }
+    }
+
+    setTimeout(triggerPrint, delay);
 
     return true;
   } catch (err) {
