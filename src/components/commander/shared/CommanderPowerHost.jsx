@@ -298,6 +298,7 @@ export default function CommanderPowerHost() {
 
   // Live palette data (fetched only when palette opens)
   const [memberResults, setMemberResults] = useState([]);
+  const [memberSearchNotice, setMemberSearchNotice] = useState('');
   const [memberSearching, setMemberSearching] = useState(false);
   const [liveTables, setLiveTables] = useState([]);
   const [callTableNum, setCallTableNum] = useState('');
@@ -543,12 +544,15 @@ export default function CommanderPowerHost() {
     const detector = createHardwareWedgeDetector({
       onScan: (parsed) => {
         setWedgeScan(parsed);
+        let handledByActivePage = false;
         try {
-          window.dispatchEvent(new CustomEvent(HARDWARE_SCAN_EVENT, { detail: parsed }));
+          const ev = new CustomEvent(HARDWARE_SCAN_EVENT, { detail: parsed, cancelable: true });
+          window.dispatchEvent(ev);
+          handledByActivePage = ev.defaultPrevented;
         } catch {
           // ignore
         }
-        if (parsed.lookupQuery) {
+        if (!handledByActivePage && parsed.lookupQuery) {
           setQuery(parsed.lookupQuery);
           setPaletteOpen(true);
         }
@@ -630,6 +634,7 @@ export default function CommanderPowerHost() {
       setQuery('');
       setActiveIndex(0);
       setMemberResults([]);
+      setMemberSearchNotice('');
       return undefined;
     }
     const timer = setTimeout(() => inputRef.current?.focus(), 20);
@@ -657,6 +662,7 @@ export default function CommanderPowerHost() {
     const q = query.trim();
     if (q.length < 2) {
       setMemberResults([]);
+      setMemberSearchNotice('');
       setMemberSearching(false);
       return undefined;
     }
@@ -668,15 +674,23 @@ export default function CommanderPowerHost() {
         { signal: controller.signal }
       )
         .then((json) => {
-          if (json?.success) {
+          if (json?.card_other_venue) {
+            setMemberResults([]);
+            setMemberSearchNotice(json.error_notice || 'This Card Belongs To A Different Club');
+          } else if (json?.success) {
+            setMemberSearchNotice('');
             const d = apiData(json);
             const list = asArray(d.members).length > 0 ? asArray(d.members) : asArray(json.data);
             setMemberResults(list.slice(0, 5));
           } else {
+            setMemberSearchNotice('');
             setMemberResults([]);
           }
         })
-        .catch(() => setMemberResults([]))
+        .catch(() => {
+          setMemberSearchNotice('');
+          setMemberResults([]);
+        })
         .finally(() => setMemberSearching(false));
     }, 180);
     return () => {
@@ -1218,6 +1232,15 @@ export default function CommanderPowerHost() {
 
             {/* Results List */}
             <div className="max-h-[48vh] overflow-y-auto p-2 space-y-1">
+              {memberSearchNotice && (
+                <div
+                  role="alert"
+                  className="mx-1 mb-2 px-3 py-2.5 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/50 text-xs font-bold text-[#EF4444] flex items-center gap-2"
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{memberSearchNotice}</span>
+                </div>
+              )}
               {navItems.length === 0 ? (
                 <div className="py-10 text-center text-sm text-[#BDD0E2]">
                   No Matching Screens, Members, Tables, Or TDA Rules Found.

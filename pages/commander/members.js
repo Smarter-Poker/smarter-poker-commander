@@ -48,6 +48,7 @@ import { apiData, apiError, apiFailed, asArray, readJson } from '../../src/lib/c
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { HARDWARE_SCAN_EVENT } from '../../src/lib/commander/hardwareWedge';
 
 const TIER_COLORS = {
   daily: '#1054AE',
@@ -577,22 +578,15 @@ export default function MembersPage() {
     }
   }, [serialSupported, anyScannerConnected]);
 
-  // USB Barcode / QR Wedge auto-scan directly in the search input
-  const handleSearchKeyDown = async (e) => {
-    if (e.key !== 'Enter') return;
-    const raw = searchInput.trim();
-    if (!raw) return;
-    if (looksLikeAamva(raw)) {
-      e.preventDefault();
-      setSearchInput('');
-      setSearch('');
-      await handleScannedIdRecord(raw);
-      return;
-    }
-    const looksLikeScan = /^CMD-/i.test(raw) || /\/check-in\//i.test(raw);
-    if (!looksLikeScan || !venueId) return;
+  // Lazily register cross-browser zxing-wasm camera QR fallback when ScanMemberModal opens
+  useEffect(() => {
+    if (!showScanModal) return;
+    import('../../src/lib/commander/registerQrFallback').catch(() => {});
+  }, [showScanModal]);
 
-    e.preventDefault();
+  const scanMemberByCode = useCallback(async (rawCode) => {
+    const raw = String(rawCode || '').trim();
+    if (!raw || !venueId) return;
     setWedgeScanning(true);
     try {
       const res = await commanderFetch('/api/commander/members/scan', {
@@ -619,6 +613,48 @@ export default function MembersPage() {
     } finally {
       setWedgeScanning(false);
     }
+  }, [venueId, openMemberDetail, fetchMembers]);
+
+  // Scan-anywhere hardware wedge listener on Members Desk (pulls up account info directly)
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const onHardwareScan = (event) => {
+      const parsed = event?.detail;
+      if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id')) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      scanMemberByCode(code);
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [venueId, scanMemberByCode]);
+
+  // USB Barcode / QR Wedge auto-scan directly in the search input
+  const handleSearchKeyDown = async (e) => {
+    if (e.key !== 'Enter') return;
+    const raw = searchInput.trim();
+    if (!raw) return;
+    if (looksLikeAamva(raw)) {
+      e.preventDefault();
+      setSearchInput('');
+      setSearch('');
+      await handleScannedIdRecord(raw);
+      return;
+    }
+    const upper = raw.toUpperCase();
+    const looksLikeScan =
+      upper.startsWith('CMD-') ||
+      upper.startsWith('STAFF-') ||
+      upper.startsWith('MBR-') ||
+      upper.startsWith('SP-') ||
+      /\/check-in\//i.test(raw) ||
+      /[?&](?:code|qr_code|member_number)=/i.test(raw) ||
+      (/^[A-Za-z0-9_-]{4,48}$/.test(raw) && /\d/.test(raw) && raw.includes('-'));
+    if (!looksLikeScan || !venueId) return;
+
+    e.preventDefault();
+    await scanMemberByCode(raw);
   };
 
   // ScanMemberModal real action callbacks

@@ -85,17 +85,22 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
           setRemainingMs(left);
           if (playedIdRef.current !== active.id) {
             playedIdRef.current = active.id;
-            if (active.kind === 'break') {
-              playLevelEnd();
-            } else {
-              playUrgentFloorCall();
-            }
             if (deviceConfigRef.current) {
               triggerTvAudioAlert(
                 active.kind === 'bbj' ? 'bbj' : active.kind === 'high_hand' ? 'high_hand' : 'announcement',
-                { headline: active.headline, amount: active.amount, message: active.subtext },
+                {
+                  hand: active.headline,
+                  prizeAmount: active.amount,
+                  headline: active.headline,
+                  amount: active.amount,
+                  message: active.subtext,
+                },
                 deviceConfigRef.current
               );
+            } else if (active.kind === 'break') {
+              playLevelEnd();
+            } else {
+              playUrgentFloorCall();
             }
           }
           return;
@@ -191,10 +196,9 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
                 border: `2px solid ${theme.accent}`,
               }}
             >
-              <Icon className="w-6 h-6" style={{ color: theme.accent }} aria-hidden="true" />
+              <Icon className="w-6 h-6 text-[#F2F7FF]" aria-hidden="true" />
               <span
-                className="text-lg font-extrabold uppercase tracking-[0.2em]"
-                style={{ color: theme.accent }}
+                className="text-lg font-extrabold uppercase tracking-[0.2em] text-[#F2F7FF]"
               >
                 {theme.label}
               </span>
@@ -215,10 +219,9 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
                 style={{ border: `2px solid ${theme.accent}` }}
               >
                 <span
-                  className="font-black tabular-nums leading-none"
+                  className="font-black tabular-nums leading-none text-[#FFFFFF]"
                   style={{
                     fontSize: 'clamp(44px, 7.5vw, 96px)',
-                    color: theme.accent,
                   }}
                 >
                   {takeover.amount}

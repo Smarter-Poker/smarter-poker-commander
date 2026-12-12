@@ -18,6 +18,10 @@ import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { occupyGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { ensureActivePlayerSession } from '../../../src/lib/commander/resolveMemberUserId';
+import {
+  lookupVenueMemberByScan,
+  checkMemberScanEligibility,
+} from '../../../src/lib/commander/memberQrLookup';
 
 let _supabase = null;
 function getSupabase() {
@@ -63,43 +67,35 @@ export default async function handler(req, res) {
       }
 
       try {
-          // ── 1. Look up member scoped strictly to staff.venue_id (safe sequential, no .or()) ──
-          let lookupCode = qr_code.trim();
-          if (lookupCode.includes('/check-in/')) {
-              const parts = lookupCode.split('/');
-              lookupCode = (parts[parts.length - 1] || '').split('?')[0].trim();
+          // ── 1. Authoritative case-insensitive, venue-scoped QR / member_number lookup + cross-club guard ──
+          const lookup = await lookupVenueMemberByScan(getSupabase(), {
+              venueId: resolvedVenueId,
+              rawInput: qr_code,
+              detectOtherClubQr: true,
+          });
+          if (!lookup.ok) {
+              return res.status(lookup.status).json({
+                  success: false,
+                  ...(lookup.code ? { code: lookup.code } : {}),
+                  error: lookup.status === 404 ? 'Member Not Found. QR Code Not Recognized.' : lookup.error,
+              });
           }
-
-          if (!lookupCode || lookupCode.length > 128 || !/^[A-Za-z0-9._@+\-\s()]+$/.test(lookupCode)) {
-              return res.status(400).json({ success: false, error: 'Invalid QR Code Format' });
-          }
-
-          // Try QR code first (venue-scoped)
-          let { data: members, error: qrErr } = await getSupabase()
-              .from('commander_members')
-              .select('*')
-              .eq('venue_id', resolvedVenueId)
-              .eq('qr_code', lookupCode)
-              .limit(1);
-          if (qrErr) throw qrErr;
-
-          // Fallback to member_number (staff already verified and venue-scoped)
-          if (!members?.length) {
-              const { data: byNumber, error: numErr } = await getSupabase()
-                  .from('commander_members')
-                  .select('*')
-                  .eq('venue_id', resolvedVenueId)
-                  .eq('member_number', lookupCode)
-                  .limit(1);
-              if (numErr) throw numErr;
-              members = byNumber;
-          }
-
-          const member = members?.[0];
-          if (!member) {
-              return res.status(404).json({ success: false, error: 'Member Not Found. QR Code Not Recognized.' });
-          }
+          const member = lookup.member;
           if (denyCrossVenue(res, staff, member, 'Member')) return;
+
+          // ── 1b. Fail-closed compliance gate (UNCONDITIONAL on ALL venue types & table modes) ──
+          const elig = await checkMemberScanEligibility(getSupabase(), {
+              member,
+              venueId: resolvedVenueId,
+          });
+          if (!elig.ok) {
+              return res.status(elig.status).json({
+                  success: false,
+                  code: elig.code,
+                  error: elig.error,
+                  member_name: `${member.first_name || ''} ${member.last_name || ''}`.trim(),
+              });
+          }
 
           // ── 2. Verify table belongs to staff venue & load venue settings ──
           const { data: tableRow, error: tableErr } = await getSupabase()

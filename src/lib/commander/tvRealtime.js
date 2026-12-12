@@ -187,18 +187,22 @@ export function broadcastTvSignal(venueId, event, payload = {}) {
       const tempChannel = supabase.channel(tvVenueChannelName(key), {
         config: { broadcast: { self: false } },
       });
+      let cleanedUp = false;
+      const cleanupTempChannel = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        if (typeof supabase.removeChannel === 'function') {
+          try { supabase.removeChannel(tempChannel); } catch { /* ignore */ }
+        }
+      };
       tempChannel.subscribe((status) => {
         if (status === 'SUBSCRIBED') {
-          try {
-            tempChannel.send({ type: 'broadcast', event: evt, payload: envelope });
-          } catch { /* ignore */ }
-          if (typeof supabase.removeChannel === 'function') {
-            try { supabase.removeChannel(tempChannel); } catch { /* ignore */ }
-          }
+          Promise.resolve()
+            .then(() => tempChannel.send({ type: 'broadcast', event: evt, payload: envelope }))
+            .catch(() => { /* ignore transport failure */ })
+            .finally(cleanupTempChannel);
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-          if (typeof supabase.removeChannel === 'function') {
-            try { supabase.removeChannel(tempChannel); } catch { /* ignore */ }
-          }
+          cleanupTempChannel();
         }
       });
       return true;

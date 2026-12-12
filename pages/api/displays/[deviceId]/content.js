@@ -269,16 +269,23 @@ async function getClockContent(venueId, tournamentId) {
     return { active: false };
   }
 
+  const blindStructure = parseBlindStructure(tournament.blind_structure);
+  const levelIndex = Number(tournament.current_level) || 0;
+  const clockState = tournament.settings?.clock_state || null;
+  const isOnBreak = tournament.status === 'break'
+    || Boolean(clockState?.on_break || blindStructure[levelIndex]?.is_break);
+
   return {
     active: true,
     tournament_name: tournament.name,
     status: tournament.status,
     current_level: tournament.current_level,
-    blind_structure: parseBlindStructure(tournament.blind_structure),
-    is_on_break: tournament.is_on_break,
+    blind_structure: blindStructure,
+    is_on_break: isOnBreak,
+    hand_for_hand: Boolean(clockState?.hand_for_hand || tournament.status === 'hand_for_hand'),
     players_remaining: tournament.players_remaining,
-    total_entries: tournament.total_entries,
-    prize_pool: tournament.prize_pool,
+    total_entries: tournament.current_entries || 0,
+    prize_pool: tournament.actual_prizepool || tournament.guaranteed_pool || 0,
     average_stack: tournament.average_stack
   };
 }
@@ -396,6 +403,8 @@ async function getLeaderboardContent(venueId) {
     .select(`
       id,
       player_id,
+      member_id,
+      player_name,
       score,
       points_earned,
       hours_played,
@@ -416,13 +425,14 @@ async function getLeaderboardContent(venueId) {
   }
 
   const rawEntries = Array.isArray(entries) ? entries : [];
-  const playerIds = rawEntries.map(e => e.player_id).filter(Boolean);
+  const lookupIds = [...new Set(rawEntries.flatMap(e => [e.member_id, e.player_id]).filter(Boolean))];
   const memberMap = {};
-  if (playerIds.length > 0) {
+  if (lookupIds.length > 0) {
     const { data: members, error: membersErr } = await getSupabase()
       .from('commander_members')
       .select('id, first_name, last_name, photo_url')
-      .in('id', playerIds)
+      .eq('venue_id', venueId)
+      .in('id', lookupIds)
       .limit(100);
     if (membersErr) {
       console.error('[displays/content] leaderboard members lookup error:', membersErr.message || membersErr);
@@ -438,13 +448,13 @@ async function getLeaderboardContent(venueId) {
     prizes: Array.isArray(leaderboard.prizes) ? leaderboard.prizes : [],
     prize_pool: sumPrizePool(leaderboard.prizes),
     top_players: rawEntries.map((e, i) => {
-      const member = memberMap[e.player_id];
+      const member = (e.member_id && memberMap[e.member_id]) || (e.player_id && memberMap[e.player_id]) || null;
       const memberName = member ? `${member.first_name || ''} ${member.last_name || ''}`.trim() : null;
       const numericScore = Number(e.score ?? e.points_earned ?? 0) || 0;
       return {
         rank: e.rank || i + 1,
         // 2026-07-25 audit fix: redacted for public display
-        name: redactName(memberName || e.profiles?.display_name),
+        name: redactName(memberName || e.profiles?.display_name || e.player_name),
         score: numericScore,
         points: Number(e.points_earned ?? numericScore) || 0,
         hours_played: Number(e.hours_played || 0) || 0,

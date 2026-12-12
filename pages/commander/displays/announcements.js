@@ -28,9 +28,12 @@ import { toDateTimeLocalValue } from '../../../src/lib/commander/businessDate';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
+import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
+import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { playUrgentFloorCall } from '../../../src/lib/commander/soundEngine';
+import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 const TvTakeoverOverlay = dynamic(
@@ -154,6 +157,9 @@ export default function AnnouncementsDisplay() {
   const [toast, setToast] = useState(null);
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'announcements' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
+  const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
+  const deviceConfigRef = useRef(deviceConfig);
+  deviceConfigRef.current = deviceConfig;
 
   useEffect(() => {
     showPanelRef.current = showPanel;
@@ -189,15 +195,26 @@ export default function AnnouncementsDisplay() {
         setFeedState('ready');
         markGood();
 
-        // Trigger urgent chime for genuinely new urgent announcements
+        // Trigger urgent audio alert for genuinely new urgent announcements
         const urgentIds = sorted.filter(a => a.priority === 'urgent' && a.id).map(a => a.id);
         if (!seededUrgentRef.current) {
           urgentIds.forEach(id => seenUrgentIdsRef.current.add(id));
           seededUrgentRef.current = true;
         } else {
-          const hasNewUrgent = urgentIds.some(id => !seenUrgentIdsRef.current.has(id));
+          const newUrgents = sorted.filter(a => a.priority === 'urgent' && a.id && !seenUrgentIdsRef.current.has(a.id));
           urgentIds.forEach(id => seenUrgentIdsRef.current.add(id));
-          if (hasNewUrgent && chimeEnabled) playUrgentChime();
+          if (newUrgents.length > 0) {
+            const newest = newUrgents[0];
+            if (deviceConfigRef.current) {
+              triggerTvAudioAlert(
+                'announcement',
+                { headline: newest.title || newest.message, message: newest.message },
+                deviceConfigRef.current
+              );
+            } else if (chimeEnabled) {
+              playUrgentChime();
+            }
+          }
         }
       } else if (!signal?.aborted) setFeedState('error');
     } catch (err) {
@@ -483,6 +500,7 @@ export default function AnnouncementsDisplay() {
         }
       `} />
 
+      <TvOrientationFrame orientation={orientation}>
       <div
         onClick={goFullscreen}
         style={{
@@ -819,11 +837,6 @@ export default function AnnouncementsDisplay() {
           )}
         </div>
 
-        <TvStaleNote label={staleLabel} />
-
-        <TvDimOverlay config={deviceConfig} />
-        <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-        <TvEmergencyOverlay venueId={venueId} />
         {/* Dealer Ticker */}
         <DealerTicker accentColor="#1054AE" bgColor="#0A1829" fontSize={22} borderColor="#2A4560" speed={60} showBorder={true} />
 
@@ -833,6 +846,11 @@ export default function AnnouncementsDisplay() {
           <p style={{ fontSize: 18, color: '#9FB3C8', letterSpacing: 1.5, margin: 0 }}>Powered By Smarter.Poker</p>
         </div>
       </div>
+      </TvOrientationFrame>
+      <TvStaleNote label={staleLabel} />
+      <TvDimOverlay config={deviceConfig} />
+      <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
+      <TvEmergencyOverlay venueId={venueId} />
 
       {/* CREATE / EDIT MODAL */}
       {showForm && (
