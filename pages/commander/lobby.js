@@ -280,7 +280,17 @@ export default function LobbyDisplay() {
         .ticker { animation: scroll-left 35s linear infinite; }
       `} />
 
-      <div onClick={isPreview ? undefined : goFullscreen}
+      <div
+        role={isPreview ? undefined : 'button'}
+        tabIndex={isPreview ? undefined : 0}
+        aria-label={isPreview ? undefined : 'Enter Fullscreen Lobby Display'}
+        onClick={isPreview ? undefined : goFullscreen}
+        onKeyDown={isPreview ? undefined : (e) => {
+          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            goFullscreen();
+          }
+        }}
         className="h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none flex flex-col">
 
         {/* Header */}
@@ -353,7 +363,7 @@ export default function LobbyDisplay() {
             ) : visibleGameGroups.length === 0 ? (
               <div className="h-full flex items-center justify-center">
                 <div className="text-center">
-                  <p className="text-4xl font-bold text-white/30 mb-2">{t(lang, 'noGamesRunning', 'No Games Running')}</p>
+                  <p className="text-4xl font-bold text-[#A9BDD1] mb-2">{t(lang, 'noGamesRunning', 'No Games Running')}</p>
                   <p className="text-lg text-[#BDD0E2]/60">{t(lang, 'checkBackSoon', 'Check Back Soon Or Join The Waitlist At The Kiosk')}</p>
                 </div>
               </div>

@@ -24,6 +24,7 @@ import FloorAttention from '../../src/components/commander/floor/FloorAttention'
 import { currentClubOfflineActions, OFFLINE_QUEUE_EVENT } from '../../src/lib/commander/offlineQueue';
 import { useConfirmationClub, CLUB_CHANGED } from '../../src/lib/commander/clubConfirmation';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 
 function extractErrorMessage(json, fallback) {
   if (!json || typeof json !== 'object') return fallback;
@@ -432,13 +433,15 @@ export default function ShiftHandoff() {
                 {pendingHandoffs.length} Pending
               </div>
             )}
-            <button
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={() => fetchHandoffs()}
               aria-label="Refresh Handoffs"
-              className="p-2 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] hover:text-white"
+              className="p-2 min-h-[44px] min-w-[44px] justify-center"
             >
               <RefreshCw size={15} />
-            </button>
+            </SatinButton>
           </div>
         </PageBar>
 
@@ -498,20 +501,22 @@ export default function ShiftHandoff() {
                       <div className="text-[#BDD0E2] text-xs mt-1">
                         {h.open_tables_count} Tables, {h.active_players_count} Players, {h.waitlist_count} Waiting, {h.open_incidents_count} Open Incidents
                       </div>
-                      <button
+                      <SatinButton
+                        variant="primary"
                         onClick={() => { setExpandedId(h.id); setMode('history'); }}
-                        className="mt-3 w-full bg-[#0C55C0] text-white rounded-lg py-2.5 text-sm font-bold hover:bg-[#0A4AA8]"
+                        className="mt-3 w-full py-2.5 text-sm font-bold justify-center"
                       >
                         Review &amp; Acknowledge With PIN
-                      </button>
+                      </SatinButton>
                     </div>
                   ))}
                 </div>
               )}
 
-              <button
+              <SatinButton
+                variant="card"
                 onClick={() => setMode('create')}
-                className="bg-[#0A1829] border-2 border-[#1054AE]/40 rounded-xl p-5 flex items-center gap-4 text-left hover:border-[#1054AE] transition-colors"
+                className="p-5 flex items-center gap-4 text-left w-full"
               >
                 <div className="w-12 h-12 rounded-xl bg-[#0C55C0]/15 flex items-center justify-center flex-shrink-0">
                   <Send size={22} className="text-[#F2F7FF]" />
@@ -520,11 +525,12 @@ export default function ShiftHandoff() {
                   <div className="text-white font-bold text-base">Create Handoff</div>
                   <div className="text-[#BDD0E2] text-sm">Document Floor State, Cage Bankroll, And Open Issues For Next Shift</div>
                 </div>
-              </button>
+              </SatinButton>
 
-              <button
+              <SatinButton
+                variant="card"
                 onClick={() => setMode('history')}
-                className="bg-[#0A1829] border-2 border-[#445E77] rounded-xl p-5 flex items-center gap-4 text-left hover:border-[#5A7590] transition-colors"
+                className="p-5 flex items-center gap-4 text-left w-full"
               >
                 <div className="w-12 h-12 rounded-xl bg-[#132A42] flex items-center justify-center flex-shrink-0">
                   <FileText size={22} className="text-[#BDD0E2]" />
@@ -533,7 +539,7 @@ export default function ShiftHandoff() {
                   <div className="text-white font-bold text-base">Handoff History</div>
                   <div className="text-[#BDD0E2] text-sm">Review, Counter-Sign, And Print Past Shift Handoffs</div>
                 </div>
-              </button>
+              </SatinButton>
             </div>
           )}
 
@@ -551,13 +557,14 @@ export default function ShiftHandoff() {
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">Live Snapshot Preview (Attached Automatically)</span>
                     {(asArray(livePreview.open_incidents).length > 0 || asArray(livePreview.pending_floor_calls).length > 0) && (
-                      <button
-                        type="button"
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
                         onClick={handleCopyLiveIssues}
-                        className="px-2.5 py-1 rounded-lg bg-[#0C55C0]/20 border border-[#1054AE]/50 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1 hover:bg-[#0C55C0]/30"
+                        className="px-2.5 py-1 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
                       >
                         <Copy size={12} /> Copy Open Issues Into Form
-                      </button>
+                      </SatinButton>
                     )}
                   </div>
 
@@ -772,14 +779,16 @@ export default function ShiftHandoff() {
                 />
               </div>
 
-              <button
+              <SatinButton
+                variant="primary"
+                size="lg"
                 onClick={handleSubmit}
                 disabled={submitting}
-                className="w-full bg-[#0C55C0] text-white rounded-xl py-3.5 text-base font-bold flex items-center justify-center gap-2 hover:bg-[#0A4AA8] disabled:opacity-60"
+                className="w-full py-3.5 text-base font-bold flex items-center justify-center gap-2"
               >
                 {submitting ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}
                 Submit Handoff
-              </button>
+              </SatinButton>
 
               <div className="text-[#9FB3C8] text-xs text-center">
                 Floor, Cage, Active Promotions, And Open Incidents Snapshots Are Captured Automatically
@@ -807,17 +816,14 @@ export default function ShiftHandoff() {
                     { value: 'pending', label: 'Pending' },
                     { value: 'acknowledged', label: 'Acknowledged' },
                   ].map((tab) => (
-                    <button
+                    <SatinChip
                       key={tab.value}
+                      selected={historyFilter === tab.value}
                       onClick={() => setHistoryFilter(tab.value)}
-                      className={`px-3 py-2 rounded-lg text-xs font-semibold ${
-                        historyFilter === tab.value
-                          ? 'bg-[#0C55C0] text-white'
-                          : 'bg-[#0A1829] border border-[#445E77] text-[#BDD0E2]'
-                      }`}
+                      className="px-3 py-2 text-xs font-semibold"
                     >
                       {tab.label}
-                    </button>
+                    </SatinChip>
                   ))}
                 </div>
               </div>
@@ -873,12 +879,14 @@ export default function ShiftHandoff() {
                     {isExpanded && (
                       <div className="px-4 pb-4 border-t border-[#445E77] space-y-3">
                         <div className="flex justify-end pt-3">
-                          <button
+                          <SatinButton
+                            variant="secondary"
+                            size="sm"
                             onClick={() => handlePrintHandoff(h)}
-                            className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 hover:bg-[#1B3753]"
+                            className="px-3 py-1.5 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
                           >
                             <Printer size={13} /> Print Handoff
-                          </button>
+                          </SatinButton>
                         </div>
 
                         {/* Floor snapshot */}
@@ -981,14 +989,15 @@ export default function ShiftHandoff() {
 
                         {/* Acknowledge button -> opens 4-digit PIN Counter-Signature Modal */}
                         {h.status === 'pending' && (
-                          <button
+                          <SatinButton
+                            variant="primary"
                             disabled={acknowledgingId === h.id}
                             onClick={() => { setAckModalHandoff(h); setAckPin(''); setAckPinError(''); }}
-                            className="w-full bg-[#0C55C0] text-white rounded-lg py-3 text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#0C55C0] disabled:opacity-50"
+                            className="w-full py-3 text-sm font-bold flex items-center justify-center gap-2"
                           >
                             {acknowledgingId === h.id ? <Loader2 size={18} className="animate-spin" /> : <Lock size={16} />}
                             Acknowledge Handoff (PIN Sign-Off)
-                          </button>
+                          </SatinButton>
                         )}
 
                         {h.acknowledged_at && (
@@ -1048,39 +1057,39 @@ export default function ShiftHandoff() {
               {[1, 2, 3, 4, 5, 6, 7, 8, 9, null, 0, 'del'].map((key, idx) => {
                 if (key === null) return <div key={idx} />;
                 return (
-                  <button
+                  <SatinButton
                     key={idx}
-                    type="button"
+                    variant={key === 'del' ? 'ghost' : 'secondary'}
                     onClick={() => {
                       setAckPinError('');
                       if (key === 'del') setAckPin((p) => p.slice(0, -1));
                       else if (ackPin.length < 4) setAckPin((p) => p + key);
                     }}
-                    className="py-3 rounded-xl bg-[#132A42] text-white text-lg font-semibold hover:bg-[#1B3753]"
+                    className="py-3 text-lg font-semibold justify-center"
                   >
                     {key === 'del' ? 'Del' : key}
-                  </button>
+                  </SatinButton>
                 );
               })}
             </div>
 
             <div className="flex gap-2 pt-2">
-              <button
-                type="button"
+              <SatinButton
+                variant="secondary"
                 onClick={() => { setAckModalHandoff(null); setAckPin(''); setAckPinError(''); }}
-                className="flex-1 py-2.5 rounded-xl bg-[#132A42] text-sm font-semibold text-[#BDD0E2]"
+                className="flex-1 py-2.5 text-sm font-semibold justify-center"
               >
                 Cancel
-              </button>
-              <button
-                type="button"
+              </SatinButton>
+              <SatinButton
+                variant="primary"
                 disabled={ackPin.length !== 4 || Boolean(acknowledgingId)}
                 onClick={submitAcknowledgeWithPin}
-                className="flex-1 py-2.5 rounded-xl bg-[#0C55C0] text-sm font-bold text-white flex items-center justify-center gap-1.5 disabled:opacity-40"
+                className="flex-1 py-2.5 text-sm font-bold flex items-center justify-center gap-1.5"
               >
                 {acknowledgingId ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
                 Confirm PIN
-              </button>
+              </SatinButton>
             </div>
           </div>
         </div>

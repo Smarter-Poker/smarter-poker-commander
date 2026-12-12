@@ -48,7 +48,7 @@ const TONE_STYLE = {
   warn: {
     bg: 'rgba(16, 84, 174, 0.14)',
     border: 'rgba(16, 84, 174, 0.55)',
-    color: '#FCD34D',
+    color: '#F2F7FF',
     label: 'Attention Needed',
   },
   error: {
@@ -494,7 +494,7 @@ export default function FloorReadinessDiagnosticModal({
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 16 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <Activity size={20} color="#F2F7FF" aria-hidden="true" />
+              <Activity size={20} color="#1054AE" aria-hidden="true" />
               <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>
                 Pre-Shift Floor Readiness Diagnostic
               </h2>
@@ -522,7 +522,7 @@ export default function FloorReadinessDiagnosticModal({
           <SatinPanel depth="row" style={{ padding: '12px 14px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
-                <Server size={18} color="#F2F7FF" aria-hidden="true" />
+                <Server size={18} color="#1054AE" aria-hidden="true" />
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>API & Database Round-Trip</div>
                   <div style={{ fontSize: 12, color: '#BDD0E2', marginTop: 2 }}>{apiProbe.detail}</div>
@@ -536,7 +536,7 @@ export default function FloorReadinessDiagnosticModal({
           <SatinPanel depth="row" style={{ padding: '12px 14px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
-                <Radio size={18} color="#F2F7FF" aria-hidden="true" />
+                <Radio size={18} color="#1054AE" aria-hidden="true" />
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>Realtime WebSocket Sync</div>
                   <div style={{ fontSize: 12, color: '#BDD0E2', marginTop: 2 }}>{realtimeProbe.detail}</div>
@@ -555,7 +555,7 @@ export default function FloorReadinessDiagnosticModal({
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
                 {pushProbe.status === 'error'
                   ? <BellOff size={18} color="#FCA5A5" aria-hidden="true" />
-                  : <Bell size={18} color="#F2F7FF" aria-hidden="true" />}
+                  : <Bell size={18} color="#1054AE" aria-hidden="true" />}
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>Web Push Alerts & PWA Status</div>
                   <div style={{ fontSize: 12, color: '#BDD0E2', marginTop: 2 }}>{pushProbe.detail}</div>
@@ -575,7 +575,7 @@ export default function FloorReadinessDiagnosticModal({
           <SatinPanel depth="row" style={{ padding: '12px 14px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
-                <Tablet size={18} color="#F2F7FF" aria-hidden="true" />
+                <Tablet size={18} color="#1054AE" aria-hidden="true" />
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>Paired Table Tablets & Battery Health</div>
                   <div style={{ fontSize: 12, color: '#BDD0E2', marginTop: 2 }}>{tabletsProbe.detail}</div>

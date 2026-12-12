@@ -1,6 +1,6 @@
 import { isEarnedRewardPlan } from '../../../lib/commander/venueRewards';
 import { getMemberCardQrPayload } from '../../../lib/commander/memberCardQr';
-import { normalizeSdColor } from '../../../lib/commander/sdPalette';
+import { normalizeSdColor } from '../../../lib/commander/sdPaletteRuntime';
 /**
  * Shared Cashier Cage utilities:
  * - Safe API error string extraction (prevents React error-object crashes)

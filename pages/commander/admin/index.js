@@ -27,6 +27,7 @@ import MultiVenueDashboard from '../../../src/components/commander/admin/MultiVe
 import AuditLogViewer from '../../../src/components/commander/admin/AuditLogViewer';
 import ExportManager from '../../../src/components/commander/admin/ExportManager';
 import LoadError from '../../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
 import { getToken, getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { busEmit } from '../../../src/engine/EventBus';
 import { broadcastChange, useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
@@ -303,18 +304,14 @@ function ApiKeysModal({ isOpen, onClose, venues, initialVenueId, requestConfirm,
                 {API_KEY_PERMISSIONS.map((perm) => {
                   const active = selectedPerms.includes(perm.id);
                   return (
-                    <button
-                      type="button"
+                    <SatinChip
                       key={perm.id}
+                      selected={active}
                       onClick={() => togglePerm(perm.id)}
-                      className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
-                        active
-                          ? 'bg-[#0C55C0]/20 border-[#1054AE] text-[#F2F7FF]'
-                          : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
-                      }`}
+                      className="px-2.5 py-1 text-xs font-medium"
                     >
                       {perm.label}
-                    </button>
+                    </SatinChip>
                   );
                 })}
               </div>
@@ -1042,15 +1039,16 @@ export default function AdminDashboard() {
                   </Link>
                 </>
               )}
-              <button
-                type="button"
+              <SatinButton
+                variant="danger"
+                size="sm"
                 onClick={handleLockAdmin}
                 disabled={lockingAdmin}
-                className="px-3 py-1.5 rounded-lg bg-[#EF4444]/15 hover:bg-[#EF4444]/25 border border-[#EF4444]/40 text-xs font-semibold text-[#FCA5A5] flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                className="px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5"
               >
                 <Lock className="w-3.5 h-3.5" />
                 {lockingAdmin ? 'Locking...' : 'Lock Admin'}
-              </button>
+              </SatinButton>
             </div>
           </div>
         </div>
@@ -1101,15 +1099,16 @@ export default function AdminDashboard() {
                             <ShieldCheck className="w-3.5 h-3.5" />
                             Zero-External-SDK Compliance
                           </span>
-                          <button
-                            type="button"
+                          <SatinButton
+                            variant="secondary"
+                            size="sm"
                             onClick={() => loadTelemetry()}
                             disabled={telemetryLoading}
-                            className="px-3 py-1.5 rounded-lg bg-[#132240] hover:bg-[#1E3A5F] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
+                            className="px-3 py-1.5 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
                           >
                             <RefreshCw className={`w-3.5 h-3.5 ${telemetryLoading ? 'animate-spin' : ''}`} />
                             Refresh Telemetry
-                          </button>
+                          </SatinButton>
                         </div>
                       </div>
 
@@ -1131,7 +1130,7 @@ export default function AdminDashboard() {
                           className="p-3.5 text-xl"
                           label="Active Rooms"
                           value={<>{Number(telemetry.open_rooms || 0)} / {Number(telemetry.active_venues || 0)}</>}
-                          color="#F2F7FF"
+                          color="#1054AE"
                           labelFirst
                           footer={<span className="text-xs font-semibold text-[#F2F7FF]">{Number(telemetry.fleet_uptime_pct ?? 100)}% Fleet Uptime</span>}
                         />
@@ -1246,24 +1245,26 @@ export default function AdminDashboard() {
                     )}
 
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
                         onClick={() => loadAuditLogs(null, { page: 1, append: false })}
                         disabled={auditLoading}
-                        className="px-3 py-2 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-xs font-semibold text-[#BDD0E2] flex items-center gap-1.5"
+                        className="px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                       >
                         <RefreshCw className={`w-3.5 h-3.5 ${auditLoading ? 'animate-spin' : ''}`} />
                         Refresh
-                      </button>
-                      <button
-                        type="button"
+                      </SatinButton>
+                      <SatinButton
+                        variant="primary"
+                        size="sm"
                         onClick={handleExportAuditCsv}
                         disabled={auditLogs.length === 0}
-                        className="px-3.5 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40"
+                        className="px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
                       >
                         <Download className="w-3.5 h-3.5" />
                         Export Filtered CSV
-                      </button>
+                      </SatinButton>
                     </div>
                   </div>
 
@@ -1374,33 +1375,36 @@ export default function AdminDashboard() {
             </div>
 
             <div className="space-y-2">
-              <button
-                type="button"
+              <SatinButton
+                variant="primary"
+                size="md"
                 disabled={switchingVenue}
                 onClick={() => handleSwitchActiveVenue(detailVenue)}
-                className="w-full py-2.5 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+                className="w-full py-2.5 text-sm font-semibold flex items-center justify-center gap-2"
               >
                 <ArrowRightLeft className="w-4 h-4" />
                 {switchingVenue ? 'Switching...' : 'Switch Active Venue'}
-              </button>
-              <button
-                type="button"
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                size="md"
                 onClick={() => handleConfigureVenue(detailVenue)}
-                className="w-full py-2.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-white text-sm font-medium"
+                className="w-full py-2.5 text-sm font-medium"
               >
                 Configure Venue Settings
-              </button>
-              <button
-                type="button"
+              </SatinButton>
+              <SatinButton
+                variant="ghost"
+                size="md"
                 onClick={() => {
                   setSelectedVenue(detailVenue);
                   setDetailVenue(null);
                   setActiveTab('audit');
                 }}
-                className="w-full py-2.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-medium"
+                className="w-full py-2.5 text-sm font-medium"
               >
                 View Venue Audit Logs
-              </button>
+              </SatinButton>
             </div>
           </div>
         </div>

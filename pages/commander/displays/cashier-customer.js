@@ -467,7 +467,7 @@ export default function CashierCustomerDisplay() {
           <p className="text-sm text-[#9FB3C8]">
             Please Verify Your Receipt Before Leaving The Cage
           </p>
-          <p className="text-xs font-semibold tracking-wider text-[#445E77]">
+          <p className="text-xs font-semibold tracking-wider text-[#A9BDD1]">
             Powered By Smarter.Poker
           </p>
         </footer>

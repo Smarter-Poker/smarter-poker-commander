@@ -23,6 +23,7 @@ import {
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import LoadError from '../../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
 import { getToken, getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { busEmit } from '../../../src/engine/EventBus';
 import { broadcastChange, useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
@@ -338,23 +339,25 @@ export default function LeadManagementPage() {
             />
           </div>
           <div className="flex flex-wrap items-center gap-2 max-w-full">
-            <button
-              type="button"
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={handleExportCsv}
               disabled={loading || partial || Boolean(error) || filteredLeads.length === 0}
-              className="px-3 py-2 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-40"
+              className="px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
             >
               <Download className="w-4 h-4" />
               Export CSV
-            </button>
-            <button
-              type="button"
+            </SatinButton>
+            <SatinButton
+              variant="danger"
+              size="sm"
               onClick={handleLockAdmin}
-              className="px-3 py-2 rounded-lg bg-[#EF4444]/15 hover:bg-[#EF4444]/25 border border-[#EF4444]/40 text-xs font-semibold text-[#FCA5A5] flex items-center gap-1.5"
+              className="px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
             >
               <Lock className="w-3.5 h-3.5" />
               Lock Admin
-            </button>
+            </SatinButton>
             <PageHelp
               title="Lead Management"
               summary="Sales Leads From Demo Requests. The Totals Show Leads By Stage, From New Through Demos Scheduled To Signed. Search By Name, Club Or Email, And Tap A Lead To Update Its Status And Notes."
@@ -386,31 +389,23 @@ export default function LeadManagementPage() {
 
           {/* Filter Tabs (WCAG contrast fixed: text-white on active cobalt pill) */}
           <div className="flex gap-2 overflow-x-auto pb-4 mb-4">
-            <button
-              type="button"
+            <SatinChip
+              selected={statusFilter === 'all'}
               onClick={() => setStatusFilter('all')}
-              className={`px-4 py-2 rounded-lg whitespace-nowrap text-sm font-medium transition-colors ${
-                statusFilter === 'all'
-                  ? 'bg-[#0C55C0] text-white'
-                  : 'bg-[#132A42] text-[#BDD0E2] hover:text-white'
-              }`}
+              className="px-4 py-2 whitespace-nowrap text-sm font-medium"
             >
               All{stats && ` (${totalLeads})`}
-            </button>
+            </SatinChip>
             {Object.entries(STATUS_CONFIG).map(([key, config]) => (
-              <button
-                type="button"
+              <SatinChip
                 key={key}
+                selected={statusFilter === key}
                 onClick={() => setStatusFilter(key)}
-                className={`px-4 py-2 rounded-lg whitespace-nowrap text-sm font-medium transition-colors flex items-center gap-2 ${
-                  statusFilter === key
-                    ? 'bg-[#0C55C0] text-white'
-                    : 'bg-[#132A42] text-[#BDD0E2] hover:text-white'
-                }`}
+                className="px-4 py-2 whitespace-nowrap text-sm font-medium flex items-center gap-2"
               >
                 <span className={`w-2 h-2 rounded-full ${config.dot}`} />
                 {config.label}{stats && ` (${stats[key] || 0})`}
-              </button>
+              </SatinChip>
             ))}
           </div>
 
@@ -510,20 +505,20 @@ export default function LeadManagementPage() {
                                   className="cmd-panel cmd-lead-status-choices text-white"
                                 >
                                   {Object.entries(STATUS_CONFIG).map(([key, config]) => (
-                                    <button
-                                      type="button"
+                                    <SatinButton
+                                      variant="ghost"
+                                      size="sm"
                                       key={key}
+                                      pressed={lead.status === key}
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         updateLeadStatus(lead.id, key);
                                       }}
-                                      className={`w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-[#132A42] ${
-                                        lead.status === key ? 'bg-[#132A42]' : ''
-                                      }`}
+                                      className="w-full justify-start flex items-center gap-2 px-3 py-2 text-sm"
                                     >
                                       <span className={`w-2 h-2 rounded-full ${config.dot}`} />
-                                      <span className={config.textColor}>{config.label}</span>
-                                    </button>
+                                      <span className={lead.status === key ? 'text-white' : config.textColor}>{config.label}</span>
+                                    </SatinButton>
                                   ))}
                                 </div>
                               )}
@@ -653,15 +648,16 @@ export default function LeadManagementPage() {
                       placeholder="Add Call Notes, Demo Follow-Up, Or Pricing Details..."
                       className="cmd-input w-full text-sm mb-2"
                     />
-                    <button
-                      type="button"
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
                       onClick={handleSaveNotes}
                       disabled={savingNotes}
-                      className="px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                      className="px-4 py-2 text-xs font-semibold flex items-center gap-1.5"
                     >
                       {savingNotes ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
                       Save Notes
-                    </button>
+                    </SatinButton>
                   </div>
 
                   {/* All 10 Status Buttons */}
@@ -697,14 +693,15 @@ export default function LeadManagementPage() {
                     Close
                   </button>
                   {['signed', 'setup'].includes(selectedLead.status) && (
-                    <button
-                      type="button"
+                    <SatinButton
+                      variant="primary"
+                      size="md"
                       onClick={() => router.push('/commander/admin/pilots')}
-                      className="flex-1 px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-1.5"
+                      className="flex-1 px-4 py-2 text-sm font-semibold flex items-center justify-center gap-1.5"
                     >
                       <Rocket className="w-4 h-4" />
                       Convert To Pilot
-                    </button>
+                    </SatinButton>
                   )}
                   {selectedLead.email && (
                     <a

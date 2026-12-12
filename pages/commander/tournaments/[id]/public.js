@@ -873,7 +873,7 @@ export default function TournamentPublic() {
 
         {/* Branding */}
         <div className="mt-8 text-center">
-          <p className="text-white/20 text-xs tracking-wider">Powered By Smarter.Poker</p>
+          <p className="text-[#A9BDD1] text-xs tracking-wider">Powered By Smarter.Poker</p>
         </div>
       </div>
 

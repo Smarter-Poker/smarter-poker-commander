@@ -29,6 +29,7 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -484,14 +485,15 @@ export default function CommanderAnnouncementsPage() {
             Preview TV Display
             <ExternalLink className="w-3.5 h-3.5" />
           </a>
-          <button
-            type="button"
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={() => router.push('/commander/notifications')}
-            className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#1054AE] text-[#BDD0E2] hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+            className="min-h-[44px] px-3.5 text-xs font-semibold flex items-center gap-1.5"
           >
             <Bell className="w-4 h-4" />
             Notification Center
-          </button>
+          </SatinButton>
         </PageBar>
 
         <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
@@ -534,38 +536,30 @@ export default function CommanderAnnouncementsPage() {
                 Target Surfaces
               </label>
               <div className="grid sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  aria-pressed={targetTvKiosk}
+                <SatinButton
+                  variant="card"
+                  pressed={targetTvKiosk}
                   onClick={() => setTargetTvKiosk(prev => !prev)}
-                  className={`min-h-[48px] px-4 py-2.5 rounded-xl border text-left flex items-center gap-3 transition-colors ${
-                    targetTvKiosk
-                      ? 'bg-[#0C55C0]/25 border-[#1054AE] text-white'
-                      : 'bg-[#040D18] border-[#2A4560] text-[#93A9C0] hover:border-[#445E77]'
-                  }`}
+                  className="min-h-[48px] px-4 py-2.5 text-left flex items-center gap-3 w-full"
                 >
                   <Tv className={`w-5 h-5 shrink-0 ${targetTvKiosk ? 'text-[#F2F7FF]' : 'text-[#7F97B0]'}`} />
                   <div>
-                    <p className="text-sm font-semibold">Room TVs, Kiosk & Dealer Tablets</p>
+                    <p className="text-sm font-semibold text-white">Room TVs, Kiosk & Dealer Tablets</p>
                     <p className="text-xs text-[#93A9C0]">Displays Live On Floor Screens</p>
                   </div>
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={targetPlayers}
+                </SatinButton>
+                <SatinButton
+                  variant="card"
+                  pressed={targetPlayers}
                   onClick={() => setTargetPlayers(prev => !prev)}
-                  className={`min-h-[48px] px-4 py-2.5 rounded-xl border text-left flex items-center gap-3 transition-colors ${
-                    targetPlayers
-                      ? 'bg-[#0C55C0]/25 border-[#1054AE] text-white'
-                      : 'bg-[#040D18] border-[#2A4560] text-[#93A9C0] hover:border-[#445E77]'
-                  }`}
+                  className="min-h-[48px] px-4 py-2.5 text-left flex items-center gap-3 w-full"
                 >
                   <Users className={`w-5 h-5 shrink-0 ${targetPlayers ? 'text-[#F2F7FF]' : 'text-[#7F97B0]'}`} />
                   <div>
-                    <p className="text-sm font-semibold">Player Alerts (SMS / Push / In-App)</p>
+                    <p className="text-sm font-semibold text-white">Player Alerts (SMS / Push / In-App)</p>
                     <p className="text-xs text-[#93A9C0]">Direct Reach To Active Players</p>
                   </div>
-                </button>
+                </SatinButton>
               </div>
             </div>
 
@@ -582,20 +576,15 @@ export default function CommanderAnnouncementsPage() {
                       { value: 'waitlist', label: 'Waitlist Only', icon: Clock },
                       { value: 'seated', label: 'Seated Only', icon: Users }
                     ].map(({ value, label, icon: Icon }) => (
-                      <button
+                      <SatinChip
                         key={value}
-                        type="button"
-                        aria-pressed={sendTo === value}
+                        selected={sendTo === value}
                         onClick={() => setSendTo(value)}
-                        className={`min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
-                          sendTo === value
-                            ? 'bg-[#0C55C0] text-white border border-[#1054AE]'
-                            : 'bg-[#132A42] text-[#BDD0E2] border border-[#2A4560] hover:bg-[#1B3753] hover:text-white'
-                        }`}
+                        className="min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold"
                       >
                         <Icon className="w-4 h-4" />
                         {label}
-                      </button>
+                      </SatinChip>
                     ))}
                   </div>
                 </div>
@@ -609,20 +598,15 @@ export default function CommanderAnnouncementsPage() {
                       {CHANNELS.map(({ id, label, icon: Icon }) => {
                         const active = channels.includes(id);
                         return (
-                          <button
+                          <SatinChip
                             key={id}
-                            type="button"
-                            aria-pressed={active}
+                            selected={active}
                             onClick={() => toggleChannel(id)}
-                            className={`min-h-[44px] px-3 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
-                              active
-                                ? 'bg-[#0C55C0]/30 border-[#1054AE] text-[#F2F7FF]'
-                                : 'bg-[#0A1829] border-[#2A4560] text-[#93A9C0] hover:border-[#445E77]'
-                            }`}
+                            className="min-h-[44px] px-3 text-xs font-semibold flex items-center justify-center gap-1.5"
                           >
                             <Icon className="w-3.5 h-3.5" />
                             {label}
-                          </button>
+                          </SatinChip>
                         );
                       })}
                     </div>
@@ -634,19 +618,14 @@ export default function CommanderAnnouncementsPage() {
                     </label>
                     <div className="grid grid-cols-2 gap-2">
                       {GAME_FILTERS.map(g => (
-                        <button
+                        <SatinChip
                           key={g.value}
-                          type="button"
-                          aria-pressed={gameFilter === g.value}
+                          selected={gameFilter === g.value}
                           onClick={() => setGameFilter(g.value)}
-                          className={`min-h-[44px] px-3 rounded-lg border text-xs font-semibold transition-colors ${
-                            gameFilter === g.value
-                              ? 'bg-[#0C55C0]/30 border-[#1054AE] text-[#F2F7FF]'
-                              : 'bg-[#0A1829] border-[#2A4560] text-[#93A9C0] hover:border-[#445E77]'
-                          }`}
+                          className="min-h-[44px] px-3 text-xs font-semibold justify-center"
                         >
                           {g.label}
-                        </button>
+                        </SatinChip>
                       ))}
                     </div>
                   </div>
@@ -661,14 +640,15 @@ export default function CommanderAnnouncementsPage() {
               </label>
               <div className="flex flex-wrap gap-2">
                 {QUICK_MESSAGES.map((item) => (
-                  <button
+                  <SatinButton
                     key={item.label}
-                    type="button"
+                    variant="secondary"
+                    size="sm"
                     onClick={() => handleQuickMessage(item)}
-                    className="min-h-[44px] px-4 py-2 bg-[#132A42] border border-[#2A4560] text-white text-xs font-semibold rounded-full hover:bg-[#1B3753] hover:border-[#1054AE] transition-colors"
+                    className="min-h-[44px] px-4 py-2 text-xs font-semibold rounded-full"
                   >
                     {item.label}
-                  </button>
+                  </SatinButton>
                 ))}
               </div>
             </div>
@@ -681,20 +661,15 @@ export default function CommanderAnnouncementsPage() {
                 </label>
                 <div className="grid grid-cols-4 gap-1.5">
                   {PRIORITIES.map(p => (
-                    <button
+                    <SatinChip
                       key={p.value}
-                      type="button"
-                      aria-pressed={priority === p.value}
+                      selected={priority === p.value}
+                      tone={p.value === 'urgent' ? 'danger' : 'default'}
                       onClick={() => setPriority(p.value)}
-                      className={`min-h-[44px] px-2 rounded-lg border text-xs font-semibold transition-colors ${
-                        priority === p.value
-                          ? 'bg-[#0C55C0]/25 text-white'
-                          : 'bg-[#040D18] border-[#2A4560] text-[#93A9C0] hover:border-[#445E77]'
-                      }`}
-                      style={priority === p.value ? { borderColor: p.color, color: p.color } : undefined}
+                      className="min-h-[44px] px-2 text-xs font-semibold justify-center"
                     >
                       {p.label}
-                    </button>
+                    </SatinChip>
                   ))}
                 </div>
               </div>
@@ -706,19 +681,14 @@ export default function CommanderAnnouncementsPage() {
                   </label>
                   <div className="grid grid-cols-5 gap-1">
                     {EXPIRY_PRESETS.map(exp => (
-                      <button
+                      <SatinChip
                         key={exp.value}
-                        type="button"
-                        aria-pressed={expiryPreset === exp.value}
+                        selected={expiryPreset === exp.value}
                         onClick={() => setExpiryPreset(exp.value)}
-                        className={`min-h-[44px] px-1 rounded-lg border text-xs font-semibold transition-colors ${
-                          expiryPreset === exp.value
-                            ? 'bg-[#0C55C0]/30 border-[#1054AE] text-[#F2F7FF]'
-                            : 'bg-[#040D18] border-[#2A4560] text-[#93A9C0] hover:border-[#445E77]'
-                        }`}
+                        className="min-h-[44px] px-1 text-xs font-semibold justify-center"
                       >
                         {exp.label}
-                      </button>
+                      </SatinChip>
                     ))}
                   </div>
                 </div>
@@ -795,15 +765,16 @@ export default function CommanderAnnouncementsPage() {
                 <Tv className="w-4 h-4 text-[#F2F7FF]" />
                 TV & Tablet Announcements ({nowMs == null ? tvAnnouncements.length : announcementCountLabel(tvAnnouncements, nowMs, 'Live On TVs')})
               </h2>
-              <button
-                type="button"
+              <SatinButton
+                variant="secondary"
+                size="sm"
                 onClick={() => fetchHistory(null, false)}
                 disabled={historyLoading}
-                className="min-h-[44px] px-3 rounded-lg bg-[#132A42] border border-[#2A4560] text-xs text-[#BDD0E2] hover:text-white flex items-center gap-1.5"
+                className="min-h-[44px] px-3 text-xs flex items-center gap-1.5"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${historyLoading ? 'animate-spin' : ''}`} />
                 Refresh
-              </button>
+              </SatinButton>
             </div>
 
             {tvAnnouncements.length === 0 ? (
@@ -830,23 +801,25 @@ export default function CommanderAnnouncementsPage() {
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
                         onClick={() => handleReuse(ann)}
                         aria-label="Reuse Announcement"
-                        className="min-h-[44px] px-3 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
+                        className="min-h-[44px] px-3 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
                       >
                         <Copy className="w-3.5 h-3.5" />
                         Reuse
-                      </button>
-                      <button
-                        type="button"
+                      </SatinButton>
+                      <SatinButton
+                        variant="danger"
+                        size="sm"
                         onClick={() => handleDeleteTvAnnouncement(ann.id)}
                         aria-label="Remove Announcement"
-                        className="min-h-[44px] min-w-[44px] rounded-lg bg-[#EF4444]/10 hover:bg-[#EF4444]/20 text-[#EF4444] flex items-center justify-center"
+                        className="min-h-[44px] min-w-[44px] flex items-center justify-center"
                       >
                         <Trash2 className="w-4 h-4" />
-                      </button>
+                      </SatinButton>
                     </div>
                   </div>
                 ))}
@@ -900,25 +873,27 @@ export default function CommanderAnnouncementsPage() {
                         )}
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
+                        <SatinButton
+                          variant="secondary"
+                          size="sm"
                           onClick={() => handleReuse(item)}
-                          className="min-h-[44px] px-3 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-xs font-semibold text-[#BDD0E2] flex items-center gap-1"
+                          className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1"
                         >
                           <Copy className="w-3.5 h-3.5" />
                           Reuse
-                        </button>
+                        </SatinButton>
                         {isFailed && (item.notification_type === 'called_for_seat' && item.channel === 'sms' && item.metadata?.waitlist_id ? (
-                            <button type="button" className="min-h-[44px] px-3 text-xs font-semibold"
+                            <SatinButton variant="secondary" size="sm" className="min-h-[44px] px-3 text-xs font-semibold"
                               onClick={(e) => { e.stopPropagation(); router.push('/commander/waitlist/desk'); }}>
                               Waitlist Desk
-                            </button>
+                            </SatinButton>
                           ) : (
-                          <button
-                            type="button"
+                          <SatinButton
+                            variant="primary"
+                            size="sm"
                             disabled={retryingId === item.id}
                             onClick={() => handleRetryNotification(item.id)}
-                            className="min-h-[44px] px-3 rounded-lg bg-[#0C55C0] hover:bg-[#1054AE] text-xs font-semibold text-white flex items-center gap-1 disabled:opacity-50"
+                            className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1"
                           >
                             {retryingId === item.id ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -926,7 +901,7 @@ export default function CommanderAnnouncementsPage() {
                               <RotateCcw className="w-3.5 h-3.5" />
                             )}
                             Retry
-                          </button>
+                          </SatinButton>
                         ))}
                       </div>
                     </div>

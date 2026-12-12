@@ -15,6 +15,7 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import useDebounce from '../../src/hooks/useDebounce';
 import useClientNow from '../../src/hooks/useClientNow';
@@ -91,16 +92,11 @@ function IncidentCard({ incident, now, onClick }) {
   const elapsed = formatElapsed(incident.created_at, now);
 
   return (
-    <button
+    <SatinButton
+      variant="card"
       onClick={onClick}
-      className="w-full text-left transition-all active:scale-[0.99]"
-      style={{
-        background: '#0A1829',
-        border: `2px solid ${incident.resolved ? '#2A4560' : `${sev.color}40`}`,
-        borderRadius: 12,
-        padding: 14,
-        borderLeft: `4px solid ${incident.resolved ? '#1054AE' : sev.color}`,
-      }}
+      className="w-full text-left block p-3.5 transition-all active:scale-[0.99]"
+      style={{ borderLeft: `4px solid ${incident.resolved ? '#1054AE' : sev.color}` }}
     >
       <div className="flex items-start justify-between mb-2 gap-2">
         <div className="flex items-center gap-2 flex-wrap">
@@ -143,9 +139,9 @@ function IncidentCard({ incident, now, onClick }) {
           )}
           {incident.follow_up_required && (
             <span style={{
-              background: '#1054AE18',
+              background: '#22D3EE18',
               color: '#F2F7FF',
-              border: '1px solid #1054AE40',
+              border: '1px solid #22D3EE40',
               padding: '2px 8px',
               borderRadius: 6,
               fontSize: 12,
@@ -160,7 +156,7 @@ function IncidentCard({ incident, now, onClick }) {
         </div>
         {incident.resolved ? (
           <span style={{
-            background: '#1054AE18',
+            background: '#5AA9FF18',
             color: '#F2F7FF',
             padding: '2px 8px',
             borderRadius: 6,
@@ -224,7 +220,7 @@ function IncidentCard({ incident, now, onClick }) {
           <User size={13} /> {incident.reported_by_name || 'Floor Staff'}
         </span>
       </div>
-    </button>
+    </SatinButton>
   );
 }
 
@@ -332,14 +328,15 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, onSubmit, on
           <h2 style={{ color: '#FFFFFF', fontSize: 18, fontWeight: 800 }}>
             {isEdit ? 'Edit Incident Report' : 'Report Incident'}
           </h2>
-          <button
-            type="button"
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={onClose}
             aria-label="Close Modal"
-            style={{ background: '#132A42', border: '1px solid #445E77', borderRadius: 8, padding: 8, cursor: 'pointer' }}
+            className="p-2"
           >
-            <X size={18} color="#BDD0E2" />
-          </button>
+            <X size={18} />
+          </SatinButton>
         </div>
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -348,24 +345,14 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, onSubmit, on
             <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2', marginBottom: 6 }}>Type Of Incident</label>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
               {INCIDENT_TYPES.map((type) => (
-                <button
+                <SatinChip
                   key={type.value}
-                  type="button"
+                  selected={formData.incident_type === type.value}
                   onClick={() => setFormData((prev) => ({ ...prev, incident_type: type.value }))}
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: 8,
-                    border: `2px solid ${formData.incident_type === type.value ? '#1054AE' : '#2A4560'}`,
-                    background: formData.incident_type === type.value ? '#1054AE18' : '#040D18',
-                    color: formData.incident_type === type.value ? '#1054AE' : '#BDD0E2',
-                    cursor: 'pointer',
-                    fontSize: 13,
-                    fontWeight: 600,
-                    textAlign: 'left',
-                  }}
+                  className="px-3 py-2.5 text-[13px] font-semibold justify-start text-left"
                 >
                   {type.label}
-                </button>
+                </SatinChip>
               ))}
             </div>
           </div>
@@ -375,24 +362,15 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, onSubmit, on
             <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2', marginBottom: 6 }}>Severity Level</label>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
               {SEVERITY_LEVELS.map((level) => (
-                <button
+                <SatinChip
                   key={level.value}
-                  type="button"
+                  selected={formData.severity === level.value}
+                  tone={level.value === 'critical' ? 'danger' : 'default'}
                   onClick={() => setFormData((prev) => ({ ...prev, severity: level.value }))}
-                  style={{
-                    padding: '9px 4px',
-                    borderRadius: 8,
-                    border: `2px solid ${formData.severity === level.value ? level.color : '#2A4560'}`,
-                    background: formData.severity === level.value ? `${level.color}18` : '#040D18',
-                    color: formData.severity === level.value ? level.color : '#9FB3C8',
-                    cursor: 'pointer',
-                    fontSize: 12,
-                    fontWeight: 700,
-                    textAlign: 'center',
-                  }}
+                  className="py-2 px-1 text-xs font-bold justify-center"
                 >
                   {level.label}
-                </button>
+                </SatinChip>
               ))}
             </div>
           </div>
@@ -526,25 +504,14 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, onSubmit, on
           <div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
               <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2' }}>Description *</label>
-              <button
-                type="button"
+              <SatinButton
+                variant="secondary"
+                size="sm"
                 onClick={() => setShowRulebook(true)}
-                style={{
-                  padding: '4px 10px',
-                  borderRadius: 8,
-                  background: '#132240',
-                  color: '#F2F7FF',
-                  border: '1px solid #1054AE',
-                  fontSize: 12,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                }}
+                className="px-2.5 py-1 text-xs font-bold text-[#F2F7FF] inline-flex items-center gap-1.5"
               >
                 <BookOpen size={13} /> Cite TDA Rule
-              </button>
+              </SatinButton>
             </div>
             <textarea
               value={formData.description}
@@ -567,37 +534,23 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, onSubmit, on
           </label>
 
           <div style={{ display: 'flex', gap: 10, paddingTop: 4 }}>
-            <button
-              type="button"
+            <SatinButton
+              variant="secondary"
               onClick={onClose}
-              style={{ flex: 1, height: 44, background: '#132A42', color: '#BDD0E2', border: '1px solid #445E77', borderRadius: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
+              className="flex-1 h-11 text-sm font-semibold justify-center"
             >
               Cancel
-            </button>
-            <button
+            </SatinButton>
+            <SatinButton
               type="submit"
+              variant={isEdit ? 'primary' : 'danger'}
               disabled={submitting || !formData.description.trim()}
-              style={{
-                flex: 1,
-                height: 44,
-                background: isEdit ? '#0C55C0' : '#EF4444',
-                color: '#FFFFFF',
-                border: 'none',
-                borderRadius: 10,
-                fontSize: 14,
-                fontWeight: 700,
-                cursor: 'pointer',
-                opacity: (submitting || !formData.description.trim()) ? 0.5 : 1,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 6,
-              }}
+              className="flex-1 h-11 text-sm font-bold flex items-center justify-center gap-1.5"
             >
               {submitting ? <Loader2 size={16} className="animate-spin" /> : (
                 isEdit ? 'Save Changes' : <><AlertTriangle size={16} /> Report Incident</>
               )}
-            </button>
+            </SatinButton>
           </div>
         </form>
       </div>
@@ -727,32 +680,35 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18, gap: 8 }}>
           <h2 style={{ color: '#FFFFFF', fontSize: 18, fontWeight: 800 }}>Incident Details</h2>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <button
-              type="button"
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={handlePrintComplianceReport}
               title="Print Compliance Report"
               aria-label="Print Compliance Report"
-              style={{ background: '#132A42', border: '1px solid #445E77', borderRadius: 8, padding: 8, cursor: 'pointer', color: '#F2F7FF', display: 'flex', alignItems: 'center' }}
+              className="p-2 text-[#F2F7FF] flex items-center"
             >
               <Printer size={16} />
-            </button>
-            <button
-              type="button"
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={() => onEdit(incident)}
               title="Edit Incident"
               aria-label="Edit Incident"
-              style={{ background: '#132A42', border: '1px solid #445E77', borderRadius: 8, padding: 8, cursor: 'pointer', color: '#BDD0E2', display: 'flex', alignItems: 'center' }}
+              className="p-2 flex items-center"
             >
               <Edit2 size={16} />
-            </button>
-            <button
-              type="button"
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={onClose}
               aria-label="Close Details"
-              style={{ background: '#132A42', border: '1px solid #445E77', borderRadius: 8, padding: 8, cursor: 'pointer', display: 'flex', alignItems: 'center' }}
+              className="p-2 flex items-center"
             >
-              <X size={18} color="#BDD0E2" />
-            </button>
+              <X size={18} />
+            </SatinButton>
           </div>
         </div>
 
@@ -766,12 +722,12 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
               {typeInfo.label}
             </span>
             {incident.resolved && (
-              <span style={{ background: '#1054AE18', color: '#F2F7FF', padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span style={{ background: '#5AA9FF18', color: '#F2F7FF', padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
                 <Check size={12} /> Resolved
               </span>
             )}
             {incident.follow_up_required && (
-              <span style={{ background: '#1054AE18', color: '#F2F7FF', border: '1px solid #1054AE40', padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span style={{ background: '#22D3EE18', color: '#F2F7FF', border: '1px solid #22D3EE40', padding: '3px 10px', borderRadius: 6, fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
                 <Flag size={12} /> Follow-Up Needed
               </span>
             )}
@@ -822,31 +778,17 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
           </div>
 
           {/* Ban / Exclusion Bridge (IN-P1-1) */}
-          <button
-            type="button"
+          <SatinButton
+            variant="danger"
             onClick={() => onBanPlayer(incident)}
-            style={{
-              width: '100%',
-              height: 40,
-              background: '#EF444418',
-              color: '#EF4444',
-              border: '1px solid #EF444440',
-              borderRadius: 10,
-              fontSize: 13,
-              fontWeight: 700,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-            }}
+            className="w-full h-10 text-[13px] font-bold flex items-center justify-center gap-1.5"
           >
             <ShieldAlert size={15} /> Flag Or Ban Player In Responsible Gaming
-          </button>
+          </SatinButton>
 
           {/* Resolution / Reopen */}
           {incident.resolved ? (
-            <div style={{ background: '#1054AE14', border: '1px solid #1054AE35', borderRadius: 10, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ background: '#5AA9FF14', border: '1px solid #5AA9FF35', borderRadius: 10, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div>
                 <div style={{ fontSize: 12, color: '#F2F7FF', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4 }}>Resolution</div>
                 <div style={{ fontSize: 14, color: '#F2F7FF', lineHeight: 1.5 }}>{incident.resolution || 'Resolved'}</div>
@@ -855,29 +797,15 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
                   {incident.resolved_at ? ` On ${new Date(incident.resolved_at).toLocaleString()}` : ''}
                 </div>
               </div>
-              <button
-                type="button"
+              <SatinButton
+                variant="secondary"
                 disabled={loading}
                 onClick={handleReopenClick}
-                style={{
-                  width: '100%',
-                  height: 40,
-                  background: '#132A42',
-                  color: '#F2F7FF',
-                  border: '1px solid #445E77',
-                  borderRadius: 8,
-                  fontSize: 13,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 6,
-                }}
+                className="w-full h-10 text-[13px] font-semibold text-[#F2F7FF] flex items-center justify-center gap-1.5"
               >
                 {loading ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />}
                 Reopen Incident
-              </button>
+              </SatinButton>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -898,25 +826,14 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
                   <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2' }}>Resolution Notes *</label>
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
                     onClick={() => setShowRulebook(true)}
-                    style={{
-                      padding: '4px 10px',
-                      borderRadius: 8,
-                      background: '#132240',
-                      color: '#F2F7FF',
-                      border: '1px solid #1054AE',
-                      fontSize: 12,
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 5,
-                    }}
+                    className="px-2.5 py-1 text-xs font-bold text-[#F2F7FF] inline-flex items-center gap-1.5"
                   >
                     <BookOpen size={13} /> Cite TDA Rule
-                  </button>
+                  </SatinButton>
                 </div>
                 <textarea
                   value={resolution}
@@ -961,13 +878,13 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
             </div>
           )}
 
-          <button
-            type="button"
+          <SatinButton
+            variant="secondary"
             onClick={onClose}
-            style={{ width: '100%', height: 42, background: '#132A42', color: '#BDD0E2', border: '1px solid #445E77', borderRadius: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
+            className="w-full h-[42px] text-sm font-semibold justify-center"
           >
             Close
-          </button>
+          </SatinButton>
         </div>
       </div>
       {showRulebook && (
@@ -1267,7 +1184,7 @@ export default function IncidentsPage() {
     return (
       <CommanderLayout title="Incidents" backHref="/commander/dashboard?card=staff">
         <div style={{ minHeight: '100vh', background: '#040D18', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <Loader2 size={28} className="animate-spin" color="#F2F7FF" />
+          <Loader2 size={28} className="animate-spin" color="#1054AE" />
         </div>
       </CommanderLayout>
     );
@@ -1284,29 +1201,34 @@ export default function IncidentsPage() {
           style={{ background: '#0A1829', borderBottom: '2px solid #2A4560', padding: '6px 16px' }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <button
-              type="button"
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={() => setShowRulebookModal(true)}
-              style={{ background: '#132240', color: '#F2F7FF', border: '1px solid #445E77', borderRadius: 10, padding: '0 12px', minHeight: 44, fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+              className="px-3 min-h-[44px] text-[13px] font-bold text-[#F2F7FF] flex items-center gap-1.5"
             >
               <BookOpen size={15} /> TDA Rulebook
-            </button>
+            </SatinButton>
             {filteredIncidents.length > 0 && (
-              <button
+              <SatinButton
+                variant="secondary"
+                size="sm"
                 onClick={handleExportCsv}
                 aria-label="Export Incidents CSV"
-                style={{ background: '#132A42', color: '#F2F7FF', border: '1px solid #445E77', borderRadius: 10, padding: '0 12px', minHeight: 44, fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                className="px-3 min-h-[44px] text-[13px] font-semibold text-[#F2F7FF] flex items-center gap-1.5"
               >
                 <Download size={15} /> CSV
-              </button>
+              </SatinButton>
             )}
-            <button
+            <SatinButton
+              variant="danger"
+              size="sm"
               onClick={() => setShowCreateModal(true)}
               data-tour="inc-report"
-              style={{ background: '#DC2626', color: '#FFFFFF', border: 'none', borderRadius: 10, padding: '0 16px', minHeight: 44, fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5 }}
+              className="px-4 min-h-[44px] text-[13px] font-bold flex items-center gap-1.5"
             >
               <Plus size={16} /> Report
-            </button>
+            </SatinButton>
           </div>
         </PageBar>
 
@@ -1317,7 +1239,7 @@ export default function IncidentsPage() {
               <div style={{ fontSize: 24, fontWeight: 800, color: openCount > 0 ? '#EF4444' : '#9FB3C8' }}>{openCount}</div>
               <div style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600 }}>Open</div>
             </div>
-            <div style={{ background: '#0A1829', borderRadius: 10, padding: 12, textAlign: 'center', border: criticalCount > 0 ? '1px solid #1054AE40' : '1px solid #2A4560' }}>
+            <div style={{ background: '#0A1829', borderRadius: 10, padding: 12, textAlign: 'center', border: criticalCount > 0 ? '1px solid #22D3EE40' : '1px solid #2A4560' }}>
               <div style={{ fontSize: 24, fontWeight: 800, color: criticalCount > 0 ? '#1054AE' : '#9FB3C8' }}>{criticalCount}</div>
               <div style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600 }}>High / Critical</div>
             </div>
@@ -1346,44 +1268,29 @@ export default function IncidentsPage() {
                   { value: 'open', label: 'Open' },
                   { value: 'resolved', label: 'Done' },
                 ].map((f) => (
-                  <button
+                  <SatinChip
                     key={f.value}
+                    selected={filter === f.value}
                     onClick={() => setFilter(f.value)}
-                    style={{
-                      padding: '6px 14px',
-                      borderRadius: 8,
-                      border: 'none',
-                      background: filter === f.value ? '#0C55C0' : '#0A1829',
-                      color: filter === f.value ? '#FFFFFF' : '#BDD0E2',
-                      fontSize: 13,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                    }}
+                    className="px-3.5 py-1.5 text-[13px] font-semibold"
                   >
                     {f.label}
-                  </button>
+                  </SatinChip>
                 ))}
               </div>
             </div>
 
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
               {[{ value: 'all', label: 'All Severity', color: '#F2F7FF' }, ...SEVERITY_LEVELS].map((s) => (
-                <button
+                <SatinChip
                   key={s.value}
+                  selected={severityFilter === s.value}
+                  tone={s.value === 'critical' ? 'danger' : 'default'}
                   onClick={() => setSeverityFilter(s.value)}
-                  style={{
-                    padding: '5px 10px',
-                    borderRadius: 8,
-                    border: `1px solid ${severityFilter === s.value ? s.color : '#2A4560'}`,
-                    background: severityFilter === s.value ? `${s.color}18` : '#0A1829',
-                    color: severityFilter === s.value ? s.color : '#BDD0E2',
-                    fontSize: 12,
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
+                  className="px-2.5 py-1 text-xs font-semibold"
                 >
                   {s.label}
-                </button>
+                </SatinChip>
               ))}
 
               <select
@@ -1398,31 +1305,20 @@ export default function IncidentsPage() {
                 ))}
               </select>
 
-              <button
+              <SatinChip
+                selected={followUpOnly}
                 onClick={() => setFollowUpOnly((v) => !v)}
-                style={{
-                  padding: '5px 10px',
-                  borderRadius: 8,
-                  border: `1px solid ${followUpOnly ? '#1054AE' : '#2A4560'}`,
-                  background: followUpOnly ? '#1054AE18' : '#0A1829',
-                  color: followUpOnly ? '#1054AE' : '#BDD0E2',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 4,
-                }}
+                className="px-2.5 py-1 text-xs font-semibold flex items-center gap-1"
               >
                 <Flag size={12} /> Follow-Up Needed
-              </button>
+              </SatinChip>
             </div>
           </div>
 
           {/* Load Error OR Incidents List */}
           {loading ? (
             <div style={{ textAlign: 'center', padding: 48 }}>
-              <Loader2 size={28} className="animate-spin" color="#F2F7FF" style={{ margin: '0 auto' }} />
+              <Loader2 size={28} className="animate-spin" color="#1054AE" style={{ margin: '0 auto' }} />
             </div>
           ) : loadError ? (
             <LoadError message={loadError} onRetry={() => fetchIncidents()} />

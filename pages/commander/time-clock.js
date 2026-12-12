@@ -36,6 +36,7 @@ import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../src/lib/commander/apiShape';
 import { browserTimeZone, businessDateKey, zonedParts } from '../../src/lib/commander/businessDate';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
@@ -596,14 +597,15 @@ export default function TimeClock() {
           innerClassName="max-w-3xl mx-auto"
         >
           <div className="flex items-center gap-2 ml-auto flex-wrap">
-            <button
-              type="button"
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={() => setShowTokePoolModal(true)}
-              className="px-3 py-1.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F] text-[#F2F7FF] hover:border-[#1054AE] text-xs font-semibold flex items-center gap-1.5"
+              className="px-3 py-1.5 text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
             >
               <DollarSign className="w-3.5 h-3.5" />
               Toke Pool
-            </button>
+            </SatinButton>
             <button
               type="button"
               onClick={handleExportPayrollCsv}
@@ -719,34 +721,28 @@ export default function TimeClock() {
             {/* Mode Switcher Tabs */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#445E77] pb-4">
               <div className="inline-flex rounded-xl bg-[#040D18] border border-[#445E77] p-1 gap-1" role="tablist" aria-label="Punch Method">
-                <button
-                  type="button"
+                <SatinButton
+                  variant={punchMode === 'pin' ? 'primary' : 'ghost'}
+                  size="sm"
                   role="tab"
                   aria-selected={punchMode === 'pin'}
                   onClick={() => { stopCamera(); setPunchMode('pin'); setError(''); }}
-                  className={`px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 transition-colors ${
-                    punchMode === 'pin'
-                      ? 'bg-[#0C55C0] text-white'
-                      : 'text-[#BDD0E2] hover:text-white'
-                  }`}
+                  className="px-4 py-2 text-sm font-semibold flex items-center gap-2"
                 >
                   <KeyRound className="w-4 h-4" />
                   PIN Keypad
-                </button>
-                <button
-                  type="button"
+                </SatinButton>
+                <SatinButton
+                  variant={punchMode === 'qr' ? 'primary' : 'ghost'}
+                  size="sm"
                   role="tab"
                   aria-selected={punchMode === 'qr'}
                   onClick={() => { setPunchMode('qr'); setError(''); }}
-                  className={`px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 transition-colors ${
-                    punchMode === 'qr'
-                      ? 'bg-[#0C55C0] text-white'
-                      : 'text-[#BDD0E2] hover:text-white'
-                  }`}
+                  className="px-4 py-2 text-sm font-semibold flex items-center gap-2"
                 >
                   <ScanLine className="w-4 h-4" />
                   QR Badge
-                </button>
+                </SatinButton>
               </div>
 
               {/* Action Mode Selector (Clock-In/Out vs Break Start/End) */}
@@ -756,20 +752,14 @@ export default function TimeClock() {
                   { id: 'break_start', label: 'Start Break' },
                   { id: 'break_end', label: 'End Break' },
                 ].map((act) => (
-                  <button
+                  <SatinChip
                     key={act.id}
-                    type="button"
+                    selected={punchAction === act.id}
                     onClick={() => setPunchAction(act.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                      punchAction === act.id
-                        ? act.id === 'auto'
-                          ? 'bg-[#0C55C0] text-[#040D18]'
-                          : 'bg-[#1054AE] text-[#040D18]'
-                        : 'text-[#BDD0E2] hover:text-white'
-                    }`}
+                    className="px-3 py-1.5 text-xs font-semibold"
                   >
                     {act.label}
-                  </button>
+                  </SatinChip>
                 ))}
               </div>
             </div>
@@ -804,41 +794,41 @@ export default function TimeClock() {
                 {/* Tablet 3x4 Touch Keypad */}
                 <div className="grid grid-cols-3 gap-2.5">
                   {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
-                    <button
+                    <SatinButton
                       key={digit}
-                      type="button"
+                      variant="secondary"
                       disabled={submitting}
                       onClick={() => appendPinDigit(digit)}
-                      className="h-14 rounded-xl bg-[#132A42] border border-[#445E77] text-white text-xl font-bold hover:bg-[#1B3753] hover:border-[#1054AE]/60 active:scale-95 transition-all disabled:opacity-50"
+                      className="h-14 text-xl font-bold justify-center"
                     >
                       {digit}
-                    </button>
+                    </SatinButton>
                   ))}
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant="ghost"
                     disabled={submitting || pinDigits.length === 0}
                     onClick={() => setPinDigits('')}
-                    className="h-14 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#BDD0E2] text-sm font-semibold hover:bg-[#132A42] disabled:opacity-50"
+                    className="h-14 text-sm font-semibold justify-center"
                   >
                     Clear
-                  </button>
-                  <button
-                    type="button"
+                  </SatinButton>
+                  <SatinButton
+                    variant="secondary"
                     disabled={submitting}
                     onClick={() => appendPinDigit('0')}
-                    className="h-14 rounded-xl bg-[#132A42] border border-[#445E77] text-white text-xl font-bold hover:bg-[#1B3753] hover:border-[#1054AE]/60 active:scale-95 transition-all disabled:opacity-50"
+                    className="h-14 text-xl font-bold justify-center"
                   >
                     0
-                  </button>
-                  <button
-                    type="button"
+                  </SatinButton>
+                  <SatinButton
+                    variant="ghost"
                     disabled={submitting || pinDigits.length === 0}
                     onClick={() => setPinDigits((prev) => prev.slice(0, -1))}
                     aria-label="Backspace"
-                    className="h-14 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#BDD0E2] flex items-center justify-center hover:bg-[#132A42] disabled:opacity-50"
+                    className="h-14 flex items-center justify-center"
                   >
                     <Delete className="w-5 h-5" />
-                  </button>
+                  </SatinButton>
                 </div>
 
                 {submitting && (
@@ -932,18 +922,14 @@ export default function TimeClock() {
                   { id: 'pay_period', label: 'Pay Period (14d)' },
                   { id: 'custom', label: 'Custom Range' },
                 ].map((opt) => (
-                  <button
+                  <SatinChip
                     key={opt.id}
-                    type="button"
+                    selected={rangeMode === opt.id}
                     onClick={() => setRangeMode(opt.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-                      rangeMode === opt.id
-                        ? 'bg-[#0C55C0] border-[#1054AE]/60 text-white'
-                        : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2] hover:text-white'
-                    }`}
+                    className="px-3 py-1.5 text-xs font-semibold"
                   >
                     {opt.label}
-                  </button>
+                  </SatinChip>
                 ))}
               </div>
               <button
@@ -1127,17 +1113,14 @@ export default function TimeClock() {
                       {isManager && (
                         <div className="flex items-center gap-1.5">
                           {!entry.clock_out && (
-                            <button
-                              type="button"
+                            <SatinButton
+                              variant="danger"
+                              size="sm"
                               onClick={() => handleForceClockOut(entry)}
-                              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                                confirmForceOutId === entry.id
-                                  ? 'bg-[#EF4444] text-white'
-                                  : 'bg-[#EF4444]/15 text-[#FCA5A5] border border-[#EF4444]/40 hover:bg-[#EF4444]/25'
-                              }`}
+                              className="px-2.5 py-1.5 text-xs font-semibold"
                             >
                               {confirmForceOutId === entry.id ? 'Confirm Out?' : 'Force Out'}
-                            </button>
+                            </SatinButton>
                           )}
                           <button
                             type="button"

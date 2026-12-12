@@ -127,7 +127,7 @@ export default function TabletFloorToolsBar({
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${
                   isCritical
                     ? 'bg-[#EF4444]/20 text-[#FCA5A5] border-[#EF4444]/60 animate-pulse'
-                    : 'bg-[#1054AE]/20 text-[#FCD34D] border-[#1054AE]/50'
+                    : 'bg-[#1054AE]/20 text-[#F2F7FF] border-[#1054AE]/50'
                 }`}
               >
                 <AlertTriangle className="w-3.5 h-3.5" />

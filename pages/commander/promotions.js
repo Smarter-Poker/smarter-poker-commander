@@ -26,6 +26,7 @@ import { getStaffSession, getToken } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
@@ -223,15 +224,16 @@ function RecordHighHandModal({ isOpen, onClose, onSubmit, onError, venueId, staf
         </div>
 
         <div className="p-4 border-t border-[#445E77]">
-          <button
-            type="button"
+          <SatinButton
+            variant="primary"
+            size="lg"
             onClick={handleSubmit}
             disabled={!formData.player_name.trim() || !formData.hand_description.trim() || submitting}
-            className="w-full h-12 bg-[#1054AE] text-[#040D18] font-bold rounded-lg hover:bg-[#1054AE] transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+            className="w-full h-12 font-bold flex items-center justify-center gap-2"
           >
             {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Trophy className="w-5 h-5" />}
             Record High Hand
-          </button>
+          </SatinButton>
         </div>
       </div>
     </div>
@@ -1420,114 +1422,83 @@ export default function PromotionsPage() {
                   fontSize: 13, fontWeight: 600,
                 }}
               >
-                <Tv size={14} color="#F2F7FF" />
+                <Tv size={14} color="#1054AE" />
                 Preview TV
               </a>
 
-              <button
-                type="button"
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                pressed={showRoomEconomics}
                 onClick={() => setShowRoomEconomics((prev) => !prev)}
-                style={{
-                  display: 'inline-flex', alignItems: 'center', gap: 6,
-                  padding: '8px 12px', borderRadius: 8, minHeight: 38,
-                  background: showRoomEconomics ? '#0C55C0' : '#132A42',
-                  color: showRoomEconomics ? '#FFFFFF' : '#F2F7FF',
-                  border: `1px solid ${showRoomEconomics ? '#1054AE' : '#445E77'}`,
-                  fontSize: 13, fontWeight: 600, cursor: 'pointer',
-                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] text-[13px] font-semibold"
               >
-                <BarChart3 size={14} color="#F2F7FF" />
+                <BarChart3 size={14} color="#1054AE" />
                 Room Economics &amp; VIP Win-Back
-              </button>
+              </SatinButton>
 
               {activeTab === 'promotions' ? (
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
                     onClick={() => { setUseWizard(true); setShowCreateModal(true); }}
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: 6,
-                      padding: '8px 14px', borderRadius: 8, minHeight: 38,
-                      background: 'rgba(16, 84, 174,0.12)', color: '#F2F7FF',
-                      border: '1px solid rgba(16, 84, 174,0.35)',
-                      fontSize: 13, fontWeight: 600, cursor: 'pointer',
-                    }}
+                    className="flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] text-[13px] font-semibold text-[#F2F7FF]"
                   >
                     <Zap size={15} />
                     Wizard
-                  </button>
-                  <button
-                    type="button"
+                  </SatinButton>
+                  <SatinButton
+                    variant="primary"
+                    size="sm"
                     onClick={() => { setUseWizard(false); setShowCreateModal(true); }}
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: 6,
-                      padding: '8px 16px', borderRadius: 8, minHeight: 38,
-                      background: '#1054AE', color: '#fff',
-                      border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer',
-                    }}
+                    className="flex items-center gap-1.5 px-4 py-2 min-h-[38px] text-[13px] font-semibold"
                   >
                     <Plus size={15} />
                     New Promo
-                  </button>
+                  </SatinButton>
                 </div>
               ) : activeTab === 'high-hands' ? (
-                <button
-                  type="button"
+                <SatinButton
+                  variant="primary"
+                  size="sm"
                   onClick={() => setShowHighHandModal(true)}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 6,
-                    padding: '8px 16px', borderRadius: 8, minHeight: 38,
-                    background: '#1054AE', color: '#040D18',
-                    border: 'none', fontSize: 13, fontWeight: 700, cursor: 'pointer',
-                  }}
+                  className="flex items-center gap-1.5 px-4 py-2 min-h-[38px] text-[13px] font-bold"
                 >
                   <Trophy size={15} />
                   Record High Hand
-                </button>
+                </SatinButton>
               ) : activeTab === 'promo-codes' ? (
-                <button
-                  type="button"
+                <SatinButton
+                  variant="primary"
+                  size="sm"
                   onClick={seedPremadePromos}
                   disabled={seedingPromos}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 6,
-                    padding: '8px 16px', borderRadius: 8, minHeight: 38,
-                    background: '#1054AE', color: '#fff',
-                    border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer',
-                    opacity: seedingPromos ? 0.5 : 1,
-                  }}
+                  className="flex items-center gap-1.5 px-4 py-2 min-h-[38px] text-[13px] font-semibold"
                 >
                   {seedingPromos ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}
                   Load 25 Pre-Made
-                </button>
+                </SatinButton>
               ) : activeTab === 'drawings' ? (
-                <button
-                  type="button"
+                <SatinButton
+                  variant="primary"
+                  size="sm"
                   onClick={() => { setUseWizard(false); setShowCreateModal(true); }}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 6,
-                    padding: '8px 16px', borderRadius: 8, minHeight: 38,
-                    background: '#0C55C0', color: '#fff',
-                    border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer',
-                  }}
+                  className="flex items-center gap-1.5 px-4 py-2 min-h-[38px] text-[13px] font-semibold"
                 >
                   <Plus size={15} />
                   New Drawing
-                </button>
+                </SatinButton>
               ) : activeTab === 'ledger' ? null : (
-                <button
-                  type="button"
+                <SatinButton
+                  variant="primary"
+                  size="sm"
                   onClick={exportAnalyticsCsv}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 6,
-                    padding: '8px 16px', borderRadius: 8, minHeight: 38,
-                    background: '#0C55C0', color: '#fff',
-                    border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer',
-                  }}
+                  className="flex items-center gap-1.5 px-4 py-2 min-h-[38px] text-[13px] font-semibold"
                 >
                   <Download size={15} />
                   Export CSV
-                </button>
+                </SatinButton>
               )}
             </div>
             <PageHelp
@@ -1743,21 +1714,21 @@ export default function PromotionsPage() {
             )}
 
             <div className="flex gap-3">
-              <button
-                type="button"
+              <SatinButton
+                variant="secondary"
                 onClick={() => setPayoutJackpot(null)}
-                className="flex-1 min-h-[44px] rounded-lg bg-[#132A42] border border-[#2A4560] text-[#BDD0E2] font-semibold text-sm"
+                className="flex-1 min-h-[44px] font-semibold text-sm justify-center"
               >
                 Cancel
-              </button>
-              <button
-                type="button"
+              </SatinButton>
+              <SatinButton
+                variant="danger"
                 disabled={jackpotBusy || Boolean(payoutPreview.error)}
                 onClick={handleConfirmJackpotPayout}
-                className="flex-1 min-h-[44px] rounded-lg bg-[#EF4444] text-white font-bold text-sm disabled:opacity-50"
+                className="flex-1 min-h-[44px] font-bold text-sm justify-center"
               >
                 Confirm Payout And Reset
-              </button>
+              </SatinButton>
             </div>
           </div>
         </div>
@@ -1807,12 +1778,12 @@ export default function PromotionsPage() {
               </div>
             </div>
             <div className="flex gap-3">
-              <button type="button" onClick={() => setSplashPromo(null)} className="flex-1 min-h-[44px] rounded-lg bg-[#132A42] text-[#BDD0E2] font-semibold text-sm">
+              <SatinButton variant="secondary" onClick={() => setSplashPromo(null)} className="flex-1 min-h-[44px] font-semibold text-sm justify-center">
                 Cancel
-              </button>
-              <button type="button" disabled={splashBusy} onClick={handleTriggerSplashPot} className="flex-1 min-h-[44px] rounded-lg bg-[#0C55C0] text-[#040D18] font-bold text-sm disabled:opacity-50">
+              </SatinButton>
+              <SatinButton variant="primary" disabled={splashBusy} onClick={handleTriggerSplashPot} className="flex-1 min-h-[44px] font-bold text-sm justify-center">
                 Splash Pot Now
-              </button>
+              </SatinButton>
             </div>
           </div>
         </div>
@@ -1893,29 +1864,21 @@ export default function PromotionsPage() {
             </div>
 
             <div style={{ display: 'flex', gap: 10 }}>
-              <button
-                type="button"
+              <SatinButton
+                variant="secondary"
                 onClick={() => setEditingPromoCode(null)}
-                style={{
-                  flex: 1, padding: '10px 16px', borderRadius: 8,
-                  background: '#2A4560', color: '#F2F7FF', border: 'none',
-                  fontSize: 14, fontWeight: 600, cursor: 'pointer',
-                }}
+                className="flex-1 py-2.5 px-4 text-sm font-semibold justify-center"
               >
                 Cancel
-              </button>
-              <button
-                type="button"
+              </SatinButton>
+              <SatinButton
+                variant="primary"
                 onClick={savePromoCode}
-                style={{
-                  flex: 1, padding: '10px 16px', borderRadius: 8,
-                  background: '#1054AE', color: '#fff', border: 'none',
-                  fontSize: 14, fontWeight: 600, cursor: 'pointer',
-                }}
+                className="flex-1 py-2.5 px-4 text-sm font-semibold flex items-center justify-center gap-1.5"
               >
-                <Check size={15} style={{ display: 'inline', marginRight: 6, verticalAlign: 'middle' }} />
+                <Check size={15} />
                 Save Changes
-              </button>
+              </SatinButton>
             </div>
           </div>
         </div>
@@ -1964,16 +1927,17 @@ export default function PromotionsPage() {
                 <p className="text-sm text-[#BDD0E2]">{selectedPromoForAwards.name}</p>
               </div>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
+                <SatinButton
+                  variant="primary"
+                  size="sm"
                   onClick={() => setShowNewAwardForm(v => !v)}
                   disabled={!canPayPromotions}
                   title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
-                  className="min-h-[38px] px-3 rounded-lg bg-[#0C55C0] text-white text-xs font-bold flex items-center gap-1 disabled:opacity-50"
+                  className="min-h-[38px] px-3 text-xs font-bold flex items-center gap-1"
                 >
                   <Plus className="w-4 h-4" />
                   Record Award
-                </button>
+                </SatinButton>
                 <button
                   type="button"
                   onClick={() => { setShowAwardsModal(false); setSelectedPromoForAwards(null); setPromoAwards([]); }}
@@ -2035,21 +1999,23 @@ export default function PromotionsPage() {
                     Auto-Approve Immediately
                   </label>
                   <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
                       onClick={() => setShowNewAwardForm(false)}
-                      className="min-h-[38px] px-3 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-semibold"
+                      className="min-h-[38px] px-3 text-xs font-semibold"
                     >
                       Cancel
-                    </button>
-                    <button
-                      type="button"
+                    </SatinButton>
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
                       disabled={awardBusyId === 'new' || !newAwardForm.player_name.trim() || !newAwardForm.prize_value}
                       onClick={handleCreateAward}
-                      className="min-h-[38px] px-4 rounded-lg bg-[#0C55C0] text-[#040D18] text-xs font-bold disabled:opacity-50"
+                      className="min-h-[38px] px-4 text-xs font-bold"
                     >
                       Save Award
-                    </button>
+                    </SatinButton>
                   </div>
                 </div>
               )}
@@ -2120,53 +2086,57 @@ export default function PromotionsPage() {
 
                         {award.status === 'paid' && (
                           <div className="flex items-center justify-end pt-2 border-t border-[#2A4560]">
-                            <button
-                              type="button"
+                            <SatinButton
+                              variant="danger"
+                              size="sm"
                               disabled={isBusy || !canPayPromotions}
                               title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
                               onClick={() => handleAwardAction(award, 'void')}
-                              className="min-h-[36px] px-3 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444] text-xs font-bold flex items-center gap-1 disabled:opacity-50"
+                              className="min-h-[36px] px-3 text-xs font-bold flex items-center gap-1"
                             >
                               <Ban className="w-3.5 h-3.5" />
                               Void Paid Award
-                            </button>
+                            </SatinButton>
                           </div>
                         )}
 
                         {award.status !== 'void' && award.status !== 'paid' && (
                           <div className="flex items-center gap-2 pt-2 border-t border-[#2A4560]">
                             {award.status === 'pending' && (
-                              <button
-                                type="button"
+                              <SatinButton
+                                variant="secondary"
+                                size="sm"
                                 disabled={isBusy || !canPayPromotions}
                                 title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
                                 onClick={() => handleAwardAction(award, 'approve')}
-                                className="min-h-[36px] px-3 rounded-lg bg-[#0C55C0]/25 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center gap-1 disabled:opacity-50"
+                                className="min-h-[36px] px-3 text-[#F2F7FF] text-xs font-bold flex items-center gap-1"
                               >
                                 <ShieldCheck className="w-3.5 h-3.5" />
                                 Approve
-                              </button>
+                              </SatinButton>
                             )}
-                            <button
-                              type="button"
+                            <SatinButton
+                              variant="primary"
+                              size="sm"
                               disabled={isBusy || !canPayPromotions}
                               title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
                               onClick={() => handleAwardAction(award, 'pay')}
-                              className="min-h-[36px] px-3 rounded-lg bg-[#1054AE]/20 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center gap-1 disabled:opacity-50"
+                              className="min-h-[36px] px-3 text-xs font-bold flex items-center gap-1"
                             >
                               <DollarSign className="w-3.5 h-3.5" />
                               Mark Paid
-                            </button>
-                            <button
-                              type="button"
+                            </SatinButton>
+                            <SatinButton
+                              variant="danger"
+                              size="sm"
                               disabled={isBusy || !canPayPromotions}
                               title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
                               onClick={() => handleAwardAction(award, 'void')}
-                              className="min-h-[36px] px-3 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444] text-xs font-bold flex items-center gap-1 ml-auto disabled:opacity-50"
+                              className="min-h-[36px] px-3 text-xs font-bold flex items-center gap-1 ml-auto"
                             >
                               <Ban className="w-3.5 h-3.5" />
                               Void
-                            </button>
+                            </SatinButton>
                           </div>
                         )}
                       </div>

@@ -41,6 +41,7 @@ import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { DEFAULT_PERMISSIONS } from '../../src/lib/commander/roleAccess';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../src/lib/commander/apiShape';
 
@@ -60,10 +61,10 @@ const US_STATES = [
 
 const ROLES = [
   { value: 'owner', label: 'Owner', color: 'bg-[#1054AE] text-white' },
-  { value: 'manager', label: 'Manager', color: 'bg-[#1054AE] text-white' },
+  { value: 'manager', label: 'Manager', color: 'bg-[#2563EB] text-white' },
   { value: 'dualrate', label: 'Dual Rate', color: 'bg-[#22558D] text-white' },
   { value: 'floor', label: 'Floor', color: 'bg-[#22558D] text-white' },
-  { value: 'brush', label: 'Brush', color: 'bg-[#1054AE] text-white' },
+  { value: 'brush', label: 'Brush', color: 'bg-[#0EA5C6] text-white' },
   { value: 'cashier', label: 'Cashier', color: 'bg-[#1054AE]/80 text-white' },
   { value: 'dealer', label: 'Dealer', color: 'bg-[#6B7280] text-white' },
   { value: 'security', label: 'Security', color: 'bg-[#DC2626] text-white' },
@@ -290,7 +291,7 @@ export default function CommanderStaffPage() {
           .badge-role {
             font-size: 12px;
             font-weight: 600;
-            color: #F2F7FF;
+            color: #1054AE;
             text-transform: uppercase;
             letter-spacing: 1px;
             margin-bottom: 12px;
@@ -630,20 +631,17 @@ export default function CommanderStaffPage() {
                     { id: 'inactive', label: `Inactive (${inactiveCount})` },
                     { id: 'all', label: `All (${staffList.length})` },
                   ].map((tab) => (
-                    <button
+                    <SatinButton
                       key={tab.id}
-                      type="button"
+                      variant={statusTab === tab.id ? 'primary' : 'ghost'}
+                      size="sm"
                       role="tab"
                       aria-selected={statusTab === tab.id}
                       onClick={() => setStatusTab(tab.id)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                        statusTab === tab.id
-                          ? 'bg-[#0C55C0] text-white'
-                          : 'text-[#BDD0E2] hover:text-white hover:bg-[#132A42]'
-                      }`}
+                      className="px-3 py-1.5 text-xs font-semibold"
                     >
                       {tab.label}
-                    </button>
+                    </SatinButton>
                   ))}
                 </div>
 
@@ -655,33 +653,25 @@ export default function CommanderStaffPage() {
 
               {/* Role Filter Pills */}
               <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
+                <SatinChip
+                  selected={roleFilter === 'all'}
                   onClick={() => setRoleFilter('all')}
-                  className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
-                    roleFilter === 'all'
-                      ? 'bg-[#0C55C0] border-[#1054AE]/60 text-white'
-                      : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:text-white'
-                  }`}
+                  className="px-3 py-1.5 text-xs font-semibold"
                 >
                   All Roles ({statusFiltered.length})
-                </button>
+                </SatinChip>
                 {ROLES.map((r) => {
                   const count = statusFiltered.filter((s) => s.role === r.value).length;
                   if (count === 0) return null;
                   return (
-                    <button
+                    <SatinChip
                       key={r.value}
-                      type="button"
+                      selected={roleFilter === r.value}
                       onClick={() => setRoleFilter(r.value)}
-                      className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
-                        roleFilter === r.value
-                          ? 'bg-[#0C55C0] border-[#1054AE]/60 text-white'
-                          : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:text-white'
-                      }`}
+                      className="px-3 py-1.5 text-xs font-semibold"
                     >
                       {r.label} ({count})
-                    </button>
+                    </SatinChip>
                   );
                 })}
               </div>
@@ -847,24 +837,26 @@ export default function CommanderStaffPage() {
 
                             {/* Reactivate (inactive) or Deactivate (active non-self) */}
                             {isInactive ? (
-                              <button
-                                type="button"
+                              <SatinButton
+                                variant="secondary"
+                                size="sm"
                                 onClick={() => handleReactivateStaff(staff)}
-                                className="px-3 py-2 text-xs font-semibold bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/40 rounded-lg hover:bg-[#1054AE]/25 transition-colors inline-flex items-center gap-1"
+                                className="px-3 py-2 text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1"
                                 title="Reactivate Staff Member"
                               >
                                 <RotateCcw className="w-3.5 h-3.5" />
                                 Reactivate
-                              </button>
+                              </SatinButton>
                             ) : !isSelf ? (
                               confirmDeleteId === staff.id ? (
-                                <button
-                                  type="button"
+                                <SatinButton
+                                  variant="danger"
+                                  size="sm"
                                   onClick={() => handleDeleteStaff(staff.id)}
-                                  className="px-3 py-2 text-xs font-semibold bg-[#EF4444] text-white rounded-lg transition-colors hover:bg-red-600"
+                                  className="px-3 py-2 text-xs font-semibold"
                                 >
                                   Confirm?
-                                </button>
+                                </SatinButton>
                               ) : (
                                 <button
                                   type="button"
@@ -1305,13 +1297,14 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
                   <p className="text-sm text-white font-mono truncate">{staff.qr_code}</p>
                 </div>
               </div>
-              <button
-                type="button"
+              <SatinButton
+                variant="secondary"
+                size="sm"
                 onClick={() => onPrintQR?.(staff)}
-                className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#F2F7FF] hover:bg-[#1B3753] inline-flex items-center gap-1 flex-shrink-0"
+                className="px-3 py-1.5 text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1 flex-shrink-0"
               >
                 <Printer className="w-3.5 h-3.5" /> Reprint
-              </button>
+              </SatinButton>
             </div>
           )}
 
@@ -1320,28 +1313,25 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
             <label className="block text-sm font-medium text-white mb-2">Role</label>
             <div className="grid grid-cols-2 gap-2">
               {roleChoices.map((r) => (
-                <button
+                <SatinButton
                   key={r.value}
-                  type="button"
+                  variant="secondary"
+                  pressed={role === r.value}
                   onClick={() => handleRoleSelect(r.value)}
-                  className={`p-3 rounded-lg text-sm font-medium transition-colors ${
-                    role === r.value
-                      ? 'bg-[#0C55C0] text-white border border-[#1054AE]/60'
-                      : 'bg-[#132A42] text-white border border-transparent hover:bg-[#1B3753]'
-                  }`}
+                  className="p-3 text-sm font-medium justify-center"
                 >
                   {r.label}
-                </button>
+                </SatinButton>
               ))}
             </div>
           </div>
 
           {/* Collapsible Granular Per-Employee Permissions Override UI */}
           <div className="border border-[#445E77] rounded-lg overflow-hidden">
-            <button
-              type="button"
+            <SatinButton
+              variant="ghost"
               onClick={() => setShowPermissions((prev) => !prev)}
-              className="w-full px-3 py-2.5 bg-[#0A1829] flex items-center justify-between text-sm font-medium text-white hover:bg-[#132A42] transition-colors"
+              className="w-full px-3 py-2.5 flex items-center justify-between text-sm font-medium text-white"
             >
               <span className="flex items-center gap-2">
                 <Shield className="w-4 h-4 text-[#F2F7FF]" />
@@ -1353,7 +1343,7 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
                 )}
               </span>
               {showPermissions ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
-            </button>
+            </SatinButton>
 
             {showPermissions && (
               <div className="p-3 bg-[#040D18] space-y-2 border-t border-[#445E77]">
@@ -1462,24 +1452,21 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
                 {isActive ? 'Employee Can Sign In And Clock In' : 'Employee Is Deactivated'}
               </span>
             </div>
-            <button
-              type="button"
+            <SatinButton
+              variant={isActive ? 'primary' : 'secondary'}
+              size="sm"
               role="switch"
               aria-checked={isActive}
               aria-label="Toggle Active Status"
               onClick={() => setIsActive(!isActive)}
-              className={`w-12 h-7 rounded-full transition-colors relative border ${
-                isActive
-                  ? 'bg-[#0C55C0] border-[#1054AE]/60'
-                  : 'bg-[#2A4560] border-[#5A7590]'
-              }`}
+              className="w-12 h-7 rounded-full relative p-0"
             >
               <span
                 className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${
                   isActive ? 'right-1' : 'left-1'
                 }`}
               />
-            </button>
+            </SatinButton>
           </div>
 
           {/* Submit */}
