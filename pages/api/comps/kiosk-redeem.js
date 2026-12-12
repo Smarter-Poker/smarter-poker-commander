@@ -1,0 +1,331 @@
+/**
+ * Kiosk Self-Service Comp Redemption API
+ * GET  /api/commander/comps/kiosk-redeem?venue_id=...
+ *   Returns venue self-service redemption menu & time_billing_rate.
+ * POST /api/commander/comps/kiosk-redeem
+ *   Body: { member_id, amount, redemption_type, idempotency_key }
+ *   Enforces staff kiosk auth, venue scope, self-exclusion/ban check,
+ *   sufficient balance, deterministic idempotency_key, atomic comp debit via
+ *   commander_txn_award_comp, and queues an 80mm thermal voucher in
+ *   commander_print_jobs (job_type: 'custom', receipt_kind: 'comp_voucher').
+ */
+import crypto from 'crypto';
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { cashTimeMinutes } from '../../../src/lib/commander/compRules';
+import { checkCompRedemptionEligibility } from '../../../src/lib/commander/compRedemptionGuard';
+import { enqueuePrintJob } from '../../../src/lib/commander/printQueue';
+
+const MAX_KIOSK_REDEEM_AMOUNT = 10000;
+
+export const KIOSK_REDEMPTION_MENU = Object.freeze([
+  {
+    key: 'food_beverage',
+    label: 'Food & Beverage',
+    description: 'Kitchen, Bar, Or Tableside Dining Voucher',
+  },
+  {
+    key: 'cash_time',
+    label: 'Cash Time',
+    description: 'Convert Comp Dollars Into Prepaid Table Time',
+  },
+  {
+    key: 'merchandise',
+    label: 'Merchandise',
+    description: 'Pro Shop And Club Apparel Voucher',
+  },
+  {
+    key: 'tournament_credit',
+    label: 'Tournament Voucher',
+    description: 'Apply Comp Credit Toward A Tournament Entry',
+  },
+]);
+
+const KIOSK_MENU_BY_KEY = Object.freeze(
+  KIOSK_REDEMPTION_MENU.reduce((acc, item) => {
+    acc[item.key] = item;
+    return acc;
+  }, {})
+);
+
+export function deterministicKioskVoucherCode(venueId, idempotencyKey) {
+  const venueSuffix = String(venueId || '0000').replace(/[^a-zA-Z0-9]/g, '').slice(-4).toUpperCase().padStart(2, '0');
+  const hash = crypto
+    .createHash('sha256')
+    .update(`${venueId}:${idempotencyKey}`)
+    .digest('hex')
+    .slice(0, 6)
+    .toUpperCase();
+  return `KV-${venueSuffix}-${hash}`;
+}
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = requireServiceRoleKey('comps/kiosk-redeem');
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+// Auth: STAFF - kiosk devices present signed staff session scoped to venue
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+
+  try {
+    if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
+    } else if (req.method === 'POST') {
+      if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else {
+      res.setHeader('Allow', ['GET', 'POST']);
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
+
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
+
+    const supabase = getSupabase();
+
+    if (req.method === 'GET') {
+      const requestedVenueId = req.query?.venue_id;
+      const venueId = (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null)
+        ? staff.venue_id
+        : requestedVenueId;
+      if (requestedVenueId && staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null) {
+        if (denyCrossVenue(res, staff, { venue_id: requestedVenueId }, 'Venue')) return;
+      }
+      if (!venueId) {
+        return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
+      }
+
+      const { data: settings, error: settingsErr } = await supabase
+        .from('commander_venue_settings')
+        .select('time_billing_rate')
+        .eq('venue_id', venueId)
+        .maybeSingle();
+      if (settingsErr) throw settingsErr;
+
+      const hourlyRate = Number(settings?.time_billing_rate) || 0;
+      const menu = KIOSK_REDEMPTION_MENU.map((item) => ({
+        ...item,
+        enabled: item.key === 'cash_time' ? hourlyRate > 0 : true,
+      }));
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          venue_id: venueId,
+          time_billing_rate: hourlyRate,
+          menu,
+        },
+      });
+    }
+
+    // Rate limit per kiosk IP
+    const fwd = req.headers['x-forwarded-for'];
+    const ip = fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
+    const rl = checkMemoryRateLimit(`kiosk-comp:${ip}`, 15, 60000);
+    if (!rl.allowed) {
+      return res.status(429).json({ success: false, error: 'Too Many Requests' });
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { member_id, amount, redemption_type, idempotency_key, notes } = body;
+
+    if (!member_id || typeof member_id !== 'string' || !member_id.trim()) {
+      return res.status(400).json({ success: false, error: 'Member ID Is Required' });
+    }
+
+    const menuOption = KIOSK_MENU_BY_KEY[redemption_type];
+    if (!menuOption) {
+      return res.status(400).json({ success: false, error: 'Valid Redemption Option Is Required' });
+    }
+
+    const parsedAmount = Math.round(Number(amount) * 100) / 100;
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > MAX_KIOSK_REDEEM_AMOUNT) {
+      return res.status(400).json({
+        success: false,
+        error: `Redemption Amount Must Be Between $0.01 And $${MAX_KIOSK_REDEEM_AMOUNT.toLocaleString()}`,
+      });
+    }
+
+    const idemKey = typeof idempotency_key === 'string' && idempotency_key.trim()
+      ? idempotency_key.trim().slice(0, 200)
+      : null;
+    if (!idemKey) {
+      return res.status(400).json({ success: false, error: 'Idempotency Key Is Required' });
+    }
+
+    // Load club member
+    const { data: member, error: memberErr } = await supabase
+      .from('commander_members')
+      .select('id, venue_id, user_id, first_name, last_name, member_number, comp_balance, time_balance_minutes, membership_status, notes')
+      .eq('id', member_id.trim())
+      .maybeSingle();
+
+    if (memberErr) throw memberErr;
+    if (!member) {
+      return res.status(404).json({ success: false, error: 'Member Not Found' });
+    }
+
+    if (denyCrossVenue(res, staff, member, 'Member')) return;
+
+    // Self-exclusion and ban/suspension gate BEFORE any balance debit
+    const eligibility = await checkCompRedemptionEligibility(supabase, {
+      venueId: member.venue_id,
+      member,
+    });
+    if (!eligibility.allowed) {
+      return res.status(eligibility.status).json({
+        success: false,
+        code: eligibility.code,
+        error: eligibility.error,
+        ...(eligibility.exclusion_type ? { exclusion_type: eligibility.exclusion_type } : {}),
+        ...(eligibility.expires_at ? { expires_at: eligibility.expires_at } : {}),
+      });
+    }
+
+    const currentBalance = Math.round((Number(member.comp_balance) || 0) * 100) / 100;
+    if (currentBalance < parsedAmount) {
+      return res.status(400).json({
+        success: false,
+        code: 'INSUFFICIENT_BALANCE',
+        error: `Insufficient Comp Balance. Available: $${currentBalance.toFixed(2)}`,
+      });
+    }
+
+    let timeDeltaMinutes = 0;
+    if (redemption_type === 'cash_time') {
+      const { data: settings, error: settingsErr } = await supabase
+        .from('commander_venue_settings')
+        .select('time_billing_rate')
+        .eq('venue_id', member.venue_id)
+        .maybeSingle();
+      if (settingsErr) throw settingsErr;
+      const hourlyRate = Number(settings?.time_billing_rate) || 0;
+      const earnedMinutes = cashTimeMinutes(parsedAmount, hourlyRate);
+      if (earnedMinutes <= 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'Cash Time Redemption Is Not Available Until A Time Billing Rate Is Configured',
+        });
+      }
+      timeDeltaMinutes = earnedMinutes;
+    }
+
+    const voucherCode = deterministicKioskVoucherCode(member.venue_id, idemKey);
+    const memberName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';
+    const noteParts = [
+      `Voucher: ${voucherCode}`,
+      'Channel: Kiosk',
+      timeDeltaMinutes > 0 ? `+${timeDeltaMinutes}m Time Credit` : null,
+      typeof notes === 'string' && notes.trim() ? notes.trim().slice(0, 120) : null,
+    ].filter(Boolean);
+
+    const { data: compResult, error: rpcErr } = await supabase.rpc('commander_txn_award_comp', {
+      p_member_id: member.id,
+      p_venue_id: member.venue_id,
+      p_log_amount: -parsedAmount,
+      p_comp_delta: -parsedAmount,
+      p_time_delta: timeDeltaMinutes,
+      p_earned_delta: 0,
+      p_redeemed_delta: parsedAmount,
+      p_type: 'redeem',
+      p_reason: `Kiosk Self-Service: ${menuOption.label}`,
+      p_authorized_by: 'Kiosk Self-Service',
+      p_authorized_pin: false,
+      p_processed_by: staff.id || null,
+      p_comp_category: redemption_type,
+      p_notes: noteParts.join(' | '),
+      p_idempotency_key: idemKey,
+    });
+
+    if (rpcErr) {
+      if (rpcErr.code === 'P0001') {
+        return res.status(400).json({
+          success: false,
+          code: 'INSUFFICIENT_BALANCE',
+          error: rpcErr.message || 'Insufficient Comp Balance',
+        });
+      }
+      throw rpcErr;
+    }
+
+    const isReplayed = compResult?.replayed === true;
+    const newBalance = compResult?.member?.comp_balance !== undefined && compResult?.member?.comp_balance !== null
+      ? Math.round(Number(compResult.member.comp_balance) * 100) / 100
+      : Math.max(0, Math.round((currentBalance - parsedAmount) * 100) / 100);
+    const newTimeBalance = compResult?.member?.time_balance_minutes !== undefined && compResult?.member?.time_balance_minutes !== null
+      ? Number(compResult.member.time_balance_minutes)
+      : (Number(member.time_balance_minutes) || 0) + (isReplayed ? 0 : timeDeltaMinutes);
+    const createdAt = new Date().toISOString();
+
+    // Queue 80mm thermal voucher at the print station (only once, never on replay).
+    // job_type 'custom' matches commander_print_jobs_job_type_check; receiptTemplates
+    // dispatches on receipt_kind 'comp_voucher'.
+    let printJobId = null;
+    if (!isReplayed) {
+      const printJob = await enqueuePrintJob(supabase, {
+        venueId: member.venue_id,
+        jobType: 'custom',
+        receipts: [
+          {
+            receipt_kind: 'comp_voucher',
+            voucher_code: voucherCode,
+            member_id: member.id,
+            member_name: memberName,
+            member_number: member.member_number || null,
+            redemption_type,
+            redemption_label: menuOption.label,
+            amount: parsedAmount,
+            time_minutes_added: timeDeltaMinutes,
+            new_balance: newBalance,
+            created_at: createdAt,
+          },
+        ],
+        title: `Comp Voucher: ${memberName} ($${parsedAmount.toFixed(2)})`,
+        source: 'kiosk_comp_redeem',
+        createdBy: staff.id || null,
+        meta: {
+          voucher_type: 'comp_voucher',
+          voucher_code: voucherCode,
+          member_id: member.id,
+        },
+      });
+      printJobId = printJob?.id || null;
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        voucher_code: voucherCode,
+        print_job_id: printJobId,
+        member_id: member.id,
+        member_name: memberName,
+        member_number: member.member_number || null,
+        amount: parsedAmount,
+        redemption_type,
+        redemption_label: menuOption.label,
+        time_minutes_added: timeDeltaMinutes,
+        new_balance: newBalance,
+        new_time_balance: newTimeBalance,
+        replayed: isReplayed,
+        created_at: createdAt,
+      },
+      message: `$${parsedAmount.toFixed(2)} Comp Voucher Issued`,
+    });
+  } catch (err) {
+    try { reportApiError(err, req); } catch (_e) { console.warn('[App] Handled exception:', _e?.message || _e); }
+    console.warn('[comps/kiosk-redeem] Error:', err?.message || err);
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
+  }
+}

@@ -10,6 +10,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
+import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -170,6 +171,8 @@ export default async function handler(req, res) {
       res.setHeader('Allow', ['GET', 'POST']);
       return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' } });
     }
+
+    if (req.method === 'POST' && denyNonDirector(res, _g)) return;
 
     const { id: tournamentId } = req.query;
     if (!tournamentId) {

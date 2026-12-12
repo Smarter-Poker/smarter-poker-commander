@@ -18,6 +18,7 @@ import { sendPushNotification, isOneSignalConfigured } from '../../../../src/lib
 import { sendWebPushToPlayer } from '../../../../src/lib/commander/webPushSender';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { runInBatches } from '../../../../src/lib/commander/batchAsync';
 
 /**
  * Non-blocking Automated Seat-Move Slip Dispatch for table breaks.
@@ -325,12 +326,12 @@ export default async function handler(req, res) {
         });
       }
 
-      // Execute all moves
+      // Execute all moves in bounded concurrent batches
       const results = [];
       const movedContactRecords = [];
       const errors = [];
 
-      for (const a of assignments) {
+      const moveOutcomes = await runInBatches(assignments, 10, async (a) => {
         const { data: entry, error: readErr } = await getSupabase()
           .from('commander_tournament_entries')
           .select('table_number, seat_number, player_name, player_id, player_phone, current_chips, metadata')
@@ -339,12 +340,10 @@ export default async function handler(req, res) {
           .maybeSingle();
 
         if (readErr) {
-          errors.push({ entry_id: a.entry_id, error: readErr.message });
-          continue;
+          return { ok: false, error: { entry_id: a.entry_id, error: readErr.message } };
         }
         if (!entry) {
-          errors.push({ entry_id: a.entry_id, error: 'Entry Not Found In This Tournament' });
-          continue;
+          return { ok: false, error: { entry_id: a.entry_id, error: 'Entry Not Found In This Tournament' } };
         }
 
         const { error: uErr } = await getSupabase()
@@ -367,15 +366,21 @@ export default async function handler(req, res) {
           // One player's collision must not abort the break: the remaining
           // players still need moving, and the table is deliberately NOT
           // released while any error stands (see below), so nobody is stranded.
-          errors.push(rowConflict(uErr, {
-            entryId: a.entry_id,
-            playerName: entry.player_name,
-            tableNumber: a.to_table,
-            seatNumber: a.to_seat,
-            action: 'Table Break'
-          }));
-        } else {
-          results.push({
+          return {
+            ok: false,
+            error: rowConflict(uErr, {
+              entryId: a.entry_id,
+              playerName: entry.player_name,
+              tableNumber: a.to_table,
+              seatNumber: a.to_seat,
+              action: 'Table Break'
+            })
+          };
+        }
+
+        return {
+          ok: true,
+          result: {
             entry_id: a.entry_id,
             player_name: entry?.player_name,
             from_table: entry?.table_number,
@@ -383,8 +388,8 @@ export default async function handler(req, res) {
             to_table: a.to_table,
             to_seat: a.to_seat,
             chips: entry?.current_chips || null
-          });
-          movedContactRecords.push({
+          },
+          contact: {
             entry_id: a.entry_id,
             player_id: entry?.player_id || null,
             player_name: entry?.player_name || null,
@@ -393,7 +398,16 @@ export default async function handler(req, res) {
             from_seat: entry?.seat_number,
             to_table: a.to_table,
             to_seat: a.to_seat
-          });
+          }
+        };
+      });
+
+      for (const outcome of moveOutcomes) {
+        if (outcome.ok) {
+          results.push(outcome.result);
+          movedContactRecords.push(outcome.contact);
+        } else {
+          errors.push(outcome.error);
         }
       }
 

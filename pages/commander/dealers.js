@@ -25,6 +25,7 @@ import { apiData, asArray, apiFailed, apiError, readJson } from '../../src/lib/c
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import useClientNow, { formatClientTime, formatClientDate } from '../../src/hooks/useClientNow';
 
 const TokePoolModal = dynamic(
@@ -190,7 +191,7 @@ function DealerCard({
               key={level}
               className={`w-4 h-4 ${level <= (dealer.skill_level || 3)
                 ? 'text-[#22D3EE] fill-[#22D3EE]'
-                : 'text-[#445E77]'
+                : 'text-[#A9BDD1]'
                 }`}
             />
           ))}
@@ -245,25 +246,27 @@ function DealerCard({
             </button>
 
             {isOnBreak || isOffDuty ? (
-              <button
-                type="button"
+              <SatinButton
+                variant="secondary"
+                size="sm"
                 disabled={busy}
                 onClick={() => onReturn(dealer)}
-                className="min-h-[40px] px-3 py-2 rounded-lg text-xs font-semibold bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/40 hover:bg-[#5AA9FF]/25 flex items-center gap-1"
+                className="min-h-[40px] px-3 py-2 text-xs font-semibold text-[#5AA9FF] flex items-center gap-1"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 {isOffDuty ? 'Clock On' : 'Return'}
-              </button>
+              </SatinButton>
             ) : (
-              <button
-                type="button"
+              <SatinButton
+                variant="secondary"
+                size="sm"
                 disabled={busy}
                 onClick={() => onBreak(dealer)}
-                className="min-h-[40px] px-3 py-2 rounded-lg text-xs font-semibold bg-[#22D3EE]/10 text-[#22D3EE] border border-[#22D3EE]/35 hover:bg-[#22D3EE]/20 flex items-center gap-1"
+                className="min-h-[40px] px-3 py-2 text-xs font-semibold text-[#22D3EE] flex items-center gap-1"
               >
                 <Coffee className="w-3.5 h-3.5" />
                 Break
-              </button>
+              </SatinButton>
             )}
 
             {!isOffDuty && (
@@ -303,16 +306,17 @@ function DealerCard({
         </button>
 
         {isArchived && (
-          <button
-            type="button"
+          <SatinButton
+            variant="danger"
+            size="sm"
             disabled={busy}
             onClick={() => onDelete(dealer)}
             title="Delete Dealer"
             aria-label={`Delete ${dealer.name}`}
-            className="min-h-[40px] px-3 py-2 rounded-lg bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40 hover:bg-[#EF4444]/25 flex items-center justify-center"
+            className="min-h-[40px] px-3 py-2 flex items-center justify-center"
           >
             <Trash2 className="w-4 h-4" />
-          </button>
+          </SatinButton>
         )}
       </div>
     </div>
@@ -390,17 +394,14 @@ function AddDealerModal({ onSubmit, onClose, dealer = null }) {
             <label className="block text-sm font-medium text-white mb-2">Skill Level</label>
             <div className="flex gap-2">
               {[1, 2, 3, 4, 5].map(level => (
-                <button
+                <SatinChip
                   key={level}
-                  type="button"
+                  selected={formData.skill_level === level}
                   onClick={() => setFormData(prev => ({ ...prev, skill_level: level }))}
-                  className={`flex-1 py-3 rounded-lg border text-sm font-medium transition-colors ${formData.skill_level === level
-                    ? 'border-[#22D3EE] bg-[#22D3EE]/15 text-[#22D3EE]'
-                    : 'border-[#445E77] text-[#BDD0E2]'
-                    }`}
+                  className="flex-1 py-3 text-sm font-medium justify-center"
                 >
                   {level}
-                </button>
+                </SatinChip>
               ))}
             </div>
           </div>
@@ -409,17 +410,14 @@ function AddDealerModal({ onSubmit, onClose, dealer = null }) {
             <label className="block text-sm font-medium text-white mb-2">Certified Games</label>
             <div className="flex flex-wrap gap-2">
               {GAME_CERTIFICATIONS.map(cert => (
-                <button
+                <SatinChip
                   key={cert.value}
-                  type="button"
+                  selected={formData.certified_games.includes(cert.value)}
                   onClick={() => toggleCertification(cert.value)}
-                  className={`px-3 py-2 rounded-lg border text-sm font-medium transition-colors ${formData.certified_games.includes(cert.value)
-                    ? 'border-[#5AA9FF] bg-[#5AA9FF]/15 text-[#5AA9FF]'
-                    : 'border-[#445E77] text-[#BDD0E2]'
-                    }`}
+                  className="px-3 py-2 text-sm font-medium"
                 >
                   {cert.label}
-                </button>
+                </SatinChip>
               ))}
             </div>
           </div>
@@ -517,21 +515,15 @@ function RotateModal({ dealer, tables, onSubmit, onClose }) {
               const isSelected = String(selectedTableId) === String(table.id);
 
               return (
-                <button
-                  type="button"
+                <SatinButton
+                  variant="card"
+                  pressed={isSelected}
                   key={table.id}
                   disabled={isCurrent}
                   onClick={() => setSelectedTableId(table.id)}
-                  className={`w-full p-3 rounded-lg border text-left transition-colors ${isCurrent
-                    ? 'border-[#2A4560] opacity-40 cursor-not-allowed'
-                    : isSelected
-                      ? 'border-[#1981EC] bg-[#0C55C0]/15'
-                      : !certOk
-                        ? 'border-[#EF4444]/50 hover:border-[#EF4444]'
-                        : 'border-[#445E77] hover:border-[#1981EC]'
-                    }`}
+                  className={`w-full p-3 text-left ${isCurrent ? 'opacity-40 cursor-not-allowed' : ''}`}
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2 w-full">
                     <div>
                       <p className="font-semibold text-white">
                         Table {table.table_number}{isCurrent ? ' (Current)' : ''}
@@ -549,7 +541,7 @@ function RotateModal({ dealer, tables, onSubmit, onClose }) {
                       {isSelected && <Check className="w-5 h-5 text-[#86DAFF]" />}
                     </div>
                   </div>
-                </button>
+                </SatinButton>
               );
             })}
           </div>
@@ -966,27 +958,25 @@ export default function DealersPage() {
           className="max-w-4xl mx-auto px-4 py-1.5"
         >
           <div className="flex items-center gap-2 ml-auto flex-wrap">
-            <button
-              type="button"
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              pressed={showFairnessOptimizer}
               onClick={() => setShowFairnessOptimizer((prev) => !prev)}
-              aria-pressed={showFairnessOptimizer}
-              className={`flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg border text-sm font-semibold transition-colors ${
-                showFairnessOptimizer
-                  ? 'bg-[#132A42] border-[#1981EC] text-[#86DAFF]'
-                  : 'bg-[#0A1829] border-[#2A4560] text-[#22D3EE] hover:border-[#22D3EE]'
-              }`}
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[44px] text-sm font-semibold text-[#22D3EE]"
             >
               <Scale className="w-4 h-4" />
               Fairness Optimizer
-            </button>
-            <button
-              type="button"
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={() => setShowTokePoolModal(true)}
-              className="flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg bg-[#0A1829] border border-[#1E3A5F] text-[#22D3EE] hover:border-[#22D3EE] text-sm font-semibold"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[44px] text-[#22D3EE] text-sm font-semibold"
             >
               <DollarSign className="w-4 h-4" />
               Toke Pool
-            </button>
+            </SatinButton>
             <Link
               href="/commander/dealer-rotation"
               className="flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg bg-[#0A1829] border border-[#2A4560] text-[#86DAFF] hover:border-[#1981EC] text-sm font-semibold"
@@ -1063,17 +1053,14 @@ export default function DealersPage() {
                   />
                 </div>
                 {archivedCount > 0 && (
-                  <button
-                    type="button"
+                  <SatinChip
+                    selected={showArchived}
                     onClick={() => setShowArchived(!showArchived)}
-                    className={`h-12 px-4 rounded-lg border text-sm font-semibold flex items-center justify-center gap-2 ${showArchived
-                      ? 'border-[#22D3EE] bg-[#22D3EE]/15 text-[#22D3EE]'
-                      : 'border-[#445E77] bg-[#0A1829] text-[#BDD0E2]'
-                      }`}
+                    className="h-12 px-4 text-sm font-semibold flex items-center justify-center gap-2"
                   >
                     <Archive className="w-4 h-4" />
                     {showArchived ? 'Showing Archived' : `Archived (${archivedCount})`}
-                  </button>
+                  </SatinChip>
                 )}
               </div>
 

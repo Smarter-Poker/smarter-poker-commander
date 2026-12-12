@@ -22,11 +22,12 @@ vi.mock('../../src/lib/commander/tournamentSeating', () => ({ claimOpenSeat: vi.
 
 const { default: restore } = await import('../../pages/api/tournaments/[id]/entries/[entryId]/restore.js');
 
+const FLOOR = staffRow('floor-a', 12, 'floor');
 const DEALER = staffRow('dealer-a', 12, 'dealer');
 
 function seed(entryExtra = {}, cashRows = []) {
   const db = resetWithExtras({
-    commander_staff: [DEALER],
+    commander_staff: [FLOOR, DEALER],
     commander_tournaments: [{ id: 't-1', venue_id: 12, name: 'Friday 200', status: 'running', tournament_type: 'freezeout', buyin_amount: 200 }],
     commander_tournament_entries: [{
       id: 'e-1', tournament_id: 't-1', player_id: null, player_name: 'Sam Second', status: 'eliminated',
@@ -45,8 +46,8 @@ function seed(entryExtra = {}, cashRows = []) {
 beforeEach(() => { seed(); });
 
 const entry = () => harness.db.tables.commander_tournament_entries[0];
-const undo = async (body) => call(restore, {
-  method: 'POST', query: { id: 't-1', entryId: 'e-1' }, headers: await staffHeader(DEALER), body,
+const undo = async (body, actor = FLOOR) => call(restore, {
+  method: 'POST', query: { id: 't-1', entryId: 'e-1' }, headers: await staffHeader(actor), body,
 });
 
 describe('undoing a bust cannot wipe a prize that was already paid', () => {
@@ -92,5 +93,12 @@ describe('undoing a bust cannot wipe a prize that was already paid', () => {
     const res = await undo({});
     expect(res.statusCode).toBe(409);
     expect(res.body.error.code).toBe('PAYOUT_RECORDED');
+  });
+
+  it('restricted: non-director roles (dealer) are refused 403 before touching the entry', async () => {
+    const res = await undo({ force: true }, DEALER);
+    expect(res.statusCode).toBe(403);
+    expect(entry().status).toBe('eliminated');
+    expect(entry().payout_amount).toBe(5000);
   });
 });

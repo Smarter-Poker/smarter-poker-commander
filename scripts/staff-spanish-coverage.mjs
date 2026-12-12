@@ -56,6 +56,7 @@ export const SPANISH_COVERED_FILES = [
   'src/components/commander/members/VenueRewards.jsx',
   'src/components/commander/security/StaffTwoFactorPanel.jsx',
   'src/components/commander/system/SystemHealthOpsPanel.jsx',
+  'src/components/commander/system/SystemDiagnosticsPanels.jsx',
   'src/components/commander/reports/ReportFreshnessBar.jsx',
   'src/components/commander/reports/KpiDrillDownDialog.jsx',
   'src/components/commander/reports/ReportPresetsBar.jsx',

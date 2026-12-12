@@ -9,6 +9,9 @@ import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { isSeedListing } from '../../../../../src/lib/commander/marketplaceSeed';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
+import { denyUnlessRole } from '../../../../../src/lib/commander/roleGuard';
+
+const MARKETPLACE_BOOK_ROLES = ['owner', 'manager', 'floor', 'gm', 'admin', 'dualrate'];
 
 let _supabase = null;
 function getSupabase() {
@@ -38,6 +41,8 @@ export default async function handler(req, res) {
         error: { code: 'METHOD_NOT_ALLOWED', message: 'Only POST Allowed' }
       });
     }
+
+    if (denyUnlessRole(res, staff, MARKETPLACE_BOOK_ROLES, 'Booking A Dealer')) return;
 
     const { id } = req.query;
 

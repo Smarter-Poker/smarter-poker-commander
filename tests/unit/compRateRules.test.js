@@ -193,8 +193,12 @@ describe('Rates tab wording', () => {
   it('game codes read in capitals, words in Title Case', () => {
     expect(['nlh', 'PLO', 'mixed', 'tournament', 'big o'].map(gameLabel)).toEqual(['NLH', 'PLO', 'Mixed', 'Tournament', 'Big O']);
   });
-  it('tournament and inactive rates are marked not in use', () => {
-    expect(describeRate(rate({ rate_type: 'tournament' }), []).applied).toBe(false);
+  it('tournament rates are marked in use; inactive and manual rates are marked not in use', () => {
+    const tRate = rate({ rate_type: 'tournament', comp_value: 5, game_types: ['tournament'], min_stakes: null });
+    const dt = describeRate(tRate, [tRate]);
+    expect(dt.applied).toBe(true);
+    expect(dt.example).toContain('Each Tournament Entry Earns $5.00 On A Weekday');
+    expect(describeRate(rate({ rate_type: 'manual' }), []).applied).toBe(false);
     expect(describeRate(rate({ is_active: false }), []).applied).toBe(false);
   });
 });

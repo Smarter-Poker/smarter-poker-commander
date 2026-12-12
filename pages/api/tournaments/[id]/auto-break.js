@@ -26,6 +26,7 @@ import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeat
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
+import { runInBatches } from '../../../../src/lib/commander/batchAsync';
 
 let _supabase = null;
 function getSupabase() {
@@ -459,12 +460,11 @@ async function handleExecute(req, res, tournament, staff) {
   // player's origin and stack were, not from client-supplied assignment fields.
   const liveById = new Map(liveSeats.map(e => [e.id, e]));
 
-  // Execute moves
-  for (const a of assignments) {
+  // Execute moves in bounded concurrent batches
+  const moveOutcomes = await runInBatches(assignments, 10, async (a) => {
     const live = liveById.get(a.entry_id);
     if (!live) {
-      errors.push({ entry_id: a.entry_id, error: 'Entry Not Active In This Tournament' });
-      continue;
+      return { ok: false, error: { entry_id: a.entry_id, error: 'Entry Not Active In This Tournament' } };
     }
 
     const { data: currentEntry, error: entryMetaErr } = await getSupabase()
@@ -476,8 +476,7 @@ async function handleExecute(req, res, tournament, staff) {
 
     if (entryMetaErr) {
       console.error('[auto-break] Entry metadata lookup error:', entryMetaErr.message || entryMetaErr);
-      errors.push({ entry_id: a.entry_id, error: 'Failed To Load Entry Metadata' });
-      continue;
+      return { ok: false, error: { entry_id: a.entry_id, error: 'Failed To Load Entry Metadata' } };
     }
 
     const existingMetadata = currentEntry?.metadata || {};
@@ -503,22 +502,32 @@ async function handleExecute(req, res, tournament, staff) {
       // One player's collision must not abort the break. The broken table is
       // only released when errors.length === 0, so a partial break leaves the
       // table open and nobody is stranded without a chair.
-      errors.push(rowConflict(error, {
-        entryId: a.entry_id,
-        playerName: live.player_name || a.player_name,
-        tableNumber: a.to_table,
-        seatNumber: a.to_seat,
-        action: 'Table Break'
-      }));
-    } else {
-      moved.push({
+      return {
+        ok: false,
+        error: rowConflict(error, {
+          entryId: a.entry_id,
+          playerName: live.player_name || a.player_name,
+          tableNumber: a.to_table,
+          seatNumber: a.to_seat,
+          action: 'Table Break'
+        })
+      };
+    }
+    return {
+      ok: true,
+      moved: {
         ...a,
         player_name: live.player_name || a.player_name,
         from_table: live.table_number,
         from_seat: live.seat_number,
         chips: live.current_chips ?? a.chips ?? null
-      });
-    }
+      }
+    };
+  });
+
+  for (const outcome of moveOutcomes) {
+    if (outcome.ok) moved.push(outcome.moved);
+    else errors.push(outcome.error);
   }
 
   // Release the broken table back to inactive (ONLY if all players successfully moved)
