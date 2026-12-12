@@ -117,6 +117,8 @@ export default function MustMoveManager() {
     }
   }, [router]);
 
+  const { succeed: markGood, fail: markStale } = lastGood;
+
   const fetchData = useCallback(async (signal, silent = false) => {
     if (!venueId) return;
     if (!silent) setLoading(true);
@@ -125,7 +127,7 @@ export default function MustMoveManager() {
       const res = await commanderFetch(`/api/commander/games/must-move-status?venue_id=${venueId}`, fetchOpts);
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
-        if (lastGood.fail()) return;
+        if (markStale()) return;
         setLoadError(extractApiError(json, `Failed To Load Must-Move Data (${res.status})`));
         return;
       }
@@ -133,19 +135,19 @@ export default function MustMoveManager() {
       if (payload && typeof payload === 'object') {
         setData(payload);
         setLoadError(null);
-        lastGood.succeed();
+        markGood();
         return payload;
       }
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn(err);
-        if (lastGood.fail()) return;
+        if (markStale()) return;
         setLoadError('Network Error Loading Must-Move Games');
       }
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [venueId, lastGood]);
+  }, [venueId, markGood, markStale]);
 
   useEffect(() => {
     if (!venueId) return;

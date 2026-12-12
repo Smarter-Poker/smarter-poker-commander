@@ -322,20 +322,25 @@ describe('UI wiring & Title Case hardening contracts', () => {
     expect(src).toMatch(/commander\.smarter\.poker/i);
   });
 
-  it('keeps last good data on refresh failure across FloorShiftReport, PushStringPanel, must-move, table-assignments, and open-game', () => {
+  it('keeps last good data on refresh failure without infinite useCallback loops and keeps Open Game fail-closed on failed room reads', () => {
     const reportSrc = readRepo('src/components/commander/reports/FloorShiftReport.jsx');
     expect(reportSrc).not.toMatch(/setReport\s*\(\s*null\s*\)/);
     expect(reportSrc).toMatch(/\{report &&/);
+    const hookSrc = readRepo('src/lib/commander/useLastGoodData.js');
+    expect(hookSrc).toMatch(/useMemo\s*\(/);
     for (const rel of [
       'src/components/commander/dealers/PushStringPanel.jsx',
       'pages/commander/must-move.js',
       'pages/commander/table-assignments.js',
-      'pages/commander/open-game.js',
     ]) {
       const src = readRepo(rel);
       expect(src, rel).toMatch(/useLastGoodData/);
       expect(src, rel).toMatch(/FloorDataStatus/);
+      expect(src, `${rel} must not put bare lastGood in a useCallback dep array`).not.toMatch(/\[\s*[^\]]*\blastGood\b[^\]]*\]/);
     }
+    const openGameSrc = readRepo('pages/commander/open-game.js');
+    expect(openGameSrc).toMatch(/setLoadError\(apiError/);
+    expect(openGameSrc).toMatch(/<LoadError message=\{loadError\}/);
   });
 
   it('uses businessDayStartISO / started_at in /api/dealers/rotation (no UTC rotation_date drift)', () => {

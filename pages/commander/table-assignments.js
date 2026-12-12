@@ -117,6 +117,8 @@ export default function TableAssignments() {
     return () => clearTimeout(t);
   }, [success]);
 
+  const { succeed: markGood, fail: markStale } = lastGood;
+
   const readAssignments = useCallback(async signal => {
     let snapshot = null;
     try {
@@ -129,7 +131,7 @@ export default function TableAssignments() {
       const assignJson = await assignRes.json().catch(() => ({}));
       if (signal.aborted) return;
       if (!assignRes.ok || !assignJson.success) {
-        if (!lastGood.fail()) setLoadError(apiError(assignRes, assignJson, 'Table Assignments'));
+        if (!markStale()) setLoadError(apiError(assignRes, assignJson, 'Table Assignments'));
       } else {
         setLoadError(null);
         const payload = apiData(assignJson);
@@ -139,7 +141,7 @@ export default function TableAssignments() {
         setTournaments(tList);
         setBulkTournamentId(prev => tList.some(t => t.id === prev) ? prev : '');
         setBulkSelectedIds(prev => prev.filter(id => nextTables.some(table => table.id === id)));
-        lastGood.succeed();
+        markGood();
         snapshot = { tables: nextTables, tournaments: tList };
       }
 
@@ -152,13 +154,13 @@ export default function TableAssignments() {
     } catch (err) {
       if (!signal.aborted && err?.name !== 'AbortError') {
         console.warn(err);
-        if (!lastGood.fail()) setLoadError('Could Not Load Table Assignments');
+        if (!markStale()) setLoadError('Could Not Load Table Assignments');
       }
     } finally {
       if (!signal.aborted) setLoading(false);
     }
     return snapshot;
-  }, [lastGood]);
+  }, [markGood, markStale]);
 
   useEffect(() => {
     const staff = getStaffSession() ? getStaffData() : null;

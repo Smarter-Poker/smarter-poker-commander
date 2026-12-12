@@ -20,8 +20,6 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
-import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession, getVenueId } from '../../src/lib/commander/clientAuth';
@@ -96,7 +94,6 @@ export default function OpenGame() {
   const [opening, setOpening] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
-  const lastGood = useLastGoodData();
   const [toast, setToast] = useState(null);
 
   useEffect(() => {
@@ -139,7 +136,6 @@ export default function OpenGame() {
       if (read !== roomRead.current || fetchOpts.signal?.aborted) return;
       const failed = responses.findIndex((res, i) => !res?.ok || !bodies[i]?.success || bodies[i].data == null);
       if (failed >= 0) {
-        if (lastGood.fail()) return;
         setLoadError(apiError(responses[failed], bodies[failed], labels[failed]));
         return;
       }
@@ -149,17 +145,15 @@ export default function OpenGame() {
       setAllWaitlist((Array.isArray(wl) ? wl : asArray(wl.entries || wl.waitlist)).filter(w => w?.status === 'waiting'));
       setActiveGames((Array.isArray(games) ? games : asArray(games.games)).filter(g => ['waiting', 'running', 'active', 'breaking'].includes(g?.status)));
       setLoadError(null);
-      lastGood.succeed();
     } catch (err) {
       if (read === roomRead.current && !fetchOpts.signal?.aborted && err?.name !== 'AbortError') {
         console.warn(err);
-        if (lastGood.fail()) return;
         setLoadError('Could Not Load Room Tables');
       }
     } finally {
       if (read === roomRead.current && !fetchOpts.signal?.aborted) setLoading(false);
     }
-  }, [venueId, lastGood]);
+  }, [venueId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -577,7 +571,6 @@ export default function OpenGame() {
         </div>
 
         <div className="p-4 space-y-5" style={{ maxWidth: 880, margin: '16px auto', fontFamily: 'var(--font-inter), sans-serif' }}>
-          <FloorDataStatus lastGood={lastGood} onRetry={() => fetchRoomState()} />
           {loadError && (
             <LoadError message={loadError} onRetry={() => fetchRoomState()} />
           )}

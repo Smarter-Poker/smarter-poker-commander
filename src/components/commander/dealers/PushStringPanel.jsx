@@ -143,6 +143,8 @@ export default function PushStringPanel({
     return () => clearTimeout(t);
   }, [statusNote]);
 
+  const { succeed: markGood, fail: markStale } = lastGood;
+
   const fetchString = useCallback(async (signal) => {
     if (!venueId) return;
     const sigOpt = signal instanceof AbortSignal ? { signal } : {};
@@ -153,7 +155,7 @@ export default function PushStringPanel({
       );
       const json = await readJson(res);
       if (apiFailed(res, json)) {
-        if (lastGood.fail()) return;
+        if (markStale()) return;
         setErrorMsg(apiError(res, json, 'Push String'));
         return;
       }
@@ -163,16 +165,16 @@ export default function PushStringPanel({
       setOnDeck(asArray(payload.on_deck));
       setOnBreak(asArray(payload.on_break));
       setLastPushAt(payload.last_push_at || null);
-      lastGood.succeed();
+      markGood();
     } catch (err) {
       if (err?.name === 'AbortError') return;
       console.warn('[PushStringPanel] fetch error:', err);
-      if (lastGood.fail()) return;
+      if (markStale()) return;
       setErrorMsg('Could Not Load Push String');
     } finally {
       setLoading(false);
     }
-  }, [venueId, intervalMinutes, lastGood]);
+  }, [venueId, intervalMinutes, markGood, markStale]);
 
   useEffect(() => {
     if (!venueId) return;
