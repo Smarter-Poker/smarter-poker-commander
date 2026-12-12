@@ -105,15 +105,15 @@ describe('Wave D — escposPrinter.js (ESC/POS bytes & Silent Auto-Print persist
     expect(text).toContain('Thank You For Playing');
   });
 
-  it('persists silent auto-print toggle cleanly in localStorage', () => {
-    expect(isSilentAutoPrintEnabled()).toBe(false);
-    expect(setSilentAutoPrintEnabled(true)).toBe(true);
+  it('defaults silent auto-print ON and persists toggle cleanly in localStorage', () => {
     expect(isSilentAutoPrintEnabled()).toBe(true);
-    expect(globalThis.window.localStorage.getItem(SILENT_AUTOPRINT_KEY)).toBe('true');
-
     expect(setSilentAutoPrintEnabled(false)).toBe(false);
     expect(isSilentAutoPrintEnabled()).toBe(false);
     expect(globalThis.window.localStorage.getItem(SILENT_AUTOPRINT_KEY)).toBe('false');
+
+    expect(setSilentAutoPrintEnabled(true)).toBe(true);
+    expect(isSilentAutoPrintEnabled()).toBe(true);
+    expect(globalThis.window.localStorage.getItem(SILENT_AUTOPRINT_KEY)).toBe('true');
   });
 });
 

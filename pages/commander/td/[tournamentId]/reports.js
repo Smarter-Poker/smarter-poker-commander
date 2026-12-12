@@ -24,6 +24,11 @@ import { latestEntryCorrections, priorCorrectionRequest } from '../../../../src/
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../../../src/lib/commander/apiShape';
+import {
+    buildReconciliationHtml,
+    buildThermalReceiptsForJob,
+    autoPrintReceipt,
+} from '../../../../src/lib/commander/receiptTemplates';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 const REPORT_ARRAYS = ['corrections', 'entries', 'cashiers', 'activities', 'discrepancies', 'unpaid_itm', 'standings', 'w2g_candidates', 'bounty_leaderboard'];
@@ -387,6 +392,14 @@ export default function TDReports() {
 
         setBusy(true);
         try {
+            const title = `Cash Drawer Reconciliation, ${reportData.tournament?.name || 'Tournament'}`;
+            const html = buildReconciliationHtml([receipt], { title });
+            const thermalReceipts = buildThermalReceiptsForJob({ job_type: 'payout', payload: { receipts: [receipt] } });
+            const localRes = await autoPrintReceipt({ html, thermalReceipts, title });
+            if (localRes.printed) {
+                setToast({ type: 'success', text: 'Reconciliation Sheet Auto-Printed.' });
+                return;
+            }
             const res = await commanderFetch('/api/commander/print-jobs', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -394,7 +407,7 @@ export default function TDReports() {
                     job_type: 'payout',
                     tournament_id: tournamentId,
                     receipts: [receipt],
-                    title: `Cash Drawer Reconciliation, ${reportData.tournament?.name || 'Tournament'}`,
+                    title,
                     source: 'td_reports_reconciliation'
                 })
             });
