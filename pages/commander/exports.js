@@ -14,7 +14,13 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 import AccountingConnections from '../../src/components/commander/exports/AccountingConnections';
+import {
+  canRoleExportType,
+  exportStageForProgress,
+  isSensitiveExportType,
+} from '../../src/lib/commander/asyncExportRunner';
 import { busEmit } from '../../src/engine/EventBus';
 import { broadcastChange, useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { getStaffData } from '../../src/lib/commander/clientAuth';
@@ -174,6 +180,8 @@ export default function ExportsHub() {
   const [downloadingSnapshot, setDownloadingSnapshot] = useState(false);
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('Poker Room');
+  const [staffRole, setStaffRole] = useState('');
+  const [permissionDenied, setPermissionDenied] = useState(null);
   const [message, setMessage] = useState(null);
   const [showOptions, setShowOptions] = useState(null);
   const [preset, setPreset] = useState('all');
@@ -203,6 +211,7 @@ export default function ExportsHub() {
       }
       setVenueId(s.venue_id);
       if (s.venue_name) setVenueName(s.venue_name);
+      if (s.role) setStaffRole(String(s.role).toLowerCase());
     } catch {
       router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
       setLoading(false);
@@ -269,6 +278,50 @@ export default function ExportsHub() {
     return () => clearTimeout(t);
   }, [message]);
 
+  // Poll running/processing export jobs for live chunked progress until terminal state.
+  const activePollIdsKey = useMemo(
+    () => exportsList
+      .filter((exp) => exp?.id && (exp.status === 'pending' || exp.status === 'processing'))
+      .map((exp) => exp.id)
+      .slice(0, 5)
+      .join(','),
+    [exportsList]
+  );
+
+  useEffect(() => {
+    if (!venueId || !activePollIdsKey) return undefined;
+    const ids = activePollIdsKey.split(',').filter(Boolean);
+    if (ids.length === 0) return undefined;
+    let cancelled = false;
+
+    const pollOnce = async () => {
+      const updates = await Promise.all(
+        ids.map(async (jobId) => {
+          try {
+            const res = await commanderFetch(
+              `/api/commander/exports?venue_id=${encodeURIComponent(venueId)}&job_id=${encodeURIComponent(jobId)}`
+            );
+            const json = await readJson(res);
+            if (!res.ok || apiFailed(res, json)) return null;
+            return apiData(json).job || apiData(json).export || json?.job || null;
+          } catch {
+            return null;
+          }
+        })
+      );
+      if (cancelled) return;
+      const byId = new Map(updates.filter((j) => j?.id).map((j) => [j.id, j]));
+      if (byId.size === 0) return;
+      setExportsList((prev) => prev.map((row) => (byId.has(row.id) ? { ...row, ...byId.get(row.id) } : row)));
+    };
+
+    const timerId = setInterval(pollOnce, 2000);
+    return () => {
+      cancelled = true;
+      clearInterval(timerId);
+    };
+  }, [venueId, activePollIdsKey]);
+
   const closeOptions = useCallback(() => {
     setShowOptions(null);
     const trigger = optionsTrigger.current;
@@ -277,6 +330,18 @@ export default function ExportsHub() {
   }, []);
 
   const openOptionsModal = (exportType, trigger) => {
+    if (staffRole && !canRoleExportType(staffRole, exportType)) {
+      const label = EXPORT_TYPES.find((et) => et.value === exportType)?.label || 'Export';
+      setPermissionDenied({
+        exportType,
+        label,
+        message: isSensitiveExportType(exportType)
+          ? 'Manager Or Owner Role Required To Export Sensitive Financial, Tax, Or Audit Datasets.'
+          : 'Your Role Does Not Have Permission To Export This Dataset.',
+      });
+      return;
+    }
+    setPermissionDenied(null);
     optionsTrigger.current = trigger || null;
     setPreset('all');
     setDateFrom('');
@@ -372,6 +437,11 @@ export default function ExportsHub() {
         const text = createdJob?.status === 'failed'
           ? (createdJob.error_message || 'Export Processing Failed')
           : extractErrorMsg(json, `Export Failed (${res.status})`);
+        if (res.status === 403 || json?.code === 'EXPORT_PERMISSION_DENIED') {
+          setPermissionDenied({ exportType, label, message: text });
+          if (!overrides) closeOptions();
+          return;
+        }
         if (createdJob?.id) {
           // The failed job is now in Recent Exports with its reason and a Retry.
           setMessage({ type: 'error', text });
@@ -677,12 +747,36 @@ export default function ExportsHub() {
           </div>
         ) : (
           <div className={styles.page}>
+            {permissionDenied && (
+              <div
+                role="alert"
+                data-export-permission-denied=""
+                className="rounded-2xl bg-[#2A0A0A] border border-[#EF4444]/60 p-4 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-[#FCA5A5]">
+                    Export Permission Denied: {permissionDenied.label}
+                  </p>
+                  <p className="text-xs text-[#F2F7FF] mt-0.5">{permissionDenied.message}</p>
+                </div>
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setPermissionDenied(null)}
+                  className="min-h-[44px] px-3 text-xs font-semibold shrink-0"
+                >
+                  Dismiss
+                </SatinButton>
+              </div>
+            )}
+
             {/* 1. Pick a dataset */}
             <section className={styles.panel} data-tour="exp-create" aria-label="Export A Dataset">
               <h2 className={styles.title}>Export A Dataset</h2>
               <div className={styles.tileGrid}>
                 {EXPORT_TYPES.map(et => {
                   const busy = creatingType === et.value;
+                  const restricted = Boolean(staffRole && !canRoleExportType(staffRole, et.value));
                   return (
                     <button
                       key={et.value}
@@ -690,11 +784,19 @@ export default function ExportsHub() {
                       onClick={(e) => openOptionsModal(et.value, e.currentTarget)}
                       disabled={busyCreating}
                       data-export-type={et.value}
+                      data-export-restricted={restricted ? 'true' : undefined}
                       className={styles.tile}
                     >
                       <ExportArt art={et.art} />
                       <span className="min-w-0">
-                        <span className={styles.tileName}>{et.label}</span>
+                        <span className={styles.tileName}>
+                          {et.label}
+                          {restricted && (
+                            <span className="ml-2 px-2 py-0.5 rounded-full text-xs font-semibold bg-[#2A0A0A] border border-[#EF4444]/50 text-[#FCA5A5]">
+                              Restricted
+                            </span>
+                          )}
+                        </span>
                         <span className={styles.tileDesc}>{et.desc}</span>
                       </span>
                       <span className={styles.tileGo} aria-hidden="true">
@@ -725,6 +827,10 @@ export default function ExportsHub() {
                     const isRetrying = retryingId === exp.id;
                     const createdKey = exp.created_at ? businessDateKey(new Date(exp.created_at)) : '';
                     const capped = exp.row_limit_reached === true || Number(exp.row_count) >= EXPORT_ROW_CAP;
+                    const stageInfo = exportStageForProgress(exp.status, exp.progress);
+                    const stageLabel = exp.stage_label || stageInfo.label;
+                    const progressPct = stageInfo.progress;
+                    const isRunning = state === 'pending' || state === 'processing';
                     return (
                       <div key={exp.id} className={styles.row} data-export-row={state}>
                         <ExportArt art={meta?.art || 'exports'} small />
@@ -737,6 +843,27 @@ export default function ExportsHub() {
                             {` • ${exportRangeLabel(exp.date_from, exp.date_to)}`}
                             {createdKey ? ` • Created ${formatDateKey(createdKey, { month: 'short', day: 'numeric', year: 'numeric' })}` : ''}
                           </p>
+                          {isRunning && (
+                            <div className="mt-2 space-y-1" data-export-progress={exp.id}>
+                              <div className="flex items-center justify-between gap-2 text-xs text-[#86DAFF]">
+                                <span>{stageLabel}</span>
+                                <span className="font-mono tabular-nums">{progressPct}%</span>
+                              </div>
+                              <div
+                                role="progressbar"
+                                aria-valuemin={0}
+                                aria-valuemax={100}
+                                aria-valuenow={progressPct}
+                                aria-label={`${name} Export Progress`}
+                                className="w-full h-2 rounded-full bg-[#040D18] border border-[#2A4560] overflow-hidden"
+                              >
+                                <div
+                                  className="h-full bg-[#0C55C0] transition-all duration-300"
+                                  style={{ width: `${progressPct}%` }}
+                                />
+                              </div>
+                            </div>
+                          )}
                           {state === 'failed' && exp.error_message && (
                             <p className={`${styles.rowNote} text-[#FCA5A5]`}>{exp.error_message}</p>
                           )}

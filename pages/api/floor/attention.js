@@ -3,12 +3,14 @@
  * GET /api/commander/floor/attention[?handoff=1]
  *
  * Every Needs Attention feed for the caller's room in one answer:
- *   { success: true, feeds: { calls, dealers, moves, tablets, clocks }, generated_at }
+ *   { success: true, feeds: { calls, dealers, moves, tablets, clocks }, anomaly_alerts?, system_alerts?, generated_at }
  * where each feed present is { rows } or { unavailable: true }. A feed is
  * present only when the caller's role and the room's plan may open its pages
  * (the filter the launcher applied client-side) and the room has not switched
- * it off in Settings. handoff=1 is the Shift Handoff view (every open call,
- * not only unclaimed urgent ones).
+ * it off in Settings. Manager / GM / owner / admin sessions also receive
+ * real-time high-severity anomaly alerts and missed-heartbeat critical alerts.
+ * handoff=1 is the Shift Handoff view (every open call, not only unclaimed
+ * urgent ones).
  *
  * Auth: STAFF (guardStaff + venue scoping). Read-only.
  */

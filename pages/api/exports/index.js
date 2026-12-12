@@ -24,8 +24,15 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { readAllPages, sortRows, EXPORT_ROW_LIMIT } from '../../../src/lib/commander/pagedRead';
+import { readAllPages, EXPORT_ROW_LIMIT } from '../../../src/lib/commander/pagedRead';
 import { uploadExportFile, purgeExpiredExportObjects } from '../../../src/lib/commander/exportStorage';
+import {
+  evaluateExportPermission,
+  exportStageForProgress,
+  runChunkedExport,
+  trackPageQuery,
+  writeExportAuditRecord,
+} from '../../../src/lib/commander/asyncExportRunner';
 
 let _supabase = null;
 function getSupabase() {
@@ -93,8 +100,12 @@ function decorateExportRow(row) {
   if (!row) return row;
   // Neither the old base64 payload nor the Storage object path leaves the server.
   const { file_url: _omitted, storage_path: _storagePath, ...safe } = row;
+  const stageInfo = exportStageForProgress(safe.status, safe.progress);
   return {
     ...safe,
+    progress: stageInfo.progress,
+    stage: stageInfo.stage,
+    stage_label: stageInfo.label,
     download_url: safe.status === 'completed' ? `/api/commander/exports/${safe.id}/download` : null,
   };
 }
@@ -120,10 +131,36 @@ async function handler(req, res) {
 
 async function listExports(req, res, staff) {
   try {
-    const { venue_id, status, limit: rawLimit = '25' } = req.query;
-    const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 25, 1), 100);
+    const { venue_id, job_id, status, limit: rawLimit = '25' } = req.query;
 
     if (venue_id && denyCrossVenue(res, staff, { venue_id }, 'Venue')) return;
+
+    // Poll a single export job's live chunked progress (`GET /api/exports?job_id=<id>`).
+    if (job_id !== undefined && job_id !== null && String(job_id).trim() !== '') {
+      const normalizedJobId = String(job_id).trim();
+      if (normalizedJobId.length > 80) {
+        return res.status(400).json({ success: false, error: 'Invalid Export Job ID' });
+      }
+      const { data: job, error: jobErr } = await getSupabase()
+        .from('commander_export_jobs')
+        .select(EXPORT_LIST_COLUMNS)
+        .eq('id', normalizedJobId)
+        .maybeSingle();
+      if (jobErr) throw jobErr;
+      if (!job) {
+        return res.status(404).json({ success: false, error: 'Export Job Not Found' });
+      }
+      if (denyCrossVenue(res, staff, job, 'Export Job')) return;
+      const safeJob = decorateExportRow(job);
+      return res.status(200).json({
+        success: true,
+        data: { job: safeJob, export: safeJob },
+        job: safeJob,
+        export: safeJob,
+      });
+    }
+
+    const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 25, 1), 100);
     const targetVenueId = venue_id || staff.venue_id;
 
     let query = getSupabase()
@@ -209,6 +246,28 @@ async function createExport(req, res, staff) {
       return res.status(400).json({ success: false, error: 'Unsupported Export Type' });
     }
 
+    const perm = evaluateExportPermission(staff, export_type);
+    if (!perm.allowed) {
+      await writeExportAuditRecord({
+        sb: getSupabase(),
+        auditLog: logAction,
+        onWriteResult: noteWrite,
+        action: 'export_permission_denied',
+        status: 'failure',
+        venueId: venue_id,
+        staff,
+        exportType: export_type,
+        format: String(format || 'csv').toLowerCase(),
+        errorMessage: perm.error,
+        req,
+      });
+      return res.status(403).json({
+        success: false,
+        code: perm.code,
+        error: perm.error,
+      });
+    }
+
     const normalizedFormat = String(format || 'csv').toLowerCase();
     if (!VALID_FORMATS.includes(normalizedFormat)) {
       return res.status(400).json({ success: false, error: 'Format Must Be CSV Or JSON' });
@@ -237,6 +296,7 @@ async function createExport(req, res, staff) {
         filters: filters || {},
         format: normalizedFormat,
         status: 'pending',
+        progress: 0,
         expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
       })
       .select(EXPORT_LIST_COLUMNS)
@@ -255,11 +315,17 @@ async function createExport(req, res, staff) {
       actorType: 'staff',
       targetType: 'export',
       targetId: exportJob.id,
-      metadata: { export_type, format: normalizedFormat },
+      metadata: {
+        export_type,
+        format: normalizedFormat,
+        actor_role: staff.role || null,
+        date_from: date_from || null,
+        date_to: date_to || null,
+      },
       req,
     });
 
-    await processExport(exportJob.id);
+    await processExport(exportJob.id, staff, req);
 
     // Best effort: remove this room's expired export files now as well as on
     // the hourly purge run. A failure here never fails the new export.
@@ -300,35 +366,8 @@ async function createExport(req, res, staff) {
   }
 }
 
-async function processExport(exportId) {
-  const sb = getSupabase();
-  try {
-    noteWrite(await sb
-      .from('commander_export_jobs')
-      .update({ status: 'processing', started_at: new Date().toISOString() })
-      .eq('id', exportId), 'exports/index:commander_export_jobs.update');
-
-    const { data: job, error: jobErr } = await sb
-      .from('commander_export_jobs')
-      .select('*')
-      .eq('id', exportId)
-      .maybeSingle();
-    if (jobErr) throw jobErr;
-
-    if (!job) return;
-
-    // From / To are venue business days, rollover hour included: the same
-    // window Close Day and the reports use (r3 sweep 2026-12-11; was midnight).
-    const { timeZone: tz, rolloverHour } = await fetchVenueBusinessContext(sb, job.venue_id);
-    const { fromTs, toTs } = exportDateBounds(job.date_from, job.date_to, tz, rolloverHour);
-
-    const orderColumn = EXPORT_ORDER_COLUMNS[job.export_type];
-    if (!orderColumn) {
-      throw new Error(`Unsupported Export Type: ${job.export_type}`);
-    }
-
-    // A fresh filtered query for each page (a Supabase builder runs once).
-    const buildSourceQuery = () => {
+function buildExportSourceQueryFactory(sb, job, fromTs, toTs) {
+  return () => {
     let query;
     switch (job.export_type) {
       case 'players':
@@ -435,15 +474,37 @@ async function processExport(exportId) {
         throw new Error(`Unsupported Export Type: ${job.export_type}`);
     }
     return query;
-    };
+  };
+}
 
-    const primary = await readAllPages(buildSourceQuery, { maxRows: EXPORT_ROW_LIMIT });
-    let data = sortRows(primary.rows, [[orderColumn, 'desc'], ['id', 'desc']]);
-    let rowLimitReached = primary.truncated;
+async function processExport(exportId, staff = null, req = null) {
+  const sb = getSupabase();
+  let cachedBounds = null;
+  const resolveBounds = async (job) => {
+    if (!cachedBounds) {
+      const { timeZone: tz, rolloverHour } = await fetchVenueBusinessContext(sb, job.venue_id);
+      cachedBounds = exportDateBounds(job.date_from, job.date_to, tz, rolloverHour);
+    }
+    return cachedBounds;
+  };
 
-    // Sessions are check-in sessions AND seat-time (time billing) sessions;
-    // the export used to hold only check-ins (QA 2026-12-07).
-    if (job.export_type === 'sessions') {
+  return runChunkedExport({
+    sb,
+    exportId,
+    staff,
+    req,
+    maxRows: EXPORT_ROW_LIMIT,
+    resolveOrderColumn: (job) => EXPORT_ORDER_COLUMNS[job.export_type] || null,
+    readPrimary: async (job, onChunk) => {
+      const { fromTs, toTs } = await resolveBounds(job);
+      const primaryQuery = trackPageQuery(buildExportSourceQueryFactory(sb, job, fromTs, toTs), onChunk);
+      return readAllPages(primaryQuery, { maxRows: EXPORT_ROW_LIMIT });
+    },
+    readSecondary: async (job, onChunk) => {
+      // Sessions are check-in sessions AND seat-time (time billing) sessions;
+      // the export used to hold only check-ins (QA 2026-12-07).
+      if (job.export_type !== 'sessions') return null;
+      const { fromTs, toTs } = await resolveBounds(job);
       const buildTableSessionQuery = () => {
         let tsQuery = sb
           .from('commander_table_sessions')
@@ -454,49 +515,19 @@ async function processExport(exportId) {
         if (job.date_to) tsQuery = tsQuery.lte('started_at', toTs);
         return tsQuery;
       };
-      const tableSessions = await readAllPages(buildTableSessionQuery, { maxRows: EXPORT_ROW_LIMIT });
-      data = mergeSessionExportRows(data, tableSessions.rows);
-      rowLimitReached = rowLimitReached || tableSessions.truncated;
-      if (data.length > EXPORT_ROW_LIMIT) {
-        data = data.slice(0, EXPORT_ROW_LIMIT);
-        rowLimitReached = true;
-      }
-    }
-
-    const isJson = job.format === 'json';
-    const fileContent = isJson ? JSON.stringify(data, null, 2) : convertToCSV(data);
-    const fileBytes = Buffer.byteLength(fileContent, 'utf8');
-    // An empty export has nothing to store; the download route answers it
-    // with an empty file.
-    const storagePath = fileBytes > 0
-      ? await uploadExportFile(sb, { venueId: job.venue_id, jobId: job.id, format: job.format, content: fileContent })
-      : null;
-
-    noteWrite(await sb
-      .from('commander_export_jobs')
-      .update({
-        status: 'completed',
-        completed_at: new Date().toISOString(),
-        file_url: null,
-        storage_path: storagePath,
-        row_limit_reached: rowLimitReached,
-        file_size: fileBytes,
-        row_count: data.length,
-        progress: 100,
-        error_message: null,
-      })
-      .eq('id', exportId), 'exports/index:commander_export_jobs.update');
-  } catch (error) {
-    try { reportApiError(error); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
-    console.warn('Process export error:', error);
-    noteWrite(await sb
-      .from('commander_export_jobs')
-      .update({
-        status: 'failed',
-        error_message: error?.message || 'Export Processing Failed',
-      })
-      .eq('id', exportId), 'exports/index:commander_export_jobs.update');
-  }
+      const secondaryQuery = trackPageQuery(buildTableSessionQuery, onChunk);
+      return readAllPages(secondaryQuery, { maxRows: EXPORT_ROW_LIMIT });
+    },
+    mergeRows: (primaryRows, secondaryRows) => mergeSessionExportRows(primaryRows, secondaryRows),
+    formatContent: (data, job) => (job.format === 'json' ? JSON.stringify(data, null, 2) : convertToCSV(data)),
+    uploadFile: uploadExportFile,
+    onWriteResult: noteWrite,
+    auditLog: logAction,
+    onError: (error) => {
+      try { reportApiError(error); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+      console.warn('Process export error:', error);
+    },
+  });
 }
 
 /** One sessions export: check-in sessions and time-billing sessions, newest first. */
