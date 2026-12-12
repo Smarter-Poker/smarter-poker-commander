@@ -14,7 +14,7 @@ import { resolveAdminScope, isVenueAllowedInScope } from '../../../src/lib/comma
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isDateKey, businessDayRange, DEFAULT_TIME_ZONE } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -78,9 +78,9 @@ export default async function handler(req, res) {
       });
     }
 
-    const tz = !wantsAllVenues
-      ? await fetchVenueTimeZone(supabase, venue_id)
-      : DEFAULT_TIME_ZONE;
+    const { timeZone: tz, rolloverHour } = !wantsAllVenues
+      ? await fetchVenueBusinessContext(supabase, venue_id)
+      : { timeZone: DEFAULT_TIME_ZONE, rolloverHour: 0 };
 
     let query = supabase
       .from('commander_audit_logs')
@@ -107,11 +107,11 @@ export default async function handler(req, res) {
     }
 
     if (dateFrom && isDateKey(String(dateFrom))) {
-      const { start } = businessDayRange(String(dateFrom), tz);
+      const { start } = businessDayRange(String(dateFrom), tz, rolloverHour);
       query = query.gte('created_at', start);
     }
     if (dateTo && isDateKey(String(dateTo))) {
-      const { end } = businessDayRange(String(dateTo), tz);
+      const { end } = businessDayRange(String(dateTo), tz, rolloverHour);
       query = query.lte('created_at', end);
     }
 

@@ -111,7 +111,11 @@ export async function freshConnection(supabase, providerImpl, row, now = Date.no
 }
 
 export async function readVenueName(supabase, venueId) {
-  const { data } = await supabase.from('poker_venues').select('name').eq('id', venueId).maybeSingle();
+  const { data, error } = await supabase.from('poker_venues').select('name').eq('id', venueId).maybeSingle();
+  if (error) {
+    console.warn('[accountingServer] Venue name lookup failed:', error.message || error);
+    return 'Poker Room';
+  }
   return data?.name ? String(data.name) : 'Poker Room';
 }
 

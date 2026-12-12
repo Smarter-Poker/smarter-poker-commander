@@ -226,19 +226,26 @@ export default function CurrencyReportsPanel({ venueId, date = 'today', variant 
   const load = useCallback(async (signal) => {
     if (!venueId) return;
     const opts = signal ? { signal } : {};
-    const [dayRes, openRes] = await Promise.all([
-      commanderFetch(`/api/commander/reports/title31?venue_id=${encodeURIComponent(venueId)}&date=${encodeURIComponent(date || 'today')}`, opts).catch(() => null),
-      commanderFetch(`/api/commander/reports/ctr-filings?venue_id=${encodeURIComponent(venueId)}&status=open`, opts).catch(() => null),
-    ]);
-    if (signal?.aborted) return;
-    const [dayJson, openJson] = await Promise.all([
-      dayRes ? readJson(dayRes).catch(() => null) : null,
-      openRes ? readJson(openRes).catch(() => null) : null,
-    ]);
-    if (signal?.aborted) return;
-    setDay(dayRes && !apiFailed(dayRes, dayJson) ? readTitle31Day(dayJson) : null);
-    setOpen(openRes && !apiFailed(openRes, openJson) ? readCtrFilings(openJson) : null);
-    setLoading(false);
+    try {
+      const [dayRes, openRes] = await Promise.all([
+        commanderFetch(`/api/commander/reports/title31?venue_id=${encodeURIComponent(venueId)}&date=${encodeURIComponent(date || 'today')}`, opts)
+          .catch((err) => { if (err?.name === 'AbortError') throw err; return null; }),
+        commanderFetch(`/api/commander/reports/ctr-filings?venue_id=${encodeURIComponent(venueId)}&status=open`, opts)
+          .catch((err) => { if (err?.name === 'AbortError') throw err; return null; }),
+      ]);
+      if (signal?.aborted) return;
+      const [dayJson, openJson] = await Promise.all([
+        dayRes ? readJson(dayRes) : null,
+        openRes ? readJson(openRes) : null,
+      ]);
+      if (signal?.aborted) return;
+      setDay(dayRes && !apiFailed(dayRes, dayJson) ? readTitle31Day(dayJson) : null);
+      setOpen(openRes && !apiFailed(openRes, openJson) ? readCtrFilings(openJson) : null);
+      setLoading(false);
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      if (!signal?.aborted) setLoading(false);
+    }
   }, [venueId, date]);
 
   // A new day or venue shows Loading; a refresh of the same day keeps what is
@@ -247,7 +254,10 @@ export default function CurrencyReportsPanel({ venueId, date = 'today', variant 
 
   useEffect(() => {
     const controller = new AbortController();
-    load(controller.signal).catch(() => setLoading(false));
+    load(controller.signal).catch((err) => {
+      if (err?.name === 'AbortError' || controller.signal.aborted) return;
+      setLoading(false);
+    });
     return () => controller.abort();
   }, [load, refreshKey, reload]);
 

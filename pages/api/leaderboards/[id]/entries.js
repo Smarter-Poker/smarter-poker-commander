@@ -11,7 +11,9 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { businessDayRange } from '../../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
+import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
+import { runInBatches } from '../../../../src/lib/commander/batchAsync';
 import { comparableHandScore } from '../../../../src/lib/commander/handScore';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { entryIdentity, profileKey, memberKey, parsePlayerKey } from '../../../../src/lib/commander/playerIdentity';
@@ -498,12 +500,12 @@ async function deleteEntry(req, res, leaderboardId, staff) {
  */
 async function calculateAllEntries(req, res, leaderboard) {
   try {
-    const boardTimeZone = await fetchVenueTimeZone(getSupabase(), leaderboard.venue_id);
+    const { timeZone: boardTimeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), leaderboard.venue_id);
     const periodStart = leaderboard.start_date
-      ? businessDayRange(String(leaderboard.start_date).slice(0, 10), boardTimeZone)?.start
+      ? businessDayRange(String(leaderboard.start_date).slice(0, 10), boardTimeZone, rolloverHour)?.start
       : null;
     const periodEnd = leaderboard.end_date
-      ? businessDayRange(String(leaderboard.end_date).slice(0, 10), boardTimeZone)?.end
+      ? businessDayRange(String(leaderboard.end_date).slice(0, 10), boardTimeZone, rolloverHour)?.end
       : null;
 
     const minHours = Number(leaderboard.min_hours || 0);
@@ -803,23 +805,31 @@ async function updateRankings(leaderboardId) {
   const { error: rpcErr } = await getSupabase().rpc('update_leaderboard_rankings', { lb_id: leaderboardId });
   if (!rpcErr) return;
 
-  const { data: entries, error: entriesErr } = await getSupabase()
-    .from('commander_leaderboard_entries')
-    .select('id, score')
-    .eq('leaderboard_id', leaderboardId)
-    .order('score', { ascending: false });
-
-  if (entriesErr) {
-    console.error('[leaderboards/entries] updateRankings query error:', entriesErr.message || entriesErr);
+  let entries = [];
+  try {
+    const paged = await readAllPages(
+      () => getSupabase()
+        .from('commander_leaderboard_entries')
+        .select('id, score')
+        .eq('leaderboard_id', leaderboardId),
+      { maxRows: 50000 }
+    );
+    entries = sortRows(paged.rows, [['score', 'desc'], ['id', 'asc']]);
+  } catch (entriesErr) {
+    console.error('[leaderboards/entries] updateRankings query error:', entriesErr?.message || entriesErr);
     return;
   }
 
-  if (!entries || entries.length === 0) return;
+  if (entries.length === 0) return;
 
-  for (let i = 0; i < entries.length; i++) {
-    noteWrite(await getSupabase()
-      .from('commander_leaderboard_entries')
-      .update({ rank: i + 1 })
-      .eq('id', entries[i].id), 'leaderboards/[id]/entries:commander_leaderboard_entries.update');
-  }
+  await runInBatches(
+    entries.map((entry, idx) => ({ id: entry.id, rank: idx + 1 })),
+    10,
+    async ({ id, rank }) => {
+      noteWrite(await getSupabase()
+        .from('commander_leaderboard_entries')
+        .update({ rank })
+        .eq('id', id), 'leaderboards/[id]/entries:commander_leaderboard_entries.update');
+    }
+  );
 }

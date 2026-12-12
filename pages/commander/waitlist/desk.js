@@ -1,4 +1,3 @@
-import { floorOperationKey, finishFloorOperation } from '../../../src/lib/commander/floorOperationKey';
 import { CLUB_CHANGED, useConfirmationClub } from '../../../src/lib/commander/clubConfirmation';
 /**
  * Waitlist Desk View - The Board
@@ -23,8 +22,6 @@ import {
 import dynamic from 'next/dynamic';
 import { getVenueId, getStaffData, getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
-import { resilientWrite } from '../../../src/lib/commander/resilientWrite';
-import { pushUndoAction } from '../../../src/lib/commander/undoBus';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { titleCase } from '../../../src/lib/commander/formatters';
 import { lighten, darken } from '../../../src/lib/commander/colorUtils';
@@ -35,7 +32,7 @@ import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { parseGameLabel, deskGameAvailability, gameLabelFromParts } from '../../../src/lib/commander/waitlistGameChoices';
 import { usePublicWaitlistDetails } from '../../../src/hooks/usePublicWaitlistAccess';
-import { apiData } from '../../../src/lib/commander/apiShape';
+import { apiData, readJson } from '../../../src/lib/commander/apiShape';
 import { isSamePlayer } from '../../../src/lib/commander/playerIdentity';
 import { groupWaitMinutes } from '../../../src/lib/commander/waitEstimate';
 
@@ -226,6 +223,15 @@ export default function WaitlistDesk() {
   const [mustMoveData, setMustMoveData] = useState(null);
   const [moveLoading, setMoveLoading] = useState(null);
   const [actionLock, setActionLock] = useState(null);
+  const actionLockRef = useRef(null);
+  const moveLoadingRef = useRef(null);
+  const renameGameRef = useRef(false);
+  const addGameRef = useRef(false);
+  const removeGameRef = useRef(false);
+  const setDeskActionLock = useCallback((val) => {
+    actionLockRef.current = val;
+    setActionLock(val);
+  }, []);
   const [toast, setToast] = useState(null);
 
   // Search & Source Filter
@@ -273,11 +279,15 @@ export default function WaitlistDesk() {
     (async () => {
       try {
         const [setRes, gtRes] = await Promise.all([
-          commanderFetch('/api/commander/settings', { signal: controller.signal }).catch(() => null),
-          commanderFetch('/api/commander/game-types', { signal: controller.signal }).catch(() => null)
+          commanderFetch('/api/commander/settings', { signal: controller.signal })
+            .catch((err) => { if (err?.name === 'AbortError') throw err; return null; }),
+          commanderFetch('/api/commander/game-types', { signal: controller.signal })
+            .catch((err) => { if (err?.name === 'AbortError') throw err; return null; })
         ]);
+        if (controller.signal.aborted) return;
         if (setRes) {
-          const json = await setRes.json().catch(() => ({}));
+          const json = (await readJson(setRes)) || {};
+          if (controller.signal.aborted) return;
           const settingsPayload = apiData(json);
           if (json.success && settingsPayload.desk_customization) {
             const { normalizeSdColors, DESK_COLOR_KEYS } = await import('../../../src/lib/commander/sdPaletteRuntime');
@@ -290,7 +300,8 @@ export default function WaitlistDesk() {
           if (json.success) setVenueProfile(settingsPayload.venue_profile || null);
         }
         if (gtRes) {
-          const gtJson = await gtRes.json().catch(() => ({}));
+          const gtJson = (await readJson(gtRes)) || {};
+          if (controller.signal.aborted) return;
           const gtPayload = apiData(gtJson);
           const list = Array.isArray(gtJson.data)
             ? gtJson.data
@@ -363,6 +374,7 @@ export default function WaitlistDesk() {
 
   const fetchData = useCallback(async (signal) => {
     const request = ++requestNumber.current;
+    const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
     try {
       const staffData = getStaffData();
       const vid = staffData?.venue_id || '';
@@ -371,16 +383,18 @@ export default function WaitlistDesk() {
         setLoading(false);
         return;
       }
-      const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
       const [tabRes, wlRes, mmRes] = await Promise.all([
-        commanderFetch(`/api/commander/tables?venue_id=${vid}`, fetchOpts).catch(() => null),
-        commanderFetch(`/api/commander/waitlist?venue_id=${vid}&include_call_delivery=1&include_all_active=1`, fetchOpts).catch(() => null),
-        commanderFetch(`/api/commander/games/must-move-status?venue_id=${vid}`, fetchOpts).catch(() => null)
+        commanderFetch(`/api/commander/tables?venue_id=${vid}`, fetchOpts)
+          .catch((err) => { if (err?.name === 'AbortError') throw err; return null; }),
+        commanderFetch(`/api/commander/waitlist?venue_id=${vid}&include_call_delivery=1&include_all_active=1`, fetchOpts)
+          .catch((err) => { if (err?.name === 'AbortError') throw err; return null; }),
+        commanderFetch(`/api/commander/games/must-move-status?venue_id=${vid}`, fetchOpts)
+          .catch((err) => { if (err?.name === 'AbortError') throw err; return null; })
       ]);
 
-      const tabJson = tabRes ? await tabRes.json().catch(() => ({})) : { success: false };
-      const wlJson = wlRes ? await wlRes.json().catch(() => ({})) : { success: false };
-      const mmJson = mmRes ? await mmRes.json().catch(() => ({})) : { success: false };
+      const tabJson = tabRes ? ((await readJson(tabRes)) || { success: false }) : { success: false };
+      const wlJson = wlRes ? ((await readJson(wlRes)) || { success: false }) : { success: false };
+      const mmJson = mmRes ? ((await readJson(mmRes)) || { success: false }) : { success: false };
 
       if (request !== requestNumber.current || fetchOpts.signal?.aborted) return;
       if ([401, 403].includes(wlRes?.status)) {
@@ -428,7 +442,7 @@ export default function WaitlistDesk() {
         setLoadError('Network Error Loading Waitlist Desk');
       }
     } finally {
-      if (request === requestNumber.current) setLoading(false);
+      if (request === requestNumber.current && !fetchOpts.signal?.aborted) setLoading(false);
     }
   }, []);
 
@@ -528,8 +542,8 @@ export default function WaitlistDesk() {
   // ── ACTION HANDLERS (All parse JSON BEFORE checking !res.ok) ─────
   const handleCall = async (entry) => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
-    if (actionLock) return;
-    setActionLock(entry.id);
+    if (actionLock || actionLockRef.current) return;
+    setDeskActionLock(entry.id);
     setCallLoading(entry.id);
     setSelectedPlayer(null);
     try {
@@ -570,7 +584,7 @@ export default function WaitlistDesk() {
       await fetchData();
     } finally {
       setCallLoading(null);
-      setActionLock(null);
+      setDeskActionLock(null);
     }
   };
   handleCallRef.current = handleCall;
@@ -578,8 +592,8 @@ export default function WaitlistDesk() {
   const retryText = async (entry) => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
     const delivery = entry.call_delivery;
-    if (actionLock || !delivery?.retryable || !delivery.retry_key) return;
-    setActionLock(entry.id);
+    if (actionLock || actionLockRef.current || !delivery?.retryable || !delivery.retry_key) return;
+    setDeskActionLock(entry.id);
     const setRetryOutcome = status => setWaitlists(rows => rows.map(row => row.id === entry.id &&
       row.call_delivery?.notification_id === delivery.notification_id
       ? { ...row, call_delivery: { ...delivery, sms_status: status, retryable: false } } : row));
@@ -599,14 +613,14 @@ export default function WaitlistDesk() {
       showBanner('none', 'Text Retry Status Unknown');
     } finally {
       await fetchData();
-      setActionLock(null);
+      setDeskActionLock(null);
     }
   };
 
   const handleHoldExtend = async (entry, extraMinutes = 5) => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
-    if (actionLock || !entry.call_expires_at) return;
-    setActionLock(entry.id);
+    if (actionLock || actionLockRef.current || !entry.call_expires_at) return;
+    setDeskActionLock(entry.id);
     try {
       const res = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
         method: 'PATCH',
@@ -626,14 +640,14 @@ export default function WaitlistDesk() {
       console.warn('Hold error:', err);
       showBanner('none', 'Network Error Extending Hold');
     } finally {
-      setActionLock(null);
+      setDeskActionLock(null);
     }
   };
 
   const handleNoShow = async (entry) => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
-    if (actionLock) return;
-    setActionLock(entry.id);
+    if (actionLock || actionLockRef.current) return;
+    setDeskActionLock(entry.id);
     setSelectedPlayer(null);
     try {
       const res = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
@@ -653,14 +667,14 @@ export default function WaitlistDesk() {
       console.warn('No-show error:', err);
       showBanner('none', 'Network Error Marking No-Show');
     } finally {
-      setActionLock(null);
+      setDeskActionLock(null);
     }
   };
 
   const handleUndoNoShow = async (entry) => {
-    if (!entry?.id || actionLock) return;
+    if (!entry?.id || actionLock || actionLockRef.current) return;
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
-    setActionLock(entry.id);
+    setDeskActionLock(entry.id);
     try {
       const res = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
         method: 'PATCH',
@@ -682,7 +696,7 @@ export default function WaitlistDesk() {
       showBanner('none', 'Restore Unconfirmed. Refresh The Waitlist.');
       await fetchData();
     } finally {
-      setActionLock(null);
+      setDeskActionLock(null);
     }
   };
 
@@ -698,10 +712,10 @@ export default function WaitlistDesk() {
 
   const handleSeat = async (entry, tableObj, seatNumber, { moveExisting = false } = {}) => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
-    if (actionLock) return;
+    if (actionLock || actionLockRef.current) return;
     const tableNumber = typeof tableObj === 'object' ? tableObj.table_number : tableObj;
     const tableId = typeof tableObj === 'object' ? tableObj.id : undefined;
-    setActionLock(entry.id);
+    setDeskActionLock(entry.id);
     try {
       const res = await commanderFetch('/api/commander/waitlist/seat', {
         method: 'POST',
@@ -762,14 +776,14 @@ export default function WaitlistDesk() {
       showBanner('none', message);
       await fetchData();
     } finally {
-      setActionLock(null);
+      setDeskActionLock(null);
     }
   };
 
   const handlePass = async (entry) => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
-    if (actionLock) return;
-    setActionLock(entry.id);
+    if (actionLock || actionLockRef.current) return;
+    setDeskActionLock(entry.id);
     setSelectedPlayer(null);
     try {
       const res = await commanderFetch(`/api/commander/waitlist/${entry.id}/pass`, {
@@ -794,14 +808,14 @@ export default function WaitlistDesk() {
       setToast({ type: 'error', text: 'Action Failed: Pass. Please Try Again.' });
       await fetchData();
     } finally {
-      setActionLock(null);
+      setDeskActionLock(null);
     }
   };
 
   const handleRemove = async (entry) => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
-    if (actionLock) return;
-    setActionLock(entry.id);
+    if (actionLock || actionLockRef.current) return;
+    setDeskActionLock(entry.id);
     setSelectedPlayer(null);
     try {
       const res = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
@@ -816,6 +830,7 @@ export default function WaitlistDesk() {
       }
       setWaitlists(prev => prev.filter(e => e.id !== entry.id));
       busEmit.screenShake('light');
+      const { pushUndoAction } = await import('../../../src/lib/commander/undoBus');
       pushUndoAction({
         label: `Removed ${titleCase(entry.player_name)} From ${String(entry.game_type || 'Waitlist').toUpperCase()} ${entry.stakes || ''}`.trim(),
         detail: 'Tap Undo Within 15s To Restore To Waitlist',
@@ -823,6 +838,7 @@ export default function WaitlistDesk() {
           if (!club.current()) { setToast({ type: 'error', text: CLUB_CHANGED }); return false; }
           // The remove is a soft remove, so Undo puts the SAME row back:
           // original join time and place in line, not a new entry at the back.
+          const { resilientWrite } = await import('../../../src/lib/commander/resilientWrite');
           const restore = await resilientWrite(
             `/api/commander/waitlist/${entry.id}`,
             { method: 'PATCH', body: { status: 'waiting', expected_status: 'removed' } },
@@ -847,14 +863,14 @@ export default function WaitlistDesk() {
       setToast({ type: 'error', text: 'Action Failed: Remove. Please Try Again.' });
       await fetchData();
     } finally {
-      setActionLock(null);
+      setDeskActionLock(null);
     }
   };
 
   const handleCheckIn = async (entry) => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
-    if (actionLock) return;
-    setActionLock(entry.id);
+    if (actionLock || actionLockRef.current) return;
+    setDeskActionLock(entry.id);
     try {
       const res = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
         method: 'PATCH',
@@ -874,7 +890,7 @@ export default function WaitlistDesk() {
       console.warn(err);
       showBanner('none', 'Check-In Failed: Network Error');
     } finally {
-      setActionLock(null);
+      setDeskActionLock(null);
     }
   };
 
@@ -886,7 +902,7 @@ export default function WaitlistDesk() {
 
   const handleReorder = async (entry, direction, listInColumn) => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
-    if (actionLock || !entry?.id) return;
+    if (actionLock || actionLockRef.current || !entry?.id) return;
     if (Array.isArray(listInColumn) && direction !== 'top') {
       const idx = listInColumn.findIndex(e => e.id === entry.id);
       const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
@@ -895,7 +911,7 @@ export default function WaitlistDesk() {
       if (!sameSortTier(entry, neighbor)) return;
     }
 
-    setActionLock(entry.id);
+    setDeskActionLock(entry.id);
     try {
       const res = await commanderFetch('/api/commander/waitlist/reorder', {
         method: 'POST',
@@ -915,12 +931,13 @@ export default function WaitlistDesk() {
       console.warn('Reorder error:', err);
       showBanner('none', 'Network Error Reordering Waitlist');
     } finally {
-      setActionLock(null);
+      setDeskActionLock(null);
     }
   };
 
   const handleAddWalkIn = async (playerData, attempts) => {
     if (!club.current()) return attempts.map(({ label, id }) => ({ label, id, status: 'Failed', error: CLUB_CHANGED }));
+    const { resilientWrite } = await import('../../../src/lib/commander/resilientWrite');
     const results = await Promise.all(attempts.map(async ({ label, id }) => {
       const { gameType, stakes } = parseGameLabel(label);
       try {
@@ -955,7 +972,7 @@ export default function WaitlistDesk() {
   // ── RENAME GAME (P0-6: updates BOTH waitlist rows AND custom.gameTypes, surfacing any PATCH failure) ──
   const handleRenameGame = async () => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
-    if (!editGame) return;
+    if (!editGame || renameGameRef.current) return;
     const { oldLabel, gameType, stakes } = editGame;
     const newGameType = (gameType || '').trim().toUpperCase();
     const newStakes = (stakes || '').trim();
@@ -969,6 +986,7 @@ export default function WaitlistDesk() {
       return;
     }
 
+    renameGameRef.current = true;
     try {
       const entriesToUpdate = waitlists.filter(w =>
         (w.game_type || '').toUpperCase() === oldGameType &&
@@ -1010,11 +1028,14 @@ export default function WaitlistDesk() {
     } catch (err) {
       console.warn('Rename game error:', err);
       setToast({ type: 'error', text: 'Action Failed: Rename Game. Please Try Again.' });
+    } finally {
+      renameGameRef.current = false;
     }
   };
 
   // ── ADD GAME (P0-6: opens commander_games on existing table if table already exists) ──
   const handleAddGame = async () => {
+    if (addGameRef.current) return;
     const gt = (newGameType || '').trim().toUpperCase();
     const st = (newGameStakes || '').trim();
     const tn = (newGameTable || '').trim();
@@ -1026,75 +1047,83 @@ export default function WaitlistDesk() {
     if (tn && (!Number.isSafeInteger(tableNumber) || tableNumber < 1)) {
       return setToast({ type: 'error', text: 'Enter A Positive Whole Table Number' });
     }
-    const gameTypes = custom.gameTypes || [];
-    if (!gameTypes.includes(label) && !await saveCustomization({ ...custom, gameTypes: [...gameTypes, label] })) return;
+    addGameRef.current = true;
+    try {
+      const gameTypes = custom.gameTypes || [];
+      if (!gameTypes.includes(label) && !await saveCustomization({ ...custom, gameTypes: [...gameTypes, label] })) return;
 
-    if (tn) {
-      try {
-        if (!club.current()) throw new Error(CLUB_CHANGED);
-        let existingTable = tables.find(t => Number(t.table_number) === tableNumber);
+      if (tn) {
+        try {
+          if (!club.current()) throw new Error(CLUB_CHANGED);
+          let existingTable = tables.find(t => Number(t.table_number) === tableNumber);
 
-        if (!existingTable) {
-          const tRes = await commanderFetch('/api/commander/tables', {
+          if (!existingTable) {
+            const tRes = await commanderFetch('/api/commander/tables', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                venue_id: venueId,
+                table_number: tableNumber,
+                table_name: `Table ${tn}`,
+                game_type: gt,
+                stakes: st
+              })
+            });
+            const tJson = await tRes.json().catch(() => ({}));
+            if (tRes.ok && tJson.success) {
+              const tPayload = apiData(tJson);
+              existingTable = tPayload.table || tPayload;
+            } else {
+              throw new Error(extractApiError(tJson, `Could Not Create Table ${tn}`));
+            }
+          }
+
+          if (!existingTable?.id) throw new Error('Table Creation Unconfirmed');
+          if (!club.current()) throw new Error(CLUB_CHANGED);
+          const gRes = await commanderFetch('/api/commander/games', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               venue_id: venueId,
-              table_number: tableNumber,
-              table_name: `Table ${tn}`,
-              game_type: gt,
-              stakes: st
+              table_id: existingTable.id,
+              game_type: gt.toLowerCase(),
+              stakes: st,
+              max_players: existingTable.max_seats || 9
             })
           });
-          const tJson = await tRes.json().catch(() => ({}));
-          if (tRes.ok && tJson.success) {
-            const tPayload = apiData(tJson);
-            existingTable = tPayload.table || tPayload;
-          } else {
-            throw new Error(extractApiError(tJson, `Could Not Create Table ${tn}`));
+          const gJson = await gRes.json().catch(() => ({}));
+          if (!gRes.ok || !gJson.success) {
+            throw new Error(extractApiError(gJson, `Could Not Start Game On Table ${tn}`));
           }
+        } catch (err) {
+          setToast({ type: 'error', text: `List Saved · ${err.message || 'Table Setup Unconfirmed'}` });
+          await fetchData();
+          return;
         }
-
-        if (!existingTable?.id) throw new Error('Table Creation Unconfirmed');
-        if (!club.current()) throw new Error(CLUB_CHANGED);
-        const gRes = await commanderFetch('/api/commander/games', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            venue_id: venueId,
-            table_id: existingTable.id,
-            game_type: gt.toLowerCase(),
-            stakes: st,
-            max_players: existingTable.max_seats || 9
-          })
-        });
-        const gJson = await gRes.json().catch(() => ({}));
-        if (!gRes.ok || !gJson.success) {
-          throw new Error(extractApiError(gJson, `Could Not Start Game On Table ${tn}`));
-        }
-      } catch (err) {
-        setToast({ type: 'error', text: `List Saved · ${err.message || 'Table Setup Unconfirmed'}` });
-        await fetchData();
-        return;
       }
-    }
 
-    await fetchData();
-    setNewGameType('');
-    setNewGameStakes('');
-    setNewGameTable('');
-    setShowAddGame(false);
-    showBanner('sent', tn ? `${label} Started At Table ${tn}` : `${label} Added To Board`);
-    broadcastChange('waitlist');
-    broadcastChange('tables');
+      await fetchData();
+      setNewGameType('');
+      setNewGameStakes('');
+      setNewGameTable('');
+      setShowAddGame(false);
+      showBanner('sent', tn ? `${label} Started At Table ${tn}` : `${label} Added To Board`);
+      broadcastChange('waitlist');
+      broadcastChange('tables');
+    } finally {
+      addGameRef.current = false;
+    }
   };
 
   // ── REMOVE GAME (callback-safe ConfirmDialog, no native confirm) ──
   const handleRemoveGame = (gameLabel) => {
+    if (removeGameRef.current) return;
     requestConfirm(
       `Remove "${gameLabel}" And All Active Waitlist Entries For This Game?`,
       async () => {
+        if (removeGameRef.current) return;
         if (!club.current()) return showBanner('none', CLUB_CHANGED);
+        removeGameRef.current = true;
         try {
           const { gameType, stakes } = parseGameLabel(gameLabel);
           const entriesToDelete = waitlists.filter(w =>
@@ -1124,6 +1153,8 @@ export default function WaitlistDesk() {
         } catch (err) {
           console.warn('Remove game error:', err);
           setToast({ type: 'error', text: 'Action Failed: Remove Game. Please Try Again.' });
+        } finally {
+          removeGameRef.current = false;
         }
       },
       { confirmLabel: 'Remove Game', cancelLabel: 'Cancel', variant: 'danger' }
@@ -1133,7 +1164,7 @@ export default function WaitlistDesk() {
   // ── MOVE MUST-MOVE PLAYER FROM DESK ──
   const handleMoveMustMove = async (mmGame, targetGame) => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
-    if (moveLoading || !mmGame || !targetGame) return;
+    if (moveLoading || moveLoadingRef.current || !mmGame || !targetGame) return;
     const player = mmGame.seats?.[0];
     const targetSeat = targetGame.open_seats?.[0];
     if (!player || !targetSeat) {
@@ -1142,9 +1173,11 @@ export default function WaitlistDesk() {
     }
     const intent = { must_move_game_id: mmGame.id, target_game_id: targetGame.id, seat_id: player.id, target_seat_number: targetSeat,
       expected: { seated_at: player.seated_at || null, player_id: player.player_id || null, player_name: player.player_name || null } };
-    const requestId = floorOperationKey(venueId, 'move', intent);
+    moveLoadingRef.current = mmGame.id;
     setMoveLoading(mmGame.id);
     try {
+      const { floorOperationKey, finishFloorOperation } = await import('../../../src/lib/commander/floorOperationKey');
+      const requestId = floorOperationKey(venueId, 'move', intent);
       const res = await commanderFetch('/api/commander/games/must-move-status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1164,6 +1197,7 @@ export default function WaitlistDesk() {
       console.warn('Desk must-move error:', err);
       showBanner('none', 'Network Error Moving Player');
     } finally {
+      moveLoadingRef.current = null;
       setMoveLoading(null);
     }
   };

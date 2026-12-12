@@ -6,7 +6,7 @@
  * - Records payment once in commander_cash_transactions for accurate cage drawer reconciliation
  */
 import { createClient } from '../../../../../src/lib/supabaseServerClient';
-import { guardWriteStaff, verifyStaffSession } from '../../../../../src/lib/commander/auth';
+import { guardCageSecondFactor, guardWriteStaff, verifyStaffSession } from '../../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
@@ -70,6 +70,10 @@ export default async function handler(req, res) {
       res.setHeader('Allow', ['POST']);
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
+
+    // Cage money asks for the second factor when the role's policy row is ON
+    // (all Commander rows installed OFF; matching cashier/fills/buyin/checkout).
+    if (!(await guardCageSecondFactor(req, res, staff))) return;
 
     try {
       const { id } = req.query;

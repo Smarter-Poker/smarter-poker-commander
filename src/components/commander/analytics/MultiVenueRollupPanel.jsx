@@ -2,39 +2,50 @@
  * Multi-Venue / Charity Operator Roll-Up Panel
  * Lazy-loaded inside /commander/analytics via next/dynamic({ ssr: false }).
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import CommanderMetricCard from '../shared/CommanderMetricCard';
 import {
   Building2, RefreshCw, Loader2,
 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiData } from '../../../lib/commander/apiShape';
+import { apiData, readJson } from '../../../lib/commander/apiShape';
 
 export default function MultiVenueRollupPanel() {
   const [rollup, setRollup] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const reqSeqRef = useRef(0);
 
-  const loadRollup = useCallback(async () => {
+  const loadRollup = useCallback(async (signal = undefined) => {
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
+    const seq = ++reqSeqRef.current;
+    const isCurrent = () => !validSignal?.aborted && seq === reqSeqRef.current;
     setLoading(true);
     setError(null);
     try {
-      const res = await commanderFetch('/api/commander/analytics/multi-venue-rollup');
-      const json = await res.json().catch(() => ({}));
+      const res = await commanderFetch(
+        '/api/commander/analytics/multi-venue-rollup',
+        validSignal ? { signal: validSignal } : {}
+      );
+      const json = await readJson(res);
+      if (!isCurrent()) return;
       if (!res.ok || !json?.success) {
         setError(json?.error?.message || 'Failed To Load Multi-Venue Roll-Up');
         return;
       }
       setRollup(apiData(json));
-    } catch {
+    } catch (err) {
+      if (err?.name === 'AbortError' || !isCurrent()) return;
       setError('Connection Error Loading Multi-Venue Roll-Up');
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    loadRollup();
+    const controller = new AbortController();
+    loadRollup(controller.signal);
+    return () => controller.abort();
   }, [loadRollup]);
 
   const totals = rollup?.totals || {
@@ -74,7 +85,7 @@ export default function MultiVenueRollupPanel() {
         </div>
         <button
           type="button"
-          onClick={loadRollup}
+          onClick={() => loadRollup()}
           disabled={loading}
           className="px-3.5 py-2 rounded-xl bg-[#132A42] hover:bg-[#1054AE]/30 border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
         >

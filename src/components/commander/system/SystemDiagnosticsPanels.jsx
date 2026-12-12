@@ -6,7 +6,7 @@
  *  - Health Checks + Live Supabase Realtime WebSocket Probe
  *  - Display Fleet & Print Station Queue + Remote Fleet Reload
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import {
   Server, Database, Wifi, Shield, RotateCw,
@@ -17,7 +17,7 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { supabase } from '../../../lib/supabase';
 import { SatinButton } from '../shared/Satin';
-import { apiError } from '../../../lib/commander/apiShape';
+import { apiError, readJson } from '../../../lib/commander/apiShape';
 import {
   HARDWARE_CHECKUP_STEPS,
   evaluateHardwareCheckup,
@@ -86,6 +86,17 @@ export default function SystemDiagnosticsPanels({
 }) {
   const [reloadingFleet, setReloadingFleet] = useState(false);
   const [fleetNotice, setFleetNotice] = useState(null);
+  const reloadingFleetRef = useRef(false);
+  const checkupAbortRef = useRef(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      checkupAbortRef.current?.abort();
+    };
+  }, []);
 
   // Live Supabase Realtime WebSocket Probe
   const [realtimeProbe, setRealtimeProbe] = useState({
@@ -175,15 +186,20 @@ export default function SystemDiagnosticsPanels({
 
   // 5-Minute Room Hardware Checkup Runner (live /api/commander/health + IDB + WebUSB/NFC probes)
   const runHardwareCheckup = useCallback(async () => {
+    checkupAbortRef.current?.abort();
+    const controller = new AbortController();
+    checkupAbortRef.current = controller;
+    const { signal } = controller;
     setCheckupRunning(true);
     try {
       // 1. Live /api/commander/health latency probe
       let networkProbe = { ok: false, latencyMs: null, detail: 'Health Probe Failed' };
       try {
         const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        const res = await commanderFetch('/api/commander/health');
+        const res = await commanderFetch('/api/commander/health', { signal });
         const elapsed = Math.max(1, Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0));
-        const body = await res.json().catch(() => null);
+        const body = await readJson(res);
+        if (signal.aborted) return;
         const healthy = Boolean(res?.ok) && body?.status !== 'degraded';
         networkProbe = {
           ok: healthy,
@@ -192,7 +208,8 @@ export default function SystemDiagnosticsPanels({
             ? `${elapsed}ms API Latency · Service OK`
             : `Health Degraded (${elapsed}ms)`,
         };
-      } catch {
+      } catch (err) {
+        if (err?.name === 'AbortError' || signal.aborted) return;
         networkProbe = { ok: false, latencyMs: null, detail: 'Unable To Reach /api/commander/health' };
       }
 
@@ -238,6 +255,7 @@ export default function SystemDiagnosticsPanels({
         };
       }
 
+      if (signal.aborted || !mountedRef.current) return;
       setCheckupResults({
         network_realtime: networkProbe,
         display_tv_sync: displayProbe,
@@ -250,13 +268,14 @@ export default function SystemDiagnosticsPanels({
         new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' })
       );
     } finally {
-      setCheckupRunning(false);
+      if (!signal.aborted && mountedRef.current) setCheckupRunning(false);
     }
   }, [info?.displays, realtimeProbe.status]);
 
   async function handleRemoteReloadAll() {
     const vid = info?.venue?.id || venueId;
-    if (!vid) return;
+    if (!vid || reloadingFleet || reloadingFleetRef.current) return;
+    reloadingFleetRef.current = true;
     setReloadingFleet(true);
     setFleetNotice(null);
     try {
@@ -265,7 +284,8 @@ export default function SystemDiagnosticsPanels({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ venue_id: vid, action: 'reload_all' }),
       });
-      const json = await res.json().catch(() => null);
+      const json = await readJson(res);
+      if (!mountedRef.current) return;
       if (!res.ok || !json?.success) {
         setFleetNotice({ type: 'error', text: apiError(res, json, 'Remote Fleet Reload') });
       } else {
@@ -274,9 +294,10 @@ export default function SystemDiagnosticsPanels({
         onRefreshInfo?.();
       }
     } catch {
-      setFleetNotice({ type: 'error', text: 'Network Error Sending Remote Reload Signal' });
+      if (mountedRef.current) setFleetNotice({ type: 'error', text: 'Network Error Sending Remote Reload Signal' });
     } finally {
-      setReloadingFleet(false);
+      reloadingFleetRef.current = false;
+      if (mountedRef.current) setReloadingFleet(false);
     }
   }
 

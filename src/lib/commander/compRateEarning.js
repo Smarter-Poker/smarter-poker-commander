@@ -93,13 +93,17 @@ export async function seatRateComps(client, session, minutes) {
     // the room's VIP comp multiplier alongside legacy VIP membership rows.
     if (String(memberTier || '').toLowerCase() !== 'vip' && typeof client.rpc === 'function') {
       try {
-        const { data: rewardRow } = await client.rpc('commander_member_play_rewards', {
+        const { data: rewardRow, error: rewardErr } = await client.rpc('commander_member_play_rewards', {
           p_venue: session.venue_id,
           p_member: session.member_id,
         });
-        const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
-        if (earned && earned.enabled !== false && String(earned.tier || '').toLowerCase() === 'vip') {
-          memberTier = 'vip';
+        if (rewardErr) {
+          console.warn('[compRateEarning] play rewards tier lookup failed:', rewardErr.message || rewardErr);
+        } else {
+          const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
+          if (earned && earned.enabled !== false && String(earned.tier || '').toLowerCase() === 'vip') {
+            memberTier = 'vip';
+          }
         }
       } catch { /* non-fatal: keep stored tier if rewards RPC is unavailable */ }
     }
@@ -228,13 +232,17 @@ export async function awardTournamentEntryComp(
   let memberTier = member.membership_tier || null;
   if (String(memberTier || '').toLowerCase() !== 'vip' && typeof client.rpc === 'function') {
     try {
-      const { data: rewardRow } = await client.rpc('commander_member_play_rewards', {
+      const { data: rewardRow, error: rewardErr } = await client.rpc('commander_member_play_rewards', {
         p_venue: tournament.venue_id,
         p_member: member.id,
       });
-      const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
-      if (earned && earned.enabled !== false && String(earned.tier || '').toLowerCase() === 'vip') {
-        memberTier = 'vip';
+      if (rewardErr) {
+        console.warn('[compRateEarning] tournament play rewards tier lookup failed:', rewardErr.message || rewardErr);
+      } else {
+        const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
+        if (earned && earned.enabled !== false && String(earned.tier || '').toLowerCase() === 'vip') {
+          memberTier = 'vip';
+        }
       }
     } catch { /* non-fatal: keep stored tier if rewards RPC is unavailable */ }
   }

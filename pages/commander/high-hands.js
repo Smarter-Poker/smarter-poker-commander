@@ -30,7 +30,6 @@ import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import { minimumReportingAmount } from '../../src/lib/commander/w2gRules';
 import useClientNow from '../../src/hooks/useClientNow';
 import { apiData, asArray, readJson, apiFailed, apiError } from '../../src/lib/commander/apiShape';
-import { downloadCsv } from '../../src/lib/commander/reportExport';
 import { canDo, reasonFor } from '../../src/lib/commander/promotionRoles';
 import {
   extractDualCustodyThreshold,
@@ -434,8 +433,10 @@ export default function HighHands() {
       const dateParam = selectedDate ? `&date=${encodeURIComponent(selectedDate)}` : '';
       const [hhJson, promoJson] = await Promise.all([
         commanderFetchJSON(`/api/commander/high-hands?venue_id=${encodeURIComponent(venueId)}&limit=100${dateParam}`, opts),
-        commanderFetchJSON(`/api/commander/promotions?venue_id=${encodeURIComponent(venueId)}&promotion_type=high_hand&status=active`, opts).catch(() => null),
+        commanderFetchJSON(`/api/commander/promotions?venue_id=${encodeURIComponent(venueId)}&promotion_type=high_hand&status=active`, opts)
+          .catch((err) => { if (err?.name === 'AbortError') throw err; return null; }),
       ]);
+      if (validSignal?.aborted) return;
 
       if (apiFailed(null, hhJson)) {
         setLoadError(apiError(null, hhJson, 'High Hands'));
@@ -463,7 +464,7 @@ export default function HighHands() {
         setLoadError('Could Not Load High Hands');
       }
     } finally {
-      setLoading(false);
+      if (!validSignal?.aborted) setLoading(false);
     }
   }, [venueId, selectedDate]);
 
@@ -1068,7 +1069,8 @@ export default function HighHands() {
   }, [filteredHands, activeDateKey, selectedDate, venueTimeZone]);
 
   // CSV Export for payout reconciliation (formula-injection safe via reportExport.downloadCsv)
-  const exportCsv = () => {
+  const exportCsv = async () => {
+    const { downloadCsv } = await import('../../src/lib/commander/reportExport');
     downloadCsv({
       filename: `high-hands-${activeDateKey || 'all'}.csv`,
       headers: ['Date', 'Player', 'Hand', 'Rank', 'Hole Cards', 'Board Cards', 'Table', 'Prize', 'Verified', 'Paid', 'W-2G'],

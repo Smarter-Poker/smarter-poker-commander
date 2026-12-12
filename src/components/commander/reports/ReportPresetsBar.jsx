@@ -10,7 +10,6 @@ import { Bookmark, FileText, Loader2, Plus, Trash2, Check } from 'lucide-react';
 import { SatinButton, SatinChip } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../lib/commander/apiShape';
-import { openOwnerBoardPacketPrint } from '../../../lib/commander/ownerBoardPacket';
 
 export default function ReportPresetsBar({
   venueId,
@@ -45,7 +44,8 @@ export default function ReportPresetsBar({
         const list = asArray(apiData(json).presets);
         setPresets(list);
       }
-    } catch {
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
       // Non-fatal: presets bar degrades quietly if unavailable
     }
   }, [venueId, reportKey]);
@@ -164,6 +164,7 @@ export default function ReportPresetsBar({
         setErrorMessage('Owner Board Packet Returned No Document');
         return;
       }
+      const { openOwnerBoardPacketPrint } = await import('../../../lib/commander/ownerBoardPacket');
       const opened = openOwnerBoardPacketPrint(html);
       if (!opened) {
         setErrorMessage('Allow Pop-Ups To Print The Owner Board Packet');

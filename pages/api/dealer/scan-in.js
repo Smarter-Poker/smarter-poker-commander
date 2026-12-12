@@ -21,7 +21,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { businessDateKey } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -219,8 +219,8 @@ export default async function handler(req, res) {
               .is('ended_at', null), 'dealer/scan-in:commander_dealer_rotations.update');
 
           // Create new rotation assignment. rotation_date is the venue's
-          // business date (the UTC date is tomorrow from 6 PM Central).
-          const rotationTimeZone = await fetchVenueTimeZone(getSupabase(), venueId);
+          // business date (honoring both venue timezone and rollover hour).
+          const { timeZone: rotationTimeZone, rolloverHour: rotationRolloverHour } = await fetchVenueBusinessContext(getSupabase(), venueId);
           const { data: rotation, error: rotationError } = await getSupabase()
               .from('commander_dealer_rotations')
               .insert({
@@ -228,7 +228,7 @@ export default async function handler(req, res) {
                   dealer_id: dealerId,
                   dealer_name: dealerName,
                   table_number: tableNum,
-                  rotation_date: businessDateKey(new Date(), rotationTimeZone),
+                  rotation_date: businessDateKey(new Date(), rotationTimeZone, rotationRolloverHour),
                   started_at: new Date().toISOString()
               })
               .select()

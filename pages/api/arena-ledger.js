@@ -15,8 +15,8 @@ import { guardStaff } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
-import { businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
+import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
+import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 
@@ -41,22 +41,32 @@ function classifyCashTxType(row) {
   return rawType;
 }
 
-function parseStartIso(raw, timeZone) {
+function parseStartIso(raw, timeZone, rolloverHour = 0) {
   if (!raw) return null;
   const s = String(raw).trim();
+  if (s.toLowerCase() === 'today') {
+    const todayKey = businessDateKey(new Date(), timeZone, rolloverHour);
+    const range = todayKey ? businessDayRange(todayKey, timeZone, rolloverHour) : null;
+    return range ? range.start : null;
+  }
   if (isDateKey(s)) {
-    const range = businessDayRange(s, timeZone);
+    const range = businessDayRange(s, timeZone, rolloverHour);
     return range ? range.start : null;
   }
   const d = new Date(s);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
-function parseEndIso(raw, timeZone) {
+function parseEndIso(raw, timeZone, rolloverHour = 0) {
   if (!raw) return null;
   const s = String(raw).trim();
+  if (s.toLowerCase() === 'today') {
+    const todayKey = businessDateKey(new Date(), timeZone, rolloverHour);
+    const range = todayKey ? businessDayRange(todayKey, timeZone, rolloverHour) : null;
+    return range ? range.end : null;
+  }
   if (isDateKey(s)) {
-    const range = businessDayRange(s, timeZone);
+    const range = businessDayRange(s, timeZone, rolloverHour);
     return range ? range.end : null;
   }
   const d = new Date(s);
@@ -119,16 +129,20 @@ export default async function handler(req, res) {
     }
 
     const supabase = getSupabase();
-    const venueTimeZone = await fetchVenueTimeZone(supabase, venueId);
+    const { timeZone: venueTimeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
+    const businessDate = businessDateKey(new Date(), venueTimeZone, rolloverHour);
 
     const rawCategory = String(req.query.category || 'all').toLowerCase();
     const category = VALID_CATEGORIES.has(rawCategory) ? rawCategory : 'all';
     const typeFilter = String(req.query.type || '').trim().toLowerCase();
     const search = String(req.query.search || '').trim().toLowerCase();
-    const rawFrom = req.query.from || req.query.date_from;
-    const rawTo = req.query.to || req.query.date_to;
-    const fromIso = parseStartIso(rawFrom, venueTimeZone);
-    const toIso = parseEndIso(rawTo, venueTimeZone);
+    const rawFrom = req.query.from || req.query.date_from || req.query.date;
+    const rawTo = req.query.to || req.query.date_to || req.query.date;
+    const fromIso = parseStartIso(rawFrom, venueTimeZone, rolloverHour);
+    const toIso = parseEndIso(rawTo, venueTimeZone, rolloverHour);
+    const toIsExclusive = Boolean(rawTo) && (
+      isDateKey(String(rawTo).trim()) || String(rawTo).trim().toLowerCase() === 'today'
+    );
 
     if (rawFrom && !fromIso) {
       return res.status(400).json({
@@ -156,7 +170,7 @@ export default async function handler(req, res) {
           .order('created_at', { ascending: false })
           .limit(perSourceLimit);
         if (fromIso) q = q.gte('created_at', fromIso);
-        if (toIso) q = q.lte('created_at', toIso);
+        if (toIso) q = toIsExclusive ? q.lt('created_at', toIso) : q.lte('created_at', toIso);
         return q;
       }),
       safeQuery('Time Billing', () => {
@@ -167,7 +181,7 @@ export default async function handler(req, res) {
           .order('started_at', { ascending: false })
           .limit(perSourceLimit);
         if (fromIso) q = q.gte('started_at', fromIso);
-        if (toIso) q = q.lte('started_at', toIso);
+        if (toIso) q = toIsExclusive ? q.lt('started_at', toIso) : q.lte('started_at', toIso);
         return q;
       }),
       safeQuery('Comps', () => {
@@ -178,7 +192,7 @@ export default async function handler(req, res) {
           .order('created_at', { ascending: false })
           .limit(perSourceLimit);
         if (fromIso) q = q.gte('created_at', fromIso);
-        if (toIso) q = q.lte('created_at', toIso);
+        if (toIso) q = toIsExclusive ? q.lt('created_at', toIso) : q.lte('created_at', toIso);
         return q;
       }),
       safeQuery('Audit Logs', () => {
@@ -189,7 +203,7 @@ export default async function handler(req, res) {
           .order('created_at', { ascending: false })
           .limit(perSourceLimit);
         if (fromIso) q = q.gte('created_at', fromIso);
-        if (toIso) q = q.lte('created_at', toIso);
+        if (toIso) q = toIsExclusive ? q.lt('created_at', toIso) : q.lte('created_at', toIso);
         return q;
       })
     ]);
@@ -479,6 +493,9 @@ export default async function handler(req, res) {
     return res.status(200).json({
       success: true,
       data: {
+        business_date: businessDate,
+        rollover_hour: rolloverHour,
+        time_zone: venueTimeZone,
         entries: filtered.slice(0, limit),
         summary,
         warnings,
@@ -487,7 +504,9 @@ export default async function handler(req, res) {
           category,
           type: typeFilter || null,
           from: fromIso,
-          to: toIso
+          to: toIso,
+          business_date: businessDate,
+          rollover_hour: rolloverHour
         }
       }
     });

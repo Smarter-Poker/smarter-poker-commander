@@ -143,6 +143,8 @@ function isMemberExcluded(member) {
 
   const notesText = String(member.notes || '').toLowerCase();
   if (
+    notesText.includes('[self_exclusion:') ||
+    notesText.includes('[lawful-erasure-tombstone:') ||
     notesText.includes('self-excluded') ||
     notesText.includes('self excluded') ||
     notesText.includes('do not contact') ||

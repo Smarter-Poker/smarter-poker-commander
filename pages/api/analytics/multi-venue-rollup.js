@@ -14,6 +14,7 @@ import { MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import {
   TITLE31_CASH_IN_TYPES,
@@ -274,42 +275,53 @@ export default async function handler(req, res) {
     const since24hIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const since30dIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
 
+    const safePaged = (buildQuery, maxRows = 50000) =>
+      readAllPages(buildQuery, { maxRows }).then(
+        ({ rows, truncated: isTruncated }) => ({ data: rows, truncated: Boolean(isTruncated), error: null }),
+        (error) => ({ data: null, truncated: false, error })
+      );
+
     const [venuesRes, tablesRes, waitlistRes, rotationsRes, cashRes, taxRes] = await Promise.all([
       supabase
         .from('poker_venues')
         .select('id, name, city, state, venue_type')
         .in('id', venueIds)
         .limit(MAX_VENUES),
-      supabase
-        .from('commander_tables')
-        .select('id, venue_id, status')
-        .in('venue_id', venueIds)
-        .limit(500),
-      supabase
-        .from('commander_waitlist')
-        .select('id, venue_id, status')
-        .in('venue_id', venueIds)
-        .in('status', ['waiting', 'called'])
-        .limit(500),
-      supabase
-        .from('commander_dealer_rotations')
-        .select('id, venue_id, started_at')
-        .in('venue_id', venueIds)
-        .gte('started_at', since24hIso)
-        .limit(500),
-      supabase
-        .from('commander_cash_transactions')
-        .select('id, venue_id, type, amount, player_name, payment_method, notes, voided_at, created_at')
-        .in('venue_id', venueIds)
-        .gte('created_at', since24hIso)
-        .is('voided_at', null)
-        .limit(500),
-      supabase
-        .from('commander_tax_events')
-        .select('id, venue_id, event_type, event_date, gross_amount, net_amount, w2g_generated, withholding_required, tin_status, created_at')
-        .in('venue_id', venueIds)
-        .gte('created_at', since30dIso)
-        .limit(200),
+      safePaged(() =>
+        supabase
+          .from('commander_tables')
+          .select('id, venue_id, status')
+          .in('venue_id', venueIds)
+      ),
+      safePaged(() =>
+        supabase
+          .from('commander_waitlist')
+          .select('id, venue_id, status')
+          .in('venue_id', venueIds)
+          .in('status', ['waiting', 'called'])
+      ),
+      safePaged(() =>
+        supabase
+          .from('commander_dealer_rotations')
+          .select('id, venue_id, started_at')
+          .in('venue_id', venueIds)
+          .gte('started_at', since24hIso)
+      ),
+      safePaged(() =>
+        supabase
+          .from('commander_cash_transactions')
+          .select('id, venue_id, type, amount, player_name, payment_method, notes, voided_at, created_at')
+          .in('venue_id', venueIds)
+          .gte('created_at', since24hIso)
+          .is('voided_at', null)
+      ),
+      safePaged(() =>
+        supabase
+          .from('commander_tax_events')
+          .select('id, venue_id, event_type, event_date, gross_amount, net_amount, w2g_generated, withholding_required, tin_status, created_at')
+          .in('venue_id', venueIds)
+          .gte('created_at', since30dIso)
+      ),
     ]);
 
     if (venuesRes.error) {
@@ -326,16 +338,14 @@ export default async function handler(req, res) {
     if (cashRes.error) console.warn('[analytics/multi-venue-rollup] Cash tx warning:', cashRes.error.message);
     if (taxRes.error) console.warn('[analytics/multi-venue-rollup] Tax events warning:', taxRes.error.message);
 
-    // A source that failed, or came back at its row cap, is named. Until
-    // 2026-12-11 a failed tax or cashier read was logged and then counted as
-    // zero rows, so the panel printed "Clear" for compliance it never read.
+    // A source that failed, or hit the paged safety ceiling, is named explicitly.
     const sources = [
-      ['tables', tablesRes, 500], ['waitlist', waitlistRes, 500], ['dealer_downs', rotationsRes, 500],
-      ['cash', cashRes, 500], ['tax', taxRes, 200],
+      ['tables', tablesRes], ['waitlist', waitlistRes], ['dealer_downs', rotationsRes],
+      ['cash', cashRes], ['tax', taxRes],
     ];
     const unavailable = sources.filter(([, r]) => r.error).map(([name]) => name);
     const truncated = sources
-      .filter(([, r, cap]) => !r.error && Array.isArray(r.data) && r.data.length >= cap)
+      .filter(([, r]) => !r.error && Boolean(r.truncated))
       .map(([name]) => name);
 
     const rollup = aggregateMultiVenueRollup({

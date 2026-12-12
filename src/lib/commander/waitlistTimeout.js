@@ -12,7 +12,10 @@ export async function notifyWaitlistTimeout(db, row) {
   if (!row.player_phone) return { success: false, reason: 'no_phone' };
   try {
     const settings = await loadVenueSettings(row.venue_id, db);
-    const { data: venue } = await db.from('poker_venues').select('name').eq('id', row.venue_id).maybeSingle();
+    const { data: venue, error: venueErr } = await db.from('poker_venues').select('name').eq('id', row.venue_id).maybeSingle();
+    if (venueErr) {
+      console.warn('[waitlistTimeout] Venue name lookup failed:', venueErr.message || venueErr);
+    }
     const plan = planTimeoutSms({ settings, previousStatus: 'called', nextStatus: 'no_show', phone: row.player_phone, venueName: venue?.name });
     if (!plan.send || !isTwilioConfigured()) return { success: false, reason: plan.reason || 'Twilio not configured' };
     return await sendSMS(row.player_phone, plan.body);

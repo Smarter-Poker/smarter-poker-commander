@@ -186,8 +186,10 @@ export default function CommanderTournamentsPage() {
   const [cloneCount, setCloneCount] = useState(1);
   const [cloneInterval, setCloneInterval] = useState(7);
   const [cloning, setCloning] = useState(false);
+  const cloningRef = useRef(false);
 
   const [savingTplId, setSavingTplId] = useState(null);
+  const savingTplRef = useRef(false);
 
   // Toast state + auto-dismiss
   const [toast, setToast] = useState(null);
@@ -344,12 +346,13 @@ export default function CommanderTournamentsPage() {
   };
 
   const submitClone = async () => {
-    if (!cloneModal || !cloneStart || cloning) return;
+    if (!cloneModal || !cloneStart || cloning || cloningRef.current) return;
     const start = parseVenueLocalStart(cloneStart, venueTz);
     if (!start) {
       setToast({ type: 'error', text: 'Enter A Valid Start Date And Time At The Venue.' });
       return;
     }
+    cloningRef.current = true;
     setCloning(true);
     try {
       const body = {
@@ -379,13 +382,15 @@ export default function CommanderTournamentsPage() {
       console.warn('Clone error:', err);
       setToast({ type: 'error', text: 'Clone Failed. Please Try Again.' });
     } finally {
+      cloningRef.current = false;
       setCloning(false);
     }
   };
 
   /* ─── Save existing tournament as reusable venue template ─── */
   const saveAsTemplate = async (t) => {
-    if (!t?.id || savingTplId) return;
+    if (!t?.id || savingTplId || savingTplRef.current) return;
+    savingTplRef.current = true;
     setSavingTplId(t.id);
     try {
       const res = await commanderFetch('/api/commander/tournaments/templates', {
@@ -403,6 +408,7 @@ export default function CommanderTournamentsPage() {
       console.warn('Save template error:', err);
       setToast({ type: 'error', text: 'Failed To Save Template.' });
     } finally {
+      savingTplRef.current = false;
       setSavingTplId(null);
     }
   };

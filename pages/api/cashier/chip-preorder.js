@@ -12,6 +12,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardCageSecondFactor, guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -160,6 +161,10 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Chip Pre-Orders')) {
+      timer.flush();
+      return;
+    }
     // Cage money asks for the second factor when the role's policy row is ON
     // (all Commander rows installed OFF; 2026-12-11, security lane X3).
     if (req.method !== 'GET' && !(await guardCageSecondFactor(req, res, staff))) return;
@@ -382,17 +387,29 @@ export default async function handler(req, res) {
       .update(updates)
       .eq('id', orderId)
       .eq('venue_id', venueId)
+      .eq('status', existing.status)
       .select(
         'id, venue_id, table_number, reason, description, priority, status, called_by, responded_by, responded_at, resolution, created_at'
       )
       .maybeSingle();
 
-    if (updErr || !updated) {
-      console.error('[cashier/chip-preorder] Update error:', updErr?.message);
+    if (updErr) {
+      console.error('[cashier/chip-preorder] Update error:', updErr.message);
       timer.flush();
       return res.status(500).json({
         success: false,
         error: { code: 'DATABASE_ERROR', message: 'Failed To Update Chip Pre-Order Stage' },
+      });
+    }
+
+    if (!updated) {
+      timer.flush();
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'CONCURRENT_MODIFICATION',
+          message: 'Chip Pre-Order Status Changed Concurrently. Please Refresh And Try Again',
+        },
       });
     }
 

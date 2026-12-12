@@ -8,7 +8,7 @@
  *  - Custom Date Range picker, Day-of-Week Average Comparison, CSV & Print, LoadError
  */
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
@@ -64,6 +64,7 @@ export default function AnalyticsDailyReport() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [running, setRunning] = useState(false);
+  const runningRef = useRef(false);
   const [dataAsOf, setDataAsOf] = useState(null);
   const [drillDown, setDrillDown] = useState(null);
 
@@ -159,7 +160,8 @@ export default function AnalyticsDailyReport() {
   });
 
   const handleRunAnalyticsNow = async () => {
-    if (!staff?.venue_id || !today) return;
+    if (!staff?.venue_id || !today || running || runningRef.current) return;
+    runningRef.current = true;
     setRunning(true);
     setToast({ type: 'info', msg: 'Calculating Daily Analytics Rollup...' });
     try {
@@ -194,6 +196,7 @@ export default function AnalyticsDailyReport() {
     } catch {
       setToast({ type: 'error', msg: 'Could Not Calculate Daily Analytics' });
     } finally {
+      runningRef.current = false;
       setRunning(false);
     }
   };

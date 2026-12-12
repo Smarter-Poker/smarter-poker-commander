@@ -6,30 +6,43 @@
  * their role's venue rule requires it (GET /api/commander/staff/second-factor).
  * Setup and confirmation open the same dialog the cage and staff routes use.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { supabase } from '../../../lib/supabase';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { readJson } from '../../../lib/commander/apiShape';
 import { findVerifiedTotpFactor } from '../../../lib/commander/secondFactor';
 import SecondFactorDialog from './SecondFactorDialog';
 import s from './SecondFactor.module.css';
 
-async function readStatus(client) {
+function createAbortError() {
+  const err = new Error('aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+async function readStatus(client, signal = undefined) {
   const { data } = await client.auth.getSession();
+  if (signal?.aborted) throw createAbortError();
   const session = data?.session || null;
   let on = false;
   let aal = null;
   if (session) {
     on = Boolean(await findVerifiedTotpFactor(client.auth.mfa));
+    if (signal?.aborted) throw createAbortError();
     const level = await client.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (signal?.aborted) throw createAbortError();
     aal = level?.data?.currentLevel || null;
   }
   let rule = { required: null, linked: true };
   try {
-    const res = await commanderFetch('/api/commander/staff/second-factor');
-    const body = await res.json();
+    const res = await commanderFetch('/api/commander/staff/second-factor', signal ? { signal } : {});
+    const body = await readJson(res);
     if (res.ok && body?.data) rule = body.data;
-  } catch { /* shown as Unknown */ }
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+    /* shown as Unknown */
+  }
   return { hasSession: Boolean(session), on, aal, required: rule.required, linked: rule.linked !== false };
 }
 
@@ -37,16 +50,27 @@ export default function StaffTwoFactorPanel({ client = supabase, read = readStat
   const [state, setState] = useState({ kind: 'loading' });
   const [dialog, setDialog] = useState(null);
   const [note, setNote] = useState(null);
+  const reqSeqRef = useRef(0);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (signal = undefined) => {
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
+    const seq = ++reqSeqRef.current;
+    const isCurrent = () => !validSignal?.aborted && seq === reqSeqRef.current;
     try {
-      setState({ kind: 'ready', status: await read(client) });
-    } catch {
+      const nextStatus = await read(client, validSignal);
+      if (!isCurrent()) return;
+      setState({ kind: 'ready', status: nextStatus });
+    } catch (err) {
+      if (err?.name === 'AbortError' || !isCurrent()) return;
       setState({ kind: 'failed' });
     }
   }, [client, read]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void refresh(controller.signal);
+    return () => controller.abort();
+  }, [refresh]);
 
   const status = state.kind === 'ready' ? state.status : null;
   const done = (token) => {
