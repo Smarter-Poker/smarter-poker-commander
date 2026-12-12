@@ -12,7 +12,7 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Lock, Unlock, Users, Armchair, ScanLine, Camera, Loader2, Delete, AlertTriangle, Sparkles } from 'lucide-react';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
-import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import useCommanderSync, { broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../src/engine/EventBus';
@@ -802,14 +802,7 @@ export default function TablesDisplay() {
 
   const lockedTable = lockedTableNum ? tables.find(t => (t.table_number || t.number) === lockedTableNum) : null;
 
-  const wrapIfPreview = (content) => {
-    if (!isPreview) return content;
-    return (
-      <CommanderLayout title="Table Status Display" backHref="/commander/dashboard?card=displays">
-        {content}
-      </CommanderLayout>
-    );
-  };
+  const wrapIfPreview = (content) => content;
 
   /* ─── LOCKED KIOSK VIEW ──────────────────────────── */
 
@@ -1439,11 +1432,12 @@ export default function TablesDisplay() {
       />
       <div
         onClick={goFullscreen}
-        className={`${isPreview ? 'min-h-[calc(100vh-56px)]' : 'h-screen'} bg-black text-white font-sans select-none overflow-hidden flex flex-col`}
+        className="h-screen bg-black text-white font-sans select-none overflow-hidden flex flex-col"
       >
         {/* Header */}
         <div className="cmd-device-band bg-[#0C55C0] px-8 py-4 flex items-center justify-between flex-shrink-0">
           <div className="flex items-center gap-6">
+            {isPreview && <DisplayPreviewBackButton />}
             <h1 className="text-3xl font-bold tracking-wide">TABLE STATUS</h1>
             <div className="flex gap-4">
               <span className="text-lg text-[#F2F7FF]">

@@ -185,7 +185,7 @@ export default function MyPromosPage() {
       />
 
       {/* Top Player Bar */}
-      <header className="bg-[#0A1829] border-b border-[#445E77] sticky top-0 z-30">
+      <header className="bg-[#0A1829] border-b border-[#445E77] sticky z-30" style={{ top: 'var(--app-header-height, 0px)' }}>
         <div className="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-lg sm:text-xl font-bold text-[#F2F7FF] flex items-center gap-2">

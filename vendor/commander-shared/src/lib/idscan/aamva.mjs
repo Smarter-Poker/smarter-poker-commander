@@ -74,18 +74,29 @@ function stripSerialControlChars(raw) {
     return raw.replace(/[\x00-\x08\x0B\x0C\x0E-\x1B\x1F\x7F]/g, '');
 }
 
+/** Locate either the modern "ANSI " or legacy "AAMVA" file-type marker. */
+function findHeaderMarker(str) {
+    if (typeof str !== 'string') return null;
+    const ansi = str.indexOf('ANSI ');
+    const aamva = str.indexOf('AAMVA');
+    if (ansi >= 0 && (aamva < 0 || ansi <= aamva)) return { index: ansi, length: 5 };
+    if (aamva >= 0) return { index: aamva, length: 5 };
+    return null;
+}
+
 /** Everything a scanner might prepend, plus the compliance indicator itself. */
 function trimToPayload(raw) {
     if (typeof raw !== 'string') return '';
     const clean = stripSerialControlChars(raw);
-    const ansi = clean.indexOf('ANSI ');
-    if (ansi >= 0) {
-        // Look back up to 16 chars before "ANSI " for the "@" compliance indicator,
-        // even when a serial reader prepended a longer status/header prefix.
-        const searchFrom = Math.max(0, ansi - 16);
+    const marker = findHeaderMarker(clean);
+    if (marker) {
+        // Look back up to 24 chars before the header marker for the "@"
+        // compliance indicator, even when HRI control tokens (<LF><RS><CR>)
+        // or a serial status prefix precede it.
+        const searchFrom = Math.max(0, marker.index - 24);
         const at = clean.indexOf('@', searchFrom);
-        if (at >= 0 && at < ansi) return clean.slice(at);
-        return clean.slice(ansi);
+        if (at >= 0 && at < marker.index) return clean.slice(at);
+        return clean.slice(marker.index);
     }
     const at = clean.indexOf('@');
     // A wedge sometimes drops the leading @; only trim when it is plausibly the
@@ -95,7 +106,13 @@ function trimToPayload(raw) {
 }
 
 function splitLines(payload) {
-    return payload
+    const normalized = payload
+        .replace(/<LF>/gi, '\n')
+        .replace(/<CR>/gi, '\r')
+        .replace(/<RS>/gi, '\x1e')
+        .replace(/<GS>/gi, '\x1d')
+        .replace(/<FS>/gi, '\x1c');
+    return normalized
         .split(/[\r\n\x1e\x1d\x1c]+/)
         .map((line) => line.trim())
         .filter(Boolean);
@@ -106,9 +123,9 @@ function splitLines(payload) {
  * which is common enough that it must not be an error.
  */
 export function parseHeader(payload) {
-    const idx = payload.indexOf('ANSI ');
-    if (idx < 0) return null;
-    const after = payload.slice(idx + 5);
+    const marker = findHeaderMarker(payload);
+    if (!marker) return null;
+    const after = payload.slice(marker.index + marker.length).replace(/^ +/, '');
     const m = after.match(/^(\d{6})(\d{2})(\d{2})?(\d{2})?/);
     if (!m) return null;
 
@@ -118,7 +135,7 @@ export function parseHeader(payload) {
     const jurisdictionVersion = version >= 2 && m[3] ? parseInt(m[3], 10) : null;
     const entries = version >= 2 && m[4] ? parseInt(m[4], 10) : (m[3] ? parseInt(m[3], 10) : 1);
 
-    return { iin, version, jurisdictionVersion, entries, headerIndex: idx };
+    return { iin, version, jurisdictionVersion, entries, headerIndex: marker.index };
 }
 
 /**
@@ -135,16 +152,18 @@ export function parseElements(raw) {
 
     for (let line of splitLines(payload)) {
         // Drop the header, which sits on the same line as the first subfile.
-        const ansi = line.indexOf('ANSI ');
-        if (ansi >= 0) {
-            // Header is "ANSI " + 12 or more digits, then designators of 10
-            // chars each, then the first subfile type. Rather than trust the
-            // widths, skip to the first plausible element code after the digits.
-            const rest = line.slice(ansi + 5);
-            const firstAlpha = rest.search(/[A-Z]{3}[^A-Z0-9]|D[A-Z]{2}/);
-            line = firstAlpha >= 0 ? rest.slice(firstAlpha) : '';
-            // Designators repeat "<TT><8 digits>"; strip any that survived.
-            line = line.replace(/^(?:[A-Z]{2}\d{8})+/, '');
+        const marker = findHeaderMarker(line);
+        if (marker) {
+            // Header is "ANSI " or "AAMVA", then fixed-width digits (IIN,
+            // version, jurisdiction version, entries), then repeating 10-char
+            // subfile designators ("<TT><8 digits>"), then the first subfile
+            // prefix + element code (e.g. "DLDAQ..." or "IDDAQ..."). Strip
+            // digits and designators cleanly without letting "D[A-Z]{2}" match
+            // the trailing "D" of an "ID" subfile prefix.
+            let rest = line.slice(marker.index + marker.length);
+            rest = rest.replace(/^\s*\d+/, '');
+            rest = rest.replace(/^(?:\s*[A-Z]{2}\d{8})+/, '').trim();
+            line = rest;
         }
         if (!line) continue;
 
@@ -480,7 +499,7 @@ export function parseAamva(raw) {
 export function looksLikeAamva(value) {
     if (!value || typeof value !== 'string' || value.length < 18) return false;
     const clean = stripSerialControlChars(value);
-    if (clean.includes('ANSI ')) return true;
+    if (findHeaderMarker(clean)) return true;
     // A wedge can mangle the header; two or more known element codes at the
     // start of separator-delimited lines is enough.
     const el = parseElements(clean);

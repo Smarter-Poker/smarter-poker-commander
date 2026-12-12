@@ -16,7 +16,7 @@ const RoomBoardTickerStrip = dynamic(
 );
 import { useRouter } from 'next/router';
 import { Trophy, Clock, Users, Loader2, QrCode, Pause, AlertTriangle } from 'lucide-react';
-import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
@@ -396,11 +396,12 @@ export default function CombinedDisplay() {
       <TvOrientationFrame orientation={orientation}>
       <div
         onClick={goFullscreen}
-        className={`${isPreview ? 'h-[calc(100vh-56px)]' : 'h-screen'} bg-black text-white font-sans select-none overflow-hidden flex flex-col`}
+        className="h-screen bg-black text-white font-sans select-none overflow-hidden flex flex-col"
       >
         {/* Branded Header */}
         <div className="cmd-device-band bg-[#0C55C0] px-5 py-2.5 flex items-center justify-between flex-shrink-0">
           <div className="flex items-center gap-3 min-w-0">
+            {isPreview && <DisplayPreviewBackButton />}
             {clubLogoUrl && (
               <img src={clubLogoUrl} alt={clubName || 'Club Logo'} className="w-7 h-7 rounded-md object-cover bg-white/10" />
             )}
@@ -470,12 +471,7 @@ export default function CombinedDisplay() {
     </>
   );
 
-  if (!isPreview) return content;
-  return (
-    <CommanderLayout title="Combined Display" backHref="/commander/dashboard?card=displays">
-      {content}
-    </CommanderLayout>
-  );
+  return content;
 }
 
 function ClockPanel({ data, seconds }) {
