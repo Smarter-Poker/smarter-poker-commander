@@ -28,6 +28,7 @@ import { busEmit } from '../../src/engine/EventBus';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
@@ -1509,35 +1510,39 @@ export default function Cashier() {
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
                       onClick={loadPlayerHistory}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF] flex items-center gap-1 active:bg-[#1B3753]"
+                      className="px-2.5 py-1.5 text-xs font-semibold text-[#86DAFF] flex items-center gap-1"
                     >
                       <History className="w-3.5 h-3.5" aria-hidden="true" /> History
-                    </button>
-                    <button
-                      type="button"
+                    </SatinButton>
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
                       onClick={() => openPrintCardFor(selectedPlayer)}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#22D3EE] flex items-center gap-1 active:bg-[#1B3753]"
+                      className="px-2.5 py-1.5 text-xs font-semibold text-[#22D3EE] flex items-center gap-1"
                     >
                       <Printer className="w-3.5 h-3.5" aria-hidden="true" /> Print Card
-                    </button>
-                    <button
-                      type="button"
+                    </SatinButton>
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
                       onClick={() => setShowPlayerSearch(true)}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] active:bg-[#1B3753]"
+                      className="px-2.5 py-1.5 text-xs font-semibold"
                     >
                       Switch
-                    </button>
-                    <button
-                      type="button"
+                    </SatinButton>
+                    <SatinButton
+                      variant="ghost"
+                      size="sm"
                       onClick={() => { setSelectedPlayer(null); emitCustomerDisplay({ clear: true }); }}
                       aria-label="Clear Selected Player"
-                      className="p-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] active:bg-[#1B3753]"
+                      className="p-1.5 min-w-[36px]"
                     >
                       <X className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
+                    </SatinButton>
                   </div>
                 </div>
               ) : (
@@ -1546,13 +1551,14 @@ export default function Cashier() {
                     <Users className="w-4 h-4 text-[#7F97B0]" aria-hidden="true" />
                     <span>No Player Selected - Walk-Up Mode Active</span>
                   </div>
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant="primary"
+                    size="sm"
                     onClick={() => setShowPlayerSearch(true)}
-                    className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-bold flex items-center gap-1.5 active:opacity-80"
+                    className="px-3 py-1.5 text-xs font-bold flex items-center gap-1.5"
                   >
                     <QrCode className="w-3.5 h-3.5" aria-hidden="true" /> Scan Or Find Player
-                  </button>
+                  </SatinButton>
                 </div>
               )}
             </section>
@@ -1564,42 +1570,43 @@ export default function Cashier() {
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                   <div className="w-48 h-48 border-2 border-white/30 rounded-2xl" />
                 </div>
-                <button
-                  type="button"
+                <SatinButton
+                  variant="danger"
+                  size="sm"
                   onClick={stopScan}
-                  className="absolute top-3 right-3 bg-[#EF4444] text-white px-4 py-2 rounded-xl text-sm font-bold z-10"
+                  className="absolute top-3 right-3 px-4 py-2 text-sm font-bold z-10"
                 >
                   Stop Scanning
-                </button>
+                </SatinButton>
               </div>
             )}
 
             {/* === COMPACT HARDWARE TOOLBAR (NFC Tap + Direct ESC/POS Thermal Print) === */}
             <div className="mx-2 mb-2 flex items-center justify-end gap-2 flex-wrap">
-              <button
-                type="button"
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                pressed={nfcListening}
                 onClick={handleNfcTap}
-                className={`px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 ${
-                  nfcListening
-                    ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE] animate-pulse'
-                    : 'bg-[#0A1829] border-[#445E77] text-[#86DAFF]'
+                className={`px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 ${
+                  nfcListening ? 'text-[#22D3EE] animate-pulse' : 'text-[#86DAFF]'
                 }`}
               >
                 <Nfc className="w-3.5 h-3.5" aria-hidden="true" />
                 {nfcListening ? 'Listening NFC...' : 'NFC Tap'}
-              </button>
-              <button
-                type="button"
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                pressed={thermalConnected}
                 onClick={handleThermalToolbarPrint}
-                className={`px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 ${
-                  thermalConnected
-                    ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/50 text-[#5AA9FF]'
-                    : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2]'
+                className={`px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 ${
+                  thermalConnected ? 'text-[#5AA9FF]' : 'text-[#BDD0E2]'
                 }`}
               >
                 <Printer className="w-3.5 h-3.5" aria-hidden="true" />
                 {thermalConnected ? 'Thermal Print Ready' : 'Thermal Print'}
-              </button>
+              </SatinButton>
             </div>
 
             {/* === CASHIER ACTIONS (#SMARTERDESIGN) === */}
