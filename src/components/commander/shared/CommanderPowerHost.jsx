@@ -1018,6 +1018,7 @@ export default function CommanderPowerHost() {
         ref={dockRef}
         data-power-host=""
         data-quick-jump-dock={dockOpen ? 'open' : dockYield ? 'yielding' : 'resting'}
+        aria-hidden={dockYield && !dockOpen ? 'true' : undefined}
         style={{ ...dockBottom, left: `${DOCK_LEFT_PX}px` }}
         onMouseEnter={() => setDockOpen(true)}
         onMouseLeave={() => setDockOpen(false)}
