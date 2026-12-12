@@ -24,10 +24,11 @@ const nextConfig = {
   // 404s every chunk ("Refused to execute script ... MIME type text/plain").
   // Every Commander page opened through the hub origin therefore rendered an
   // infinite spinner, and the same-origin SSO path the login design relies on
-  // never executed. commander.smarter.poker already answers _next/static and
-  // _next/data with Access-Control-Allow-Origin: *, so pinning the prefix in
-  // production makes the proxied pages run. Previews keep relative assets so
-  // their chunk hashes stay self-consistent with their own build.
+  // never executed. commander.smarter.poker answers _next/static and
+  // _next/data with explicit allowed Smarter.Poker origins (never wildcard *),
+  // so pinning the prefix in production makes the proxied pages run safely.
+  // Previews keep relative assets so their chunk hashes stay self-consistent
+  // with their own build.
   // (2026-09-03)
   //
   // 2026-11-28: Next's `assetPrefix` only rewrites `/_next/*`, not raw
@@ -264,7 +265,41 @@ const nextConfig = {
     ].join('; ');
     // Geolocation MUST be `(self)` so Wave T Haversine GPS waitlist check-in on
     // /commander/waitlist/status/[id] can call navigator.geolocation.getCurrentPosition.
-    const permissionsPolicy = 'camera=(self), microphone=(self), usb=(self), serial=(self), geolocation=(self), payment=(self)';
+    // Camera, serial and usb stay `(self)` for QR/ID scanners and ESC/POS thermal
+    // receipt printers (LAW U.1). Microphone and payment are unused in client
+    // source (all getUserMedia calls are video-only; Stripe runs server-side
+    // Checkout/Portal redirects), so both are explicitly disabled.
+    const permissionsPolicy = 'camera=(self), microphone=(), usb=(self), serial=(self), geolocation=(self), payment=()';
+
+    // Explicit Smarter.Poker origins allowed to read cross-origin responses
+    // (e.g. World Hub proxying smarter.poker/commander/* and loading
+    // commander.smarter.poker/_next/static/*, /_next/data/*, and artwork).
+    // Overrides Vercel's static CDN default `Access-Control-Allow-Origin: *`
+    // and bare `Strict-Transport-Security: max-age=63072000`.
+    const globalSecurityHeaders = [
+      { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
+      { key: 'Cross-Origin-Opener-Policy', value: 'same-origin-allow-popups' },
+      { key: 'Cross-Origin-Resource-Policy', value: 'same-site' },
+      { key: 'Access-Control-Allow-Origin', value: 'https://commander.smarter.poker' },
+      { key: 'Vary', value: 'Origin' },
+    ];
+    const allowedCrossOriginRules = [
+      {
+        origin: 'https://smarter.poker',
+        pattern: '^https://smarter\\.poker$',
+      },
+      {
+        origin: 'https://www.smarter.poker',
+        pattern: '^https://www\\.smarter\\.poker$',
+      },
+    ].map(({ origin, pattern }) => ({
+      source: '/(.*)',
+      has: [{ type: 'header', key: 'origin', value: pattern }],
+      headers: [
+        { key: 'Access-Control-Allow-Origin', value: origin },
+        { key: 'Vary', value: 'Origin' },
+      ],
+    }));
 
     const strictPageHeaders = [
       { key: 'Content-Security-Policy', value: strictCspPolicy },
@@ -280,6 +315,11 @@ const nextConfig = {
     ];
 
     return [
+      {
+        source: '/(.*)',
+        headers: globalSecurityHeaders,
+      },
+      ...allowedCrossOriginRules,
       {
         source: '/api/:path*',
         headers: [
