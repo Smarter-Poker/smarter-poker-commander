@@ -14,6 +14,8 @@ import {
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
+import ReportEmptyState from '../../../src/components/commander/reports/ReportEmptyState';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
@@ -350,7 +352,7 @@ export default function TournamentResultsReport() {
         description="Club Commander Completed Tournament Results And Official Payout Sheets."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
+      <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Tournament Results"
           summary="Every Completed Tournament For Your Venue, Newest First. Filter By Date Or Name, Expand Any Event To Inspect The Full Finishing Order, Download Hendon Mob CSV, Or Print An Official Results Sheet."
@@ -360,39 +362,42 @@ export default function TournamentResultsReport() {
           <div className="flex items-center gap-2 ml-auto">
             {filteredTournaments.length > 0 && (
               <>
-                <button
-                  type="button"
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
                   onClick={handleExportSummaryCsv}
                   disabled={!canExport}
-                  className="disabled:opacity-50 min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
+                  className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                 >
-                  <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
-                </button>
-                <button
-                  type="button"
+                  <Download className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" /> CSV
+                </SatinButton>
+                <SatinButton
+                  variant="primary"
+                  size="sm"
                   onClick={handlePrintAll}
                   disabled={!canExport}
-                  className="disabled:opacity-50 min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold hover:bg-[#0A4AA8] flex items-center gap-1.5"
+                  className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                 >
-                  <Printer className="w-4 h-4" /> Print
-                </button>
+                  <Printer className="w-4 h-4" aria-hidden="true" /> Print
+                </SatinButton>
               </>
             )}
-            <button
-              type="button"
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={() => fetchTournaments()}
-              className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#5A7590] flex items-center justify-center hover:bg-[#1B3753]"
+              className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
               aria-label="Refresh Tournament Results"
             >
-              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
-            </button>
+              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            </SatinButton>
           </div>
         </PageBar>
 
         {/* Filters */}
         <div className="px-4 py-3 flex flex-wrap items-center gap-2">
           <div className="relative flex-1 min-w-[200px]">
-            <Search className="w-4 h-4 text-[#BDD0E2] absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[#BDD0E2] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -410,13 +415,14 @@ export default function TournamentResultsReport() {
             <input type="date" value={toDate} min={fromDate || undefined} max={today || undefined} onChange={(e) => setToDate(e.target.value)} className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-2 text-xs text-white" />
           </label>
           {(fromDate || toDate || search) && (
-            <button
-              type="button"
+            <SatinButton
+              variant="ghost"
+              size="sm"
               onClick={() => { setFromDate(''); setToDate(''); setSearch(''); }}
-              className="px-3 py-2 rounded-lg bg-[#132A42] text-xs text-[#86DAFF]"
+              className="min-h-[44px] px-3 py-2 text-xs font-semibold"
             >
               Clear
-            </button>
+            </SatinButton>
           )}
         </div>
 
@@ -461,10 +467,30 @@ export default function TournamentResultsReport() {
             )}
 
             {filteredTournaments.length === 0 ? (
-              <div className="text-center py-20 bg-[#0A1829] rounded-xl border border-[#445E77]">
-                <Trophy className="w-10 h-10 text-[#7F97B0] mx-auto mb-3" />
-                <p className="text-[#BDD0E2] font-medium">No Completed Tournaments Found</p>
-              </div>
+              (fromDate || toDate || search) ? (
+                <ReportEmptyState
+                  id="tournament-results-filtered-empty"
+                  icon={Trophy}
+                  title="No Completed Tournaments Found"
+                  description="No Completed Tournaments Match The Active Search Or Date Filter."
+                  actionLabel="Clear Filters"
+                  onAction={() => { setFromDate(''); setToDate(''); setSearch(''); }}
+                />
+              ) : (
+                <ReportEmptyState
+                  id="tournament-results-empty"
+                  icon={Trophy}
+                  title="No Completed Tournaments Found"
+                  description="Once Your Venue Completes Its First Tournament, Prize Pools, Overlays, Official Finishing Orders, And Hendon Mob Exports Will Appear Here."
+                  steps={[
+                    'Create And Schedule A Tournament In Tournament Manager.',
+                    'Register Entrants And Record Final Payouts Through Tournament Director.',
+                    'Mark The Tournament Complete To Generate Official Results And Hendon Mob CSV Files.',
+                  ]}
+                  actionLabel="Open Tournaments"
+                  actionHref="/commander/tournaments"
+                />
+              )
             ) : (
               <div className="space-y-3">
                 {filteredTournaments.map((t) => {
@@ -482,13 +508,13 @@ export default function TournamentResultsReport() {
 
                   return (
                     <div key={t.id} className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
-                      <button
-                        type="button"
+                      <SatinButton
+                        variant="card"
                         onClick={() => fetchEntries(t.id)}
                         aria-expanded={isOpen}
-                        className="w-full p-4 flex items-center gap-3 hover:bg-[#132A42]/40 transition-colors text-left"
+                        className="w-full p-4 flex items-center gap-3 text-left rounded-none border-0"
                       >
-                        <Trophy className="w-6 h-6 text-[#22D3EE] shrink-0" />
+                        <Trophy className="w-6 h-6 text-[#22D3EE] shrink-0" aria-hidden="true" />
                         <div className="flex-1 min-w-0">
                           <p className="text-base font-semibold text-white truncate">{t.name}</p>
                           <div className="flex flex-wrap items-center gap-3 text-xs text-[#BDD0E2] mt-0.5">
@@ -499,36 +525,39 @@ export default function TournamentResultsReport() {
                             {overlay > 0 && <span className="text-[#FCA5A5] font-semibold">{fmtMoney(overlay)} Overlay</span>}
                           </div>
                         </div>
-                        <ChevronDown className={`w-5 h-5 text-[#BDD0E2] shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
-                      </button>
+                        <ChevronDown className={`w-5 h-5 text-[#BDD0E2] shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+                      </SatinButton>
 
                       {isOpen && (
                         <div className="border-t border-[#445E77] px-4 py-3 space-y-3 bg-[#040D18]/60">
                           {/* Per-Event Action Row */}
                           <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
+                            <SatinButton
+                              variant="secondary"
+                              size="sm"
                               onClick={() => handleDownloadHendonMob(t)}
-                              className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#86DAFF] hover:bg-[#1B3753] flex items-center gap-1.5"
+                              className="min-h-[44px] px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5"
                             >
-                              <Download className="w-3.5 h-3.5" /> Hendon Mob CSV
-                            </button>
+                              <Download className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" /> Hendon Mob CSV
+                            </SatinButton>
                             {asArray(st.entries).length > 0 && (
                               <>
-                                <button
-                                  type="button"
+                                <SatinButton
+                                  variant="secondary"
+                                  size="sm"
                                   onClick={() => handleExportSingleCsv(t, st.entries)}
-                                  className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
+                                  className="min-h-[44px] px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5"
                                 >
-                                  <Download className="w-3.5 h-3.5" /> Full Results CSV
-                                </button>
-                                <button
-                                  type="button"
+                                  <Download className="w-3.5 h-3.5" aria-hidden="true" /> Full Results CSV
+                                </SatinButton>
+                                <SatinButton
+                                  variant="primary"
+                                  size="sm"
                                   onClick={() => handlePrintSingle(t, st.entries)}
-                                  className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-xs font-semibold text-white hover:bg-[#0A4AA8] flex items-center gap-1.5"
+                                  className="min-h-[44px] px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5"
                                 >
-                                  <Printer className="w-3.5 h-3.5" /> Official Results Sheet
-                                </button>
+                                  <Printer className="w-3.5 h-3.5" aria-hidden="true" /> Official Results Sheet
+                                </SatinButton>
                               </>
                             )}
                           </div>
@@ -538,13 +567,14 @@ export default function TournamentResultsReport() {
                           ) : st.error ? (
                             <div role="alert" className="flex flex-wrap items-center gap-3 py-2">
                               <p className="text-xs text-[#FCA5A5]">{st.error}</p>
-                              <button
-                                type="button"
+                              <SatinButton
+                                variant="secondary"
+                                size="sm"
                                 onClick={() => loadEntries(t.id)}
-                                className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#86DAFF] hover:bg-[#1B3753]"
+                                className="min-h-[44px] px-3 py-1.5 text-xs font-semibold"
                               >
                                 Try Again
-                              </button>
+                              </SatinButton>
                             </div>
                           ) : displayList.length === 0 ? (
                             <p className="text-xs text-[#BDD0E2] py-3 text-center">No Entries Recorded For This Tournament</p>
@@ -575,18 +605,19 @@ export default function TournamentResultsReport() {
                                 ))}
                               </div>
                               {ranked.length > 0 && asArray(st.entries).length > Math.min(20, ranked.length) && (
-                                <button
-                                  type="button"
+                                <SatinButton
+                                  variant="ghost"
+                                  size="sm"
                                   onClick={() => setEntriesState((prev) => ({
                                     ...prev,
                                     [t.id]: { ...prev[t.id], showAll: !prev[t.id]?.showAll },
                                   }))}
-                                  className="w-full py-2 rounded-lg bg-[#132A42] text-xs font-semibold text-[#86DAFF] hover:bg-[#1B3753]"
+                                  className="w-full min-h-[44px] py-2 text-xs font-semibold"
                                 >
                                   {st.showAll
                                     ? 'Show Top 20 Only'
                                     : `Show All ${asArray(st.entries).length} Entries`}
-                                </button>
+                                </SatinButton>
                               )}
                             </>
                           )}
@@ -599,7 +630,7 @@ export default function TournamentResultsReport() {
             )}
           </div>
         )}
-      </div>
+      </main>
     </CommanderLayout>
   );
 }

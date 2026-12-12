@@ -20,7 +20,8 @@ import {
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
-import { SatinButton } from '../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
+import ReportEmptyState from '../../../src/components/commander/reports/ReportEmptyState';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
@@ -767,7 +768,7 @@ export default function TaxCompliance() {
         description="Club Commander IRS Form W-2G And Annual 1096 Compliance Console."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
+      <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Tax Compliance / W-2G"
           summary="Manage Form W-2G Events And Manual Jackpots. Configure Your Payer EIN And Address, Generate Or Reprint Forms, Record Player Acknowledgment, And Export Annual 1096 CSV Reports."
@@ -775,35 +776,39 @@ export default function TaxCompliance() {
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
           <div className="flex flex-wrap items-center gap-2 ml-auto">
-            <button
-              type="button"
+            <SatinButton
+              variant="primary"
+              size="sm"
               onClick={() => setShowAddModal(true)}
-              className="min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold hover:bg-[#22558D] flex items-center gap-1.5"
+              className="min-h-[44px] px-3 py-2 text-xs font-bold flex items-center gap-1.5"
             >
-              <Plus className="w-4 h-4" /> Log Jackpot / Event
-            </button>
-            <button
-              type="button"
+              <Plus className="w-4 h-4" aria-hidden="true" /> Log Jackpot / Event
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={handleExport1096Csv}
-              className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
+              className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
             >
-              <Download className="w-4 h-4 text-[#86DAFF]" /> 1096 / W-2G CSV
-            </button>
-            <button
-              type="button"
+              <Download className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" /> 1096 / W-2G CSV
+            </SatinButton>
+            <SatinButton
+              variant="primary"
+              size="sm"
               onClick={handlePrintLedger}
-              className="min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold hover:bg-[#0A4AA8] flex items-center gap-1.5"
+              className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
             >
-              <Printer className="w-4 h-4" /> Print Ledger
-            </button>
-            <button
-              type="button"
+              <Printer className="w-4 h-4" aria-hidden="true" /> Print Ledger
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={() => fetchEvents()}
-              className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#5A7590] flex items-center justify-center hover:bg-[#1B3753]"
+              className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
               aria-label="Refresh Tax Events"
             >
-              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
-            </button>
+              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            </SatinButton>
           </div>
         </PageBar>
 
@@ -833,36 +838,33 @@ export default function TaxCompliance() {
                 {yearOptions.map((y) => <option key={y} value={y}>{y}</option>)}
               </select>
               {['all', 'pending', 'generated'].map((f) => (
-                <button
-                  type="button"
+                <SatinChip
                   key={f}
+                  selected={filter === f}
                   onClick={() => setFilter(f)}
-                  className={`px-3 py-2 rounded-lg text-xs font-semibold capitalize ${
-                    filter === f ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
-                  }`}
+                  className="min-h-[44px] px-3.5 py-2 text-xs font-semibold capitalize"
                 >
                   {f}
-                </button>
+                </SatinChip>
               ))}
-              <button
-                type="button"
+              <SatinChip
+                selected={viewMode === 'ytd'}
                 onClick={() => setViewMode(viewMode === 'events' ? 'ytd' : 'events')}
-                className={`px-3 py-2 rounded-lg text-xs font-semibold ${
-                  viewMode === 'ytd' ? 'bg-[#22D3EE]/20 text-[#22D3EE] border border-[#22D3EE]/40' : 'bg-[#132A42] text-[#BDD0E2]'
-                }`}
+                className="min-h-[44px] px-3.5 py-2 text-xs font-semibold"
               >
                 {viewMode === 'ytd' ? 'Viewing: YTD By Player' : 'YTD By Player'}
-              </button>
-              <button
-                type="button"
+              </SatinChip>
+              <SatinButton
+                variant="secondary"
+                size="sm"
                 onClick={() => setShowPayerConfig(!showPayerConfig)}
-                className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#86DAFF]"
+                className="min-h-[44px] px-3 py-2 text-xs font-semibold"
               >
                 Payer EIN & Address {payerEin ? `(${payerEin})` : '(Configure)'}
-              </button>
+              </SatinButton>
             </div>
             <div className="relative">
-              <Search className="w-4 h-4 text-[#BDD0E2] absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-[#BDD0E2] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -878,9 +880,9 @@ export default function TaxCompliance() {
             <div className="bg-[#0A1829] border border-[#1981EC]/50 rounded-xl p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">Payer Legal Details (Printed On All W-2G Forms)</h2>
-                <button type="button" onClick={() => setShowPayerConfig(false)} className="text-[#BDD0E2] hover:text-white" aria-label="Close Payer Config">
-                  <X className="w-4 h-4" />
-                </button>
+                <SatinButton variant="ghost" size="sm" onClick={() => setShowPayerConfig(false)} className="min-h-[44px] min-w-[44px] p-2" aria-label="Close Payer Config">
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </SatinButton>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <label className="text-xs text-[#BDD0E2] space-y-1">
@@ -900,15 +902,16 @@ export default function TaxCompliance() {
                 <p className="text-xs text-[#93A9C0]">
                   Printed On Every W-2G Form And Reprint, And Used In The 1096 Export.
                 </p>
-                <button
-                  type="button"
+                <SatinButton
+                  variant="primary"
+                  size="sm"
                   onClick={handleSavePayer}
                   disabled={savingPayer}
-                  className="cmd-btn min-h-[40px] px-4 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"
+                  className="min-h-[44px] px-4 py-2 text-xs font-bold flex items-center gap-1.5"
                 >
-                  {savingPayer ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                  {savingPayer ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" aria-hidden="true" />}
                   Save Payer Details
-                </button>
+                </SatinButton>
               </div>
             </div>
           )}
@@ -951,32 +954,32 @@ export default function TaxCompliance() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
+              <SatinButton
+                variant="primary"
                 disabled={Boolean(exportingPacketFormat)}
                 onClick={() => handleDownloadTaxPacket('csv')}
-                className="min-h-[44px] px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                className="min-h-[44px] px-4 py-2 text-xs font-bold flex items-center gap-1.5"
               >
                 {exportingPacketFormat === 'csv' ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  <Download className="w-4 h-4 text-[#86DAFF]" />
+                  <Download className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
                 )}
                 Download Tax Packet CSV
-              </button>
-              <button
-                type="button"
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
                 disabled={Boolean(exportingPacketFormat)}
                 onClick={() => handleDownloadTaxPacket('json')}
-                className="min-h-[44px] px-4 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                className="min-h-[44px] px-4 py-2 text-xs font-bold flex items-center gap-1.5"
               >
                 {exportingPacketFormat === 'json' ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  <Download className="w-4 h-4 text-[#22D3EE]" />
+                  <Download className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" />
                 )}
                 Download Tax Packet JSON
-              </button>
+              </SatinButton>
               <SatinButton
                 variant="primary"
                 disabled={Boolean(exportingEfileFormat)}
@@ -986,7 +989,7 @@ export default function TaxCompliance() {
                 {exportingEfileFormat === 'iris-csv' ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  <Download className="w-4 h-4" />
+                  <Download className="w-4 h-4" aria-hidden="true" />
                 )}
                 Download IRS IRIS CSV
               </SatinButton>
@@ -999,7 +1002,7 @@ export default function TaxCompliance() {
                 {exportingEfileFormat === 'fire-txt' ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  <Download className="w-4 h-4" />
+                  <Download className="w-4 h-4" aria-hidden="true" />
                 )}
                 Download IRS FIRE (.txt)
               </SatinButton>
@@ -1011,7 +1014,7 @@ export default function TaxCompliance() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
                 <h2 className="text-sm font-bold text-[#FFFFFF] flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-[#5AA9FF]" />
+                  <ShieldCheck className="w-4 h-4 text-[#5AA9FF]" aria-hidden="true" />
                   1-Click Regulatory Audit Pack Export
                 </h2>
                 <p className="text-xs text-[#BDD0E2] mt-0.5">
@@ -1019,32 +1022,32 @@ export default function TaxCompliance() {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
+                <SatinButton
+                  variant="primary"
                   disabled={Boolean(exportingAuditPackFormat)}
                   onClick={() => handleDownloadAuditPack('json')}
-                  className="min-h-[44px] px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                  className="min-h-[44px] px-4 py-2 text-xs font-bold flex items-center gap-1.5"
                 >
                   {exportingAuditPackFormat === 'json' ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
-                    <ShieldCheck className="w-4 h-4 text-[#86DAFF]" />
+                    <ShieldCheck className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
                   )}
                   Download Regulatory Audit Pack (SHA-256)
-                </button>
-                <button
-                  type="button"
+                </SatinButton>
+                <SatinButton
+                  variant="secondary"
                   disabled={Boolean(exportingAuditPackFormat)}
                   onClick={() => handleDownloadAuditPack('csv')}
-                  className="min-h-[44px] px-4 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                  className="min-h-[44px] px-4 py-2 text-xs font-bold flex items-center gap-1.5"
                 >
                   {exportingAuditPackFormat === 'csv' ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
-                    <Download className="w-4 h-4 text-[#22D3EE]" />
+                    <Download className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" />
                   )}
                   Download Audit Pack CSV
-                </button>
+                </SatinButton>
                 <SatinButton
                   variant="secondary"
                   disabled={downloadingWitness}
@@ -1149,11 +1152,33 @@ export default function TaxCompliance() {
               </div>
             </div>
           ) : filteredEvents.length === 0 ? (
-            <div className="cmd-panel text-center py-16 text-[#BDD0E2] text-sm">
-              {events.length === 0
-                ? `No Taxable Events For ${year}`
-                : 'No Taxable Events Match This Filter Or Search'}
-            </div>
+            events.length === 0 ? (
+              <ReportEmptyState
+                id="tax-compliance-empty"
+                icon={FileText}
+                title={`No Taxable Events For ${year || currentYear}`}
+                description="Reportable Tournament Wins, High Hand Promotions, And Bad Beat Jackpots Appear Here For Form W-2G Generation And Annual 1096 Filing."
+                steps={[
+                  'Configure Your Legal Payer Name, Federal EIN, And Venue Address Above.',
+                  'Complete A Tournament Payout Above The IRS Threshold Or Log A Manual Jackpot.',
+                  'Verify The Winner Taxpayer ID At The Cage And Print Or Deliver Copy B.',
+                ]}
+                actionLabel="Log Jackpot / Event"
+                onAction={() => setShowAddModal(true)}
+                secondaryActionLabel="Configure Payer EIN"
+                onSecondaryAction={() => setShowPayerConfig(true)}
+              />
+            ) : (
+              <ReportEmptyState
+                id="tax-compliance-filtered-empty"
+                icon={FileText}
+                compact
+                title="No Taxable Events Match This Filter Or Search"
+                description="Try Clearing Your Filter Or Switching Back To All Events For This Tax Year."
+                actionLabel="Show All Events"
+                onAction={() => { setFilter('all'); setSearch(''); }}
+              />
+            )
           ) : (
             <div className="space-y-2.5">
               {filteredEvents.map((evt) => {
@@ -1166,22 +1191,23 @@ export default function TaxCompliance() {
                       isPending ? 'border-[#22D3EE]/60' : 'border-[#445E77]'
                     }`}
                   >
-                    <button
-                      type="button"
+                    <SatinButton
+                      variant="card"
                       onClick={() => setExpandedId(isExpanded ? null : evt.id)}
-                      className="w-full px-4 py-3.5 flex items-center gap-3 hover:bg-[#132A42]/40 transition-colors text-left"
+                      aria-expanded={isExpanded}
+                      className="w-full px-4 py-3.5 flex items-center gap-3 text-left rounded-none border-0"
                     >
                       <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
                         evt.w2g_generated ? 'bg-[#5AA9FF]/20 text-[#5AA9FF]' : 'bg-[#22D3EE]/20 text-[#22D3EE]'
                       }`}>
-                        {evt.w2g_generated ? <CheckCircle2 className="w-5 h-5" /> : <AlertTriangle className="w-5 h-5" />}
+                        {evt.w2g_generated ? <CheckCircle2 className="w-5 h-5" aria-hidden="true" /> : <AlertTriangle className="w-5 h-5" aria-hidden="true" />}
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-semibold text-sm text-white">{evt.player_name}</span>
                           {evt.player_acknowledged && (
                             <span className="text-xs px-2 py-0.5 rounded-full bg-[#5AA9FF]/20 text-[#5AA9FF] inline-flex items-center gap-1">
-                              <ShieldCheck className="w-3 h-3" /> Acknowledged
+                              <ShieldCheck className="w-3 h-3" aria-hidden="true" /> Acknowledged
                             </span>
                           )}
                         </div>
@@ -1195,8 +1221,8 @@ export default function TaxCompliance() {
                           {evt.w2g_generated ? 'W-2G Generated' : 'W-2G Pending'}
                         </div>
                       </div>
-                      {isExpanded ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
-                    </button>
+                      {isExpanded ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" aria-hidden="true" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" aria-hidden="true" />}
+                    </SatinButton>
 
                     {isExpanded && (
                       <div className="px-4 pb-4 pt-3 border-t border-[#445E77] bg-[#040D18]/70 space-y-3">
@@ -1230,20 +1256,16 @@ export default function TaxCompliance() {
                               { value: 'on_file', label: 'Furnished', toast: 'Taxpayer ID Recorded As Furnished' },
                               { value: 'refused', label: 'Refused', toast: 'Taxpayer ID Refused: 24% Backup Withholding Applied' },
                             ].map((opt) => (
-                              <button
+                              <SatinChip
                                 key={opt.value}
-                                type="button"
-                                aria-pressed={evt.tin_status === opt.value}
+                                selected={evt.tin_status === opt.value}
+                                tone={opt.value === 'refused' ? 'danger' : 'default'}
                                 disabled={updatingId === evt.id || evt.w2g_generated}
                                 onClick={() => handlePatchEvent(evt.id, { tin_status: opt.value }, opt.toast)}
-                                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
-                                  evt.tin_status === opt.value
-                                    ? (opt.value === 'refused' ? 'bg-[#EF4444]/20 text-[#EF4444] border-[#EF4444]/40' : 'bg-[#0C55C0] text-white border-[#5AA9FF]')
-                                    : 'bg-[#132A42] text-[#BDD0E2] border-[#5A7590]'
-                                }`}
+                                className="min-h-[44px] px-3.5 py-1.5 text-xs font-semibold"
                               >
                                 {opt.label}
-                              </button>
+                              </SatinChip>
                             ))}
                           </div>
                         </div>
@@ -1256,57 +1278,55 @@ export default function TaxCompliance() {
                               value={notesDraft[evt.id] ?? ''}
                               onChange={(e) => setNotesDraft((prev) => ({ ...prev, [evt.id]: e.target.value }))}
                               placeholder="TIN Verified At Cage, ID Type, Notes..."
+                              aria-label="Compliance Notes"
                               className="flex-1 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white placeholder-[#93A9C0]"
                             />
-                            <button
-                              type="button"
+                            <SatinButton
+                              variant="secondary"
+                              size="sm"
                               disabled={updatingId === evt.id}
                               onClick={() => handlePatchEvent(evt.id, { notes: notesDraft[evt.id] ?? '' }, 'Compliance Notes Saved')}
-                              className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#86DAFF] hover:bg-[#1B3753] flex items-center gap-1"
+                              className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1"
                             >
-                              <Save className="w-3.5 h-3.5" /> Save
-                            </button>
+                              <Save className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" /> Save
+                            </SatinButton>
                           </div>
                         </div>
 
                         {/* Action Buttons */}
                         <div className="flex flex-wrap gap-2 pt-1">
                           {!evt.w2g_generated ? (
-                            <button
-                              type="button"
+                            <SatinButton
+                              variant="primary"
                               onClick={() => handleGenerate(evt.id)}
                               disabled={generating === evt.id || !evt.tin_status}
                               title={!evt.tin_status ? 'Record The Taxpayer ID First' : undefined}
-                              className="flex-1 min-w-[180px] bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg py-2.5 px-4 text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-60"
+                              className="flex-1 min-w-[180px] min-h-[44px] py-2.5 px-4 text-xs font-bold flex items-center justify-center gap-2"
                             >
-                              {generating === evt.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
+                              {generating === evt.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" aria-hidden="true" />}
                               Generate & Print W-2G
-                            </button>
+                            </SatinButton>
                           ) : (
-                            <button
-                              type="button"
+                            <SatinButton
+                              variant="primary"
                               onClick={() => reprintW2G(evt)}
-                              className="flex-1 min-w-[180px] bg-[#0C55C0] hover:bg-[#22558D] text-white rounded-lg py-2.5 px-4 text-xs font-bold flex items-center justify-center gap-2"
+                              className="flex-1 min-w-[180px] min-h-[44px] py-2.5 px-4 text-xs font-bold flex items-center justify-center gap-2"
                             >
-                              <Printer className="w-4 h-4" /> Reprint W-2G
-                            </button>
+                              <Printer className="w-4 h-4" aria-hidden="true" /> Reprint W-2G
+                            </SatinButton>
                           )}
 
-                          <button
-                            type="button"
+                          <SatinButton
+                            variant={evt.player_acknowledged ? 'ghost' : 'secondary'}
                             disabled={updatingId === evt.id || evt.player_acknowledged}
                             onClick={() => handlePatchEvent(evt.id, { player_acknowledged: true }, 'Player Acknowledgment Recorded')}
-                            className={`px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 ${
-                              evt.player_acknowledged
-                                ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/40'
-                                : 'bg-[#132A42] text-white border border-[#5A7590] hover:bg-[#1B3753]'
-                            }`}
+                            className="min-h-[44px] px-4 py-2.5 text-xs font-semibold flex items-center gap-1.5"
                           >
-                            <ShieldCheck className="w-4 h-4" />
+                            <ShieldCheck className="w-4 h-4" aria-hidden="true" />
                             {evt.player_acknowledged
                               ? `Acknowledged ${evt.acknowledged_at ? new Date(evt.acknowledged_at).toLocaleDateString('en-US') : ''}`
                               : 'Mark Player Acknowledged'}
-                          </button>
+                          </SatinButton>
                         </div>
 
                         {/* W-2G Player Receipt & Delivery Tracking (Item #11) */}
@@ -1357,9 +1377,9 @@ export default function TaxCompliance() {
             <form onSubmit={handleCreateManualEvent} className="w-full max-w-md bg-[#0A1829] border border-[#445E77] rounded-2xl p-5 space-y-3">
               <div className="flex items-center justify-between border-b border-[#445E77] pb-3">
                 <h2 className="text-base font-bold text-white">Log Reportable Tax Event</h2>
-                <button type="button" onClick={() => setShowAddModal(false)} className="text-[#BDD0E2] hover:text-white" aria-label="Close Modal">
-                  <X className="w-5 h-5" />
-                </button>
+                <SatinButton variant="ghost" size="sm" onClick={() => setShowAddModal(false)} className="min-h-[44px] min-w-[44px] p-2" aria-label="Close Modal">
+                  <X className="w-5 h-5" aria-hidden="true" />
+                </SatinButton>
               </div>
               <label className="block text-xs text-[#BDD0E2] space-y-1">
                 <span>Winner Full Name</span>
@@ -1400,15 +1420,15 @@ export default function TaxCompliance() {
                 <input value={newEvent.notes} onChange={(e) => setNewEvent({ ...newEvent, notes: e.target.value })} placeholder="Promo Name, Table, Or Payout Details" className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
               </label>
               <div className="flex gap-2 pt-2">
-                <button type="button" onClick={() => setShowAddModal(false)} className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-xs font-semibold text-[#BDD0E2]">Cancel</button>
-                <button type="submit" disabled={creatingEvent} className="flex-1 py-2.5 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-xs font-bold text-white disabled:opacity-60">
+                <SatinButton variant="secondary" onClick={() => setShowAddModal(false)} className="flex-1 min-h-[44px] py-2.5 text-xs font-semibold">Cancel</SatinButton>
+                <SatinButton variant="primary" type="submit" disabled={creatingEvent} className="flex-1 min-h-[44px] py-2.5 text-xs font-bold">
                   {creatingEvent ? 'Saving...' : 'Save Tax Event'}
-                </button>
+                </SatinButton>
               </div>
             </form>
           </div>
         )}
-      </div>
+      </main>
     </CommanderLayout>
   );
 }

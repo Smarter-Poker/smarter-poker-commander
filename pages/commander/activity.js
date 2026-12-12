@@ -22,6 +22,8 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import ReportEmptyState from '../../src/components/commander/reports/ReportEmptyState';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffData } from '../../src/lib/commander/clientAuth';
@@ -461,7 +463,7 @@ export default function ActivityFeed() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
+      <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Activity Feed"
           summary="Real-Time Room Events. Filter By Category, Table, Or Search Keyword, Pause Live Updates, Or Export To CSV."
@@ -476,42 +478,45 @@ export default function ActivityFeed() {
                   : 'bg-[#0C55C0]/15 text-[#86DAFF] border border-[#1981EC]/30'
             }`}
           >
-            <Radio className="w-3.5 h-3.5" />
+            <Radio className="w-3.5 h-3.5" aria-hidden="true" />
             {paused ? 'Paused' : syncState?.isLive ? 'Live' : 'Synced'}
           </span>
-          <button
-            type="button"
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={() => setPaused(p => !p)}
-            className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
+            className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
             aria-label={paused ? 'Resume Live Stream' : 'Pause Live Stream'}
           >
-            {paused ? <Play className="w-3.5 h-3.5 text-[#5AA9FF]" /> : <Pause className="w-3.5 h-3.5 text-[#22D3EE]" />}
+            {paused ? <Play className="w-3.5 h-3.5 text-[#5AA9FF]" aria-hidden="true" /> : <Pause className="w-3.5 h-3.5 text-[#22D3EE]" aria-hidden="true" />}
             {paused ? 'Resume' : 'Pause'}
-          </button>
-          <button
-            type="button"
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={handleExportCSV}
             disabled={Boolean(loadError) || loading || filteredEvents.length === 0}
-            className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
+            className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
             aria-label="Export CSV"
           >
-            <Download className="w-3.5 h-3.5 text-[#86DAFF]" />
+            <Download className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
             CSV
-          </button>
-          <button
-            type="button"
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={() => fetchEvents()}
-            className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#445E77] flex items-center justify-center active:bg-[#1B3753]"
+            className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
             aria-label="Refresh Activity Feed"
           >
-            <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
-          </button>
+            <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          </SatinButton>
         </PageBar>
 
         {/* Search & Table Filter Row */}
         <div className="px-4 pt-3 flex flex-wrap items-center gap-2">
           <div className="relative flex-1 min-w-[200px]">
-            <Search className="w-4 h-4 text-[#93A9C0] absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[#93A9C0] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
             <input
               type="text"
               value={searchQuery}
@@ -537,28 +542,24 @@ export default function ActivityFeed() {
         {/* Category Filter Tabs */}
         <div className="px-4 py-3 flex gap-2 overflow-x-auto">
           {CATEGORY_TABS.map(f => (
-            <button
+            <SatinChip
               key={f.key}
-              type="button"
+              selected={filter === f.key}
               onClick={() => setFilter(f.key)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 ${
-                filter === f.key
-                  ? 'bg-[#0C55C0] text-white'
-                  : 'bg-[#132A42] text-[#BDD0E2] hover:text-white'
-              }`}
+              className="min-h-[44px] px-3 py-1.5 text-xs font-semibold whitespace-nowrap flex items-center gap-1.5"
             >
               <span>{f.label}</span>
               <span className="px-1.5 py-0.5 rounded bg-[#040D18]/40 text-xs">
                 {categoryCounts[f.key] || 0}
               </span>
-            </button>
+            </SatinChip>
           ))}
         </div>
 
         {!loading && !loadError && missingSources.length > 0 && (
           <div role="status" className="mx-4 mb-3 cmd-panel px-4 py-3 text-sm text-[#BDD0E2] flex flex-wrap items-center justify-between gap-2">
             <span>Some Sources Did Not Load: {missingSources.join(', ')}. The Feed Below Is Incomplete.</span>
-            <button type="button" onClick={() => fetchEvents()} className="cmd-btn cmd-btn-secondary px-3 py-1.5 text-xs font-semibold">Try Again</button>
+            <SatinButton variant="secondary" size="sm" onClick={() => fetchEvents()} className="min-h-[44px] px-3 py-1.5 text-xs font-semibold">Try Again</SatinButton>
           </div>
         )}
 
@@ -572,8 +573,34 @@ export default function ActivityFeed() {
             <LoadError message={loadError} onRetry={() => fetchEvents()} />
           </div>
         ) : filteredEvents.length === 0 ? (
-          <div className="py-20 text-center">
-            <p className="text-sm text-[#BDD0E2]">No Matching Activity Events</p>
+          <div className="px-4 pb-8">
+            {events.length === 0 ? (
+              <ReportEmptyState
+                id="activity-feed-empty"
+                icon={Radio}
+                title="No Room Activity Recorded Yet"
+                description="Live Events From Tables, Waitlist Joins, Member Check-Ins, Cashier Transactions, And Staff Actions Will Stream Here Automatically."
+                steps={[
+                  'Open A Table Or Add Players To The Waitlist Desk.',
+                  'Record A Buy-In Or Seat-Time Purchase At The Cashier Cage.',
+                  'Clock In Staff Or Handle A Floor Call To See Live Audit Entries.',
+                ]}
+                actionLabel="Open Floor Map"
+                actionHref="/commander/floor"
+                secondaryActionLabel="Open Waitlist Desk"
+                secondaryActionHref="/commander/waitlist/desk"
+              />
+            ) : (
+              <ReportEmptyState
+                id="activity-feed-filtered-empty"
+                icon={Radio}
+                compact
+                title="No Matching Activity Events"
+                description="Try Clearing Your Search, Category, Or Table Filter To View All Room Events."
+                actionLabel="Clear Filters"
+                onAction={() => { setFilter('all'); setTableFilter('all'); setSearchQuery(''); }}
+              />
+            )}
           </div>
         ) : (
           <div className="px-4 pb-6 space-y-1">
@@ -615,7 +642,7 @@ export default function ActivityFeed() {
             })}
           </div>
         )}
-      </div>
+      </main>
     </CommanderLayout>
   );
 }

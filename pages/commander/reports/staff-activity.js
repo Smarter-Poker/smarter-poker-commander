@@ -24,10 +24,15 @@ const FloorShiftReport = dynamic(
   () => import('../../../src/components/commander/reports/FloorShiftReport'),
   { ssr: false }
 );
+const AuditLogViewer = dynamic(
+  () => import('../../../src/components/commander/admin/AuditLogViewer'),
+  { ssr: false }
+);
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
-import AuditLogViewer from '../../../src/components/commander/admin/AuditLogViewer';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
+import ReportEmptyState from '../../../src/components/commander/reports/ReportEmptyState';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
@@ -511,7 +516,7 @@ export default function StaffActivity() {
         description="Club Commander Staff Operations, Venue Audit Trail, And Shift Accountability."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
+      <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <div className="bg-[#0A1829] border-b border-[#445E77]">
           <PageBar
             title="Staff Operations"
@@ -521,69 +526,64 @@ export default function StaffActivity() {
             <div className="flex items-center gap-2 ml-auto">
               {/* The Floor Shift Report tab carries its own CSV and Print. */}
               {activeTab !== 'floor' && (<>
-              <button
-                type="button"
+              <SatinButton
+                variant="secondary"
+                size="sm"
                 onClick={handleExportCsv}
-                className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
+                className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
               >
-                <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
-              </button>
-              <button
-                type="button"
+                <Download className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" /> CSV
+              </SatinButton>
+              <SatinButton
+                variant="primary"
+                size="sm"
                 onClick={handlePrint}
-                className="min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold hover:bg-[#0A4AA8] flex items-center gap-1.5"
+                className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
               >
-                <Printer className="w-4 h-4" /> Print
-              </button>
+                <Printer className="w-4 h-4" aria-hidden="true" /> Print
+              </SatinButton>
               </>)}
-              <button
-                type="button"
+              <SatinButton
+                variant="secondary"
+                size="sm"
                 onClick={handleRefreshActive}
-                className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#5A7590] flex items-center justify-center hover:bg-[#1B3753]"
+                className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
                 aria-label="Refresh Staff Activity"
               >
-                <RefreshCw className="w-4 h-4 text-[#BDD0E2]" />
-              </button>
+                <RefreshCw className="w-4 h-4 text-[#BDD0E2]" aria-hidden="true" />
+              </SatinButton>
             </div>
           </PageBar>
 
-          <div className="flex px-4 gap-4 overflow-x-auto">
-            <button
-              type="button"
+          <div className="flex px-4 py-2 gap-2 overflow-x-auto">
+            <SatinChip
+              selected={activeTab === 'incidents'}
               onClick={() => setActiveTab('incidents')}
-              className={`flex items-center gap-2 py-3 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
-                activeTab === 'incidents' ? 'border-[#1981EC] text-[#86DAFF]' : 'border-transparent text-[#BDD0E2] hover:text-white'
-              }`}
+              className="min-h-[44px] px-3.5 py-2 text-sm font-medium whitespace-nowrap"
             >
-              <Activity size={16} /> Incidents & Floor Calls
-            </button>
-            <button
-              type="button"
+              <Activity size={16} aria-hidden="true" /> Incidents & Floor Calls
+            </SatinChip>
+            <SatinChip
+              selected={activeTab === 'audit'}
               onClick={() => setActiveTab('audit')}
-              className={`flex items-center gap-2 py-3 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
-                activeTab === 'audit' ? 'border-[#1981EC] text-[#86DAFF]' : 'border-transparent text-[#BDD0E2] hover:text-white'
-              }`}
+              className="min-h-[44px] px-3.5 py-2 text-sm font-medium whitespace-nowrap"
             >
-              <Shield size={16} /> Audit Trail
-            </button>
-            <button
-              type="button"
+              <Shield size={16} aria-hidden="true" /> Audit Trail
+            </SatinChip>
+            <SatinChip
+              selected={activeTab === 'shifts'}
               onClick={() => setActiveTab('shifts')}
-              className={`flex items-center gap-2 py-3 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
-                activeTab === 'shifts' ? 'border-[#1981EC] text-[#86DAFF]' : 'border-transparent text-[#BDD0E2] hover:text-white'
-              }`}
+              className="min-h-[44px] px-3.5 py-2 text-sm font-medium whitespace-nowrap"
             >
-              <Clock size={16} /> Staff Shifts & Cashier Activity
-            </button>
-            <button
-              type="button"
+              <Clock size={16} aria-hidden="true" /> Staff Shifts & Cashier Activity
+            </SatinChip>
+            <SatinChip
+              selected={activeTab === 'floor'}
               onClick={() => setActiveTab('floor')}
-              className={`flex items-center gap-2 py-3 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
-                activeTab === 'floor' ? 'border-[#1981EC] text-[#86DAFF]' : 'border-transparent text-[#BDD0E2] hover:text-white'
-              }`}
+              className="min-h-[44px] px-3.5 py-2 text-sm font-medium whitespace-nowrap"
             >
-              <ClipboardList size={16} /> Floor Shift Report
-            </button>
+              <ClipboardList size={16} aria-hidden="true" /> Floor Shift Report
+            </SatinChip>
           </div>
         </div>
 
@@ -597,20 +597,18 @@ export default function StaffActivity() {
               <div className="flex flex-wrap items-center gap-2 justify-between">
                 <div className="flex gap-1.5">
                   {['all', 'open', 'resolved'].map((st) => (
-                    <button
-                      type="button"
+                    <SatinChip
                       key={st}
+                      selected={incidentStatusFilter === st}
                       onClick={() => setIncidentStatusFilter(st)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize ${
-                        incidentStatusFilter === st ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
-                      }`}
+                      className="min-h-[44px] px-3.5 py-1.5 text-xs font-semibold capitalize"
                     >
                       {st}
-                    </button>
+                    </SatinChip>
                   ))}
                 </div>
                 <div className="relative">
-                  <Search className="w-4 h-4 text-[#BDD0E2] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search className="w-4 h-4 text-[#BDD0E2] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
                   <input
                     value={incidentSearch}
                     onChange={(e) => setIncidentSearch(e.target.value)}
@@ -626,11 +624,21 @@ export default function StaffActivity() {
               ) : incidentsError ? (
                 <LoadError message={incidentsError} onRetry={() => fetchIncidents()} />
               ) : filteredIncidents.length === 0 ? (
-                <div className="text-center py-16 bg-[#0A1829] rounded-xl border border-[#445E77]">
-                  <Activity className="w-10 h-10 text-[#7F97B0] mx-auto mb-3" />
-                  <p className="text-[#BDD0E2] font-medium">No Activity Logged Yet</p>
-                  <p className="text-xs text-[#93A9C0] mt-1">Floor Calls, Incidents, And Actions Will Appear Here</p>
-                </div>
+                <ReportEmptyState
+                  id="staff-activity-incidents-empty"
+                  icon={Activity}
+                  title="No Activity Logged Yet"
+                  description="Floor Calls, Incidents, And Actions Will Appear Here Once Staff Begins Logging Floor Events And Shift Activity."
+                  steps={[
+                    'Add Your Staff Roster And Assign Roles In Staff Management.',
+                    'Log Floor Calls Or Room Incidents From The Floor Desk Or Table Tablets.',
+                    'Clock In Staff On Time Clock To Track Shift Hours And Cashier Volume.',
+                  ]}
+                  actionLabel="Open Floor Calls"
+                  actionHref="/commander/floor-calls"
+                  secondaryActionLabel="Manage Staff"
+                  secondaryActionHref="/commander/staff"
+                />
               ) : (
                 <div className="space-y-2">
                   {filteredIncidents.map((a) => {
@@ -820,18 +828,14 @@ export default function StaffActivity() {
               </div>
               <div className="flex items-center gap-1.5">
                 {SLA_WINDOW_OPTIONS.map((opt) => (
-                  <button
+                  <SatinChip
                     key={opt.days}
-                    type="button"
+                    selected={slaWindowDays === opt.days}
                     onClick={() => setSlaWindowDays(opt.days)}
-                    className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold border transition-colors ${
-                      slaWindowDays === opt.days
-                        ? 'bg-[#1981EC] border-[#5AA9FF] text-white'
-                        : 'bg-[#132240] border-[#445E77] text-[#A9BDD1] hover:text-white'
-                    }`}
+                    className="min-h-[44px] px-3 text-xs font-semibold"
                   >
                     {opt.label}
-                  </button>
+                  </SatinChip>
                 ))}
               </div>
             </div>
@@ -952,7 +956,7 @@ export default function StaffActivity() {
             </div>
           </section>
         </div>
-      </div>
+      </main>
     </CommanderLayout>
   );
 }

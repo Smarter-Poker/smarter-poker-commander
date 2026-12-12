@@ -41,6 +41,7 @@ import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCo
 import { supabase } from '../../src/lib/supabase';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { apiData, apiFailed, apiError, asArray, asObject, isPlainObject } from '../../src/lib/commander/apiShape';
 import {
   HARDWARE_CHECKUP_STEPS,
@@ -472,30 +473,27 @@ export default function SystemInfoPage() {
             innerClassName="max-w-3xl mx-auto"
           >
             <div className="flex items-center gap-2 ml-auto">
-              <button
-                type="button"
+              <SatinChip
+                selected={autoRefresh}
                 onClick={() => setAutoRefresh((v) => !v)}
                 aria-pressed={autoRefresh}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-                  autoRefresh
-                    ? 'bg-[#0C55C0] border-[#38BDF8] text-white'
-                    : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:text-white'
-                }`}
+                className="min-h-[44px] px-3 text-xs font-semibold"
               >
                 {autoRefresh ? 'Auto 30s: On' : 'Auto 30s: Off'}
-              </button>
-              <button
-                type="button"
+              </SatinChip>
+              <SatinButton
+                variant="ghost"
+                size="sm"
                 onClick={() => {
                   fetchInfo({ showRefresh: true });
                   runRealtimeProbe();
                 }}
                 disabled={refreshing}
                 aria-label="Refresh"
-                className="w-11 h-11 flex items-center justify-center hover:bg-[#132A42] rounded-lg"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] p-0 flex items-center justify-center"
               >
                 <RefreshCw className={`w-5 h-5 text-[#BDD0E2] ${refreshing ? 'animate-spin' : ''}`} />
-              </button>
+              </SatinButton>
             </div>
           </PageBar>
 
@@ -524,23 +522,25 @@ export default function SystemInfoPage() {
                     {diagNotice && <p role="status" className="mt-1 text-xs font-semibold text-[#22D3EE]">{diagNotice}</p>}
                   </div>
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
                       onClick={handleCopyDiagnostics}
-                      className="px-3.5 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                      className="min-h-[44px] px-3.5 text-xs font-semibold flex items-center gap-1.5"
                     >
                       {copiedDiag ? <Check className="w-4 h-4 text-[#5AA9FF]" /> : <Copy className="w-4 h-4" />}
                       {copiedDiag ? 'Copied JSON' : 'Copy Support Diagnostics'}
-                    </button>
-                    <button
-                      type="button"
+                    </SatinButton>
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
                       onClick={handleDownloadDiagnostics}
                       aria-label="Download Diagnostics JSON"
-                      className="px-3 py-2 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                      className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
                     >
                       <Download className="w-4 h-4" />
                       Export JSON
-                    </button>
+                    </SatinButton>
                   </div>
                 </div>
 
@@ -562,11 +562,12 @@ export default function SystemInfoPage() {
                         </p>
                       </div>
                     </div>
-                    <button
-                      type="button"
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
                       onClick={runHardwareCheckup}
                       disabled={checkupRunning}
-                      className="px-3.5 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                      className="min-h-[44px] px-3.5 text-xs font-semibold inline-flex items-center gap-1.5"
                     >
                       {checkupRunning ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -578,7 +579,7 @@ export default function SystemInfoPage() {
                         : checkupRanOnce
                           ? 'Re-Run Hardware Checkup'
                           : 'Run 5-Minute Checkup'}
-                    </button>
+                    </SatinButton>
                   </div>
 
                   {/* Readiness Score Summary Bar */}
@@ -741,13 +742,14 @@ export default function SystemInfoPage() {
                       </div>
                       <h2 className="font-semibold text-white">Health Checks</h2>
                     </div>
-                    <button
-                      type="button"
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
                       onClick={() => runRealtimeProbe()}
-                      className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-xs font-medium text-[#86DAFF] transition-colors"
+                      className="min-h-[44px] px-3 text-xs font-medium text-[#86DAFF]"
                     >
                       Re-Test Realtime
-                    </button>
+                    </SatinButton>
                   </div>
                   <div className="divide-y divide-[#445E77]">
                     {/* Live Client-Side Supabase Realtime WebSocket Probe */}
@@ -804,15 +806,16 @@ export default function SystemInfoPage() {
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
+                      <SatinButton
+                        variant="primary"
+                        size="sm"
                         onClick={handleRemoteReloadAll}
                         disabled={reloadingFleet}
-                        className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-xs font-semibold text-white flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                        className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
                       >
                         <RotateCw className={`w-3.5 h-3.5 ${reloadingFleet ? 'animate-spin' : ''}`} />
                         {reloadingFleet ? 'Reloading...' : 'Remote Reload All Displays'}
-                      </button>
+                      </SatinButton>
                       <Link
                         href="/commander/displays"
                         className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-xs font-medium text-[#86DAFF]"
@@ -854,15 +857,16 @@ export default function SystemInfoPage() {
                             </p>
                           </div>
                         </div>
-                        <button
-                          type="button"
+                        <SatinButton
+                          variant="danger"
+                          size="sm"
                           onClick={handleRemoteReloadAll}
                           disabled={reloadingFleet}
-                          className="px-3 py-1.5 rounded-lg bg-[#EF4444] hover:bg-[#EF4444]/90 text-xs font-bold text-white flex items-center gap-1.5 disabled:opacity-50"
+                          className="min-h-[44px] px-3 text-xs font-bold flex items-center gap-1.5"
                         >
                           <RotateCw className={`w-3.5 h-3.5 ${reloadingFleet ? 'animate-spin' : ''}`} />
                           {reloadingFleet ? 'Sending Reload...' : 'Remote Reload All Displays'}
-                        </button>
+                        </SatinButton>
                       </div>
                       <div className="space-y-1.5">
                         {info.displays.devices

@@ -6,6 +6,7 @@
  * Hendon Mob tournament files sit below.
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -15,7 +16,10 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
-import AccountingConnections from '../../src/components/commander/exports/AccountingConnections';
+const AccountingConnections = dynamic(
+  () => import('../../src/components/commander/exports/AccountingConnections'),
+  { ssr: false }
+);
 import {
   canRoleExportType,
   exportStageForProgress,
@@ -710,16 +714,17 @@ export default function ExportsHub() {
             : `${readyCount} Ready To Download${exportsList.length > 0 ? ' - Kept For 7 Days' : ''}`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
-          <button
-            type="button"
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={() => fetchData()}
             disabled={loading || refreshing}
-            className="min-h-[40px] px-3 rounded-lg bg-[#132A42] border border-[#445E77] flex items-center justify-center gap-1.5 text-xs font-semibold text-[#F2F7FF] disabled:opacity-60"
+            className="min-h-[44px] px-3 flex items-center justify-center gap-1.5 text-xs font-semibold"
             aria-label="Refresh Exports"
           >
             <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading || refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
             Refresh
-          </button>
+          </SatinButton>
         </PageBar>
 
         <div className="fixed inset-x-0 bottom-4 z-[60] flex justify-center px-4 pointer-events-none" role="status" aria-live="polite">
@@ -876,20 +881,22 @@ export default function ExportsHub() {
                         <div className={styles.rowActions}>
                           <span className={styles.pill} style={{ color: st.color }}>{st.label}</span>
                           {state === 'completed' && (
-                            <button
-                              type="button"
+                            <SatinButton
+                              variant="primary"
+                              size="sm"
                               onClick={() => downloadExport(exp)}
                               disabled={Boolean(downloadingExportId)}
                               aria-label={`Download ${name}`}
-                              className="min-h-[44px] px-4 py-2 rounded-lg bg-[#0C55C0] text-white text-sm font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                              className="min-h-[44px] px-4 text-sm font-semibold flex items-center gap-1.5"
                             >
                               {isDownloading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                               Download
-                            </button>
+                            </SatinButton>
                           )}
                           {(state === 'failed' || state === 'expired') && (
-                            <button
-                              type="button"
+                            <SatinButton
+                              variant="secondary"
+                              size="sm"
                               onClick={() => createExport(exp.export_type, {
                                 retryId: exp.id,
                                 date_from: exp.date_from ? String(exp.date_from).slice(0, 10) : '',
@@ -898,11 +905,11 @@ export default function ExportsHub() {
                               })}
                               disabled={busyCreating || Boolean(retryingId)}
                               aria-label={`${state === 'expired' ? 'Export Again' : 'Retry'} ${name}`}
-                              className="min-h-[44px] px-4 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#F2F7FF] text-sm font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                              className="min-h-[44px] px-4 text-sm font-semibold flex items-center gap-1.5"
                             >
                               {isRetrying ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
                               {state === 'expired' ? 'Export Again' : 'Retry'}
-                            </button>
+                            </SatinButton>
                           )}
                         </div>
                       </div>
@@ -913,13 +920,14 @@ export default function ExportsHub() {
                 <p className={styles.empty}>No Exports Yet</p>
               )}
               {exportsList.length > 6 && (
-                <button
-                  type="button"
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
                   onClick={() => setShowAllExports(prev => !prev)}
-                  className="justify-self-start min-h-[44px] px-4 rounded-lg bg-[#132A42] border border-[#445E77] text-sm font-semibold text-[#F2F7FF]"
+                  className="justify-self-start min-h-[44px] px-4 text-sm font-semibold"
                 >
                   {showAllExports ? 'Show Latest 6 Exports' : `Show All ${exportsList.length} Exports`}
-                </button>
+                </SatinButton>
               )}
             </section>
 
@@ -1028,26 +1036,28 @@ export default function ExportsHub() {
                           </p>
                         </div>
                         <div className={styles.rowActions}>
-                          <button
-                            type="button"
+                          <SatinButton
+                            variant="primary"
+                            size="sm"
                             onClick={() => exportHendonMob(t.id, 'csv')}
                             disabled={Boolean(downloadingTournamentKey)}
                             aria-label={`Download ${t.name} Hendon Mob CSV`}
-                            className="min-h-[44px] px-4 py-2 rounded-lg bg-[#0C55C0] text-white text-sm font-semibold disabled:opacity-50 flex items-center gap-1.5"
+                            className="min-h-[44px] px-4 text-sm font-semibold flex items-center gap-1.5"
                           >
                             {csvBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                             CSV
-                          </button>
-                          <button
-                            type="button"
+                          </SatinButton>
+                          <SatinButton
+                            variant="secondary"
+                            size="sm"
                             onClick={() => exportHendonMob(t.id, 'json')}
                             disabled={Boolean(downloadingTournamentKey)}
                             aria-label={`Download ${t.name} Hendon Mob JSON`}
-                            className="min-h-[44px] px-4 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#F2F7FF] text-sm font-semibold disabled:opacity-50 flex items-center gap-1.5"
+                            className="min-h-[44px] px-4 text-sm font-semibold flex items-center gap-1.5"
                           >
                             {jsonBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                             JSON
-                          </button>
+                          </SatinButton>
                         </div>
                       </div>
                     );
@@ -1056,13 +1066,14 @@ export default function ExportsHub() {
               )}
 
               {!tournamentError && tournaments.length > 6 && !searching && (
-                <button
-                  type="button"
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
                   onClick={() => setShowAllTournaments(prev => !prev)}
-                  className="justify-self-start min-h-[44px] px-4 rounded-lg bg-[#132A42] border border-[#445E77] text-sm font-semibold text-[#F2F7FF]"
+                  className="justify-self-start min-h-[44px] px-4 text-sm font-semibold"
                 >
                   {showAllTournaments ? 'Show Recent 6 Tournaments' : `Show All ${tournaments.length} Tournaments`}
-                </button>
+                </SatinButton>
               )}
             </section>
           </div>
@@ -1083,15 +1094,16 @@ export default function ExportsHub() {
                 <h2 className={styles.sheetTitle}>
                   Export {activeExportMeta?.label || showOptions.replace(/_/g, ' ')}
                 </h2>
-                <button
-                  type="button"
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
                   onClick={closeOptions}
                   disabled={busyCreating}
-                  className="w-11 h-11 rounded-lg bg-[#132A42] border border-[#445E77] flex items-center justify-center disabled:opacity-50"
+                  className="w-11 h-11 min-w-[44px] min-h-[44px] p-0 flex items-center justify-center"
                   aria-label="Close Export Options"
                 >
                   <X className="w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
-                </button>
+                </SatinButton>
               </div>
               <div className="p-4 space-y-4">
                 <div className={styles.field}>
@@ -1160,15 +1172,16 @@ export default function ExportsHub() {
                   <p className="text-sm font-semibold text-[#FCA5A5]" role="alert">{modalError}</p>
                 )}
 
-                <button
-                  type="button"
+                <SatinButton
+                  variant="primary"
+                  size="lg"
                   onClick={() => createExport(showOptions)}
                   disabled={busyCreating}
-                  className="w-full min-h-[56px] py-3.5 rounded-xl bg-[#0C55C0] text-white font-bold text-lg flex items-center justify-center gap-2 disabled:opacity-60"
+                  className="w-full min-h-[56px] py-3.5 font-bold text-lg flex items-center justify-center gap-2"
                 >
                   {busyCreating ? <Loader2 className="w-5 h-5 animate-spin" /> : <Download className="w-5 h-5" />}
                   {busyCreating ? 'Building Export...' : 'Export And Download'}
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>

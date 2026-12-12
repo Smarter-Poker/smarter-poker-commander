@@ -27,6 +27,7 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { busEmit } from '../../src/engine/EventBus';
@@ -210,14 +211,15 @@ function RentEquipmentModal({ isOpen, onClose, equipment, venueId, onSuccess }) 
       >
         <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
           <h3 className="text-lg font-semibold text-white">Request Equipment Rental</h3>
-          <button
-            type="button"
+          <SatinButton
+            variant="ghost"
+            size="sm"
             onClick={onClose}
             aria-label="Close Rental Modal"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center hover:bg-[#132A42] rounded-lg"
+            className="min-h-[44px] min-w-[44px] p-0 flex items-center justify-center"
           >
             <X className="w-5 h-5 text-[#BDD0E2]" />
-          </button>
+          </SatinButton>
         </div>
 
         {success ? (
@@ -310,15 +312,15 @@ function RentEquipmentModal({ isOpen, onClose, equipment, venueId, onSuccess }) 
             </div>
 
             <div className="p-4 border-t border-[#445E77]">
-              <button
-                type="button"
+              <SatinButton
+                variant="primary"
                 onClick={handleSubmit}
                 disabled={!quote.valid || submitting}
-                className="w-full min-h-[48px] bg-[#0C55C0] text-white font-semibold rounded-lg hover:bg-[#0C55C0] transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+                className="w-full min-h-[48px] font-semibold flex items-center justify-center gap-2"
               >
                 {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Package className="w-5 h-5" />}
                 Send Rental Request
-              </button>
+              </SatinButton>
             </div>
           </>
         )}
@@ -414,14 +416,15 @@ function BookDealerModal({ isOpen, onClose, dealer, venueId, onSuccess }) {
       >
         <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
           <h3 className="text-lg font-semibold text-white">Book Dealer</h3>
-          <button
-            type="button"
+          <SatinButton
+            variant="ghost"
+            size="sm"
             onClick={onClose}
             aria-label="Close Dealer Booking Modal"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center hover:bg-[#132A42] rounded-lg"
+            className="min-h-[44px] min-w-[44px] p-0 flex items-center justify-center"
           >
             <X className="w-5 h-5 text-[#BDD0E2]" />
-          </button>
+          </SatinButton>
         </div>
 
         {success ? (
@@ -506,15 +509,15 @@ function BookDealerModal({ isOpen, onClose, dealer, venueId, onSuccess }) {
             </div>
 
             <div className="p-4 border-t border-[#445E77]">
-              <button
-                type="button"
+              <SatinButton
+                variant="primary"
                 onClick={handleSubmit}
                 disabled={!formData.date || submitting}
-                className="cmd-btn cmd-btn-primary w-full min-h-[48px] flex items-center justify-center gap-2 disabled:opacity-50"
+                className="w-full min-h-[48px] flex items-center justify-center gap-2"
               >
                 {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Calendar className="w-5 h-5" />}
                 Send Booking Request
-              </button>
+              </SatinButton>
             </div>
           </>
         )}
@@ -604,14 +607,15 @@ function ListEquipmentModal({ isOpen, onClose, onSuccess }) {
       >
         <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
           <h3 className="text-lg font-semibold text-white">List Spare Equipment</h3>
-          <button
-            type="button"
+          <SatinButton
+            variant="ghost"
+            size="sm"
             onClick={onClose}
             aria-label="Close List Equipment Modal"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center hover:bg-[#132A42] rounded-lg"
+            className="min-h-[44px] min-w-[44px] p-0 flex items-center justify-center"
           >
             <X className="w-5 h-5 text-[#BDD0E2]" />
-          </button>
+          </SatinButton>
         </div>
 
         <div className="p-4 space-y-3.5">
@@ -705,15 +709,15 @@ function ListEquipmentModal({ isOpen, onClose, onSuccess }) {
         </div>
 
         <div className="p-4 border-t border-[#445E77]">
-          <button
-            type="button"
+          <SatinButton
+            variant="primary"
             disabled={submitting}
             onClick={handleSubmit}
-            className="w-full min-h-[48px] bg-[#0C55C0] hover:bg-[#1981EC] text-white font-semibold rounded-lg flex items-center justify-center gap-2 disabled:opacity-50"
+            className="w-full min-h-[48px] font-semibold flex items-center justify-center gap-2"
           >
             {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Plus className="w-5 h-5" />}
             Publish Equipment Listing
-          </button>
+          </SatinButton>
         </div>
       </div>
     </div>
@@ -795,13 +799,13 @@ function DealerCard({ dealer, onBook }) {
         </div>
       </div>
 
-      <button
-        type="button"
+      <SatinButton
+        variant="primary"
         onClick={() => onBook(dealer)}
-        className="cmd-btn cmd-btn-primary w-full min-h-[44px]"
+        className="w-full min-h-[44px]"
       >
         Book Dealer
-      </button>
+      </SatinButton>
     </div>
   );
 }
@@ -853,14 +857,14 @@ function EquipmentCard({ equipment, onRent }) {
         </div>
       </div>
 
-      <button
-        type="button"
+      <SatinButton
+        variant="primary"
         onClick={() => onRent(equipment)}
         disabled={!equipment.available}
-        className="w-full min-h-[44px] bg-[#0C55C0] text-white font-semibold rounded-lg hover:bg-[#0C55C0] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+        className="w-full min-h-[44px] font-semibold"
       >
         {equipment.available ? 'Request Rental' : 'Not Available'}
-      </button>
+      </SatinButton>
     </div>
   );
 }
@@ -1138,23 +1142,25 @@ export default function MarketplacePage() {
           status={`${dealers.length} Dealers | ${equipment.length} Listings | ${activeRequestsCount} Active Requests`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
-          <button
-            type="button"
+          <SatinButton
+            variant="primary"
+            size="sm"
             onClick={() => setShowListEquipmentModal(true)}
-            className="min-h-[44px] px-4 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-semibold flex items-center gap-1.5"
+            className="min-h-[44px] px-4 text-xs font-semibold flex items-center gap-1.5"
           >
             <Plus className="w-4 h-4" />
             List Equipment
-          </button>
-          <button
-            type="button"
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={() => fetchAll(null, false)}
             disabled={refreshing}
-            className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#38BDF8] text-[#BDD0E2] hover:text-white text-xs font-semibold flex items-center gap-1.5"
+            className="min-h-[44px] px-3.5 text-xs font-semibold flex items-center gap-1.5"
           >
             <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
             Refresh
-          </button>
+          </SatinButton>
         </PageBar>
 
         <p className="mx-4 mt-4 rounded-xl border border-[#445E77] bg-[#0A1829] px-4 py-3 text-sm text-[#BDD0E2]">
@@ -1163,51 +1169,39 @@ export default function MarketplacePage() {
 
         {/* Tabs */}
         <div className="bg-[#0A1829] border-b border-[#2A4560]">
-          <div role="group" aria-label="Marketplace Views" className="max-w-5xl mx-auto grid grid-cols-2 gap-1 px-4 sm:flex">
-            <button
-              type="button"
+          <div role="group" aria-label="Marketplace Views" className="max-w-5xl mx-auto grid grid-cols-2 gap-1.5 px-4 py-2 sm:flex">
+            <SatinChip
+              selected={activeTab === 'dealers'}
               aria-pressed={activeTab === 'dealers'}
               onClick={() => setActiveTab('dealers')}
-              className={`min-w-0 min-h-[48px] justify-center px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 ${
-                activeTab === 'dealers'
-                  ? 'border-[#00D4FF] text-[#86DAFF]'
-                  : 'border-transparent text-[#BDD0E2] hover:text-white'
-              }`}
+              className="min-w-0 min-h-[44px] justify-center px-4 text-sm font-semibold flex items-center gap-2"
             >
               <Users className="w-4 h-4" />
               Dealers
-            </button>
-            <button
-              type="button"
+            </SatinChip>
+            <SatinChip
+              selected={activeTab === 'equipment'}
               aria-pressed={activeTab === 'equipment'}
               onClick={() => setActiveTab('equipment')}
-              className={`min-w-0 min-h-[48px] justify-center px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 ${
-                activeTab === 'equipment'
-                  ? 'border-[#5AA9FF] text-[#5AA9FF]'
-                  : 'border-transparent text-[#BDD0E2] hover:text-white'
-              }`}
+              className="min-w-0 min-h-[44px] justify-center px-4 text-sm font-semibold flex items-center gap-2"
             >
               <Package className="w-4 h-4" />
               Equipment
-            </button>
-            <button
-              type="button"
+            </SatinChip>
+            <SatinChip
+              selected={activeTab === 'requests'}
               aria-pressed={activeTab === 'requests'}
               onClick={() => setActiveTab('requests')}
-              className={`col-span-2 min-w-0 min-h-[48px] justify-center px-4 py-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 ${
-                activeTab === 'requests'
-                  ? 'border-[#38BDF8] text-white'
-                  : 'border-transparent text-[#BDD0E2] hover:text-white'
-              }`}
+              className="col-span-2 min-w-0 min-h-[44px] justify-center px-4 text-sm font-semibold flex items-center gap-2"
             >
               <ClipboardList className="w-4 h-4" />
-              My Bookings & Rentals
+              My Bookings &amp; Rentals
               {activeRequestsCount > 0 && (
                 <span className="px-2 py-0.5 rounded-full bg-[#0C55C0] text-white text-xs font-bold">
                   {activeRequestsCount}
                 </span>
               )}
-            </button>
+            </SatinChip>
           </div>
         </div>
 
@@ -1221,6 +1215,7 @@ export default function MarketplacePage() {
                   type="text"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
+                  aria-label={activeTab === 'dealers' ? 'Search Dealers, Games, Service Area' : 'Search Equipment, Categories'}
                   placeholder={activeTab === 'dealers' ? 'Search Dealers, Games, Service Area...' : 'Search Equipment, Categories...'}
                   className="cmd-input w-full pl-10 text-sm"
                 />
@@ -1230,34 +1225,26 @@ export default function MarketplacePage() {
               {activeTab === 'dealers' && (
                 <div className="flex flex-wrap items-center gap-2">
                   {GAME_TYPES.map(gt => (
-                    <button
+                    <SatinChip
                       key={gt.id}
-                      type="button"
+                      selected={gameFilter === gt.id}
                       aria-pressed={gameFilter === gt.id}
                       onClick={() => setGameFilter(gt.id)}
-                      className={`min-h-[44px] px-3.5 rounded-lg border text-xs font-semibold transition-colors ${
-                        gameFilter === gt.id
-                          ? 'bg-[#0C55C0] border-[#38BDF8] text-white'
-                          : 'bg-[#0A1829] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
-                      }`}
+                      className="min-h-[44px] px-3.5 text-xs font-semibold"
                     >
                       {gt.label}
-                    </button>
+                    </SatinChip>
                   ))}
 
-                  <button
-                    type="button"
+                  <SatinChip
+                    selected={verifiedOnly}
                     aria-pressed={verifiedOnly}
                     onClick={() => setVerifiedOnly(prev => !prev)}
-                    className={`min-h-[44px] px-3.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-                      verifiedOnly
-                        ? 'bg-[#5AA9FF]/20 border-[#5AA9FF] text-[#5AA9FF]'
-                        : 'bg-[#0A1829] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
-                    }`}
+                    className="min-h-[44px] px-3.5 text-xs font-semibold flex items-center gap-1.5"
                   >
                     <ShieldCheck className="w-4 h-4" />
                     Verified Only
-                  </button>
+                  </SatinChip>
 
                   <select
                     aria-label="Sort Dealers"
@@ -1273,32 +1260,24 @@ export default function MarketplacePage() {
 
               {activeTab === 'equipment' && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
+                  <SatinChip
+                    selected={categoryFilter === 'all'}
                     aria-pressed={categoryFilter === 'all'}
                     onClick={() => setCategoryFilter('all')}
-                    className={`min-h-[44px] px-3.5 rounded-lg border text-xs font-semibold transition-colors ${
-                      categoryFilter === 'all'
-                        ? 'bg-[#0C55C0] border-[#5AA9FF] text-white'
-                        : 'bg-[#0A1829] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
-                    }`}
+                    className="min-h-[44px] px-3.5 text-xs font-semibold"
                   >
                     All Categories
-                  </button>
+                  </SatinChip>
                   {categories.map(cat => (
-                    <button
+                    <SatinChip
                       key={cat}
-                      type="button"
+                      selected={categoryFilter === cat}
                       aria-pressed={categoryFilter === cat}
                       onClick={() => setCategoryFilter(cat)}
-                      className={`min-h-[44px] px-3.5 rounded-lg border text-xs font-semibold transition-colors ${
-                        categoryFilter === cat
-                          ? 'bg-[#0C55C0] border-[#5AA9FF] text-white'
-                          : 'bg-[#0A1829] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
-                      }`}
+                      className="min-h-[44px] px-3.5 text-xs font-semibold"
                     >
                       {cat}
-                    </button>
+                    </SatinChip>
                   ))}
 
                   <select
@@ -1429,11 +1408,12 @@ export default function MarketplacePage() {
                             )}
                           </div>
                           {canCancel && (
-                            <button
-                              type="button"
+                            <SatinButton
+                              variant="danger"
+                              size="sm"
                               disabled={cancellingId === `b-${booking.id}`}
                               onClick={() => handleCancelBooking(booking)}
-                              className="min-h-[44px] px-3.5 rounded-lg bg-[#EF4444]/15 hover:bg-[#EF4444]/25 text-[#EF4444] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                              className="min-h-[44px] px-3.5 text-xs font-semibold flex items-center gap-1.5"
                             >
                               {cancellingId === `b-${booking.id}` ? (
                                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -1441,7 +1421,7 @@ export default function MarketplacePage() {
                                 <XCircle className="w-4 h-4" />
                               )}
                               Cancel Request
-                            </button>
+                            </SatinButton>
                           )}
                         </div>
                       );
@@ -1491,11 +1471,12 @@ export default function MarketplacePage() {
                             )}
                           </div>
                           {canCancel && (
-                            <button
-                              type="button"
+                            <SatinButton
+                              variant="danger"
+                              size="sm"
                               disabled={cancellingId === `r-${order.id}`}
                               onClick={() => handleCancelRental(order)}
-                              className="min-h-[44px] px-3.5 rounded-lg bg-[#EF4444]/15 hover:bg-[#EF4444]/25 text-[#EF4444] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                              className="min-h-[44px] px-3.5 text-xs font-semibold flex items-center gap-1.5"
                             >
                               {cancellingId === `r-${order.id}` ? (
                                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -1503,7 +1484,7 @@ export default function MarketplacePage() {
                                 <XCircle className="w-4 h-4" />
                               )}
                               Cancel Request
-                            </button>
+                            </SatinButton>
                           )}
                         </div>
                       );
@@ -1556,14 +1537,15 @@ export default function MarketplacePage() {
           }`}
         >
           <span>{toast.text}</span>
-          <button
-            type="button"
+          <SatinButton
+            variant="ghost"
+            size="sm"
             onClick={() => setToast(null)}
             aria-label="Dismiss Notification"
-            className="ml-2 p-1 text-white/90 hover:text-white"
+            className="ml-2 min-h-[32px] min-w-[32px] p-1 text-white/90 hover:text-white"
           >
             <X className="w-4 h-4" />
-          </button>
+          </SatinButton>
         </div>
       )}
 

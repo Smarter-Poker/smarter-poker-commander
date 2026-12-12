@@ -7,6 +7,7 @@
  */
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
   DollarSign, Clock, TrendingUp, Loader2, Printer, CreditCard, Banknote, AlertTriangle,
@@ -15,7 +16,12 @@ import {
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
-import CurrencyReportsPanel from '../../../src/components/commander/reports/CurrencyReportsPanel';
+import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
+
+const CurrencyReportsPanel = dynamic(
+  () => import('../../../src/components/commander/reports/CurrencyReportsPanel'),
+  { ssr: false }
+);
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
@@ -346,7 +352,7 @@ export default function DailySummaryReport() {
   return (
     <CommanderLayout title="Daily Summary" backHref="/commander/reports">
       <SEOHead title="Commander - Daily Summary" description="Shift Z-Report With Cashier Reconciliation And Floor Operations." noindex={true} />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
+      <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Shift / Daily Summary"
           summary="Complete Shift Z-Report Uniting Cash Drawer Reconciliation (Buy-Ins, Cash-Outs, Net Drop, Time Sales, Memberships, Voids) With Floor Operations, Tournaments, And Comps. Step Through Business Days, Filter By Shift, Print, Or Export CSV."
@@ -355,14 +361,15 @@ export default function DailySummaryReport() {
         >
           <div className="flex flex-wrap items-center gap-2 ml-auto">
             <div className="flex items-center gap-1">
-              <button
-                type="button"
+              <SatinButton
+                variant="secondary"
+                size="sm"
                 onClick={() => handleStepDay(-1)}
-                className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#5A7590] flex items-center justify-center hover:bg-[#1B3753]"
+                className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
                 aria-label="Previous Day"
               >
-                <ChevronLeft className="w-4 h-4 text-white" />
-              </button>
+                <ChevronLeft className="w-4 h-4 text-white" aria-hidden="true" />
+              </SatinButton>
               <input
                 type="date"
                 value={date}
@@ -376,59 +383,60 @@ export default function DailySummaryReport() {
                   setDate(next === today ? 'today' : next);
                 }}
                 aria-label="Report Date"
-                className="min-h-[40px] bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-[#F2F7FF]"
+                className="min-h-[44px] bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-[#F2F7FF]"
               />
-              <button
-                type="button"
+              <SatinButton
+                variant="secondary"
+                size="sm"
                 onClick={() => handleStepDay(1)}
                 disabled={Boolean(today && date >= today)}
-                className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#5A7590] flex items-center justify-center hover:bg-[#1B3753] disabled:opacity-40"
+                className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
                 aria-label="Next Day"
               >
-                <ChevronRight className="w-4 h-4 text-white" />
-              </button>
+                <ChevronRight className="w-4 h-4 text-white" aria-hidden="true" />
+              </SatinButton>
             </div>
-            <button
-              type="button"
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={handleExportCsv}
               disabled={!canExport}
-              className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5 disabled:opacity-50"
+              className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
             >
-              <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
-            </button>
-            <button
-              type="button"
+              <Download className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" /> CSV
+            </SatinButton>
+            <SatinButton
+              variant="primary"
+              size="sm"
               onClick={handlePrint}
               disabled={!canExport}
-              className="min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold flex items-center gap-1.5 hover:bg-[#0A4AA8] disabled:opacity-50"
+              className="min-h-[44px] px-3 py-2 text-xs font-bold flex items-center gap-1.5"
             >
-              <Printer className="w-4 h-4" /> Print Z-Report
-            </button>
-            <button
-              type="button"
+              <Printer className="w-4 h-4" aria-hidden="true" /> Print Z-Report
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={() => fetchAll()}
-              className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#5A7590] flex items-center justify-center hover:bg-[#1B3753]"
+              className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
               aria-label="Refresh Daily Summary"
             >
-              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
-            </button>
+              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            </SatinButton>
           </div>
         </PageBar>
 
         {/* Shift Filter Strip */}
         <div className="px-4 py-3 flex gap-2 overflow-x-auto">
           {SHIFTS.map((s) => (
-            <button
-              type="button"
+            <SatinChip
               key={s.value}
+              selected={shift === s.value}
               onClick={() => setShift(s.value)}
-              aria-pressed={shift === s.value}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
-                shift === s.value ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
-              }`}
+              className="min-h-[44px] px-3.5 py-2 text-xs font-semibold whitespace-nowrap"
             >
               {s.label}
-            </button>
+            </SatinChip>
           ))}
         </div>
 
@@ -610,7 +618,7 @@ export default function DailySummaryReport() {
             </div>
           </div>
         )}
-      </div>
+      </main>
     </CommanderLayout>
   );
 }

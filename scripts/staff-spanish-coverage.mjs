@@ -36,9 +36,33 @@ export const SPANISH_COVERED_FILES = [
   'pages/commander/exports.js',
   'pages/commander/downloads.js',
   'pages/commander/reputation.js',
+  'pages/commander/reports/index.js',
+  'pages/commander/reports/tournament-results.js',
+  'pages/commander/reports/daily-summary.js',
+  'pages/commander/reports/revenue.js',
+  'pages/commander/reports/staff-activity.js',
+  'pages/commander/reports/player-activity.js',
+  'pages/commander/analytics.js',
+  'pages/commander/reports/table-utilization.js',
+  'pages/commander/reports/waitlist-metrics.js',
+  'pages/commander/reports/tax-compliance.js',
+  'pages/commander/activity.js',
+  'pages/commander/churn-prediction.js',
+  'pages/commander/system-info.js',
+  'pages/commander/close-day.js',
+  'pages/commander/responsible-gaming.js',
+  'pages/commander/marketplace.js',
   'src/components/commander/settings/PlanBillingPanel.jsx',
   'src/components/commander/members/VenueRewards.jsx',
   'src/components/commander/security/StaffTwoFactorPanel.jsx',
+  'src/components/commander/system/SystemHealthOpsPanel.jsx',
+  'src/components/commander/reports/ReportFreshnessBar.jsx',
+  'src/components/commander/reports/KpiDrillDownDialog.jsx',
+  'src/components/commander/reports/ReportPresetsBar.jsx',
+  'src/components/commander/reports/GroupComparisonPanel.jsx',
+  'src/components/commander/reports/GroupScopeToggle.jsx',
+  'src/components/commander/reports/AnomalyRadarPanel.jsx',
+  'src/components/commander/reports/ReportEmptyState.jsx',
 ];
 
 /**
@@ -58,11 +82,12 @@ export const SPANISH_COVERED_WHEN_PRESENT = [
  * belongs here.
  */
 export const SAME_IN_SPANISH = new Set([
-  'Club Commander', 'Smarter.Poker', 'Club Arena', 'CSV', 'JSON', 'PDF', 'QuickBooks', 'Xero',
+  'Club Commander', 'Smarter.Poker', 'Club Arena', 'CSV', 'JSON', 'PDF', 'QuickBooks', 'QuickBooks Online', 'Xero',
   'Hendon Mob', 'macOS', 'Windows', 'Linux', 'iPad', 'iPhone', 'Android', 'Twilio', 'Stripe',
-  'NLH', 'PLO', 'PIN', 'SMS', 'URL', 'ID', 'OK', 'Email', 'Logo', 'Online', 'Total', 'Plan',
+  'NLH', 'PLO', 'PIN', 'SMS', 'URL', 'ID', 'OK', 'Email', 'Logo', 'Online', 'Total', 'Plan', 'Error',
   'Premium', 'Club', 'Pro', 'Enterprise', 'Starter', 'Venmo', 'Zelle', 'Apple', 'Google',
   'Commander', "No Limit Hold'em", 'Pot Limit Omaha', 'Omaha Hi-Lo', "Limit Hold'em",
+  'Stud', 'Razz', 'Omaha', 'SHA-256',
 ]);
 
 const ENTITIES = { '&amp;': '&', '&apos;': "'", '&quot;': '"', '&lt;': '<', '&gt;': '>', '&nbsp;': ' ', '&middot;': '·', '&rsquo;': '’', '&hellip;': '…', '&mdash;': '—', '&ndash;': '–' };
@@ -77,7 +102,7 @@ const tidy = (s) => s.replace(/\s+/g, ' ').trim();
 export function needsNoEntry(text) {
   const t = tidy(text);
   if (!/[A-Za-z]{2}/.test(t)) return true;
-  if (SAME_IN_SPANISH.has(t)) return true;
+  if (SAME_IN_SPANISH.has(t) || SAME_IN_SPANISH.has(splitCore(t).core)) return true;
   if (/^https?:\/\/|^\/[\w/[\]-]*$|^[\w.+-]+@[\w-]+\.[\w.]+$/.test(t)) return true; // url, path, email
   if (/^[A-Z0-9_]+$/.test(t) && t.length <= 6) return true; // acronym
   return false;
