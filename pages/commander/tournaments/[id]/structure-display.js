@@ -19,6 +19,7 @@ import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../../src/hooks/useClientNow';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
+import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
@@ -247,21 +248,21 @@ export default function StructureDisplay() {
                 </Link>
               </>
             )}
-            <button
+            <SatinButton variant="secondary"
               type="button"
               onClick={handlePrint}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#040D18]/50 border border-white/25 text-xs font-semibold text-white hover:bg-[#040D18]/80"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/25 text-xs font-semibold text-white hover:bg-[#040D18]/80"
             >
               <Printer className="w-3.5 h-3.5" /> Print Structure
-            </button>
-            <button
+            </SatinButton>
+            <SatinButton variant="secondary"
               type="button"
               onClick={goFullscreen}
               aria-label="Enter Fullscreen"
-              className="p-2 rounded-lg bg-[#040D18]/50 border border-white/25 text-white hover:bg-[#040D18]/80"
+              className="p-2 rounded-lg border border-white/25 text-white hover:bg-[#040D18]/80"
             >
               <Maximize2 className="w-4 h-4" />
-            </button>
+            </SatinButton>
             <p className="hidden sm:block text-3xl font-mono font-bold tabular-nums text-white pl-2">
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
             </p>
@@ -274,13 +275,13 @@ export default function StructureDisplay() {
             <div className="h-full flex flex-col items-center justify-center gap-4 text-center">
               <p className="text-2xl font-bold text-[#EF4444]">Structure Display Unavailable</p>
               <p className="text-base text-[#BDD0E2] max-w-md">{loadError}</p>
-              <button
+              <SatinButton variant="primary"
                 type="button"
                 onClick={() => { setLoadError(null); setLoading(true); fetchData(); }}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#0C55C0] text-white text-base font-bold"
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-white text-base font-bold"
               >
                 <RefreshCw className="w-4 h-4" /> Try Again
-              </button>
+              </SatinButton>
             </div>
           ) : loading && levels.length === 0 ? (
             <div className="h-full flex items-center justify-center">

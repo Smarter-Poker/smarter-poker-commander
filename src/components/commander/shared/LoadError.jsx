@@ -1,25 +1,17 @@
 /**
  * LoadError - the one "Could Not Load ..., Try Again" panel a staff page shows
- * when its data did not arrive (2026-11-28). It renders inside the page's
- * CommanderLayout, so the global header and the page image header stay; the
- * page never white-screens on a bad API answer.
+ * when its data did not arrive (2026-11-28). Renders via SatinErrorCard inside
+ * the page's CommanderLayout so the global header and page image header stay.
  */
-import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { SatinButton } from './Satin';
+import { SatinErrorCard } from './SatinStates';
 
 export default function LoadError({ message, onRetry, children }) {
   return (
-    <div className="max-w-md mx-auto my-10 bg-[#0A1829] border border-[#445E77] rounded-xl p-6 text-center" role="alert" data-load-error="">
-      <AlertTriangle className="w-10 h-10 text-[#F2F7FF] mx-auto mb-3" aria-hidden="true" />
-      <p className="text-[#F2F7FF] text-lg mb-4">{message || 'Could Not Load This Page'}</p>
-      <div className="flex flex-wrap items-center justify-center gap-3">
-        {onRetry ? (
-          <SatinButton variant="primary" size="lg" onClick={onRetry} className="gap-2 px-6 py-3 text-base">
-            <RefreshCw className="w-4 h-4" aria-hidden="true" /> Try Again
-          </SatinButton>
-        ) : null}
-        {children}
-      </div>
-    </div>
+    <SatinErrorCard message={message} onRetry={onRetry}>
+      {children}
+    </SatinErrorCard>
   );
 }
+
+export { SatinButton };

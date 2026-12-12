@@ -22,6 +22,7 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 import SdSwatchPicker from '../../src/components/commander/shared/SdSwatchPicker';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
 import { apiData, apiError, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const PRESET_GAMES = [
   { name: "No Limit Hold'em", short_code: 'NLH', stakes: '$1/$3', min_buyin: 100, max_buyin: 500, max_players: 9, color: '#F2F7FF' },
@@ -390,12 +391,12 @@ export default function GameTypesPage() {
           innerClassName="max-w-4xl mx-auto"
         >
           {canManage && (
-            <button
+            <SatinButton variant="primary"
               onClick={() => { resetForm(); setShowForm(true); }}
-              className="flex items-center gap-2 px-4 min-h-[44px] bg-[#0C55C0] text-white rounded-xl text-sm font-medium hover:bg-[#0A4AA8]"
+              className="flex items-center gap-2 px-4 min-h-[44px] text-white rounded-xl text-sm font-medium hover:bg-[#0A4AA8]"
             >
               <Plus className="w-4 h-4" /> Add Game
-            </button>
+            </SatinButton>
           )}
         </PageBar>
 
@@ -412,17 +413,17 @@ export default function GameTypesPage() {
                   { id: 'active', label: `Active (${activeCount})` },
                   { id: 'archived', label: `Archived (${archivedCount})` },
                 ].map(tab => (
-                  <button
+                  <SatinButton variant={statusFilter === tab.id ? 'primary' : 'secondary'}
                     key={tab.id}
                     onClick={() => setStatusFilter(tab.id)}
                     className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${
                       statusFilter === tab.id
-                        ? 'bg-[#0C55C0] text-white'
+                        ? 'text-white'
                         : 'text-[#BDD0E2] hover:bg-[#132A42]'
                     }`}
                   >
                     {tab.label}
-                  </button>
+                  </SatinButton>
                 ))}
               </div>
               <div className="relative flex-1 max-w-xs">
@@ -563,18 +564,18 @@ export default function GameTypesPage() {
                       { v: 'time', l: 'Time Collection', icon: Clock },
                       { v: 'none', l: 'No Rake', icon: X },
                     ].map(opt => (
-                      <button
+                      <SatinButton variant={form.rake_type === opt.v ? 'primary' : 'secondary'}
                         key={opt.v}
                         type="button"
                         onClick={() => setForm(p => ({ ...p, rake_type: opt.v }))}
                         className={`flex-1 py-2.5 rounded-xl text-sm font-medium border transition-colors flex items-center justify-center gap-2 ${
                           form.rake_type === opt.v
-                            ? 'bg-[#0C55C0]/15 border-[#1054AE] text-[#F2F7FF]'
+                            ? 'border-[#1054AE] text-[#F2F7FF]'
                             : 'border-[#445E77] text-[#BDD0E2] hover:bg-[#132A42]'
                         }`}
                       >
                         <opt.icon className="w-4 h-4" /> {opt.l}
-                      </button>
+                      </SatinButton>
                     ))}
                   </div>
                   {form.rake_type === 'pot' && (
@@ -625,18 +626,18 @@ export default function GameTypesPage() {
                     {HOUSE_RULE_CHIPS.map(chip => {
                       const active = String(form.notes || '').includes(chip);
                       return (
-                        <button
+                        <SatinButton variant={active ? 'primary' : 'secondary'}
                           key={chip}
                           type="button"
                           onClick={() => toggleRuleChip(chip)}
                           className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
                             active
-                              ? 'bg-[#1054AE]/15 border-[#1054AE] text-[#F2F7FF]'
-                              : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:border-[#5A7590]'
+                              ? 'border-[#1054AE] text-[#F2F7FF]'
+                              : 'border-[#445E77] text-[#BDD0E2] hover:border-[#5A7590]'
                           }`}
                         >
                           {chip}
-                        </button>
+                        </SatinButton>
                       );
                     })}
                   </div>
@@ -650,22 +651,22 @@ export default function GameTypesPage() {
                 </div>
 
                 <div className="flex gap-3 pt-2">
-                  <button
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={() => handleSave()}
                     disabled={saving}
-                    className="flex-1 py-3 min-h-[44px] bg-[#0C55C0] text-white rounded-xl font-semibold text-sm flex items-center justify-center gap-2 hover:bg-[#0A4AA8] disabled:opacity-50"
+                    className="flex-1 py-3 min-h-[44px] text-white rounded-xl font-semibold text-sm flex items-center justify-center gap-2 hover:bg-[#0A4AA8] disabled:opacity-50"
                   >
                     {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                     {editingId ? 'Update Game Type' : 'Create Game Type'}
-                  </button>
-                  <button
+                  </SatinButton>
+                  <SatinButton variant="secondary"
                     type="button"
                     onClick={resetForm}
-                    className="px-6 py-3 min-h-[44px] bg-[#132A42] text-[#BDD0E2] rounded-xl text-sm font-medium hover:bg-[#1B3753]"
+                    className="px-6 py-3 min-h-[44px] text-[#BDD0E2] rounded-xl text-sm font-medium hover:bg-[#1B3753]"
                   >
                     Cancel
-                  </button>
+                  </SatinButton>
                 </div>
               </div>
             </div>
@@ -688,12 +689,12 @@ export default function GameTypesPage() {
                   : 'Try Clearing Your Search Or Switching Filter Tabs'}
               </p>
               {canManage && gameTypes.length === 0 && (
-                <button
+                <SatinButton variant="primary"
                   onClick={() => { resetForm(); setShowForm(true); }}
-                  className="px-6 py-2.5 min-h-[44px] bg-[#0C55C0] text-white rounded-xl text-sm font-medium"
+                  className="px-6 py-2.5 min-h-[44px] text-white rounded-xl text-sm font-medium"
                 >
                   <Plus className="w-4 h-4 inline mr-2" /> Add Game Type
-                </button>
+                </SatinButton>
               )}
             </div>
           ) : (
@@ -709,24 +710,24 @@ export default function GameTypesPage() {
                     {/* Priority Reorder Controls */}
                     {canReorder && (
                       <div className="flex flex-col gap-1">
-                        <button
+                        <SatinButton variant="secondary"
                           type="button"
                           onClick={() => handleMoveOrder(idx, -1)}
                           disabled={idx === 0 || reordering}
                           aria-label={`Move ${gt.name} Up`}
-                          className="min-h-[44px] min-w-[44px] grid place-items-center rounded-lg bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753] disabled:opacity-30"
+                          className="min-h-[44px] min-w-[44px] grid place-items-center rounded-lg text-[#BDD0E2] hover:bg-[#1B3753] disabled:opacity-30"
                         >
                           <ArrowUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
+                        </SatinButton>
+                        <SatinButton variant="secondary"
                           type="button"
                           onClick={() => handleMoveOrder(idx, 1)}
                           disabled={idx === gameTypes.length - 1 || reordering}
                           aria-label={`Move ${gt.name} Down`}
-                          className="min-h-[44px] min-w-[44px] grid place-items-center rounded-lg bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753] disabled:opacity-30"
+                          className="min-h-[44px] min-w-[44px] grid place-items-center rounded-lg text-[#BDD0E2] hover:bg-[#1B3753] disabled:opacity-30"
                         >
                           <ArrowDown className="w-3.5 h-3.5" />
-                        </button>
+                        </SatinButton>
                       </div>
                     )}
 

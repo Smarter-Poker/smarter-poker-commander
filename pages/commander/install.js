@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { busEmit } from '../../src/engine/EventBus';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const STATION_TARGETS = [
   { id: 'dashboard', label: 'Front Desk Dashboard', path: '/commander/dashboard', desc: 'Full Operations Hub & Controls' },
@@ -237,14 +238,14 @@ export default function CommanderInstall() {
             {/* P1 #1: Native One-Tap PWA Install Button */}
             {deferredPrompt && !isStandalone && (
               <div className="mt-5">
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={handleOneTapInstall}
-                  className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-[#0C55C0] hover:bg-[#0C55C0] text-white font-bold text-sm shadow-lg transition-colors"
+                  className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl hover:bg-[#0C55C0] text-white font-bold text-sm shadow-lg transition-colors"
                 >
                   <Download className="w-4 h-4" />
                   Install Club Commander Now
-                </button>
+                </SatinButton>
               </div>
             )}
             {installOutcome && (
@@ -256,30 +257,30 @@ export default function CommanderInstall() {
         <div className="px-4 max-w-2xl mx-auto">
           {/* Platform Tabs */}
           <div className="flex gap-2 mb-6">
-            <button
+            <SatinButton variant="secondary"
               type="button"
               onClick={() => setTab('ipad')}
               className={`flex-1 py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all ${
                 tab === 'ipad'
-                  ? 'bg-white text-black shadow-lg'
-                  : 'bg-[#0A1829] text-[#BDD0E2] border border-[#445E77]'
+                  ? 'text-black shadow-lg'
+                  : 'text-[#BDD0E2] border border-[#445E77]'
               }`}
             >
               <Tablet className="w-4 h-4" />
               iPad / iPhone
-            </button>
-            <button
+            </SatinButton>
+            <SatinButton variant={tab === 'android' ? 'primary' : 'secondary'}
               type="button"
               onClick={() => setTab('android')}
               className={`flex-1 py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all ${
                 tab === 'android'
-                  ? 'bg-[#0C55C0] text-white shadow-lg'
-                  : 'bg-[#0A1829] text-[#BDD0E2] border border-[#445E77]'
+                  ? 'text-white shadow-lg'
+                  : 'text-[#BDD0E2] border border-[#445E77]'
               }`}
             >
               <Smartphone className="w-4 h-4" />
               Android
-            </button>
+            </SatinButton>
           </div>
 
           {/* Steps (zero emoji - crisp Lucide icons) */}
@@ -325,18 +326,18 @@ export default function CommanderInstall() {
             </p>
             <div className="flex flex-wrap gap-2 mb-4">
               {STATION_TARGETS.map((station) => (
-                <button
+                <SatinButton variant={selectedStation.id === station.id ? 'primary' : 'secondary'}
                   type="button"
                   key={station.id}
                   onClick={() => setSelectedStation(station)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
                     selectedStation.id === station.id
-                      ? 'bg-[#0C55C0] border-[#1054AE] text-white'
-                      : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:text-white'
+                      ? 'border-[#1054AE] text-white'
+                      : 'border-[#445E77] text-[#BDD0E2] hover:text-white'
                   }`}
                 >
                   {station.label}
-                </button>
+                </SatinButton>
               ))}
             </div>
             <div className="flex flex-col sm:flex-row items-center gap-4 p-4 rounded-xl bg-[#040D18] border border-[#445E77]">
@@ -354,18 +355,18 @@ export default function CommanderInstall() {
                 <p className="text-xs text-[#BDD0E2]">{selectedStation.desc}</p>
                 <p className="text-xs text-[#F2F7FF] font-mono break-all">{stationUrl}</p>
                 <div className="flex flex-wrap justify-center sm:justify-start gap-2 pt-1">
-                  <button
+                  <SatinButton variant="secondary"
                     type="button"
                     onClick={() => {
                       navigator.clipboard.writeText(stationUrl).catch(() => {});
                       setCopiedStation(true);
                       setTimeout(() => setCopiedStation(false), 2000);
                     }}
-                    className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                    className="px-3 py-1.5 rounded-lg hover:bg-[#1B3753] text-white text-xs font-semibold inline-flex items-center gap-1.5"
                   >
                     {copiedStation ? <Check className="w-3.5 h-3.5 text-[#F2F7FF]" /> : <Copy className="w-3.5 h-3.5" />}
                     {copiedStation ? 'Copied URL' : 'Copy Station URL'}
-                  </button>
+                  </SatinButton>
                   <Link
                     href={selectedStation.path}
                     className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-semibold inline-flex items-center gap-1.5"

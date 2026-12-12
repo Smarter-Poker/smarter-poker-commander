@@ -32,6 +32,7 @@ import { apiData, asArray, apiError, apiFailed, readJson } from '../../../../src
 import { CASH_TX_PAYMENT_METHOD_OPTIONS, DEFAULT_PAYMENT_METHOD } from '../../../../src/lib/commander/paymentMethods';
 
 import { ticketNumber, registrationAttempt } from '../../../../src/lib/commander/tournamentTicket';
+import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 const AUTO_PRINT_STORAGE_KEY = 'commander_td_auto_print_ticket';
 
@@ -771,12 +772,12 @@ export default function TDRegisterPlayer() {
                             <p style={{ fontSize: 13, fontWeight: 700, color: '#fff', margin: 0 }}>
                                 {lastResult.playerName} · Ticket {ticketNumber(lastResult.entryId)}
                             </p>
-                            <button
+                            <SatinButton variant="secondary"
                                 onClick={() => setLastResult(null)}
                                 aria-label="Dismiss"
-                                style={{ width: 32, height: 32, borderRadius: 8, background: '#2A4560', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                style={{ width: 32, height: 32, borderRadius: 8, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                 <X size={14} color="#BDD0E2" />
-                            </button>
+                            </SatinButton>
                         </div>
 
                         {lastResult.isAlternate ? (
@@ -818,29 +819,21 @@ export default function TDRegisterPlayer() {
                         </div>
 
                         <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-                            <button
+                            <SatinButton variant="primary"
                                 onClick={handleQueueTicketAgain}
                                 disabled={printingTicket}
-                                style={{
-                                    flex: 1, minHeight: 44, borderRadius: 10,
-                                    background: '#0C55C0', border: '1px solid #1054AE', color: '#fff',
-                                    fontSize: 13, fontWeight: 700, cursor: 'pointer',
-                                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                                style={{ flex: 1, minHeight: 44, borderRadius: 10, border: '1px solid #1054AE', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                                 {printingTicket
                                     ? <Loader2 size={15} style={{ animation: 'spin 1s linear infinite' }} />
                                     : <Printer size={15} color="#fff" />}
                                 {lastResult.printed ? 'Reprint Thermal Ticket' : 'Queue Thermal Ticket'}
-                            </button>
-                            <button
+                            </SatinButton>
+                            <SatinButton variant="secondary"
                                 onClick={() => printBuyinReceiptsHere(lastResult)}
-                                style={{
-                                    flex: 1, minHeight: 44, borderRadius: 10,
-                                    background: '#2A4560', border: '1px solid #3A5873', color: '#F2F7FF',
-                                    fontSize: 13, fontWeight: 700, cursor: 'pointer',
-                                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                                style={{ flex: 1, minHeight: 44, borderRadius: 10, border: '1px solid #3A5873', color: '#F2F7FF', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                                 <Printer size={15} color="#F2F7FF" />
                                 Print Receipts Here
-                            </button>
+                            </SatinButton>
                         </div>
                     </div>
                 )}
@@ -879,9 +872,9 @@ export default function TDRegisterPlayer() {
                                     <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.85)' }}>Press Enter To Register Or Esc To Clear</span>
                                 </div>
                             </div>
-                            <button onClick={clearSelectedPlayer} style={{ fontSize: 12, fontWeight: 700, color: '#fff', background: 'rgba(10,24,41,0.35)', border: 'none', borderRadius: 8, padding: '6px 10px', cursor: 'pointer' }}>
+                            <SatinButton variant="secondary" onClick={clearSelectedPlayer} style={{ fontSize: 12, fontWeight: 700, color: '#fff', border: 'none', borderRadius: 8, padding: '6px 10px', cursor: 'pointer' }}>
                                 Change
-                            </button>
+                            </SatinButton>
                         </div>
                     ) : (
                         <>
@@ -917,15 +910,9 @@ export default function TDRegisterPlayer() {
                                         const isRestricted = Boolean(m.is_banned || m.is_suspended || m.is_excluded);
                                         const isHighlighted = idx === highlightedIndex;
                                         return (
-                                            <button key={m.id} onClick={() => selectPlayer(m)}
+                                            <SatinButton variant="secondary" key={m.id} onClick={() => selectPlayer(m)}
                                                 onMouseEnter={() => setHighlightedIndex(idx)}
-                                                style={{
-                                                    display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', borderRadius: 10,
-                                                    background: isHighlighted ? '#1E3A5F' : '#132240',
-                                                    border: `1px solid ${isRestricted ? '#EF4444' : isHighlighted ? '#1054AE' : '#445E77'}`,
-                                                    cursor: isRestricted ? 'not-allowed' : 'pointer',
-                                                    opacity: isRestricted ? 0.75 : 1,
-                                                    textAlign: 'left', color: '#F2F7FF' }}>
+                                                style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', borderRadius: 10, border: `1px solid ${isRestricted ? '#EF4444' : isHighlighted ? '#1054AE' : '#445E77'}`, cursor: isRestricted ? 'not-allowed' : 'pointer', opacity: isRestricted ? 0.75 : 1, textAlign: 'left', color: '#F2F7FF' }}>
                                                 <div style={{ width: 32, height: 32, borderRadius: '50%', background: isRestricted ? 'rgba(239,68,68,0.2)' : 'rgba(16, 84, 174,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                                                     <span style={{ fontSize: 12, fontWeight: 700, color: isRestricted ? '#EF4444' : '#F2F7FF' }}>{(name[0] || '?').toUpperCase()}</span>
                                                 </div>
@@ -938,7 +925,7 @@ export default function TDRegisterPlayer() {
                                                         {m.is_banned ? 'Banned' : m.is_suspended ? 'Suspended' : 'Self-Excluded'}
                                                     </span>
                                                 )}
-                                            </button>
+                                            </SatinButton>
                                         );
                                     })}
                                 </div>
@@ -948,7 +935,7 @@ export default function TDRegisterPlayer() {
                                     <p style={{ fontSize: 13, color: '#9FB3C8', marginBottom: 8 }}>No Players Found</p>
                                     {/* 2026-12-07 QA sweep: a walk-in who is not a member had no
                                         way in from this screen; the API has always accepted a name. */}
-                                    <button
+                                    <SatinButton variant="primary"
                                         type="button"
                                         data-walk-in-register=""
                                         onClick={() => {
@@ -958,9 +945,9 @@ export default function TDRegisterPlayer() {
                                             setSearchQuery('');
                                             setSearchResults([]);
                                         }}
-                                        style={{ minHeight: 44, padding: '0 16px', borderRadius: 10, background: '#0C55C0', border: 'none', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
+                                        style={{ minHeight: 44, padding: '0 16px', borderRadius: 10, border: 'none', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
                                         Register &quot;{searchQuery.trim().slice(0, 40)}&quot; As A Walk-In
-                                    </button>
+                                    </SatinButton>
                                 </div>
                             )}
                         </>
@@ -997,17 +984,11 @@ export default function TDRegisterPlayer() {
                                             const linked = !!w.player_id;
                                             const canConvert = linked || !!(typeof w.player_name === 'string' && w.player_name.trim());
                                             return (
-                                                <button
+                                                <SatinButton variant={checked ? 'primary' : 'secondary'}
                                                     key={w.id}
                                                     onClick={() => canConvert && toggleWaitlistRow(w.id)}
                                                     disabled={!canConvert}
-                                                    style={{
-                                                        display: 'flex', alignItems: 'center', gap: 10, minHeight: 44,
-                                                        padding: '8px 12px', borderRadius: 10, textAlign: 'left',
-                                                        background: checked ? 'rgba(16, 84, 174,0.18)' : '#132240',
-                                                        border: `1px solid ${checked ? '#1054AE' : '#445E77'}`,
-                                                        cursor: canConvert ? 'pointer' : 'not-allowed',
-                                                        opacity: canConvert ? 1 : 0.5, color: '#F2F7FF' }}>
+                                                    style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, padding: '8px 12px', borderRadius: 10, textAlign: 'left', border: `1px solid ${checked ? '#1054AE' : '#445E77'}`, cursor: canConvert ? 'pointer' : 'not-allowed', opacity: canConvert ? 1 : 0.5, color: '#F2F7FF' }}>
                                                     <div style={{
                                                         width: 20, height: 20, borderRadius: 6, flexShrink: 0,
                                                         border: `1px solid ${checked ? '#1054AE' : '#93A9C0'}`,
@@ -1025,30 +1006,23 @@ export default function TDRegisterPlayer() {
                                                             {linked ? '' : ', Walk-In'}
                                                         </p>
                                                     </div>
-                                                </button>
+                                                </SatinButton>
                                             );
                                         })}
                                     </div>
 
                                     <p className="normal-case">{club.name}</p>
-                                    <button
+                                    <SatinButton variant={selectedWaitlist.length > 0 ? 'primary' : 'secondary'}
                                         onClick={convertWaitlist}
                                         disabled={selectedWaitlist.length === 0 || converting}
-                                        style={{
-                                            width: '100%', minHeight: 44, marginTop: 10, borderRadius: 10, border: 'none',
-                                            background: selectedWaitlist.length > 0 ? '#1054AE' : '#2A4560',
-                                            color: selectedWaitlist.length > 0 ? '#040D18' : '#BDD0E2',
-                                            fontSize: 14, fontWeight: 700,
-                                            cursor: selectedWaitlist.length > 0 && !converting ? 'pointer' : 'not-allowed',
-                                            opacity: selectedWaitlist.length > 0 && !converting ? 1 : 0.6,
-                                            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                                        style={{ width: '100%', minHeight: 44, marginTop: 10, borderRadius: 10, border: 'none', color: selectedWaitlist.length > 0 ? '#040D18' : '#BDD0E2', fontSize: 14, fontWeight: 700, cursor: selectedWaitlist.length > 0 && !converting ? 'pointer' : 'not-allowed', opacity: selectedWaitlist.length > 0 && !converting ? 1 : 0.6, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
                                         {converting
                                             ? <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} />
                                             : <ListChecks size={16} />}
                                         {converting
                                             ? 'Converting...'
                                             : `Register ${selectedWaitlist.length.toLocaleString()} Selected Into This Tournament`}
-                                    </button>
+                                    </SatinButton>
                                     <p style={{ fontSize: 10, color: '#BDD0E2', margin: '6px 0 0' }}>
                                         Each Conversion Charges The Buy-In And Runs The Normal Registration, Including The Seat Draw.
                                     </p>
@@ -1085,31 +1059,20 @@ export default function TDRegisterPlayer() {
                         {CASH_TX_PAYMENT_METHOD_OPTIONS.map(opt => {
                             const active = paymentMethod === opt.value;
                             return (
-                                <button
+                                <SatinButton variant={active ? 'primary' : 'secondary'}
                                     key={opt.value}
                                     type="button"
                                     onClick={() => setPaymentMethod(opt.value)}
-                                    style={{
-                                        minHeight: 38, padding: '6px 12px', borderRadius: 8, cursor: 'pointer',
-                                        fontSize: 12, fontWeight: 700,
-                                        background: active ? '#0C55C0' : '#132A42',
-                                        border: `1px solid ${active ? '#1054AE' : '#3A5873'}`,
-                                        color: active ? '#fff' : '#BDD0E2'
-                                    }}>
+                                    style={{ minHeight: 38, padding: '6px 12px', borderRadius: 8, cursor: 'pointer', fontSize: 12, fontWeight: 700, border: `1px solid ${active ? '#1054AE' : '#3A5873'}`, color: active ? '#fff' : '#BDD0E2' }}>
                                     {opt.label}
-                                </button>
+                                </SatinButton>
                             );
                         })}
                     </div>
-                    <button
+                    <SatinButton variant={autoPrintTicket ? 'primary' : 'secondary'}
                         type="button"
                         onClick={toggleAutoPrint}
-                        style={{
-                            width: '100%', minHeight: 44, padding: '8px 12px', borderRadius: 10, cursor: 'pointer',
-                            background: autoPrintTicket ? 'rgba(16, 84, 174,0.12)' : '#132240',
-                            border: `1px solid ${autoPrintTicket ? 'rgba(16, 84, 174,0.4)' : '#445E77'}`,
-                            display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#F2F7FF'
-                        }}>
+                        style={{ width: '100%', minHeight: 44, padding: '8px 12px', borderRadius: 10, cursor: 'pointer', border: `1px solid ${autoPrintTicket ? 'rgba(16, 84, 174,0.4)' : '#445E77'}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#F2F7FF' }}>
                         <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
                             <Printer size={15} color={autoPrintTicket ? '#1054AE' : '#9FB3C8'} />
                             Auto-Print Tournament Receipt On Register
@@ -1117,25 +1080,19 @@ export default function TDRegisterPlayer() {
                         <span style={{ fontSize: 12, fontWeight: 700, color: autoPrintTicket ? '#F2F7FF' : '#9FB3C8' }}>
                             {autoPrintTicket ? 'On' : 'Off'}
                         </span>
-                    </button>
+                    </SatinButton>
                 </div>
 
                 <p className="normal-case">{club.name}</p>
                 {/* Register button */}
-                <button
+                <SatinButton variant={selectedPlayer && !isTournamentEnded ? 'primary' : 'secondary'}
                     onClick={registerPlayer}
                     disabled={!selectedPlayer || registering || isTournamentEnded}
-                    style={{
-                        width: '100%', padding: '14px 0', borderRadius: 12, border: 'none',
-                        cursor: selectedPlayer && !registering && !isTournamentEnded ? 'pointer' : 'not-allowed',
-                        background: selectedPlayer && !isTournamentEnded ? '#1054AE' : '#132240',
-                        color: '#fff', fontSize: 15, fontWeight: 700,
-                        opacity: selectedPlayer && !registering && !isTournamentEnded ? 1 : 0.5,
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                    style={{ width: '100%', padding: '14px 0', borderRadius: 12, border: 'none', cursor: selectedPlayer && !registering && !isTournamentEnded ? 'pointer' : 'not-allowed', color: '#fff', fontSize: 15, fontWeight: 700, opacity: selectedPlayer && !registering && !isTournamentEnded ? 1 : 0.5, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
                 >
                     {registering ? <Loader2 size={18} style={{ animation: 'spin 1s linear infinite' }} /> : (reentryOf ? <RotateCcw size={18} /> : <UserPlus size={18} />)}
                     {registering ? 'Processing...' : isTournamentEnded ? 'Registration Closed' : (reentryOf ? `Process Re-Entry #${reentryNumber}` : 'Register Player')}
-                </button>
+                </SatinButton>
             </div>
 
             <InlineStyle css={`

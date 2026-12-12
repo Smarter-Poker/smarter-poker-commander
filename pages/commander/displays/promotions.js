@@ -35,6 +35,7 @@ import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 const TvTakeoverOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
@@ -569,11 +570,11 @@ export default function PromotionsDisplay() {
         {slides.length > 1 && (
           <div className="flex justify-center gap-3 pb-3 flex-shrink-0">
             {slides.map((s, i) => (
-              <button
+              <SatinButton variant={i === currentIndex ? 'primary' : 'secondary'}
                 key={s.id || i}
                 onClick={(e) => { e.stopPropagation(); setCurrentIndex(i); }}
                 aria-label={`Slide ${i + 1}`}
-                className={`h-3 rounded-full transition-all cursor-pointer border-0 ${i === currentIndex ? 'bg-[#1054AE] w-10' : 'bg-white/25 w-3 hover:bg-white/50'}`}
+                className={`h-3 rounded-full transition-all cursor-pointer border-0 ${i === currentIndex ? 'w-10' : 'w-3 hover:bg-white/50'}`}
               />
             ))}
           </div>

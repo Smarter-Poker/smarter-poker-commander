@@ -26,6 +26,7 @@ import { apiData, asArray, asObject, readJson } from '../../../../src/lib/comman
 
 import useVenueTimeZone from '../../../../src/hooks/useVenueTimeZone';
 import { tournamentStartLabel } from '../../../../src/lib/commander/tournamentSchedule';
+import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 const TournamentScheduleDialog = dynamic(() => import('../../../../src/components/commander/tournaments/TournamentScheduleDialog'), { ssr: false });
 const TournamentProMathDrawer = dynamic(
@@ -991,13 +992,13 @@ export default function TournamentSettings() {
         {/* Header */}
         <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5 flex items-center justify-between gap-2 flex-shrink-0" data-page-bar="">
           <div className="flex items-center gap-3 min-w-0">
-            <button type="button" onClick={() => router.back()} aria-label="Back"
-              className="w-11 h-11 flex items-center justify-center rounded-lg transition-colors flex-shrink-0" style={{ background: '#2A4560', border: '1px solid #3A5873' }}>
+            <SatinButton variant="secondary" type="button" onClick={() => router.back()} aria-label="Back"
+              className="w-11 h-11 flex items-center justify-center rounded-lg transition-colors flex-shrink-0" style={{ border: '1px solid #3A5873' }}>
               <ArrowLeft className="w-5 h-5 text-white" />
-            </button>
+            </SatinButton>
             <p className="text-xs font-semibold text-[#BDD0E2] truncate" role="status">{name}</p>
           </div>
-          <button
+          <SatinButton variant="primary"
             type="button"
             onClick={saveSettings}
             disabled={saving || saveBlocked}
@@ -1008,7 +1009,7 @@ export default function TournamentSettings() {
                   ? 'Acknowledge The Blind Structure Warnings First'
                   : 'Payout Percentages Must Total 100%')
               : 'Save'}
-            className={`ml-auto px-4 min-h-[44px] rounded-lg text-sm font-semibold flex items-center gap-2 ${saved ? 'bg-[#0C55C0] text-white' : 'bg-[#0C55C0] text-white active:bg-[#0A4AA8]'
+            className={`ml-auto px-4 min-h-[44px] rounded-lg text-sm font-semibold flex items-center gap-2 ${saved ? 'text-white' : 'text-white active:bg-[#0A4AA8]'
               } disabled:opacity-50`}
           >
             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> :
@@ -1016,7 +1017,7 @@ export default function TournamentSettings() {
                 saveBlocked ? <AlertTriangle className="w-4 h-4" /> :
                   <Save className="w-4 h-4" />}
             {saved ? 'Saved' : 'Save'}
-          </button>
+          </SatinButton>
           <PageHelp
             title="Tournament Settings"
             summary="Edit This Tournament In Three Tabs: Blind Structure For The Levels, Configuration For Buy-In, Stacks And Format, And Payouts For The Prize Split. Save Stays Locked Until Every Blind Structure Error Is Fixed, Every Warning Acknowledged, And Payouts Total 100%."
@@ -1051,20 +1052,20 @@ export default function TournamentSettings() {
 
         {/* Saved Venue Templates toolbar */}
         <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-2 flex items-center gap-2 flex-wrap">
-          <button type="button" onClick={openTemplatePicker}
-            className="px-3 py-2 rounded-lg text-xs font-semibold bg-[#132A42] border border-[#445E77] text-[#F2F7FF] active:bg-[#1B3753]">
+          <SatinButton variant="secondary" type="button" onClick={openTemplatePicker}
+            className="px-3 py-2 rounded-lg text-xs font-semibold border border-[#445E77] text-[#F2F7FF] active:bg-[#1B3753]">
             {showTemplatePicker ? 'Hide Venue Templates' : 'Load Venue Template'}
-          </button>
+          </SatinButton>
           <div className="flex items-center gap-2 ml-auto flex-wrap">
             <input type="text" value={templateName} onChange={e => setTemplateName(e.target.value)}
               placeholder={name ? `${name} Template` : 'Venue Template Name'}
               aria-label="Venue Template Name"
               className="px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none w-52 placeholder-[#93A9C0]" />
-            <button type="button" onClick={saveAsTemplate} disabled={templateBusy}
-              className="px-3 py-2 rounded-lg text-xs font-semibold bg-[#0C55C0] text-white inline-flex items-center gap-1.5 disabled:opacity-50">
+            <SatinButton variant="primary" type="button" onClick={saveAsTemplate} disabled={templateBusy}
+              className="px-3 py-2 rounded-lg text-xs font-semibold text-white inline-flex items-center gap-1.5 disabled:opacity-50">
               {templateBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BookmarkPlus className="w-3.5 h-3.5" />}
               {templateBusy ? 'Saving...' : 'Save As Venue Template'}
-            </button>
+            </SatinButton>
           </div>
           {templateNotice && (
             <div
@@ -1190,15 +1191,15 @@ export default function TournamentSettings() {
                       </li>
                     ))}
                   </ul>
-                  <button
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={() => setAckedWarnings(warningsAcknowledged ? '' : warningSignature)}
                     className={`w-full min-h-[44px] rounded-lg text-sm font-semibold flex items-center justify-center gap-2 ${warningsAcknowledged
-                      ? 'bg-[#1054AE]/20 text-[#F2F7FF] border border-[#1054AE]/40'
-                      : 'bg-[#1054AE] text-white'}`}>
+                      ? 'text-[#F2F7FF] border border-[#1054AE]/40'
+                      : 'text-white'}`}>
                     {warningsAcknowledged ? <ShieldCheck className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
                     {warningsAcknowledged ? 'Warnings Acknowledged' : 'Acknowledge Warnings And Allow Saving'}
-                  </button>
+                  </SatinButton>
                 </div>
               )}
 
@@ -1220,10 +1221,10 @@ export default function TournamentSettings() {
                   <p className="text-xs text-[#BDD0E2] mb-2 uppercase tracking-wider">Quick Structure Presets</p>
                   <div className="flex gap-2">
                     {Object.entries(STRUCTURE_TEMPLATES).map(([key, template]) => (
-                      <button type="button" key={key} onClick={() => loadTemplate(key)}
-                        className="flex-1 py-2.5 rounded-lg bg-[#132A42] border border-[#445E77] text-sm text-[#F2F7FF] font-medium active:bg-[#1B3753]">
+                      <SatinButton variant="secondary" type="button" key={key} onClick={() => loadTemplate(key)}
+                        className="flex-1 py-2.5 rounded-lg border border-[#445E77] text-sm text-[#F2F7FF] font-medium active:bg-[#1B3753]">
                         {template.name}
-                      </button>
+                      </SatinButton>
                     ))}
                   </div>
                 </div>
@@ -1252,13 +1253,13 @@ export default function TournamentSettings() {
                     className="w-14 px-2 py-1 bg-[#132A42] border border-[#5A7590] rounded text-center text-xs text-white"
                   />
                   <span className="text-xs text-[#BDD0E2]">Levels</span>
-                  <button
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={addBreakEveryNLevels}
-                    className="ml-auto px-3 py-1.5 rounded-lg bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold"
+                    className="ml-auto px-3 py-1.5 rounded-lg border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold"
                   >
                     Apply Breaks
-                  </button>
+                  </SatinButton>
                 </div>
 
                 {/* Chip Vault Inventory Planner Launcher */}
@@ -1274,17 +1275,17 @@ export default function TournamentSettings() {
                       </p>
                     </div>
                   </div>
-                  <button
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={() => {
                       setMathDrawerTab('inventory');
                       setShowMathDrawer(true);
                     }}
-                    className="min-h-[40px] px-3.5 rounded-lg bg-[#0C55C0] border border-[#1054AE] text-[#FFFFFF] text-xs font-bold inline-flex items-center gap-1.5 active:bg-[#0A4AA8] flex-shrink-0"
+                    className="min-h-[40px] px-3.5 rounded-lg border border-[#1054AE] text-[#FFFFFF] text-xs font-bold inline-flex items-center gap-1.5 active:bg-[#0A4AA8] flex-shrink-0"
                   >
                     <Vault className="w-3.5 h-3.5" />
                     Chip Vault Inventory Planner
-                  </button>
+                  </SatinButton>
                 </div>
               </div>
 
@@ -1313,10 +1314,10 @@ export default function TournamentSettings() {
                 <div>
                   <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Scheduled Start</label>
                   {['scheduled', 'registration', 'registering'].includes(tournament.status) && Date.parse(tournament.scheduled_start) > Date.now()
-                    ? <button type="button" disabled={!venueZone} onClick={() => setEditSchedule(true)}
-                        className="w-full rounded-lg border border-[#5A7590] bg-[#132A42] p-2 text-left">
+                    ? <SatinButton variant="secondary" type="button" disabled={!venueZone} onClick={() => setEditSchedule(true)}
+                        className="w-full rounded-lg border border-[#5A7590] p-2 text-left">
                         Edit Schedule · {tournamentStartLabel(tournament.scheduled_start, venueZone)}
-                      </button>
+                      </SatinButton>
                     : <input type="datetime-local" value={scheduledStart} onChange={e => setScheduledStart(e.target.value)}
                     className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none" />}
                 </div>
@@ -1334,9 +1335,9 @@ export default function TournamentSettings() {
                     { key: 'satellite', label: 'Satellite' },
                     { key: 'turbo', label: 'Turbo' },
                   ].map(type => (
-                    <button type="button" key={type.key} onClick={() => setTournamentType(type.key)}
-                      className={`h-11 rounded-lg text-sm font-medium ${tournamentType === type.key ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
-                        }`}>{type.label}</button>
+                    <SatinButton variant={tournamentType === type.key ? 'primary' : 'secondary'} type="button" key={type.key} onClick={() => setTournamentType(type.key)}
+                      className={`h-11 rounded-lg text-sm font-medium ${tournamentType === type.key ? 'text-white' : 'text-[#BDD0E2]'
+                        }`}>{type.label}</SatinButton>
                   ))}
                 </div>
               </div>
@@ -1354,9 +1355,9 @@ export default function TournamentSettings() {
                     { value: 25, label: '$25' },
                     { value: 100, label: '$100' },
                   ].map(d => (
-                    <button type="button" key={d.value} onClick={() => setPayoutDenomination(d.value)}
-                      className={`h-11 rounded-lg text-sm font-medium ${Number(payoutDenomination) === d.value ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
-                        }`}>{d.label}</button>
+                    <SatinButton variant={Number(payoutDenomination) === d.value ? 'primary' : 'secondary'} type="button" key={d.value} onClick={() => setPayoutDenomination(d.value)}
+                      className={`h-11 rounded-lg text-sm font-medium ${Number(payoutDenomination) === d.value ? 'text-white' : 'text-[#BDD0E2]'
+                        }`}>{d.label}</SatinButton>
                   ))}
                 </div>
               </div>
@@ -1446,11 +1447,11 @@ export default function TournamentSettings() {
                       <span className="text-sm font-medium text-white block">Shot Clock Enabled</span>
                       <span className="text-xs text-[#9FB3C8]">30-Second Action Timer On Floor</span>
                     </div>
-                    <button type="button" onClick={() => setShotClockEnabled(!shotClockEnabled)}
+                    <SatinButton variant={shotClockEnabled ? 'primary' : 'secondary'} type="button" onClick={() => setShotClockEnabled(!shotClockEnabled)}
                       aria-label="Toggle Shot Clock"
-                      className={`w-12 h-6 rounded-full transition-colors ${shotClockEnabled ? 'bg-[#0C55C0]' : 'bg-[#132A42]'}`}>
+                      className={`w-12 h-6 rounded-full transition-colors ${shotClockEnabled ? '' : ''}`}>
                       <div className={`w-5 h-5 rounded-full bg-white transition-transform ${shotClockEnabled ? 'translate-x-6' : 'translate-x-0.5'}`} />
-                    </button>
+                    </SatinButton>
                   </div>
                 </div>
               </div>
@@ -1505,17 +1506,17 @@ export default function TournamentSettings() {
                 </div>
               </div>
 
-              <button
+              <SatinButton variant="primary"
                 type="button"
                 onClick={() => {
                   setMathDrawerTab('inventory');
                   setShowMathDrawer(true);
                 }}
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0A1829] border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42]"
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42]"
               >
                 <Vault className="w-4 h-4 text-[#F2F7FF]" />
                 Chip Vault Inventory Planner ({Number(startingChips || 0).toLocaleString()} Starting Stack)
-              </button>
+              </SatinButton>
 
               {/* Max Entries + Guarantee */}
               <div className="grid grid-cols-2 gap-3">
@@ -1537,11 +1538,11 @@ export default function TournamentSettings() {
               <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium text-white">Multi-Day Event</span>
-                  <button type="button" onClick={() => setIsMultiDay(!isMultiDay)}
+                  <SatinButton variant={isMultiDay ? 'primary' : 'secondary'} type="button" onClick={() => setIsMultiDay(!isMultiDay)}
                     aria-label="Toggle Multi-Day Event"
-                    className={`w-12 h-6 rounded-full transition-colors ${isMultiDay ? 'bg-[#0C55C0]' : 'bg-[#132A42]'}`}>
+                    className={`w-12 h-6 rounded-full transition-colors ${isMultiDay ? '' : ''}`}>
                     <div className={`w-5 h-5 rounded-full bg-white transition-transform ${isMultiDay ? 'translate-x-6' : 'translate-x-0.5'}`} />
-                  </button>
+                  </SatinButton>
                 </div>
                 {isMultiDay && (
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
@@ -1568,11 +1569,11 @@ export default function TournamentSettings() {
               <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium text-white">Rebuys</span>
-                  <button type="button" onClick={() => setRebuyAllowed(!rebuyAllowed)}
+                  <SatinButton variant={rebuyAllowed ? 'primary' : 'secondary'} type="button" onClick={() => setRebuyAllowed(!rebuyAllowed)}
                     aria-label="Toggle Rebuys"
-                    className={`w-12 h-6 rounded-full transition-colors ${rebuyAllowed ? 'bg-[#0C55C0]' : 'bg-[#132A42]'}`}>
+                    className={`w-12 h-6 rounded-full transition-colors ${rebuyAllowed ? '' : ''}`}>
                     <div className={`w-5 h-5 rounded-full bg-white transition-transform ${rebuyAllowed ? 'translate-x-6' : 'translate-x-0.5'}`} />
-                  </button>
+                  </SatinButton>
                 </div>
                 {rebuyAllowed && (
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
@@ -1604,11 +1605,11 @@ export default function TournamentSettings() {
               <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium text-white">Add-On</span>
-                  <button type="button" onClick={() => setAddonAllowed(!addonAllowed)}
+                  <SatinButton variant={addonAllowed ? 'primary' : 'secondary'} type="button" onClick={() => setAddonAllowed(!addonAllowed)}
                     aria-label="Toggle Add-On"
-                    className={`w-12 h-6 rounded-full transition-colors ${addonAllowed ? 'bg-[#0C55C0]' : 'bg-[#132A42]'}`}>
+                    className={`w-12 h-6 rounded-full transition-colors ${addonAllowed ? '' : ''}`}>
                     <div className={`w-5 h-5 rounded-full bg-white transition-transform ${addonAllowed ? 'translate-x-6' : 'translate-x-0.5'}`} />
-                  </button>
+                  </SatinButton>
                 </div>
                 {addonAllowed && (
                   <div className="grid grid-cols-3 gap-2">
@@ -1678,9 +1679,9 @@ export default function TournamentSettings() {
                 <p className="text-xs text-[#BDD0E2] uppercase tracking-wider mb-2">Generate From Preset</p>
                 <div className="grid grid-cols-3 gap-2">
                   {Object.entries(PAYOUT_STRUCTURES).map(([key, struct]) => (
-                    <button type="button" key={key} onClick={() => genPayoutsFromPreset(key)}
-                      className={`py-2.5 rounded-lg text-xs font-medium ${payoutStructure === key ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
-                        }`}>{struct.name.split('(')[0].trim()}</button>
+                    <SatinButton variant={payoutStructure === key ? 'primary' : 'secondary'} type="button" key={key} onClick={() => genPayoutsFromPreset(key)}
+                      className={`py-2.5 rounded-lg text-xs font-medium ${payoutStructure === key ? 'text-white' : 'text-[#BDD0E2]'
+                        }`}>{struct.name.split('(')[0].trim()}</SatinButton>
                   ))}
                 </div>
                 <p className="text-xs text-[#9FB3C8] mt-2">Presets Seed The Table Below From Your Estimated Entries. Every Place And Percentage Stays Editable Afterwards.</p>
@@ -1702,13 +1703,13 @@ export default function TournamentSettings() {
                   </span>
                 </div>
                 {!payoutSumOk && customPayouts.length > 0 && (
-                  <button
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={autoBalanceFirstPlace}
-                    className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold"
+                    className="px-3 py-1.5 rounded-lg text-white text-xs font-semibold"
                   >
                     Auto-Balance 1st Place
-                  </button>
+                  </SatinButton>
                 )}
               </div>
 
@@ -1738,10 +1739,10 @@ export default function TournamentSettings() {
               </div>
 
               {/* Add place */}
-              <button type="button" onClick={addPayoutPlace}
-                className="w-full py-3 rounded-xl bg-[#0C55C0]/10 border border-[#1054AE]/30 text-[#F2F7FF] text-sm font-medium flex items-center justify-center gap-2 active:bg-[#0C55C0]/20">
+              <SatinButton variant="primary" type="button" onClick={addPayoutPlace}
+                className="w-full py-3 rounded-xl border border-[#1054AE]/30 text-[#F2F7FF] text-sm font-medium flex items-center justify-center gap-2 active:bg-[#0C55C0]/20">
                 <Plus className="w-4 h-4" /> Add Place
-              </button>
+              </SatinButton>
 
               {/* Guarantee check */}
               {poolMetrics.overlay > 0 && (

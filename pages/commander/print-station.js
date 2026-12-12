@@ -51,6 +51,7 @@ import PageHelp from '../../src/components/commander/shared/PageHelp';
 import useClientNow from '../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import useEscapeToClose from '../../src/hooks/useEscapeToClose';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
 const supabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
@@ -1129,43 +1130,43 @@ export default function PrintStation() {
         </div>
 
         <div className="flex flex-wrap gap-2 mt-3">
-          <button
+          <SatinButton variant="primary"
             onClick={() => runAction(job, 'print')}
             disabled={busyId === `${job.id}-print`}
-            className="flex-1 min-w-[110px] min-h-[44px] rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
+            className="flex-1 min-w-[110px] min-h-[44px] rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
           >
             {busyId === `${job.id}-print`
               ? <Loader2 className="w-4 h-4 animate-spin" />
               : <Printer className="w-4 h-4" />}
             Print
-          </button>
+          </SatinButton>
 
           {(job.status === 'queued' || job.status === 'printing') && (
             <>
-              <button
+              <SatinButton variant="primary"
                 onClick={() => runAction(job, 'printed')}
                 disabled={busyId === `${job.id}-printed`}
-                className="flex-1 min-w-[110px] min-h-[44px] rounded-xl bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
+                className="flex-1 min-w-[110px] min-h-[44px] rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
               >
                 <Check className="w-4 h-4" /> Mark Printed
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant="danger"
                 onClick={() => runAction(job, 'void')}
                 disabled={busyId === `${job.id}-void`}
-                className="flex-1 min-w-[90px] min-h-[44px] rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444] text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
+                className="flex-1 min-w-[90px] min-h-[44px] rounded-xl border border-[#EF4444]/40 text-[#EF4444] text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
               >
                 <X className="w-4 h-4" /> Void
-              </button>
+              </SatinButton>
             </>
           )}
 
-          <button
+          <SatinButton variant="secondary"
             onClick={() => runAction(job, 'reprint')}
             disabled={busyId === `${job.id}-reprint`}
-            className="flex-1 min-w-[100px] min-h-[44px] rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
+            className="flex-1 min-w-[100px] min-h-[44px] rounded-xl text-[#F2F7FF] text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
           >
             <RotateCcw className="w-4 h-4" /> Reprint
-          </button>
+          </SatinButton>
         </div>
       </div>
     );
@@ -1242,12 +1243,12 @@ export default function PrintStation() {
                     <p className="text-xs text-[#F2F7FF] mt-1">
                       Allow Popups For This Site In The Browser Address Bar, Then Resume. Nothing Was Lost, Every Job Is Still In The Queue.
                     </p>
-                    <button
+                    <SatinButton variant="danger"
                       onClick={resumeAfterPopupFix}
-                      className="mt-3 min-h-[44px] px-4 rounded-xl bg-[#EF4444] text-white text-sm font-bold active:scale-[0.98]"
+                      className="mt-3 min-h-[44px] px-4 rounded-xl text-white text-sm font-bold active:scale-[0.98]"
                     >
                       I Allowed Popups, Resume
-                    </button>
+                    </SatinButton>
                   </div>
                 </div>
               </div>
@@ -1275,30 +1276,30 @@ export default function PrintStation() {
                 </div>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <button
+                <SatinButton variant="secondary"
                   onClick={handlePrintTestSlip}
-                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-2 active:scale-[0.98]"
+                  className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-2 active:scale-[0.98]"
                 >
                   <TestTube2 className="w-4 h-4 shrink-0" /> Print Test Receipt
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="secondary"
                   onClick={() => setQuickModal('cash_seat')}
-                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-2 active:scale-[0.98]"
+                  className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-2 active:scale-[0.98]"
                 >
                   <Armchair className="w-4 h-4 shrink-0" /> Cash Seat Slip
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="secondary"
                   onClick={openMemberCardModal}
-                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-2 active:scale-[0.98]"
+                  className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-2 active:scale-[0.98]"
                 >
                   <CreditCard className="w-4 h-4 shrink-0" /> Member Club Card
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="secondary"
                   onClick={openW2GModal}
-                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-2 active:scale-[0.98]"
+                  className="min-h-[44px] px-3 py-2 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-2 active:scale-[0.98]"
                 >
                   <FileText className="w-4 h-4 shrink-0" /> IRS Form W-2G
-                </button>
+                </SatinButton>
               </div>
             </div>
 
@@ -1325,34 +1326,34 @@ export default function PrintStation() {
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={handleConnectThermalPrinter}
                   disabled={thermalBusy}
-                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#0C55C0] text-white text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
+                  className="min-h-[44px] px-3 py-2 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
                 >
                   <Usb className="w-4 h-4 shrink-0" /> Connect Star TSP100III / USB
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant={silentAutoPrint ? 'primary' : 'secondary'}
                   type="button"
                   onClick={handleToggleSilentAutoPrint}
                   className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98] ${
                     silentAutoPrint
-                      ? 'bg-[#1054AE]/20 border-[#1054AE]/50 text-[#F2F7FF]'
-                      : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                      ? 'border-[#1054AE]/50 text-[#F2F7FF]'
+                      : 'border-[#445E77] text-[#BDD0E2]'
                   }`}
                 >
                   {silentAutoPrint ? <Zap className="w-4 h-4 shrink-0" /> : <ZapOff className="w-4 h-4 shrink-0" />}
                   {silentAutoPrint ? 'Silent Auto-Print: On' : 'Silent Auto-Print: Off'}
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="primary"
                   type="button"
                   onClick={handleTestEscPosPrint}
                   disabled={thermalBusy}
-                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
+                  className="min-h-[44px] px-3 py-2 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
                 >
                   <Printer className="w-4 h-4 shrink-0" /> Test ESC/POS Print
-                </button>
+                </SatinButton>
                 <Link
                   href="/commander/displays/cashier-customer"
                   target="_blank"
@@ -1377,12 +1378,12 @@ export default function PrintStation() {
                       : 'This Printer Pulls Every Job In The Venue.'}
                   </p>
                 </div>
-                <button
+                <SatinButton variant="secondary"
                   onClick={() => setStationOpen(o => !o)}
-                  className="min-h-[44px] px-4 rounded-xl text-sm font-bold bg-[#132A42] text-[#F2F7FF] active:scale-[0.98]"
+                  className="min-h-[44px] px-4 rounded-xl text-sm font-bold text-[#F2F7FF] active:scale-[0.98]"
                 >
                   {stationOpen ? 'Close' : 'Set Up'}
-                </button>
+                </SatinButton>
               </div>
 
               {stationOpen && (
@@ -1425,15 +1426,15 @@ export default function PrintStation() {
                       {Object.keys(JOB_TYPE_LABELS).map(type => {
                         const on = (stationDraft.jobTypes || []).includes(type);
                         return (
-                          <button
+                          <SatinButton variant={on ? 'primary' : 'secondary'}
                             key={type}
                             onClick={() => toggleDraftType(type)}
                             className={`min-h-[40px] px-3 rounded-xl text-xs font-bold active:scale-[0.98] ${
-                              on ? 'bg-[#0C55C0] text-white' : 'bg-[#040D18] border border-[#445E77] text-[#BDD0E2]'
+                              on ? 'text-white' : 'border border-[#445E77] text-[#BDD0E2]'
                             }`}
                           >
                             {JOB_TYPE_LABELS[type]}
-                          </button>
+                          </SatinButton>
                         );
                       })}
                     </div>
@@ -1453,18 +1454,18 @@ export default function PrintStation() {
                   </p>
 
                   <div className="flex flex-wrap gap-2 pt-1">
-                    <button
+                    <SatinButton variant="primary"
                       onClick={saveStation}
-                      className="flex-1 min-w-[120px] min-h-[44px] rounded-xl bg-[#0C55C0] text-white text-sm font-bold active:scale-[0.98]"
+                      className="flex-1 min-w-[120px] min-h-[44px] rounded-xl text-white text-sm font-bold active:scale-[0.98]"
                     >
                       Save Station
-                    </button>
-                    <button
+                    </SatinButton>
+                    <SatinButton variant="secondary"
                       onClick={clearStationFilter}
-                      className="flex-1 min-w-[120px] min-h-[44px] rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-bold active:scale-[0.98]"
+                      className="flex-1 min-w-[120px] min-h-[44px] rounded-xl text-[#F2F7FF] text-sm font-bold active:scale-[0.98]"
                     >
                       Pull Every Job
-                    </button>
+                    </SatinButton>
                   </div>
                 </div>
               )}
@@ -1480,17 +1481,17 @@ export default function PrintStation() {
                     : 'Jobs Wait Here Until You Tap Print.'}
                 </p>
               </div>
-              <button
+              <SatinButton variant={autoPrint ? 'primary' : 'secondary'}
                 onClick={toggleAutoPrint}
                 className={`min-h-[44px] px-4 rounded-xl text-sm font-bold flex items-center gap-2 active:scale-[0.98] ${
                   autoPrint
-                    ? 'bg-[#0C55C0] text-white'
-                    : 'bg-[#132A42] text-[#BDD0E2]'
+                    ? 'text-white'
+                    : 'text-[#BDD0E2]'
                 }`}
               >
                 {autoPrint ? <Zap className="w-4 h-4" /> : <ZapOff className="w-4 h-4" />}
                 {autoPrint ? 'On' : 'Off'}
-              </button>
+              </SatinButton>
             </div>
 
             {/* Toast */}
@@ -1517,17 +1518,17 @@ export default function PrintStation() {
                 },
                 { key: 'recent', label: 'Recent' },
               ].map(t => (
-                <button
+                <SatinButton variant={tab === t.key ? 'primary' : 'secondary'}
                   key={t.key}
                   onClick={() => setTab(t.key)}
                   className={`flex-1 min-h-[44px] rounded-xl text-sm font-bold active:scale-[0.98] ${
                     tab === t.key
-                      ? 'bg-[#0C55C0] text-white'
-                      : 'bg-[#0A1829] border border-[#445E77] text-[#BDD0E2]'
+                      ? 'text-white'
+                      : 'border border-[#445E77] text-[#BDD0E2]'
                   }`}
                 >
                   {t.label}
-                </button>
+                </SatinButton>
               ))}
             </div>
 
@@ -1632,9 +1633,9 @@ export default function PrintStation() {
                   />
                 </div>
               </div>
-              <button type="submit" className="w-full min-h-[44px] rounded-xl bg-[#0C55C0] text-white text-sm font-bold">
+              <SatinButton variant="primary" type="submit" className="w-full min-h-[44px] rounded-xl text-white text-sm font-bold">
                 Print 80mm Cash Seat Receipt
-              </button>
+              </SatinButton>
             </form>
           </div>
         )}
@@ -1665,12 +1666,12 @@ export default function PrintStation() {
                         <p className="text-sm font-bold text-white truncate">{`${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Member'}</p>
                         <p className="text-xs text-[#BDD0E2]">#{m.member_number || m.id} · {m.membership_tier || 'Member'}</p>
                       </div>
-                      <button
+                      <SatinButton variant="primary"
                         onClick={() => handlePrintMemberCard(m.id)}
-                        className="px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold shrink-0"
+                        className="px-3 py-2 rounded-lg text-white text-xs font-bold shrink-0"
                       >
                         Print Card
-                      </button>
+                      </SatinButton>
                     </div>
                   ))
                 )}
@@ -1700,12 +1701,12 @@ export default function PrintStation() {
                           {ev.event_date || ''} · Net ${Number(ev.net_amount || 0).toLocaleString()}
                         </p>
                       </div>
-                      <button
+                      <SatinButton variant="primary"
                         onClick={() => handlePrintW2G(ev)}
-                        className="px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold shrink-0"
+                        className="px-3 py-2 rounded-lg text-white text-xs font-bold shrink-0"
                       >
                         Print W-2G
-                      </button>
+                      </SatinButton>
                     </div>
                   ))
                 )}

@@ -1,4 +1,4 @@
-/* Satin primitives (src/components/commander/shared/Satin.jsx, 2026-12-11).
+/* Satin primitives (src/components/commander/shared/Satin.jsx, 2026-12-11; expanded 2026-12-12).
    The Members material by construction: raised upper highlight, lower cast
    shadow and a visible focus ring on every primitive, inside or outside the
    staff workspace, in portals and in dialogs. Layout (display, gap, padding,
@@ -8,7 +8,7 @@
 
 /* Faces come only from the shared key tokens in commander-smarterdesign.css
    (--sd-cobalt, --sd-control, --sd-danger-key, --sd-key-light, --sd-blue,
-   --sd-navy). A primitive never defines its own gradient or blue. */
+   --sd-navy, --sd-field-depth). A primitive never defines its own gradient or baby blue. */
 
 /* ── Buttons ─────────────────────────────────────────────────────────── */
 :where(.cmd-satin-btn) {
@@ -23,6 +23,7 @@
   line-height: 1.2;
   color: var(--sd-text, #f2f7ff);
   cursor: pointer;
+  touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
 :where(.cmd-satin-btn[data-size="sm"]) { min-height: 32px; padding: .3rem .75rem; font-size: .8125rem; }
@@ -102,6 +103,8 @@
   font-weight: 600;
   color: var(--sd-silver, #bdd0e2);
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 .cmd-satin-chip.cmd-satin-chip {
   border: 1px solid #46627d;
@@ -143,6 +146,163 @@
   box-shadow: var(--sd-row-depth);
 }
 
+/* ── Form Controls (Input, Select, Textarea, Switch) ─────────────────── */
+:where(.cmd-satin-input) {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: .625rem .875rem;
+  font-size: .9375rem;
+  line-height: 1.4;
+  color: var(--sd-text, #f2f7ff);
+  color-scheme: dark;
+}
+.cmd-satin-input.cmd-satin-input {
+  border: 1px solid #2f4962;
+  border-radius: 8px;
+  background-color: #040d18;
+  box-shadow: var(--sd-field-depth);
+  transition: border-color .12s ease;
+}
+.cmd-satin-input.cmd-satin-input::placeholder {
+  color: #7f97b0;
+}
+.cmd-satin-input.cmd-satin-input:focus,
+.cmd-satin-input.cmd-satin-input:focus-visible {
+  outline: 2px solid #f2f7ff;
+  outline-offset: -2px;
+  border-color: var(--sd-blue, #1054ae);
+}
+.cmd-satin-input.cmd-satin-input[data-invalid="true"] {
+  border-color: #ef4444;
+}
+.cmd-satin-input.cmd-satin-input:disabled {
+  cursor: not-allowed;
+  opacity: .6;
+}
+.cmd-satin-textarea.cmd-satin-textarea {
+  min-height: 92px;
+  resize: vertical;
+}
+.cmd-satin-select.cmd-satin-select {
+  padding-right: 2.25rem;
+  cursor: pointer;
+}
+
+.cmd-satin-switch.cmd-satin-switch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  min-height: 44px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.cmd-satin-switch__track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 46px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid #46627d;
+  background-color: #040d18;
+  box-shadow: var(--sd-field-depth);
+  transition: background-color .14s ease, border-color .14s ease;
+}
+.cmd-satin-switch[data-checked="true"] .cmd-satin-switch__track {
+  border-color: #46627d;
+  background-color: var(--sd-blue, #1054ae);
+}
+.cmd-satin-switch__thumb {
+  position: absolute;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background-color: #f2f7ff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .55);
+  transition: transform .14s ease;
+}
+.cmd-satin-switch[data-checked="true"] .cmd-satin-switch__thumb {
+  transform: translateX(20px);
+}
+.cmd-satin-switch:disabled {
+  cursor: not-allowed;
+  opacity: .55;
+}
+
+/* ── Unified Loading Skeleton, Empty State & Error Card ──────────────── */
+.cmd-satin-skeleton-group {
+  display: grid;
+  gap: 10px;
+}
+.cmd-satin-skeleton-row {
+  height: 52px;
+  border: 1px solid #2f4a64;
+  border-radius: 9px;
+  background-color: #0d1f36;
+  animation: cmd-satin-pulse 1.5s ease-in-out infinite;
+}
+@keyframes cmd-satin-pulse {
+  0%, 100% { opacity: .55; }
+  50% { opacity: .92; }
+}
+
+.cmd-satin-empty {
+  padding: 28px 20px;
+  text-align: center;
+}
+.cmd-satin-empty__icon {
+  width: 36px;
+  height: 36px;
+  margin: 0 auto 10px;
+  color: #bdd0e2;
+}
+.cmd-satin-empty__title {
+  margin: 0;
+  color: #f2f7ff;
+  font-size: 1rem;
+  font-weight: 700;
+}
+.cmd-satin-empty__desc {
+  margin: 6px auto 0;
+  max-width: 40ch;
+  color: #bdd0e2;
+  font-size: .875rem;
+  line-height: 1.5;
+}
+
+.cmd-satin-error {
+  max-width: 28rem;
+  margin: 2.5rem auto;
+  padding: 1.5rem;
+  text-align: center;
+}
+.cmd-satin-error__icon {
+  width: 40px;
+  height: 40px;
+  margin: 0 auto 12px;
+  color: #f2f7ff;
+}
+.cmd-satin-error__message {
+  margin: 0 0 16px;
+  color: #f2f7ff;
+  font-size: 1.125rem;
+  line-height: 1.45;
+}
+.cmd-satin-error__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
 /* ── Dialogs ─────────────────────────────────────────────────────────── */
 .cmd-satin-scrim {
   position: fixed;
@@ -172,19 +332,34 @@
   box-shadow: var(--sd-panel-depth), 0 16px 42px #02091380;
 }
 .cmd-satin-sheet.cmd-satin-sheet[data-tone="danger"] { border-color: #a26370; }
+@media (max-width: 639px) {
+  .cmd-satin-scrim {
+    align-items: flex-end;
+    padding: 8px;
+  }
+  :where(.cmd-satin-sheet) {
+    max-width: 100%;
+    padding-bottom: max(20px, env(safe-area-inset-bottom, 0px));
+  }
+}
 
 /* ── Focus: always visible, never only a colour change ───────────────── */
 :is(.cmd-satin-btn, .cmd-satin-chip):focus-visible {
   outline: 2px solid #f2f7ff;
   outline-offset: 2px;
 }
+.cmd-satin-switch:focus-visible {
+  outline: 2px solid #f2f7ff;
+  outline-offset: 2px;
+}
 
 @media (prefers-reduced-motion: reduce) {
-  :is(.cmd-satin-btn, .cmd-satin-chip) { transition: none; }
+  :is(.cmd-satin-btn, .cmd-satin-chip, .cmd-satin-input, .cmd-satin-switch__track, .cmd-satin-switch__thumb) { transition: none; }
   :is(.cmd-satin-btn, .cmd-satin-chip):enabled:active { transform: none; }
+  .cmd-satin-skeleton-row { animation: none; opacity: .75; }
 }
 @media (forced-colors: active) {
-  :is(.cmd-satin-btn, .cmd-satin-chip, .cmd-satin-panel, .cmd-satin-sheet) {
+  :is(.cmd-satin-btn, .cmd-satin-chip, .cmd-satin-panel, .cmd-satin-sheet, .cmd-satin-input, .cmd-satin-switch__track) {
     background-image: none !important;
     box-shadow: none !important;
     border-color: ButtonText !important;

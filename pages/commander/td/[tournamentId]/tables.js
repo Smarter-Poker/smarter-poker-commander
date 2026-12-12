@@ -26,6 +26,7 @@ import DirectorSeatingRecovery from '../../../../src/components/commander/tourna
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../../src/lib/commander/apiShape';
 import { calculateOverlayRadar, pickNextAlternateToSeat } from '../../../../src/lib/commander/tournamentMath';
+import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 const FlightMergeModal = dynamic(
   () => import('../../../../src/components/commander/td/FlightMergeModal'),
@@ -904,12 +905,12 @@ export default function TDTablesMap() {
             message={loadError}
             onRetry={() => { setLoading(true); setLoadError(null); fetchFloor(); }}
           >
-            <button
+            <SatinButton variant="secondary"
               onClick={() => returnToPreviousPage(router, `/commander/td/${tournamentId}`)}
-              className="min-h-[44px] px-6 py-3 bg-[#132A42] text-[#F2F7FF] rounded-lg text-base font-medium"
+              className="min-h-[44px] px-6 py-3 text-[#F2F7FF] rounded-lg text-base font-medium"
             >
               Back
-            </button>
+            </SatinButton>
           </LoadError>
         </div>
       </CommanderLayout>
@@ -963,13 +964,13 @@ export default function TDTablesMap() {
               or riding the fallback poll. */}
           <ConnectionPill conn={conn} />
           <div className="flex items-center gap-2 ml-auto">
-            <button
+            <SatinButton variant="primary"
               type="button"
               onClick={() => setFlightModalOpen(true)}
-              className="min-h-[44px] px-3 rounded-xl bg-[#0C55C0]/25 border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 active:bg-[#0C55C0]/40"
+              className="min-h-[44px] px-3 rounded-xl border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 active:bg-[#0C55C0]/40"
             >
               <GitMerge className="w-4 h-4 text-[#F2F7FF]" /> Flights &amp; Satellites
-            </button>
+            </SatinButton>
             <button onClick={() => fetchFloor()} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]" aria-label="Refresh">
               <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
             </button>
@@ -1032,17 +1033,17 @@ export default function TDTablesMap() {
                     #{nextAlternate.position} Next: {nextAlternate.player_name}
                   </p>
                 </div>
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={handleQuickSeatNextAlternate}
                   disabled={seatingAlternate}
-                  className="min-h-[40px] px-3 rounded-lg bg-[#0C55C0] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50 flex-shrink-0"
+                  className="min-h-[40px] px-3 rounded-lg text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50 flex-shrink-0"
                 >
                   {seatingAlternate
                     ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     : <UserPlus className="w-3.5 h-3.5" />}
                   Seat Next Alternate
-                </button>
+                </SatinButton>
               </div>
             )}
           </div>
@@ -1069,17 +1070,17 @@ export default function TDTablesMap() {
                 </div>
               ))}
             </div>
-            <button
+            <SatinButton variant="primary"
               type="button"
               onClick={handleExecuteAutoBreakAndPrint}
               disabled={breakExecuting}
-              className="w-full py-3.5 rounded-xl bg-[#1054AE] text-white text-sm font-bold flex items-center justify-center gap-2 active:bg-[#1054AE] disabled:opacity-50"
+              className="w-full py-3.5 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:bg-[#1054AE] disabled:opacity-50"
             >
               {breakExecuting
                 ? <><Loader2 className="w-4 h-4 animate-spin" /> Executing Break...</>
                 : <><Printer className="w-4 h-4" /> Execute Break &amp; Print Cards ({(autoBreak.assignments || []).length})</>
               }
-            </button>
+            </SatinButton>
           </div>
         )}
 
@@ -1096,71 +1097,71 @@ export default function TDTablesMap() {
                 </p>
               </div>
             </div>
-            <button
+            <SatinButton variant="primary"
               onClick={handleBalanceSuggest}
               disabled={balanceLoading || balanceExecuting || tableBreakInProgress}
-              className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-50"
+              className="w-full py-3.5 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-50"
             >
               {balanceLoading
                 ? <><Loader2 className="w-4 h-4 animate-spin" /> Checking Balance...</>
                 : <><Scale className="w-4 h-4" /> Balance Tables</>
               }
-            </button>
+            </SatinButton>
           </div>
         )}
 
         {/* Run Seat Draw */}
         {(floor?.stats?.players_registered || 0) > 0 && (
           <div className="mx-4 mt-3">
-            <button
+            <SatinButton variant="primary"
               onClick={handleSeatDraw}
               disabled={actionLoading === 'seat_draw'}
-              className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-50"
+              className="w-full py-3.5 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-50"
             >
               {actionLoading === 'seat_draw'
                 ? <><Loader2 className="w-4 h-4 animate-spin" /> Drawing Seats...</>
                 : <><Shuffle className="w-4 h-4" /> Run Seat Draw ({floor.stats.players_registered} Registered)</>
               }
-            </button>
+            </SatinButton>
           </div>
         )}
 
         {/* Chip Counts (break-time stack entry). A bottom-nav entry would make
             seven targets and drop each below 44px at 375px, so it lives here. */}
         <div className="mx-4 mt-3 grid grid-cols-2 gap-3">
-          <button
+          <SatinButton variant="secondary"
             onClick={() => navigateTo('/chips')}
-            className="w-full py-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-sm font-bold flex items-center justify-center gap-2 active:bg-[#132A42] transition-colors"
+            className="w-full py-3.5 rounded-xl border border-[#445E77] text-[#F2F7FF] text-sm font-bold flex items-center justify-center gap-2 active:bg-[#132A42] transition-colors"
           >
             <Coins className="w-4 h-4 text-[#F2F7FF]" /> Chip Counts
-          </button>
+          </SatinButton>
           {!floor?.alerts?.imbalanced && (
-            <button
+            <SatinButton variant="secondary"
               onClick={handleBalanceSuggest}
               disabled={balanceLoading || balanceExecuting || tableBreakInProgress || tables.length < 2}
-              className="w-full py-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-sm font-bold flex items-center justify-center gap-2 active:bg-[#132A42] transition-colors disabled:opacity-40"
+              className="w-full py-3.5 rounded-xl border border-[#445E77] text-[#F2F7FF] text-sm font-bold flex items-center justify-center gap-2 active:bg-[#132A42] transition-colors disabled:opacity-40"
             >
               {balanceLoading
                 ? <><Loader2 className="w-4 h-4 animate-spin" /> Checking...</>
                 : <><Scale className="w-4 h-4 text-[#F2F7FF]" /> Balance Tables</>
               }
-            </button>
+            </SatinButton>
           )}
         </div>
 
         {/* Final Table Redraw (when <= 10 players across 2+ tables) */}
         {canRedrawFinalTable && (
           <div className="mx-4 mt-3">
-            <button
+            <SatinButton variant="primary"
               onClick={handleFinalTableRedraw}
               disabled={actionLoading === 'final_table'}
-              className="w-full py-3.5 rounded-xl bg-[#0C55C0] border border-[#1054AE]/40 text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-50"
+              className="w-full py-3.5 rounded-xl border border-[#1054AE]/40 text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-50"
             >
               {actionLoading === 'final_table'
                 ? <><Loader2 className="w-4 h-4 animate-spin" /> Redrawing Final Table...</>
                 : <><Star className="w-4 h-4 text-[#F2F7FF]" /> Final Table Redraw ({floor?.stats?.players_remaining} Remaining)</>
               }
-            </button>
+            </SatinButton>
           </div>
         )}
 
@@ -1287,32 +1288,32 @@ export default function TDTablesMap() {
                             </p>
                           </div>
                         </button>
-                        <button
+                        <SatinButton variant="danger"
                           onClick={() => loadConflictPlan('one', c)}
                           disabled={conflictLoading !== null || conflictExecuting}
-                          className="w-11 h-11 rounded-xl bg-[#EF4444]/20 border border-[#EF4444]/40 flex items-center justify-center flex-shrink-0 active:bg-[#EF4444]/30 disabled:opacity-50"
+                          className="w-11 h-11 rounded-xl border border-[#EF4444]/40 flex items-center justify-center flex-shrink-0 active:bg-[#EF4444]/30 disabled:opacity-50"
                           title="Resolve This Seat"
                         >
                           {conflictLoading === rowKey
                             ? <Loader2 className="w-4 h-4 text-[#EF4444] animate-spin" />
                             : <Wrench className="w-4 h-4 text-[#EF4444]" />
                           }
-                        </button>
+                        </SatinButton>
                       </div>
                     );
                   })}
                 </div>
                 <div className="px-4 py-3 border-t border-[#EF4444]/20">
-                  <button
+                  <SatinButton variant="danger"
                     onClick={() => loadConflictPlan('all')}
                     disabled={conflictLoading !== null || conflictExecuting}
-                    className="w-full py-3.5 rounded-xl bg-[#EF4444] text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-50"
+                    className="w-full py-3.5 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-50"
                   >
                     {conflictLoading === 'all'
                       ? <><Loader2 className="w-4 h-4 animate-spin" /> Reading Conflicts...</>
                       : <><Wrench className="w-4 h-4" /> Resolve Conflicts Automatically</>
                     }
-                  </button>
+                  </SatinButton>
                   <p className="mt-2 text-xs text-[#BDD0E2]">
                     The Earliest Registered Player Keeps The Seat. Everyone After Them Moves To A Real Open Seat And Gets A Seat Change Card.
                   </p>
@@ -1337,10 +1338,10 @@ export default function TDTablesMap() {
                     {selectedTable.player_count} Players, {selectedTable.available_seats} Seats Open
                   </p>
                 </div>
-                <button onClick={() => setSelectedTable(null)}
-                  className="w-10 h-10 rounded-full bg-[#132A42] flex items-center justify-center active:bg-[#1B3753]">
+                <SatinButton variant="secondary" onClick={() => setSelectedTable(null)}
+                  className="w-10 h-10 rounded-full flex items-center justify-center active:bg-[#1B3753]">
                   <X className="w-5 h-5 text-[#F2F7FF]" />
-                </button>
+                </SatinButton>
               </div>
 
               {/* Seat layout visual */}
@@ -1375,30 +1376,30 @@ export default function TDTablesMap() {
               <div className="flex-1 overflow-y-auto px-5 pb-5">
                 {/* Break Order Controls */}
                 <div className="flex gap-2 mb-3">
-                  <button
+                  <SatinButton variant="primary"
                     onClick={() => updateBreakOrder(selectedTable.table_number, 'first')}
                     disabled={breakOrderBusy}
-                    className="flex-1 min-h-[40px] px-3 py-2 rounded-xl bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 active:bg-[#1054AE]/25 disabled:opacity-50"
+                    className="flex-1 min-h-[40px] px-3 py-2 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 active:bg-[#1054AE]/25 disabled:opacity-50"
                   >
                     <ListOrdered className="w-3.5 h-3.5" />
                     Set Break 1st
-                  </button>
+                  </SatinButton>
                   {breakOrder.includes(selectedTable.table_number) ? (
-                    <button
+                    <SatinButton variant="secondary"
                       onClick={() => updateBreakOrder(selectedTable.table_number, 'remove')}
                       disabled={breakOrderBusy}
-                      className="min-h-[40px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-bold active:bg-[#1B3753] disabled:opacity-50"
+                      className="min-h-[40px] px-3 py-2 rounded-xl border border-[#445E77] text-[#BDD0E2] text-xs font-bold active:bg-[#1B3753] disabled:opacity-50"
                     >
                       Remove Order
-                    </button>
+                    </SatinButton>
                   ) : (
-                    <button
+                    <SatinButton variant="secondary"
                       onClick={() => updateBreakOrder(selectedTable.table_number, 'add')}
                       disabled={breakOrderBusy}
-                      className="min-h-[40px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#1B3753] disabled:opacity-50"
+                      className="min-h-[40px] px-3 py-2 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#1B3753] disabled:opacity-50"
                     >
                       Queue Next
-                    </button>
+                    </SatinButton>
                   )}
                 </div>
 
@@ -1431,24 +1432,24 @@ export default function TDTablesMap() {
                           )}
                         </div>
                         <div className="flex gap-1">
-                          <button
+                          <SatinButton variant="secondary"
                             onClick={() => router.push(`/commander/td/${tournamentId}/players?move=${player.entry_id}`)}
-                            className="w-10 h-10 rounded-lg bg-[#132A42] flex items-center justify-center active:bg-[#1B3753]"
+                            className="w-10 h-10 rounded-lg flex items-center justify-center active:bg-[#1B3753]"
                             title="Move Player"
                           >
                             <ArrowRightLeft className="w-4 h-4 text-[#BDD0E2]" />
-                          </button>
-                          <button
+                          </SatinButton>
+                          <SatinButton variant="danger"
                             onClick={() => handleEliminate(player.entry_id, player.player_name)}
                             disabled={actionLoading === player.entry_id}
-                            className="w-10 h-10 rounded-lg bg-[#EF4444]/10 flex items-center justify-center active:bg-[#EF4444]/20 disabled:opacity-50"
+                            className="w-10 h-10 rounded-lg flex items-center justify-center active:bg-[#EF4444]/20 disabled:opacity-50"
                             title="Eliminate"
                           >
                             {actionLoading === player.entry_id
                               ? <Loader2 className="w-4 h-4 text-[#EF4444] animate-spin" />
                               : <UserX className="w-4 h-4 text-[#EF4444]" />
                             }
-                          </button>
+                          </SatinButton>
                         </div>
                       </div>
                       );
@@ -1458,7 +1459,7 @@ export default function TDTablesMap() {
                 {/* Break Table button */}
                 {selectedTable.players.length > 0 && (
                   <div className="px-5 pb-5">
-                    <button
+                    <SatinButton variant="danger"
                       onClick={() => {
                         const targetTableNum = selectedTable.table_number;
                         const playerCount = selectedTable.players.length;
@@ -1525,13 +1526,13 @@ export default function TDTablesMap() {
                         );
                       }}
                       disabled={actionLoading === 'break' || balanceExecuting}
-                      className="w-full py-4 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/30 text-[#EF4444] text-base font-semibold active:bg-[#EF4444]/20 disabled:opacity-50 flex items-center justify-center gap-2"
+                      className="w-full py-4 rounded-xl border border-[#EF4444]/30 text-[#EF4444] text-base font-semibold active:bg-[#EF4444]/20 disabled:opacity-50 flex items-center justify-center gap-2"
                     >
                       {actionLoading === 'break'
                         ? <><Loader2 className="w-5 h-5 animate-spin" /> Breaking Table...</>
                         : <><Printer className="w-5 h-5" /> Break Table &amp; Print {selectedTable.players.length} Receipts</>
                       }
-                    </button>
+                    </SatinButton>
                   </div>
                 )}
               </div>
@@ -1565,11 +1566,11 @@ export default function TDTablesMap() {
                     </p>
                   )}
                 </div>
-                <button onClick={() => { setBalanceSuggestion(null); setBalanceFailures([]); }}
+                <SatinButton variant="secondary" onClick={() => { setBalanceSuggestion(null); setBalanceFailures([]); }}
                   disabled={balanceExecuting}
-                  className="w-10 h-10 rounded-full bg-[#132A42] flex items-center justify-center active:bg-[#1B3753] disabled:opacity-50 flex-shrink-0">
+                  className="w-10 h-10 rounded-full flex items-center justify-center active:bg-[#1B3753] disabled:opacity-50 flex-shrink-0">
                   <X className="w-5 h-5 text-[#F2F7FF]" />
-                </button>
+                </SatinButton>
               </div>
 
               <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
@@ -1665,19 +1666,19 @@ export default function TDTablesMap() {
               </div>
 
               <div className="px-5 pb-5 pt-2 border-t border-[#445E77] flex gap-3">
-                <button onClick={() => { setBalanceSuggestion(null); setBalanceFailures([]); }}
+                <SatinButton variant="secondary" onClick={() => { setBalanceSuggestion(null); setBalanceFailures([]); }}
                   disabled={balanceExecuting}
-                  className="flex-1 py-3.5 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium active:bg-[#1B3753] disabled:opacity-50">
+                  className="flex-1 py-3.5 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753] disabled:opacity-50">
                   Cancel
-                </button>
-                <button onClick={handleBalanceExecute}
+                </SatinButton>
+                <SatinButton variant="primary" onClick={handleBalanceExecute}
                   disabled={balanceExecuting || tableBreakInProgress || (balanceSuggestion.moves || []).length === 0}
-                  className="flex-1 py-3.5 rounded-xl bg-[#0C55C0] text-white font-bold flex items-center justify-center gap-2 active:opacity-80 disabled:opacity-50">
+                  className="flex-1 py-3.5 rounded-xl text-white font-bold flex items-center justify-center gap-2 active:opacity-80 disabled:opacity-50">
                   {balanceExecuting
                     ? <><Loader2 className="w-4 h-4 animate-spin" /> Moving...</>
                     : <><Printer className="w-4 h-4" /> Move {(balanceSuggestion.moves || []).length} &amp; Print</>
                   }
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>
@@ -1707,11 +1708,11 @@ export default function TDTablesMap() {
                     }
                   </p>
                 </div>
-                <button onClick={closeConflictSheet}
+                <SatinButton variant="secondary" onClick={closeConflictSheet}
                   disabled={conflictExecuting}
-                  className="w-10 h-10 rounded-full bg-[#132A42] flex items-center justify-center active:bg-[#1B3753] disabled:opacity-50 flex-shrink-0">
+                  className="w-10 h-10 rounded-full flex items-center justify-center active:bg-[#1B3753] disabled:opacity-50 flex-shrink-0">
                   <X className="w-5 h-5 text-[#F2F7FF]" />
-                </button>
+                </SatinButton>
               </div>
 
               <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
@@ -1802,25 +1803,25 @@ export default function TDTablesMap() {
 
               <div className="px-5 pb-5 pt-2 border-t border-[#445E77] flex gap-3">
                 {conflictResult ? (
-                  <button onClick={closeConflictSheet}
-                    className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white text-base font-bold active:scale-[0.98] transition-transform">
+                  <SatinButton variant="primary" onClick={closeConflictSheet}
+                    className="w-full py-3.5 rounded-xl text-white text-base font-bold active:scale-[0.98] transition-transform">
                     Done
-                  </button>
+                  </SatinButton>
                 ) : (
                   <>
-                    <button onClick={closeConflictSheet}
+                    <SatinButton variant="secondary" onClick={closeConflictSheet}
                       disabled={conflictExecuting}
-                      className="flex-1 py-3.5 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium active:bg-[#1B3753] disabled:opacity-50">
+                      className="flex-1 py-3.5 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753] disabled:opacity-50">
                       Cancel
-                    </button>
-                    <button onClick={executeConflictPlan}
+                    </SatinButton>
+                    <SatinButton variant="danger" onClick={executeConflictPlan}
                       disabled={conflictExecuting || conflictPlan.players_to_move === 0}
-                      className="flex-1 py-3.5 rounded-xl bg-[#EF4444] text-white font-bold flex items-center justify-center gap-2 active:opacity-80 disabled:opacity-50">
+                      className="flex-1 py-3.5 rounded-xl text-white font-bold flex items-center justify-center gap-2 active:opacity-80 disabled:opacity-50">
                       {conflictExecuting
                         ? <><Loader2 className="w-4 h-4 animate-spin" /> Moving...</>
                         : <><Printer className="w-4 h-4" /> Move {conflictPlan.players_to_move} &amp; Print</>
                       }
-                    </button>
+                    </SatinButton>
                   </>
                 )}
               </div>
@@ -1878,10 +1879,10 @@ export default function TDTablesMap() {
                 })()}
               </div>
               <div className="px-5 pb-5 pt-2 border-t border-[#445E77]">
-                <button onClick={() => setSeatDrawResults(null)}
-                  className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white text-base font-bold active:scale-[0.98] transition-transform">
+                <SatinButton variant="primary" onClick={() => setSeatDrawResults(null)}
+                  className="w-full py-3.5 rounded-xl text-white text-base font-bold active:scale-[0.98] transition-transform">
                   Done
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>
@@ -1900,10 +1901,10 @@ export default function TDTablesMap() {
                     {lastBreakReceipts.receipts.length} Seat-Change Card{lastBreakReceipts.receipts.length === 1 ? '' : 's'} Ready
                   </p>
                 </div>
-                <button onClick={() => setLastBreakReceipts(null)}
-                  className="w-10 h-10 rounded-full bg-[#132A42] flex items-center justify-center active:bg-[#1B3753]">
+                <SatinButton variant="secondary" onClick={() => setLastBreakReceipts(null)}
+                  className="w-10 h-10 rounded-full flex items-center justify-center active:bg-[#1B3753]">
                   <X className="w-5 h-5 text-[#F2F7FF]" />
-                </button>
+                </SatinButton>
               </div>
               <div className="flex-1 overflow-y-auto px-5 py-3 space-y-1">
                 {lastBreakReceipts.receipts.map((r, i) => (
@@ -1916,14 +1917,14 @@ export default function TDTablesMap() {
                 ))}
               </div>
               <div className="px-5 pb-5 pt-3 border-t border-[#445E77] flex gap-3">
-                <button onClick={() => setLastBreakReceipts(null)}
-                  className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium">
+                <SatinButton variant="secondary" onClick={() => setLastBreakReceipts(null)}
+                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium">
                   Done
-                </button>
-                <button onClick={() => printAutoBreakReceipts({ receipts: lastBreakReceipts.receipts })}
-                  className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white font-bold flex items-center justify-center gap-2">
+                </SatinButton>
+                <SatinButton variant="primary" onClick={() => printAutoBreakReceipts({ receipts: lastBreakReceipts.receipts })}
+                  className="flex-1 py-3 rounded-xl text-white font-bold flex items-center justify-center gap-2">
                   <Printer className="w-4 h-4" /> Reprint All Cards
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>
@@ -1944,8 +1945,8 @@ export default function TDTablesMap() {
                 <p className="text-sm text-[#BDD0E2] mt-1">{confirmAction.detail}</p>
               </div>
               <div className="flex gap-3">
-                <button onClick={() => setConfirmAction(null)}
-                  className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</button>
+                <SatinButton variant="secondary" onClick={() => setConfirmAction(null)}
+                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</SatinButton>
                 <button onClick={async () => { setConfirmAction(null); await confirmAction.onConfirm(); }}
                   className="flex-1 py-3 rounded-xl text-white font-bold active:opacity-80"
                   style={{ backgroundColor: confirmAction.color }}>

@@ -25,6 +25,7 @@ import {
   displayTierTrialTagline,
 } from '../../src/lib/commander/tierConfig';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const TIERS = {
   home_game: {
@@ -887,14 +888,14 @@ export default function RegisterPage() {
                       placeholder="Enter Promo Code"
                     />
                   </div>
-                  <button
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={() => validatePromoCode(promoCode)}
                     disabled={!promoCode.trim() || promoStatus === 'checking'}
-                    className="px-5 py-3 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg font-semibold text-sm disabled:opacity-40 transition-colors"
+                    className="px-5 py-3 hover:bg-[#0A4AA8] text-white rounded-lg font-semibold text-sm disabled:opacity-40 transition-colors"
                   >
                     {promoStatus === 'checking' ? 'Checking...' : 'Apply Promo'}
-                  </button>
+                  </SatinButton>
                 </div>
                 {promoMessage && (
                   <p className={`text-sm mt-2 ${promoStatus === 'valid' ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`}>
@@ -1056,18 +1057,18 @@ export default function RegisterPage() {
                 <label className="block text-sm text-[#BDD0E2] mb-2">Games Offered</label>
                 <div className="flex flex-wrap gap-2">
                   {GAMES_LIST.map((game) => (
-                    <button
+                    <SatinButton variant={clubInfo.gamesOffered.includes(game) ? 'primary' : 'secondary'}
                       key={game}
                       type="button"
                       onClick={() => handleGameToggle(game)}
                       className={`px-4 py-2 rounded-full text-sm font-medium transition-colors ${
                         clubInfo.gamesOffered.includes(game)
-                          ? 'bg-[#0C55C0] text-white'
-                          : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
+                          ? 'text-white'
+                          : 'text-[#BDD0E2] hover:bg-[#1B3753]'
                       }`}
                     >
                       {game}
-                    </button>
+                    </SatinButton>
                   ))}
                 </div>
               </div>
@@ -1135,14 +1136,14 @@ export default function RegisterPage() {
               <h2 tabIndex={-1} className="text-xl font-bold text-[#F2F7FF]">Select Your Plan</h2>
               <div className="grid gap-4">
                 {Object.entries(TIERS).map(([key, tier]) => (
-                  <button
+                  <SatinButton variant={selectedTier === key ? 'primary' : 'secondary'}
                     key={key}
                     type="button"
                     onClick={() => setSelectedTier(key)}
                     className={`relative p-5 rounded-xl border-2 text-left transition-colors ${
                       selectedTier === key
-                        ? 'border-[#1054AE] bg-[#0C55C0]/10'
-                        : 'border-[#445E77] bg-[#132A42]/30 hover:border-[#5A7590]'
+                        ? 'border-[#1054AE]'
+                        : 'border-[#445E77] hover:border-[#5A7590]'
                     }`}
                   >
                     {tier.popular && (
@@ -1171,7 +1172,7 @@ export default function RegisterPage() {
                         <span className="text-[#9FB3C8]">{displayTierPeriod(key)}</span>
                       </div>
                     </div>
-                  </button>
+                  </SatinButton>
                 ))}
               </div>
               <div className="p-4 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl text-center text-[#F2F7FF] text-sm">
@@ -1286,74 +1287,74 @@ export default function RegisterPage() {
                 </p>
               )}
 
-              <button
+              <SatinButton variant={registrationResult?.checkoutUrl ? 'secondary' : 'primary'}
                 type="button"
                 onClick={handleCompletionCta}
-                className={`w-full py-4 ${registrationResult?.checkoutUrl ? 'bg-[#132A42] border border-[#445E77] hover:bg-[#1B3654]' : 'bg-[#0C55C0] hover:bg-[#0A4AA8]'} text-white rounded-xl font-semibold text-lg transition-colors`}
+                className={`w-full py-4 ${registrationResult?.checkoutUrl ? 'border border-[#445E77] hover:bg-[#1B3654]' : 'hover:bg-[#0A4AA8]'} text-white rounded-xl font-semibold text-lg transition-colors`}
               >
                 {queryReturn
                   ? (isHomeGameFlow ? 'Continue To Create Your Home Game' : 'Continue')
                   : 'Sign In To Dashboard'}
-              </button>
+              </SatinButton>
             </div>
           )}
 
           {/* Navigation Buttons */}
           {step === 1 && (
             <div className="flex justify-end mt-8">
-              <button
+              <SatinButton variant="primary"
                 type="button"
                 onClick={nextStep}
                 disabled={isVerifyingPhone}
-                className="px-8 py-3 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg font-semibold flex items-center gap-2 disabled:opacity-50 transition-colors"
+                className="px-8 py-3 hover:bg-[#0A4AA8] text-white rounded-lg font-semibold flex items-center gap-2 disabled:opacity-50 transition-colors"
               >
                 {isVerifyingPhone && <Loader2 className="w-4 h-4 animate-spin" />}
                 {isHomeGameFlow ? 'Continue To Home Game Details' : 'Continue To Venue Details'}
-              </button>
+              </SatinButton>
             </div>
           )}
           {step === 2 && (
             <div className="flex justify-between mt-8">
-              <button
+              <SatinButton variant="secondary"
                 type="button"
                 onClick={prevStep}
-                className="px-6 py-3 rounded-lg bg-[#132A42] text-[#F2F7FF] hover:bg-[#1B3753] transition-colors"
+                className="px-6 py-3 rounded-lg text-[#F2F7FF] hover:bg-[#1B3753] transition-colors"
               >
                 Back
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant="primary"
                 type="button"
                 onClick={nextStep}
                 disabled={loading || (lockedTier && !agreedToTerms)}
-                className="px-8 py-3 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg font-semibold disabled:opacity-50 flex items-center gap-2 transition-colors"
+                className="px-8 py-3 hover:bg-[#0A4AA8] text-white rounded-lg font-semibold disabled:opacity-50 flex items-center gap-2 transition-colors"
               >
                 {loading && <Loader2 className="w-4 h-4 animate-spin" />}
                 {lockedTier
                   ? (loading ? 'Creating...' : (isHomeGameFlow ? 'Create My Home Games Host Account' : 'Create Account'))
                   : 'Continue To Plan Selection'}
-              </button>
+              </SatinButton>
             </div>
           )}
           {step === 3 && !lockedTier && (
             <div className="flex justify-between mt-8">
-              <button
+              <SatinButton variant="secondary"
                 type="button"
                 onClick={prevStep}
-                className="px-6 py-3 rounded-lg bg-[#132A42] text-[#F2F7FF] hover:bg-[#1B3753] transition-colors"
+                className="px-6 py-3 rounded-lg text-[#F2F7FF] hover:bg-[#1B3753] transition-colors"
               >
                 Back
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant="primary"
                 type="button"
                 onClick={handleSubmit}
                 disabled={loading || !agreedToTerms}
-                className="px-8 py-3 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg font-semibold disabled:opacity-50 flex items-center gap-2 transition-colors"
+                className="px-8 py-3 hover:bg-[#0A4AA8] text-white rounded-lg font-semibold disabled:opacity-50 flex items-center gap-2 transition-colors"
               >
                 {loading && <Loader2 className="w-4 h-4 animate-spin" />}
                 {loading
                   ? 'Creating...'
                   : (COMMANDER_FREE_MODE ? 'Create Free Account' : 'Create Account')}
-              </button>
+              </SatinButton>
             </div>
           )}
         </div>
@@ -1400,21 +1401,21 @@ export default function RegisterPage() {
               Resend Code
             </button>
             <div className="flex gap-3">
-              <button
+              <SatinButton variant="secondary"
                 type="button"
                 onClick={prevStep}
-                className="flex-1 py-3 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-white text-sm font-medium transition-colors"
+                className="flex-1 py-3 rounded-lg hover:bg-[#1B3753] text-white text-sm font-medium transition-colors"
               >
                 Cancel
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant="primary"
                 type="button"
                 onClick={handleVerifyCode}
                 disabled={isVerifyingPhone}
-                className="flex-1 py-3 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-sm font-semibold disabled:opacity-50 transition-colors"
+                className="flex-1 py-3 rounded-lg hover:bg-[#0A4AA8] text-white text-sm font-semibold disabled:opacity-50 transition-colors"
               >
                 {isVerifyingPhone ? 'Checking...' : 'Verify'}
-              </button>
+              </SatinButton>
             </div>
           </div>
         </div>

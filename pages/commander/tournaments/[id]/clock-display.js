@@ -33,6 +33,7 @@ import { loadDisplayPrefs, saveDisplayPrefs, buildDisplayContainerStyle } from '
 import { confirmedClock } from '../../../../src/lib/commander/clockScreenStatus';
 import { announceBlindLevelChange } from '../../../../src/lib/commander/offlineBlindAudio';
 import DisplayAccessibilityBar from '../../../../src/components/commander/displays/DisplayAccessibilityBar';
+import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
@@ -959,22 +960,13 @@ export default function ClockDisplay() {
                 {lastConfirmed.status && <p>{lastConfirmed.status}</p>}
               </div>
             )}
-            <button
+            <SatinButton variant="primary"
               type="button"
               onClick={() => fetchData()}
-              style={{
-                padding: '12px 28px',
-                borderRadius: 10,
-                border: '2px solid #1054AE',
-                background: '#0C55C0',
-                color: '#FFFFFF',
-                fontSize: 16,
-                fontWeight: 700,
-                cursor: 'pointer',
-              }}
+              style={{ padding: '12px 28px', borderRadius: 10, border: '2px solid #1054AE', color: '#FFFFFF', fontSize: 16, fontWeight: 700, cursor: 'pointer' }}
             >
               Try Again
-            </button>
+            </SatinButton>
           </div>
         </div>
       </>
@@ -1204,42 +1196,37 @@ export default function ClockDisplay() {
         {/* ===== MANAGEMENT & TV KIOSK CONTROLS ===== */}
         {showControls && !previewParam && !isPublicMode && !router.query.device_id && (
           <div style={S.controlBar} onClick={e => e.stopPropagation()}>
-            <button
+            <SatinButton variant="danger"
               type="button"
-              style={{ ...S.controlBtn, background: 'rgba(239,68,68,0.3)', borderColor: '#EF4444' }}
+              style={{ ...S.controlBtn, borderColor: '#EF4444' }}
               onClick={() => clockAction('prev_level')}
               disabled={actionLoading}
             >
               Prev Level
-            </button>
-            <button
+            </SatinButton>
+            <SatinButton variant="primary"
               type="button"
-              style={{
-                ...S.controlBtn,
-                ...S.controlBtnPrimary,
-                background: playAction === 'pause' ? 'rgba(16, 84, 174, 0.3)' : 'rgba(16, 84, 174, 0.35)',
-                borderColor: playAction === 'pause' ? '#1054AE' : '#1054AE',
-              }}
+              style={{ ...S.controlBtn, ...S.controlBtnPrimary, borderColor: playAction === 'pause' ? '#1054AE' : '#1054AE' }}
               onClick={() => clockAction(playAction)}
               disabled={actionLoading}
             >
               {playLabel}
-            </button>
-            <button
+            </SatinButton>
+            <SatinButton variant="primary"
               type="button"
-              style={{ ...S.controlBtn, background: 'rgba(16, 84, 174, 0.3)', borderColor: '#1054AE' }}
+              style={{ ...S.controlBtn, borderColor: '#1054AE' }}
               onClick={() => clockAction('next_level', false, { from_level: currentLevelIdx })}
               disabled={actionLoading}
             >
               Next Level
-            </button>
-            <button
+            </SatinButton>
+            <SatinButton variant="primary"
               type="button"
-              style={{ ...S.controlBtn, background: 'rgba(16, 84, 174, 0.3)', borderColor: '#1054AE' }}
+              style={{ ...S.controlBtn, borderColor: '#1054AE' }}
               onClick={() => { setHandTimerSeconds(60); setHandTimerActive(true); }}
             >
               Hand Timer
-            </button>
+            </SatinButton>
 
             {/* Screen Switcher */}
             <div style={{ display: 'flex', gap: 4, marginLeft: 8, flexWrap: 'wrap' }}>
@@ -1251,122 +1238,78 @@ export default function ClockDisplay() {
                 { key: SCREENS.SCHEDULE, label: 'Schedule' },
                 { key: SCREENS.ICM, label: 'ICM' },
               ].map(({ key, label }) => (
-                <button
+                <SatinButton variant={activeScreen === key ? 'primary' : 'ghost'}
                   type="button"
                   key={key}
                   onClick={() => setActiveScreen(key)}
-                  style={{
-                    ...S.controlBtn,
-                    padding: '8px 12px',
-                    fontSize: 13,
-                    background: activeScreen === key ? 'rgba(16, 84, 174, 0.45)' : 'rgba(255,255,255,0.1)',
-                    borderColor: activeScreen === key ? '#1054AE' : 'rgba(255,255,255,0.2)',
-                  }}
+                  style={{ ...S.controlBtn, padding: '8px 12px', fontSize: 13, borderColor: activeScreen === key ? '#1054AE' : 'rgba(255,255,255,0.2)' }}
                 >
                   {label}
-                </button>
+                </SatinButton>
               ))}
             </div>
 
             {/* Auto-Rotation Kiosk Controls */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 8, flexWrap: 'wrap' }}>
-              <button
+              <SatinButton variant={rotationEnabled ? 'primary' : 'ghost'}
                 type="button"
                 onClick={() => {
                   rotationUserTouchedRef.current = true;
                   setRotationEnabled(prev => !prev);
                 }}
-                style={{
-                  ...S.controlBtn,
-                  padding: '8px 12px',
-                  fontSize: 13,
-                  background: rotationEnabled ? 'rgba(16, 84, 174, 0.35)' : 'rgba(255,255,255,0.1)',
-                  borderColor: rotationEnabled ? '#1054AE' : 'rgba(255,255,255,0.2)',
-                }}
+                style={{ ...S.controlBtn, padding: '8px 12px', fontSize: 13, borderColor: rotationEnabled ? '#1054AE' : 'rgba(255,255,255,0.2)' }}
               >
                 {rotationEnabled ? `Auto-Rotate: On (${rotationIntervalSec}s)` : 'Auto-Rotate: Off'}
-              </button>
+              </SatinButton>
               {rotationEnabled && (
                 <>
                   {[10, 15, 30].map((sec) => (
-                    <button
+                    <SatinButton variant={rotationIntervalSec === sec ? 'primary' : 'ghost'}
                       type="button"
                       key={sec}
                       onClick={() => { rotationUserTouchedRef.current = true; setRotationIntervalSec(sec); }}
-                      style={{
-                        ...S.controlBtn,
-                        padding: '6px 10px',
-                        fontSize: 12,
-                        background: rotationIntervalSec === sec ? 'rgba(16, 84, 174, 0.3)' : 'rgba(255,255,255,0.08)',
-                        borderColor: rotationIntervalSec === sec ? '#1054AE' : 'rgba(255,255,255,0.2)',
-                      }}
+                      style={{ ...S.controlBtn, padding: '6px 10px', fontSize: 12, borderColor: rotationIntervalSec === sec ? '#1054AE' : 'rgba(255,255,255,0.2)' }}
                     >
                       {sec}s
-                    </button>
+                    </SatinButton>
                   ))}
                   {ROTATABLE_SCREENS.map(({ key, label }) => {
                     const included = rotationScreens.includes(key);
                     return (
-                      <button
+                      <SatinButton variant={included ? 'primary' : 'ghost'}
                         type="button"
                         key={`rot-${key}`}
                         onClick={() => toggleRotationScreen(key)}
-                        style={{
-                          ...S.controlBtn,
-                          padding: '6px 10px',
-                          fontSize: 12,
-                          background: included ? 'rgba(16, 84, 174, 0.3)' : 'rgba(255,255,255,0.05)',
-                          borderColor: included ? '#1054AE' : 'rgba(255,255,255,0.15)',
-                          opacity: included ? 1 : 0.55,
-                        }}
+                        style={{ ...S.controlBtn, padding: '6px 10px', fontSize: 12, borderColor: included ? '#1054AE' : 'rgba(255,255,255,0.15)', opacity: included ? 1 : 0.55 }}
                       >
                         {included ? '✓ ' : ''}{label}
-                      </button>
+                      </SatinButton>
                     );
                   })}
                 </>
               )}
-              <button
+              <SatinButton variant={effectiveMuted ? 'danger' : 'ghost'}
                 type="button"
                 onClick={() => setIsMuted(prev => !prev)}
-                style={{
-                  ...S.controlBtn,
-                  padding: '8px 12px',
-                  fontSize: 13,
-                  background: effectiveMuted ? 'rgba(239, 68, 68, 0.25)' : 'rgba(255,255,255,0.1)',
-                  borderColor: effectiveMuted ? '#EF4444' : 'rgba(255,255,255,0.2)',
-                }}
+                style={{ ...S.controlBtn, padding: '8px 12px', fontSize: 13, borderColor: effectiveMuted ? '#EF4444' : 'rgba(255,255,255,0.2)' }}
               >
                 {effectiveMuted ? 'Sound: Muted' : 'Sound: On'}
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant={effectiveVoiceOn ? 'primary' : 'ghost'}
                 type="button"
                 disabled={mutedParam || previewParam}
                 onClick={() => setVoiceOverride(prev => (prev === null ? !effectiveVoiceOn : !prev))}
-                style={{
-                  ...S.controlBtn,
-                  padding: '8px 12px',
-                  fontSize: 13,
-                  background: effectiveVoiceOn ? 'rgba(16, 84, 174, 0.28)' : 'rgba(255,255,255,0.1)',
-                  borderColor: effectiveVoiceOn ? '#1054AE' : 'rgba(255,255,255,0.2)',
-                  opacity: mutedParam || previewParam ? 0.5 : 0.95,
-                }}
+                style={{ ...S.controlBtn, padding: '8px 12px', fontSize: 13, borderColor: effectiveVoiceOn ? '#1054AE' : 'rgba(255,255,255,0.2)', opacity: mutedParam || previewParam ? 0.5 : 0.95 }}
               >
                 {effectiveVoiceOn ? 'Voice PA: On' : 'Voice PA: Off'}
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant={showQr ? 'primary' : 'ghost'}
                 type="button"
                 onClick={() => setShowQr(prev => !prev)}
-                style={{
-                  ...S.controlBtn,
-                  padding: '8px 12px',
-                  fontSize: 13,
-                  background: showQr ? 'rgba(16, 84, 174, 0.25)' : 'rgba(255,255,255,0.1)',
-                  borderColor: showQr ? '#1054AE' : 'rgba(255,255,255,0.2)',
-                }}
+                style={{ ...S.controlBtn, padding: '8px 12px', fontSize: 13, borderColor: showQr ? '#1054AE' : 'rgba(255,255,255,0.2)' }}
               >
                 {showQr ? 'QR: On' : 'QR: Off'}
-              </button>
+              </SatinButton>
               <DisplayAccessibilityBar
                 prefs={displayPrefs}
                 onChange={handleDisplayPrefsChange}
@@ -1800,40 +1743,20 @@ export default function ClockDisplay() {
                 {chopMode === 'icm' ? 'ICM Chop Calculator' : 'Chip Chop Calculator'}
               </div>
               <div style={{ display: 'flex', gap: 4 }}>
-                <button
+                <SatinButton variant={chopMode === 'icm' ? 'primary' : 'ghost'}
                   type="button"
                   onClick={() => setChopMode('icm')}
-                  style={{
-                    padding: '6px 16px',
-                    borderRadius: 6,
-                    border: '2px solid',
-                    borderColor: chopMode === 'icm' ? '#1054AE' : 'rgba(255,255,255,0.2)',
-                    background: chopMode === 'icm' ? 'rgba(16, 84, 174,0.3)' : 'rgba(255,255,255,0.05)',
-                    color: '#FFFFFF',
-                    fontSize: 13,
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                  }}
+                  style={{ padding: '6px 16px', borderRadius: 6, border: '2px solid', borderColor: chopMode === 'icm' ? '#1054AE' : 'rgba(255,255,255,0.2)', color: '#FFFFFF', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
                 >
                   ICM
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant={chopMode === 'chip_chop' ? 'primary' : 'ghost'}
                   type="button"
                   onClick={() => setChopMode('chip_chop')}
-                  style={{
-                    padding: '6px 16px',
-                    borderRadius: 6,
-                    border: '2px solid',
-                    borderColor: chopMode === 'chip_chop' ? '#1054AE' : 'rgba(255,255,255,0.2)',
-                    background: chopMode === 'chip_chop' ? 'rgba(16, 84, 174, 0.3)' : 'rgba(255,255,255,0.05)',
-                    color: '#FFFFFF',
-                    fontSize: 13,
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                  }}
+                  style={{ padding: '6px 16px', borderRadius: 6, border: '2px solid', borderColor: chopMode === 'chip_chop' ? '#1054AE' : 'rgba(255,255,255,0.2)', color: '#FFFFFF', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
                 >
                   Chip Chop
-                </button>
+                </SatinButton>
               </div>
             </div>
 
@@ -1841,43 +1764,25 @@ export default function ClockDisplay() {
               <div style={{ fontSize: 16, fontWeight: 700 }}>
                 Prize Pool: <span style={{ color: '#F2F7FF' }}>{formatMoney(prizePool)}</span>
               </div>
-              <button
+              <SatinButton variant="primary"
                 type="button"
                 onClick={() => {
                   const stacks = [...asArray(stats.player_stacks)].filter(p => p.chips > 0).sort((a, b) => b.chips - a.chips);
                   setEditableStacks(stacks.map(p => ({ name: p.name || 'Player', chips: p.chips })));
                 }}
-                style={{
-                  padding: '6px 14px',
-                  borderRadius: 6,
-                  border: '2px solid rgba(16, 84, 174, 0.5)',
-                  background: 'rgba(16, 84, 174, 0.15)',
-                  color: '#F2F7FF',
-                  fontSize: 13,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                }}
+                style={{ padding: '6px 14px', borderRadius: 6, border: '2px solid rgba(16, 84, 174, 0.5)', color: '#F2F7FF', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
               >
                 Load From Tournament
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant="primary"
                 type="button"
                 onClick={() => {
                   setEditableStacks([...editableStacks, { name: `Player ${editableStacks.length + 1}`, chips: 0 }]);
                 }}
-                style={{
-                  padding: '6px 14px',
-                  borderRadius: 6,
-                  border: '2px solid rgba(16, 84, 174,0.5)',
-                  background: 'rgba(16, 84, 174,0.15)',
-                  color: '#F2F7FF',
-                  fontSize: 13,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                }}
+                style={{ padding: '6px 14px', borderRadius: 6, border: '2px solid rgba(16, 84, 174,0.5)', color: '#F2F7FF', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
               >
                 + Add Player
-              </button>
+              </SatinButton>
               <div style={{ fontSize: 13, opacity: 0.65 }}>{editableStacks.length} Players</div>
             </div>
 
@@ -1965,23 +1870,14 @@ export default function ClockDisplay() {
                         <span style={{ opacity: 0.7, fontSize: 13, textAlign: 'right' }}>
                           {isValid && icmRow ? `${icmRow.percentage}%` : '-'}
                         </span>
-                        <button
+                        <SatinButton variant="danger"
                           type="button"
                           aria-label="Remove Player"
                           onClick={() => setEditableStacks(editableStacks.filter((_, j) => j !== i))}
-                          style={{
-                            background: 'rgba(239,68,68,0.15)',
-                            border: '1px solid rgba(239,68,68,0.3)',
-                            borderRadius: 4,
-                            color: '#EF4444',
-                            fontSize: 14,
-                            cursor: 'pointer',
-                            padding: '4px 8px',
-                            fontWeight: 700,
-                          }}
+                          style={{ border: '1px solid rgba(239,68,68,0.3)', borderRadius: 4, color: '#EF4444', fontSize: 14, cursor: 'pointer', padding: '4px 8px', fontWeight: 700 }}
                         >
                           ×
-                        </button>
+                        </SatinButton>
                       </div>
                     );
                   });
