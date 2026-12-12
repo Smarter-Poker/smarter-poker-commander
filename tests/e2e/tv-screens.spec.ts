@@ -1,0 +1,154 @@
+/**
+ * Room TV behaviour (2026-12-11): the floor strip on the waitlist TV, riding
+ * out short outages, the quiet reload after a release and the Promotions QR.
+ */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
+import { test, expect } from '@playwright/test';
+import { TV_VENUE_ID, installTvRoom, screenUrl } from './tvFixtures';
+
+test.use({ serviceWorkers: 'block', video: 'off', viewport: { width: 1920, height: 1080 } });
+test.describe.configure({ timeout: 120_000 });
+
+const wasm = resolve(__dirname, '../../node_modules/zxing-wasm/dist/reader/zxing_reader.wasm');
+prepareZXingModule({ overrides: { locateFile: () => wasm, wasmBinary: readFileSync(wasm) } });
+
+test('the waitlist TV shows dealer rotations and table breaks at room size and hides the strip when the floor is clear', async ({ page, context, baseURL }) => {
+  const state = await installTvRoom(context, baseURL);
+  await page.clock.install();
+  await page.goto(screenUrl('/commander/displays/waitlist'), { timeout: 90_000 });
+  const strip = page.getByRole('complementary', { name: 'Dealer Rotation And Table Breaks' });
+  await expect(strip.getByText('Dealer Rotation · T3, T5', { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(strip.getByText('Table Break · T2', { exact: true })).toBeVisible();
+  const size = await strip.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+  expect(size).toBeGreaterThanOrEqual(28);
+  const icon = await strip.locator('svg').first().boundingBox();
+  expect(icon!.height).toBeGreaterThanOrEqual(30);
+  state.floor = { dealer_rotation_tables: [], table_breaks: [] };
+  await page.clock.fastForward(30_001);
+  await expect(strip).toHaveCount(0);
+  state.floor = { dealer_rotation_tables: [4], table_breaks: [] };
+  await page.clock.fastForward(30_001);
+  await expect(strip.getByText('Dealer Rotation · T4', { exact: true })).toBeVisible();
+  await expect(strip.getByText(/Table Break/)).toHaveCount(0);
+});
+
+test('a TV keeps its last good board through an outage, says how old it is, and clears the note on recovery', async ({ page, context, baseURL }) => {
+  const state = await installTvRoom(context, baseURL);
+  await page.clock.install();
+  await page.goto(screenUrl('/commander/displays/waitlist'), { timeout: 90_000 });
+  // Names fall back to initials while settings cannot be read (privacy fails closed); the row stays.
+  const player = page.getByRole('article', { name: 'NLH 1/2' }).getByText(/^Ava S(tone|\.)$/);
+  await expect(player).toBeVisible({ timeout: 30_000 });
+  const strip = page.getByRole('complementary', { name: 'Dealer Rotation And Table Breaks' });
+  await expect(strip.getByText('Table Break · T2', { exact: true })).toBeVisible();
+  const note = page.getByRole('status', { name: 'Board Freshness' });
+  state.failing = true;
+  await page.clock.fastForward(60_000);
+  await expect(note).toHaveCount(0);
+  await page.clock.fastForward(45_000);
+  await expect(note).toHaveText('Updated 1 Min Ago');
+  await page.clock.fastForward(120_000);
+  await expect(note).toHaveText('Updated 3 Min Ago');
+  expect(parseFloat(await note.evaluate(el => getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(18);
+  // The board, the high hand and the floor strip stay; no error goes over them.
+  await expect(player).toBeVisible();
+  await expect(page.getByText('Quad Nines · $300')).toBeVisible();
+  await expect(strip.getByText('Table Break · T2', { exact: true })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: /Reconnecting|Unavailable|Connection/ })).toHaveCount(0);
+  state.failing = false;
+  await page.clock.fastForward(31_000);
+  await expect(note).toHaveCount(0);
+  await expect(player).toBeVisible();
+});
+
+for (const [name, path, marker] of [
+  ['promotions', '/commander/displays/promotions', '$48,250'],
+  ['dealers', '/commander/displays/dealers', 'Kim Alvarez'],
+  ['announcements', '/commander/displays/announcements', 'Kitchen Open Late'],
+] as const) {
+  test(`the ${name} TV shows the freshness note instead of blanking during an outage`, async ({ page, context, baseURL }) => {
+    const state = await installTvRoom(context, baseURL);
+    await page.clock.install();
+    await page.goto(screenUrl(path), { timeout: 90_000 });
+    const content = page.getByText(marker).first();
+    await expect(content).toBeVisible({ timeout: 30_000 });
+    // Let the first refresh finish (it can still be parsing its last response).
+    await page.waitForTimeout(1000);
+    state.failing = true;
+    await page.clock.fastForward(4 * 60_000);
+    await expect(page.getByRole('status', { name: 'Board Freshness' })).toHaveText(/^Updated [3-4] Min Ago$/);
+    await expect(content).toBeVisible();
+    await expect(page.getByText(/Unavailable|Reconnecting|Interrupted/)).toHaveCount(0);
+  });
+}
+
+test('a TV reloads once, at a quiet moment, after a new release', async ({ page, context, baseURL }) => {
+  const state = await installTvRoom(context, baseURL, { version: 'build-a' });
+  await page.clock.install();
+  let loads = 0;
+  page.on('load', () => { loads++; });
+  await page.goto(screenUrl('/commander/displays/waitlist'), { timeout: 90_000 });
+  await expect(page.getByText('Poker Waiting List')).toBeVisible({ timeout: 30_000 });
+  await page.clock.fastForward(5 * 60_000);
+  expect(loads).toBe(1);
+  // A takeover is on screen when the release lands: the reload waits for it.
+  await page.evaluate(() => {
+    const card = document.createElement('div');
+    card.className = 'tv-takeover-card';
+    card.id = 'fixture-takeover';
+    document.body.append(card);
+  });
+  state.version = 'build-b';
+  await page.clock.fastForward(5 * 60_000);
+  expect(loads).toBe(1);
+  await page.evaluate(() => document.getElementById('fixture-takeover')?.remove());
+  await page.clock.fastForward(20_000);
+  await expect.poll(() => loads).toBe(2);
+  await expect(page.getByText('Poker Waiting List')).toBeVisible({ timeout: 30_000 });
+  expect(await page.evaluate(() => sessionStorage.getItem('commander_tv_reloaded_for_version'))).toBe('build-b');
+  // The new page treats build-b as its own version and never reloads for it again.
+  await page.clock.fastForward(15 * 60_000);
+  expect(loads).toBe(2);
+});
+
+test('the Promotions TV carries a Scan For Promotions QR to the public room page only for a public room', async ({ page, context, baseURL }) => {
+  const state = await installTvRoom(context, baseURL);
+  await page.goto(screenUrl('/commander/displays/promotions'), { timeout: 90_000 });
+  const link = page.getByRole('link', { name: 'Scan For Promotions', exact: true });
+  const target = 'https://smarter.poker/hub/venues/' + TV_VENUE_ID;
+  await expect(link).toHaveAttribute('href', target, { timeout: 30_000 });
+  const scan = await readBarcodes(await link.locator('svg').screenshot(), { formats: ['QRCode'] });
+  expect(scan.map(result => result.text)).toEqual([target]);
+  state.publicRoom = false;
+  await page.reload();
+  await expect(page.getByText('Riverside Card Room').first()).toBeVisible({ timeout: 30_000 });
+  await page.waitForTimeout(1500);
+  await expect(link).toHaveCount(0);
+});
+
+test('a scheduled dim veils the board, a takeover still shows over it, and the next poll lifts it', async ({ page, context, baseURL }) => {
+  const state = await installTvRoom(context, baseURL, { dimmed: true });
+  await page.clock.install();
+  await page.goto(screenUrl('/commander/displays/waitlist') + '&device_id=room-tv', { timeout: 90_000 });
+  await expect(page.getByText('Poker Waiting List')).toBeVisible({ timeout: 30_000 });
+  const veil = page.locator('[data-tv-dimmed]');
+  await expect(veil).toBeVisible();
+  const style = await veil.evaluate(el => { const cs = getComputedStyle(el); return { position: cs.position, bg: cs.backgroundColor, events: cs.pointerEvents, inset: [cs.top, cs.left, cs.right, cs.bottom].join(' ') }; });
+  expect(style).toEqual({ position: 'fixed', bg: 'rgba(0, 0, 0, 0.85)', events: 'none', inset: '0px 0px 0px 0px' });
+  state.takeover = 'Seat Open On Table 4';
+  await page.clock.fastForward(21_000);
+  const takeover = page.getByText('Seat Open On Table 4');
+  await expect(takeover).toBeVisible();
+  // The takeover is stacked above the veil (both are fixed, page-level layers).
+  const layer = (el: Element) => { for (let n: Element | null = el; n; n = n.parentElement) if (getComputedStyle(n).position === 'fixed') return Number(getComputedStyle(n).zIndex); return 0; };
+  const takeoverZ = await takeover.evaluate(layer);
+  const veilZ = await veil.evaluate(layer);
+  expect(takeoverZ).toBeGreaterThan(veilZ);
+  state.takeover = '';
+  state.dimmed = false;
+  await page.clock.fastForward(46_000);
+  await expect(veil).toHaveCount(0);
+  await expect(page.getByText('Ava Stone', { exact: true })).toBeVisible();
+});

@@ -1377,10 +1377,10 @@ export default function CommanderPowerHost() {
                 const ok = await undoToast.onUndo();
                 if (ok !== false) {
                   playSuccess();
-                  setBannerToast(`Undid: ${undoToast.label}`);
+                  setBannerToast({ type: 'success', text: `Undid: ${undoToast.label}` });
                 }
               } catch (err) {
-                setBannerToast(err?.message || 'Unable To Undo Action');
+                setBannerToast({ type: 'error', text: err?.message || 'Unable To Undo Action' });
               } finally {
                 setUndoBusy(false);
                 setUndoToast(null);

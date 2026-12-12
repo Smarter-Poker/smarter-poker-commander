@@ -104,7 +104,13 @@ export async function restoreBaseline(api, venueId) {
   const calls = expectOk(await api('GET', `/api/commander/floor-calls?venue_id=${venueId}&status=${ACTIVE_CALL.join(',')}&limit=500`), 'List open floor calls');
   for (const call of Array.isArray(calls) ? calls : []) {
     if (ACTIVE_CALL.includes(call.status)) {
-      expectOk(await api('PUT', '/api/commander/floor-calls', { id: call.id, status: 'cancelled', resolution: 'Floor Sandbox Reset' }), 'Cancel an open floor call');
+      let res = await api('PUT', '/api/commander/floor-calls', { id: call.id, status: 'cancelled', resolution: 'Floor Sandbox Reset' });
+      // A call claimed by another staff id in an interrupted run must be released before it can be cancelled.
+      if (res?.status === 409) {
+        expectOk(await api('PUT', '/api/commander/floor-calls', { id: call.id, status: 'pending' }), 'Release a claimed sandbox floor call');
+        res = await api('PUT', '/api/commander/floor-calls', { id: call.id, status: 'cancelled', resolution: 'Floor Sandbox Reset' });
+      }
+      expectOk(res, 'Cancel an open floor call');
     }
   }
   const list = expectOk(await api('GET', `/api/commander/waitlist?venue_id=${venueId}`), 'List the sandbox waitlist');
@@ -131,6 +137,16 @@ export async function restoreBaseline(api, venueId) {
     // A physical seat left without a game: clear it seat by seat.
     for (const table of tables) {
       for (let seat = 1; seat <= (table.max_seats || 9); seat += 1) await unseat(api, venueId, table.table_number, seat);
+    }
+    audit = await readSandboxAudit(api);
+  }
+  if (audit.tables_not_available) {
+    // A table left reserved or in_use with no open game: release it through table-assignments.
+    const latest = await listRoom(api, venueId);
+    for (const table of latest.tables) {
+      if ((table.status || 'available') !== 'available' || table.current_game_id || table.tournament_id) {
+        expectOk(await api('POST', '/api/commander/table-assignments', { table_id: table.id, request_id: requestId() }), `Release stuck sandbox table ${table.table_number}`);
+      }
     }
     audit = await readSandboxAudit(api);
   }
@@ -233,7 +249,21 @@ export async function runFloorSandbox({ api, venueId, runTag, step = (_n, fn) =>
     }
     const rows = expectOk(await api('GET', `/api/commander/floor-calls?venue_id=${venueId}&status=resolved&id=${call.id}`), 'Read the floor call back');
     const row = (Array.isArray(rows) ? rows : []).find((r) => r.id === call.id);
-    if (row?.status !== 'resolved' || !row.responded_by) throw new Error(`The floor call is ${row?.status ?? 'missing'}, not claimed and resolved`);
+    if (row?.status !== 'resolved' || !row.responded_by || !row.resolved_at) {
+      throw new Error(`The floor call is ${row?.status ?? 'missing'} (responded_by=${row?.responded_by ?? 'none'}, resolved_at=${row?.resolved_at ?? 'none'})`);
+    }
+    const attention = expectOk(await api('GET', `/api/commander/floor/attention?venue_id=${venueId}`), 'Read combined floor attention');
+    if (!attention?.feeds || attention.feeds.calls?.unavailable || attention.feeds.dealers?.unavailable) {
+      throw new Error('Floor attention returned unavailable feeds during active sandbox play');
+    }
+    const timeline = expectOk(await api('GET', `/api/commander/tables/timeline?table_id=${t1.id}`), 'Read table timeline after floor call');
+    if (!Array.isArray(timeline?.events) || !timeline.events.some((e) => e.kind === 'call_resolved')) {
+      throw new Error('Table timeline did not record call_resolved after resolving the floor call');
+    }
+    const report = expectOk(await api('GET', `/api/commander/reports/floor-shift?venue_id=${venueId}`), 'Read floor shift report after floor call');
+    if (report?.floor_calls?.resolve?.recorded !== true) {
+      throw new Error('Floor shift report did not record call resolution time');
+    }
   });
 
   const moved = await step(`Must-move ${room.playerName} from the feeder to the main game`, async () => {
@@ -286,6 +316,10 @@ export async function runFloorSandbox({ api, venueId, runTag, step = (_n, fn) =>
     const changed = compositionChanges(before, after);
     if (left.length || changed.length) {
       throw new Error(`The sandbox did not return to its starting state: ${[...left, ...changed].join(', ')}`);
+    }
+    const checklist = expectOk(await api('GET', `/api/commander/floor/closeout-checklist?venue_id=${venueId}`), 'Read closeout checklist at baseline');
+    if (checklist?.blocking_count !== 0 || checklist?.clear !== true) {
+      throw new Error(`Closeout checklist was not clear at baseline (blocking_count=${checklist?.blocking_count}, clear=${checklist?.clear})`);
     }
     return { before, after, main: main.id, feeder: feeder.id, moved };
   });

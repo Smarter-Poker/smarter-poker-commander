@@ -410,7 +410,7 @@ export default function ReportsHubPage() {
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Reports Hub"
-          summary="All 13 Club Commander Reports, Live Intelligence Feeds, And Data Exports In One Place. Pick A Period To Compare Performance Against The Previous Window Or Export A Shift Summary Packet."
+          summary="All 14 Club Commander Reports, Live Intelligence Feeds, And Data Exports In One Place. Pick A Period To Compare Performance Against The Previous Window Or Export A Shift Summary Packet."
           status={rangeLabel}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >

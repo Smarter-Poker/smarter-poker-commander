@@ -515,7 +515,7 @@ export default function TournamentMaintenance() {
                                         return (
                                             <button
                                                 key={dayKey}
-                                                aria-label={dayKey + ", " + dayTournaments.length + " tournaments"}
+                                                aria-label={dayKey + ', ' + dayTournaments.length + ' Tournaments'}
                                                 aria-pressed={isSelected}
                                                 onClick={() => setSelectedDateKey(isSelected ? null : dayKey)}
                                                 className={`min-h-[48px] sm:min-h-[76px] rounded-lg flex flex-col items-start p-1.5 transition-all relative text-left ${isSelected

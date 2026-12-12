@@ -283,8 +283,9 @@ function planPieces(pieces, startsAfterExpr) {
     const re = /\S+/g;
     let m;
     while ((m = re.exec(text))) {
-      // a token glued to a preceding ${expr} is the rest of a word: "${n}th"
-      if (m.index === 0 && startsAfterExpr[pi]) continue;
+      // a token glued to a preceding ${expr} is the rest of a word: "${n}th",
+      // unless it opens a hyphen/slash compound like "{maxSeats}-max"
+      if (m.index === 0 && startsAfterExpr[pi] && !/^[-/\u2013\u2014][a-z]/.test(m[0])) continue;
       for (const idx of lowerParts(m[0])) plans[pi].push(m.index + idx);
     }
   });

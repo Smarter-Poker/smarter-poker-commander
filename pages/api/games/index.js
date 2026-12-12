@@ -93,6 +93,7 @@ export default async function handler(req, res) {
           .from('commander_game_types')
           .select('id, short_code')
           .eq('venue_id', effectiveVenueId)
+          .neq('is_active', false)
           .ilike('short_code', normalizedGameType)
           .limit(1)
           .maybeSingle();

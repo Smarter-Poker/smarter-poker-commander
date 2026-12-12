@@ -163,7 +163,7 @@ describe('Title Case floor transaction messages', () => {
 
   it('every floor route that returns transaction messages uses the mapper', () => {
     for (const file of ['src/lib/commander/floorOperationServer.js', 'pages/api/table-assignments.js', 'pages/api/games/launch-interest.js']) {
-      expect(readFileSync(join(ROOT, file), 'utf8')).toContain('floorErrorMessage(error.message)');
+      expect(readFileSync(join(ROOT, file), 'utf8')).toMatch(/floorErrorMessage\(error\.message\)|floorRejection\(/);
     }
   });
 });

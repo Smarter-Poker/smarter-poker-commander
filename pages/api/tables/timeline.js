@@ -94,29 +94,32 @@ export default async function handler(req, res) {
         .eq('venue_id', venueId).or(`table_id.eq.${table.id},table_number.eq.${n}`)
         .gte('started_at', lookback).lt('started_at', range.end).limit(READ_LIMIT)),
       read('Floor Calls', unavailable, () => sb.from('commander_floor_calls')
-        .select('id, reason, status, priority, called_by, responded_by, created_at, responded_at')
+        .select('id, reason, status, priority, called_by, responded_by, created_at, responded_at, resolved_at')
         .eq('venue_id', venueId).eq('table_number', n)
-        .gte('created_at', range.start).lt('created_at', range.end).limit(READ_LIMIT)),
+        .gte('created_at', lookback).lt('created_at', range.end).order('created_at', { ascending: true }).limit(READ_LIMIT)),
       read('Time Sessions', unavailable, () => sb.from('commander_table_sessions')
         .select('id, player_name, seat_number, status, started_at, ended_at')
         .eq('venue_id', venueId).eq('table_number', n)
-        .gte('started_at', lookback).lt('started_at', range.end).limit(READ_LIMIT)),
+        .gte('started_at', lookback).lt('started_at', range.end).order('started_at', { ascending: true }).limit(READ_LIMIT)),
       read('Must-Move Transfers', unavailable, () => sb.from('commander_activity_log')
-        .select('id, metadata, actor_name, created_at')
+        .select('id, metadata, actor_id, actor_name, created_at')
         .eq('venue_id', venueId).eq('event_type', 'must_move_transfer')
-        .gte('created_at', range.start).lt('created_at', range.end).limit(READ_LIMIT)),
+        .gte('created_at', range.start).lt('created_at', range.end).order('created_at', { ascending: true }).limit(READ_LIMIT)),
       read('Seat Holds', unavailable, () => sb.from('commander_audit_logs')
         .select('id, changes, actor_name, created_at')
         .eq('venue_id', venueId).eq('target_type', 'commander_tables').eq('target_id', table.id)
-        .gte('created_at', range.start).lt('created_at', range.end).limit(READ_LIMIT)),
+        .gte('created_at', range.start).lt('created_at', range.end).order('created_at', { ascending: true }).limit(READ_LIMIT)),
     ]);
 
-    // Floor call responders are stored by staff id; show their names.
-    const responderIds = [...new Set(calls.map((c) => c.responded_by).filter((id) => id && UUID_RE.test(String(id))))];
+    // Floor call responders and must-move actors are stored by staff id; show their names.
+    const staffIds = [...new Set([
+      ...calls.map((c) => c.responded_by),
+      ...transfers.map((t) => (!t.actor_name ? t.actor_id : null)),
+    ].filter((id) => id && UUID_RE.test(String(id))))];
     const staffNames = {};
-    if (responderIds.length > 0) {
+    if (staffIds.length > 0) {
       const rows = await read('Staff Names', unavailable, () => sb.from('commander_staff')
-        .select('id, display_name').eq('venue_id', venueId).in('id', responderIds).limit(200));
+        .select('id, display_name').eq('venue_id', venueId).in('id', staffIds).limit(200));
       for (const r of rows) staffNames[String(r.id)] = r.display_name || 'Floor Staff';
     }
 
