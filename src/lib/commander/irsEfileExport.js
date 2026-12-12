@@ -19,6 +19,7 @@ export const W2G_DELIVERY_METHODS = Object.freeze(['printed', 'handed', 'emailed
 export const IRS_FIRE_RECORD_LENGTH = 750;
 
 const DELIVERY_TAG_RE = /\s*\[W2G-DELIVERY:\s*([^\]]+)\]/i;
+const DELIVERY_TAG_GLOBAL_RE = /\s*\[W2G-DELIVERY:\s*([^\]]+)\]/gi;
 const PLAYER_TAG_RE = /\s*\[Player:\s*([^\]]+)\]/gi;
 
 /** Extract raw `[W2G-DELIVERY: ...]` tag from a notes string (or empty string). */
@@ -27,11 +28,11 @@ export function extractW2gDeliveryTag(notes) {
   return m ? m[0].trim() : '';
 }
 
-/** Strip internal `[Player: ...]` and `[W2G-DELIVERY: ...]` tags for clean user-facing notes editing. */
+/** Strip ALL internal `[Player: ...]` and `[W2G-DELIVERY: ...]` tags for clean user-facing notes editing. */
 export function stripW2gInternalTags(notes) {
   return String(notes || '')
     .replace(PLAYER_TAG_RE, '')
-    .replace(DELIVERY_TAG_RE, '')
+    .replace(DELIVERY_TAG_GLOBAL_RE, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
@@ -113,7 +114,7 @@ export function stampW2gDeliveryNotes(
 ) {
   const cleanMethod = W2G_DELIVERY_METHODS.includes(deliveryMethod) ? deliveryMethod : 'handed';
   const sanitizeVal = (s) => String(s || '').replace(/[\[\];\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
-  const base = String(existingNotes || '').replace(DELIVERY_TAG_RE, '').trim();
+  const base = String(existingNotes || '').replace(DELIVERY_TAG_GLOBAL_RE, '').trim();
   const parts = [`method=${cleanMethod}`];
   if (deliveredByName) parts.push(`by=${sanitizeVal(deliveredByName).slice(0, 80)}`);
   if (deliveredById) parts.push(`by_id=${sanitizeVal(deliveredById).slice(0, 80)}`);

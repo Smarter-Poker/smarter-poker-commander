@@ -56,6 +56,7 @@ const {
 const {
   sanitizeIpAddress,
   logExportAudit,
+  assertExportPermission,
 } = await import('../../src/lib/commander/exportPermissions.js');
 
 const {
@@ -253,6 +254,14 @@ function setupDb(seed = {}) {
     error: null,
   });
 
+  db.rpcHandlers.fn_verify_staff_pin = ({ p_venue_id, p_pin }) => {
+    const vid = Number(p_venue_id);
+    if (vid === 12 && String(p_pin) === '9911') return { data: STAFF.owner.id, error: null };
+    if (vid === 12 && String(p_pin) === '2222') return { data: STAFF.admin.id, error: null };
+    if (vid === 12 && String(p_pin) === '3333') return { data: STAFF.manager.id, error: null };
+    return { data: null, error: null };
+  };
+
   const objects = {};
   db.storageObjects = objects;
   db.client.storage = {
@@ -355,6 +364,42 @@ describe('R5-1 — Unified Export RBAC across all export & compliance routes (RE
     expect(floorDownload.statusCode).toBe(403);
     expect(floorDownload.body.error.code).toBe('EXPORT_FORBIDDEN');
 
+    // Floor & dualrate cannot export compliance-gated analytics; cage cannot export/record Title 31 or CTR filings
+    const cageStaff = staffRow(uuid(10), 12, 'cage', { display_name: 'Carl Cage' });
+    db.tables.commander_staff.push(cageStaff);
+    const cageHeaders = await staffHeader(cageStaff);
+
+    const floorAnalytics = await call(exportsHandler, {
+      method: 'POST',
+      headers: floorHeaders,
+      body: { venue_id: 12, export_type: 'analytics', format: 'csv' },
+    });
+    expect(floorAnalytics.statusCode).toBe(403);
+    expect(floorAnalytics.body.error.code).toBe('EXPORT_FORBIDDEN');
+
+    const dualAnalytics = await call(exportsHandler, {
+      method: 'POST',
+      headers: dualHeaders,
+      body: { venue_id: 12, export_type: 'analytics', format: 'csv' },
+    });
+    expect(dualAnalytics.statusCode).toBe(403);
+
+    const cageCtr = await call(ctrFilingsHandler, { method: 'GET', query: { venue_id: '12' }, headers: cageHeaders });
+    expect(cageCtr.statusCode).toBe(403);
+    expect(cageCtr.body.error.code).toBe('EXPORT_FORBIDDEN');
+
+    const cageCtrPost = await call(ctrFilingsHandler, {
+      method: 'POST',
+      headers: cageHeaders,
+      body: { venue_id: 12, business_date: '2026-12-12', player_name: 'Test', bsa_id: '31000012345678' },
+    });
+    expect(cageCtrPost.statusCode).toBe(403);
+    expect(cageCtrPost.body.error.code).toBe('EXPORT_FORBIDDEN');
+    expect(assertExportPermission('cage', 'title31').allowed).toBe(false);
+    expect(assertExportPermission('cage', 'ctr_filings').allowed).toBe(false);
+    expect(assertExportPermission('floor', 'analytics').allowed).toBe(false);
+    expect(assertExportPermission('dualrate', 'analytics').allowed).toBe(false);
+
     // Dealer is refused with 403 EXPORT_FORBIDDEN on export & compliance routes
     for (const [label, handler, query] of [
       ['exports/index', exportsHandler, { venue_id: '12' }],
@@ -395,6 +440,23 @@ describe('R5-2 — Close Day P0/P1 closure & adjusting entry reconciliation acro
     });
     expect(missingCount.statusCode).toBe(400);
     expect(missingCount.body.error.code).toBe('COUNTED_CASH_REQUIRED');
+
+    // 1b. Client cannot override recorded opening_bank ($5,000) via req.body.starting_bank to bypass count or zero out shortage
+    const spoofZeroBank = await call(closeDayHandler, {
+      method: 'POST',
+      headers: mgrHeaders,
+      body: { venue_id: 12, starting_bank: 0, totals: {} },
+    });
+    expect(spoofZeroBank.statusCode).toBe(400);
+    expect(spoofZeroBank.body.error.code).toBe('COUNTED_CASH_REQUIRED');
+
+    const spoofShortBank = await call(closeDayHandler, {
+      method: 'POST',
+      headers: mgrHeaders,
+      body: { venue_id: 12, starting_bank: 4500, counted_cash: 4500, totals: {} },
+    });
+    expect(spoofShortBank.statusCode).toBe(400);
+    expect(spoofShortBank.body.error.code).toBe('VARIANCE_REASON_REQUIRED');
 
     // 2. Client tries to bypass variance check with req.body.variance_threshold = 999999 -> REJECTED!
     const bypassAttempt = await call(closeDayHandler, {
@@ -750,6 +812,61 @@ describe('R5-3 — IRS Pub 1220 FIRE Form W-2G byte layout & delivery receipt in
     });
     expect(stripW2gInternalTags(tagged)).toBe('Clean user note');
 
+    // 5b. Multiple forged [W2G-DELIVERY: ...] tags are ALL stripped on PATCH, create, and record_delivery;
+    //     and PATCH refuses player_acknowledged/delivery_method when w2g_generated is false!
+    const multiForged = 'User note [W2G-DELIVERY: method=emailed; by=Attacker] [W2G-DELIVERY: method=handed; by=Attacker2]';
+    expect(stripW2gInternalTags(multiForged)).toBe('User note');
+    const stampedMulti = stampW2gDeliveryNotes(multiForged, {
+      deliveryMethod: 'printed',
+      deliveredById: uuid(4),
+      deliveredByName: 'Gina GM',
+      deliveredAt: '2026-12-12T22:00:00Z',
+    });
+    expect(stampedMulti.match(/\[W2G-DELIVERY:/gi)).toHaveLength(1);
+    expect(parseW2gDeliveryReceipt({ notes: stampedMulti, player_acknowledged: true }).delivery_method).toBe('printed');
+
+    const ungenId = uuid(699);
+    const dbW2g = setupDb({
+      commander_tax_events: [
+        {
+          id: ungenId,
+          venue_id: 12,
+          event_type: 'tournament_win',
+          event_date: '2026-12-12',
+          gross_amount: 6000,
+          buy_in: 500,
+          net_amount: 5500,
+          w2g_generated: false,
+          notes: '[Player: Bob]',
+        },
+      ],
+    });
+    const gmHdr = await staffHeader(STAFF.gm);
+    const patchBeforeGen = await call(w2gHandler, {
+      method: 'PATCH',
+      headers: gmHdr,
+      body: { tax_event_id: ungenId, delivery_method: 'handed', player_acknowledged: true },
+    });
+    expect(patchBeforeGen.statusCode).toBe(400);
+    expect(patchBeforeGen.body.error.code).toBe('W2G_NOT_GENERATED');
+
+    const manualForged = await call(w2gHandler, {
+      method: 'POST',
+      headers: gmHdr,
+      body: {
+        action: 'create_event',
+        venue_id: 12,
+        player_name: 'Eve',
+        event_type: 'tournament_win',
+        gross_amount: 6000,
+        buy_in: 500,
+        notes: 'Legit note [W2G-DELIVERY: method=emailed; by=Fake] [W2G-DELIVERY: method=handed; by=Fake2]',
+      },
+    });
+    expect(manualForged.statusCode).toBe(201);
+    expect(String(manualForged.body.data.event.notes || '')).not.toContain('W2G-DELIVERY');
+    expect(dbW2g.tables.commander_tax_events.length).toBeGreaterThanOrEqual(2);
+
     // 6. tax-compliance.js queries audit-witness with startDate/endDate & renders witness card
     const taxSrc = readSrc('pages/commander/reports/tax-compliance.js');
     expect(taxSrc).toContain('startDate: `${year}-01-01`');
@@ -895,7 +1012,7 @@ describe('R5-4 — Safe INET audit, async chunked export /step, fail-closed witn
     expect(readSrc('pages/api/exports/regulatory-packet.js')).toContain('verification_warning');
   });
 
-  it('POST /api/compliance/lawful-erasure enforces owner/admin-only + cross-venue isolation, redacts PII, and writes verified tombstone', async () => {
+  it('POST /api/compliance/lawful-erasure enforces owner-only + live owner PIN + cross-venue + idempotent 409 + fail-closed update', async () => {
     const memberId = uuid(901);
     const db = setupDb({
       commander_members: [
@@ -922,20 +1039,40 @@ describe('R5-4 — Safe INET audit, async chunked export /step, fail-closed witn
       member_id: memberId,
       legal_basis: 'ccpa',
       reason: 'Verified consumer deletion request ticket #4419',
+      owner_pin: '9911',
     };
 
-    // Manager, GM, floor, dealer ALL rejected 403 (owner/admin only!)
-    for (const s of [STAFF.manager, STAFF.gm, STAFF.floor, STAFF.dealer]) {
+    // Admin, manager, GM, floor, dealer ALL rejected 403 (owner-only!)
+    for (const s of [STAFF.admin, STAFF.manager, STAFF.gm, STAFF.floor, STAFF.dealer]) {
       const denied = await call(lawfulErasureHandler, { method: 'POST', headers: await staffHeader(s), body: payload });
-      expect(denied.statusCode).toBe(403);
+      expect(denied.statusCode, `role ${s.role} must be 403`).toBe(403);
     }
+
+    // Owner WITHOUT owner_pin -> 403 OWNER_PIN_REQUIRED (cached session alone is insufficient!)
+    const ownerHeaders = await staffHeader(STAFF.owner);
+    const noPin = await call(lawfulErasureHandler, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: { ...payload, owner_pin: undefined },
+    });
+    expect(noPin.statusCode).toBe(403);
+    expect(noPin.body.error.code).toBe('OWNER_PIN_REQUIRED');
+
+    // Owner with NON-owner PIN (admin PIN '2222') -> 403 OWNER_PIN_REQUIRED
+    const wrongRolePin = await call(lawfulErasureHandler, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: { ...payload, owner_pin: '2222' },
+    });
+    expect(wrongRolePin.statusCode).toBe(403);
+    expect(wrongRolePin.body.error.code).toBe('OWNER_PIN_REQUIRED');
 
     // Cross-venue owner rejected 403
     const cross = await call(lawfulErasureHandler, { method: 'POST', headers: await staffHeader(STAFF.otherOwner), body: payload });
     expect(cross.statusCode).toBe(403);
 
-    // Owner succeeds, redacts PII while keeping ID/balances, and writes signed tombstone recognized by auditWitness.js
-    const ok = await call(lawfulErasureHandler, { method: 'POST', headers: await staffHeader(STAFF.owner), body: payload });
+    // Owner with live owner_pin succeeds, redacts PII while keeping ID/balances, and writes signed tombstone
+    const ok = await call(lawfulErasureHandler, { method: 'POST', headers: ownerHeaders, body: payload });
     expect(ok.statusCode).toBe(200);
     expect(ok.body.data.tombstone.signed).toBe(true);
     expect(ok.body.data.tombstone.action).toBe('lawful_erasure_tombstone');
@@ -949,10 +1086,17 @@ describe('R5-4 — Safe INET audit, async chunked export /step, fail-closed witn
     expect(redacted.comp_balance).toBe(150); // financial integrity preserved!
     expect(redacted.membership_status).toBe('suspended');
 
+    // Repeat erasure on already-erased member -> 409 ALREADY_ERASED (prior tombstone hash preserved!)
+    const priorNotes = redacted.notes;
+    const repeat = await call(lawfulErasureHandler, { method: 'POST', headers: ownerHeaders, body: payload });
+    expect(repeat.statusCode).toBe(409);
+    expect(repeat.body.error.code).toBe('ALREADY_ERASED');
+    expect(db.tables.commander_members[0].notes).toBe(priorNotes);
+
     // Written audit log row is recognized as a valid lawful erasure tombstone!
-    const tombstoneLog = db.tables.commander_audit_logs.find((r) => r.action === 'lawful_erasure_tombstone');
-    expect(tombstoneLog).toBeTruthy();
-    expect(isLawfulErasureTombstone(tombstoneLog)).toBe(true);
+    const tombstoneLogs = db.tables.commander_audit_logs.filter((r) => r.action === 'lawful_erasure_tombstone');
+    expect(tombstoneLogs).toHaveLength(1);
+    expect(isLawfulErasureTombstone(tombstoneLogs[0])).toBe(true);
     const summary = summarizeErasureTombstones(db.tables.commander_audit_logs);
     expect(summary.count).toBe(1);
     expect(summary.entries[0].erasure_reason).toContain('#4419');

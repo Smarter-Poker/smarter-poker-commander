@@ -938,7 +938,11 @@ async function closeDay(req, res, staff) {
         error: { code: 'INVALID_STARTING_BANK', message: 'Starting Bank Must Be A Non-Negative Number' },
       });
     }
-    const effectiveStartingBank = parsedStartBank !== null ? parsedStartBank : dayMoney.cage.opening_bank;
+    // Server-recorded opening bank from Open Day is authoritative and cannot be
+    // overridden by client req.body.starting_bank (prevents variance / count bypass).
+    const effectiveStartingBank = dayMoney.cage.opening_bank_recorded
+      ? dayMoney.cage.opening_bank
+      : (parsedStartBank !== null ? parsedStartBank : dayMoney.cage.opening_bank);
 
     const rawCountedCash = counted_cash !== undefined && counted_cash !== null && counted_cash !== ''
       ? counted_cash
@@ -958,7 +962,7 @@ async function closeDay(req, res, staff) {
     let serverReconciliation = null;
 
     if (rawCountedCash === null) {
-      if (expectedPreview.expected_closing_cash > 0 && !allowUncountedClose) {
+      if (expectedPreview.expected_closing_cash !== 0 && !allowUncountedClose) {
         return res.status(400).json({
           success: false,
           error: {
@@ -991,7 +995,7 @@ async function closeDay(req, res, staff) {
         variance: expectedPreview.expected_closing_cash === 0 ? 0 : null,
         abs_variance: expectedPreview.expected_closing_cash === 0 ? 0 : null,
         balanced: expectedPreview.expected_closing_cash === 0 ? true : null,
-        uncounted_close_exempt: allowUncountedClose && expectedPreview.expected_closing_cash > 0,
+        uncounted_close_exempt: allowUncountedClose && expectedPreview.expected_closing_cash !== 0,
         variance_reason: trimmedVarianceReason || null,
         reconciled_at: new Date().toISOString(),
         reconciled_by: verifiedCloserName,

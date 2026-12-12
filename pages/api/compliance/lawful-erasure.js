@@ -12,12 +12,14 @@
  * audit witness verifier (`src/lib/commander/auditWitness.js`) can distinguish
  * lawful redaction from hash-chain tampering.
  *
- * Auth: OWNER / ADMIN ONLY (`guardStaff` + `denyUnlessRole(['owner', 'admin'])`),
- * venue-scoped (`denyCrossVenue`), rate-limited (`LIMITS.write`), `private, no-store`.
+ * Auth: OWNER ONLY (`guardStaff` + `denyUnlessRole(['owner'])` + live `owner_pin`
+ * verification via `openPinGate` / `verifyPin`), venue-scoped (`denyCrossVenue`),
+ * rate-limited (`LIMITS.write`), `private, no-store`.
  */
 import { createHash, createHmac } from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardStaff, verifyPin } from '../../../src/lib/commander/auth';
+import { openPinGate, sendPinRefusal } from '../../../src/lib/commander/pinGuessBudget';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -26,7 +28,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { resolveWitnessSigningSecret } from '../../../src/lib/commander/auditWitness';
 import { sanitizeIpAddress } from '../../../src/lib/commander/exportPermissions';
 
-export const LAWFUL_ERASURE_ROLES = Object.freeze(['owner', 'admin']);
+export const LAWFUL_ERASURE_ROLES = Object.freeze(['owner']);
 export const VALID_LEGAL_BASES = Object.freeze([
   'ccpa',
   'gdpr',
@@ -92,6 +94,7 @@ export default async function handler(req, res) {
       member_id,
       legal_basis,
       reason,
+      owner_pin,
     } = req.body || {};
 
     const venueId = Number(venue_id ?? staff.venue_id);
@@ -102,6 +105,17 @@ export default async function handler(req, res) {
       });
     }
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
+
+    const rawOwnerPin = owner_pin !== undefined && owner_pin !== null ? String(owner_pin).trim() : '';
+    if (!rawOwnerPin) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'OWNER_PIN_REQUIRED',
+          message: 'Live Owner PIN Verification Is Required For Lawful Erasure',
+        },
+      });
+    }
 
     const memberId = typeof member_id === 'string' ? member_id.trim() : String(member_id || '').trim();
     if (!memberId || memberId.length > 80) {
@@ -145,6 +159,21 @@ export default async function handler(req, res) {
     }
 
     const supabase = getSupabase();
+    const pinGate = await openPinGate(supabase, { staff, venueId, tag: 'compliance/lawful-erasure' });
+    if (pinGate.refusal) return sendPinRefusal(res, pinGate.refusal);
+    const pinStaff = await verifyPin(venueId, rawOwnerPin);
+    if (!pinStaff || String(pinStaff.role || '').toLowerCase() !== 'owner') {
+      const down = await pinGate.fail();
+      if (down) return sendPinRefusal(res, down);
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'OWNER_PIN_REQUIRED',
+          message: 'Valid Owner PIN Is Required For Lawful Erasure',
+        },
+      });
+    }
+
     const { data: member, error: memberErr } = await supabase
       .from('commander_members')
       .select('id, venue_id, member_number, first_name, last_name, email, phone, address, date_of_birth, id_type, id_number, id_state, id_expiry, photo_url, qr_code, notes, membership_status, membership_active')
@@ -160,6 +189,19 @@ export default async function handler(req, res) {
     }
     if (denyCrossVenue(res, staff, member, 'Member')) return;
 
+    const alreadyErased =
+      String(member.notes || '').includes('[LAWFUL-ERASURE-TOMBSTONE:') ||
+      (String(member.first_name || '') === 'REDACTED' && String(member.last_name || '') === 'ERASURE');
+    if (alreadyErased) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'ALREADY_ERASED',
+          message: 'Member PII Has Already Been Lawfully Erased',
+        },
+      });
+    }
+
     const nowIso = new Date().toISOString();
     const redactedFields = REDACTED_MEMBER_FIELDS.filter((field) => {
       const val = member[field];
@@ -167,6 +209,7 @@ export default async function handler(req, res) {
     });
     const effectiveRedactedFields = redactedFields.length > 0 ? redactedFields : [...REDACTED_MEMBER_FIELDS];
 
+    const authorizingStaffId = pinStaff.id != null ? String(pinStaff.id) : (staff.id != null ? String(staff.id) : null);
     const tombstoneCore = {
       schema: 'commander-lawful-erasure-tombstone-v1',
       venue_id: venueId,
@@ -176,8 +219,9 @@ export default async function handler(req, res) {
       erasure_reason: trimmedReason,
       redacted_fields: effectiveRedactedFields,
       erased_at: nowIso,
-      authorized_by_staff_id: staff.id != null ? String(staff.id) : null,
-      authorized_by_role: String(staff.role || '').toLowerCase(),
+      authorized_by_staff_id: authorizingStaffId,
+      authorized_by_role: 'owner',
+      pin_verified: true,
     };
     const { tombstoneSha256, tombstoneSignature } = signTombstonePayload(tombstoneCore, signingSecret);
 
@@ -201,7 +245,7 @@ export default async function handler(req, res) {
         membership_status: 'suspended',
         updated_at: nowIso,
         last_edited_at: nowIso,
-        last_edited_by_staff_id: staff.id != null ? String(staff.id) : null,
+        last_edited_by_staff_id: authorizingStaffId,
       })
       .eq('id', member.id)
       .eq('venue_id', venueId)
@@ -209,6 +253,15 @@ export default async function handler(req, res) {
       .maybeSingle();
 
     if (redactErr) throw redactErr;
+    if (!updatedMember) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'ERASURE_UPDATE_FAILED',
+          message: 'Member Record Could Not Be Redacted; No Tombstone Was Written',
+        },
+      });
+    }
 
     const ipAddress = sanitizeIpAddress(
       req?.headers?.['x-forwarded-for'] || req?.socket?.remoteAddress || null
@@ -306,14 +359,7 @@ export default async function handler(req, res) {
     return res.status(200).json({
       success: true,
       data: {
-        member: updatedMember || {
-          id: member.id,
-          venue_id: venueId,
-          member_number: member.member_number || null,
-          membership_status: 'suspended',
-          membership_active: false,
-          updated_at: nowIso,
-        },
+        member: updatedMember,
         tombstone: {
           audit_log_id: auditRecordId,
           audit_via: auditVia,

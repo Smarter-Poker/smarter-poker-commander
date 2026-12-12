@@ -426,7 +426,7 @@ async function createManualTaxEvent(req, res, staff) {
   const withhold = tinStatus ? backupWithholdingRequired(tinStatus) : Boolean(withholding_required);
   const withholdAmt = withhold ? backupWithholdingAmount(safeType, gross, net) : 0;
 
-  const trimmedNotes = String(notes || '').trim();
+  const trimmedNotes = stripW2gInternalTags(notes);
   const taggedNotes = !player_id && player_name
     ? `[Player: ${String(player_name).trim()}]${trimmedNotes ? ` ${trimmedNotes}` : ''}`
     : (trimmedNotes || null);
@@ -667,10 +667,10 @@ async function recordW2gDelivery(req, res, staff) {
     const nowIso = new Date().toISOString();
     const deliveredById = staff.id != null ? String(staff.id) : null;
     const deliveredByName = staff.display_name || staff.name || 'Manager';
-    const baseNotes = notes !== undefined ? String(notes ?? '').trim() : existing.notes;
+    const baseNotes = notes !== undefined ? stripW2gInternalTags(notes) : stripW2gInternalTags(existing.notes);
     const existingPlayerTag = !existing.player_id ? extractNotePlayerName(existing.notes) : '';
     let preservedNotes = baseNotes || '';
-    if (existingPlayerTag && !/\[Player:\s*[^\]]+\]/i.test(preservedNotes)) {
+    if (existingPlayerTag) {
       preservedNotes = preservedNotes ? `[Player: ${existingPlayerTag}] ${preservedNotes}` : `[Player: ${existingPlayerTag}]`;
     }
     const stampedNotes = stampW2gDeliveryNotes(preservedNotes, {
@@ -791,6 +791,15 @@ async function updateTaxEvent(req, res, staff) {
     let deliveryRecordedAt = null;
     if (player_acknowledged !== undefined || normalizedDelivery) {
       const ack = normalizedDelivery ? true : Boolean(player_acknowledged);
+      if (ack && !existing.w2g_generated) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'W2G_NOT_GENERATED',
+            message: 'Generate Form W-2G Before Recording Player Delivery Receipt',
+          },
+        });
+      }
       deliveryRecordedAt = ack ? new Date().toISOString() : null;
       updates.player_acknowledged = ack;
       updates.acknowledged_at = deliveryRecordedAt;
