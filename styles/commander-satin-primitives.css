@@ -175,7 +175,7 @@
 
 /* ── Focus: always visible, never only a colour change ───────────────── */
 :is(.cmd-satin-btn, .cmd-satin-chip):focus-visible {
-  outline: 2px solid #2d53d3;
+  outline: 2px solid var(--sd-blue, #2d53d3);
   outline-offset: 2px;
 }
 
