@@ -16,6 +16,8 @@
  *     invokes document.documentElement.requestFullscreen({ navigationUI: 'hide' })
  *     and clears the prompt once fullscreen activates.
  */
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { installTvRoom, screenUrl, TV_VENUE_ID } from './tvFixtures';
 
@@ -189,10 +191,17 @@ test('Tournament Clock fits 100% inside Fire TV 960x540 and 960x484 (with Silk b
 
   // 1. Fire TV Stick WITH Silk browser bar still visible (960x484)
   await checkAllClockSectionsInsideViewport(960, 484, 'Fire TV 960x484 (with Silk bar)');
+  if (process.env.FIRETV_SHOTS) {
+    mkdirSync(process.env.FIRETV_SHOTS, { recursive: true });
+    await page.screenshot({ path: join(process.env.FIRETV_SHOTS, 'clock-firetv-960x484.png') });
+  }
 
   // 2. Real-time resize to Fire TV Stick fullscreen (960x540) without page reload
   await page.setViewportSize({ width: 960, height: 540 });
   await checkAllClockSectionsInsideViewport(960, 540, 'Fire TV 960x540 (fullscreen)');
+  if (process.env.FIRETV_SHOTS) {
+    await page.screenshot({ path: join(process.env.FIRETV_SHOTS, 'clock-firetv-960x540.png') });
+  }
 
   // 3. Real-time resize to 720p TV (1280x720)
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -344,6 +353,11 @@ test('Dealer Rotation is locked to the very bottom of Waiting List and Tournamen
       expect(Math.abs(geom.dealerCenterY - geom.poweredCenterY), `${name} @ ${vw}x${vh}: same row as Dealer Rotation`).toBeLessThanOrEqual(8);
       expect(geom.poweredLeft, `${name} @ ${vw}x${vh}: Powered By to the right of Dealer Rotation`).toBeGreaterThanOrEqual(geom.dealerRight - 1);
       expect(geom.barRight - geom.poweredRight, `${name} @ ${vw}x${vh}: Powered By aligned to right edge`).toBeLessThanOrEqual(30);
+
+      if (process.env.FIRETV_SHOTS && vw === 960) {
+        mkdirSync(process.env.FIRETV_SHOTS, { recursive: true });
+        await page.screenshot({ path: join(process.env.FIRETV_SHOTS, `${name}-bottom-bar-960x540.png`) });
+      }
     }
   }
 });
