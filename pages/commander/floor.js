@@ -16,7 +16,8 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   RefreshCw, Users, Loader2, Lock, Unlock, Save, AlertTriangle, Activity,
   ZoomIn, ZoomOut, RotateCw, Grid, LayoutGrid, Bell, Check, Undo2, Redo2,
-  Layers, Wrench, Monitor, Trash2, X,
+  Layers, Wrench, Monitor, Trash2, X, Printer, ShieldCheck, Search, MapPin,
+  Banknote, ClipboardList, DoorOpen, Tv, Wine, Navigation, CheckSquare, UserPlus,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
@@ -26,7 +27,7 @@ import { createFloorRefresh } from '../../src/lib/commander/floorRefresh';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
-import { SatinButton, SatinPanel } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
@@ -34,6 +35,17 @@ import { getTableHeatmapStyle } from '../../src/components/commander/floor/Floor
 import { SEAT_STATES, SEAT_STATE_ORDER, seatStateInfo, seatAriaLabel } from '../../src/lib/commander/floorLabels';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
+import {
+  useFloorWriteRecovery,
+  FloorWriteRecoveryBanner,
+  isNetworkInterruptionError,
+} from '../../src/lib/commander/floorReconnectRecovery';
+import {
+  buildPitSheetSnapshot,
+  savePitSheetSnapshot,
+  loadPitSheetSnapshot,
+  openPrintablePitSheet,
+} from '../../src/lib/commander/pitSheetSnapshot';
 
 const FloorTableActionSheet = dynamic(
   () => import('../../src/components/commander/tables/FloorTableActionSheet'),
@@ -51,6 +63,22 @@ const TableDemandAdvisorPanel = dynamic(
 );
 const TableBalanceAdvisorDrawer = dynamic(
   () => import('../../src/components/commander/floor/TableBalanceAdvisorDrawer'),
+  { ssr: false }
+);
+const FloorMapEditPanels = dynamic(
+  () => import('../../src/components/commander/floor/FloorMapEditPanels'),
+  { ssr: false }
+);
+const FloorAuditPanel = dynamic(
+  () => import('../../src/components/commander/floor/FloorAuditPanel'),
+  { ssr: false }
+);
+const FloorQuickJumpBar = dynamic(
+  () => import('../../src/components/commander/floor/FloorQuickJumpBar'),
+  { ssr: false }
+);
+const SeatWaitlistBridgeModal = dynamic(
+  () => import('../../src/components/commander/tables/SeatWaitlistBridgeModal'),
   { ssr: false }
 );
 
@@ -170,6 +198,9 @@ export default function FloorMap() {
   const [saved, setSaved] = useState(false);
   const [canEdit, setCanEdit] = useState(false);
   const [venueId, setVenueId] = useState(null);
+  const [venueName, setVenueName] = useState('');
+  const [rawWaitlist, setRawWaitlist] = useState([]);
+  const [activeGamesList, setActiveGamesList] = useState([]);
   const lastGood = useLastGoodData();
   const { succeed: markLoaded, fail: keepLastGood } = lastGood;
   const [selectedTableId, setSelectedTableId] = useState(null);
@@ -177,6 +208,25 @@ export default function FloorMap() {
   const [heatmapMode, setHeatmapMode] = useState('normal');
   const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
   const [showBalanceAdvisor, setShowBalanceAdvisor] = useState(false);
+  const [showAuditPanel, setShowAuditPanel] = useState(false);
+  const [showQuickJump, setShowQuickJump] = useState(false);
+  const [waitlistBridge, setWaitlistBridge] = useState(null); // { table, seatNumber, openSeatNumbers }
+
+  // Room Landmarks, Named Pit Zones & Multi-Select Align/Distribute state
+  const [landmarks, setLandmarks] = useState([]);
+  const [zones, setZones] = useState([]);
+  const [activeZoneId, setActiveZoneId] = useState('all');
+  const [showEditToolsPanel, setShowEditToolsPanel] = useState(false);
+  const [editToolsTab, setEditToolsTab] = useState('align');
+  const [savingAnnotations, setSavingAnnotations] = useState(false);
+  const [multiSelectMode, setMultiSelectMode] = useState(false);
+  const [multiSelectedIds, setMultiSelectedIds] = useState([]);
+  const [draggingLandmarkId, setDraggingLandmarkId] = useState(null);
+  const landmarkDragOffsetRef = useRef({ x: 0, y: 0 });
+  const landmarksRef = useRef([]);
+  landmarksRef.current = landmarks;
+  const zonesRef = useRef([]);
+  zonesRef.current = zones;
 
   // Minute-precision hydration-safe clock (avoids 1s full-canvas re-renders)
   const [now] = useClientNow({ intervalMs: 15000 });
@@ -298,6 +348,7 @@ export default function FloorMap() {
       }
       setCanEdit(hasPermission(parsed, 'manage_games'));
       setVenueId(parsed.venue_id);
+      if (parsed.venue_name) setVenueName(parsed.venue_name);
     } catch {
       router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
     }
@@ -378,6 +429,7 @@ export default function FloorMap() {
       });
 
       setTables(rawTables);
+      setActiveGamesList(activeGames);
 
       // Sync saved positions & rotations from server whenever there are no unsaved local edits
       const posMap = {};
@@ -421,17 +473,21 @@ export default function FloorMap() {
       }
 
       // Waitlist counts
+      let waitingEntries = [];
       if (waitlistRes?.success) {
         const grouped = {};
         const arr = Array.isArray(waitlistRes.data) ? waitlistRes.data : [];
+        waitingEntries = arr.filter((w) => w.status === 'waiting' || w.status === 'called');
         arr.filter((w) => w.status === 'waiting').forEach((w) => {
           const g = (w.game_type || 'Unknown').toUpperCase();
           grouped[g] = (grouped[g] || 0) + 1;
         });
         setWaitlists(grouped);
+        setRawWaitlist(waitingEntries);
       }
 
       // Active dealers map
+      let nextDealerMap = {};
       if (rotRes?.success) {
         const rots = asArray(apiData(rotRes).rotations).length > 0
           ? asArray(apiData(rotRes).rotations)
@@ -442,10 +498,12 @@ export default function FloorMap() {
             dMap[r.table_number] = r.dealer_name || r.commander_dealers?.name || 'Dealer';
           }
         });
+        nextDealerMap = dMap;
         setDealerMap(dMap);
       }
 
       // Active floor calls per table
+      let nextCallsMap = {};
       if (fcRes?.success) {
         const directCalls = asArray(fcRes?.data);
         const fcList = directCalls.length > 0 ? directCalls : asArray(apiData(fcRes).calls);
@@ -456,6 +514,7 @@ export default function FloorMap() {
             fcMap[c.table_number].push(c);
           }
         });
+        nextCallsMap = fcMap;
         setFloorCallsMap(fcMap);
       }
 
@@ -468,6 +527,7 @@ export default function FloorMap() {
       }
 
       // Batched live sessions for per-seat dots around active ovals
+      let nextSessionsMap = {};
       const activeNums = rawTables
         .filter((t) => t.status === 'in_use')
         .map((t) => t.table_number ?? t.number)
@@ -480,13 +540,29 @@ export default function FloorMap() {
           );
           if (outdated()) return;
           if (batchJson?.success && batchJson.data && typeof batchJson.data === 'object') {
+            nextSessionsMap = batchJson.data;
             setSessionsMap(batchJson.data);
           } else unavailable.push('Seat Sessions');
         } catch { unavailable.push('Seat Sessions'); }
       } else {
         setSessionsMap({});
       }
-      if (!outdated()) setMissingFeeds(unavailable);
+      if (!outdated()) {
+        setMissingFeeds(unavailable);
+        savePitSheetSnapshot(
+          venueId,
+          buildPitSheetSnapshot({
+            venueId,
+            venueName,
+            tables: rawTables,
+            games: activeGames,
+            sessions: nextSessionsMap,
+            dealerMap: nextDealerMap,
+            floorCalls: nextCallsMap,
+            waitlist: waitingEntries,
+          })
+        );
+      }
     } catch (err) {
       if (!outdated() && err?.name !== 'AbortError') {
         console.warn('Floor fetch error:', err);
@@ -495,9 +571,16 @@ export default function FloorMap() {
     } finally {
       if (!outdated()) setLoading(false);
     }
-  }, [venueId, markLoaded, keepLastGood]);
+  }, [venueId, venueName, markLoaded, keepLastGood]);
 
   const fetchAll = useCallback(() => mapRefresh.current?.refresh(), []);
+
+  const writeRecovery = useFloorWriteRecovery({
+    onReconcile: async () => {
+      await fetchAll();
+      return { confirmed: false, message: 'Floor Map Refreshed - Review Unsaved Layout Changes Or Tap Retry Action' };
+    },
+  });
 
   useEffect(() => {
     if (!venueId) return;
@@ -523,11 +606,106 @@ export default function FloorMap() {
       if (!res.ok) return;
       const json = await res.json().catch(() => null);
       if (signal?.aborted || !json?.success) return;
-      setLayoutTemplates(asArray(apiData(json).floor_layout_templates));
+      const d = apiData(json);
+      setLayoutTemplates(asArray(d.floor_layout_templates));
+      if (d.floor_map_annotations && typeof d.floor_map_annotations === 'object') {
+        setLandmarks(asArray(d.floor_map_annotations.landmarks));
+        setZones(asArray(d.floor_map_annotations.zones));
+      }
     } catch {
       // Templates are secondary layout tools; keep floor map running.
     }
   }, [venueId]);
+
+  const handleSaveAnnotations = useCallback(async ({ landmarks: nextLandmarks, zones: nextZones }) => {
+    if (!venueId || savingAnnotations) return;
+    setSavingAnnotations(true);
+    try {
+      const res = await commanderFetch('/api/commander/floor/presets', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          kind: 'map_annotations',
+          landmarks: nextLandmarks,
+          zones: nextZones,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        if (isNetworkInterruptionError({ status: res.status })) {
+          writeRecovery.recordInterrupted({
+            actionLabel: 'Save Floor Map Annotations',
+            operationKey: `annotations:${venueId}`,
+            meta: { kind: 'annotations', landmarks: nextLandmarks, zones: nextZones },
+          });
+          return;
+        }
+        setToast({ type: 'error', text: extractErr(json, 'Could Not Save Floor Map Annotations') });
+        return;
+      }
+      const savedAnn = apiData(json)?.floor_map_annotations || { landmarks: nextLandmarks, zones: nextZones };
+      setLandmarks(asArray(savedAnn.landmarks));
+      setZones(asArray(savedAnn.zones));
+      setToast({ type: 'success', text: 'Saved Floor Map Landmarks And Pit Zones' });
+    } catch (err) {
+      if (isNetworkInterruptionError(err)) {
+        writeRecovery.recordInterrupted({
+          actionLabel: 'Save Floor Map Annotations',
+          operationKey: `annotations:${venueId}`,
+          meta: { kind: 'annotations', landmarks: nextLandmarks, zones: nextZones },
+        });
+      } else {
+        setToast({ type: 'error', text: 'Could Not Save Floor Map Annotations. Please Try Again.' });
+      }
+    } finally {
+      setSavingAnnotations(false);
+    }
+  }, [venueId, savingAnnotations, writeRecovery]);
+
+  const handleApplyAlignment = useCallback(async (operation) => {
+    if (!editMode || saving || multiSelectedIds.length < 2) return;
+    try {
+      const { computeMultiSelectAlignment } = await import('../../src/components/commander/floor/FloorMapEditPanels');
+      const { nextPositions, changedIds } = computeMultiSelectAlignment(operation, multiSelectedIds, positions, {
+        snapToGrid,
+        gridPx: GRID_SNAP_PX,
+      });
+      if (!changedIds.length) {
+        setToast({ type: 'success', text: 'Selected Tables Are Already Aligned' });
+        return;
+      }
+      pushUndoSnapshot(cloneLayoutSnapshot(positions, rotations));
+      changedIds.forEach((id) => stageTable(id));
+      setPositions(nextPositions);
+      setToast({ type: 'success', text: `Aligned ${changedIds.length} ${changedIds.length === 1 ? 'Table' : 'Tables'}. Tap Save Layout To Persist.` });
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Align Selected Tables' });
+    }
+  }, [editMode, saving, multiSelectedIds, positions, rotations, snapToGrid, pushUndoSnapshot, stageTable]);
+
+  const handlePrintPitSheet = useCallback(() => {
+    const snap = !loadError && tables.length > 0
+      ? buildPitSheetSnapshot({
+          venueId,
+          venueName,
+          tables,
+          games: activeGamesList,
+          sessions: sessionsMap,
+          dealerMap,
+          floorCalls: floorCallsMap,
+          waitlist: rawWaitlist,
+        })
+      : loadPitSheetSnapshot(venueId);
+    if (!snap) {
+      setToast({ type: 'error', text: 'No Pit Sheet Snapshot Available Yet' });
+      return;
+    }
+    openPrintablePitSheet(snap, {
+      venueName,
+      offline: Boolean(loadError) || (typeof navigator !== 'undefined' && navigator.onLine === false),
+    });
+  }, [loadError, tables, venueId, venueName, activeGamesList, sessionsMap, dealerMap, floorCallsMap, rawWaitlist]);
 
   useEffect(() => {
     if (!venueId) return undefined;
@@ -699,7 +877,15 @@ export default function FloorMap() {
     } catch (err) {
       if (reader !== mapRefresh.current) return;
       console.warn('Save error:', err);
-      setToast({ type: 'error', text: 'Action Failed: Save Layout. Please Try Again.' });
+      if (isNetworkInterruptionError(err)) {
+        writeRecovery.recordInterrupted({
+          actionLabel: 'Save Floor Layout',
+          operationKey: `layout:${venueId}:${updates.length}`,
+          meta: { kind: 'layout' },
+        });
+      } else {
+        setToast({ type: 'error', text: 'Action Failed: Save Layout. Please Try Again.' });
+      }
     } finally {
       if (reader === mapRefresh.current) setSaving(false);
     }
@@ -734,6 +920,12 @@ export default function FloorMap() {
   const handleDragStart = (e, tableId) => {
     if (!editMode || saving) return;
     if (e.touches && e.touches.length >= 2) return;
+    if (multiSelectMode || e.shiftKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      setMultiSelectedIds((prev) => (prev.includes(tableId) ? prev.filter((id) => id !== tableId) : [...prev, tableId]));
+      return;
+    }
     e.preventDefault();
     const pos = positions[tableId] || { x: 0, y: 0 };
     const { clientX, clientY } = getEventPos(e);
@@ -838,8 +1030,57 @@ export default function FloorMap() {
     };
   }, [draggingId, handleDragMove, handleDragEnd]);
 
+  useEffect(() => {
+    if (!draggingLandmarkId) return undefined;
+    const onMove = (e) => {
+      if (!canvasRef.current) return;
+      e.preventDefault();
+      const { clientX, clientY } = getEventPos(e);
+      const canvasRect = canvasRef.current.getBoundingClientRect();
+      const scrollTop = canvasRef.current.scrollTop || 0;
+      const scrollLeft = canvasRef.current.scrollLeft || 0;
+      let nextX = Math.max(0, (clientX - canvasRect.left + scrollLeft - landmarkDragOffsetRef.current.x) / zoom);
+      let nextY = Math.max(0, (clientY - canvasRect.top + scrollTop - landmarkDragOffsetRef.current.y) / zoom);
+      if (snapToGrid) {
+        nextX = Math.round(nextX / GRID_SNAP_PX) * GRID_SNAP_PX;
+        nextY = Math.round(nextY / GRID_SNAP_PX) * GRID_SNAP_PX;
+      }
+      setLandmarks((prev) => prev.map((lm) => (lm.id === draggingLandmarkId ? { ...lm, x: Math.round(nextX), y: Math.round(nextY) } : lm)));
+    };
+    const onEnd = () => {
+      setDraggingLandmarkId(null);
+      handleSaveAnnotations({ landmarks: landmarksRef.current, zones: zonesRef.current });
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onEnd);
+    window.addEventListener('touchmove', onMove, { passive: false });
+    window.addEventListener('touchend', onEnd);
+    window.addEventListener('touchcancel', onEnd);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onEnd);
+      window.removeEventListener('touchmove', onMove);
+      window.removeEventListener('touchend', onEnd);
+      window.removeEventListener('touchcancel', onEnd);
+    };
+  }, [draggingLandmarkId, zoom, snapToGrid, handleSaveAnnotations]);
+
+  // Zone-filtered tables
+  const visibleTables = (() => {
+    if (!activeZoneId || activeZoneId === 'all' || zones.length === 0) return tables;
+    if (activeZoneId === 'unassigned') {
+      const assigned = new Set();
+      zones.forEach((z) => asArray(z.table_numbers).forEach((n) => assigned.add(Number(n))));
+      return tables.filter((t) => !assigned.has(Number(t.table_number ?? t.number)));
+    }
+    const z = zones.find((item) => String(item.id) === String(activeZoneId));
+    if (!z) return tables;
+    const allowed = new Set(asArray(z.table_numbers).map(Number));
+    return tables.filter((t) => allowed.has(Number(t.table_number ?? t.number)));
+  })();
+
   // Computed stats
-  const activeTables = tables.filter((t) => t.status === 'in_use');
+  const activeTables = visibleTables.filter((t) => t.status === 'in_use');
   const cashActive = activeTables.filter((t) => (t.mode || t.table_purpose || 'cash') !== 'tournament').length;
   const tournamentActive = activeTables.filter((t) => (t.mode || t.table_purpose) === 'tournament').length;
   const openCount = tables.filter((t) => t.status === 'available').length;
@@ -878,17 +1119,21 @@ export default function FloorMap() {
 
   const selectedTable = tables.find((t) => t.id === selectedTableId) || null;
 
-  // Resolve incoming IDs only against the authenticated room's current table list.
+  // Resolve incoming tableId or table number query links against the room's current tables.
   useEffect(() => {
     const id = router.query.tableId;
-    if (!id) { handledTableLink.current = null; return; }
-    if (loading || loadError || !router.isReady || typeof id !== 'string') return;
-    if (handledTableLink.current === id) return;
-    handledTableLink.current = id;
-    const match = tables.find(table => String(table.id) === id);
+    const numParam = router.query.table;
+    const linkKey = typeof id === 'string' ? `id:${id}` : (typeof numParam === 'string' && numParam.trim() ? `num:${numParam.trim()}` : null);
+    if (!linkKey) { handledTableLink.current = null; return; }
+    if (loading || loadError || !router.isReady) return;
+    if (handledTableLink.current === linkKey) return;
+    handledTableLink.current = linkKey;
+    const match = typeof id === 'string'
+      ? tables.find(table => String(table.id) === id)
+      : tables.find(table => String(table.table_number ?? table.number ?? '') === String(numParam).trim());
     if (match) setSelectedTableId(match.id);
     else setToast({ type: 'error', text: 'Table Unavailable In This Room.' });
-  }, [router.query.tableId, router.isReady, tables, loading, loadError]);
+  }, [router.query.tableId, router.query.table, router.isReady, tables, loading, loadError]);
 
   useEffect(() => {
     if (!selectedTableId) return;
@@ -1049,6 +1294,16 @@ export default function FloorMap() {
                 >
                   <Layers size={14} aria-hidden="true" /> Templates
                 </SatinButton>
+                <SatinButton
+                  pressed={showEditToolsPanel}
+                  disabled={saving}
+                  onClick={() => setShowEditToolsPanel((v) => !v)}
+                  aria-expanded={showEditToolsPanel}
+                  aria-label="Zones, Landmarks, And Align Tools"
+                  style={{ ...btnStyle, width: 'auto', padding: '0 10px', gap: 5, color: showEditToolsPanel ? '#FFFFFF' : '#86DAFF', fontSize: 12, fontWeight: 700 }}
+                >
+                  <MapPin size={14} aria-hidden="true" /> Zones &amp; Align
+                </SatinButton>
               </>
             )}
 
@@ -1056,7 +1311,17 @@ export default function FloorMap() {
             {canEdit && <SatinButton
               pressed={editMode}
               disabled={loading || Boolean(loadError) || saving || (editMode && hasChanges)}
-              onClick={() => { setEditMode(!editMode); setSelectedTableId(null); setShowTemplatesPanel(false); }}
+              onClick={() => {
+                const next = !editMode;
+                setEditMode(next);
+                setSelectedTableId(null);
+                setShowTemplatesPanel(false);
+                setShowEditToolsPanel(next);
+                if (!next) {
+                  setMultiSelectMode(false);
+                  setMultiSelectedIds([]);
+                }
+              }}
               title={editMode ? 'Lock Layout' : 'Unlock To Edit'}
               aria-label={editMode ? 'Lock Layout' : 'Unlock To Edit'}
               style={{ ...btnStyle, width: 'auto', padding: '0 12px', gap: 6 }}
@@ -1165,6 +1430,54 @@ export default function FloorMap() {
               }}
             >
               <Monitor size={14} aria-hidden="true" /> Pit Boss Wallboard
+            </SatinButton>
+
+            <SatinButton
+              onClick={() => setShowAuditPanel(true)}
+              aria-label="Open Floor Audit Log"
+              style={{
+                ...btnStyle,
+                width: 'auto',
+                padding: '0 10px',
+                gap: 5,
+                color: '#86DAFF',
+                fontSize: 12,
+                fontWeight: 700,
+              }}
+            >
+              <ShieldCheck size={14} aria-hidden="true" /> Floor Audit Log
+            </SatinButton>
+
+            <SatinButton
+              onClick={handlePrintPitSheet}
+              aria-label="Print Pit Sheet"
+              style={{
+                ...btnStyle,
+                width: 'auto',
+                padding: '0 10px',
+                gap: 5,
+                color: '#86DAFF',
+                fontSize: 12,
+                fontWeight: 700,
+              }}
+            >
+              <Printer size={14} aria-hidden="true" /> Print Pit Sheet
+            </SatinButton>
+
+            <SatinButton
+              onClick={() => setShowQuickJump(true)}
+              aria-label="Quick Jump Bar"
+              style={{
+                ...btnStyle,
+                width: 'auto',
+                padding: '0 10px',
+                gap: 5,
+                color: '#86DAFF',
+                fontSize: 12,
+                fontWeight: 700,
+              }}
+            >
+              <Search size={14} aria-hidden="true" /> Quick Jump
             </SatinButton>
 
             <SatinButton onClick={() => fetchAll()} style={btnStyle} aria-label="Refresh Floor Map">
@@ -1334,21 +1647,155 @@ export default function FloorMap() {
           </div>
         )}
 
+        {/* Zone Filter Pills Bar (shared across floor views) */}
+        {!loadError && zones.length > 0 && (
+          <div
+            role="group"
+            aria-label="Filter Floor Map By Pit Zone"
+            style={{
+              padding: '8px 16px',
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 6,
+              alignItems: 'center',
+              background: '#0A1829',
+              borderBottom: '1px solid #2A4560',
+              flexShrink: 0,
+            }}
+          >
+            <span style={{ fontSize: 11, fontWeight: 700, color: '#86DAFF', marginRight: 4, textTransform: 'uppercase' }}>
+              Pit Zones:
+            </span>
+            <SatinChip
+              selected={activeZoneId === 'all'}
+              onClick={() => setActiveZoneId('all')}
+              style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}
+            >
+              All Zones ({tables.length})
+            </SatinChip>
+            {zones.map((z) => (
+              <SatinChip
+                key={z.id}
+                selected={activeZoneId === z.id}
+                onClick={() => setActiveZoneId(z.id)}
+                style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}
+              >
+                {z.name} ({asArray(z.table_numbers).length})
+              </SatinChip>
+            ))}
+            <SatinChip
+              selected={activeZoneId === 'unassigned'}
+              onClick={() => setActiveZoneId('unassigned')}
+              style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}
+            >
+              Unassigned
+            </SatinChip>
+          </div>
+        )}
+
+        {/* Lazy-Loaded Multi-Select Align, Landmarks & Pit Zones Panels */}
+        {editMode && showEditToolsPanel && (
+          <FloorMapEditPanels
+            tables={tables}
+            landmarks={landmarks}
+            zones={zones}
+            multiSelectMode={multiSelectMode}
+            selectedTableIds={multiSelectedIds}
+            onToggleMultiSelect={() => setMultiSelectMode((v) => !v)}
+            onClearMultiSelect={() => setMultiSelectedIds([])}
+            onSelectAllTables={() => setMultiSelectedIds(visibleTables.map((t) => t.id))}
+            onApplyAlignment={handleApplyAlignment}
+            onSaveAnnotations={handleSaveAnnotations}
+            savingAnnotations={savingAnnotations}
+            activeTab={editToolsTab}
+            onTabChange={setEditToolsTab}
+            onClose={() => setShowEditToolsPanel(false)}
+          />
+        )}
+
+        {/* Open-Seat Waitlist Bridge Bar for Selected Live Table */}
+        {selectedTable && !loadError && !editMode && selectedTable.status === 'in_use' && (() => {
+          const openDots = getSeatDots(selectedTable).filter((d) => d.state === 'Open');
+          if (openDots.length === 0) return null;
+          const openNums = openDots.map((d) => d.seat);
+          const tNum = selectedTable.table_number ?? selectedTable.number;
+          return (
+            <div
+              role="region"
+              aria-label={`Open Seats At Table ${tNum}`}
+              style={{
+                padding: '8px 16px',
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                gap: 8,
+                background: '#0D192E',
+                borderBottom: '1px solid #1981EC',
+                flexShrink: 0,
+              }}
+            >
+              <span style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF', display: 'flex', alignItems: 'center', gap: 6 }}>
+                <UserPlus size={14} aria-hidden="true" />
+                Table {tNum} Open Seats - Tap To Call Or Seat From Waitlist:
+              </span>
+              {openNums.map((sNum) => (
+                <SatinButton
+                  key={sNum}
+                  variant="primary"
+                  onClick={() => setWaitlistBridge({ table: selectedTable, seatNumber: sNum, openSeatNumbers: openNums })}
+                  style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}
+                >
+                  Fill Seat {sNum}
+                </SatinButton>
+              ))}
+            </div>
+          );
+        })()}
+
+        {/* Write Recovery Banner */}
+        {writeRecovery.state && (
+          <div style={{ padding: '8px 16px 0' }}>
+            <FloorWriteRecoveryBanner
+              state={writeRecovery.state}
+              onRetry={(st) => {
+                writeRecovery.clear();
+                if (st?.meta?.kind === 'annotations') {
+                  handleSaveAnnotations({ landmarks: st.meta.landmarks, zones: st.meta.zones });
+                } else if (st?.meta?.kind === 'layout') {
+                  savePositions();
+                } else {
+                  fetchAll();
+                }
+              }}
+              onDismiss={writeRecovery.dismiss}
+            />
+          </div>
+        )}
+
         <FloorDataStatus lastGood={lastGood} onRetry={() => fetchAll()} />
-        {/* Error banner */}
+        {/* Error banner (keeps Print Pit Sheet accessible even offline!) */}
         {loadError && (
           <div style={{
             padding: '10px 16px', background: 'rgba(239,68,68,0.15)', borderBottom: '1px solid #EF444450',
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12,
           }}>
             <span style={{ fontSize: 13, fontWeight: 600, color: '#EF4444' }}>{loadError}</span>
-            <SatinButton
-              variant="danger"
-              onClick={() => fetchAll()}
-              style={{ minHeight: 44, padding: '0 14px', fontWeight: 700, fontSize: 12 }}
-            >
-              Retry
-            </SatinButton>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <SatinButton
+                variant="secondary"
+                onClick={handlePrintPitSheet}
+                style={{ minHeight: 44, padding: '0 14px', fontWeight: 700, fontSize: 12, gap: 6, color: '#86DAFF' }}
+              >
+                <Printer size={14} aria-hidden="true" /> Print Pit Sheet
+              </SatinButton>
+              <SatinButton
+                variant="danger"
+                onClick={() => fetchAll()}
+                style={{ minHeight: 44, padding: '0 14px', fontWeight: 700, fontSize: 12 }}
+              >
+                Retry
+              </SatinButton>
+            </div>
           </div>
         )}
 
@@ -1381,7 +1828,65 @@ export default function FloorMap() {
             }}
           >
             <div style={{ width: canvasWidth * zoom, height: canvasHeight * zoom, position: 'relative', transformOrigin: '0 0' }}>
-              {tables.map((table) => {
+              {/* Room Landmarks rendered on canvas */}
+              {landmarks.map((lm) => (
+                <div
+                  key={lm.id}
+                  data-floor-landmark={lm.kind}
+                  onMouseDown={(e) => {
+                    if (!editMode || savingAnnotations) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const { clientX, clientY } = getEventPos(e);
+                    const canvasRect = canvasRef.current?.getBoundingClientRect();
+                    const scrollTop = canvasRef.current?.scrollTop || 0;
+                    const scrollLeft = canvasRef.current?.scrollLeft || 0;
+                    landmarkDragOffsetRef.current = {
+                      x: clientX - (canvasRect?.left || 0) + scrollLeft - (Number(lm.x) || 0) * zoom,
+                      y: clientY - (canvasRect?.top || 0) + scrollTop - (Number(lm.y) || 0) * zoom,
+                    };
+                    setDraggingLandmarkId(lm.id);
+                  }}
+                  onTouchStart={(e) => {
+                    if (!editMode || savingAnnotations || (e.touches && e.touches.length >= 2)) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const { clientX, clientY } = getEventPos(e);
+                    const canvasRect = canvasRef.current?.getBoundingClientRect();
+                    const scrollTop = canvasRef.current?.scrollTop || 0;
+                    const scrollLeft = canvasRef.current?.scrollLeft || 0;
+                    landmarkDragOffsetRef.current = {
+                      x: clientX - (canvasRect?.left || 0) + scrollLeft - (Number(lm.x) || 0) * zoom,
+                      y: clientY - (canvasRect?.top || 0) + scrollTop - (Number(lm.y) || 0) * zoom,
+                    };
+                    setDraggingLandmarkId(lm.id);
+                  }}
+                  style={{
+                    position: 'absolute',
+                    left: (Number(lm.x) || 0) * zoom,
+                    top: (Number(lm.y) || 0) * zoom,
+                    padding: `${Math.max(4, 6 * zoom)}px ${Math.max(8, 12 * zoom)}px`,
+                    borderRadius: 10,
+                    background: 'rgba(13, 25, 46, 0.94)',
+                    border: `1.5px solid ${draggingLandmarkId === lm.id ? '#22D3EE' : '#5AA9FF'}`,
+                    color: '#F2F7FF',
+                    fontSize: Math.max(10, 12 * zoom),
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    zIndex: draggingLandmarkId === lm.id ? 90 : 4,
+                    cursor: editMode ? 'grab' : 'default',
+                    userSelect: 'none',
+                    boxShadow: '0 4px 12px rgba(0,0,0,0.45)',
+                  }}
+                >
+                  <LandmarkIcon kind={lm.kind} size={Math.max(12, 14 * zoom)} />
+                  <span>{lm.label}</span>
+                </div>
+              ))}
+
+              {visibleTables.map((table) => {
                 const tNum = table.table_number ?? table.number;
                 const status = table.status || 'available';
                 const cfg = STATUS_CONFIG[status] || STATUS_CONFIG.available;
@@ -1393,6 +1898,7 @@ export default function FloorMap() {
                 const pos = positions[table.id] || { x: 0, y: 0 };
                 const rot = rotations[table.id] || 0;
                 const isDragging = draggingId === table.id;
+                const isMultiSelected = editMode && multiSelectedIds.includes(table.id);
                 const dealerName = dealerMap[tNum] || '';
                 const activeCalls = floorCallsMap[tNum] || [];
                 const hasCall = activeCalls.length > 0;
@@ -1412,13 +1918,17 @@ export default function FloorMap() {
                   lowTimeCount,
                   floorCallCount: activeCalls.length,
                 });
-                const ovalBorderColor = heatmapStyle.active && heatmapStyle.borderColor
-                  ? heatmapStyle.borderColor
-                  : (hasCall ? '#EF4444' : isSelected ? '#86DAFF' : cfg.color);
-                const ovalBorderSuffix = (heatmapStyle.active || isActive || hasCall || isSelected) ? '' : '88';
-                const statusGlow = heatmapStyle.active
-                  ? heatmapStyle.glow
-                  : hasCall ? '0 0 18px rgba(239,68,68,0.65)' : cfg.glow;
+                const ovalBorderColor = isMultiSelected
+                  ? '#22D3EE'
+                  : heatmapStyle.active && heatmapStyle.borderColor
+                    ? heatmapStyle.borderColor
+                    : (hasCall ? '#EF4444' : isSelected ? '#86DAFF' : cfg.color);
+                const ovalBorderSuffix = (isMultiSelected || heatmapStyle.active || isActive || hasCall || isSelected) ? '' : '88';
+                const statusGlow = isMultiSelected
+                  ? '0 0 18px rgba(34,211,238,0.65)'
+                  : heatmapStyle.active
+                    ? heatmapStyle.glow
+                    : hasCall ? '0 0 18px rgba(239,68,68,0.65)' : cfg.glow;
                 const ovalBoxShadow = [
                   'var(--sd-key-depth)',
                   isDragging && (heatmapStyle.active || !hasCall) && '0 8px 32px rgba(0,0,0,0.55)',
@@ -1619,7 +2129,18 @@ export default function FloorMap() {
                       </div>
                     )}
 
-                    {/* Edit mode: drag handle + rotate button */}
+                    {/* Edit mode: multi-select badge, drag handle + rotate button */}
+                    {editMode && isMultiSelected && (
+                      <div style={{
+                        position: 'absolute', top: -8, left: -8,
+                        width: 22, height: 22, borderRadius: 11,
+                        background: '#22D3EE', color: '#040D18',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        zIndex: 15, boxShadow: '0 2px 6px rgba(0,0,0,0.5)',
+                      }}>
+                        <CheckSquare size={13} aria-hidden="true" />
+                      </div>
+                    )}
                     {editMode && (
                       <>
                         <div style={{
@@ -1681,6 +2202,41 @@ export default function FloorMap() {
           />
         )}
 
+        {/* Lazy-Loaded Live Seat-To-Waitlist Bridge Modal */}
+        {waitlistBridge && venueId && (
+          <SeatWaitlistBridgeModal
+            open={true}
+            venueId={venueId}
+            table={waitlistBridge.table}
+            seatNumber={waitlistBridge.seatNumber}
+            openSeatNumbers={waitlistBridge.openSeatNumbers}
+            onClose={() => setWaitlistBridge(null)}
+            onSuccess={(msg) => {
+              setToast({ type: 'success', text: msg });
+              fetchAll();
+            }}
+            onError={(msg) => setToast({ type: 'error', text: msg })}
+          />
+        )}
+
+        {/* Lazy-Loaded Room-Wide Floor Audit Trail Modal */}
+        {showAuditPanel && venueId && (
+          <FloorAuditPanel
+            open={true}
+            venueId={venueId}
+            onClose={() => setShowAuditPanel(false)}
+          />
+        )}
+
+        {/* Shared Quick Floor Jump Bar (Cmd+K / Ctrl+K / /) */}
+        <FloorQuickJumpBar
+          open={showQuickJump}
+          onOpenChange={setShowQuickJump}
+          tables={tables}
+          onPrintPitSheet={handlePrintPitSheet}
+          onOpenAuditLog={() => setShowAuditPanel(true)}
+        />
+
         {/* Edit mode instructions */}
         {editMode && (
           <div style={{
@@ -1726,6 +2282,17 @@ export default function FloorMap() {
       )}
     </CommanderLayout>
   );
+}
+
+function LandmarkIcon({ kind, size = 14 }) {
+  const props = { size, color: '#22D3EE', 'aria-hidden': true };
+  if (kind === 'cage') return <Banknote {...props} />;
+  if (kind === 'brush') return <ClipboardList {...props} />;
+  if (kind === 'entrance') return <DoorOpen {...props} />;
+  if (kind === 'stage') return <Tv {...props} />;
+  if (kind === 'bar') return <Wine {...props} />;
+  if (kind === 'restrooms') return <Navigation {...props} />;
+  return <MapPin {...props} />;
 }
 
 function StatPill({ label, value, color }) {
