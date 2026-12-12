@@ -13826,5 +13826,10 @@
   "Star TSP100III": "Impresora Star TSP100III",
   "{{1}} Connected ({{2}}:{{3}}, {{4}}": "{{1}} Conectada ({{2}}:{{3}}, {{4}}",
   "{{1}} Connected (LAN {{2}}:{{3}}, {{4}}": "{{1}} Conectada (LAN {{2}}:{{3}}, {{4}}",
-  "{{1}} Connected Over Router LAN ({{2}}:{{3}}": "{{1}} Conectada Por LAN Del Router ({{2}}:{{3}}"
+  "{{1}} Connected Over Router LAN ({{2}}:{{3}}": "{{1}} Conectada Por LAN Del Router ({{2}}:{{3}}",
+  "Promotions & Jackpot Tie-Out": "Conciliación De Promociones Y Jackpots",
+  "Cage Tied Out": "Caja Conciliada",
+  "Cage Variance Detected": "Diferencia De Caja Detectada",
+  "Promo Payouts": "Pagos De Promociones",
+  "Cage Tie-Out Variance": "Diferencia De Conciliación De Caja"
 }
