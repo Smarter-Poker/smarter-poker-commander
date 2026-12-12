@@ -17,7 +17,7 @@ import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync'
 import { Trophy, LayoutGrid, Users, Monitor, Loader2, RefreshCw, X, ArrowRightLeft, AlertTriangle, Printer, UserX, DollarSign, FileText, Shuffle, Coins, Scale, CheckCircle2, Wrench, Star, ListOrdered, GitMerge, Radar, UserPlus } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
-import { printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
+import { buildThermalReceiptsForJob, printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
 import { useConfirmAction } from "../../../../src/components/commander/shared/ConfirmModal";
 import PageBar from '../../../../src/components/commander/shared/PageBar';
@@ -299,6 +299,21 @@ export default function TDTablesMap() {
       chips: chipsForEntry(m.entry_id),
       timestamp
     }));
+
+    // Try silent direct thermal printing first (Star TSP100III / ESC-POS) when
+    // paired on this terminal; otherwise fall through to the Print Station queue
+    // (which auto-prints with zero clicks) without popping up a dialog on floor tablets.
+    try {
+      const { isSilentAutoPrintEnabled, printReceiptsDirect } = await import('../../../../src/lib/commander/escposPrinter');
+      if (isSilentAutoPrintEnabled()) {
+        const thermalReceipts = buildThermalReceiptsForJob(
+          { job_type: 'seat_change', payload: { receipts } },
+          { title }
+        );
+        const direct = await printReceiptsDirect(thermalReceipts);
+        if (direct?.printed) return true;
+      }
+    } catch { /* fall through to Print Station queue */ }
 
     try {
       const res = await safety.write('/api/commander/print-jobs', {

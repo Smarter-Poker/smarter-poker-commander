@@ -2,7 +2,7 @@
  * Client-side helpers for promotion payout idempotency keys, dual-custody 409
  * detection, and local 80mm thermal payout voucher printing.
  */
-import { buildActionReceiptsHtml, printHtml } from './receiptTemplates';
+import { autoPrintReceipt, buildActionReceiptsHtml } from './receiptTemplates';
 
 export function makeIdempotencyKey() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -52,6 +52,7 @@ export function printPromoPayoutSlip({
   }
   lines.push({ label: 'Winner Signature:', value: '____________________' });
 
+  const timestamp = new Date().toISOString();
   const html = buildActionReceiptsHtml(
     [
       {
@@ -60,10 +61,30 @@ export function printPromoPayoutSlip({
         playerName: playerName || 'Player',
         amount: numAmount,
         lines,
-        timestamp: new Date().toISOString(),
+        timestamp,
       },
     ],
     { title }
   );
-  return printHtml(html, { title });
+  const thermalLines = [
+    { label: 'Player', value: String(playerName || 'Player') },
+    ...(numAmount > 0 ? [{ label: 'Payout', value: `$${numAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` }] : []),
+    ...lines.map((l) => ({
+      label: String(l.label || '').replace(/:\s*$/, ''),
+      value: String(l.value || ''),
+    })),
+  ];
+  return autoPrintReceipt({
+    html,
+    title,
+    thermalReceipts: [
+      {
+        venueName: venueName || 'Poker Room',
+        title: String(title || 'PROMOTION PAYOUT SLIP').toUpperCase(),
+        lines: thermalLines,
+        footer: 'WINNER COPY',
+        cut: true,
+      },
+    ],
+  });
 }

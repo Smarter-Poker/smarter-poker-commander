@@ -416,7 +416,7 @@ describe('P0-03, P0-13/14/15/17 & P1 UI contracts across TD Pages 8-12', () => {
     expect(src).toContain('Late-Reg Open');
     expect(src).toContain('Process Re-Entry #');
     expect(src).toContain('/api/commander/print-jobs');
-    expect(src).toContain('Auto-Queue Thermal Seat Ticket On Register');
+    expect(src).toContain('Auto-Print Tournament Receipt On Register');
   });
 
   it('TD Control Center wires Player Push Notification modal, Floor Announcement banner, and status controls', () => {

@@ -30,6 +30,11 @@ import { isEntryPaid, entryPayoutStatus } from '../../../../src/lib/commander/pa
 import { assessW2G, entryTotalInvested, W2G_NET_THRESHOLD } from '../../../../src/lib/commander/taxEvents';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../../../src/lib/commander/apiShape';
+import {
+    buildResultsHtml,
+    buildThermalReceiptsForJob,
+    autoPrintReceipt,
+} from '../../../../src/lib/commander/receiptTemplates';
 
 const NAV_ITEMS = [
     { key: 'control', label: 'Control', path: '' },
@@ -517,6 +522,14 @@ export default function TDResults() {
 
         setBusy(true);
         try {
+            const title = `Final Results, ${tournament?.name || 'Tournament'}`;
+            const html = buildResultsHtml([receipt], { title });
+            const thermalReceipts = buildThermalReceiptsForJob({ job_type: 'payout', payload: { receipts: [receipt] } });
+            const localRes = await autoPrintReceipt({ html, thermalReceipts, title });
+            if (localRes.printed) {
+                setToast({ type: 'success', text: 'Results Sheet Auto-Printed.' });
+                return;
+            }
             const res = await commanderFetch('/api/commander/print-jobs', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -524,7 +537,7 @@ export default function TDResults() {
                     job_type: 'payout',
                     tournament_id: tournamentId,
                     receipts: [receipt],
-                    title: `Final Results, ${tournament?.name || 'Tournament'}`,
+                    title,
                     source: 'td_results'
                 })
             });
