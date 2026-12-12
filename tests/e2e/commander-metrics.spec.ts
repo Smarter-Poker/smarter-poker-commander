@@ -77,6 +77,16 @@ test('failed and empty requests produce distinct totals and empty states', async
     const values = page.locator('.cmd-metric-value');
     const count = route === 'leads' ? 6 : 4;
     await expect(values).toHaveText(Array(count).fill('Unavailable'));
+    for (const width of [320, 390, 768, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      await expect.poll(() => values.evaluateAll(items => items.every(item => {
+        const style = getComputedStyle(item);
+        const label = item.parentElement!.querySelector('.cmd-metric-label')!;
+        return item.clientHeight <= Math.ceil(parseFloat(style.lineHeight))
+          && item.scrollWidth <= item.clientWidth && style.fontSize === getComputedStyle(label).fontSize;
+      })), { message: route + ' status must remain whole at ' + width }).toBe(true);
+    }
     await expect(page.getByText('No Pilot Venues Yet')).toHaveCount(0);
     await expect(page.getByText('No Leads Found')).toHaveCount(0);
     if (route === 'leads') {
