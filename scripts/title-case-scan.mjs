@@ -295,7 +295,7 @@ export function wordCount(text) {
   return (text.match(/\S+/g) || []).filter((w) => /[A-Za-z]/.test(w)).length;
 }
 
-function looksLikeCode(text) {
+export function looksLikeCode(text) {
   return /=>|\(\)|;\s*$|^\s*(const|let|var|function|return|import)\b|[{}]|sans-serif|monospace|system-ui|rgba?\(|\bvar\(|\d+px\b|^\s*-?\d|\bSELECT\b|\bFROM\b|\bWHERE\b/.test(text)
     || /^[A-Z][a-zA-Z]+(\.[a-zA-Z]+)+$/.test(text.trim());
 }
@@ -362,7 +362,7 @@ function regexUnits(code) {
 }
 
 /** Collects text units: each is one text made of pieces. */
-function astUnits(code, isApi) {
+export function astUnits(code, isApi) {
   const ast = parse(code);
   const units = [];
   walk(ast, [], (node, chain) => {

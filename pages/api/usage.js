@@ -1,10 +1,14 @@
 /**
  * Screen Usage API
  * POST /api/commander/usage { screen }         any staff: record one screen open
- * GET  /api/commander/usage?venue_id=N&days=30  manager: ranked screens
+ * POST /api/commander/usage { screen, visit: true }  any staff: record one visit
+ *      to a screen in VISIT_TRACKED_SCREENS (Marketplace), every time it opens
+ * GET  /api/commander/usage?venue_id=N&days=30  manager: ranked screens, plus
+ *      the visit count of each tracked screen
  *
  * Stores one commander_system_log row (action `screen_view`) per screen, per
- * device, per day (the browser de-duplicates). No player data.
+ * device, per day (the browser de-duplicates), and one row (action
+ * `screen_visit`) per open of a tracked screen. No player data.
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../src/lib/commander/auth';
@@ -12,7 +16,8 @@ import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
-import { USAGE_ACTION, normalizeScreenPath, summarizeScreenUsage } from '../../src/lib/commander/screenUsage';
+import { readAllPages } from '../../src/lib/commander/pagedRead';
+import { USAGE_ACTION, VISIT_ACTION, isVisitTrackedScreen, normalizeScreenPath, summarizeScreenUsage, summarizeScreenVisits } from '../../src/lib/commander/screenUsage';
 
 let _supabase;
 const getSupabase = () => {
@@ -32,9 +37,13 @@ export default async function handler(req, res) {
       if (!screen || screen.length > 120) {
         return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Screen Required' } });
       }
+      const visit = req.body?.visit === true;
+      if (visit && !isVisitTrackedScreen(screen)) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Visits Are Not Counted For This Screen' } });
+      }
       const { error } = await getSupabase().from('commander_system_log').insert({
         venue_id: staff.venue_id,
-        action: USAGE_ACTION,
+        action: visit ? VISIT_ACTION : USAGE_ACTION,
         details: { screen, role: staff.role || null },
         performed_by_name: 'screen',
       });
@@ -52,15 +61,28 @@ export default async function handler(req, res) {
       if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
       const days = Math.min(90, Math.max(1, parseInt(req.query.days, 10) || 30));
       const since = new Date(Date.now() - days * 86400000).toISOString();
-      const { data, error } = await getSupabase()
-        .from('commander_system_log')
-        .select('details')
-        .eq('venue_id', venueId)
-        .eq('action', USAGE_ACTION)
-        .gte('created_at', since)
-        .limit(5000);
-      if (error) throw error;
-      return res.status(200).json({ success: true, data: { days, screens: summarizeScreenUsage(data || []) } });
+      const sb = getSupabase();
+      const [{ rows: data }, { rows: visitRows }] = await Promise.all([
+        readAllPages(
+          () => sb
+            .from('commander_system_log')
+            .select('id, details')
+            .eq('venue_id', venueId)
+            .eq('action', USAGE_ACTION)
+            .gte('created_at', since),
+          { maxRows: 50000 }
+        ),
+        readAllPages(
+          () => sb
+            .from('commander_system_log')
+            .select('id, details, created_at')
+            .eq('venue_id', venueId)
+            .eq('action', VISIT_ACTION)
+            .gte('created_at', since),
+          { maxRows: 50000 }
+        ),
+      ]);
+      return res.status(200).json({ success: true, data: { days, screens: summarizeScreenUsage(data || []), visits: summarizeScreenVisits(visitRows || []) } });
     }
 
     res.setHeader('Allow', ['GET', 'POST']);

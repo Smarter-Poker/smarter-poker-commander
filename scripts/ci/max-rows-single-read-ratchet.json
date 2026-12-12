@@ -36,7 +36,6 @@
     "pages/api/tournaments/leaderboards.js": 1,
     "pages/api/tournaments/leaderboards/[id].js": 2,
     "pages/api/tournaments/series-poy.js": 3,
-    "pages/api/usage.js": 1,
     "pages/api/webhooks/twilio/inbound.js": 1,
     "src/lib/commander/leagueStandings.js": 4,
     "src/lib/commander/roomSnapshot.js": 3,
