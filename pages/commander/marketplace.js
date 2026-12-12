@@ -868,6 +868,19 @@ function EquipmentCard({ equipment, onRent }) {
 export default function MarketplacePage() {
   useEffect(() => { busEmit.sessionStart('commander-marketplace'); }, []);
   const router = useRouter();
+
+  // Every open is counted (src/lib/commander/screenUsage.js VISIT_TRACKED_SCREENS),
+  // so whether Marketplace is retired is decided on real visits. Best effort.
+  const visitRecorded = useRef(false);
+  useEffect(() => {
+    if (visitRecorded.current || !getStaffSession()) return;
+    visitRecorded.current = true;
+    commanderFetch('/api/commander/usage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ screen: '/commander/marketplace', visit: true }),
+    }).catch(() => { /* a visit count is never worth breaking the screen for */ });
+  }, []);
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
   const [staff, setStaff] = useState(null);

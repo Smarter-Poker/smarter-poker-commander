@@ -42,6 +42,10 @@ export function splitCore(text) {
  * "Waiting (3)" or "Tables: 12" set aside.
  */
 export function translateString(text, dict) {
+  return translateWith(text, dict, true);
+}
+
+function translateWith(text, dict, useTemplates) {
   if (!dict || text == null) return null;
   const { lead, core, trail } = splitCore(text);
   if (core.length < 2 || !/[A-Za-z]/.test(core)) return null;
@@ -61,7 +65,61 @@ export function translateString(text, dict) {
     const rest = dict[n[2]];
     if (typeof rest === 'string' && rest && rest !== n[2]) return `${lead}${n[1]}${rest}${trail}`;
   }
+  const tpl = useTemplates ? translateTemplate(key, dict) : null;
+  if (tpl != null) return `${lead}${tpl}${trail}`;
   return translatePattern(text);
+}
+
+/*
+ * Template entries: a dictionary key with placeholders ("Download {{1}} CSV",
+ * "Show All {{count}} Reviews") matches a string the code built in one piece
+ * with a value inside it. The value is carried into the Spanish unchanged, or
+ * translated when it is itself a dictionary entry ("Export {{1}}" with
+ * "Players"). Compiled once per dictionary.
+ */
+const PLACEHOLDER_RE = /\{\{(\w+)\}\}/g;
+const templateCache = new WeakMap();
+
+function templatesOf(dict) {
+  let list = templateCache.get(dict);
+  if (list) return list;
+  list = [];
+  for (const k of Object.keys(dict)) {
+    const v = dict[k];
+    if (typeof v !== 'string' || !v || !k.includes('{{')) continue;
+    // a template needs words of its own, or "{{1}} {{2}}" would match everything
+    if (!/[A-Za-z]{2}/.test(k.replace(PLACEHOLDER_RE, ''))) continue;
+    const names = [];
+    const source = k.split(/(\{\{\w+\}\})/).map((part) => {
+      const m = /^\{\{(\w+)\}\}$/.exec(part);
+      if (m) { names.push(m[1]); return '(.*?)'; }
+      return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }).join('');
+    list.push({ re: new RegExp(`^${source}$`), names, value: v, words: k.replace(PLACEHOLDER_RE, '').length });
+  }
+  // the most specific template wins: "Download {{1}} Hendon Mob CSV" before "Download {{1}}"
+  list.sort((a, b) => b.words - a.words);
+  templateCache.set(dict, list);
+  return list;
+}
+
+/** Translate a string through a template entry, or return null. */
+export function translateTemplate(core, dict) {
+  if (!dict || typeof dict !== 'object' || core == null) return null;
+  const text = String(core);
+  for (const t of templatesOf(dict)) {
+    const m = t.re.exec(text);
+    if (!m) continue;
+    const values = {};
+    t.names.forEach((name, i) => {
+      // a value that is itself a phrase ("Players", " (1,204 Rows)") is translated too, never through a template
+      const raw = m[i + 1];
+      values[name] = raw.includes('{{') ? raw : (translateWith(raw, dict, false) ?? raw);
+    });
+    const out = t.value.replace(PLACEHOLDER_RE, (all, name) => (Object.prototype.hasOwnProperty.call(values, name) ? values[name] : all));
+    return out === text ? null : out;
+  }
+  return null;
 }
 
 const MONTHS = { Jan: 'Ene', Feb: 'Feb', Mar: 'Mar', Apr: 'Abr', May: 'May', Jun: 'Jun', Jul: 'Jul', Aug: 'Ago', Sep: 'Sep', Oct: 'Oct', Nov: 'Nov', Dec: 'Dic' };

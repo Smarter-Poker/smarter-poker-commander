@@ -523,7 +523,9 @@ describe('Wave U — Behavioral Verification Of Hard-Coded Root-Cause Fixes', ()
           select: function () { return this; },
           eq: function () { return this; },
           in: function () { return this; },
+          gt: function () { return this; },
           gte: function () { return this; },
+          order: function () { return this; },
           limit: async () => ({ data: err ? null : [], error: err }),
         };
       },

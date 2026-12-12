@@ -8,7 +8,9 @@ import { guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { businessDayRange, isDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
+import { businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
 import { isCompAwardReversal } from '../../../src/lib/commander/compVoids';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -60,7 +62,8 @@ export default async function handler(req, res) {
       });
     }
 
-    const { data: venue, error: venueErr } = await getSupabase()
+    const sb = getSupabase();
+    const { data: venue, error: venueErr } = await sb
       .from('poker_venues')
       .select('id, name, timezone, state')
       .eq('id', venueId)
@@ -74,8 +77,8 @@ export default async function handler(req, res) {
       });
     }
 
-    const tz = venueTimeZone(venue);
-    const day = businessDayRange(String(date), tz);
+    const { timeZone: tz, rolloverHour } = await fetchVenueBusinessContext(sb, venueId);
+    const day = businessDayRange(String(date), tz, rolloverHour);
     if (!day) {
       return res.status(400).json({
         success: false,
@@ -83,53 +86,56 @@ export default async function handler(req, res) {
       });
     }
     const startOfDay = day.start;
-    const endOfDay = new Date(new Date(day.end).getTime() - 1).toISOString();
+    const endOfDay = day.end;
 
-    const [gamesRes, tableSessionsRes, compsRes, cashRes] = await Promise.all([
-      getSupabase()
-        .from('commander_games')
-        .select(`
-          id, game_type, stakes, status, current_players, max_players,
-          started_at, closed_at,
-          commander_tables:table_id (id, table_number)
-        `)
-        .eq('venue_id', venueId)
-        .gte('started_at', startOfDay)
-        .lte('started_at', endOfDay)
-        .limit(5000),
+    const [gamesRead, tableSessionsRead, compsRead, cashRead] = await Promise.all([
+      readAllPages(
+        () => sb
+          .from('commander_games')
+          .select(`
+            id, game_type, stakes, status, current_players, max_players,
+            started_at, closed_at,
+            commander_tables:table_id (id, table_number)
+          `)
+          .eq('venue_id', venueId)
+          .gte('started_at', startOfDay)
+          .lt('started_at', endOfDay),
+        { maxRows: 50000 }
+      ),
       // Real integer venue_id table (replaces legacy commander_sessions UUID mismatch)
-      getSupabase()
-        .from('commander_table_sessions')
-        .select('id, member_id, player_name, table_number, started_at, ended_at')
-        .eq('venue_id', venueId)
-        .gte('started_at', startOfDay)
-        .lte('started_at', endOfDay)
-        .limit(5000),
-      getSupabase()
-        .from('commander_member_comp_log')
-        .select('id, amount, type')
-        .eq('venue_id', venueId)
-        .gte('created_at', startOfDay)
-        .lte('created_at', endOfDay)
-        .limit(5000),
-      getSupabase()
-        .from('commander_cash_transactions')
-        .select('id, type, amount, payment_method, voided_at')
-        .eq('venue_id', venueId)
-        .gte('created_at', startOfDay)
-        .lte('created_at', endOfDay)
-        .limit(5000),
+      readAllPages(
+        () => sb
+          .from('commander_table_sessions')
+          .select('id, member_id, player_name, table_number, started_at, ended_at')
+          .eq('venue_id', venueId)
+          .gte('started_at', startOfDay)
+          .lt('started_at', endOfDay),
+        { maxRows: 50000 }
+      ),
+      readAllPages(
+        () => sb
+          .from('commander_member_comp_log')
+          .select('id, amount, type')
+          .eq('venue_id', venueId)
+          .gte('created_at', startOfDay)
+          .lt('created_at', endOfDay),
+        { maxRows: 50000 }
+      ),
+      readAllPages(
+        () => sb
+          .from('commander_cash_transactions')
+          .select('id, type, amount, payment_method, voided_at')
+          .eq('venue_id', venueId)
+          .gte('created_at', startOfDay)
+          .lt('created_at', endOfDay),
+        { maxRows: 50000 }
+      ),
     ]);
 
-    if (gamesRes.error) throw gamesRes.error;
-    if (tableSessionsRes.error) throw tableSessionsRes.error;
-    if (compsRes.error) throw compsRes.error;
-    if (cashRes.error) throw cashRes.error;
-
-    const games = gamesRes.data || [];
-    const sessions = tableSessionsRes.data || [];
-    const comps = Array.isArray(compsRes.data) ? compsRes.data : [];
-    const cashTxns = Array.isArray(cashRes.data) ? cashRes.data : [];
+    const games = gamesRead.rows || [];
+    const sessions = tableSessionsRead.rows || [];
+    const comps = compsRead.rows || [];
+    const cashTxns = cashRead.rows || [];
 
     const totalGames = games.length;
     const playerKeys = new Set();

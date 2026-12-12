@@ -17,6 +17,7 @@ import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
 import { escapeCsvCell as escapeCSV } from '../../../src/lib/commander/reportExport';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 /**
@@ -107,20 +108,17 @@ async function handler(req, res) {
 
     if (denyCrossVenue(res, staff, tournament, 'Tournament')) return;
 
-    // Fetch ALL tournament entries (no 100-entry truncation)
-    const { data: entries, error: entriesError } = await sb
-      .from('commander_tournament_entries')
-      .select(`
-        *,
-        profiles:player_id (id, display_name, first_name, last_name, city, state, country)
-      `)
-      .eq('tournament_id', tournament_id)
-      .order('finish_position', { ascending: true, nullsFirst: false })
-      .limit(5000);
-
-    if (entriesError) throw entriesError;
-
-    const allEntries = Array.isArray(entries) ? entries : [];
+    // Fetch ALL tournament entries in pages (past PostgREST's 1,000-row cap)
+    const { rows: allEntries } = await readAllPages(
+      () => sb
+        .from('commander_tournament_entries')
+        .select(`
+          *,
+          profiles:player_id (id, display_name, first_name, last_name, city, state, country)
+        `)
+        .eq('tournament_id', tournament_id),
+      { maxRows: 50000 }
+    );
 
     await logAction(AuditActions.EXPORT_DOWNLOAD, {
       venueId: tournament.venue_id,

@@ -14,7 +14,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -106,10 +106,10 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Close-Day Toke Summary')) return;
 
     const supabase = getSupabase();
-    const venueTz = await fetchVenueTimeZone(supabase, venueId);
+    const { timeZone: venueTz, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
     const rawDate = typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
       ? req.query.date
-      : businessDateKey(new Date(), venueTz);
+      : businessDateKey(new Date(), venueTz, rolloverHour);
     const { data: rotations, error } = await supabase
       .from('commander_dealer_rotations')
       .select('id, dealer_id, dealer_name, table_number, duration_minutes, hands_dealt, tips_reported, rotation_date, started_at')
