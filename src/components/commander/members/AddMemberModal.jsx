@@ -944,7 +944,7 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
           ) : (
             <SatinButton variant="primary" onClick={handleSubmit} disabled={submitting} className="min-h-[44px] px-6">
               {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-              {submitting ? 'Saving...' : 'Create Member'}
+              {submitting ? 'Saving…' : 'Create Member'}
             </SatinButton>
           )}
         </div>
