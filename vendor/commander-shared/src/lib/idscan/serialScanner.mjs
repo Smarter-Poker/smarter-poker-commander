@@ -34,6 +34,9 @@ export const KNOWN_USB_SCANNERS = [
 
 const FRAME_TERMINATORS = /[\x03\x04]/;
 const NOISE_ONLY = /^[\x00-\x20\x7F]*$/;
+// Official E-Seek M200/M250/M260/M280 No-Read error codes (Serial Programming Guide Table 2.12).
+const ESEEK_NO_READ_RE = /^(?:NR[0-3]?|ND)$/;
+const ESEEK_PING_CMD = '\x01<TXPING:>\x04';
 
 function toHex4(value) {
     return typeof value === 'number' ? value.toString(16).toUpperCase().padStart(4, '0') : '';
@@ -131,7 +134,20 @@ export function classifySerialError(err) {
  */
 export function diagnoseRawScanPayload(raw) {
     if (!raw || typeof raw !== 'string') {
-        return { byteLength: 0, printableRatio: 0, likelyBaudMismatch: false, suggestion: '' };
+        return { byteLength: 0, printableRatio: 0, likelyBaudMismatch: false, isNoRead: false, suggestion: '' };
+    }
+    const stripped = raw.replace(/[\x00-\x20\x7F]+/g, '').toUpperCase();
+    if (ESEEK_NO_READ_RE.test(stripped)) {
+        const isMag = stripped === 'NR' || stripped === 'ND';
+        return {
+            byteLength: raw.length,
+            printableRatio: 1,
+            likelyBaudMismatch: false,
+            isNoRead: true,
+            suggestion: isMag
+                ? 'MagStripe Could Not Read Card - Swipe Smoothly With The Magnetic Stripe Facing The Reader Head.'
+                : 'Barcode Slot Could Not Read Card - Flip The ID So The Back Barcode Faces The Sensor And Slide Smoothly.',
+        };
     }
     const byteLength = raw.length;
     let printable = 0;
@@ -151,7 +167,7 @@ export function diagnoseRawScanPayload(raw) {
     const suggestion = likelyBaudMismatch
         ? `Received ${byteLength} Bytes Of Unreadable Data - Scanner Baud Rate Likely Does Not Match. Try Switching Between 9600 And 115200.`
         : 'Scanner Data Received But Not Recognized As An ID. Try Scanning The Back Barcode Or MagStripe Again.';
-    return { byteLength, printableRatio, likelyBaudMismatch, suggestion };
+    return { byteLength, printableRatio, likelyBaudMismatch, isNoRead: false, suggestion };
 }
 
 /**
@@ -173,7 +189,9 @@ export function createScanStreamAccumulator({ onFrame, idleMs = 350, maxBytes = 
     };
 
     const emitIfUseful = (raw) => {
-        if (!raw || raw.length < 4 || NOISE_ONLY.test(raw)) return;
+        if (!raw || NOISE_ONLY.test(raw)) return;
+        const compact = raw.replace(/[\x00-\x20\x7F]+/g, '').toUpperCase();
+        if (raw.length < 4 && !ESEEK_NO_READ_RE.test(compact)) return;
         if (typeof onFrame === 'function') onFrame(raw);
     };
 
@@ -228,6 +246,7 @@ export function createSerialScanner({
     let activeReader = null;
     let readingLoop = null;
     let closing = false;
+    const ackWaiters = new Set();
     let state = {
         status: 'disconnected', // 'disconnected' | 'connecting' | 'connected'
         deviceLabel: '',
@@ -269,6 +288,18 @@ export function createSerialScanner({
                         const { value, done } = await reader.read();
                         if (done) break;
                         if (value && value.byteLength) {
+                            if (ackWaiters.size > 0) {
+                                for (let i = 0; i < value.byteLength; i += 1) {
+                                    if (value[i] === 0x06 || value[i] === 0x15) {
+                                        const isAck = value[i] === 0x06;
+                                        for (const resolve of Array.from(ackWaiters)) {
+                                            ackWaiters.delete(resolve);
+                                            resolve(isAck);
+                                        }
+                                        break;
+                                    }
+                                }
+                            }
                             const text = decoder.decode(value, { stream: true });
                             if (text) accumulator.push(text);
                         }
@@ -431,10 +462,50 @@ export function createSerialScanner({
         accumulator.dispose();
     };
 
+    const sendCommand = async (commandText) => {
+        if (!activePort || !activePort.writable) {
+            return { ok: false, error: 'Scanner Port Is Not Writable.' };
+        }
+        const writer = activePort.writable.getWriter();
+        try {
+            const bytes = new TextEncoder().encode(String(commandText || ''));
+            await writer.write(bytes);
+            return { ok: true };
+        } catch (err) {
+            const classified = classifySerialError(err);
+            return { ok: false, error: classified.message };
+        } finally {
+            try { writer.releaseLock(); } catch (_err) { /* already released */ }
+        }
+    };
+
+    const pingESeek = async (timeoutMs = 700) => {
+        if (!activePort || !activePort.writable) {
+            return { ok: false, ack: false, error: 'USB Slot Scanner Is Not Connected.' };
+        }
+        return new Promise(async (resolve) => {
+            let settled = false;
+            const finish = (ack, error = '') => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                ackWaiters.delete(onReply);
+                resolve({ ok: ack, ack, error });
+            };
+            const onReply = (isAck) => finish(Boolean(isAck));
+            const timer = setTimeout(() => finish(false, 'No Ping Reply From Slot Reader (Check Baud Rate Or Cable).'), timeoutMs);
+            ackWaiters.add(onReply);
+            const sent = await sendCommand(ESEEK_PING_CMD);
+            if (!sent.ok) finish(false, sent.error);
+        });
+    };
+
     return {
         connect,
         reconnectAuthorized,
         changeBaudRate,
+        sendCommand,
+        pingESeek,
         disconnect,
         dispose,
         getState: () => ({ ...state }),
@@ -545,6 +616,8 @@ export function createSharedSerialSession({
             return scanner.reconnectAuthorized(opts);
         },
         changeBaudRate: (rate) => scanner.changeBaudRate(rate),
+        sendCommand: (cmd) => scanner.sendCommand(cmd),
+        pingESeek: (timeoutMs) => scanner.pingESeek(timeoutMs),
         disconnect: () => {
             lastError = '';
             return scanner.disconnect();

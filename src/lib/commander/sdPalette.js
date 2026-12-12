@@ -26,6 +26,7 @@ import {
   isBannedColor,
   normalizeSdColor,
   normalizeSdColors,
+  normalizeSdDeep,
   DESK_COLOR_KEYS,
   CLOCK_THEME_KEYS,
 } from './sdPaletteRuntime';
@@ -36,6 +37,7 @@ export {
   isBannedColor,
   normalizeSdColor,
   normalizeSdColors,
+  normalizeSdDeep,
   DESK_COLOR_KEYS,
   CLOCK_THEME_KEYS,
 };

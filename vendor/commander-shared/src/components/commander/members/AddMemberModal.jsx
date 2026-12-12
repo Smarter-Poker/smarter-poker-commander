@@ -16,6 +16,8 @@ import {
 import { useFormExitGuard, useFormViewport } from '../../../hooks/useFormExitGuard';
 import IdCaptureModal from './IdCaptureModal';
 import { parseAamva, looksLikeAamva, ageOn, isExpired } from '../../../lib/idscan/aamva.mjs';
+import { decodePdf417FromCandidates } from '../../../lib/idscan/pdf417.mjs';
+import { readLicenceFace, hasFaceReader } from '../../../lib/idscan/licenceFace.mjs';
 import {
     SUPPORTED_BAUD_RATES,
     DEFAULT_BAUD_RATE,
@@ -24,6 +26,11 @@ import {
     diagnoseRawScanPayload,
     getSharedSerialScanner,
 } from '../../../lib/idscan/serialScanner.mjs';
+import {
+    isWebUsbSupported,
+    decodeM280FlatbedFrame,
+    getSharedFlatbedScanner,
+} from '../../../lib/idscan/m280Flatbed.mjs';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 
 const SCANNER_BAUD_PREF_KEY = 'commander_id_scanner_baud';
@@ -141,11 +148,22 @@ export default function AddMemberModal({
     });
     const [serialBaudRate, setSerialBaudRate] = useState(DEFAULT_BAUD_RATE);
     const [serialError, setSerialError] = useState('');
+    const [showBaudSelect, setShowBaudSelect] = useState(false);
+    const [showWedgeInput, setShowWedgeInput] = useState(false);
+    const [usbSupported, setUsbSupported] = useState(false);
+    const [flatbedState, setFlatbedState] = useState({
+        status: 'disconnected',
+        deviceLabel: '',
+        cameraReady: false,
+    });
+    const [flatbedError, setFlatbedError] = useState('');
+    const [pingingSlot, setPingingSlot] = useState(false);
     const videoRef = useRef(null);
     const streamRef = useRef(null);
     const wedgeRef = useRef(null);
     const wedgeTimerRef = useRef(null);
     const serialRef = useRef(null);
+    const flatbedRef = useRef(null);
 
     const [form, setForm] = useState(EMPTY_FORM);
     const saving = useRef(false);
@@ -334,6 +352,7 @@ export default function AddMemberModal({
             },
             onStatusChange: (next) => {
                 setSerialState(next);
+                if (next.baudRate) setSerialBaudRate(next.baudRate);
                 if (next.status === 'connected') setSerialError('');
             },
             onError: (msg) => {
@@ -352,12 +371,103 @@ export default function AddMemberModal({
         };
     }, [isOpen, processScannerPayload]);
 
+    const handleScanFlatbed = useCallback(async () => {
+        const flatbed = flatbedRef.current || getSharedFlatbedScanner();
+        if (!flatbed) return;
+        setFlatbedError('');
+        setIdNotice(null);
+        const frame = await flatbed.captureRawFrame();
+        if (!frame || !frame.ok) {
+            if (frame && !frame.busy && frame.error) setFlatbedError(frame.error);
+            return;
+        }
+        const decoded = await decodeM280FlatbedFrame(frame, {
+            decodePdf417FromCandidates,
+            parseAamva,
+            readLicenceFace,
+            hasFaceReader,
+        });
+        if (!decoded.ok) {
+            setIdNotice({
+                tone: 'warn',
+                text: 'No ID Detected On Flatbed Glass - Place The ID Face-Down On The Glass (Back Barcode Recommended) And Click Scan.',
+            });
+            return;
+        }
+        applyIdFields(decoded.fields, decoded.meta || {}, 'scanner');
+    }, [applyIdFields]);
+
+    // WebUSB M280 flatbed lifecycle: shares one tab-wide flatbed session (priority 10).
+    useEffect(() => {
+        const supported = isWebUsbSupported();
+        setUsbSupported(supported);
+        if (!isOpen || !supported) return undefined;
+
+        const flatbed = getSharedFlatbedScanner();
+        flatbedRef.current = flatbed;
+        const unsubscribe = flatbed.subscribe({
+            priority: 10,
+            onStatusChange: (next) => {
+                setFlatbedState(next);
+                if (next.status === 'connected' || next.status === 'scanning') setFlatbedError('');
+            },
+            onError: (msg) => {
+                setFlatbedError(msg);
+            },
+            onCaptureButton: () => {
+                handleScanFlatbed();
+            },
+        });
+        flatbed.reconnectAuthorized().catch(() => {});
+
+        return () => {
+            unsubscribe();
+            flatbedRef.current = null;
+        };
+    }, [isOpen, handleScanFlatbed]);
+
+    const handleConnectFlatbed = useCallback(async () => {
+        setFlatbedError('');
+        setIdNotice(null);
+        const flatbed = flatbedRef.current || getSharedFlatbedScanner();
+        flatbedRef.current = flatbed;
+        await flatbed.connect();
+    }, []);
+
+    const handleDisconnectFlatbed = useCallback(async () => {
+        setFlatbedError('');
+        if (!flatbedRef.current) return;
+        await flatbedRef.current.disconnect();
+    }, []);
+
     const handleConnectUsbScanner = useCallback(async () => {
         setSerialError('');
         setIdNotice(null);
         if (!serialRef.current) return;
         await serialRef.current.connect({ baudRate: serialBaudRate });
     }, [serialBaudRate]);
+
+    const handlePingSlotScanner = useCallback(async () => {
+        if (!serialRef.current || pingingSlot) return;
+        setPingingSlot(true);
+        setSerialError('');
+        try {
+            const res = await serialRef.current.pingESeek();
+            if (res && res.ok) {
+                setIdNotice({
+                    tone: 'ok',
+                    text: 'Slot Reader Responded (OK) - Slide ID Through The Narrow Vertical Barcode Slot Or Swipe MagStripe.',
+                });
+            } else {
+                setIdNotice({
+                    tone: 'warn',
+                    text: (res && res.error) || 'No Reply From Slot Reader - Check Connection Or Speed Setting.',
+                });
+            }
+        } finally {
+            setPingingSlot(false);
+        }
+    }, [pingingSlot]);
 
     const handleDisconnectUsbScanner = useCallback(async () => {
         setSerialError('');
@@ -553,19 +663,41 @@ export default function AddMemberModal({
                                         <Keyboard className="w-7 h-7 text-[#BDD0E2]" />
                                         <span className="text-sm font-medium text-[#F2F7FF]">ID Scanner</span>
                                         <span className="text-xs text-[#9FB3C8] text-center">
-                                            {serialState.status === 'connected'
+                                            {(flatbedState.status === 'connected' || flatbedState.status === 'scanning' || serialState.status === 'connected')
                                                 ? 'USB Scanner Connected'
                                                 : 'USB Or Keyboard Reader'}
                                         </span>
                                     </button>
                                 </div>
 
-                                {serialState.status === 'connected' && !wedgeOpen && (
+                                {(flatbedState.status === 'connected' || flatbedState.status === 'scanning') && !wedgeOpen && (
+                                    <div className="p-2.5 rounded-lg bg-[#0C55C0]/10 border border-[#1054AE]/40 flex flex-wrap items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2 min-w-0">
+                                            <Usb className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                                            <p className="text-xs text-[#F2F7FF] truncate">
+                                                {flatbedState.deviceLabel} Ready - Place ID On Glass
+                                            </p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            disabled={flatbedState.status === 'scanning'}
+                                            onClick={handleScanFlatbed}
+                                            className="px-3 py-1.5 bg-[#0C55C0] text-[#F2F7FF] rounded-lg text-xs font-medium flex items-center gap-1.5 flex-shrink-0 disabled:opacity-60"
+                                        >
+                                            {flatbedState.status === 'scanning'
+                                                ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                : <ScanLine className="w-3.5 h-3.5" />}
+                                            {flatbedState.status === 'scanning' ? 'Scanning...' : 'Scan ID On Flatbed'}
+                                        </button>
+                                    </div>
+                                )}
+
+                                {serialState.status === 'connected' && flatbedState.status !== 'connected' && flatbedState.status !== 'scanning' && !wedgeOpen && (
                                     <div className="p-2.5 rounded-lg bg-[#0C55C0]/10 border border-[#1054AE]/40 flex items-center justify-between gap-2">
                                         <div className="flex items-center gap-2 min-w-0">
                                             <Usb className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
                                             <p className="text-xs text-[#F2F7FF] truncate">
-                                                {serialState.deviceLabel} Ready ({serialState.baudRate} Baud) - Insert Or Swipe ID Now
+                                                {serialState.deviceLabel} Ready ({serialState.baudRate} Baud) - Slide In Barcode Slot Or Swipe MagStripe
                                             </p>
                                         </div>
                                         <button
@@ -578,34 +710,110 @@ export default function AddMemberModal({
                                     </div>
                                 )}
 
-                                {/* Hardware scanner drawer: USB Serial (Web Serial) + Keyboard-Wedge */}
+                                {/* Hardware scanner drawer: M280 Flatbed (WebUSB) + USB Slot (Web Serial) + Keyboard-Wedge */}
                                 {wedgeOpen && (
                                     <div className="space-y-3 pt-1">
-                                        {serialSupported ? (
+                                        {usbSupported && (
                                             <div className="p-3 rounded-lg bg-[#0A1829] border border-[#445E77] space-y-2.5">
                                                 <div className="flex items-center justify-between gap-2">
                                                     <div className="flex items-center gap-2 min-w-0">
-                                                        <Usb className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
-                                                        <span className="text-xs font-semibold text-[#F2F7FF] truncate">
-                                                            {serialState.status === 'connected'
-                                                                ? `Connected: ${serialState.deviceLabel}`
-                                                                : 'USB Serial ID Scanner (E-Seek / COM)'}
+                                                        <ScanLine className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                                                        <span className="text-xs font-semibold text-[#F2F7FF]">
+                                                            {(flatbedState.status === 'connected' || flatbedState.status === 'scanning')
+                                                                ? `Connected: ${flatbedState.deviceLabel}`
+                                                                : 'M280 Flatbed Glass Scanner (USB)'}
                                                         </span>
                                                     </div>
-                                                    {serialState.status === 'connected' ? (
+                                                    {(flatbedState.status === 'connected' || flatbedState.status === 'scanning') && (
                                                         <button
                                                             type="button"
-                                                            onClick={handleDisconnectUsbScanner}
-                                                            className="px-2.5 py-1.5 bg-[#132A42] border border-[#445E77] rounded-lg text-xs text-[#BDD0E2] flex items-center gap-1.5 flex-shrink-0"
+                                                            onClick={handleDisconnectFlatbed}
+                                                            className="px-2.5 py-1 bg-[#132A42] border border-[#445E77] rounded-lg text-xs text-[#BDD0E2] flex items-center gap-1 flex-shrink-0"
                                                         >
                                                             <Unplug className="w-3.5 h-3.5" /> Disconnect
                                                         </button>
+                                                    )}
+                                                </div>
+
+                                                {(flatbedState.status === 'connected' || flatbedState.status === 'scanning') ? (
+                                                    <>
+                                                        <button
+                                                            type="button"
+                                                            disabled={flatbedState.status === 'scanning'}
+                                                            onClick={handleScanFlatbed}
+                                                            className="w-full py-2.5 px-3 bg-[#0C55C0] text-[#F2F7FF] rounded-lg text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
+                                                        >
+                                                            {flatbedState.status === 'scanning'
+                                                                ? <Loader2 className="w-4 h-4 animate-spin" />
+                                                                : <ScanLine className="w-4 h-4" />}
+                                                            {flatbedState.status === 'scanning' ? 'Scanning Flatbed...' : 'Scan ID On Flatbed'}
+                                                        </button>
+                                                        <p className="text-xs text-[#9FB3C8]">
+                                                            Place ID Face-Down On The Glass (Back Barcode Recommended), Then Click Scan Or Press The Scanner Button.
+                                                        </p>
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <button
+                                                            type="button"
+                                                            disabled={flatbedState.status === 'connecting'}
+                                                            onClick={handleConnectFlatbed}
+                                                            className="w-full py-2 px-3 bg-[#0C55C0] text-[#F2F7FF] rounded-lg text-xs font-medium flex items-center justify-center gap-2 disabled:opacity-60"
+                                                        >
+                                                            {flatbedState.status === 'connecting'
+                                                                ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                                : <Usb className="w-3.5 h-3.5" />}
+                                                            {flatbedState.status === 'connecting' ? 'Connecting Flatbed...' : 'Connect M280 Flatbed Glass'}
+                                                        </button>
+                                                        <p className="text-xs text-[#9FB3C8]">
+                                                            Pairs The M280 Glass Imager So You Can Scan IDs Directly Off The Flatbed.
+                                                        </p>
+                                                    </>
+                                                )}
+
+                                                {flatbedError && (
+                                                    <p className="text-xs text-[#EF4444]" role="alert">{flatbedError}</p>
+                                                )}
+                                            </div>
+                                        )}
+
+                                        {serialSupported ? (
+                                            <div className="p-3 rounded-lg bg-[#0A1829] border border-[#445E77] space-y-2.5">
+                                                <div className="flex items-center gap-2">
+                                                    <Usb className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                                                    <span className="text-xs font-semibold text-[#F2F7FF]">
+                                                        {serialState.status === 'connected'
+                                                            ? `Connected: ${serialState.deviceLabel}`
+                                                            : 'USB Barcode Slot / MagStripe Reader'}
+                                                    </span>
+                                                </div>
+
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    {serialState.status === 'connected' ? (
+                                                        <>
+                                                            <button
+                                                                type="button"
+                                                                disabled={pingingSlot}
+                                                                onClick={handlePingSlotScanner}
+                                                                className="px-3 py-1.5 bg-[#0C55C0] text-[#F2F7FF] rounded-lg text-xs font-medium flex items-center gap-1.5 disabled:opacity-60"
+                                                            >
+                                                                {pingingSlot ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                                                                {pingingSlot ? 'Testing...' : 'Test Slot Reader'}
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={handleDisconnectUsbScanner}
+                                                                className="px-3 py-1.5 bg-[#132A42] border border-[#445E77] rounded-lg text-xs text-[#BDD0E2] flex items-center gap-1.5"
+                                                            >
+                                                                <Unplug className="w-3.5 h-3.5" /> Disconnect
+                                                            </button>
+                                                        </>
                                                     ) : (
                                                         <button
                                                             type="button"
                                                             disabled={serialState.status === 'connecting'}
                                                             onClick={handleConnectUsbScanner}
-                                                            className="px-3 py-1.5 bg-[#0C55C0] text-[#F2F7FF] rounded-lg text-xs font-medium flex items-center gap-1.5 flex-shrink-0 disabled:opacity-60"
+                                                            className="w-full py-2 px-3 bg-[#132A42] border border-[#445E77] text-[#F2F7FF] rounded-lg text-xs font-medium flex items-center justify-center gap-2 disabled:opacity-60"
                                                         >
                                                             {serialState.status === 'connecting'
                                                                 ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -615,14 +823,24 @@ export default function AddMemberModal({
                                                     )}
                                                 </div>
 
-                                                <div className="flex items-center justify-between gap-2 text-xs text-[#9FB3C8]">
+                                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#9FB3C8]">
                                                     <span>
                                                         {serialState.status === 'connected'
-                                                            ? 'Insert The ID Into The Barcode Slot Or Swipe The MagStripe.'
-                                                            : 'Plug In Your USB Scanner And Click Connect To Select It.'}
+                                                            ? 'Slide ID Through The Narrow Vertical Barcode Slot Or Swipe MagStripe.'
+                                                            : 'Pairs The Side Barcode Slot And MagStripe Reader (E-Seek / COM).'}
                                                     </span>
-                                                    <label className="flex items-center gap-1.5 flex-shrink-0">
-                                                        <span className="text-[11px] text-[#9FB3C8]">Baud</span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setShowBaudSelect((v) => !v)}
+                                                        className="text-[11px] text-[#BDD0E2] underline"
+                                                    >
+                                                        Speed: {serialBaudRate} Baud
+                                                    </button>
+                                                </div>
+
+                                                {showBaudSelect && (
+                                                    <label className="flex items-center justify-between gap-2 pt-1 border-t border-[#445E77]/60 text-xs text-[#9FB3C8]">
+                                                        <span>Connection Speed (Advanced)</span>
                                                         <select
                                                             aria-label="USB Scanner Baud Rate"
                                                             value={serialBaudRate}
@@ -636,7 +854,7 @@ export default function AddMemberModal({
                                                             ))}
                                                         </select>
                                                     </label>
-                                                </div>
+                                                )}
 
                                                 {serialError && (
                                                     <p className="text-xs text-[#EF4444]" role="alert">{serialError}</p>
@@ -649,21 +867,39 @@ export default function AddMemberModal({
                                             </p>
                                         )}
 
-                                        <div className="space-y-1.5">
-                                            <p className="text-xs text-[#BDD0E2]">
-                                                Keyboard-Wedge Reader (USB/Bluetooth HID): Click The Box Below And Scan The ID.
-                                            </p>
-                                            <textarea
-                                                ref={wedgeRef}
-                                                rows={2}
-                                                onChange={(e) => handleWedgeInput(e.target.value)}
-                                                onBlur={() => { if (wedgeRef.current) wedgeRef.current.value = ''; }}
-                                                className="w-full px-3 py-2.5 bg-[#132A42] border border-[#1054AE] rounded-lg text-[#F2F7FF] text-xs font-mono focus:outline-none resize-none"
-                                                placeholder="Waiting For The ID Scanner..."
-                                                aria-label="ID Scanner Input"
-                                            />
-                                            <button type="button" onClick={() => { if (wedgeRef.current) wedgeRef.current.value = ''; setWedgeOpen(false); }}
-                                                className="text-xs text-[#BDD0E2]">Hide Scanner Controls</button>
+                                        {(showWedgeInput || (serialState.status !== 'connected' && flatbedState.status !== 'connected' && flatbedState.status !== 'scanning')) ? (
+                                            <div className="space-y-1.5">
+                                                <p className="text-xs text-[#BDD0E2]">
+                                                    Keyboard-Wedge Reader (USB/Bluetooth HID): Click The Box Below And Scan The ID.
+                                                </p>
+                                                <textarea
+                                                    ref={wedgeRef}
+                                                    rows={2}
+                                                    onChange={(e) => handleWedgeInput(e.target.value)}
+                                                    onBlur={() => { if (wedgeRef.current) wedgeRef.current.value = ''; }}
+                                                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#1054AE] rounded-lg text-[#F2F7FF] text-xs font-mono focus:outline-none resize-none"
+                                                    placeholder="Waiting For The ID Scanner..."
+                                                    aria-label="ID Scanner Input"
+                                                />
+                                            </div>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowWedgeInput(true)}
+                                                className="text-xs text-[#9FB3C8] underline"
+                                            >
+                                                Or Use Keyboard-Wedge Reader Box
+                                            </button>
+                                        )}
+
+                                        <div>
+                                            <button
+                                                type="button"
+                                                onClick={() => { if (wedgeRef.current) wedgeRef.current.value = ''; setWedgeOpen(false); }}
+                                                className="px-3 py-1.5 text-xs text-[#BDD0E2]"
+                                            >
+                                                Hide Scanner Controls
+                                            </button>
                                         </div>
                                     </div>
                                 )}
