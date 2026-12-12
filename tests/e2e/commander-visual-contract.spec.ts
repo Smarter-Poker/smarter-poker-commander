@@ -635,6 +635,40 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
       await page.keyboard.press('Escape');
     }
 
+    // 5. High-Contrast Floor/TV Mode toggle via PowerHost dock
+    const dockExpand = page.locator('button[aria-label*="Quick Tools" i], button[aria-label*="Commander Tools" i], button[title*="Quick" i]').first();
+    if (await dockExpand.isVisible().catch(() => false)) {
+      await dockExpand.click().catch(() => {});
+    }
+    const hcBtn = page.getByRole('button', { name: /Enable High-Contrast Floor Mode/i });
+    if (await hcBtn.isVisible().catch(() => false)) {
+      await hcBtn.click();
+      await expect.poll(() => page.evaluate(() => document.documentElement.dataset.sdContrast)).toBe('high');
+      const hcAudit = await runVisualAuditOnPage(page, '/commander/membership-plans#high-contrast', true, false);
+      expect(hcAudit.babyBlueViolations, 'High-contrast mode baby-blue').toEqual([]);
+      if (AUDIT_SHOTS_DIR) {
+        await page.screenshot({ path: join(AUDIT_SHOTS_DIR, 'page_high_contrast_mode.png') });
+      }
+      await page.getByRole('button', { name: /Disable High-Contrast Floor Mode/i }).click();
+      await expect.poll(() => page.evaluate(() => document.documentElement.dataset.sdContrast || '')).toBe('');
+    }
+
+    // 6. Kiosk top-right hardware/language bar sits cleanly below the World Hub global header
+    await page.goto('/commander/kiosk', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(350);
+    const kioskLayout = await page.evaluate(() => {
+      const gh = document.querySelector('header.approved-global-header');
+      const lang = document.querySelector('[role="group"][aria-label="Language Selector"]');
+      if (!gh || !lang) return { ok: true, headerBottom: 0, barTop: 0 };
+      const gr = gh.getBoundingClientRect();
+      const lr = lang.getBoundingClientRect();
+      return { ok: lr.top >= gr.bottom - 1, headerBottom: Math.round(gr.bottom), barTop: Math.round(lr.top) };
+    });
+    expect(kioskLayout.ok, `Kiosk language/hardware bar overlapped global header: ${JSON.stringify(kioskLayout)}`).toBe(true);
+    if (AUDIT_SHOTS_DIR) {
+      await page.screenshot({ path: join(AUDIT_SHOTS_DIR, 'page_commander_kiosk_fixed.png') });
+    }
+
     expect(pageErrors, 'uncaught page errors across pop-ups').toEqual([]);
   });
 });
