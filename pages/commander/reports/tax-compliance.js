@@ -20,6 +20,7 @@ import {
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
@@ -97,6 +98,9 @@ export default function TaxCompliance() {
   const [toast, setToast] = useState(null);
   const [exportingPacketFormat, setExportingPacketFormat] = useState(null);
   const [exportingAuditPackFormat, setExportingAuditPackFormat] = useState(null);
+  const [exportingEfileFormat, setExportingEfileFormat] = useState(null);
+  const [downloadingWitness, setDownloadingWitness] = useState(false);
+  const [deliveryMethodDraft, setDeliveryMethodDraft] = useState({});
   const [auditPackReceipt, setAuditPackReceipt] = useState(null);
 
   useEffect(() => {
@@ -305,6 +309,115 @@ export default function TaxCompliance() {
       setToast({ type: 'error', msg: 'Could Not Update Tax Event' });
     } finally {
       setUpdatingId(null);
+    }
+  };
+
+  const handleDownloadIrsEfile = async (format) => {
+    if (!staff?.venue_id || exportingEfileFormat) return;
+    const targetYear = year || currentYear;
+    const safeFormat = format === 'fire-txt' ? 'fire-txt' : 'iris-csv';
+    setExportingEfileFormat(safeFormat);
+    try {
+      const params = new URLSearchParams({
+        venue_id: String(staff.venue_id),
+        year: String(targetYear),
+        format: safeFormat,
+      });
+      const res = await commanderFetch(`/api/commander/tax/w2g?${params.toString()}`);
+      if (!res.ok) {
+        const errJson = await readJson(res);
+        setToast({
+          type: 'error',
+          msg: extractErrorMessage(errJson, `Failed To Download IRS Batch File (${res.status})`),
+        });
+        return;
+      }
+      const text = await res.text();
+      const isFire = safeFormat === 'fire-txt';
+      const blob = new Blob([isFire ? text : `\uFEFF${text}`], {
+        type: isFire ? 'text/plain;charset=utf-8;' : 'text/csv;charset=utf-8;',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = isFire ? `irs-fire-w2g-${targetYear}.txt` : `irs-iris-w2g-${targetYear}.csv`;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 1000);
+      setToast({
+        type: 'success',
+        msg: isFire ? `IRS FIRE W-2G File Downloaded For ${targetYear}` : `IRS IRIS W-2G CSV Downloaded For ${targetYear}`,
+      });
+    } catch {
+      setToast({ type: 'error', msg: 'Could Not Download IRS W-2G Batch File' });
+    } finally {
+      setExportingEfileFormat(null);
+    }
+  };
+
+  const handleRecordDelivery = async (eventId) => {
+    if (!eventId || updatingId) return;
+    const method = deliveryMethodDraft[eventId] || 'handed';
+    setUpdatingId(eventId);
+    try {
+      const res = await commanderFetch('/api/commander/tax/w2g', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'record_delivery',
+          tax_event_id: eventId,
+          delivery_method: method,
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setToast({ type: 'error', msg: extractErrorMessage(json, 'Failed To Record W-2G Delivery Receipt') });
+        return;
+      }
+      setToast({ type: 'success', msg: 'W-2G Delivery Receipt Recorded' });
+      fetchEvents();
+    } catch {
+      setToast({ type: 'error', msg: 'Could Not Record W-2G Delivery Receipt' });
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const handleDownloadChainWitness = async () => {
+    if (!staff?.venue_id || downloadingWitness) return;
+    setDownloadingWitness(true);
+    try {
+      const res = await commanderFetch(
+        `/api/commander/reports/audit-witness?venue_id=${encodeURIComponent(staff.venue_id)}&download=1`
+      );
+      if (!res.ok) {
+        const errJson = await readJson(res);
+        setToast({ type: 'error', msg: extractErrorMessage(errJson, 'Audit Chain Witness Unavailable') });
+        return;
+      }
+      const json = await readJson(res);
+      if (!json?.success) {
+        setToast({ type: 'error', msg: extractErrorMessage(json, 'Audit Chain Witness Unavailable') });
+        return;
+      }
+      const payload = apiData(json);
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `audit-chain-witness-${year || currentYear}.json`;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 1000);
+      setToast({ type: 'success', msg: 'Signed Audit Chain Witness Receipt Downloaded' });
+    } catch {
+      setToast({ type: 'error', msg: 'Could Not Download Audit Chain Witness' });
+    } finally {
+      setDownloadingWitness(false);
     }
   };
 
@@ -864,6 +977,32 @@ export default function TaxCompliance() {
                 )}
                 Download Tax Packet JSON
               </button>
+              <SatinButton
+                variant="primary"
+                disabled={Boolean(exportingEfileFormat)}
+                onClick={() => handleDownloadIrsEfile('iris-csv')}
+                className="min-h-[44px] px-4 py-2 text-xs font-bold flex items-center gap-1.5"
+              >
+                {exportingEfileFormat === 'iris-csv' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
+                Download IRS IRIS CSV
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                disabled={Boolean(exportingEfileFormat)}
+                onClick={() => handleDownloadIrsEfile('fire-txt')}
+                className="min-h-[44px] px-4 py-2 text-xs font-bold flex items-center gap-1.5"
+              >
+                {exportingEfileFormat === 'fire-txt' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
+                Download IRS FIRE (.txt)
+              </SatinButton>
             </div>
           </div>
 
@@ -906,6 +1045,19 @@ export default function TaxCompliance() {
                   )}
                   Download Audit Pack CSV
                 </button>
+                <SatinButton
+                  variant="secondary"
+                  disabled={downloadingWitness}
+                  onClick={handleDownloadChainWitness}
+                  className="min-h-[44px] px-4 py-2 text-xs font-bold flex items-center gap-1.5"
+                >
+                  {downloadingWitness ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="w-4 h-4" />
+                  )}
+                  Download Signed Chain Witness
+                </SatinButton>
               </div>
             </div>
 
@@ -1155,6 +1307,40 @@ export default function TaxCompliance() {
                               ? `Acknowledged ${evt.acknowledged_at ? new Date(evt.acknowledged_at).toLocaleDateString('en-US') : ''}`
                               : 'Mark Player Acknowledged'}
                           </button>
+                        </div>
+
+                        {/* W-2G Player Receipt & Delivery Tracking (Item #11) */}
+                        <div className="p-3 rounded-lg bg-[#0A1829] border border-[#445E77] flex flex-wrap items-center justify-between gap-2.5" data-w2g-delivery={evt.delivery_method || 'pending'}>
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-white">W-2G Delivery &amp; Player Receipt</p>
+                            <p className="text-xs text-[#BDD0E2]">
+                              {evt.delivery_method
+                                ? `Delivered (${evt.delivery_method.charAt(0).toUpperCase() + evt.delivery_method.slice(1)})${evt.delivered_by_name ? ` By ${evt.delivered_by_name}` : ''}`
+                                : (evt.player_acknowledged ? 'Player Acknowledged Receipt' : 'Select Delivery Method And Record Winner Receipt')}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <select
+                              aria-label="W-2G Delivery Method"
+                              value={deliveryMethodDraft[evt.id] || evt.delivery_method || 'handed'}
+                              onChange={(e) => setDeliveryMethodDraft((prev) => ({ ...prev, [evt.id]: e.target.value }))}
+                              className="min-h-[44px] px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs font-semibold text-white"
+                            >
+                              <option value="handed">Handed In Person</option>
+                              <option value="printed">Printed At Cage</option>
+                              <option value="emailed">Emailed Copy B</option>
+                            </select>
+                            <SatinButton
+                              variant="secondary"
+                              size="sm"
+                              disabled={updatingId === evt.id}
+                              onClick={() => handleRecordDelivery(evt.id)}
+                              className="min-h-[44px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
+                            >
+                              <ShieldCheck className="w-4 h-4" />
+                              Record Player Receipt / Delivery
+                            </SatinButton>
+                          </div>
                         </div>
                       </div>
                     )}

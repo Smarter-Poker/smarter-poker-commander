@@ -23,8 +23,16 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { shapeCtrFiling } from './title31';
+import {
+  classifyCtrDeadline,
+  ctrEscalationTag,
+  buildFincenCtrCsv,
+  buildFincenCtrXml,
+} from '../../../src/lib/commander/fincenExport';
+import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
 
 const STATUSES = ['open', 'overdue', 'filed', 'all'];
+const EXPORT_FORMATS = ['json', 'fincen-csv', 'fincen-xml'];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BSA_ID_RE = /^[A-Za-z0-9-]{1,40}$/;
 
@@ -73,6 +81,16 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       const status = typeof req.query?.status === 'string' ? req.query.status : 'open';
       if (!STATUSES.includes(status)) return res.status(400).json({ success: false, error: 'Invalid Status' });
+      const format = typeof req.query?.format === 'string' && req.query.format.trim()
+        ? req.query.format.trim().toLowerCase()
+        : 'json';
+      if (!EXPORT_FORMATS.includes(format)) {
+        return res.status(400).json({ success: false, error: 'Invalid Export Format' });
+      }
+      if (format !== 'json') {
+        if (denyExportPermission(res, staff, 'ctr_filings', 'FinCEN CTR Batch Export')) return;
+      }
+
       let query = supabase
         .from('commander_ctr_filings')
         .select('id, business_date, player_key, player_name, total_cash_in, total_cash_out, due_date, filed_at, filed_by_name, bsa_id, notes')
@@ -82,15 +100,187 @@ export default async function handler(req, res) {
       if (status === 'filed') query = query.not('filed_at', 'is', null);
       const { data, error } = await query.order('due_date', { ascending: true }).limit(500);
       if (error) throw error;
-      const filings = (Array.isArray(data) ? data : []).map((r) => shapeCtrFiling(r, todayKey)).filter(Boolean);
+
+      const filings = (Array.isArray(data) ? data : [])
+        .map((r) => {
+          const shaped = shapeCtrFiling(r, todayKey);
+          if (!shaped) return null;
+          const esc = classifyCtrDeadline(shaped.due_date, shaped.filed_at, todayKey);
+          return {
+            ...shaped,
+            escalation_status: esc.escalation_status,
+            days_until_due: esc.days_until_due,
+            days_overdue: esc.days_overdue,
+            due_today: esc.due_today,
+          };
+        })
+        .filter(Boolean);
+
+      const warningCount = filings.filter((f) => f.escalation_status === 'warning_day_12').length;
+      const overdueCount = filings.filter((f) => f.escalation_status === 'overdue_day_15' || f.status === 'overdue').length;
+
+      if (format === 'fincen-csv' || format === 'fincen-xml') {
+        const [venueRes, settingsRes] = await Promise.all([
+          supabase
+            .from('poker_venues')
+            .select('id, name, address, city, state, zip')
+            .eq('id', venueId)
+            .maybeSingle(),
+          supabase
+            .from('commander_venue_settings')
+            .select('desk_customization')
+            .eq('venue_id', venueId)
+            .maybeSingle(),
+        ]);
+        if (venueRes?.error) throw venueRes.error;
+        if (settingsRes?.error) throw settingsRes.error;
+        const taxPayer = settingsRes?.data?.desk_customization?.tax_payer || {};
+        const venueMeta = {
+          ...(venueRes?.data || {}),
+          payer_name: taxPayer.payer_name || venueRes?.data?.name || staff.venue_name || 'Gaming Institution',
+          payer_ein: taxPayer.payer_ein || '',
+          payer_address: taxPayer.payer_address || venueRes?.data?.address || '',
+        };
+
+        await logExportAudit(supabase, {
+          venueId,
+          staff,
+          exportType: 'ctr_filings',
+          format,
+          dateFrom: filings[0]?.business_date || todayKey,
+          dateTo: filings[filings.length - 1]?.business_date || todayKey,
+          rowCount: filings.length,
+          action: format === 'fincen-xml' ? 'export_fincen_ctr_xml' : 'export_fincen_ctr_csv',
+          targetType: 'commander_ctr_filings',
+          targetId: String(venueId),
+          req,
+        });
+
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        if (format === 'fincen-xml') {
+          const xml = buildFincenCtrXml(filings, venueMeta, { now: todayKey });
+          res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+          res.setHeader('Content-Disposition', `attachment; filename="fincen-ctr-batch-${todayKey}.xml"`);
+          return res.status(200).send(xml);
+        }
+        const csv = buildFincenCtrCsv(filings, venueMeta, { now: todayKey });
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="fincen-ctr-batch-${todayKey}.csv"`);
+        return res.status(200).send(csv);
+      }
+
       return res.status(200).json({
         success: true,
         data: {
           business_today: todayKey,
           status,
           open_count: filings.filter((f) => f.status !== 'filed').length,
-          overdue_count: filings.filter((f) => f.status === 'overdue').length,
+          warning_count: warningCount,
+          overdue_count: overdueCount,
           filings,
+        },
+      });
+    }
+
+    if (req.body?.action === 'escalate_overdue') {
+      const { data: openRows, error: openErr } = await supabase
+        .from('commander_ctr_filings')
+        .select('id, business_date, player_key, player_name, total_cash_in, total_cash_out, due_date, filed_at, filed_by_name, bsa_id, notes')
+        .eq('venue_id', venueId)
+        .is('filed_at', null)
+        .order('due_date', { ascending: true })
+        .limit(500);
+      if (openErr) throw openErr;
+
+      const classified = (Array.isArray(openRows) ? openRows : [])
+        .map((r) => {
+          const shaped = shapeCtrFiling(r, todayKey);
+          if (!shaped) return null;
+          const esc = classifyCtrDeadline(shaped.due_date, shaped.filed_at, todayKey);
+          return { ...shaped, ...esc };
+        })
+        .filter(Boolean);
+
+      const actionable = classified.filter(
+        (f) => f.escalation_status === 'warning_day_12' || f.escalation_status === 'overdue_day_15'
+      );
+
+      let existingDescriptions = [];
+      if (actionable.length > 0) {
+        const { data: existingIncidents, error: incReadErr } = await supabase
+          .from('commander_incidents')
+          .select('id, description')
+          .eq('venue_id', venueId)
+          .ilike('description', '%[CTR-ESCALATION:%')
+          .limit(500);
+        if (incReadErr) throw incReadErr;
+        existingDescriptions = (Array.isArray(existingIncidents) ? existingIncidents : [])
+          .map((row) => String(row?.description || ''));
+      }
+
+      const incidentsCreated = [];
+      let skippedExistingCount = 0;
+
+      for (const filing of actionable) {
+        const tag = ctrEscalationTag(filing.id, filing.escalation_status);
+        const alreadyLogged = existingDescriptions.some((d) => d.includes(tag));
+        if (alreadyLogged) {
+          skippedExistingCount += 1;
+          continue;
+        }
+        const isOverdue = filing.escalation_status === 'overdue_day_15';
+        const summaryText = isOverdue
+          ? `CTR Day 15 Overdue Alert: ${filing.player_name} (Business Day ${filing.business_date}, Due ${filing.due_date}, ${filing.days_overdue} Day(s) Overdue). Cash In $${filing.total_cash_in.toFixed(2)} / Cash Out $${filing.total_cash_out.toFixed(2)}. ${tag}`
+          : `CTR Day 12 Warning Alert: ${filing.player_name} (Business Day ${filing.business_date}, Due ${filing.due_date}, ${filing.days_until_due} Day(s) Remaining). Cash In $${filing.total_cash_in.toFixed(2)} / Cash Out $${filing.total_cash_out.toFixed(2)}. ${tag}`;
+
+        const { data: inserted, error: insertErr } = await supabase
+          .from('commander_incidents')
+          .insert({
+            venue_id: Number(venueId),
+            incident_type: 'other',
+            severity: isOverdue ? 'critical' : 'high',
+            incident_status: 'open',
+            follow_up_required: true,
+            reported_by: staff.id != null ? String(staff.id) : null,
+            players_involved: filing.player_name ? [filing.player_name] : [],
+            description: summaryText,
+          })
+          .select('id, severity, description, created_at')
+          .maybeSingle();
+        if (insertErr) throw insertErr;
+        existingDescriptions.push(summaryText);
+        incidentsCreated.push({
+          incident_id: inserted?.id || null,
+          filing_id: filing.id,
+          escalation_status: filing.escalation_status,
+          severity: isOverdue ? 'critical' : 'high',
+        });
+      }
+
+      if (incidentsCreated.length > 0) {
+        await recordStaffAction({
+          staff,
+          req,
+          category: 'admin',
+          action: 'ctr_deadline_escalated',
+          targetType: 'commander_ctr_filings',
+          targetId: String(venueId),
+          targetName: `${incidentsCreated.length} CTR Escalation Alert(s)`,
+          changes: { escalated_count: incidentsCreated.length, skipped_existing_count: skippedExistingCount },
+          message: `Logged ${incidentsCreated.length} CTR Deadline Escalation Alert(s)`,
+          detail: `Business Day ${todayKey}`,
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          business_today: todayKey,
+          warning_count: classified.filter((f) => f.escalation_status === 'warning_day_12').length,
+          overdue_count: classified.filter((f) => f.escalation_status === 'overdue_day_15').length,
+          escalated_count: incidentsCreated.length,
+          skipped_existing_count: skippedExistingCount,
+          incidents_created: incidentsCreated,
         },
       });
     }

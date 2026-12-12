@@ -19,6 +19,7 @@ import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/busin
 import { escapeCsvCell as escapeCSV } from '../../../src/lib/commander/reportExport';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
 
 /**
  * 2026-12-10 route audit (CMD-J): the download name carried the raw
@@ -82,6 +83,7 @@ async function handler(req, res) {
   try {
     const staff = await guardManager(req, res);
     if (!staff) return;
+    if (denyExportPermission(res, staff, 'hendon_mob', 'Hendon Mob Export')) return;
 
     res.setHeader('Cache-Control', 'private, no-store');
 
@@ -128,6 +130,20 @@ async function handler(req, res) {
       targetType: 'tournament',
       targetId: tournament_id,
       metadata: { format: format === 'json' ? 'hendon_mob_json' : 'hendon_mob_csv' },
+      req,
+    });
+
+    await logExportAudit(sb, {
+      venueId: tournament.venue_id,
+      staff,
+      exportType: 'hendon_mob',
+      format: String(format).toLowerCase() === 'json' ? 'json' : 'csv',
+      dateFrom: formatDate(tournament.scheduled_start || tournament.actual_start, venueTimeZone(tournament.poker_venues)) || null,
+      dateTo: formatDate(tournament.scheduled_start || tournament.actual_start, venueTimeZone(tournament.poker_venues)) || null,
+      rowCount: allEntries.length,
+      action: 'export_hendon_mob',
+      targetType: 'tournament',
+      targetId: String(tournament.id || tournament_id),
       req,
     });
 

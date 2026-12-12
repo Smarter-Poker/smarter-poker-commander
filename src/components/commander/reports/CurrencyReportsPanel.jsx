@@ -10,10 +10,11 @@
  * nothing on Close Day; it is listed so it cannot be forgotten.
  */
 import { useState, useEffect, useCallback } from 'react';
-import { Landmark, Loader2 } from 'lucide-react';
+import { Landmark, Loader2, Download, AlertTriangle } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiFailed, apiError, asArray, readJson } from '../../../lib/commander/apiShape';
 import { formatDateKey } from '../../../lib/commander/businessDate';
+import { SatinButton } from '../shared/Satin';
 
 function fmtMoney(v) {
   const n = Number(v);
@@ -47,7 +48,10 @@ export function readCtrFilings(json) {
   if (!Array.isArray(d.filings) || !isCount(d.overdue_count)) return null;
   const filings = asArray(d.filings).filter((f) => f && f.id && f.status !== 'filed')
     .sort((a, b) => (a.status === 'overdue' ? 0 : 1) - (b.status === 'overdue' ? 0 : 1) || String(a.due_date).localeCompare(String(b.due_date)));
-  return { filings, overdue: d.overdue_count, open: filings.length };
+  const warning = isCount(d.warning_count)
+    ? d.warning_count
+    : filings.filter((f) => f.escalation_status === 'warning_day_12').length;
+  return { filings, overdue: d.overdue_count, warning, open: filings.length };
 }
 
 export function currencyReportsDetail(day, open) {
@@ -58,7 +62,9 @@ export function currencyReportsDetail(day, open) {
     `${day.structuring} Structuring ${day.structuring === 1 ? 'Review' : 'Reviews'}`,
   ];
   if (open) {
-    parts.push(open.overdue > 0 ? `${open.overdue} Overdue CTR` : `${open.open} Open CTR`);
+    if (open.overdue > 0) parts.push(`${open.overdue} Overdue CTR`);
+    else if (open.warning > 0) parts.push(`${open.warning} Day 12 Warning CTR`);
+    else parts.push(`${open.open} Open CTR`);
   } else {
     parts.push('CTR Filings Unavailable');
   }
@@ -71,7 +77,8 @@ function FilingRow({ filing, venueId, onFiled }) {
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const overdue = filing.status === 'overdue';
+  const overdue = filing.status === 'overdue' || filing.escalation_status === 'overdue_day_15';
+  const warningDay12 = !overdue && filing.escalation_status === 'warning_day_12';
   const inputId = `ctr-bsa-${filing.id}`;
   const notesId = `ctr-notes-${filing.id}`;
 
@@ -101,16 +108,39 @@ function FilingRow({ filing, venueId, onFiled }) {
   return (
     <div
       data-ctr-filing={filing.status}
-      className={`px-3 py-2.5 rounded-lg border ${overdue ? 'bg-[#EF4444]/10 border-[#EF4444]/35' : 'bg-[#040D18] border-[#445E77]/60'}`}
+      data-ctr-escalation={filing.escalation_status || (overdue ? 'overdue_day_15' : 'on_track')}
+      className={`px-3 py-2.5 rounded-lg border ${
+        overdue
+          ? 'bg-[#EF4444]/10 border-[#EF4444]/35'
+          : warningDay12
+            ? 'bg-[#22D3EE]/10 border-[#22D3EE]/40'
+            : 'bg-[#040D18] border-[#445E77]/60'
+      }`}
     >
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-sm font-semibold text-white truncate">{filing.player_name}</p>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <p className="text-sm font-semibold text-white truncate">{filing.player_name}</p>
+            {overdue && (
+              <span className="text-xs px-2 py-0.5 rounded border font-semibold bg-[#EF4444]/15 text-[#EF4444] border-[#EF4444]/40">
+                Day 15 Overdue
+              </span>
+            )}
+            {warningDay12 && (
+              <span className="text-xs px-2 py-0.5 rounded border font-semibold bg-[#22D3EE]/15 text-[#22D3EE] border-[#22D3EE]/40">
+                Day 12 Warning
+              </span>
+            )}
+          </div>
           <p className="text-xs text-[#BDD0E2]">
             Business Day {fmtDay(filing.business_date)} - In {fmtMoney(filing.total_cash_in)} / Out {fmtMoney(filing.total_cash_out)}
           </p>
           <p className={`text-xs font-semibold ${overdue ? 'text-[#EF4444]' : 'text-[#22D3EE]'}`}>
-            {overdue ? `Overdue Since ${fmtDay(filing.due_date)}` : `Due ${fmtDay(filing.due_date)}`}
+            {overdue
+              ? `Overdue Since ${fmtDay(filing.due_date)}`
+              : warningDay12 && typeof filing.days_until_due === 'number'
+                ? (filing.days_until_due === 0 ? `Due Today (${fmtDay(filing.due_date)})` : `Due ${fmtDay(filing.due_date)} (${filing.days_until_due} Days Left)`)
+                : `Due ${fmtDay(filing.due_date)}`}
           </p>
         </div>
         {!editing && (
@@ -185,6 +215,10 @@ export default function CurrencyReportsPanel({ venueId, date = 'today', variant 
   const [day, setDay] = useState(null);
   const [open, setOpen] = useState(null);
   const [reload, setReload] = useState(0);
+  const [exportingFormat, setExportingFormat] = useState('');
+  const [escalating, setEscalating] = useState(false);
+  const [actionNotice, setActionNotice] = useState('');
+  const [actionError, setActionError] = useState('');
 
   const load = useCallback(async (signal) => {
     if (!venueId) return;
@@ -216,7 +250,70 @@ export default function CurrencyReportsPanel({ venueId, date = 'today', variant 
 
   const refresh = () => setReload((n) => n + 1);
   const filings = open ? open.filings : [];
+  const hasEscalations = Boolean(open && (open.overdue > 0 || open.warning > 0));
   const attention = !day || !open || day.ctr > 0 || day.structuring > 0 || filings.length > 0;
+
+  const handleFincenExport = async (fmt) => {
+    if (!venueId || exportingFormat) return;
+    setExportingFormat(fmt);
+    setActionNotice('');
+    setActionError('');
+    try {
+      const res = await commanderFetch(
+        `/api/commander/reports/ctr-filings?venue_id=${encodeURIComponent(venueId)}&status=open&format=${encodeURIComponent(fmt)}`
+      );
+      if (!res.ok) {
+        const errJson = await readJson(res).catch(() => null);
+        setActionError(apiError(res, errJson, 'FinCEN Batch Export'));
+        return;
+      }
+      const text = await res.text();
+      const isXml = fmt === 'fincen-xml';
+      const blob = new Blob([isXml ? text : `\uFEFF${text}`], {
+        type: isXml ? 'application/xml;charset=utf-8;' : 'text/csv;charset=utf-8;',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = isXml ? 'fincen-ctr-batch.xml' : 'fincen-ctr-batch.csv';
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 1000);
+      setActionNotice(isXml ? 'FinCEN CTR XML Exported' : 'FinCEN CTR CSV Exported');
+    } catch {
+      setActionError('Could Not Export FinCEN CTR Batch');
+    } finally {
+      setExportingFormat('');
+    }
+  };
+
+  const handleEscalateOverdue = async () => {
+    if (!venueId || escalating) return;
+    setEscalating(true);
+    setActionNotice('');
+    setActionError('');
+    try {
+      const res = await commanderFetch('/api/commander/reports/ctr-filings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, action: 'escalate_overdue' }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setActionError(apiError(res, json, 'CTR Escalation Alerts'));
+        return;
+      }
+      const d = apiData(json);
+      const created = Number(d.escalated_count) || 0;
+      setActionNotice(created > 0 ? 'CTR Escalation Alerts Logged' : 'CTR Escalation Alerts Already Logged');
+    } catch {
+      setActionError('Could Not Log CTR Escalation Alerts');
+    } finally {
+      setEscalating(false);
+    }
+  };
 
   if (variant === 'checklist') {
     return (
@@ -293,7 +390,47 @@ export default function CurrencyReportsPanel({ venueId, date = 'today', variant 
         <p className="text-sm text-[#BDD0E2]">No Player Reached $3,000 Cash In Or Cash Out This Day</p>
       )}
       <div className="space-y-1.5">
-        <p className="text-xs font-semibold text-[#BDD0E2]">CTR Filings Not Yet Recorded</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-semibold text-[#BDD0E2]">CTR Filings Not Yet Recorded</p>
+          {!loading && open && (
+            <div className="flex flex-wrap items-center gap-2">
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                disabled={Boolean(exportingFormat) || filings.length === 0}
+                onClick={() => handleFincenExport('fincen-csv')}
+              >
+                {exportingFormat === 'fincen-csv' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                FinCEN CSV
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                disabled={Boolean(exportingFormat) || filings.length === 0}
+                onClick={() => handleFincenExport('fincen-xml')}
+              >
+                {exportingFormat === 'fincen-xml' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                FinCEN XML
+              </SatinButton>
+              {hasEscalations && (
+                <SatinButton
+                  variant="danger"
+                  size="sm"
+                  className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                  disabled={escalating}
+                  onClick={handleEscalateOverdue}
+                >
+                  {escalating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <AlertTriangle className="w-3.5 h-3.5" />}
+                  Log Escalation Alerts
+                </SatinButton>
+              )}
+            </div>
+          )}
+        </div>
+        {actionNotice && <p role="status" className="text-xs font-semibold text-[#5AA9FF]">{actionNotice}</p>}
+        {actionError && <p role="alert" className="text-xs font-semibold text-[#EF4444]">{actionError}</p>}
         {loading ? null : !open ? (
           <p className="text-sm text-[#BDD0E2]">Unavailable</p>
         ) : filings.length === 0 ? (

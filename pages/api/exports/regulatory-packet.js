@@ -33,6 +33,15 @@ import { createServerTimer, redactRecordPii } from '../../../src/lib/commander/c
 import { buildZipArchive } from '../../../src/lib/commander/zipBuilder';
 import { buildComplianceSummary, evaluateTitle31DailyCash } from '../../../src/lib/commander/complianceGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import {
+  AUDIT_RETENTION_POLICY,
+  summarizeErasureTombstones,
+  resolveWitnessSigningSecret,
+  buildAuditChainWitness,
+  computeAnchorChainDigest,
+  readVenueAuditAnchors,
+} from '../../../src/lib/commander/auditWitness';
+import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
 
 let _supabase = null;
 function getSupabase() {
@@ -95,6 +104,7 @@ export default async function handler(req, res) {
 
     const staff = await guardManager(req, res);
     if (!staff) return;
+    if (denyExportPermission(res, staff, 'regulatory_packet', 'Regulatory Compliance Packet Export')) return;
 
     const venueId = Number(staff.venue_id);
     if (!Number.isInteger(venueId) || venueId <= 0) {
@@ -118,7 +128,7 @@ export default async function handler(req, res) {
       .then((r) => ({ data: r.rows, truncated: r.truncated, error: null }))
       .catch((error) => ({ data: null, truncated: false, error: error || new Error('read failed') }));
 
-    const [cashRes, auditRes, settingsRes, incidentRes, tournamentsRes] = await timer.time('db', () =>
+    const [cashRes, auditRes, settingsRes, incidentRes, tournamentsRes, anchorRes] = await timer.time('db', () =>
       Promise.all([
         paged(() => supabase
           .from('commander_cash_transactions')
@@ -128,7 +138,7 @@ export default async function handler(req, res) {
           .lt('created_at', range.end)),
         paged(() => supabase
           .from('commander_audit_logs')
-          .select('id, action, action_category, target_type, target_id, actor_type, staff_id, metadata, created_at')
+          .select('id, chain_seq, prev_hash, entry_hash, action, action_category, target_type, target_id, actor_type, staff_id, metadata, created_at')
           .eq('venue_id', venueId)
           .gte('created_at', range.start)
           .lt('created_at', range.end)),
@@ -148,8 +158,14 @@ export default async function handler(req, res) {
           .from('commander_tournaments')
           .select('id, name, buyin_amount')
           .eq('venue_id', venueId)),
+        readVenueAuditAnchors(supabase, venueId)
+          .then((r) => ({ data: r.rows, error: null }))
+          .catch((error) => ({ data: [], error })),
       ])
     );
+    if (anchorRes.error) {
+      console.warn('[regulatory-packet] Audit anchors read warning:', anchorRes.error?.message || anchorRes.error);
+    }
     if (cashRes.data) sortRows(cashRes.data, [['created_at', 'asc'], ['id', 'asc']]);
     if (auditRes.data) sortRows(auditRes.data, [['created_at', 'asc'], ['id', 'asc']]);
 
@@ -243,6 +259,16 @@ export default async function handler(req, res) {
       : [];
     const auditRows = auditRes.data || [];
     const incidents = incidentRes.data || [];
+    const erasureTombstones = summarizeErasureTombstones(auditRows);
+    const signingSecret = resolveWitnessSigningSecret();
+    const chainWitness = signingSecret
+      ? buildAuditChainWitness({ venueId, anchors: anchorRes.data || [], signingSecret })
+      : {
+          ...computeAnchorChainDigest(venueId, anchorRes.data || []),
+          signed: false,
+          signature: null,
+          signature_status: 'signing_secret_unconfigured',
+        };
 
     const complianceThresholds = buildComplianceSummary({
       venueId,
@@ -284,6 +310,7 @@ export default async function handler(req, res) {
       { name: '05-audit-trail.json', content: JSON.stringify(auditRows, null, 2) },
       { name: '06-incidents.json', content: JSON.stringify(incidents, null, 2) },
       { name: '07-tournament-payouts-w2g.json', content: JSON.stringify(tournamentPayoutRows, null, 2) },
+      { name: '08-audit-retention-and-witness.json', content: JSON.stringify({ retention_policy: AUDIT_RETENTION_POLICY, erasure_tombstones: erasureTombstones, chain_witness: chainWitness }, null, 2) },
       { name: 'compliance-thresholds.json', content: JSON.stringify(complianceThresholds, null, 2) },
     ];
 
@@ -301,6 +328,25 @@ export default async function handler(req, res) {
       packet_sha256: packetDigest,
       files: manifestHashes,
     };
+
+    await logExportAudit(supabase, {
+      venueId,
+      staff,
+      exportType: 'regulatory_packet',
+      format: format === 'zip' ? 'zip' : 'json',
+      dateFrom: requestedDate,
+      dateTo: requestedDate,
+      rowCount: cashRows.length + auditRows.length + tournamentPayoutRows.length,
+      action: 'export_regulatory_packet',
+      targetType: 'regulatory_packet',
+      targetId: requestedDate,
+      metadata: {
+        packet_sha256: packetDigest,
+        tombstone_count: erasureTombstones.count,
+        witness_merkle_root: chainWitness.merkle_root,
+      },
+      req,
+    });
 
     if (format === 'zip') {
       const zipBuffer = buildZipArchive([
@@ -327,6 +373,9 @@ export default async function handler(req, res) {
         title31_flags: title31Flags,
         compliance_thresholds: complianceThresholds,
         audit_events_count: auditRows.length,
+        retention_policy: AUDIT_RETENTION_POLICY,
+        erasure_tombstones: erasureTombstones,
+        chain_witness: chainWitness,
       },
     });
   } catch (err) {
