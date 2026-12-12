@@ -29,11 +29,23 @@
 }
 
 html, body { background-color: var(--sd-ink); }
-body.cmd-sd {
-  background:
-    radial-gradient(ellipse at 50% -10%, #12304f 0, transparent 55%),
-    var(--sd-ink);
-  background-attachment: fixed;
+/* The top glow stays put while the page scrolls, as it always has, but on its
+   own fixed layer instead of `background-attachment: fixed`. A fixed body
+   background makes Chromium repaint the whole page on every wheel-scroll
+   frame; at 5x CPU on a 768x1024 tablet the median was 57% long frames on
+   Members and 29% on Tables, and with this layer 6% and 10%
+   (tests/e2e/tablet-scroll.spec.ts, docs/changelog/2026-12-11-lane-h-device-a11y-weight.md).
+   The canvas (html) carries the ink; the body is clear so the layer shows. */
+body.cmd-sd { background: transparent; }
+@media screen {
+  body.cmd-sd::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: radial-gradient(ellipse at 50% -10%, #12304f 0, transparent 55%);
+  }
 }
 
 /* ── Type ────────────────────────────────────────────────────────────── */
