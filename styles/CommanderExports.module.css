@@ -102,7 +102,7 @@
   place-items: center;
   width: 2.2rem;
   height: 2.2rem;
-  border: 1px solid #5d9be0;
+  border: 1px solid #1054ae;
   border-radius: 50%;
   background-image: var(--sd-cobalt);
   box-shadow: var(--sd-key-depth);
@@ -167,7 +167,7 @@
   font-size: .88rem;
   font-weight: 700;
 }
-.choice.choice[aria-pressed="true"] { color: #fff; background-image: var(--sd-cobalt); border-color: #5d9be0; }
+.choice.choice[aria-pressed="true"] { color: #fff; background-image: var(--sd-cobalt); border-color: #1054ae; }
 .summary {
   margin: 0;
   padding: .6rem .75rem;

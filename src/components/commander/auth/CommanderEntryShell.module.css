@@ -1,7 +1,7 @@
 /* The approved World Hub bridge artwork and materials, scoped to entry pages. */
 .shell {
   --entry-ink: #f4f8fc;
-  --entry-link: #69e7fc;
+  --entry-link: #f2f7ff;
   --entry-dim: #c3cfd8;
   color: var(--entry-ink);
   color-scheme: dark;
@@ -372,7 +372,7 @@
   height: 18px;
   margin: 0;
   flex-shrink: 0;
-  accent-color: #129ed2;
+  accent-color: #1054ae;
 }
 
 .divider {
