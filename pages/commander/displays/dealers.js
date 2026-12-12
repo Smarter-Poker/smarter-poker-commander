@@ -20,6 +20,9 @@ import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
+import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
+import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 
 const DOWN_DURATION_MIN = 30;
 const WARN_DOWN_MIN = 25;
@@ -90,7 +93,8 @@ export default function DealerRotationDisplay() {
   const [fetchError, setFetchError] = useState('');
   const [now, setNow] = useClientNow();
   const wakeLockRef = useRef(null);
-  useDisplayHeartbeat({ venueId, currentScreen: 'dealers' });
+  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'dealers' });
+  const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
 
   useEffect(() => {
     try {
@@ -126,7 +130,8 @@ export default function DealerRotationDisplay() {
         const d = apiData(rotJson);
         setRotations(Array.isArray(d.rotations) ? d.rotations : asArray(rotJson.data));
       }
-      setPushString(pushJson?.success ? apiData(pushJson) : null);
+      // A failed read keeps the last good push string on the TV.
+      if (pushJson?.success) setPushString(apiData(pushJson));
 
       if (tableRes?.ok) {
         const tableJson = await tableRes.json().catch(() => null);
@@ -136,7 +141,9 @@ export default function DealerRotationDisplay() {
         }
       }
 
-      setFetchError(dealerJson?.success && rotJson?.success && pushJson?.success ? '' : 'Some Dealer Rotation Data Is Unavailable. Reconnecting.');
+      const complete = dealerJson?.success && rotJson?.success && pushJson?.success;
+      setFetchError(complete ? '' : 'Some Dealer Rotation Data Is Unavailable. Reconnecting.');
+      if (complete) markGood();
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[displays/dealers]', err);
@@ -146,7 +153,7 @@ export default function DealerRotationDisplay() {
       setLoading(false);
     }
     setNow(new Date());
-  }, [venueId, setNow]);
+  }, [venueId, setNow, markGood]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -236,7 +243,7 @@ export default function DealerRotationDisplay() {
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
             </p>
             {minutesUntilNextPush !== null && (
-              <p className="text-sm font-extrabold">
+              <p className="text-lg font-extrabold">
                 {minutesUntilNextPush === 0
                   ? 'PUSH DUE NOW'
                   : `Next Push In ${minutesUntilNextPush} Min`}
@@ -245,20 +252,21 @@ export default function DealerRotationDisplay() {
           </div>
         </div>
 
-        {fetchError && (
-          <div className="bg-[#EF4444]/15 border-b border-[#EF4444]/40 px-6 py-2 flex items-center justify-center gap-2 text-sm font-bold text-white flex-shrink-0">
+        {/* After the first good board a failed refresh keeps the board and shows the freshness note instead. */}
+        {fetchError && !boardLoaded && (
+          <div className="bg-[#3A1420] border-b border-[#EF4444]/40 px-6 py-2 flex items-center justify-center gap-2 text-lg font-bold text-white flex-shrink-0">
             <AlertTriangle className="w-4 h-4 text-[#EF4444]" /> {fetchError}
           </div>
         )}
 
         {(onDeck.length > 0 || pushSlots.length > 0) && (
           <div className="cmd-device-band bg-[#0A1829] border-b border-[#445E77]/60 px-4 sm:px-8 py-3 flex items-center gap-3 overflow-x-auto flex-shrink-0" aria-label="Dealer Push String">
-            <span className="text-xs font-extrabold text-[#86DAFF] shrink-0">Push String</span>
-            {onDeck[0] && <span className="px-3 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-sm font-bold whitespace-nowrap">On Deck: {onDeck[0].name}</span>}
+            <span className="text-lg font-extrabold text-[#86DAFF] shrink-0">Push String</span>
+            {onDeck[0] && <span className="px-3 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-lg font-bold whitespace-nowrap">On Deck: {onDeck[0].name}</span>}
             {pushSlots.map(slot => (
               <span key={slot.table_id} className="inline-flex items-center gap-2 shrink-0">
                 <ArrowRight className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
-                <span className="px-3 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-sm font-bold">
+                <span className="px-3 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-lg font-bold">
                   T{slot.table_number} · {slot.dealer_name || 'Unassigned'}
                 </span>
               </span>
@@ -276,7 +284,7 @@ export default function DealerRotationDisplay() {
             <>
               {/* LEFT: Currently Dealing */}
               <div className="md:flex-1 cmd-tv-panel m-3 p-4 sm:p-6 md:overflow-y-auto">
-                <h2 className="text-lg font-bold text-[#BDD0E2] uppercase tracking-[0.2em] mb-4 flex items-center gap-2">
+                <h2 className="text-lg font-bold text-[#DCE8F5] uppercase tracking-[0.2em] mb-4 flex items-center gap-2">
                   <Clock className="w-5 h-5 text-[#86DAFF]" /> At Tables ({dealing.length})
                 </h2>
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -304,13 +312,13 @@ export default function DealerRotationDisplay() {
                         </div>
                         <div className="min-w-0 flex-1">
                           <p className="text-2xl font-bold text-white truncate">{d.name}</p>
-                          <p className="text-sm font-semibold text-[#BDD0E2] truncate">
+                          <p className="text-lg font-semibold text-[#DCE8F5] truncate">
                             {d.game_type}{d.stakes ? ` ${d.stakes}` : ''}
                           </p>
                         </div>
                         <div className="text-right shrink-0">
                           {isOverdue ? (
-                            <span className="inline-block px-3 py-1 rounded-lg bg-[#EF4444] text-white text-sm font-black tracking-wide">
+                            <span className="inline-block px-3 py-1 rounded-lg bg-[#EF4444] text-white text-lg font-black tracking-wide">
                               PUSH DUE
                             </span>
                           ) : (
@@ -318,7 +326,7 @@ export default function DealerRotationDisplay() {
                               {elapsedMin}m
                             </p>
                           )}
-                          <p className="text-xs text-[#9FB3C8] font-semibold mt-0.5">
+                          <p className="text-lg text-[#9FB3C8] font-semibold mt-0.5">
                             {isOverdue ? `+${elapsedMin - DOWN_DURATION_MIN}m Over` : `${minsLeft}m Left`}
                           </p>
                         </div>
@@ -335,11 +343,11 @@ export default function DealerRotationDisplay() {
               <div className="w-96 cmd-tv-panel m-3 md:ml-0 p-6 overflow-y-auto flex-shrink-0">
                 {/* On Break */}
                 <div className="mb-8">
-                  <h2 className="text-lg font-bold text-[#BDD0E2] uppercase tracking-[0.2em] mb-3 flex items-center gap-2">
+                  <h2 className="text-lg font-bold text-[#DCE8F5] uppercase tracking-[0.2em] mb-3 flex items-center gap-2">
                     <Coffee className="w-5 h-5 text-[#22D3EE]" /> On Break ({onBreak.length})
                   </h2>
                   {onBreak.length === 0 ? (
-                    <p className="text-[#9FB3C8] text-sm">No Dealers On Break</p>
+                    <p className="text-[#DCE8F5] text-lg">No Dealers On Break</p>
                   ) : (
                     <div className="space-y-2.5">
                       {onBreak.map(d => {
@@ -349,11 +357,11 @@ export default function DealerRotationDisplay() {
                         return (
                           <div key={d.id} className="bg-[#22D3EE]/12 border border-[#22D3EE]/40 rounded-xl p-3.5 flex items-center gap-3 break-pulse">
                             <div className="w-10 h-10 rounded-full bg-[#22D3EE]/20 flex items-center justify-center shrink-0">
-                              <span className="text-base font-black text-[#22D3EE]">B</span>
+                              <span className="text-lg font-black text-[#22D3EE]">B</span>
                             </div>
                             <div className="min-w-0 flex-1">
                               <p className="text-lg font-bold text-white truncate">{d.name}</p>
-                              <p className="text-xs font-semibold text-[#22D3EE]">
+                              <p className="text-lg font-semibold text-[#22D3EE]">
                                 {breakMin !== null ? `On Break · ${breakMin}m` : 'On Break'}
                               </p>
                             </div>
@@ -366,21 +374,21 @@ export default function DealerRotationDisplay() {
 
                 {/* Standby */}
                 <div>
-                  <h2 className="text-lg font-bold text-[#BDD0E2] uppercase tracking-[0.2em] mb-3 flex items-center gap-2">
+                  <h2 className="text-lg font-bold text-[#DCE8F5] uppercase tracking-[0.2em] mb-3 flex items-center gap-2">
                     <Users className="w-5 h-5 text-[#5AA9FF]" /> Standby ({standby.length})
                   </h2>
                   {standby.length === 0 ? (
-                    <p className="text-[#9FB3C8] text-sm">No Dealers On Standby</p>
+                    <p className="text-[#DCE8F5] text-lg">No Dealers On Standby</p>
                   ) : (
                     <div className="space-y-2">
                       {standby.map((d, idx) => (
                         <div key={d.id} className="cmd-tv-row rounded-xl p-3.5 flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2.5 min-w-0">
                             <div className="w-2.5 h-2.5 rounded-full bg-[#0C55C0] shrink-0" />
-                            <p className="text-lg font-semibold text-white/90 truncate">{d.name}</p>
+                            <p className="text-lg font-semibold text-white truncate">{d.name}</p>
                           </div>
                           {idx === 0 && (
-                            <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#5AA9FF]/20 text-[#5AA9FF] shrink-0">
+                            <span className="text-lg font-bold px-2 py-0.5 rounded-full bg-[#5AA9FF]/20 text-[#9CCBFF] shrink-0">
                               Next Up
                             </span>
                           )}
@@ -399,7 +407,7 @@ export default function DealerRotationDisplay() {
           <DealerTicker
             accentColor="#22D3EE"
             bgColor="#000"
-            fontSize={18}
+            fontSize={22}
             borderColor="rgba(255,255,255,0.1)"
             speed={50}
             showBorder={true}
@@ -408,10 +416,12 @@ export default function DealerRotationDisplay() {
 
         {/* Footer */}
         <div className="border-t border-white/10 px-8 py-2 flex items-center justify-between flex-shrink-0">
-          <p className="text-sm text-white/30">Rotation Schedule Managed From Floor Manager Tablet</p>
-          <p className="text-white/25 text-xs tracking-wider">Powered By Smarter.Poker</p>
+          <p className="text-lg text-[#BDD0E2]">Rotation Schedule Managed From Floor Manager Tablet</p>
+          <p className="text-[#9FB3C8] text-lg tracking-wider">Powered By Smarter.Poker</p>
         </div>
       </div>
+      <TvStaleNote label={staleLabel} />
+      <TvDimOverlay config={deviceConfig} />
     </>
   );
 

@@ -736,7 +736,7 @@ export default function FloorCalls() {
         {/* ── Filters (active tab only) ────────────────── */}
         {tab === 'active' && (
           <details style={{ padding: '10px 16px', background: '#102438', borderBottom: '1px solid #344e65' }}>
-            <summary style={{ cursor: 'pointer', fontWeight: 650 }}>Filter Calls{priorityFilter !== 'all' || reasonFilter !== 'all' ? ' (active)' : ''}</summary>
+            <summary style={{ cursor: 'pointer', fontWeight: 650, minHeight: 44, display: 'flex', alignItems: 'center' }}>Filter Calls{priorityFilter !== 'all' || reasonFilter !== 'all' ? ' (Active)' : ''}</summary>
           <div style={{ padding: '10px 16px 6px', display: 'flex', flexDirection: 'column', gap: 8 }}>
             {/* Priority filter pills */}
             <div style={{ display: 'flex', gap: 6, overflowX: 'auto', flexWrap: 'nowrap' }}>
@@ -752,7 +752,7 @@ export default function FloorCalls() {
                   key={p.key}
                   onClick={() => setPriorityFilter(p.key)}
                   style={{
-                    padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 700,
+                    minHeight: 44, padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 700,
                     background: priorityFilter === p.key ? p.color : '#0A1829',
                     color: priorityFilter === p.key ? (p.key === 'high' ? '#040D18' : '#fff') : '#BDD0E2',
                     border: `1px solid ${priorityFilter === p.key ? p.color : '#2A4560'}`,

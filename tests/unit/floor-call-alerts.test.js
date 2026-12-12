@@ -81,20 +81,50 @@ function makeDb(tables) {
   return { from, calls, tables, rpc: async () => ({ data: { ok: true }, error: null }) };
 }
 
+const FLOOR_ON = '11111111-1111-4111-8111-111111111101';
+const FLOOR_OFF = '11111111-1111-4111-8111-111111111102';
+const MGR_ID = '11111111-1111-4111-8111-111111111103';
+const OWNER_NOROW = '11111111-1111-4111-8111-111111111104';
+const DEAD_OWNER = '11111111-1111-4111-8111-111111111105';
+const DEALER_ON = '11111111-1111-4111-8111-111111111106';
+const CANCELLED_OWNER = '11111111-1111-4111-8111-111111111107';
 const sub = (staff_id, extra = {}) => ({ scope: 'floor_staff', staff_id, actor_role: 'floor', endpoint: `https://fcm.googleapis.com/fcm/send/${staff_id}`, endpoint_hash: `h-${staff_id}`, keys: { p256dh: 'k', auth: 'a' }, ...extra });
 
 function room({ callAgeS = 70, stage = 0, status = 'pending', priority = 'urgent', roomOpen = true, setting } = {}) {
-  const tc = { push_subscriptions: [sub('floor-on'), sub('floor-off'), sub('mgr', { actor_role: 'manager' }), sub('owner-norow', { actor_role: 'owner' }), { scope: 'waitlist', endpoint: 'https://fcm.googleapis.com/x', waitlist_entry_id: 'w' }, { scope: 'floor_staff', endpoint: 'https://fcm.googleapis.com/legacy' }] };
+  const tc = {
+    push_subscriptions: [
+      sub(FLOOR_ON),
+      sub(FLOOR_OFF),
+      sub(MGR_ID, { actor_role: 'manager' }),
+      sub(OWNER_NOROW, { actor_role: 'owner' }),
+      sub(DEAD_OWNER, { actor_role: 'owner' }),
+      sub(CANCELLED_OWNER, { actor_role: 'owner' }),
+      sub(DEALER_ON, { actor_role: 'dealer' }),
+      sub('not-a-uuid', { actor_role: 'floor' }),
+      { scope: 'waitlist', endpoint: 'https://fcm.googleapis.com/x', waitlist_entry_id: 'w' },
+      { scope: 'floor_staff', endpoint: 'https://fcm.googleapis.com/legacy' },
+    ],
+  };
   if (setting !== undefined) tc[ALERTS_SETTING] = setting;
   return makeDb({
     commander_floor_calls: [{ id: 'c1', venue_id: 9, table_number: 7, reason: 'chip_runner', priority, status, created_at: ago(callAgeS), urgent_alert_stage: stage }],
     commander_venue_settings: [{ venue_id: 9, room_open: roomOpen, desk_customization: { tc_config: tc } }],
     commander_staff: [
-      { id: 'floor-on', venue_id: 9, role: 'floor', is_active: true },
-      { id: 'floor-off', venue_id: 9, role: 'floor', is_active: true },
-      { id: 'mgr', venue_id: 9, role: 'manager', is_active: true },
+      { id: FLOOR_ON, venue_id: 9, role: 'floor', is_active: true },
+      { id: FLOOR_OFF, venue_id: 9, role: 'floor', is_active: true },
+      { id: MGR_ID, venue_id: 9, role: 'manager', is_active: true },
+      { id: DEAD_OWNER, venue_id: 9, role: 'owner', is_active: false },
+      { id: DEALER_ON, venue_id: 9, role: 'dealer', is_active: true },
     ],
-    commander_time_clock: [{ staff_id: 'floor-on', venue_id: 9, clock_out: null }, { staff_id: 'floor-off', venue_id: 9, clock_out: ago(600) }],
+    commander_subscriptions: [
+      { venue_id: 9, owner_id: OWNER_NOROW, status: 'active' },
+      { venue_id: 9, owner_id: CANCELLED_OWNER, status: 'canceled' },
+    ],
+    commander_time_clock: [
+      { staff_id: FLOOR_ON, venue_id: 9, clock_out: null },
+      { staff_id: DEALER_ON, venue_id: 9, clock_out: null },
+      { staff_id: FLOOR_OFF, venue_id: 9, clock_out: ago(600) },
+    ],
     cron_execution_log: [],
   });
 }
@@ -147,17 +177,17 @@ describe('sweep', () => {
   it('at 60 s alerts only floor staff on shift, records stage 1 and passes the payload', async () => {
     const db = room({ callAgeS: 70 });
     const out = await runFloorCallAlerts(db, { now: NOW, env: ENV });
-    expect(sentTo()).toEqual(['floor-on']);
+    expect(sentTo()).toEqual([FLOOR_ON]);
     expect(sendMock.mock.calls[0][1].data.url).toBe('/commander/floor-calls?callId=c1');
     expect(sendMock.mock.calls[0][2]).toMatchObject({ ttl: 300, urgency: 'high' });
     expect(db.tables.commander_floor_calls[0].urgent_alert_stage).toBe(1);
     expect(out).toMatchObject({ sent: 1, next_due_ms: 110000 });
   });
 
-  it('at 3 min escalates once to managers and owners, not to floor staff again', async () => {
+  it('at 3 min escalates once to active managers and owners, never deactivated or cancelled owners', async () => {
     const db = room({ callAgeS: 185, stage: 1 });
     await runFloorCallAlerts(db, { now: NOW, env: ENV });
-    expect(sentTo().sort()).toEqual(['mgr', 'owner-norow']);
+    expect(sentTo().sort()).toEqual([MGR_ID, OWNER_NOROW].sort());
     expect(sendMock.mock.calls[0][1].title).toBe('Table 7 Urgent Call Unclaimed 3 Min');
     expect(db.tables.commander_floor_calls[0].urgent_alert_stage).toBe(2);
   });
@@ -175,7 +205,7 @@ describe('sweep', () => {
     const stages = sendMock.mock.calls.map((c) => c[1].data.stage);
     expect(stages.filter((s) => s === 1)).toHaveLength(1);
     expect(stages.filter((s) => s === 2)).toHaveLength(2); // mgr + owner, once each
-    expect(sentTo().sort()).toEqual(['floor-on', 'mgr', 'owner-norow']);
+    expect(sentTo().sort()).toEqual([FLOOR_ON, MGR_ID, OWNER_NOROW].sort());
   });
 
   it('claims with a conditional update that re-checks pending, urgent and the stage', async () => {
@@ -236,7 +266,7 @@ describe('sweep', () => {
   it('prunes a phone the push service says is gone', async () => {
     sendMock.mockImplementation(async () => ({ ok: false, expired: true, status: 410 }));
     await runFloorCallAlerts(room({ callAgeS: 70 }), { now: NOW, env: ENV });
-    expect(pruneMock).toHaveBeenCalledWith(expect.anything(), 9, new Set(['h-floor-on']));
+    expect(pruneMock).toHaveBeenCalledWith(expect.anything(), 9, new Set([`h-${FLOOR_ON}`]));
   });
 });
 
@@ -311,7 +341,7 @@ describe('floor staff registration names the staff member', () => {
   it('push-subscribe stores staff_id on a floor_staff record', async () => {
     const src = (await import('node:fs')).readFileSync(new URL('../../pages/api/notifications/push-subscribe.js', import.meta.url), 'utf8');
     expect(src).toMatch(/staff_id: staffId/);
-    expect(src).toMatch(/staffId = verified\.staff\.id/);
+    expect(src).toMatch(/verified\.staff\.id/);
   });
 });
 

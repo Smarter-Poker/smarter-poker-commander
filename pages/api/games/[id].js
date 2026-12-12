@@ -9,6 +9,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { FLOOR_ERROR_TEXT } from '../../../src/lib/commander/floorErrorMessage';
 
 let _supabase = null;
 function getSupabase() {
@@ -34,7 +35,7 @@ async function closeCashGame(res, game, options = {}) {
       success: false,
       error: {
         code: status === 409 ? 'CLOSE_CONFLICT' : status === 404 ? 'NOT_FOUND' : 'DATABASE_ERROR',
-        message: status < 500 ? error.message : 'Failed To Close Game',
+        message: status < 500 ? (FLOOR_ERROR_TEXT[error.message] || error.message) : 'Failed To Close Game',
       },
     });
   }

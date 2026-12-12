@@ -12,7 +12,7 @@ import { apiData, apiError, apiFailed, asArray, readJson } from '../../../lib/co
 
 const KIND_LABELS = {
   game_opened: 'Game', game_closed: 'Game', dealer_in: 'Dealer', dealer_out: 'Dealer',
-  call_created: 'Floor Call', call_claimed: 'Floor Call', session_started: 'Session', session_ended: 'Session',
+  call_created: 'Floor Call', call_claimed: 'Floor Call', call_resolved: 'Floor Call', session_started: 'Session', session_ended: 'Session',
   transfer_in: 'Must-Move', transfer_out: 'Must-Move', hold_changed: 'Seat Hold',
 };
 

@@ -9,20 +9,28 @@ import { useFocusParam } from '../../../lib/commander/useFocusParam';
  * paint (next/dynamic) because it only matters for those links and the
  * Tables first-load budget has no room for it. Renders nothing.
  */
-export default function TablesDeepLink({ tables, openSeat }) {
+export default function TablesDeepLink({ tables, openSeat, selectTable }) {
   const router = useRouter();
   const opened = useRef(null);
   useEffect(() => {
     if (!router.isReady) return;
     const tableId = typeof router.query.tableId === 'string' ? router.query.tableId : null;
-    const seatNumber = Number(router.query.seat);
-    if (!tableId || !Number.isInteger(seatNumber) || seatNumber < 1) return;
-    const key = `${tableId}:${seatNumber}`;
+    if (!tableId) return;
     const table = (tables || []).find((t) => String(t.id) === tableId);
-    if (!table || opened.current === key) return;
+    if (!table) return;
+    const seatNumber = Number(router.query.seat);
+    if (Number.isInteger(seatNumber) && seatNumber >= 1) {
+      const key = `${tableId}:${seatNumber}`;
+      if (opened.current === key) return;
+      opened.current = key;
+      openSeat({ tableId: table.id, seatNumber });
+      return;
+    }
+    const key = `${tableId}:table`;
+    if (opened.current === key) return;
     opened.current = key;
-    openSeat({ tableId: table.id, seatNumber });
-  }, [router.isReady, router.query.tableId, router.query.seat, tables, openSeat]);
+    if (typeof selectTable === 'function') selectTable(table.id);
+  }, [router.isReady, router.query.tableId, router.query.seat, tables, openSeat, selectTable]);
   useFocusParam();
   return null;
 }

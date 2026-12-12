@@ -22,7 +22,7 @@ import {
   extractIdempotencyKey,
 } from '../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { floorErrorMessage } from '../../../src/lib/commander/floorErrorMessage';
+import { floorRejection } from '../../../src/lib/commander/floorOperationServer';
 
 let _supabase = null;
 function getSupabase() {
@@ -91,16 +91,18 @@ export default async function handler(req, res) {
     const key = idempotencyKey
       ? createHash('sha256').update(String(idempotencyKey)).digest('hex').slice(0, 32)
       : randomUUID();
+    const normalizedGameType = String(game_type || '').trim().toLowerCase().replace(/\s+/g, '_');
     const { data: launch, error } = await supabase.rpc('commander_floor_open', {
       p_venue: venueId, p_key: key, p_game: {
-        launch_interest: true, actor: staff.id, table_id, game_type: game_type.toLowerCase(), stakes, max_players, min_buyin, max_buyin,
+        launch_interest: true, actor: staff.id, table_id, game_type: normalizedGameType, stakes, max_players, min_buyin, max_buyin,
         ...(Array.isArray(req.body.waitlist_ids) ? { waitlist_ids: req.body.waitlist_ids } : {}),
       },
     });
     if (error) {
-      if (/^P04(00|03|04|09)$/.test(error.code)) {
+      const rejected = floorRejection(error, 'LAUNCH_CONFLICT');
+      if (rejected) {
         timer.flush();
-        return res.status(Number(error.code.slice(2))).json({ success: false, error: { code: error.details || 'LAUNCH_CONFLICT', message: floorErrorMessage(error.message) } });
+        return res.status(rejected.status).json({ success: false, error: rejected.error });
       }
       throw error;
     }

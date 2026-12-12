@@ -287,7 +287,7 @@ test('a public room without an open mobile option has a first-party room-view QR
   expect(state.qrRequests).toEqual([]);
 });
 
-test('the TV keeps its queue and last refresh time during a disconnection and recovers', async ({ page, context, baseURL }) => {
+test('the TV keeps its queue and shows how old it is during a disconnection and recovers', async ({ page, context, baseURL }) => {
   await room(page, context, baseURL, [entry('saved', 'Alex Green', games[0], 1)]);
   await page.clock.install();
   await page.goto('/commander/displays/waitlist?venue_id=' + venueId);
@@ -296,14 +296,17 @@ test('the TV keeps its queue and last refresh time during a disconnection and re
   const read = '**/api/commander/waitlist?*';
   await context.route(read, route => route.fulfill({ status: 503, json: { success: false } }));
   await page.clock.fastForward(30001);
-  const alert = page.getByRole('alert').filter({ hasText: /Reconnecting To The Live Waitlist/ });
-  await expect(alert.locator('time')).toHaveAttribute('datetime', /T/);
+  // A loaded board is never covered by an error; the freshness note appears after 90 seconds.
+  await expect(page.getByRole('alert').filter({ hasText: /Reconnecting|Unavailable|Connection/ })).toHaveCount(0);
   await expect(page.getByText('Now Calling')).toHaveCount(0);
   if (!(await player.isVisible())) await page.getByRole('button', { name: 'Previous Page' }).click();
   await expect(player).toBeVisible();
+  const note = page.getByRole('status', { name: 'Board Freshness' });
+  await page.clock.fastForward(70000);
+  await expect(note).toHaveText('Updated 1 Min Ago');
   await context.unroute(read);
-  await alert.getByRole('button', { name: 'Retry' }).click();
-  await expect(alert).toHaveCount(0);
+  await page.clock.fastForward(30001);
+  await expect(note).toHaveCount(0);
 });
 
 test('an open display removes its QR when the eligibility refresh fails', async ({ page, context, baseURL }) => {

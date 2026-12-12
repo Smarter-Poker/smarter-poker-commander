@@ -30,6 +30,9 @@ import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
 import { displayPlayerName, displayRefreshMs } from '../../../src/lib/commander/displayPrivacy';
+import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
+import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
+import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 
 const TvTakeoverOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
@@ -117,7 +120,8 @@ export default function CombinedDisplay() {
   const wakeLockRef = useRef(null);
 
   const { clubName, logoUrl: clubLogoUrl } = useClubBranding();
-  useDisplayHeartbeat({ venueId, currentScreen: rawLayout === 'clock' ? 'clock' : 'combined', tournamentId: clockData?.tournament?.id || null });
+  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: rawLayout === 'clock' ? 'clock' : 'combined', tournamentId: clockData?.tournament?.id || null });
+  const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
 
   // Strip any stray query corruption and normalize panel names.
   // Next.js decodes '+' in query strings to spaces, so split on '+', whitespace, or commas.
@@ -245,19 +249,22 @@ export default function CombinedDisplay() {
         tasks.push(
           commanderFetch(`/api/commander/high-hands?venue_id=${vid}&limit=5`, opts)
             .then(async (res) => {
-              if (!res.ok) { anyError = true; setHighHand(null); setRecentHighHands([]); return; }
+              // A failed read keeps the last good high hand on the TV.
+              if (!res.ok) { anyError = true; return; }
               const json = await res.json().catch(() => null);
               const handFeed = readDisplayHighHand(json);
-              if (!handFeed) anyError = true;
-              setHighHand(handFeed?.current ?? null);
-              setRecentHighHands(handFeed?.recent ?? []);
+              if (!handFeed) { anyError = true; return; }
+              setHighHand(handFeed.current ?? null);
+              setRecentHighHands(handFeed.recent ?? []);
             })
-            .catch(() => { anyError = true; setHighHand(null); setRecentHighHands([]); })
+            .catch(() => { anyError = true; })
         );
       }
 
       await Promise.allSettled(tasks);
+      if (opts.signal?.aborted) return;
       setFetchError(anyError && tasks.length > 0 ? 'Some Display Panels Are Reconnecting...' : '');
+      if (!anyError) markGood();
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[displays/combined]', err);
@@ -266,7 +273,7 @@ export default function CombinedDisplay() {
     } finally {
       setLoading(false);
     }
-  }, [panels, resolvedTournamentId, queryTournament, venueId]);
+  }, [panels, resolvedTournamentId, queryTournament, venueId, markGood]);
 
   // Settings: Show Player Names On Display, Auto Refresh Interval (D-8).
   const [showNames, setShowNames] = useState(true);
@@ -350,7 +357,7 @@ export default function CombinedDisplay() {
         noindex={true}
       />
       <InlineStyle css={`
-        @keyframes pulse-called { 0%, 100% { opacity: 1; } 50% { opacity: 0.65; } }
+        @keyframes pulse-called { 0%, 100% { background-color: rgba(12, 85, 192, 0.45); } 50% { background-color: rgba(12, 85, 192, 0.2); } }
         .called { animation: pulse-called 1.5s ease-in-out infinite; }
       `} />
 
@@ -364,16 +371,16 @@ export default function CombinedDisplay() {
             {clubLogoUrl && (
               <img src={clubLogoUrl} alt={clubName || 'Club Logo'} className="w-7 h-7 rounded-md object-cover bg-white/10" />
             )}
-            <span className="text-base font-extrabold tracking-wider uppercase truncate">
+            <span className="text-lg font-extrabold tracking-wider uppercase truncate">
               {clubName || 'Club Commander'}
             </span>
-            {fetchError && (
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-black/30 px-2.5 py-0.5 rounded-full text-[#86DAFF]">
+            {fetchError && !boardLoaded && (
+              <span className="inline-flex items-center gap-1.5 text-lg font-bold bg-black/30 px-2.5 py-0.5 rounded-full text-[#86DAFF]">
                 <AlertTriangle className="w-3.5 h-3.5 text-[#22D3EE]" /> {fetchError}
               </span>
             )}
           </div>
-          <span className="text-base sm:text-xl font-mono font-bold tabular-nums whitespace-nowrap">
+          <span className="text-lg sm:text-xl font-mono font-bold tabular-nums whitespace-nowrap">
             {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
           </span>
         </div>
@@ -402,7 +409,7 @@ export default function CombinedDisplay() {
                 default:
                   return (
                     <div key={panel} className="cmd-tv-panel flex items-center justify-center">
-                      <p className="text-white/30 uppercase tracking-widest text-sm">{panel}</p>
+                      <p className="text-[#9FB3C8] uppercase tracking-widest text-lg">{panel}</p>
                     </div>
                   );
               }
@@ -413,15 +420,17 @@ export default function CombinedDisplay() {
         {/* Dealer Push/Break + Promo Ticker */}
         <div className="flex-shrink-0">
           <DealerTicker
-            accentColor="#1981EC"
+            accentColor="#86DAFF"
             bgColor="#000"
-            fontSize={16}
+            fontSize={22}
             borderColor="rgba(255,255,255,0.1)"
             speed={50}
             showBorder={true}
           />
         </div>
       </div>
+      <TvStaleNote label={staleLabel} />
+      <TvDimOverlay config={deviceConfig} />
       <TvTakeoverOverlay venueId={venueId} />
     </>
   );
@@ -438,8 +447,8 @@ function ClockPanel({ data, seconds }) {
   if (!data) {
     return (
       <div className="cmd-tv-panel flex flex-col items-center justify-center p-6 text-center">
-        <Clock className="w-12 h-12 text-white/20 mb-3" />
-        <p className="text-2xl text-[#9FB3C8] font-bold">No Active Tournament</p>
+        <Clock className="w-12 h-12 text-[#BDD0E2] mb-3" />
+        <p className="text-2xl text-[#BDD0E2] font-bold">No Active Tournament</p>
       </div>
     );
   }
@@ -451,10 +460,10 @@ function ClockPanel({ data, seconds }) {
 
   return (
     <div className="cmd-tv-panel flex flex-col items-center justify-center p-6 text-center overflow-hidden">
-      <p className="text-sm font-bold text-[#86DAFF] uppercase tracking-[0.2em] mb-1 truncate max-w-full">
+      <p className="text-lg font-bold text-[#B5E8FF] uppercase tracking-[0.2em] mb-1 truncate max-w-full">
         {tournament?.name || 'Tournament Clock'}
       </p>
-      <p className="text-base text-white/60 uppercase tracking-wider mb-1 font-bold">
+      <p className="text-lg text-[#BDD0E2] uppercase tracking-wider mb-1 font-bold">
         {isBreak ? (currentBlind?.label || 'Break') : `Level ${levelNum}`}
       </p>
 
@@ -462,7 +471,7 @@ function ClockPanel({ data, seconds }) {
         <p className="text-2xl font-extrabold text-white mb-2">
           {Number(currentBlind.smallBlind || 0).toLocaleString()} / {Number(currentBlind.bigBlind || 0).toLocaleString()}
           {Number(currentBlind.ante || 0) > 0 && (
-            <span className="text-[#86DAFF] text-lg"> (Ante {Number(currentBlind.ante).toLocaleString()})</span>
+            <span className="text-[#B5E8FF] text-lg"> (Ante {Number(currentBlind.ante).toLocaleString()})</span>
           )}
         </p>
       )}
@@ -473,32 +482,32 @@ function ClockPanel({ data, seconds }) {
 
       <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
         {clock.isPaused && (
-          <span className="inline-flex items-center gap-1.5 px-4 py-1 bg-[#22D3EE]/20 border border-[#22D3EE] text-[#22D3EE] rounded-full text-sm font-extrabold">
+          <span className="inline-flex items-center gap-1.5 px-4 py-1 bg-[#22D3EE]/20 border border-[#22D3EE] text-[#67E8F9] rounded-full text-lg font-extrabold">
             <Pause className="w-4 h-4" /> PAUSED
           </span>
         )}
         {isBreak && (
-          <span className="px-4 py-1 bg-[#22D3EE] rounded-full text-sm font-extrabold text-[#040D18] animate-pulse">
+          <span className="px-4 py-1 bg-[#22D3EE] rounded-full text-lg font-extrabold text-[#040D18] animate-pulse">
             BREAK
           </span>
         )}
       </div>
 
       {currentMessage?.text && (
-        <div className="mt-3 px-4 py-1.5 rounded-lg bg-[#EF4444]/20 border border-[#EF4444]/50 text-sm font-bold text-white max-w-full truncate">
+        <div className="mt-3 px-4 py-1.5 rounded-lg bg-[#EF4444]/20 border border-[#EF4444]/50 text-lg font-bold text-white max-w-full truncate">
           {currentMessage.text}
         </div>
       )}
 
       {nextBlind && (
-        <p className="mt-3 text-sm text-[#BDD0E2]">
+        <p className="mt-3 text-lg text-[#BDD0E2]">
           Next: {nextBlind.isBreak
             ? (nextBlind.label || 'Break')
             : `${Number(nextBlind.smallBlind || 0).toLocaleString()}/${Number(nextBlind.bigBlind || 0).toLocaleString()}${Number(nextBlind.ante || 0) > 0 ? ` (${Number(nextBlind.ante).toLocaleString()})` : ''}`}
         </p>
       )}
 
-      <div className="mt-4 flex flex-wrap justify-center gap-5 text-sm text-[#BDD0E2]">
+      <div className="mt-4 flex flex-wrap justify-center gap-5 text-lg text-[#BDD0E2]">
         <span>Players: <strong className="text-white">{Number(tournament?.players_remaining || 0).toLocaleString()}</strong>{tournament?.current_entries ? ` / ${Number(tournament.current_entries).toLocaleString()}` : ''}</span>
         {Number(tournament?.average_stack || 0) > 0 && (
           <span>Avg Stack: <strong className="text-white">{Number(tournament.average_stack).toLocaleString()}</strong></span>
@@ -534,17 +543,17 @@ function WaitlistPanel({ entries, venueId, showNames = true }) {
     <div className="cmd-tv-panel p-5 overflow-hidden flex flex-col relative">
       <div className="flex items-center justify-between mb-3 flex-shrink-0">
         <div className="flex items-center gap-2">
-          <Users className="w-5 h-5 text-[#86DAFF]" />
-          <h2 className="text-base font-extrabold text-[#86DAFF] uppercase tracking-[0.2em]">Waitlist</h2>
+          <Users className="w-5 h-5 text-[#B5E8FF]" />
+          <h2 className="text-lg font-extrabold text-[#B5E8FF] uppercase tracking-[0.2em]">Waitlist</h2>
         </div>
         {totalPages > 1 && (
-          <span className="text-xs font-bold text-[#BDD0E2]">Page {page + 1}/{totalPages}</span>
+          <span className="text-lg font-bold text-[#BDD0E2]">Page {page + 1}/{totalPages}</span>
         )}
       </div>
 
       {gameList.length === 0 ? (
         <div className="flex-1 flex items-center justify-center">
-          <p className="text-2xl text-[#9FB3C8] font-bold">No Waitlist Players</p>
+          <p className="text-2xl text-[#BDD0E2] font-bold">No Waitlist Players</p>
         </div>
       ) : (
         <div className="space-y-4 flex-1 overflow-hidden">
@@ -553,8 +562,8 @@ function WaitlistPanel({ entries, venueId, showNames = true }) {
             return (
               <div key={game}>
                 <div className="flex items-center justify-between mb-1.5 border-b border-[#445E77]/40 pb-1">
-                  <span className="text-base font-extrabold text-white">{game}</span>
-                  <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#132A42] text-[#86DAFF]">
+                  <span className="text-lg font-extrabold text-white">{game}</span>
+                  <span className="text-lg font-bold px-2 py-0.5 rounded-full bg-[#132A42] text-[#B5E8FF]">
                     {players.length} Waiting
                   </span>
                 </div>
@@ -562,19 +571,19 @@ function WaitlistPanel({ entries, venueId, showNames = true }) {
                   {players.slice(0, 8).map((p, i) => (
                     <div
                       key={p.id || i}
-                      className={`flex items-center gap-2 px-2.5 py-1 rounded-lg ${p.status === 'called' ? 'bg-[#5AA9FF]/25 called' : 'bg-white/[0.03]'}`}
+                      className={`flex items-center gap-2 px-2.5 py-1 rounded-lg ${p.status === 'called' ? 'bg-[#0C55C0]/45 called' : 'bg-white/[0.03]'}`}
                     >
-                      <span className="text-sm font-mono text-white/50 w-5">{i + 1}</span>
-                      <span className={`text-base font-semibold truncate ${p.status === 'called' ? 'text-[#5AA9FF]' : 'text-white/90'}`}>
+                      <span className="text-lg font-mono text-[#DCE8F5] w-5">{i + 1}</span>
+                      <span className={`text-lg font-semibold truncate ${p.status === 'called' ? 'text-white' : 'text-[#DCE8F5]'}`}>
                         {displayPlayerName(p.player_name, showNames)}
                       </span>
                       {p.status === 'called' && (
-                        <span className="ml-auto text-xs text-[#5AA9FF] font-extrabold">SEAT OPEN</span>
+                        <span className="ml-auto text-lg text-[#B5E8FF] font-extrabold">SEAT OPEN</span>
                       )}
                     </div>
                   ))}
                   {overflow > 0 && (
-                    <p className="text-xs font-bold text-[#86DAFF] pl-2 pt-0.5">+{overflow} More Waiting</p>
+                    <p className="text-lg font-bold text-[#B5E8FF] pl-2 pt-0.5">+{overflow} More Waiting</p>
                   )}
                 </div>
               </div>
@@ -589,10 +598,10 @@ function WaitlistPanel({ entries, venueId, showNames = true }) {
             <img src={qrSrc} alt="Scan To Join Waitlist" className="w-11 h-11 block" loading="lazy" />
           </div>
           <div className="min-w-0">
-            <p className="text-xs font-extrabold text-[#22D3EE] uppercase flex items-center gap-1">
+            <p className="text-lg font-extrabold text-[#67E8F9] uppercase flex items-center gap-1">
               <QrCode className="w-3.5 h-3.5" /> Scan To Join
             </p>
-            <p className="text-xs text-[#BDD0E2] truncate">Check In &amp; Join Mobile Waitlist</p>
+            <p className="text-lg text-[#BDD0E2] truncate">Check In &amp; Join Mobile Waitlist</p>
           </div>
         </div>
       )}
@@ -620,15 +629,15 @@ function TablesPanel({ tables }) {
   return (
     <div className="cmd-tv-panel p-5 overflow-hidden flex flex-col">
       <div className="flex items-center justify-between mb-3 flex-shrink-0">
-        <h2 className="text-base font-extrabold text-[#86DAFF] uppercase tracking-[0.2em]">Tables</h2>
+        <h2 className="text-lg font-extrabold text-[#B5E8FF] uppercase tracking-[0.2em]">Tables</h2>
         {totalPages > 1 && (
-          <span className="text-xs font-bold text-[#BDD0E2]">Page {page + 1}/{totalPages}</span>
+          <span className="text-lg font-bold text-[#BDD0E2]">Page {page + 1}/{totalPages}</span>
         )}
       </div>
 
       {active.length === 0 ? (
         <div className="flex-1 flex items-center justify-center">
-          <p className="text-2xl text-[#9FB3C8] font-bold">No Active Tables</p>
+          <p className="text-2xl text-[#BDD0E2] font-bold">No Active Tables</p>
         </div>
       ) : (
         <div className="grid grid-cols-3 gap-2.5 flex-1 content-start">
@@ -652,9 +661,9 @@ function TablesPanel({ tables }) {
                 }`}
               >
                 <p className="text-lg font-extrabold text-white">T{t.table_number}</p>
-                <p className="text-xs text-[#BDD0E2] truncate">{gType}{gStakes ? ` ${gStakes}` : ''}</p>
-                <p className="text-sm font-bold text-white/80 mt-0.5">{seated}/{max}</p>
-                {t.status === 'in_use' && open > 0 && <p className="text-xs text-[#5AA9FF] font-extrabold">{open} OPEN</p>}
+                <p className="text-lg text-[#BDD0E2] truncate">{gType}{gStakes ? ` ${gStakes}` : ''}</p>
+                <p className="text-lg font-bold text-[#DCE8F5] mt-0.5">{seated}/{max}</p>
+                {t.status === 'in_use' && open > 0 && <p className="text-lg text-[#5AA9FF] font-extrabold">{open} OPEN</p>}
               </div>
             );
           })}
@@ -688,22 +697,22 @@ function PromotionsPanel({ promotions }) {
 
   return (
     <div className="cmd-tv-panel p-6 flex flex-col items-center justify-center overflow-hidden text-center">
-      <h2 className="text-base font-extrabold text-[#86DAFF] uppercase tracking-[0.2em] mb-4">Promotions</h2>
+      <h2 className="text-lg font-extrabold text-[#B5E8FF] uppercase tracking-[0.2em] mb-4">Promotions</h2>
       {!promo ? (
-        <p className="text-2xl text-[#9FB3C8] font-bold">No Active Promotions</p>
+        <p className="text-2xl text-[#BDD0E2] font-bold">No Active Promotions</p>
       ) : (
         <div className="max-w-md">
-          <p className="text-sm text-[#22D3EE] font-extrabold uppercase tracking-widest mb-2">
+          <p className="text-lg text-[#67E8F9] font-extrabold uppercase tracking-widest mb-2">
             {typeLabel}
           </p>
           <p className="text-3xl font-black text-white mb-3 leading-tight">{promo.name}</p>
           {prizeDisplay && (
-            <p className="text-5xl font-black text-[#22D3EE] my-2">
+            <p className="text-5xl font-black text-[#67E8F9] my-2">
               {prizeDisplay}
             </p>
           )}
           {promo.description && (
-            <p className="text-base text-[#BDD0E2] mt-3 leading-relaxed">{promo.description}</p>
+            <p className="text-lg text-[#BDD0E2] mt-3 leading-relaxed">{promo.description}</p>
           )}
         </div>
       )}
@@ -720,41 +729,41 @@ function HighHandPanel({ highHand, recent }) {
   return (
     <div className="cmd-tv-panel p-6 flex flex-col items-center justify-center overflow-hidden text-center">
       <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#22D3EE]/15 border border-[#22D3EE]/50 mb-4">
-        <Trophy className="w-5 h-5 text-[#22D3EE]" />
-        <h2 className="text-sm font-extrabold text-[#22D3EE] uppercase tracking-[0.2em]">Live High Hand</h2>
+        <Trophy className="w-5 h-5 text-[#67E8F9]" />
+        <h2 className="text-lg font-extrabold text-[#67E8F9] uppercase tracking-[0.2em]">Live High Hand</h2>
       </div>
 
       {!highHand ? (
-        <p className="text-2xl text-[#9FB3C8] font-bold">No High Hand Posted Yet</p>
+        <p className="text-2xl text-[#BDD0E2] font-bold">No High Hand Posted Yet</p>
       ) : (
         <div className="w-full max-w-md">
           <p className="text-4xl font-black text-white leading-tight mb-2">{handTitle || 'Qualifying Hand'}</p>
           {Number(highHand.prize_amount) > 0 && (
-            <p className="text-5xl font-black text-[#22D3EE] mb-3">
+            <p className="text-5xl font-black text-[#67E8F9] mb-3">
               ${Number(highHand.prize_amount).toLocaleString()}
             </p>
           )}
           <div className="flex flex-wrap items-center justify-center gap-2 text-lg font-bold text-[#F2F7FF]">
             <span>{highHand.player_name || 'Player'}</span>
             {highHand.table_number && (
-              <span className="px-3 py-0.5 rounded-full bg-[#132A42] text-[#86DAFF] text-sm">
+              <span className="px-3 py-0.5 rounded-full bg-[#132A42] text-[#B5E8FF] text-lg">
                 Table {highHand.table_number}
               </span>
             )}
           </div>
           {cards && (
-            <div className="mt-3 inline-block px-4 py-1.5 rounded-lg bg-[#0A1829] border border-[#445E77] font-mono text-lg font-bold text-[#22D3EE]">
+            <div className="mt-3 inline-block px-4 py-1.5 rounded-lg bg-[#0A1829] border border-[#445E77] font-mono text-lg font-bold text-[#67E8F9]">
               {cards}
             </div>
           )}
 
           {asArray(recent).length > 0 && (
             <div className="mt-5 pt-3 border-t border-[#445E77]/40 text-left space-y-1.5">
-              <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Recent Today</p>
+              <p className="text-lg font-bold uppercase tracking-wider text-[#BDD0E2]">Recent Today</p>
               {recent.slice(0, 3).map((h, i) => (
-                <div key={h.id || i} className="flex items-center justify-between text-xs text-[#BDD0E2]">
+                <div key={h.id || i} className="flex items-center justify-between text-lg text-[#BDD0E2]">
                   <span className="truncate pr-2">{stripPaidTag(h.hand_description || h.notes || '') || h.hand_rank} · {h.player_name || 'Player'}</span>
-                  <span className="font-bold text-[#86DAFF] shrink-0">
+                  <span className="font-bold text-[#B5E8FF] shrink-0">
                     {Number(h.prize_amount) > 0 ? `$${Number(h.prize_amount).toLocaleString()}` : (h.table_number ? `T${h.table_number}` : '')}
                   </span>
                 </div>

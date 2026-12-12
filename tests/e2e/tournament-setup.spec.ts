@@ -73,10 +73,10 @@ test('compare structures and schedule one reviewed event even when its screen ne
     await review.getByRole('button', { name: 'Edit Registration Closes' }).click();
     await dialog.getByLabel(/Close Registration After Level/).fill('2');
     await dialog.getByRole('button', { name: 'Review Tournament' }).click();
-    await expect(review.getByText(/After Level 2 .*40 min/)).toBeVisible();
+    await expect(review.getByText(/After Level 2 .*40 Min/)).toBeVisible();
     expect(created).toHaveLength(0);
     await review.getByRole('button', { name: 'Schedule Tournament' }).click();
-    await expect(review.getByRole('alert')).toContainText('Event scheduled');
+    await expect(review.getByRole('alert')).toContainText('Event Scheduled');
     await review.getByRole('button', { name: 'Retry Screen Assignment' }).click();
     await expect(page.getByRole('button', { name: 'Open TD Console' })).toBeVisible();
     expect(created).toHaveLength(1);

@@ -20,6 +20,9 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { OPEN_TABLE_STATUSES, LIVE_SESSION_STATUSES, LIVE_WAITLIST_STATUSES } from '../../../src/lib/commander/roomClear';
 import { buildCloseoutChecklist, LIVE_GAME_STATUSES, OPEN_CALL_STATUSES } from '../../../src/lib/commander/floorRecords';
+import { readDeviceCredentialVersion, DEVICE_CREDENTIAL_TTL_MS } from '../../../src/lib/commander/deviceCredential';
+
+const PAIRED_TABLET_RE = /^paired-\d+-table-\d+-v(\d+)-(\d+)$/;
 
 let _supabase = null;
 function getSupabase() {
@@ -66,10 +69,11 @@ export default async function handler(req, res) {
 
     const sb = getSupabase();
     const unavailable = [];
-    const [openTables, games, sessions, waitlist, floorCalls, allTables, tablets] = await Promise.all([
+    const now = Date.now();
+    const [allTables, games, sessions, waitlist, floorCalls, rawTablets, credVersion] = await Promise.all([
       read('open_tables', unavailable, () => sb.from('commander_tables')
-        .select('id, table_number, mode, game_type, stakes')
-        .eq('venue_id', venueId).in('status', OPEN_TABLE_STATUSES).limit(READ_LIMIT)),
+        .select('id, table_number, status, mode, game_type, stakes, features')
+        .eq('venue_id', venueId).limit(READ_LIMIT)),
       read('must_move', unavailable, () => sb.from('commander_games')
         .select('id, table_id, game_type, stakes, status, is_must_move')
         .eq('venue_id', venueId).in('status', LIVE_GAME_STATUSES).limit(READ_LIMIT)),
@@ -82,16 +86,30 @@ export default async function handler(req, res) {
       read('floor_calls', unavailable, () => sb.from('commander_floor_calls')
         .select('id, table_number, reason, status')
         .eq('venue_id', venueId).in('status', OPEN_CALL_STATUSES).limit(READ_LIMIT)),
-      read('held_seats', unavailable, () => sb.from('commander_tables')
-        .select('id, table_number, features')
-        .eq('venue_id', venueId).limit(READ_LIMIT)),
       read('tablets_online', unavailable, () => sb.from('commander_table_displays')
         .select('device_id, device_name, last_heartbeat')
         .eq('venue_id', venueId).eq('device_type', 'tablet').limit(READ_LIMIT)),
+      readDeviceCredentialVersion(sb, venueId).catch(() => ({ version: null, error: null })),
     ]);
 
+    if (unavailable.includes('open_tables') && !unavailable.includes('held_seats')) {
+      unavailable.push('held_seats');
+    }
+
+    // Revoked or expired paired tablets (after Unpair All or credential expiry)
+    // are no longer paired and must not show as "Paired Tablets Online".
+    const activeVersion = credVersion?.error ? null : credVersion?.version;
+    const tablets = rawTablets.filter((d) => {
+      const m = PAIRED_TABLET_RE.exec(String(d?.device_id || ''));
+      if (!m) return true;
+      const version = Number(m[1]);
+      const issuedAt = Number(m[2]);
+      if (activeVersion != null && version !== Number(activeVersion)) return false;
+      return issuedAt > 0 && now - issuedAt < DEVICE_CREDENTIAL_TTL_MS;
+    });
+
     // The same rule as roomClear: an inactive table is not an open table.
-    const liveTables = openTables.filter((t) => t.mode !== 'inactive');
+    const liveTables = allTables.filter((t) => OPEN_TABLE_STATUSES.includes(t.status) && t.mode !== 'inactive');
     const checklist = buildCloseoutChecklist({
       openTables: liveTables,
       sessions,
@@ -101,7 +119,7 @@ export default async function handler(req, res) {
       mustMoveGames: games.filter((g) => g.is_must_move === true),
       tablets,
       unavailable,
-    });
+    }, now);
     return res.status(200).json({
       success: true,
       data: { ...checklist, unavailable, checked_at: new Date().toISOString() },

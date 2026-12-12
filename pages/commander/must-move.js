@@ -27,6 +27,8 @@ import PageHelp from '../../src/components/commander/shared/PageHelp';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { apiData } from '../../src/lib/commander/apiShape';
 import { planMustMoveChain, describeChainStep, chainRequestSteps, diffChainPlans } from '../../src/lib/commander/mustMoveChain';
+import useLastGoodData from '../../src/lib/commander/useLastGoodData';
+import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
 
 const GAME_LABELS = {
   nlh: 'NLH', plo: 'PLO', plo5: 'PLO5', plo8: 'PLO8', o8: 'O8',
@@ -69,6 +71,7 @@ export default function MustMoveManager() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
+  const lastGood = useLastGoodData();
   const [venueId, setVenueId] = useState(null);
   const [actionLoading, setActionLoading] = useState(null);
   const [moveLoading, setMoveLoading] = useState(null);
@@ -114,6 +117,8 @@ export default function MustMoveManager() {
     }
   }, [router]);
 
+  const { succeed: markGood, fail: markStale } = lastGood;
+
   const fetchData = useCallback(async (signal, silent = false) => {
     if (!venueId) return;
     if (!silent) setLoading(true);
@@ -122,6 +127,7 @@ export default function MustMoveManager() {
       const res = await commanderFetch(`/api/commander/games/must-move-status?venue_id=${venueId}`, fetchOpts);
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
+        if (markStale()) return;
         setLoadError(extractApiError(json, `Failed To Load Must-Move Data (${res.status})`));
         return;
       }
@@ -129,17 +135,19 @@ export default function MustMoveManager() {
       if (payload && typeof payload === 'object') {
         setData(payload);
         setLoadError(null);
+        markGood();
         return payload;
       }
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn(err);
+        if (markStale()) return;
         setLoadError('Network Error Loading Must-Move Games');
       }
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [venueId]);
+  }, [venueId, markGood, markStale]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -462,6 +470,8 @@ export default function MustMoveManager() {
         )}
 
         {/* Load Error Banner */}
+        <FloorDataStatus lastGood={lastGood} onRetry={() => fetchData(undefined, true)} />
+
         {loadError && !loading && (
           <div style={{
             margin: '12px 16px 0', padding: '14px 16px', borderRadius: 12,
@@ -476,7 +486,7 @@ export default function MustMoveManager() {
               type="button"
               onClick={() => fetchData(undefined, false)}
               style={{
-                padding: '8px 14px', borderRadius: 8, background: '#0C55C0', color: '#F2F7FF',
+                minHeight: 44, padding: '8px 14px', borderRadius: 8, background: '#0C55C0', color: '#F2F7FF',
                 border: 'none', fontSize: 12, fontWeight: 700, cursor: 'pointer'
               }}
             >

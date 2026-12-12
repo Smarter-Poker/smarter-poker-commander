@@ -12,7 +12,7 @@
  */
 
 // ── Roles that can issue comps ──
-export const COMP_ROLES = ['owner', 'manager', 'dualrate'];
+export const COMP_ROLES = ['owner', 'manager', 'admin', 'dualrate'];
 
 // Default permissions by role
 export const DEFAULT_PERMISSIONS = {
@@ -28,6 +28,17 @@ export const DEFAULT_PERMISSIONS = {
     manage_billing: true,
   },
   manager: {
+    manage_staff: true,
+    manage_games: true,
+    manage_waitlist: true,
+    manage_settings: true,
+    view_analytics: true,
+    send_notifications: true,
+    issue_comps: true,
+    view_reports: true,
+    manage_billing: false,
+  },
+  admin: {
     manage_staff: true,
     manage_games: true,
     manage_waitlist: true,
@@ -151,6 +162,7 @@ export function sensitiveRootFor(href) {
 export const ROLE_ROUTE_ACCESS = {
   owner: ['*'],
   manager: ['*'],
+  admin: ['*'],
   dualrate: [
     '/commander/dashboard',
     '/commander/docs', '/commander/downloads',

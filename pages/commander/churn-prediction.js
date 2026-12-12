@@ -184,7 +184,7 @@ export default function ChurnPrediction() {
     setChannelSms(Boolean(player.phone));
     setChannelPush(Boolean(player.profile_id));
     setOutreachTitle('We Miss You At The Tables');
-    setOutreachMessage(`Hi ${player.player_name}, we have not seen you in ${player.days_since_visit} days. Stop by this week for a special welcome-back seat!`);
+    setOutreachMessage(`Hi ${player.player_name}, We Have Not Seen You In ${player.days_since_visit} Days. Stop By This Week For A Special Welcome-Back Seat!`);
     setCompAmount('25');
     setCompReason('Welcome-Back Offer');
   };

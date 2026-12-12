@@ -153,7 +153,7 @@ export default function FloorShiftReport({ venueId, venueName = '', refreshKey =
         <p className="text-xs font-semibold text-[#22D3EE]">Not Included, Could Not Be Read: {asArray(report.unavailable).join(', ')}</p>
       )}
 
-      {report && !error && (
+      {report && (
         <>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <CommanderMetricCard label="Floor Calls" value={calls.total ?? 0} />
@@ -165,8 +165,8 @@ export default function FloorShiftReport({ venueId, venueName = '', refreshKey =
             <CommanderMetricCard label="Must-Move Transfers" value={moves.transfers ?? 0} />
             <CommanderMetricCard label="Median Must-Move Fill" value={formatDurationSec(moves.median_sec)} />
           </div>
-          {!calls.resolve?.recorded && (
-            <p className="text-xs text-[#9FB3C8]">Floor Calls Record When They Are Claimed But Not When They Are Resolved, So Time To Resolve Is Not Recorded.</p>
+          {(calls.total ?? 0) > 0 && !calls.resolve?.recorded && (
+            <p className="text-xs text-[#9FB3C8]">No Resolved Calls In This Window Have A Recorded Resolve Timestamp.</p>
           )}
           {sections.map((s) => (
             <Section key={s.title} title={s.title}>
