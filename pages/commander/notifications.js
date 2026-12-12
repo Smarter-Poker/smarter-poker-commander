@@ -57,6 +57,7 @@ import useClientNow, { formatClientDateTime } from '../../src/hooks/useClientNow
 import useDebounce from '../../src/hooks/useDebounce';
 import useEscapeToClose from '../../src/hooks/useEscapeToClose';
 import { announcementCountLabel } from '../../src/lib/commander/announcementForm';
+import TestPushPanel from '../../src/components/commander/notifications/TestPushPanel';
 
 const TYPE_CONFIG = {
   seat_available: { icon: Users, color: '#5AA9FF', label: 'Seat Available' },
@@ -910,6 +911,7 @@ export default function NotificationCenter() {
           {/* ─── NOTIFICATIONS TAB ─── */}
           {activeTab === 'notifications' && (
             <>
+              <TestPushPanel venueId={venueId} />
               <div className="bg-[#0A1829] border border-[#2A4560] rounded-xl px-4 py-3 flex flex-wrap items-center gap-2.5">
                 <div className="flex items-center gap-2">
                   {[

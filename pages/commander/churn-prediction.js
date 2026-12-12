@@ -36,6 +36,10 @@ const KpiDrillDownDialog = dynamic(
   () => import('../../src/components/commander/reports/KpiDrillDownDialog'),
   { ssr: false }
 );
+const WinBackOfferDialog = dynamic(
+  () => import('../../src/components/commander/churn/WinBackOfferDialog'),
+  { ssr: false }
+);
 
 function extractErrorMsg(json, fallback) {
   if (!json) return fallback;
@@ -131,6 +135,7 @@ export default function ChurnPrediction() {
   const [comeBackMessage, setComeBackMessage] = useState('');
   const [submittingComeBack, setSubmittingComeBack] = useState(false);
   const [offerSentIds, setOfferSentIds] = useState({});
+  const [winBackDialogPlayer, setWinBackDialogPlayer] = useState(null);
 
   useEffect(() => {
     const stored = getStaffSession();
@@ -981,11 +986,11 @@ export default function ChurnPrediction() {
                           <SatinButton
                             variant={offerSentAmt !== undefined ? 'secondary' : 'primary'}
                             size="sm"
-                            onClick={() => openComeBackDrawer(p)}
+                            onClick={() => setWinBackDialogPlayer(p)}
                             className="min-h-[44px] px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5"
                           >
                             <Gift className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>{offerSentAmt !== undefined ? 'Offer Sent' : 'Send Come-Back Offer'}</span>
+                            <span>{offerSentAmt !== undefined ? 'Offer Sent' : 'Send Win-Back Offer'}</span>
                           </SatinButton>
                         )}
                         <span className={`text-xs font-bold px-2.5 py-1 rounded-lg ${rc.badgeBg} ${rc.badgeTextClass}`}>
@@ -1472,6 +1477,20 @@ export default function ChurnPrediction() {
               </div>
             </div>
           </div>
+        )}
+        {winBackDialogPlayer && staff?.venue_id && (
+          <WinBackOfferDialog
+            open={Boolean(winBackDialogPlayer)}
+            player={winBackDialogPlayer}
+            venueId={staff.venue_id}
+            onClose={() => setWinBackDialogPlayer(null)}
+            onSuccess={({ player, compAmount: sentAmt, message: okMsg }) => {
+              setOfferSentIds((prev) => ({ ...prev, [player.player_id]: sentAmt }));
+              updateLocalOutreachStatus(player.player_id, 'contacted');
+              fetchAttribution();
+              setToast({ type: 'success', text: okMsg });
+            }}
+          />
         )}
         {drillDown && (
           <KpiDrillDownDialog
