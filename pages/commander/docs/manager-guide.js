@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { busEmit } from '../../../src/engine/EventBus';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 const GUIDE_SECTIONS = [
   {
@@ -324,14 +325,14 @@ export default function ManagerGuidePage() {
                 className="cmd-input w-full pl-10 h-10 text-sm"
               />
             </div>
-            <button
+            <SatinButton variant="secondary"
               type="button"
               onClick={() => window.print()}
-              className="px-4 py-2 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-2"
+              className="px-4 py-2 rounded-lg hover:bg-[#1B3753] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-2"
             >
               <Printer className="w-4 h-4 text-[#F2F7FF]" />
               Print Manager Guide
-            </button>
+            </SatinButton>
           </div>
 
           <div className="flex flex-col md:flex-row gap-6">
@@ -348,18 +349,18 @@ export default function ManagerGuidePage() {
                       const isActive = displayedSection?.id === section.id;
                       return (
                         <li key={section.id}>
-                          <button
+                          <SatinButton variant={isActive ? 'primary' : 'secondary'}
                             type="button"
                             onClick={() => setActiveSection(section.id)}
                             className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-left transition-colors ${
                               isActive
-                                ? 'bg-[#0C55C0]/20 text-[#F2F7FF] font-medium'
+                                ? 'text-[#F2F7FF] font-medium'
                                 : 'text-[#BDD0E2] hover:text-white hover:bg-[#132A42]'
                             }`}
                           >
                             <Icon className="w-4 h-4 shrink-0" />
                             <span className="text-sm">{section.title}</span>
-                          </button>
+                          </SatinButton>
                         </li>
                       );
                     })}

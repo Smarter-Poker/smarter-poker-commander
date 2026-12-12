@@ -1684,13 +1684,13 @@ export default function DealerTablet() {
                     {pickupCallSeat === seatNum ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Bell className="w-3.5 h-3.5" />}
                     Call Floor To Pick Up
                   </button>
-                  <button
+                  <SatinButton variant="secondary"
                     type="button"
                     onClick={() => clearSeatTimer(seatNum)}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-bold"
+                    className="px-2.5 py-1.5 rounded-lg border border-[#445E77] text-[#BDD0E2] text-xs font-bold"
                   >
                     Clear
-                  </button>
+                  </SatinButton>
                 </div>
               </div>
             ))}
@@ -1777,14 +1777,14 @@ export default function DealerTablet() {
                   {completedCount} Of {totalTables} Tables Complete
                 </span>
               </div>
-              <button
+              <SatinButton variant="primary"
                 type="button"
                 disabled={h4hBusy}
                 onClick={toggleDealerHandForHand}
                 className={`w-full min-h-[72px] px-5 py-4 rounded-2xl border-2 text-lg font-extrabold flex items-center justify-center gap-3 active:scale-[0.98] transition-all disabled:opacity-60 ${
                   isThisTableComplete
-                    ? 'bg-[#0C55C0] border-[#F2F7FF] text-white'
-                    : 'bg-[#0C55C0] border-[#1054AE] text-white'
+                    ? 'border-[#F2F7FF] text-white'
+                    : 'border-[#1054AE] text-white'
                 }`}
               >
                 {h4hBusy ? (
@@ -1804,7 +1804,7 @@ export default function DealerTablet() {
                       : 'Tap When Hand Is Complete'}
                   </span>
                 </div>
-              </button>
+              </SatinButton>
             </div>
           );
         })()}
@@ -1818,7 +1818,7 @@ export default function DealerTablet() {
               <p className="text-[9px] text-[#BDD0E2] uppercase tracking-wider">T{tableNumber}</p>
               {breakTimer && <p className="text-sm font-mono font-bold text-[#F2F7FF]">Break {Math.floor(breakSeconds / 60)}:{(breakSeconds % 60).toString().padStart(2, '0')}</p>}
               {/* Dealer Scan Button - unified Pointer Events (zero touch+mouse double-fire) */}
-              <button
+              <SatinButton variant="primary"
                 onPointerDown={() => {
                   dealerLongPressRef.current = setTimeout(() => {
                     dealerLongPressRef.current = 'fired';
@@ -1847,25 +1847,25 @@ export default function DealerTablet() {
                 }}
                 onContextMenu={e => e.preventDefault()}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 select-none ${currentDealer
-                  ? 'bg-[#1054AE]/20 border border-[#1054AE]/40 text-[#F2F7FF]'
-                  : 'bg-[#0C55C0]/20 border border-[#1054AE]/40 text-[#F2F7FF] animate-pulse'
+                  ? 'border border-[#1054AE]/40 text-[#F2F7FF]'
+                  : 'border border-[#1054AE]/40 text-[#F2F7FF] animate-pulse'
                   }`}>
                 <ScanLine className="w-3.5 h-3.5" />
                 {currentDealer ? currentDealer.name?.split(' ')[0] : 'Scan Dealer'}
-              </button>
+              </SatinButton>
               {/* Lock Screen Button - in dealer position */}
-              <button onClick={() => setScreenLocked(!screenLocked)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 select-none ${screenLocked ? 'bg-[#EF4444]/20 border border-[#EF4444]/40 text-[#EF4444]' : 'bg-[#132A42]/60 border border-[#5A7590]/40 text-[#9FB3C8]'}`}>
+              <SatinButton variant={screenLocked ? 'danger' : 'secondary'} onClick={() => setScreenLocked(!screenLocked)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 select-none ${screenLocked ? 'border border-[#EF4444]/40 text-[#EF4444]' : 'border border-[#5A7590]/40 text-[#9FB3C8]'}`}>
                 {screenLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
                 {screenLocked ? 'Locked' : 'Lock'}
-              </button>
+              </SatinButton>
             </div>
 
             {/* Dealer Push / Break Menu */}
             {dealerPushMenu && (
               <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-[120%] z-30 bg-[#0A1829] border border-[#445E77] rounded-xl shadow-2xl p-3 w-52 space-y-1.5">
                 <p className="text-xs text-[#BDD0E2] mb-1 text-center font-semibold">Dealer Actions</p>
-                <button onClick={() => {
+                <SatinButton variant="primary" onClick={() => {
                   setDealerPushMenu(false);
                   setDealerScanMode(true);
                   setScannerOpen(true);
@@ -1874,25 +1874,25 @@ export default function DealerTablet() {
                   setScannedMember(null);
                   setManualCode('');
                 }}
-                  className="w-full py-2.5 rounded-lg bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8]">
+                  className="w-full py-2.5 rounded-lg text-white text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8]">
                   <Camera className="w-4 h-4" /> Scan New Dealer
-                </button>
+                </SatinButton>
                 {currentDealer && (
                   <>
-                    <button onClick={() => handleDealerRotationAction('break')} disabled={quickCallBusy !== ''}
-                      className="w-full py-2.5 rounded-lg bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1054AE]/25 disabled:opacity-50">
+                    <SatinButton variant="primary" onClick={() => handleDealerRotationAction('break')} disabled={quickCallBusy !== ''}
+                      className="w-full py-2.5 rounded-lg border border-[#1054AE]/40 text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1054AE]/25 disabled:opacity-50">
                       <Coffee className="w-4 h-4" /> Send To Break
-                    </button>
-                    <button onClick={() => handleDealerRotationAction('push')} disabled={quickCallBusy !== ''}
-                      className="w-full py-2.5 rounded-lg bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
+                    </SatinButton>
+                    <SatinButton variant="secondary" onClick={() => handleDealerRotationAction('push')} disabled={quickCallBusy !== ''}
+                      className="w-full py-2.5 rounded-lg border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
                       <ArrowRightLeft className="w-4 h-4" /> Push Off Table
-                    </button>
+                    </SatinButton>
                   </>
                 )}
-                <button onClick={() => setDealerPushMenu(false)}
-                  className="w-full py-2 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-medium active:bg-[#1B3753]">
+                <SatinButton variant="secondary" onClick={() => setDealerPushMenu(false)}
+                  className="w-full py-2 rounded-lg text-[#BDD0E2] text-xs font-medium active:bg-[#1B3753]">
                   Cancel
-                </button>
+                </SatinButton>
               </div>
             )}
             {seatPositions.map(pos => {
@@ -1915,17 +1915,17 @@ export default function DealerTablet() {
                 <div key={pos.seat} className="absolute flex flex-col items-center"
                   style={{ left: `${pos.x}%`, top: `${pos.y}%`, transform: 'translate(-50%, -50%)' }}>
                   {isEmpty ? (
-                    <button onClick={() => tournamentMode ? setEmptySeatAction(pos.seat) : openScanner(pos.seat)}
+                    <SatinButton variant="secondary" onClick={() => tournamentMode ? setEmptySeatAction(pos.seat) : openScanner(pos.seat)}
                       aria-label={tournamentMode ? `Seat ${pos.seat} Open - Seat Actions` : `Seat ${pos.seat} Open - Scan A Player In`}
-                      className={`w-14 h-14 rounded-full border-2 border-dashed flex items-center justify-center ${tournamentMode ? 'bg-[#132A42]/40 border-[#445E77] active:bg-[#132A42]' : 'bg-[#132A42]/50 border-[#445E77] active:bg-[#132A42]'
+                      className={`w-14 h-14 rounded-full border-2 border-dashed flex items-center justify-center ${tournamentMode ? 'border-[#445E77] active:bg-[#132A42]' : 'border-[#445E77] active:bg-[#132A42]'
                         }`}>
                       {tournamentMode
                         ? <span className="text-xs text-[#BDD0E2]">{pos.seat}</span>
                         : <ScanLine className="w-5 h-5 text-[#BDD0E2]" />
                       }
-                    </button>
+                    </SatinButton>
                   ) : (
-                    <button
+                    <SatinButton variant="danger"
                       aria-label={`Seat ${pos.seat} - ${player.player_name || 'Player'}${isMealBreak ? ' - Meal Break' : isPaused ? ' - Paused' : ''}`}
                       onPointerDown={() => {
                         if (tournamentMode) {
@@ -1952,12 +1952,12 @@ export default function DealerTablet() {
                       }}
                       onContextMenu={e => e.preventDefault()}
                       className={`relative w-14 h-14 rounded-full flex items-center justify-center border-2 select-none ${tournamentMode
-                        ? 'bg-[#1054AE]/15 border-[#1054AE]/40 active:bg-[#EF4444]/30'
-                        : isPaused || isMealBreak ? 'bg-[#1054AE]/15 border-[#1054AE]/60'
-                          : isExpired ? 'bg-[#EF4444]/20 border-[#EF4444]/60 time-warn'
-                            : isCritical ? 'bg-[#EF4444]/15 border-[#EF4444]/40 time-warn'
-                              : isLow ? 'bg-[#1054AE]/15 border-[#1054AE]/40'
-                                : 'bg-[#0C55C0]/20 border-[#1054AE]/40'
+                        ? 'border-[#1054AE]/40 active:bg-[#EF4444]/30'
+                        : isPaused || isMealBreak ? 'border-[#1054AE]/60'
+                          : isExpired ? 'border-[#EF4444]/60 time-warn'
+                            : isCritical ? 'border-[#EF4444]/40 time-warn'
+                              : isLow ? 'border-[#1054AE]/40'
+                                : 'border-[#1054AE]/40'
                         }`}>
                       <span className="text-sm font-bold text-white">{pos.seat}</span>
                       {!tournamentMode && missedBlinds > 0 && (
@@ -1965,7 +1965,7 @@ export default function DealerTablet() {
                           {missedBlinds}
                         </span>
                       )}
-                    </button>
+                    </SatinButton>
                   )}
                   {player && <span className="text-xs text-[#BDD0E2] mt-0.5 max-w-[74px] truncate text-center font-medium">{player.player_name?.split(' ')[0]}</span>}
                   {!tournamentMode && player && (isPaused || isMealBreak) && (
@@ -2054,17 +2054,17 @@ export default function DealerTablet() {
                         <span className={`text-sm font-mono font-bold w-16 text-right ${isExpired ? 'text-[#EF4444] time-warn' : isCritical ? 'text-[#EF4444]' : isLow ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                           {t === null || t === undefined ? '--:--' : isExpired ? 'OUT' : formatCountdown(t)}
                         </span>
-                        <button onClick={(e) => { e.stopPropagation(); setAddTimePlayer(player); }}
+                        <SatinButton variant="primary" onClick={(e) => { e.stopPropagation(); setAddTimePlayer(player); }}
                           aria-label={`Manage ${player.player_name}`}
-                          className="w-11 h-11 rounded-full bg-[#1054AE]/15 flex items-center justify-center active:bg-[#1054AE]/30">
+                          className="w-11 h-11 rounded-full flex items-center justify-center active:bg-[#1054AE]/30">
                           <Plus className="w-4 h-4 text-[#F2F7FF]" />
-                        </button>
-                        <button onClick={(e) => { e.stopPropagation(); removePlayer(player.session_id); }}
+                        </SatinButton>
+                        <SatinButton variant="danger" onClick={(e) => { e.stopPropagation(); removePlayer(player.session_id); }}
                           disabled={removingPlayer}
                           aria-label={`Remove ${player.player_name}`}
-                          className="w-11 h-11 rounded-full bg-[#EF4444]/15 flex items-center justify-center active:bg-[#EF4444]/30 disabled:opacity-50">
+                          className="w-11 h-11 rounded-full flex items-center justify-center active:bg-[#EF4444]/30 disabled:opacity-50">
                           <UserX className="w-4 h-4 text-[#EF4444]" />
-                        </button>
+                        </SatinButton>
                       </>
                     )}
                   </div>
@@ -2093,7 +2093,7 @@ export default function DealerTablet() {
             {TABLE_HOUSE_RULE_CHIPS.map((rule) => {
               const active = Boolean(houseRules[rule.key]);
               return (
-                <button
+                <SatinButton variant={active ? 'primary' : 'secondary'}
                   key={rule.key}
                   type="button"
                   disabled={houseRuleSaving === rule.key}
@@ -2101,18 +2101,18 @@ export default function DealerTablet() {
                   aria-pressed={active}
                   className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors ${
                     active
-                      ? 'bg-[#1054AE]/20 border-[#1054AE] text-[#F2F7FF]'
-                      : 'bg-[#040D18] border-[#2A4560] text-[#9FB3C8]'
+                      ? 'border-[#1054AE] text-[#F2F7FF]'
+                      : 'border-[#2A4560] text-[#9FB3C8]'
                   }`}
                 >
                   {rule.label}
-                </button>
+                </SatinButton>
               );
             })}
           </div>
 
           <div className="grid grid-cols-3 gap-2">
-            <button onClick={async () => {
+            <SatinButton variant="primary" onClick={async () => {
               setHandCount(h => h + 1);
               try {
                 const res = await commanderFetch('/api/commander/dealer/hand-count', {
@@ -2124,7 +2124,7 @@ export default function DealerTablet() {
                 const json = await res.json();
                 if (json.success) setHandCount(json.hands_dealt);
               } catch (err) { console.warn('Hand count error:', err); setToast({ type: 'error', text: 'Action Failed: Hand Count. Please Try Again.' }); }
-            }} className="py-4 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8]"><Hash className="w-5 h-5" /> Hand +1</button>
+            }} className="py-4 rounded-xl text-white text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8]"><Hash className="w-5 h-5" /> Hand +1</SatinButton>
             <button onClick={requestFloor} disabled={floorRequested}
               data-tone={floorRequested ? 'primary' : 'danger'} className={`cmd-device-key py-4 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 ${floorRequested ? 'animate-pulse' : ''}`}>
               <Bell className="w-5 h-5" /> {floorRequested ? 'Called' : 'Floor!'}
@@ -2138,22 +2138,22 @@ export default function DealerTablet() {
 
           {/* Table Captain Dealer Quick-Action Tray */}
           <div className="grid grid-cols-4 gap-2">
-            <button onClick={() => sendQuickFloorCall('chip_fill', 'Chip Runner')} disabled={quickCallBusy !== ''}
-              className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
+            <SatinButton variant="secondary" onClick={() => sendQuickFloorCall('chip_fill', 'Chip Runner')} disabled={quickCallBusy !== ''}
+              className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
               <Coins className="w-4 h-4 text-[#F2F7FF]" /> Chip Runner
-            </button>
-            <button onClick={() => sendQuickFloorCall('table_change', 'Brush')} disabled={quickCallBusy !== ''}
-              className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
+            </SatinButton>
+            <SatinButton variant="secondary" onClick={() => sendQuickFloorCall('table_change', 'Brush')} disabled={quickCallBusy !== ''}
+              className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
               <Users className="w-4 h-4 text-[#F2F7FF]" /> Brush
-            </button>
-            <button onClick={sendFoodDrinkRequest} disabled={quickCallBusy !== ''}
-              className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
+            </SatinButton>
+            <SatinButton variant="secondary" onClick={sendFoodDrinkRequest} disabled={quickCallBusy !== ''}
+              className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
               <UtensilsCrossed className="w-4 h-4 text-[#F2F7FF]" /> Food / Drink
-            </button>
-            <button onClick={() => { setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}
-              className="py-3 rounded-xl bg-[#132A42] border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753]">
+            </SatinButton>
+            <SatinButton variant="primary" onClick={() => { setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}
+              className="py-3 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753]">
               <Sparkles className="w-4 h-4" /> High Hand
-            </button>
+            </SatinButton>
           </div>
 
           {/* Cash game: Remove All when players exist */}
@@ -2166,33 +2166,33 @@ export default function DealerTablet() {
 
           {/* Tournament: undo the last bust taken from this tablet */}
           {tournamentMode && lastBusted && (
-            <button onClick={() => restoreEntry(lastBusted.entry_id, lastBusted.player_name)} disabled={tdBusy !== ''}
-              className="w-full py-3 rounded-xl bg-[#132A42] border border-[#5A7590] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
+            <SatinButton variant="secondary" onClick={() => restoreEntry(lastBusted.entry_id, lastBusted.player_name)} disabled={tdBusy !== ''}
+              className="w-full py-3 rounded-xl border border-[#5A7590] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
               {tdBusy === 'restore' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
               Undo Bust, {lastBusted.player_name}
-            </button>
+            </SatinButton>
           )}
 
           {/* Tournament: only closable once the last player is off the table */}
           {seatedPlayers.length === 0 && tournamentMode && (
-            <button onClick={closeTableAction} disabled={closingTable}
-              className="w-full py-3 rounded-xl bg-[#132A42] border border-[#5A7590] text-[#BDD0E2] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
+            <SatinButton variant="secondary" onClick={closeTableAction} disabled={closingTable}
+              className="w-full py-3 rounded-xl border border-[#5A7590] text-[#BDD0E2] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
               {closingTable ? <Loader2 className="w-4 h-4 animate-spin" /> : <Power className="w-4 h-4" />}
               {closingTable ? 'Closing...' : 'Close Table'}
-            </button>
+            </SatinButton>
           )}
 
           {/* Cash game: Close Table when NO players left */}
           {seatedPlayers.length === 0 && !tournamentMode && table?.mode === 'cash' && (
-            <button onClick={closeTableAction} disabled={closingTable}
-              className="w-full py-3 rounded-xl bg-[#132A42] border border-[#5A7590] text-[#BDD0E2] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
+            <SatinButton variant="secondary" onClick={closeTableAction} disabled={closingTable}
+              className="w-full py-3 rounded-xl border border-[#5A7590] text-[#BDD0E2] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
               {closingTable ? <Loader2 className="w-4 h-4 animate-spin" /> : <Power className="w-4 h-4" />}
               {closingTable ? 'Closing...' : 'Close Table'}
-            </button>
+            </SatinButton>
           )}
 
           <div className="flex gap-2">
-            <button onClick={async () => {
+            <SatinButton variant="secondary" onClick={async () => {
               try {
                 const res = await commanderFetch('/api/commander/dealer/hand-count', {
                   method: 'POST',
@@ -2201,10 +2201,10 @@ export default function DealerTablet() {
                 });
                 if (res.ok) setHandCount(0);
               } catch (err) { console.warn('Hand reset error:', err); setToast({ type: 'error', text: 'Action Failed: Hand Reset. Please Try Again.' }); }
-            }} className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-medium flex items-center justify-center gap-1 active:bg-[#1B3753]"><RotateCcw className="w-3.5 h-3.5" /> Reset</button>
-            <button onClick={() => sendQuickFloorCall('time_collection', 'Time Collection')} disabled={quickCallBusy !== ''}
-              className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#1B3753] disabled:opacity-50"><Clock className="w-3.5 h-3.5" /> Time Collect</button>
-            <button onClick={() => router.push('/commander/poker-room')} className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-medium active:bg-[#1B3753]">Exit</button>
+            }} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-xs font-medium flex items-center justify-center gap-1 active:bg-[#1B3753]"><RotateCcw className="w-3.5 h-3.5" /> Reset</SatinButton>
+            <SatinButton variant="secondary" onClick={() => sendQuickFloorCall('time_collection', 'Time Collection')} disabled={quickCallBusy !== ''}
+              className="flex-1 py-2.5 rounded-lg text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#1B3753] disabled:opacity-50"><Clock className="w-3.5 h-3.5" /> Time Collect</SatinButton>
+            <SatinButton variant="secondary" onClick={() => router.push('/commander/poker-room')} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-xs font-medium active:bg-[#1B3753]">Exit</SatinButton>
           </div>
         </div>
 
@@ -2220,8 +2220,8 @@ export default function DealerTablet() {
                 This Will End Sessions For All {seatedPlayers.length} Player{seatedPlayers.length !== 1 ? 's' : ''} At Table {tableNumber}. Their Time Will Stop Counting Down.
               </p>
               <div className="flex gap-3">
-                <button onClick={() => setConfirmRemoveAll(false)}
-                  className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-semibold active:bg-[#1B3753]">Cancel</button>
+                <SatinButton variant="secondary" onClick={() => setConfirmRemoveAll(false)}
+                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-semibold active:bg-[#1B3753]">Cancel</SatinButton>
                 <button onClick={removeAllPlayers} disabled={removingAll}
                   data-tone="danger" className="cmd-device-key flex-1 py-3 rounded-xl text-white font-semibold disabled:opacity-50 flex items-center justify-center gap-2">
                   {removingAll ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserX className="w-4 h-4" />}
@@ -2293,9 +2293,9 @@ export default function DealerTablet() {
                             </div>
                           </div>
                         )}
-                        <button onClick={seatPlayer} className="w-full py-4 rounded-xl bg-[#0C55C0] text-white text-lg font-semibold flex items-center justify-center gap-2 active:bg-[#22558D]">
+                        <SatinButton variant="primary" onClick={seatPlayer} className="w-full py-4 rounded-xl text-white text-lg font-semibold flex items-center justify-center gap-2 active:bg-[#22558D]">
                           <CheckCircle2 className="w-5 h-5" /> Seat At S{targetSeat}, {scannedMember.time_balance_minutes} Min
-                        </button>
+                        </SatinButton>
                       </>
                     )}
                     <button onClick={() => { setScannedMember(null); startCamera(); }} className="w-full py-2 text-[#F2F7FF] text-sm font-medium">Scan Different Player</button>
@@ -2310,7 +2310,7 @@ export default function DealerTablet() {
                           <div className="absolute inset-0 flex items-center justify-center pointer-events-none"><div className="w-48 h-48 border-2 border-[#1054AE] rounded-xl animate-pulse" /></div>
                         </div>
                         <p className="text-center text-sm text-[#BDD0E2]">Hold QR Code In View</p>
-                        <button onClick={stopCamera} className="w-full py-2.5 bg-[#132A42] text-[#BDD0E2] rounded-lg text-sm font-medium active:bg-[#1B3753]">Stop Camera</button>
+                        <SatinButton variant="secondary" onClick={stopCamera} className="w-full py-2.5 text-[#BDD0E2] rounded-lg text-sm font-medium active:bg-[#1B3753]">Stop Camera</SatinButton>
                       </div>
                     ) : (
                       <button onClick={startCamera} className="w-full py-10 border-2 border-dashed border-[#445E77] rounded-xl flex flex-col items-center gap-3 active:border-[#1054AE]">
@@ -2320,21 +2320,21 @@ export default function DealerTablet() {
                     )}
                     {nfcSupported && (
                       nfcListening ? (
-                        <button
+                        <SatinButton variant="primary"
                           type="button"
                           onClick={stopNfc}
-                          className="w-full py-3.5 rounded-xl bg-[#1054AE]/15 border border-[#1054AE]/50 text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 animate-pulse"
+                          className="w-full py-3.5 rounded-xl border border-[#1054AE]/50 text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 animate-pulse"
                         >
                           <Nfc className="w-5 h-5" /> Hold NFC Card Near Reader (Tap To Cancel)
-                        </button>
+                        </SatinButton>
                       ) : (
-                        <button
+                        <SatinButton variant="primary"
                           type="button"
                           onClick={startNfcTap}
-                          className="w-full py-3.5 rounded-xl bg-[#132A42] border border-[#1054AE]/40 text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753]"
+                          className="w-full py-3.5 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753]"
                         >
                           <Nfc className="w-5 h-5 text-[#F2F7FF]" /> Tap NFC Card
-                        </button>
+                        </SatinButton>
                       )
                     )}
                     <div className="border-t border-[#445E77] pt-4">
@@ -2343,7 +2343,7 @@ export default function DealerTablet() {
                         <input type="text" value={manualCode} onChange={e => setManualCode(e.target.value)} placeholder={dealerScanMode ? "Employee QR Or RFID Card" : "CMD-1996-abc12345 Or RFID"}
                           className="flex-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
                           onKeyDown={e => e.key === 'Enter' && submitScannedPayload(manualCode)} />
-                        <button onClick={() => submitScannedPayload(manualCode)} className="px-4 py-2.5 bg-[#0C55C0] text-white rounded-lg text-sm font-medium active:bg-[#0A4AA8]">{dealerScanMode ? 'Scan In' : 'Look Up'}</button>
+                        <SatinButton variant="primary" onClick={() => submitScannedPayload(manualCode)} className="px-4 py-2.5 text-white rounded-lg text-sm font-medium active:bg-[#0A4AA8]">{dealerScanMode ? 'Scan In' : 'Look Up'}</SatinButton>
                       </div>
                     </div>
                   </>
@@ -2372,9 +2372,9 @@ export default function DealerTablet() {
                       {(addTimePlayer.missed_blinds || 0) > 0 ? <span className="ml-2 text-xs font-bold text-[#EF4444]">MB {addTimePlayer.missed_blinds}</span> : null}
                     </p>
                   </div>
-                  <button onClick={() => setAddTimePlayer(null)} aria-label="Close" className="p-2 rounded-lg bg-[#132A42] text-[#BDD0E2]">
+                  <SatinButton variant="secondary" onClick={() => setAddTimePlayer(null)} aria-label="Close" className="p-2 rounded-lg text-[#BDD0E2]">
                     <X className="w-5 h-5" />
-                  </button>
+                  </SatinButton>
                 </div>
 
                 {/* Cash-Game Seat Lifecycle Controls. Untimed (desk-seated) players
@@ -2392,18 +2392,18 @@ export default function DealerTablet() {
                       <Pause className="w-4 h-4" /> {addTimePlayer.is_untimed_seat ? 'Pause (Away)' : 'Pause Timer'}
                     </button>
                   )}
-                  <button onClick={() => handleCashSessionAction(addTimePlayer, 'meal_break')} disabled={busy}
-                    className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
+                  <SatinButton variant="secondary" onClick={() => handleCashSessionAction(addTimePlayer, 'meal_break')} disabled={busy}
+                    className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
                     <UtensilsCrossed className="w-4 h-4" /> 30-Min Meal
-                  </button>
-                  <button onClick={() => handleCashSessionAction(addTimePlayer, 'missed_blinds')} disabled={busy}
-                    className="py-3 rounded-xl bg-[#132A42] border border-[#EF4444]/40 text-[#EF4444] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
+                  </SatinButton>
+                  <SatinButton variant="danger" onClick={() => handleCashSessionAction(addTimePlayer, 'missed_blinds')} disabled={busy}
+                    className="py-3 rounded-xl border border-[#EF4444]/40 text-[#EF4444] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
                     <AlertTriangle className="w-4 h-4" /> Missed Blind
-                  </button>
-                  <button onClick={() => { setCashMoveSeatFor(addTimePlayer); setAddTimePlayer(null); }} disabled={busy}
-                    className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
+                  </SatinButton>
+                  <SatinButton variant="secondary" onClick={() => { setCashMoveSeatFor(addTimePlayer); setAddTimePlayer(null); }} disabled={busy}
+                    className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
                     <ArrowRightLeft className="w-4 h-4" /> Move Seat
-                  </button>
+                  </SatinButton>
                 </div>
                 )}
 
@@ -2455,13 +2455,13 @@ export default function DealerTablet() {
                               <Bell className="w-4 h-4" /> Call Floor To Pick Up
                             </button>
                           )}
-                          <button
+                          <SatinButton variant="secondary"
                             type="button"
                             onClick={() => clearSeatTimer(addTimePlayer.seat_number)}
-                            className="flex-1 py-2.5 rounded-xl bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-bold"
+                            className="flex-1 py-2.5 rounded-xl border border-[#445E77] text-[#BDD0E2] text-xs font-bold"
                           >
                             Clear Seat Timer
-                          </button>
+                          </SatinButton>
                         </div>
                       )}
                     </div>
@@ -2474,16 +2474,16 @@ export default function DealerTablet() {
                   <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider">Add Time</p>
                   <div className="grid grid-cols-4 gap-2">
                     {[30, 60, 120, 180].map(m => (
-                      <button key={m} onClick={() => setAddTimeMinutes(String(m))}
-                        className={`py-3 rounded-xl text-sm font-semibold ${addTimeMinutes === String(m) ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
+                      <SatinButton variant={addTimeMinutes === String(m) ? 'primary' : 'secondary'} key={m} onClick={() => setAddTimeMinutes(String(m))}
+                        className={`py-3 rounded-xl text-sm font-semibold ${addTimeMinutes === String(m) ? 'text-white' : 'text-[#BDD0E2]'}`}>
                         +{m >= 60 ? `${m / 60}hr` : `${m}m`}
-                      </button>
+                      </SatinButton>
                     ))}
                   </div>
-                  <button onClick={addTime} disabled={busy}
-                    className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2">
+                  <SatinButton variant="primary" onClick={addTime} disabled={busy}
+                    className="w-full py-3.5 rounded-xl text-white font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2">
                     {addingTime ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />} Add +{addTimeMinutes} Min
-                  </button>
+                  </SatinButton>
                 </div>
                 )}
 
@@ -2509,15 +2509,15 @@ export default function DealerTablet() {
                 ) : (
                   <div className="grid grid-cols-5 gap-2">
                     {openSeats.map(s => (
-                      <button key={s} onClick={() => handleCashSessionAction(cashMoveSeatFor, 'move', { target_seat: s })}
+                      <SatinButton variant="primary" key={s} onClick={() => handleCashSessionAction(cashMoveSeatFor, 'move', { target_seat: s })}
                         disabled={cashActionBusy !== ''}
-                        className="py-3 rounded-xl bg-[#0C55C0] text-white font-bold text-sm active:bg-[#0A4AA8] disabled:opacity-50">
+                        className="py-3 rounded-xl text-white font-bold text-sm active:bg-[#0A4AA8] disabled:opacity-50">
                         S{s}
-                      </button>
+                      </SatinButton>
                     ))}
                   </div>
                 )}
-                <button onClick={() => setCashMoveSeatFor(null)} className="w-full py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-semibold">Cancel</button>
+                <SatinButton variant="secondary" onClick={() => setCashMoveSeatFor(null)} className="w-full py-3 rounded-xl text-[#BDD0E2] text-sm font-semibold">Cancel</SatinButton>
               </div>
             </div>
           );
@@ -2531,9 +2531,9 @@ export default function DealerTablet() {
                 <h3 className="text-lg font-bold text-white flex items-center gap-2">
                   <Trophy className="w-5 h-5 text-[#F2F7FF]" /> High Hand Alert
                 </h3>
-                <button onClick={() => setHighHandModal(false)} aria-label="Close" className="p-1.5 rounded-lg bg-[#132A42] text-[#BDD0E2]">
+                <SatinButton variant="secondary" onClick={() => setHighHandModal(false)} aria-label="Close" className="p-1.5 rounded-lg text-[#BDD0E2]">
                   <X className="w-4 h-4" />
-                </button>
+                </SatinButton>
               </div>
               <div>
                 <label className="text-xs font-semibold text-[#BDD0E2] block mb-1">Player Name *</label>
@@ -2548,12 +2548,12 @@ export default function DealerTablet() {
                   className="w-full px-3 py-3 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-sm focus:outline-none focus:border-[#1054AE]" />
               </div>
               <div className="flex gap-2.5">
-                <button onClick={() => setHighHandModal(false)} className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-semibold">Cancel</button>
-                <button onClick={submitHighHandAlert} disabled={hhSubmitting || !hhPlayerName.trim() || !hhDescription.trim()}
-                  className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-1.5">
+                <SatinButton variant="secondary" onClick={() => setHighHandModal(false)} className="flex-1 py-3 rounded-xl text-[#BDD0E2] text-sm font-semibold">Cancel</SatinButton>
+                <SatinButton variant="primary" onClick={submitHighHandAlert} disabled={hhSubmitting || !hhPlayerName.trim() || !hhDescription.trim()}
+                  className="flex-1 py-3 rounded-xl text-white text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-1.5">
                   {hhSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
                   Submit Alert
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>
@@ -2583,20 +2583,20 @@ export default function DealerTablet() {
                   </div>
                 </div>
 
-                <button onClick={() => {
+                <SatinButton variant="primary" onClick={() => {
                   setChipEntryPlayer(p);
                   setChipEntryValue(String(p.current_chips || ''));
                   setTournamentActionPlayer(null);
                 }}
-                  className="w-full py-4 rounded-xl bg-[#0C55C0] text-white text-lg font-semibold flex items-center justify-center gap-3 active:bg-[#0A4AA8]">
+                  className="w-full py-4 rounded-xl text-white text-lg font-semibold flex items-center justify-center gap-3 active:bg-[#0A4AA8]">
                   <DollarSign className="w-6 h-6" /> Enter Chip Count
-                </button>
+                </SatinButton>
 
                 <div className="grid grid-cols-2 gap-3">
-                  <button onClick={() => rebuyPlayer(p)} disabled={busy}
-                    className="py-4 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#22558D] disabled:opacity-50">
+                  <SatinButton variant="primary" onClick={() => rebuyPlayer(p)} disabled={busy}
+                    className="py-4 rounded-xl text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#22558D] disabled:opacity-50">
                     {tdBusy === 'rebuy' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Coins className="w-5 h-5" />} Rebuy
-                  </button>
+                  </SatinButton>
                   <button onClick={() => addonPlayer(p)} disabled={busy}
                     className="cmd-device-key py-4 rounded-xl text-base font-semibold flex items-center justify-center gap-2 active:bg-[#1054AE]/25 disabled:opacity-50">
                     {tdBusy === 'addon' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Plus className="w-5 h-5" />} Add-On
@@ -2619,16 +2619,16 @@ export default function DealerTablet() {
                 )}
 
                 {(isEliminated || (lastBusted && lastBusted.entry_id === (p.entry_id || p.id))) && (
-                  <button onClick={() => restoreEntry(p.entry_id || p.id, p.player_name)} disabled={busy}
-                    className="w-full py-4 rounded-xl bg-[#132A42] border border-[#5A7590] text-[#F2F7FF] text-base font-semibold flex items-center justify-center gap-3 active:bg-[#1B3753] disabled:opacity-50">
+                  <SatinButton variant="secondary" onClick={() => restoreEntry(p.entry_id || p.id, p.player_name)} disabled={busy}
+                    className="w-full py-4 rounded-xl border border-[#5A7590] text-[#F2F7FF] text-base font-semibold flex items-center justify-center gap-3 active:bg-[#1B3753] disabled:opacity-50">
                     {tdBusy === 'restore' ? <Loader2 className="w-5 h-5 animate-spin" /> : <RotateCcw className="w-5 h-5" />} Undo Bust
-                  </button>
+                  </SatinButton>
                 )}
 
-                <button onClick={() => setTournamentActionPlayer(null)}
-                  className="w-full py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-medium active:bg-[#1B3753]">
+                <SatinButton variant="secondary" onClick={() => setTournamentActionPlayer(null)}
+                  className="w-full py-3 rounded-xl text-[#BDD0E2] text-sm font-medium active:bg-[#1B3753]">
                   Cancel
-                </button>
+                </SatinButton>
               </div>
             </div>
           );
@@ -2643,24 +2643,24 @@ export default function DealerTablet() {
                 <>
                   <p className="text-sm text-[#BDD0E2]">Seat Alternate Here</p>
                   {(tournamentMode.alternates || []).slice(0, 8).map(alt => (
-                    <button key={alt.entry_id} onClick={() => promoteAlternateToSeat(alt, emptySeatAction)} disabled={tdBusy !== ''}
-                      className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#22558D] disabled:opacity-50">
+                    <SatinButton variant="primary" key={alt.entry_id} onClick={() => promoteAlternateToSeat(alt, emptySeatAction)} disabled={tdBusy !== ''}
+                      className="w-full py-3.5 rounded-xl text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#22558D] disabled:opacity-50">
                       {tdBusy === 'promote' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Users className="w-5 h-5" />}
                       {alt.player_name}, Queue {Number(alt.queue_position || 0).toLocaleString()}
-                    </button>
+                    </SatinButton>
                   ))}
                 </>
               ) : (
                 <p className="text-sm text-[#BDD0E2]">No Alternates Are Waiting.</p>
               )}
-              <button onClick={() => { setSeatMovePicker(emptySeatAction); setEmptySeatAction(null); }} disabled={tdBusy !== ''}
-                className="w-full py-4 rounded-xl bg-[#0C55C0] text-white text-lg font-semibold flex items-center justify-center gap-3 active:bg-[#0A4AA8] disabled:opacity-50">
+              <SatinButton variant="primary" onClick={() => { setSeatMovePicker(emptySeatAction); setEmptySeatAction(null); }} disabled={tdBusy !== ''}
+                className="w-full py-4 rounded-xl text-white text-lg font-semibold flex items-center justify-center gap-3 active:bg-[#0A4AA8] disabled:opacity-50">
                 <ArrowRightLeft className="w-6 h-6" /> Move A Player Here
-              </button>
-              <button onClick={() => setEmptySeatAction(null)}
-                className="w-full py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-medium active:bg-[#1B3753]">
+              </SatinButton>
+              <SatinButton variant="secondary" onClick={() => setEmptySeatAction(null)}
+                className="w-full py-3 rounded-xl text-[#BDD0E2] text-sm font-medium active:bg-[#1B3753]">
                 Cancel
-              </button>
+              </SatinButton>
             </div>
           </div>
         )}
@@ -2681,17 +2681,17 @@ export default function DealerTablet() {
                 {candidates.length === 0 ? (
                   <p className="text-sm text-[#BDD0E2]">No Other Players Are Seated In This Tournament.</p>
                 ) : candidates.map(c => (
-                  <button key={c.entry_id} onClick={() => movePlayerToSeat(c, parseInt(tableNumber), seatMovePicker)} disabled={tdBusy !== ''}
-                    className="w-full py-3 px-3 rounded-xl bg-[#040D18] border border-[#445E77] text-left flex items-center gap-3 active:bg-[#132A42] disabled:opacity-50">
+                  <SatinButton variant="secondary" key={c.entry_id} onClick={() => movePlayerToSeat(c, parseInt(tableNumber), seatMovePicker)} disabled={tdBusy !== ''}
+                    className="w-full py-3 px-3 rounded-xl border border-[#445E77] text-left flex items-center gap-3 active:bg-[#132A42] disabled:opacity-50">
                     <span className="text-xs font-bold text-[#F2F7FF] w-16 flex-shrink-0">T{c.from_table} S{c.seat_number}</span>
                     <span className="text-sm text-white flex-1 truncate">{c.player_name}</span>
                     <span className="text-xs font-mono text-[#BDD0E2]">{Number(c.current_chips || 0).toLocaleString()}</span>
-                  </button>
+                  </SatinButton>
                 ))}
-                <button onClick={() => setSeatMovePicker(null)}
-                  className="w-full py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-medium active:bg-[#1B3753]">
+                <SatinButton variant="secondary" onClick={() => setSeatMovePicker(null)}
+                  className="w-full py-3 rounded-xl text-[#BDD0E2] text-sm font-medium active:bg-[#1B3753]">
                   Cancel
-                </button>
+                </SatinButton>
               </div>
             </div>
           );
@@ -2723,20 +2723,20 @@ export default function DealerTablet() {
                     ) : (
                       <div className="grid grid-cols-5 gap-2">
                         {openSeats.map(s => (
-                          <button key={s} onClick={() => movePlayerToSeat(movePlayerFor, t.table_number, s)} disabled={tdBusy !== ''}
-                            className="py-2.5 rounded-lg bg-[#132A42] text-[#F2F7FF] text-sm font-semibold active:bg-[#0C55C0] disabled:opacity-50">
+                          <SatinButton variant="primary" key={s} onClick={() => movePlayerToSeat(movePlayerFor, t.table_number, s)} disabled={tdBusy !== ''}
+                            className="py-2.5 rounded-lg text-[#F2F7FF] text-sm font-semibold active:bg-[#0C55C0] disabled:opacity-50">
                             S{s}
-                          </button>
+                          </SatinButton>
                         ))}
                       </div>
                     )}
                   </div>
                 );
               })}
-              <button onClick={() => setMovePlayerFor(null)}
-                className="w-full py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-medium active:bg-[#1B3753]">
+              <SatinButton variant="secondary" onClick={() => setMovePlayerFor(null)}
+                className="w-full py-3 rounded-xl text-[#BDD0E2] text-sm font-medium active:bg-[#1B3753]">
                 Cancel
-              </button>
+              </SatinButton>
             </div>
           </div>
         )}
@@ -2753,15 +2753,15 @@ export default function DealerTablet() {
               </div>
               <div className="flex gap-3">
                 {lastBusted && (
-                  <button onClick={() => restoreEntry(lastBusted.entry_id, lastBusted.player_name)} disabled={tdBusy !== ''}
-                    className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
+                  <SatinButton variant="secondary" onClick={() => restoreEntry(lastBusted.entry_id, lastBusted.player_name)} disabled={tdBusy !== ''}
+                    className="flex-1 py-3 rounded-xl text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
                     {tdBusy === 'restore' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />} Undo Bust
-                  </button>
+                  </SatinButton>
                 )}
-                <button onClick={() => setTdNotice(null)}
-                  className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold active:bg-[#0A4AA8]">
+                <SatinButton variant="primary" onClick={() => setTdNotice(null)}
+                  className="flex-1 py-3 rounded-xl text-white text-sm font-semibold active:bg-[#0A4AA8]">
                   Got It
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>
@@ -2777,8 +2777,8 @@ export default function DealerTablet() {
               <h3 className="text-lg font-bold text-white mb-2">Payout Already Recorded</h3>
               <p className="text-sm text-[#BDD0E2] mb-5">{restoreConfirm.message}</p>
               <div className="flex gap-3">
-                <button onClick={() => setRestoreConfirm(null)}
-                  className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-semibold active:bg-[#1B3753]">Cancel</button>
+                <SatinButton variant="secondary" onClick={() => setRestoreConfirm(null)}
+                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-semibold active:bg-[#1B3753]">Cancel</SatinButton>
                 <button onClick={() => restoreEntry(restoreConfirm.entry_id, restoreConfirm.player_name, true)} disabled={tdBusy !== ''}
                   data-tone="danger" className="cmd-device-key flex-1 py-3 rounded-xl text-white font-semibold disabled:opacity-50 flex items-center justify-center gap-2">
                   {tdBusy === 'restore' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />} Undo Anyway
@@ -2811,13 +2811,13 @@ export default function DealerTablet() {
                 className="w-full px-4 py-4 bg-[#040D18] border-2 border-[#445E77] rounded-xl text-2xl font-mono font-bold text-white text-center focus:border-[#1054AE] focus:outline-none"
               />
               <div className="flex gap-3">
-                <button onClick={() => { setChipEntryPlayer(null); setChipEntryValue(''); }}
-                  className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</button>
-                <button onClick={updatePlayerChips} disabled={savingChips || !chipEntryValue}
-                  className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2">
+                <SatinButton variant="secondary" onClick={() => { setChipEntryPlayer(null); setChipEntryValue(''); }}
+                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</SatinButton>
+                <SatinButton variant="primary" onClick={updatePlayerChips} disabled={savingChips || !chipEntryValue}
+                  className="flex-1 py-3 rounded-xl text-white font-semibold active:bg-[#22558D] disabled:opacity-50 flex items-center justify-center gap-2">
                   {savingChips ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
                   {savingChips ? 'Saving...' : 'Save Chips'}
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>

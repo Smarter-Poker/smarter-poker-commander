@@ -23,6 +23,7 @@ import { getStaffSession, getStaffData } from '../../src/lib/commander/clientAut
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { apiData, asArray, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const OpenRoomWizardModal = dynamic(
   () => import('../../src/components/commander/ops/OpenRoomWizardModal'),
@@ -798,28 +799,28 @@ export default function DailyPresetsPage() {
                 </span>
               )}
               {canOpenRoom && !showForm && (
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={() => { setOpeningPresetId(''); setShowOpenRoomWizard(true); }}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-[#0D192E] border border-[#1054AE]/60 text-[#F2F7FF] rounded-xl text-xs font-semibold hover:bg-[#132240]"
+                  className="flex items-center gap-1.5 px-3 py-2 border border-[#1054AE]/60 text-[#F2F7FF] rounded-xl text-xs font-semibold hover:bg-[#132240]"
                 >
                   <Sun className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" /> Open Room Wizard
-                </button>
+                </SatinButton>
               )}
               {canManage && !showForm && (
                 <>
-                  <button
+                  <SatinButton variant="secondary"
                     onClick={handleCaptureLiveFloor}
-                    className="flex items-center gap-1.5 px-3 py-2 bg-[#132A42] border border-[#5A7590] text-[#F2F7FF] rounded-xl text-xs font-semibold hover:bg-[#1B3753]"
+                    className="flex items-center gap-1.5 px-3 py-2 border border-[#5A7590] text-[#F2F7FF] rounded-xl text-xs font-semibold hover:bg-[#1B3753]"
                   >
                     <Camera className="w-4 h-4" /> Capture Live Floor
-                  </button>
-                  <button
+                  </SatinButton>
+                  <SatinButton variant="primary"
                     onClick={() => { resetForm(); setEditingId(null); openPresetEditor(); }}
-                    className="flex items-center gap-1.5 px-4 py-2 bg-[#0C55C0] text-white rounded-xl text-xs font-semibold hover:bg-[#0A4AA8]"
+                    className="flex items-center gap-1.5 px-4 py-2 text-white rounded-xl text-xs font-semibold hover:bg-[#0A4AA8]"
                   >
                     <Plus className="w-4 h-4" /> New Preset
-                  </button>
+                  </SatinButton>
                 </>
               )}
             </div>
@@ -849,12 +850,12 @@ export default function DailyPresetsPage() {
                     <span>&ldquo;{launchNotice.presetName}&rdquo; - {launchNotice.summary}</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button
+                    <SatinButton variant="primary"
                       onClick={() => router.push('/commander/tables')}
-                      className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-[#0A4AA8]"
+                      className="px-3 py-1.5 rounded-lg text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-[#0A4AA8]"
                     >
                       View Open Tables <ExternalLink className="w-3.5 h-3.5" />
-                    </button>
+                    </SatinButton>
                     <button
                       onClick={() => setLaunchNotice(null)}
                       aria-label="Dismiss Launch Notice"
@@ -901,13 +902,13 @@ export default function DailyPresetsPage() {
                     </div>
                   </div>
                   {hardStopDirty && (
-                    <button
+                    <SatinButton variant="primary"
                       onClick={handleHardStopSave}
                       disabled={hardStopSaving}
-                      className="px-4 py-2 bg-[#0C55C0] text-white rounded-xl text-sm font-medium flex items-center gap-2 disabled:opacity-50 hover:bg-[#0A4AA8]"
+                      className="px-4 py-2 text-white rounded-xl text-sm font-medium flex items-center gap-2 disabled:opacity-50 hover:bg-[#0A4AA8]"
                     >
                       {hardStopSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Save
-                    </button>
+                    </SatinButton>
                   )}
                 </div>
                 <div className="p-4 space-y-4">
@@ -916,18 +917,18 @@ export default function DailyPresetsPage() {
                       <p className="font-medium text-white">Enable Hard Stop Reminder</p>
                       <p className="text-sm text-[#BDD0E2]">Alert Floor Staff On Dashboard Before Target Closing Time</p>
                     </div>
-                    <button
+                    <SatinButton variant={hardStopEnabled ? 'primary' : 'secondary'}
                       type="button"
                       role="switch"
                       aria-checked={hardStopEnabled}
                       aria-label="Toggle Hard Stop Reminder"
                       onClick={() => { setHardStopEnabled(!hardStopEnabled); setHardStopDirty(true); }}
                       className={`w-12 h-7 rounded-full border transition-colors relative ${
-                        hardStopEnabled ? 'bg-[#0C55C0] border-[#1054AE]' : 'bg-[#132A42] border-[#5A7590]'
+                        hardStopEnabled ? 'border-[#1054AE]' : 'border-[#5A7590]'
                       }`}
                     >
                       <span className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${hardStopEnabled ? 'right-1' : 'left-1'}`} />
-                    </button>
+                    </SatinButton>
                   </div>
                   {hardStopEnabled && (
                     <>
@@ -970,13 +971,13 @@ export default function DailyPresetsPage() {
                     </div>
                   </div>
                   {autoCompDirty && (
-                    <button
+                    <SatinButton variant="primary"
                       onClick={handleAutoCompSave}
                       disabled={autoCompSaving}
-                      className="px-4 py-2 bg-[#0C55C0] text-white rounded-xl text-sm font-medium flex items-center gap-2 disabled:opacity-50"
+                      className="px-4 py-2 text-white rounded-xl text-sm font-medium flex items-center gap-2 disabled:opacity-50"
                     >
                       {autoCompSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Save
-                    </button>
+                    </SatinButton>
                   )}
                 </div>
                 <div className="p-4 space-y-4">
@@ -984,17 +985,17 @@ export default function DailyPresetsPage() {
                     <p className="text-sm text-[#BDD0E2] mb-2">Select Rate Per Hour Of Play</p>
                     <div className="flex flex-wrap gap-2">
                       {[0, 0.5, 1, 1.5, 2].map((rate) => (
-                        <button
+                        <SatinButton variant="primary"
                           key={rate}
                           onClick={() => { setAutoCompRate(rate); setAutoCompDirty(true); }}
                           className={`px-4 py-2.5 rounded-xl text-sm font-medium border transition-all ${
                             autoCompRate === rate
-                              ? 'bg-[#1054AE]/20 border-[#1054AE] text-[#F2F7FF]'
-                              : 'bg-[#132A42] border-[#5A7590] text-[#BDD0E2] hover:border-[#1054AE]/50'
+                              ? 'border-[#1054AE] text-[#F2F7FF]'
+                              : 'border-[#5A7590] text-[#BDD0E2] hover:border-[#1054AE]/50'
                           }`}
                         >
                           {rate === 0 ? 'Off' : `$${rate.toFixed(2)}/hr`}
-                        </button>
+                        </SatinButton>
                       ))}
                     </div>
                   </div>
@@ -1183,18 +1184,18 @@ export default function DailyPresetsPage() {
                                         const tNum = Number(vt.table_number);
                                         const isPinned = pinned.includes(tNum);
                                         return (
-                                          <button
+                                          <SatinButton variant="primary"
                                             key={vt.id}
                                             type="button"
                                             onClick={() => togglePinnedTableNumber(idx, tNum)}
                                             className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors ${
                                               isPinned
-                                                ? 'bg-[#0C55C0]/30 border-[#1054AE] text-[#F2F7FF]'
-                                                : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2] hover:border-[#1054AE]/60'
+                                                ? 'border-[#1054AE] text-[#F2F7FF]'
+                                                : 'border-[#445E77] text-[#BDD0E2] hover:border-[#1054AE]/60'
                                             }`}
                                           >
                                             T{tNum}
-                                          </button>
+                                          </SatinButton>
                                         );
                                       })}
                                     </div>
@@ -1221,14 +1222,14 @@ export default function DailyPresetsPage() {
                       ) : (
                         <div className="space-y-1.5">
                           {promotions.map((promo) => (
-                            <button
+                            <SatinButton variant={form.promotions.includes(promo.id) ? 'primary' : 'secondary'}
                               key={promo.id}
                               type="button"
                               onClick={() => togglePromotion(promo.id)}
                               className={`w-full flex items-center justify-between p-3 rounded-xl transition-all ${
                                 form.promotions.includes(promo.id)
-                                  ? 'bg-[#1054AE]/10 border border-[#1054AE]'
-                                  : 'bg-[#132A42]/30 border border-transparent hover:border-[#5A7590]'
+                                  ? 'border border-[#1054AE]'
+                                  : 'border border-transparent hover:border-[#5A7590]'
                               }`}
                             >
                               <div className="flex items-center gap-3 text-left">
@@ -1245,7 +1246,7 @@ export default function DailyPresetsPage() {
                                 </div>
                               </div>
                               {promo.is_active && <span className="text-xs text-[#F2F7FF] font-medium">Active</span>}
-                            </button>
+                            </SatinButton>
                           ))}
                         </div>
                       )}
@@ -1381,18 +1382,18 @@ export default function DailyPresetsPage() {
                         <label className="text-xs text-[#BDD0E2] uppercase mb-1.5 block">Target Days</label>
                         <div className="flex gap-1.5">
                           {DAY_LABELS.map((label, idx) => (
-                            <button
+                            <SatinButton variant="primary"
                               key={idx}
                               type="button"
                               onClick={() => toggleDay(idx)}
                               className={`flex-1 py-2 rounded-lg text-xs font-bold transition-all ${
                                 form.day_of_week.includes(idx)
-                                  ? 'bg-[#1054AE]/20 border border-[#1054AE] text-[#F2F7FF]'
-                                  : 'bg-[#132A42] border border-[#5A7590] text-[#BDD0E2] hover:border-[#1054AE]/50'
+                                  ? 'border border-[#1054AE] text-[#F2F7FF]'
+                                  : 'border border-[#5A7590] text-[#BDD0E2] hover:border-[#1054AE]/50'
                               }`}
                             >
                               {label}
-                            </button>
+                            </SatinButton>
                           ))}
                         </div>
                       </div>
@@ -1409,20 +1410,20 @@ export default function DailyPresetsPage() {
 
                   {/* Save / Cancel */}
                   <div className="flex gap-3 pt-2">
-                    <button
+                    <SatinButton variant="primary"
                       onClick={handleSave}
                       disabled={saving}
-                      className="flex-1 py-3 bg-[#0C55C0] text-white rounded-xl font-semibold text-sm flex items-center justify-center gap-2 hover:bg-[#0A4AA8] disabled:opacity-50"
+                      className="flex-1 py-3 text-white rounded-xl font-semibold text-sm flex items-center justify-center gap-2 hover:bg-[#0A4AA8] disabled:opacity-50"
                     >
                       {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                       {editingId ? 'Update Preset' : 'Save Preset'}
-                    </button>
-                    <button
+                    </SatinButton>
+                    <SatinButton variant="secondary"
                       onClick={() => { setShowForm(false); setEditingId(null); }}
-                      className="px-6 py-3 bg-[#132A42] text-[#BDD0E2] rounded-xl text-sm font-medium"
+                      className="px-6 py-3 text-[#BDD0E2] rounded-xl text-sm font-medium"
                     >
                       Cancel
-                    </button>
+                    </SatinButton>
                   </div>
                 </div>
               </div>
@@ -1437,12 +1438,12 @@ export default function DailyPresetsPage() {
                 <h3 className="text-lg font-medium text-white mb-1">No Daily Presets Yet</h3>
                 <p className="text-sm text-[#BDD0E2] mb-4">Create Presets To Launch Your Entire Room With One Click</p>
                 {canManage && (
-                  <button
+                  <SatinButton variant="primary"
                     onClick={() => { resetForm(); openPresetEditor(); }}
-                    className="px-6 py-2.5 bg-[#0C55C0] text-white rounded-xl text-sm font-medium inline-flex items-center gap-2"
+                    className="px-6 py-2.5 text-white rounded-xl text-sm font-medium inline-flex items-center gap-2"
                   >
                     <Plus className="w-4 h-4" /> Create First Preset
-                  </button>
+                  </SatinButton>
                 )}
               </div>
             ) : (
@@ -1554,40 +1555,40 @@ export default function DailyPresetsPage() {
 
                         {/* Actions */}
                         <div className="flex gap-2 mt-auto pt-2">
-                          <button
+                          <SatinButton variant="primary"
                             onClick={() => handleApply(preset)}
                             disabled={applying === preset.id}
-                            className="flex-1 py-2.5 bg-[#0C55C0] text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#1054AE]/85 disabled:opacity-50"
+                            className="flex-1 py-2.5 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#1054AE]/85 disabled:opacity-50"
                           >
                             {applying === preset.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
                             Launch Now
-                          </button>
+                          </SatinButton>
                           {canManage && (
                             <>
-                              <button
+                              <SatinButton variant="secondary"
                                 onClick={() => handleClonePreset(preset)}
                                 title="Clone Preset"
                                 aria-label="Clone Preset"
-                                className="p-2.5 bg-[#132A42] rounded-xl hover:bg-[#1B3753]"
+                                className="p-2.5 rounded-xl hover:bg-[#1B3753]"
                               >
                                 <Copy className="w-4 h-4 text-[#F2F7FF]" />
-                              </button>
-                              <button
+                              </SatinButton>
+                              <SatinButton variant="secondary"
                                 onClick={() => startEdit(preset)}
                                 title="Edit Preset"
                                 aria-label="Edit Preset"
-                                className="p-2.5 bg-[#132A42] rounded-xl hover:bg-[#1B3753]"
+                                className="p-2.5 rounded-xl hover:bg-[#1B3753]"
                               >
                                 <Edit2 className="w-4 h-4 text-[#BDD0E2]" />
-                              </button>
-                              <button
+                              </SatinButton>
+                              <SatinButton variant="danger"
                                 onClick={() => handleDelete(preset)}
                                 title="Delete Preset"
                                 aria-label="Delete Preset"
-                                className="p-2.5 bg-[#132A42] rounded-xl hover:bg-[#EF4444]/15"
+                                className="p-2.5 rounded-xl hover:bg-[#EF4444]/15"
                               >
                                 <Trash2 className="w-4 h-4 text-[#EF4444]" />
-                              </button>
+                              </SatinButton>
                             </>
                           )}
                         </div>
@@ -1633,7 +1634,7 @@ export default function DailyPresetsPage() {
                             </span>
                           ))}
                         </div>
-                        <button
+                        <SatinButton variant="secondary"
                           onClick={() => {
                             setForm({
                               name: tmpl.name,
@@ -1648,10 +1649,10 @@ export default function DailyPresetsPage() {
                             openPresetEditor();
                           }}
                           className="mt-auto w-full py-2 rounded-xl text-xs font-semibold border transition-all hover:opacity-85"
-                          style={{ borderColor: `${tmpl.color}66`, color: tmpl.color, background: `${tmpl.color}08` }}
+                          style={{ borderColor: `${tmpl.color}66`, color: tmpl.color }}
                         >
                           Use This Template
-                        </button>
+                        </SatinButton>
                       </div>
                     );
                   })}

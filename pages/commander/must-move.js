@@ -822,17 +822,14 @@ export default function MustMoveManager() {
             {loadError ? 'Room Status Unavailable' : !data ? 'Loading Games…' : `${data.total_active || 0} Active Games · ${groups.length} Must-Move Group${groups.length !== 1 ? 's' : ''}`}
             {!loadError && moveAlerts.length > 0 ? ` · ${moveAlerts.length} Move Ready` : ''}
           </p>
-          <button
+          <SatinButton variant="secondary"
             type="button"
             onClick={() => fetchData(undefined, false)}
             aria-label="Refresh Must-Move Games"
-            style={{
-              width: 44, height: 44, borderRadius: 8, background: '#132A42', border: '1px solid #3A5873',
-              cursor: 'pointer', color: '#BDD0E2', display: 'flex', alignItems: 'center', justifyContent: 'center'
-            }}
+            style={{ width: 44, height: 44, borderRadius: 8, border: '1px solid #3A5873', cursor: 'pointer', color: '#BDD0E2', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
           >
             <RefreshCw size={16} />
-          </button>
+          </SatinButton>
           <PageHelp
             title="Must-Move Games"
             summary="Must-Move Games Feed A Main Game. When A Seat Opens In The Main Game, The Longest-Seated Player Moves Up. Link Or Unlink Feeder Tables And Choose Any Open Target Seat."
@@ -877,16 +874,13 @@ export default function MustMoveManager() {
               <AlertTriangle size={16} />
               <span>{loadError}</span>
             </div>
-            <button
+            <SatinButton variant="primary"
               type="button"
               onClick={() => fetchData(undefined, false)}
-              style={{
-                minHeight: 44, padding: '8px 14px', borderRadius: 8, background: '#0C55C0', color: '#F2F7FF',
-                border: 'none', fontSize: 12, fontWeight: 700, cursor: 'pointer'
-              }}
+              style={{ minHeight: 44, padding: '8px 14px', borderRadius: 8, color: '#F2F7FF', border: 'none', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
             >
               Retry
-            </button>
+            </SatinButton>
           </div>
         )}
 
@@ -951,22 +945,18 @@ export default function MustMoveManager() {
                       <span style={{ fontSize: 12, color: '#F2F7FF', fontWeight: 600 }}>
                         T{alert.from_table} S{alert.from_seat} → T{alert.to_table} Seat {alert.suggested_seat}
                       </span>
-                      <button
+                      <SatinButton variant="primary"
                         type="button"
                         data-focus={`move-${alert.must_move_game_id}`}
                         disabled={moveLoading === alert.must_move_game_id}
                         onClick={() => reviewMove(alert.must_move_game_id, alert.target_game_id, alert.seat, alert.suggested_seat, alert.to_table)}
-                        style={{
-                          padding: '6px 12px', borderRadius: 6, background: '#1054AE', color: '#FFFFFF',
-                          border: 'none', fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                          display: 'inline-flex', alignItems: 'center', gap: 4
-                        }}
+                        style={{ padding: '6px 12px', borderRadius: 6, color: '#FFFFFF', border: 'none', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}
                       >
                         {moveLoading === alert.must_move_game_id
                           ? <Loader2 size={12} className="animate-spin" />
                           : <ArrowRight size={12} />}
                         Move Now
-                      </button>
+                      </SatinButton>
                     </div>
                   ))}
                 </div>
@@ -1042,17 +1032,13 @@ export default function MustMoveManager() {
                         </div>
                       )}
                       {chainPlan.length > 0 && !reviewing && (
-                        <button
+                        <SatinButton variant="primary"
                           type="button"
                           onClick={() => reviewChain(group)}
-                          style={{
-                            minHeight: 44, padding: '0 14px', borderRadius: 8, background: '#0C55C0', color: '#FFFFFF',
-                            border: 'none', fontSize: 12, fontWeight: 800, cursor: 'pointer',
-                            display: 'inline-flex', alignItems: 'center', gap: 6
-                          }}
+                          style={{ minHeight: 44, padding: '0 14px', borderRadius: 8, color: '#FFFFFF', border: 'none', fontSize: 12, fontWeight: 800, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
                         >
                           <ArrowRightLeft size={14} /> Review Whole Chain ({chainPlan.length} Move{chainPlan.length === 1 ? '' : 's'})
-                        </button>
+                        </SatinButton>
                       )}
                     </div>
                   </div>
@@ -1089,32 +1075,23 @@ export default function MustMoveManager() {
                         <div style={{ fontSize: 12, color: '#BDD0E2' }}>No Moves Are Pending In This Chain Now.</div>
                       )}
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        <button
+                        <SatinButton variant={reviewing.steps.length ? 'primary' : 'secondary'}
                           type="button"
                           onClick={runChain}
                           disabled={chainLoading || reviewing.steps.length === 0}
-                          style={{
-                            minHeight: 44, padding: '0 16px', borderRadius: 8, border: 'none', fontSize: 13, fontWeight: 800,
-                            background: reviewing.steps.length ? '#1054AE' : '#132A42',
-                            color: reviewing.steps.length ? '#FFFFFF' : '#9FB3C8',
-                            cursor: reviewing.steps.length ? 'pointer' : 'not-allowed',
-                            display: 'inline-flex', alignItems: 'center', gap: 6, opacity: chainLoading ? 0.65 : 1
-                          }}
+                          style={{ minHeight: 44, padding: '0 16px', borderRadius: 8, border: 'none', fontSize: 13, fontWeight: 800, color: reviewing.steps.length ? '#FFFFFF' : '#9FB3C8', cursor: reviewing.steps.length ? 'pointer' : 'not-allowed', display: 'inline-flex', alignItems: 'center', gap: 6, opacity: chainLoading ? 0.65 : 1 }}
                         >
                           {chainLoading ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
                           Confirm All {reviewing.steps.length} Move{reviewing.steps.length === 1 ? '' : 's'}
-                        </button>
-                        <button
+                        </SatinButton>
+                        <SatinButton variant="secondary"
                           type="button"
                           onClick={() => setChainReview(null)}
                           disabled={chainLoading}
-                          style={{
-                            minHeight: 44, padding: '0 16px', borderRadius: 8, background: '#132A42', color: '#BDD0E2',
-                            border: '1px solid #2A4560', fontSize: 13, fontWeight: 700, cursor: 'pointer'
-                          }}
+                          style={{ minHeight: 44, padding: '0 16px', borderRadius: 8, color: '#BDD0E2', border: '1px solid #2A4560', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
                         >
                           Cancel
-                        </button>
+                        </SatinButton>
                       </div>
                     </section>
                   )}
@@ -1276,25 +1253,15 @@ export default function MustMoveManager() {
                                       const isLongest = idx === 0;
                                       const isSelected = String(seat.id) === String(chosenSeatId);
                                       return (
-                                        <button
+                                        <SatinButton variant="primary"
                                           key={seat.id}
                                           type="button"
                                           onClick={() => setSelectedPlayerByGame(prev => ({ ...prev, [game.id]: seat.id }))}
-                                          style={{
-                                            width: '100%', textAlign: 'left', cursor: 'pointer',
-                                            display: 'flex', alignItems: 'center', gap: 8,
-                                            padding: '7px 8px', borderRadius: 8,
-                                            background: isSelected
-                                              ? 'rgba(16, 84, 174,0.18)'
-                                              : isLongest
-                                                ? 'rgba(16, 84, 174,0.1)'
-                                                : '#0A1829',
-                                            border: isSelected
+                                          style={{ width: '100%', textAlign: 'left', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, padding: '7px 8px', borderRadius: 8, border: isSelected
                                               ? '1px solid #1054AE'
                                               : isLongest
                                                 ? '1px solid rgba(16, 84, 174,0.35)'
-                                                : '1px solid #1E3A52'
-                                          }}
+                                                : '1px solid #1E3A52' }}
                                         >
                                           <div style={{
                                             width: 22, height: 22, borderRadius: 5,
@@ -1327,7 +1294,7 @@ export default function MustMoveManager() {
                                               Next Up To Move
                                             </span>
                                           )}
-                                        </button>
+                                        </SatinButton>
                                       );
                                     })}
                                   </div>
@@ -1358,20 +1325,14 @@ export default function MustMoveManager() {
                                         {targetOpenSeatsList.map(sn => {
                                           const active = chosenTargetSeat === sn;
                                           return (
-                                            <button
+                                            <SatinButton variant={active ? 'primary' : 'secondary'}
                                               key={sn}
                                               type="button"
                                               onClick={() => setTargetSeatByGame(prev => ({ ...prev, [game.id]: sn }))}
-                                              style={{
-                                                padding: '4px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700,
-                                                cursor: 'pointer',
-                                                background: active ? '#1054AE' : '#132A42',
-                                                color: active ? '#040D18' : '#BDD0E2',
-                                                border: `1px solid ${active ? '#1054AE' : '#2A4560'}`
-                                              }}
+                                              style={{ padding: '4px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer', color: active ? '#040D18' : '#BDD0E2', border: `1px solid ${active ? '#1054AE' : '#2A4560'}` }}
                                             >
                                               Seat {sn}
-                                            </button>
+                                            </SatinButton>
                                           );
                                         })}
                                       </div>
@@ -1384,19 +1345,11 @@ export default function MustMoveManager() {
                                 )}
 
                                 {/* Primary Move Button */}
-                                <button
+                                <SatinButton variant={canMove ? 'primary' : 'secondary'}
                                   type="button"
                                   onClick={() => reviewMove(game.id, targetGame.id, chosenPlayer, chosenTargetSeat, targetGame.table_number)}
                                   disabled={!canMove || moveLoading === game.id}
-                                  style={{
-                                    width: '100%', padding: '10px 12px', borderRadius: 8, fontSize: 12, fontWeight: 800,
-                                    cursor: canMove ? 'pointer' : 'not-allowed',
-                                    background: canMove ? '#1054AE' : '#132A42',
-                                    color: canMove ? '#FFFFFF' : '#9FB3C8',
-                                    border: 'none',
-                                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-                                    opacity: moveLoading === game.id ? 0.65 : 1
-                                  }}
+                                  style={{ width: '100%', padding: '10px 12px', borderRadius: 8, fontSize: 12, fontWeight: 800, cursor: canMove ? 'pointer' : 'not-allowed', color: canMove ? '#FFFFFF' : '#9FB3C8', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: moveLoading === game.id ? 0.65 : 1 }}
                                 >
                                   {moveLoading === game.id
                                     ? <Loader2 size={14} className="animate-spin" />
@@ -1406,20 +1359,16 @@ export default function MustMoveManager() {
                                     : targetOpenSeats === 0
                                       ? `Table ${targetGame?.table_number ?? '?'} Full`
                                       : 'No Players To Move'}
-                                </button>
+                                </SatinButton>
                                 {chosenSeatId && (
-                                  <button
+                                  <SatinButton variant="danger"
                                     type="button"
                                     onClick={() => declineMustMove(game.id, chosenSeatId, chosenPlayer?.player_name || 'Player', 'lock_seat')}
                                     disabled={moveLoading === game.id}
-                                    style={{
-                                      width: '100%', marginTop: 6, padding: '8px 10px', borderRadius: 8, fontSize: 11, fontWeight: 700,
-                                      cursor: 'pointer', background: 'rgba(239,68,68,0.14)', color: '#FCA5A5',
-                                      border: '1px solid rgba(239,68,68,0.45)', opacity: moveLoading === game.id ? 0.6 : 1
-                                    }}
+                                    style={{ width: '100%', marginTop: 6, padding: '8px 10px', borderRadius: 8, fontSize: 11, fontWeight: 700, cursor: 'pointer', color: '#FCA5A5', border: '1px solid rgba(239,68,68,0.45)', opacity: moveLoading === game.id ? 0.6 : 1 }}
                                   >
                                     Declined Move - Lock Seat &amp; Advance Next
-                                  </button>
+                                  </SatinButton>
                                 )}
 
                                 {/* Live Grace Countdown Badge */}
@@ -1540,34 +1489,24 @@ export default function MustMoveManager() {
                                 {/* Secondary Controls: Promote Main + Unlink */}
                                 <div style={{ display: 'flex', gap: 6 }}>
                                   {mainGame && (
-                                    <button
+                                    <SatinButton variant="secondary"
                                       type="button"
                                       onClick={() => promoteMain(game, mainGame)}
                                       disabled={actionLoading === game.id}
-                                      style={{
-                                        flex: 1, padding: '7px 8px', borderRadius: 7, cursor: 'pointer',
-                                        background: '#132A42', color: '#F2F7FF',
-                                        border: '1px solid #2A4560', fontSize: 11, fontWeight: 700,
-                                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4
-                                      }}
+                                      style={{ flex: 1, padding: '7px 8px', borderRadius: 7, cursor: 'pointer', color: '#F2F7FF', border: '1px solid #2A4560', fontSize: 11, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
                                     >
                                       <Crown size={12} /> Set As Main
-                                    </button>
+                                    </SatinButton>
                                   )}
-                                  <button
+                                  <SatinButton variant="secondary"
                                     type="button"
                                     onClick={() => unlinkMustMove(game.id, game.table_number)}
                                     disabled={actionLoading === game.id}
-                                    style={{
-                                      flex: 1, padding: '7px 8px', borderRadius: 7, cursor: 'pointer',
-                                      background: '#132A42', color: '#BDD0E2',
-                                      border: '1px solid #2A4560', fontSize: 11, fontWeight: 700,
-                                      display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4
-                                    }}
+                                    style={{ flex: 1, padding: '7px 8px', borderRadius: 7, cursor: 'pointer', color: '#BDD0E2', border: '1px solid #2A4560', fontSize: 11, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
                                   >
                                     {actionLoading === game.id ? <Loader2 size={12} className="animate-spin" /> : <Unlink size={12} />}
                                     Unlink
-                                  </button>
+                                  </SatinButton>
                                 </div>
                               </div>
                             )}
@@ -1639,20 +1578,15 @@ export default function MustMoveManager() {
                                   </option>
                                 ))}
                               </select>
-                              <button
+                              <SatinButton variant="primary"
                                 type="button"
                                 disabled={!chosenParent || actionLoading === ug.id}
                                 onClick={() => linkMustMove(ug.id, chosenParent)}
-                                style={{
-                                  height: 36, padding: '0 14px', borderRadius: 6,
-                                  background: '#0C55C0', color: '#FFFFFF', border: 'none',
-                                  fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                                  display: 'inline-flex', alignItems: 'center', gap: 5
-                                }}
+                                style={{ height: 36, padding: '0 14px', borderRadius: 6, color: '#FFFFFF', border: 'none', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5 }}
                               >
                                 {actionLoading === ug.id ? <Loader2 size={13} className="animate-spin" /> : <Link2 size={13} />}
                                 Link To Chain
-                              </button>
+                              </SatinButton>
                             </div>
                           );
                         })}

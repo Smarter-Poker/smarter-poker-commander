@@ -28,6 +28,7 @@ import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape'
 import useAppHeaderOffset from '../../../src/hooks/useAppHeaderOffset';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 import { clearDeviceCredential, deviceCredentialFetch, getDeviceCredential, pairDevice } from '../../../src/lib/commander/deviceCredentialClient';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import {
     useTabletBatteryTelemetry,
     useTabletPingAlert,
@@ -1175,40 +1176,28 @@ export default function TabletDisplay() {
                     {TABLE_HOUSE_RULE_CHIPS.map((rule) => {
                         const active = Boolean(houseRules[rule.key]);
                         return (
-                            <button
+                            <SatinButton variant={active ? 'primary' : 'secondary'}
                                 key={rule.key}
                                 type="button"
                                 disabled={preview || Boolean(houseRuleSaving)}
                                 onClick={() => toggleHouseRule(rule.key, rule.label)}
                                 aria-pressed={active}
-                                style={{
-                                    padding: '6px 10px', borderRadius: 999,
-                                    backgroundColor: active ? 'rgba(16, 84, 174,0.2)' : 'rgba(10,24,41,0.88)',
-                                    border: `1px solid ${active ? '#1054AE' : '#445E77'}`,
-                                    color: active ? '#F2F7FF' : '#BDD0E2',
-                                    fontSize: 11, fontWeight: 700, cursor: 'pointer',
-                                }}
+                                style={{ padding: '6px 10px', borderRadius: 999, border: `1px solid ${active ? '#1054AE' : '#445E77'}`, color: active ? '#F2F7FF' : '#BDD0E2', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
                             >
                                 {rule.label}
-                            </button>
+                            </SatinButton>
                         );
                     })}
                 </div>
 
                 {/* Corner Floating Controls: Print Seat Slip + QR Table Concierge + Player Service + PIN Dealer Switch */}
                 <div className="cmd-tablet-action-tools" style={{ top: toolsBarH + (isTabletH4hActive ? 156 : isTournamentTable ? 68 : 12), right: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <button
+                    <SatinButton variant="secondary"
                         type="button"
                         disabled={preview}
                         onClick={() => setConciergeOpen(true)}
                         aria-label="QR Table Concierge"
-                        style={{
-                            padding: '8px 12px', borderRadius: 10,
-                            backgroundColor: conciergeCount > 0 ? 'rgba(12,85,192,0.88)' : 'rgba(10,24,41,0.88)',
-                            border: `1px solid ${conciergeCount > 0 ? '#1054AE' : '#445E77'}`,
-                            color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                            display: 'flex', alignItems: 'center', gap: 6
-                        }}
+                        style={{ padding: '8px 12px', borderRadius: 10, border: `1px solid ${conciergeCount > 0 ? '#1054AE' : '#445E77'}`, color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
                     >
                         <QrCode size={14} color="#1054AE" /> QR Table Concierge
                         {conciergeCount > 0 && (
@@ -1220,63 +1209,43 @@ export default function TabletDisplay() {
                                 {conciergeCount}
                             </span>
                         )}
-                    </button>
-                    <button
+                    </SatinButton>
+                    <SatinButton variant="secondary"
                         type="button"
                         disabled={printingSlip}
                         onClick={() => handlePrintSeatSlip(null)}
                         aria-label="Print Seat Slip"
-                        style={{
-                            padding: '8px 12px', borderRadius: 10,
-                            backgroundColor: 'rgba(10,24,41,0.88)', border: '1px solid #445E77',
-                            color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                            display: 'flex', alignItems: 'center', gap: 6, opacity: printingSlip ? 0.6 : 1
-                        }}
+                        style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #445E77', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, opacity: printingSlip ? 0.6 : 1 }}
                     >
                         <Printer size={14} color="#1054AE" /> Print Seat Slip
-                    </button>
-                    <button
+                    </SatinButton>
+                    <SatinButton variant="secondary"
                         type="button"
                         onClick={() => { setServiceType('food'); setServiceSeat(''); setServiceOpen(true); }}
-                        style={{
-                            padding: '8px 14px', borderRadius: 10,
-                            backgroundColor: 'rgba(10,24,41,0.88)', border: '1px solid #445E77',
-                            color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                            display: 'flex', alignItems: 'center', gap: 6
-                        }}
+                        style={{ padding: '8px 14px', borderRadius: 10, border: '1px solid #445E77', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
                     >
                         <UtensilsCrossed size={14} color="#1054AE" /> Service
-                    </button>
-                    <button
+                    </SatinButton>
+                    <SatinButton variant="secondary"
                         type="button"
                         disabled={preview}
                         onClick={() => { setPinValue(''); setPinError(''); setPinPurpose('dealer'); setPinOpen(true); }}
                         aria-label="Switch To Dealer Mode"
                         title="Switch To Dealer Mode (PIN Required)"
-                        style={{
-                            padding: '8px 12px', borderRadius: 10,
-                            backgroundColor: 'rgba(10,24,41,0.88)', border: '1px solid #445E77',
-                            color: '#BDD0E2', fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                            display: 'flex', alignItems: 'center', gap: 6
-                        }}
+                        style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #445E77', color: '#BDD0E2', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
                     >
                         <Lock size={14} /> Dealer
-                    </button>
+                    </SatinButton>
                     {!preview && data?.access === 'public' && (
-                        <button
+                        <SatinButton variant="primary"
                             type="button"
                             onClick={() => { setPinValue(''); setPinError(''); setPinPurpose('pair'); setPinOpen(true); }}
                             aria-label="Pair This Tablet"
                             title="This Tablet Is Not Paired - Names Are Shortened Until A Staff PIN Pairs It"
-                            style={{
-                                padding: '8px 12px', borderRadius: 10,
-                                backgroundColor: 'rgba(10,24,41,0.88)', border: '1px solid #1054AE',
-                                color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                                display: 'flex', alignItems: 'center', gap: 6
-                            }}
+                            style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #1054AE', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
                         >
                             <Lock size={14} /> Pair Tablet
-                        </button>
+                        </SatinButton>
                     )}
                 </div>
 
@@ -1352,20 +1321,11 @@ export default function TabletDisplay() {
                                     {completedCount} Of {totalTables} Tables Complete
                                 </span>
                             </div>
-                            <button
+                            <SatinButton variant="primary"
                                 type="button"
                                 disabled={preview || h4hBusy}
                                 onClick={toggleTabletHandForHand}
-                                style={{
-                                    minHeight: 64, minWidth: 260, padding: '12px 24px',
-                                    borderRadius: 16, cursor: h4hBusy ? 'wait' : 'pointer',
-                                    background: isThisTableComplete ? '#1054AE' : '#0C55C0',
-                                    border: `2px solid ${isThisTableComplete ? '#F2F7FF' : '#1054AE'}`,
-                                    color: '#FFFFFF', fontSize: 18, fontWeight: 900,
-                                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
-                                    opacity: h4hBusy ? 0.65 : 1,
-                                    boxShadow: '0 6px 20px rgba(0,0,0,0.4)'
-                                }}
+                                style={{ minHeight: 64, minWidth: 260, padding: '12px 24px', borderRadius: 16, cursor: h4hBusy ? 'wait' : 'pointer', border: `2px solid ${isThisTableComplete ? '#F2F7FF' : '#1054AE'}`, color: '#FFFFFF', fontSize: 18, fontWeight: 900, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, opacity: h4hBusy ? 0.65 : 1, boxShadow: '0 6px 20px rgba(0,0,0,0.4)' }}
                             >
                                 {h4hBusy ? (
                                     <Loader2 size={22} />
@@ -1384,7 +1344,7 @@ export default function TabletDisplay() {
                                             : 'Tap When Hand Is Complete'}
                                     </div>
                                 </div>
-                            </button>
+                            </SatinButton>
                         </div>
                     );
                 })()}
@@ -1405,29 +1365,22 @@ export default function TabletDisplay() {
                                     <span>Seat {seatNum} ({info.playerName}) · {info.label} Expired 0:00</span>
                                 </div>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                    <button
+                                    <SatinButton variant="danger"
                                         type="button"
                                         disabled={preview || pickupCallSeat === seatNum}
                                         onClick={() => callFloorToPickUp(seatNum, info)}
-                                        style={{
-                                            padding: '7px 12px', borderRadius: 8, border: 'none', cursor: 'pointer',
-                                            background: '#EF4444', color: '#fff', fontSize: 12, fontWeight: 800,
-                                            display: 'flex', alignItems: 'center', gap: 5
-                                        }}
+                                        style={{ padding: '7px 12px', borderRadius: 8, border: 'none', cursor: 'pointer', color: '#fff', fontSize: 12, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 5 }}
                                     >
                                         <Bell size={13} /> Call Floor To Pick Up
-                                    </button>
-                                    <button
+                                    </SatinButton>
+                                    <SatinButton variant="secondary"
                                         type="button"
                                         disabled={preview}
                                         onClick={() => clearSeatTimer(seatNum)}
-                                        style={{
-                                            padding: '7px 10px', borderRadius: 8, border: '1px solid #445E77',
-                                            background: '#0A1829', color: '#BDD0E2', fontSize: 12, fontWeight: 700, cursor: 'pointer'
-                                        }}
+                                        style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid #445E77', color: '#BDD0E2', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
                                     >
                                         Clear
-                                    </button>
+                                    </SatinButton>
                                 </div>
                             </div>
                         ))}

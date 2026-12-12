@@ -21,6 +21,7 @@ import {
 import { COMMANDER_FREE_MODE, COMMANDER_FREE_TAGLINE } from '../../src/lib/commander/tierConfig';
 import CommanderEntryShell from '../../src/components/commander/auth/CommanderEntryShell';
 import entryStyles from '../../src/components/commander/auth/CommanderEntryShell.module.css';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const FEATURES = [
   { icon: Users, title: 'Digital Waitlist', description: 'Players Join From Their Phone. Staff Manage Everything From One Screen. No More Paper Lists.' },
@@ -535,20 +536,20 @@ export default function CommanderLanding() {
                     const Icon = tab.icon;
                     const active = demoTab === tab.id;
                     return (
-                      <button
+                      <SatinButton variant={active ? 'primary' : 'secondary'}
                         type="button"
                         key={tab.id}
                         onClick={() => setDemoTab(tab.id)}
                         aria-pressed={active}
                         className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 whitespace-nowrap border transition-colors ${
                           active
-                            ? 'bg-[#0C55C0] border-[#1054AE] text-white'
-                            : 'bg-[#0F1D32] border-[#445E77] text-[#BDD0E2] hover:text-white'
+                            ? 'border-[#1054AE] text-white'
+                            : 'border-[#445E77] text-[#BDD0E2] hover:text-white'
                         }`}
                       >
                         <Icon className="w-4 h-4" />
                         {tab.label}
-                      </button>
+                      </SatinButton>
                     );
                   })}
                 </div>

@@ -10,6 +10,7 @@ import dynamic from 'next/dynamic';
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
+import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 const MysteryBountyDrawer = dynamic(
     () => import('../../../../src/components/commander/td/MysteryBountyDrawer'),
@@ -415,12 +416,12 @@ export default function TDPayouts() {
                         message={loadError || 'Tournament Payouts Not Found'}
                         onRetry={() => { setLoading(true); fetchPayouts(); }}
                     >
-                        <button
+                        <SatinButton variant="secondary"
                             onClick={() => returnToPreviousPage(router, `/commander/td/${tournamentId}`)}
-                            className="min-h-[44px] px-6 py-3 bg-[#132A42] text-[#F2F7FF] rounded-lg text-base font-medium"
+                            className="min-h-[44px] px-6 py-3 text-[#F2F7FF] rounded-lg text-base font-medium"
                         >
                             Back
-                        </button>
+                        </SatinButton>
                     </LoadError>
                 </div>
             </CommanderLayout>
@@ -455,11 +456,11 @@ export default function TDPayouts() {
                                 {diff > 0 ? `+${formatMoney(diff)} Over` : `${formatMoney(Math.abs(diff))} Short`}
                             </span>
                         )}
-                        <button onClick={handleSave} disabled={saving}
-                            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0C55C0] text-white text-sm font-medium flex items-center gap-2 active:scale-95 disabled:opacity-50">
+                        <SatinButton variant="primary" onClick={handleSave} disabled={saving}
+                            className="min-h-[44px] px-4 py-2 rounded-xl text-white text-sm font-medium flex items-center gap-2 active:scale-95 disabled:opacity-50">
                             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                             {tournamentStatus === 'completed' ? 'Finalize' : 'Save'}
-                        </button>
+                        </SatinButton>
                     </div>
                 </PageBar>
 
@@ -566,14 +567,14 @@ export default function TDPayouts() {
                         </div>
                         <div className="flex gap-2">
                             {DENOMINATIONS.map(d => (
-                                <button key={d.value}
+                                <SatinButton variant={activeDenom === d.value ? 'primary' : 'secondary'} key={d.value}
                                     onClick={() => applyDenomination(d.value)}
                                     disabled={savingDenom || isSatellite}
                                     className={`flex-1 h-11 rounded-xl text-sm font-medium disabled:opacity-50 ${activeDenom === d.value
-                                        ? 'bg-[#0C55C0] text-white'
-                                        : 'bg-[#132A42] text-[#BDD0E2] active:bg-[#1B3753]'}`}>
+                                        ? 'text-white'
+                                        : 'text-[#BDD0E2] active:bg-[#1B3753]'}`}>
                                     {d.label}
-                                </button>
+                                </SatinButton>
                             ))}
                         </div>
                         <p className="text-xs text-[#BDD0E2] mt-2">
@@ -698,11 +699,11 @@ export default function TDPayouts() {
                                     </h3>
                                 </div>
                                 <div className="flex items-center gap-2 flex-wrap justify-end">
-                                    <button
+                                    <SatinButton variant="primary"
                                         type="button"
                                         onClick={handleDownloadTournamentTaxPacket}
                                         disabled={downloadingTaxPacket}
-                                        className="min-h-[36px] px-3 rounded-lg bg-[#0C55C0] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 flex-shrink-0 disabled:opacity-50"
+                                        className="min-h-[36px] px-3 rounded-lg text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 flex-shrink-0 disabled:opacity-50"
                                     >
                                         {downloadingTaxPacket ? (
                                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -710,14 +711,14 @@ export default function TDPayouts() {
                                             <Download className="w-3.5 h-3.5 text-[#F2F7FF]" />
                                         )}
                                         Download Tournament W-2G Tax Packet
-                                    </button>
-                                    <button
+                                    </SatinButton>
+                                    <SatinButton variant="danger"
                                         type="button"
                                         onClick={() => router.push('/commander/reports/tax-compliance')}
-                                        className="min-h-[36px] px-3 rounded-lg bg-[#DC2626] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 flex-shrink-0"
+                                        className="min-h-[36px] px-3 rounded-lg text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 flex-shrink-0"
                                     >
                                         <ExternalLink className="w-3.5 h-3.5" /> Open W-2G Forms
-                                    </button>
+                                    </SatinButton>
                                 </div>
                             </div>
                             <div className="divide-y divide-[#EF4444]/20">
@@ -760,11 +761,11 @@ export default function TDPayouts() {
                                 Export W-2G Reportable Wins And Buy-In / Payout Statements For This Event.
                             </p>
                         </div>
-                        <button
+                        <SatinButton variant="primary"
                             type="button"
                             onClick={handleDownloadTournamentTaxPacket}
                             disabled={downloadingTaxPacket}
-                            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0C55C0] hover:bg-[#1054AE] text-[#FFFFFF] text-xs font-bold flex items-center gap-2 active:scale-95 disabled:opacity-50"
+                            className="min-h-[44px] px-4 py-2 rounded-xl hover:bg-[#1054AE] text-[#FFFFFF] text-xs font-bold flex items-center gap-2 active:scale-95 disabled:opacity-50"
                         >
                             {downloadingTaxPacket ? (
                                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -772,7 +773,7 @@ export default function TDPayouts() {
                                 <Download className="w-4 h-4 text-[#F2F7FF]" />
                             )}
                             Download Tournament W-2G Tax Packet
-                        </button>
+                        </SatinButton>
                     </div>
 
                     {/* Collapsible ICM & Chip-Chop Deal Calculator */}
@@ -1123,10 +1124,10 @@ td.date { width: 14%; }
                             <p className="text-xs text-[#BDD0E2]">{n} Player{n === 1 ? '' : 's'} Remaining</p>
                         </div>
                     </div>
-                    <button onClick={onClose} aria-label="Close Deal Calculator"
-                        className="w-11 h-11 rounded-full bg-[#132A42] flex items-center justify-center active:bg-[#1B3753]">
+                    <SatinButton variant="secondary" onClick={onClose} aria-label="Close Deal Calculator"
+                        className="w-11 h-11 rounded-full flex items-center justify-center active:bg-[#1B3753]">
                         <X className="w-5 h-5 text-[#F2F7FF]" />
-                    </button>
+                    </SatinButton>
                 </div>
 
                 <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
@@ -1139,12 +1140,12 @@ td.date { width: 14%; }
                             {/* Mode Tabs */}
                             <div className="flex gap-2">
                                 {DEAL_MODES.map(m => (
-                                    <button key={m.key} onClick={() => setMode(m.key)}
+                                    <SatinButton variant={mode === m.key ? 'primary' : 'secondary'} key={m.key} onClick={() => setMode(m.key)}
                                         className={`flex-1 min-h-[44px] py-2.5 rounded-xl text-sm font-medium ${mode === m.key
-                                            ? 'bg-[#0C55C0] text-white'
-                                            : 'bg-[#132A42] text-[#BDD0E2] active:bg-[#1B3753]'}`}>
+                                            ? 'text-white'
+                                            : 'text-[#BDD0E2] active:bg-[#1B3753]'}`}>
                                         {m.label}
-                                    </button>
+                                    </SatinButton>
                                 ))}
                             </div>
 
@@ -1214,20 +1215,20 @@ td.date { width: 14%; }
 
                 {/* Footer */}
                 <div className="px-5 pb-5 pt-3 border-t border-[#445E77] space-y-2">
-                    <button
+                    <SatinButton variant="primary"
                         onClick={printDealAgreement}
                         disabled={n === 0 || money <= 0}
-                        className="w-full min-h-[44px] py-2.5 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-40"
+                        className="w-full min-h-[44px] py-2.5 rounded-xl text-white text-sm font-semibold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-40"
                     >
                         <Printer className="w-4 h-4" /> Print Deal Agreement
-                    </button>
+                    </SatinButton>
                     <div className="flex gap-3">
-                        <button onClick={onClose}
-                            className="flex-1 min-h-[44px] py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium active:bg-[#1B3753]">Close</button>
-                        <button onClick={applyDeal} disabled={!canApply}
-                            className="flex-1 min-h-[44px] py-3 rounded-xl bg-[#0C55C0] text-white font-bold active:scale-[0.98] transition-transform disabled:opacity-50 flex items-center justify-center gap-2">
+                        <SatinButton variant="secondary" onClick={onClose}
+                            className="flex-1 min-h-[44px] py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Close</SatinButton>
+                        <SatinButton variant="primary" onClick={applyDeal} disabled={!canApply}
+                            className="flex-1 min-h-[44px] py-3 rounded-xl text-white font-bold active:scale-[0.98] transition-transform disabled:opacity-50 flex items-center justify-center gap-2">
                             {applying ? <><Loader2 className="w-4 h-4 animate-spin" /> Applying...</> : 'Apply As Deal'}
-                        </button>
+                        </SatinButton>
                     </div>
                 </div>
             </div>
@@ -1406,20 +1407,20 @@ function InlineDealCalculatorPanel({ tournamentName, entries, calcData, override
                         className="w-full h-11 rounded-xl bg-[#132240] border border-[#445E77] px-3 text-base font-bold text-[#F2F7FF] focus:outline-none focus:border-[#1054AE]"
                     />
                 </div>
-                <button
+                <SatinButton variant="secondary"
                     type="button"
                     onClick={handleResetToLive}
-                    className="h-11 px-3 rounded-xl bg-[#132240] border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 active:bg-[#1E3A5F]"
+                    className="h-11 px-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 active:bg-[#1E3A5F]"
                 >
                     <RotateCcw className="w-3.5 h-3.5" /> Live Stacks
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="secondary"
                     type="button"
                     onClick={handleAddPlayer}
-                    className="h-11 px-3 rounded-xl bg-[#132240] border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 active:bg-[#1E3A5F]"
+                    className="h-11 px-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 active:bg-[#1E3A5F]"
                 >
                     <Plus className="w-3.5 h-3.5 text-[#F2F7FF]" /> Add Player
-                </button>
+                </SatinButton>
             </div>
 
             {/* Editable Players & Side-By-Side Equity Comparison */}
@@ -1515,22 +1516,22 @@ function InlineDealCalculatorPanel({ tournamentName, entries, calcData, override
 
             {/* Action Buttons */}
             <div className="grid grid-cols-2 gap-2">
-                <button
+                <SatinButton variant="primary"
                     type="button"
                     onClick={handleCopyOfficialDealSummary}
                     disabled={comparison.items.length === 0 || remainingPool <= 0}
-                    className="min-h-[44px] px-3 rounded-xl bg-[#132240] border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 active:bg-[#1E3A5F] disabled:opacity-40"
+                    className="min-h-[44px] px-3 rounded-xl border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 active:bg-[#1E3A5F] disabled:opacity-40"
                 >
                     {copied ? <Check className="w-4 h-4 text-[#F2F7FF]" /> : <Copy className="w-4 h-4" />}
                     {copied ? 'Summary Copied' : 'Copy Official Deal Summary'}
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="primary"
                     type="button"
                     onClick={onOpenOfficialDealModal}
-                    className="min-h-[44px] px-3 rounded-xl bg-[#1054AE] text-white text-xs font-bold flex items-center justify-center gap-1.5 active:opacity-90"
+                    className="min-h-[44px] px-3 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-1.5 active:opacity-90"
                 >
                     <Printer className="w-4 h-4" /> Apply / Print Agreement
-                </button>
+                </SatinButton>
             </div>
         </div>
     );

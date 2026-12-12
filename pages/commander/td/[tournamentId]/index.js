@@ -31,6 +31,7 @@ import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, apiError, apiFailed, asArray, asObject, isPlainObject, readJson } from '../../../../src/lib/commander/apiShape';
 import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
 import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
+import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 function computeLateRegRemainingMinutes(structure, currentIndex, remainingSeconds, lateRegLevels) {
   if (!Array.isArray(structure) || structure.length === 0) return 0;
@@ -814,10 +815,10 @@ export default function TDControlCenter() {
       <CommanderLayout title="Commander - Control Center" backHref="/commander/tournament-controls">
         <div className="bg-[#040D18] p-4">
           <LoadError message={error || 'Tournament Not Found'} onRetry={() => { setLoading(true); fetchFloor(); }}>
-            <button onClick={() => returnToPreviousPage(router, '/commander/tournaments')}
-              className="min-h-[44px] px-6 py-3 bg-[#132A42] text-[#F2F7FF] rounded-lg text-base font-medium">
+            <SatinButton variant="secondary" onClick={() => returnToPreviousPage(router, '/commander/tournaments')}
+              className="min-h-[44px] px-6 py-3 text-[#F2F7FF] rounded-lg text-base font-medium">
               Back
-            </button>
+            </SatinButton>
           </LoadError>
         </div>
       </CommanderLayout>
@@ -941,10 +942,10 @@ export default function TDControlCenter() {
             <div className="flex items-center gap-1">
               {/* 2026-08-04 audit fix: the announcement modal and H4H handler existed
                   but nothing opened/invoked them - surface both controls here */}
-              <button onClick={handleHandForHand} title="Toggle Hand-For-Hand"
-                className={`p-2 rounded-lg hover:bg-[#132A42] active:bg-[#1B3753] ${alerts.hand_for_hand ? 'bg-[#EF4444]/10' : ''}`}>
+              <SatinButton variant={alerts.hand_for_hand ? 'danger' : 'secondary'} onClick={handleHandForHand} title="Toggle Hand-For-Hand"
+                className={`p-2 rounded-lg hover:bg-[#132A42] active:bg-[#1B3753] ${alerts.hand_for_hand ? '' : ''}`}>
                 <AlertTriangle className={`w-5 h-5 ${alerts.hand_for_hand ? 'text-[#EF4444]' : 'text-[#BDD0E2]'}`} />
-              </button>
+              </SatinButton>
               <button onClick={() => setPushModal(true)} title="Push Alert To Players"
                 className="p-2 rounded-lg hover:bg-[#132A42] active:bg-[#1B3753]">
                 <Bell className="w-5 h-5 text-[#F2F7FF]" />
@@ -1009,10 +1010,10 @@ export default function TDControlCenter() {
                 <p className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">Floor-Wide Announcement</p>
                 <p className="text-sm font-semibold text-white truncate">{clock.clock_state.current_message.text}</p>
               </div>
-              <button onClick={() => setMessageModal(true)}
-                className="min-h-[36px] px-3 rounded-lg bg-[#0D192E] border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#1E3A5F] flex-shrink-0">
+              <SatinButton variant="secondary" onClick={() => setMessageModal(true)}
+                className="min-h-[36px] px-3 rounded-lg border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#1E3A5F] flex-shrink-0">
                 Update
-              </button>
+              </SatinButton>
             </div>
           </div>
         )}
@@ -1023,47 +1024,47 @@ export default function TDControlCenter() {
             <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3">
               <p className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider mb-2">Floor Controls</p>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <button
+                <SatinButton variant={alerts.on_break ? 'primary' : 'secondary'}
                   onClick={handleBreakToggle}
                   disabled={!!floorControlBusy}
                   className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-50 ${alerts.on_break
-                    ? 'bg-[#1054AE] text-white'
-                    : 'bg-[#132A42] text-[#F2F7FF] border border-[#445E77]'
+                    ? 'text-white'
+                    : 'text-[#F2F7FF] border border-[#445E77]'
                     }`}
                 >
                   {floorControlBusy === 'break' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Coffee className="w-4 h-4" />}
                   {alerts.on_break ? 'End Break' : 'Start Break'}
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant={alerts.hand_for_hand ? 'danger' : 'secondary'}
                   onClick={handleHandForHand}
                   disabled={!!floorControlBusy}
                   className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-50 ${alerts.hand_for_hand
-                    ? 'bg-[#EF4444] text-white'
-                    : 'bg-[#132A42] text-[#F2F7FF] border border-[#445E77]'
+                    ? 'text-white'
+                    : 'text-[#F2F7FF] border border-[#445E77]'
                     }`}
                 >
                   {floorControlBusy === 'h4h' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Hand className="w-4 h-4" />}
                   {alerts.hand_for_hand ? 'End H4H' : 'Hand-For-Hand'}
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="primary"
                   onClick={() => setConfirmFinalTable(true)}
                   disabled={!!floorControlBusy || tournament.status === 'final_table' || (stats.players_remaining || 0) > 10}
                   className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-40 ${tournament.status === 'final_table'
-                    ? 'bg-[#0C55C0] text-white'
-                    : 'bg-[#132A42] text-[#F2F7FF] border border-[#1054AE]/40'
+                    ? 'text-white'
+                    : 'text-[#F2F7FF] border border-[#1054AE]/40'
                     }`}
                 >
                   {floorControlBusy === 'final_table' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Star className="w-4 h-4" />}
                   {tournament.status === 'final_table' ? 'Final Table Live' : 'Final Table'}
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="primary"
                   onClick={() => setPushModal(true)}
                   disabled={!!floorControlBusy}
-                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#0C55C0]/20 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 active:bg-[#0C55C0]/30 disabled:opacity-50"
+                  className="min-h-[44px] px-3 py-2 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 active:bg-[#0C55C0]/30 disabled:opacity-50"
                 >
                   <Bell className="w-4 h-4" />
                   Push Alert
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>
@@ -1139,16 +1140,16 @@ export default function TDControlCenter() {
                     </p>
                   </div>
                 </div>
-                <button
+                <SatinButton variant="secondary"
                   type="button"
                   onClick={() => fetchHandForHand()}
                   disabled={!!h4hBusy}
                   aria-label="Refresh Hand-For-Hand Tracker"
-                  className="min-h-[36px] px-2.5 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-bold flex items-center gap-1.5 active:bg-[#1B3753]"
+                  className="min-h-[36px] px-2.5 rounded-lg border border-[#445E77] text-[#BDD0E2] text-xs font-bold flex items-center gap-1.5 active:bg-[#1B3753]"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   Sync
-                </button>
+                </SatinButton>
               </div>
 
               {h4hAllComplete && (
@@ -1166,15 +1167,15 @@ export default function TDControlCenter() {
                     const isComplete = h4hCompletedSet.has(Number(tableNum));
                     const isBusy = h4hBusy === `table-${tableNum}`;
                     return (
-                      <button
+                      <SatinButton variant={isComplete ? 'primary' : 'secondary'}
                         key={tableNum}
                         type="button"
                         disabled={!!h4hBusy}
                         onClick={() => handleH4HTableToggle(tableNum, isComplete)}
                         className={`min-h-[48px] px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2 active:scale-[0.98] transition-all disabled:opacity-50 ${
                           isComplete
-                            ? 'bg-[#1054AE]/15 border-[#1054AE] text-[#F2F7FF]'
-                            : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                            ? 'border-[#1054AE] text-[#F2F7FF]'
+                            : 'border-[#445E77] text-[#BDD0E2]'
                         }`}
                       >
                         <div className="min-w-0">
@@ -1190,7 +1191,7 @@ export default function TDControlCenter() {
                         ) : (
                           <Hand className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
                         )}
-                      </button>
+                      </SatinButton>
                     );
                   })}
                 </div>
@@ -1198,19 +1199,19 @@ export default function TDControlCenter() {
                 <p className="text-xs text-[#BDD0E2]">No Active Seated Tables Found For Hand-For-Hand Tracking.</p>
               )}
 
-              <button
+              <SatinButton variant="primary"
                 type="button"
                 disabled={!!h4hBusy}
                 onClick={handleH4HNextHand}
                 className={`w-full min-h-[48px] px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50 ${
                   h4hAllComplete
-                    ? 'bg-[#0C55C0] text-white'
-                    : 'bg-[#0C55C0] text-white border border-[#1054AE]/40'
+                    ? 'text-white'
+                    : 'text-white border border-[#1054AE]/40'
                 }`}
               >
                 {h4hBusy === 'next_hand' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
                 Deal Next Hand
-              </button>
+              </SatinButton>
             </div>
           </div>
         )}
@@ -1239,7 +1240,7 @@ export default function TDControlCenter() {
                 </div>
               </div>
               <div className="flex gap-2 mt-3">
-                <button
+                <SatinButton variant="primary"
                   onClick={() => {
                     const suggested = tournament.max_entries
                       ? Math.max(2, Math.ceil(Number(tournament.max_entries) / 9))
@@ -1247,16 +1248,16 @@ export default function TDControlCenter() {
                     setAssignCount(String(Math.max(2, suggested - (tableSetup.assigned_count || 0))));
                     setAssignModal(true);
                   }}
-                  className="flex-1 h-11 rounded-xl bg-[#1054AE] text-white text-sm font-bold active:opacity-90"
+                  className="flex-1 h-11 rounded-xl text-white text-sm font-bold active:opacity-90"
                 >
                   Assign Tables
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="secondary"
                   onClick={() => router.push('/commander/table-assignments')}
-                  className="flex-1 h-11 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-bold active:bg-[#1B3753]"
+                  className="flex-1 h-11 rounded-xl text-[#F2F7FF] text-sm font-bold active:bg-[#1B3753]"
                 >
                   Table Assignments
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>
@@ -1272,42 +1273,42 @@ export default function TDControlCenter() {
               <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Tournament Status</h3>
 
               {tournament.status === 'scheduled' && (
-                <button onClick={openRegistration} disabled={lifecycleBusy}
-                  className="w-full h-12 rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
+                <SatinButton variant="primary" onClick={openRegistration} disabled={lifecycleBusy}
+                  className="w-full h-12 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
                   {lifecycleBusy ? <Loader2 className="w-5 h-5 animate-spin" /> : <DoorOpen className="w-5 h-5" />}
                   Open Registration
-                </button>
+                </SatinButton>
               )}
 
               {['registration', 'registering'].includes(tournament.status) && (
-                <button onClick={startTournament} disabled={lifecycleBusy}
-                  className="w-full h-12 rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
+                <SatinButton variant="primary" onClick={startTournament} disabled={lifecycleBusy}
+                  className="w-full h-12 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
                   {lifecycleBusy ? <Loader2 className="w-5 h-5 animate-spin" /> : <Play className="w-5 h-5" />}
                   Start Tournament
-                </button>
+                </SatinButton>
               )}
 
               {!['completed', 'cancelled'].includes(tournament.status) && (
                 !confirmCancel ? (
-                  <button onClick={() => setConfirmCancel(true)} disabled={lifecycleBusy}
-                    className="w-full h-11 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-medium flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
+                  <SatinButton variant="secondary" onClick={() => setConfirmCancel(true)} disabled={lifecycleBusy}
+                    className="w-full h-11 rounded-xl text-[#BDD0E2] text-sm font-medium flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
                     <Ban className="w-4 h-4" /> Cancel Tournament
-                  </button>
+                  </SatinButton>
                 ) : (
                   <div className="space-y-2">
                     <p className="text-xs text-[#F2F7FF]">
                       Cancel {tournament.name}? The Event Is Marked Cancelled And Ended. {['scheduled', 'registration', 'registering'].includes(tournament.status) ? 'Every Buy-In Is Voided In The Drawer As A Refund.' : 'Play Has Started, So Buy-Ins Are Not Refunded Automatically.'}
                     </p>
                     <div className="flex gap-2">
-                      <button onClick={() => setConfirmCancel(false)} disabled={lifecycleBusy}
-                        className="flex-1 h-12 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-bold active:bg-[#1B3753] disabled:opacity-50">
+                      <SatinButton variant="secondary" onClick={() => setConfirmCancel(false)} disabled={lifecycleBusy}
+                        className="flex-1 h-12 rounded-xl text-[#F2F7FF] text-sm font-bold active:bg-[#1B3753] disabled:opacity-50">
                         Keep It
-                      </button>
-                      <button onClick={cancelTournament} disabled={lifecycleBusy}
-                        className="flex-1 h-12 rounded-xl bg-[#EF4444] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
+                      </SatinButton>
+                      <SatinButton variant="danger" onClick={cancelTournament} disabled={lifecycleBusy}
+                        className="flex-1 h-12 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
                         {lifecycleBusy ? <Loader2 className="w-5 h-5 animate-spin" /> : <Ban className="w-5 h-5" />}
                         Yes, Cancel
-                      </button>
+                      </SatinButton>
                     </div>
                   </div>
                 )
@@ -1322,8 +1323,8 @@ export default function TDControlCenter() {
             {/* Seat conflicts outrank every other alert: two players are sitting
                 in one chair right now and the floor has to move one of them. */}
             {alerts.seat_conflicts?.length > 0 && (
-              <button onClick={() => navigateTo('tables')}
-                className="w-full flex items-start gap-3 px-4 py-3 bg-[#EF4444]/15 border-2 border-[#EF4444]/50 rounded-xl active:bg-[#EF4444]/25">
+              <SatinButton variant="danger" onClick={() => navigateTo('tables')}
+                className="w-full flex items-start gap-3 px-4 py-3 border-2 border-[#EF4444]/50 rounded-xl active:bg-[#EF4444]/25">
                 <AlertTriangle className="w-5 h-5 text-[#EF4444] flex-shrink-0 mt-0.5" />
                 <div className="flex-1 min-w-0 text-left">
                   {alerts.seat_conflicts.slice(0, 3).map((c, i) => (
@@ -1338,23 +1339,23 @@ export default function TDControlCenter() {
                   )}
                 </div>
                 <ChevronRight className="w-4 h-4 text-[#EF4444] flex-shrink-0 mt-0.5" />
-              </button>
+              </SatinButton>
             )}
             {alerts.imbalanced && (
-              <button onClick={() => navigateTo('tables')}
-                className="w-full flex items-center gap-3 px-4 py-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl">
+              <SatinButton variant="danger" onClick={() => navigateTo('tables')}
+                className="w-full flex items-center gap-3 px-4 py-3 border border-[#EF4444]/30 rounded-xl">
                 <AlertTriangle className="w-5 h-5 text-[#EF4444] flex-shrink-0" />
                 <span className="text-[#EF4444] text-sm font-medium flex-1 text-left">Tables Are Imbalanced</span>
                 <ChevronRight className="w-4 h-4 text-[#EF4444]" />
-              </button>
+              </SatinButton>
             )}
             {alerts.can_break_table && (
-              <button onClick={() => navigateTo('tables')}
-                className="w-full flex items-center gap-3 px-4 py-3 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl">
+              <SatinButton variant="primary" onClick={() => navigateTo('tables')}
+                className="w-full flex items-center gap-3 px-4 py-3 border border-[#1054AE]/30 rounded-xl">
                 <LayoutGrid className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
                 <span className="text-[#F2F7FF] text-sm font-medium flex-1 text-left">A Table Can Be Broken</span>
                 <ChevronRight className="w-4 h-4 text-[#F2F7FF]" />
-              </button>
+              </SatinButton>
             )}
             {stats.late_reg_open && (
               <div className="flex items-center gap-3 px-4 py-3 bg-[#0C55C0]/10 border border-[#1054AE]/30 rounded-xl">
@@ -1370,8 +1371,8 @@ export default function TDControlCenter() {
         {/* ===== ALTERNATES WAITING ===== */}
         {stats.players_alternate > 0 && (
           <div className="px-4 py-2">
-            <button onClick={() => router.push(`/commander/td/${tournamentId}/players?tab=alternate`)}
-              className="w-full flex items-center gap-3 px-4 py-3 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl active:bg-[#1054AE]/20">
+            <SatinButton variant="primary" onClick={() => router.push(`/commander/td/${tournamentId}/players?tab=alternate`)}
+              className="w-full flex items-center gap-3 px-4 py-3 border border-[#1054AE]/30 rounded-xl active:bg-[#1054AE]/20">
               <UserPlus className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
               <div className="flex-1 min-w-0 text-left">
                 <span className="block text-[#F2F7FF] text-sm font-medium">
@@ -1384,7 +1385,7 @@ export default function TDControlCenter() {
                 )}
               </div>
               <ChevronRight className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
-            </button>
+            </SatinButton>
           </div>
         )}
 
@@ -1446,30 +1447,30 @@ export default function TDControlCenter() {
             )}
 
             <div className="grid grid-cols-2 gap-2">
-              <button
+              <SatinButton variant="primary"
                 type="button"
                 onClick={() => navigateTo('clock')}
-                className="min-h-[44px] px-3 rounded-xl bg-[#1054AE] text-white text-xs font-bold flex items-center justify-center gap-2 active:opacity-90"
+                className="min-h-[44px] px-3 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-2 active:opacity-90"
               >
                 <Monitor className="w-4 h-4" />
                 Open Clock
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant="primary"
                 type="button"
                 onClick={handleAnnounceBlinds}
-                className="min-h-[44px] px-3 rounded-xl bg-[#132240] border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#1E3A5F]"
+                className="min-h-[44px] px-3 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#1E3A5F]"
               >
                 <Volume2 className="w-4 h-4" />
                 Announce Blinds
-              </button>
+              </SatinButton>
             </div>
           </div>
         </div>
 
         {/* ===== ADD PLAYER / REGISTER ===== */}
         <div className="px-4 pb-1">
-          <button onClick={() => navigateTo('register')}
-            className="w-full bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex items-center justify-between active:bg-[#132A42] transition-colors">
+          <SatinButton variant="secondary" onClick={() => navigateTo('register')}
+            className="w-full border border-[#445E77] rounded-xl p-4 flex items-center justify-between active:bg-[#132A42] transition-colors">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-full bg-[#0C55C0]/20 flex items-center justify-center">
                 <UserPlus className="w-5 h-5 text-[#F2F7FF]" />
@@ -1480,7 +1481,7 @@ export default function TDControlCenter() {
               </div>
             </div>
             <ChevronRight className="w-5 h-5 text-[#BDD0E2]" />
-          </button>
+          </SatinButton>
         </div>
 
         {/* ===== FINAL RESULTS =====
@@ -1489,8 +1490,8 @@ export default function TDControlCenter() {
             every target below the 44px minimum at 375px. */}
         {['final_table', 'completed', 'hand_for_hand'].includes(tournament.status) && (
           <div className="px-4 pt-2">
-            <button onClick={() => navigateTo('results')}
-              className="w-full bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl p-4 flex items-center justify-between active:bg-[#1054AE]/20 transition-colors">
+            <SatinButton variant="primary" onClick={() => navigateTo('results')}
+              className="w-full border border-[#1054AE]/30 rounded-xl p-4 flex items-center justify-between active:bg-[#1054AE]/20 transition-colors">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-full bg-[#1054AE]/20 flex items-center justify-center">
                   <Trophy className="w-5 h-5 text-[#F2F7FF]" />
@@ -1505,7 +1506,7 @@ export default function TDControlCenter() {
                 </div>
               </div>
               <ChevronRight className="w-5 h-5 text-[#F2F7FF]" />
-            </button>
+            </SatinButton>
           </div>
         )}
 
@@ -1518,8 +1519,8 @@ export default function TDControlCenter() {
         {tournament.is_multi_day && !['completed', 'cancelled'].includes(tournament.status) && (
           <div className="px-4 pt-2">
             {stats.players_bagged > 0 ? (
-              <button onClick={() => setMultiDayAction('resume')}
-                className="w-full bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl p-4 flex items-center justify-between active:bg-[#1054AE]/20 transition-colors">
+              <SatinButton variant="primary" onClick={() => setMultiDayAction('resume')}
+                className="w-full border border-[#1054AE]/30 rounded-xl p-4 flex items-center justify-between active:bg-[#1054AE]/20 transition-colors">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-full bg-[#1054AE]/20 flex items-center justify-center">
                     <Play className="w-5 h-5 text-[#F2F7FF]" />
@@ -1534,11 +1535,11 @@ export default function TDControlCenter() {
                   </div>
                 </div>
                 <ChevronRight className="w-5 h-5 text-[#F2F7FF]" />
-              </button>
+              </SatinButton>
             ) : (
-              <button onClick={() => setMultiDayAction('bag')}
+              <SatinButton variant="primary" onClick={() => setMultiDayAction('bag')}
                 disabled={!stats.players_seated}
-                className="w-full bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl p-4 flex items-center justify-between active:bg-[#1054AE]/20 transition-colors disabled:opacity-50">
+                className="w-full border border-[#1054AE]/30 rounded-xl p-4 flex items-center justify-between active:bg-[#1054AE]/20 transition-colors disabled:opacity-50">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-full bg-[#1054AE]/20 flex items-center justify-center">
                     <Package className="w-5 h-5 text-[#F2F7FF]" />
@@ -1553,7 +1554,7 @@ export default function TDControlCenter() {
                   </div>
                 </div>
                 <ChevronRight className="w-5 h-5 text-[#F2F7FF]" />
-              </button>
+              </SatinButton>
             )}
             {tournament.resume_time && stats.players_bagged > 0 && (
               <p className="text-[#BDD0E2] text-xs mt-2 flex items-center gap-1.5">
@@ -1569,43 +1570,43 @@ export default function TDControlCenter() {
             carries six entries and a seventh shrinks every target below the
             44px minimum at 375px. */}
         <div className="px-4 pt-2 grid grid-cols-2 gap-2">
-          <button onClick={() => navigateTo('chips')}
-            className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex flex-col items-start gap-2 active:bg-[#132A42] transition-colors">
+          <SatinButton variant="secondary" onClick={() => navigateTo('chips')}
+            className="border border-[#445E77] rounded-xl p-4 flex flex-col items-start gap-2 active:bg-[#132A42] transition-colors">
             <div className="w-10 h-10 rounded-full bg-[#1054AE]/20 flex items-center justify-center">
               <Coins className="w-5 h-5 text-[#F2F7FF]" />
             </div>
             <span className="text-white font-semibold text-sm">Chip Counts</span>
             <span className="text-[#BDD0E2] text-xs text-left">Enter Stacks At The Break</span>
-          </button>
-          <button onClick={() => navigateTo('color-up')}
-            className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex flex-col items-start gap-2 active:bg-[#132A42] transition-colors">
+          </SatinButton>
+          <SatinButton variant="secondary" onClick={() => navigateTo('color-up')}
+            className="border border-[#445E77] rounded-xl p-4 flex flex-col items-start gap-2 active:bg-[#132A42] transition-colors">
             <div className="w-10 h-10 rounded-full bg-[#0C55C0]/20 flex items-center justify-center">
               <Layers className="w-5 h-5 text-[#F2F7FF]" />
             </div>
             <span className="text-white font-semibold text-sm">Color Up</span>
             <span className="text-[#BDD0E2] text-xs text-left">Race Off A Denomination</span>
-          </button>
-          <button onClick={() => navigateTo('dealers')}
-            className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex flex-col items-start gap-2 active:bg-[#132A42] transition-colors">
+          </SatinButton>
+          <SatinButton variant="secondary" onClick={() => navigateTo('dealers')}
+            className="border border-[#445E77] rounded-xl p-4 flex flex-col items-start gap-2 active:bg-[#132A42] transition-colors">
             <div className="w-10 h-10 rounded-full bg-[#1054AE]/20 flex items-center justify-center">
               <ArrowRightLeft className="w-5 h-5 text-[#F2F7FF]" />
             </div>
             <span className="text-white font-semibold text-sm">Dealer Rotation</span>
             <span className="text-[#BDD0E2] text-xs text-left">Who Is Down, For How Long, Who Is Next</span>
-          </button>
+          </SatinButton>
           {/* The structure / configuration / payout editor. It is deliberately
               NOT part of the td console (it is a long-form desk screen, not a
               floor tablet screen), but it was only reachable from the retired
               /commander/tournaments/[id] page and from the selector, so the TD
               had no way to reach it from the console. */}
-          <button onClick={() => router.push(`/commander/tournaments/${tournamentId}/settings`)}
-            className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex flex-col items-start gap-2 active:bg-[#132A42] transition-colors">
+          <SatinButton variant="secondary" onClick={() => router.push(`/commander/tournaments/${tournamentId}/settings`)}
+            className="border border-[#445E77] rounded-xl p-4 flex flex-col items-start gap-2 active:bg-[#132A42] transition-colors">
             <div className="w-10 h-10 rounded-full bg-[#BDD0E2]/20 flex items-center justify-center">
               <Settings className="w-5 h-5 text-[#BDD0E2]" />
             </div>
             <span className="text-white font-semibold text-sm">Event Settings</span>
             <span className="text-[#BDD0E2] text-xs text-left">Blind Structure, Prices, Payout Table</span>
-          </button>
+          </SatinButton>
         </div>
 
         {/* ===== STATS GRID ===== */}
@@ -1663,12 +1664,12 @@ export default function TDControlCenter() {
           </div>
           <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-hide">
             {tables.map(table => (
-              <button key={table.table_number}
+              <SatinButton variant={table.color === 'red' ? 'danger' : 'primary'} key={table.table_number}
                 onClick={() => navigateTo('tables')}
-                className={`flex-shrink-0 w-20 h-20 rounded-xl border flex flex-col items-center justify-center ${table.color === 'red' ? 'bg-[#EF4444]/10 border-[#EF4444]/30' :
-                  table.color === 'yellow' ? 'bg-[#1054AE]/10 border-[#1054AE]/30' :
-                    table.color === 'blue' ? 'bg-[#0C55C0]/10 border-[#1054AE]/30' :
-                      'bg-[#0A1829] border-[#445E77]'
+                className={`flex-shrink-0 w-20 h-20 rounded-xl border flex flex-col items-center justify-center ${table.color === 'red' ? 'border-[#EF4444]/30' :
+                  table.color === 'yellow' ? 'border-[#1054AE]/30' :
+                    table.color === 'blue' ? 'border-[#1054AE]/30' :
+                      'border-[#445E77]'
                   }`}
               >
                 <span className="text-xs text-[#BDD0E2]">Table</span>
@@ -1679,7 +1680,7 @@ export default function TDControlCenter() {
                   }`}>
                   {table.player_count}/{table.max_seats}
                 </span>
-              </button>
+              </SatinButton>
             ))}
           </div>
         </div>
@@ -1718,9 +1719,9 @@ export default function TDControlCenter() {
             <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg max-h-[70vh] flex flex-col pointer-events-auto" onClick={e => e.stopPropagation()}>
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#445E77]">
                 <h3 className="text-lg font-bold text-white">Activity Log</h3>
-                <button onClick={() => setShowActivityLog(false)} className="w-10 h-10 rounded-full bg-[#132A42] flex items-center justify-center">
+                <SatinButton variant="secondary" onClick={() => setShowActivityLog(false)} className="w-10 h-10 rounded-full flex items-center justify-center">
                   <X className="w-5 h-5 text-white" />
-                </button>
+                </SatinButton>
               </div>
               <div className="overflow-y-auto px-2 py-2">
                 {floor.entries && floor.entries.length > 0 ? (
@@ -1820,21 +1821,18 @@ export default function TDControlCenter() {
                 </div>
               )}
               <div className="flex gap-3">
-                <button onClick={() => setMultiDayAction(null)} disabled={multiDayBusy}
-                  className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-base font-medium active:bg-[#1B3753] disabled:opacity-50">
+                <SatinButton variant="secondary" onClick={() => setMultiDayAction(null)} disabled={multiDayBusy}
+                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] text-base font-medium active:bg-[#1B3753] disabled:opacity-50">
                   Cancel
-                </button>
-                <button onClick={runMultiDayAction} disabled={multiDayBusy}
+                </SatinButton>
+                <SatinButton variant="primary" onClick={runMultiDayAction} disabled={multiDayBusy}
                   className="flex-1 py-3 rounded-xl text-base font-bold active:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2"
-                  style={{
-                    backgroundColor: multiDayAction === 'bag' ? '#1054AE' : '#1054AE',
-                    color: multiDayAction === 'bag' ? '#000' : '#fff'
-                  }}>
+                  style={{ color: multiDayAction === 'bag' ? '#000' : '#fff' }}>
                   {multiDayBusy
                     ? <Loader2 className="w-4 h-4 animate-spin" />
                     : (multiDayAction === 'bag' ? <Package className="w-4 h-4" /> : <Play className="w-4 h-4" />)}
                   {multiDayAction === 'bag' ? 'Bag And Tag' : 'Start The Day'}
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>
@@ -1868,15 +1866,15 @@ export default function TDControlCenter() {
                 </p>
               </div>
               <div className="flex gap-3">
-                <button onClick={() => setAssignModal(false)} disabled={assigning}
-                  className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-base font-medium active:bg-[#1B3753] disabled:opacity-50">
+                <SatinButton variant="secondary" onClick={() => setAssignModal(false)} disabled={assigning}
+                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] text-base font-medium active:bg-[#1B3753] disabled:opacity-50">
                   Cancel
-                </button>
-                <button onClick={handleAssignTables} disabled={assigning}
-                  className="flex-1 py-3 rounded-xl bg-[#1054AE] text-white text-base font-bold active:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2">
+                </SatinButton>
+                <SatinButton variant="primary" onClick={handleAssignTables} disabled={assigning}
+                  className="flex-1 py-3 rounded-xl text-white text-base font-bold active:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2">
                   {assigning ? <Loader2 className="w-4 h-4 animate-spin" /> : <LayoutGrid className="w-4 h-4" />}
                   Assign
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>
@@ -1890,10 +1888,10 @@ export default function TDControlCenter() {
               onClick={e => e.stopPropagation()}>
               <div className="flex items-center justify-between">
                 <h3 className="text-lg font-bold text-white">Broadcast Announcement</h3>
-                <button onClick={() => { setMessageModal(false); setPushModal(true); }}
-                  className="px-3 py-1.5 rounded-lg bg-[#0C55C0]/20 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5">
+                <SatinButton variant="primary" onClick={() => { setMessageModal(false); setPushModal(true); }}
+                  className="px-3 py-1.5 rounded-lg text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5">
                   <Bell className="w-3.5 h-3.5" /> Push To Players
-                </button>
+                </SatinButton>
               </div>
               <textarea
                 value={messageText}
@@ -1905,23 +1903,23 @@ export default function TDControlCenter() {
               />
               <div className="flex gap-2 flex-wrap">
                 {ANNOUNCEMENT_PRESETS.map(q => (
-                  <button key={q} onClick={() => setMessageText(q)}
-                    className="px-3 py-2 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs active:bg-[#1B3753]">
+                  <SatinButton variant="secondary" key={q} onClick={() => setMessageText(q)}
+                    className="px-3 py-2 rounded-lg text-[#BDD0E2] text-xs active:bg-[#1B3753]">
                     {q}
-                  </button>
+                  </SatinButton>
                 ))}
               </div>
               <div className="flex gap-3">
-                <button onClick={() => setMessageModal(false)}
-                  className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-base font-medium active:bg-[#1B3753]">
+                <SatinButton variant="secondary" onClick={() => setMessageModal(false)}
+                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] text-base font-medium active:bg-[#1B3753]">
                   Cancel
-                </button>
-                <button onClick={handleSendMessage}
+                </SatinButton>
+                <SatinButton variant="primary" onClick={handleSendMessage}
                   disabled={!messageText.trim() || sendingMessage}
-                  className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white text-base font-medium active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2">
+                  className="flex-1 py-3 rounded-xl text-white text-base font-medium active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2">
                   {sendingMessage ? <Loader2 className="w-4 h-4 animate-spin" /> : <Volume2 className="w-4 h-4" />}
                   Broadcast
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>
@@ -1944,16 +1942,16 @@ export default function TDControlCenter() {
               </div>
               <div className="grid grid-cols-2 gap-2">
                 {PUSH_ALERT_TYPES.map(pt => (
-                  <button
+                  <SatinButton variant={pushType === pt.key ? 'primary' : 'secondary'}
                     key={pt.key}
                     onClick={() => setPushType(pt.key)}
                     className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold text-left border ${pushType === pt.key
-                      ? 'bg-[#0C55C0] border-[#1054AE] text-white'
-                      : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                      ? 'border-[#1054AE] text-white'
+                      : 'border-[#445E77] text-[#BDD0E2]'
                       }`}
                   >
                     {pt.label}
-                  </button>
+                  </SatinButton>
                 ))}
               </div>
               <textarea
@@ -1964,16 +1962,16 @@ export default function TDControlCenter() {
                 className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-[#F2F7FF] text-sm placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE] resize-none"
               />
               <div className="flex gap-3">
-                <button onClick={() => setPushModal(false)} disabled={sendingPush}
-                  className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-base font-medium active:bg-[#1B3753] disabled:opacity-50">
+                <SatinButton variant="secondary" onClick={() => setPushModal(false)} disabled={sendingPush}
+                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] text-base font-medium active:bg-[#1B3753] disabled:opacity-50">
                   Cancel
-                </button>
-                <button onClick={handleSendPush}
+                </SatinButton>
+                <SatinButton variant="primary" onClick={handleSendPush}
                   disabled={sendingPush || (pushType === 'custom' && !pushText.trim())}
-                  className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white text-base font-bold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2">
+                  className="flex-1 py-3 rounded-xl text-white text-base font-bold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2">
                   {sendingPush ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                   {sendingPush ? 'Sending...' : 'Send Push Alert'}
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>
@@ -1995,15 +1993,15 @@ export default function TDControlCenter() {
                 </p>
               </div>
               <div className="flex gap-3">
-                <button onClick={() => setConfirmFinalTable(false)} disabled={!!floorControlBusy}
-                  className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium active:bg-[#1B3753] disabled:opacity-50">
+                <SatinButton variant="secondary" onClick={() => setConfirmFinalTable(false)} disabled={!!floorControlBusy}
+                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753] disabled:opacity-50">
                   Cancel
-                </button>
-                <button onClick={handleFinalTable} disabled={!!floorControlBusy}
-                  className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white font-bold active:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2">
+                </SatinButton>
+                <SatinButton variant="primary" onClick={handleFinalTable} disabled={!!floorControlBusy}
+                  className="flex-1 py-3 rounded-xl text-white font-bold active:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2">
                   {floorControlBusy === 'final_table' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Star className="w-4 h-4" />}
                   Confirm
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>

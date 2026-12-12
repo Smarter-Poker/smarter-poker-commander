@@ -58,6 +58,7 @@ import useDebounce from '../../src/hooks/useDebounce';
 import useEscapeToClose from '../../src/hooks/useEscapeToClose';
 import { announcementCountLabel } from '../../src/lib/commander/announcementForm';
 import TestPushPanel from '../../src/components/commander/notifications/TestPushPanel';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const TYPE_CONFIG = {
   seat_available: { icon: Users, color: '#F2F7FF', label: 'Seat Available' },
@@ -842,14 +843,14 @@ export default function NotificationCenter() {
           steps={HELP_STEPS}
           status={activeTab === 'notifications' ? `${unreadCount} Unread` : (nowMs == null ? `${announcements.length} Announcements` : announcementCountLabel(announcements, nowMs))}
         >
-          <button
+          <SatinButton variant="primary"
             type="button"
             onClick={() => setShowComposer(true)}
-            className="min-h-[44px] px-4 rounded-lg bg-[#0C55C0] hover:bg-[#1054AE] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+            className="min-h-[44px] px-4 rounded-lg hover:bg-[#1054AE] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
           >
             <Send className="w-4 h-4" />
             Send Broadcast
-          </button>
+          </SatinButton>
           <a
             href="/commander/displays/announcements"
             target="_blank"
@@ -871,13 +872,13 @@ export default function NotificationCenter() {
             const TabIcon = tab.icon;
             const isActive = activeTab === tab.id;
             return (
-              <button
+              <SatinButton variant={isActive ? 'primary' : 'secondary'}
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
                 className={`flex-1 min-h-[48px] px-4 py-3 flex items-center justify-center gap-2 text-sm font-semibold border-b-2 transition-colors ${
                   isActive
-                    ? 'bg-[#040D18] border-[#1054AE] text-white'
+                    ? 'border-[#1054AE] text-white'
                     : 'border-transparent text-[#93A9C0] hover:text-white'
                 }`}
               >
@@ -890,7 +891,7 @@ export default function NotificationCenter() {
                     {tab.count}
                   </span>
                 )}
-              </button>
+              </SatinButton>
             );
           })}
         </div>
@@ -918,18 +919,18 @@ export default function NotificationCenter() {
                     { id: 'all', label: 'All' },
                     { id: 'unread', label: `Unread (${unreadCount})` }
                   ].map(f => (
-                    <button
+                    <SatinButton variant={filter === f.id ? 'primary' : 'secondary'}
                       key={f.id}
                       type="button"
                       onClick={() => setFilter(f.id)}
                       className={`min-h-[44px] px-4 rounded-lg text-xs font-semibold transition-colors ${
                         filter === f.id
-                          ? 'bg-[#0C55C0] text-white'
-                          : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
+                          ? 'text-white'
+                          : 'text-[#BDD0E2] hover:bg-[#1B3753]'
                       }`}
                     >
                       {f.label}
-                    </button>
+                    </SatinButton>
                   ))}
                 </div>
 
@@ -979,26 +980,26 @@ export default function NotificationCenter() {
                   </select>
 
                   {unreadCount > 0 && (
-                    <button
+                    <SatinButton variant="secondary"
                       type="button"
                       onClick={markAllRead}
                       disabled={markingAll}
-                      className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                      className="min-h-[44px] px-3.5 rounded-lg hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
                     >
                       {markingAll ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCheck className="w-4 h-4" />}
                       Mark All Read
-                    </button>
+                    </SatinButton>
                   )}
 
-                  <button
+                  <SatinButton variant="secondary"
                     type="button"
                     aria-label="Refresh Notifications"
                     onClick={() => fetchNotifications(null, false)}
                     disabled={refreshing}
-                    className="min-h-[44px] min-w-[44px] rounded-lg bg-[#132A42] hover:bg-[#1B3753] flex items-center justify-center text-[#BDD0E2]"
+                    className="min-h-[44px] min-w-[44px] rounded-lg hover:bg-[#1B3753] flex items-center justify-center text-[#BDD0E2]"
                   >
                     <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-                  </button>
+                  </SatinButton>
                 </div>
               </div>
 
@@ -1090,12 +1091,12 @@ export default function NotificationCenter() {
                               Waitlist Desk
                             </button>
                           ) : (
-                            <button
+                            <SatinButton variant="primary"
                               type="button"
                               disabled={retryingId === n.id}
                               onClick={(e) => { e.stopPropagation(); retryNotification(n.id); }}
                               aria-label="Retry Failed Notification"
-                              className="min-h-[44px] px-3 rounded-lg bg-[#0C55C0] hover:bg-[#1054AE] text-white text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
+                              className="min-h-[44px] px-3 rounded-lg hover:bg-[#1054AE] text-white text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
                             >
                               {retryingId === n.id ? (
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1103,16 +1104,16 @@ export default function NotificationCenter() {
                                 <RotateCcw className="w-3.5 h-3.5" />
                               )}
                               Retry
-                            </button>
+                            </SatinButton>
                           ))}
-                          <button
+                          <SatinButton variant="danger"
                             type="button"
                             onClick={(e) => { e.stopPropagation(); deleteNotification(n); }}
                             aria-label="Delete Notification"
-                            className="min-h-[44px] min-w-[44px] rounded-lg bg-[#132A42] hover:bg-[#EF4444]/20 text-[#BDD0E2] hover:text-[#EF4444] flex items-center justify-center transition-colors"
+                            className="min-h-[44px] min-w-[44px] rounded-lg hover:bg-[#EF4444]/20 text-[#BDD0E2] hover:text-[#EF4444] flex items-center justify-center transition-colors"
                           >
                             <Trash2 className="w-4 h-4" />
-                          </button>
+                          </SatinButton>
                         </div>
                       </div>
                     );
@@ -1132,22 +1133,22 @@ export default function NotificationCenter() {
                     : announcementCountLabel(filteredAnnouncements, nowMs)}
                 </p>
                 <div className="flex items-center gap-2">
-                  <button
+                  <SatinButton variant="secondary"
                     type="button"
                     aria-label="Refresh Announcements"
                     onClick={() => fetchAnnouncements(null, false)}
-                    className="min-h-[44px] min-w-[44px] rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#BDD0E2] flex items-center justify-center"
+                    className="min-h-[44px] min-w-[44px] rounded-lg hover:bg-[#1B3753] text-[#BDD0E2] flex items-center justify-center"
                   >
                     <RefreshCw className={`w-4 h-4 ${announcementsLoading ? 'animate-spin' : ''}`} />
-                  </button>
-                  <button
+                  </SatinButton>
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={openCreateForm}
-                    className="min-h-[44px] px-4 rounded-lg bg-[#0C55C0] hover:bg-[#1054AE] text-white text-xs font-semibold flex items-center gap-1.5"
+                    className="min-h-[44px] px-4 rounded-lg hover:bg-[#1054AE] text-white text-xs font-semibold flex items-center gap-1.5"
                   >
                     <Plus className="w-4 h-4" />
                     New Announcement
-                  </button>
+                  </SatinButton>
                 </div>
               </div>
 
@@ -1164,14 +1165,14 @@ export default function NotificationCenter() {
                   <p className="text-sm text-[#93A9C0] mt-1 mb-5">
                     Create An Announcement To Display On Room TVs, Kiosks, And Dealer Tablets.
                   </p>
-                  <button
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={openCreateForm}
-                    className="min-h-[44px] px-5 rounded-xl bg-[#0C55C0] hover:bg-[#1054AE] text-white text-sm font-semibold flex items-center gap-2"
+                    className="min-h-[44px] px-5 rounded-xl hover:bg-[#1054AE] text-white text-sm font-semibold flex items-center gap-2"
                   >
                     <Plus className="w-4 h-4" />
                     Create First Announcement
-                  </button>
+                  </SatinButton>
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -1216,22 +1217,22 @@ export default function NotificationCenter() {
                         )}
 
                         <div className="flex gap-2 pt-3 border-t border-[#2A4560]">
-                          <button
+                          <SatinButton variant="secondary"
                             type="button"
                             onClick={() => openEditForm(a)}
-                            className="flex-1 min-h-[44px] rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#BDD0E2] hover:text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+                            className="flex-1 min-h-[44px] rounded-lg hover:bg-[#1B3753] text-[#BDD0E2] hover:text-white text-xs font-semibold flex items-center justify-center gap-1.5"
                           >
                             <Edit3 className="w-4 h-4" />
                             Edit
-                          </button>
-                          <button
+                          </SatinButton>
+                          <SatinButton variant="danger"
                             type="button"
                             onClick={() => deleteAnnouncement(a.id)}
-                            className="flex-1 min-h-[44px] rounded-lg bg-[#EF4444]/10 hover:bg-[#EF4444]/20 text-[#EF4444] text-xs font-semibold flex items-center justify-center gap-1.5"
+                            className="flex-1 min-h-[44px] rounded-lg hover:bg-[#EF4444]/20 text-[#EF4444] text-xs font-semibold flex items-center justify-center gap-1.5"
                           >
                             <Trash2 className="w-4 h-4" />
                             Delete
-                          </button>
+                          </SatinButton>
                         </div>
                       </div>
                     );
@@ -1284,19 +1285,19 @@ export default function NotificationCenter() {
                       { id: 'seated', label: 'Seated' },
                       { id: 'member', label: 'Specific Member' }
                     ].map(aud => (
-                      <button
+                      <SatinButton variant={composerData.audience === aud.id ? 'primary' : 'secondary'}
                         key={aud.id}
                         type="button"
                         aria-pressed={composerData.audience === aud.id}
                         onClick={() => setComposerData(prev => ({ ...prev, audience: aud.id }))}
                         className={`min-h-[44px] px-2 rounded-lg border text-xs font-semibold transition-colors ${
                           composerData.audience === aud.id
-                            ? 'bg-[#0C55C0] border-[#1054AE] text-white'
-                            : 'bg-[#040D18] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
+                            ? 'border-[#1054AE] text-white'
+                            : 'border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
                         }`}
                       >
                         {aud.label}
-                      </button>
+                      </SatinButton>
                     ))}
                   </div>
                 </div>
@@ -1382,20 +1383,20 @@ export default function NotificationCenter() {
                     {CHANNEL_OPTIONS.map(({ id, label, icon: Icon }) => {
                       const active = composerData.channels.includes(id);
                       return (
-                        <button
+                        <SatinButton variant={active ? 'primary' : 'secondary'}
                           key={id}
                           type="button"
                           aria-pressed={active}
                           onClick={() => toggleComposerChannel(id)}
                           className={`min-h-[44px] px-2 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                             active
-                              ? 'bg-[#0C55C0]/30 border-[#1054AE] text-[#F2F7FF]'
-                              : 'bg-[#040D18] border-[#2A4560] text-[#93A9C0]'
+                              ? 'border-[#1054AE] text-[#F2F7FF]'
+                              : 'border-[#2A4560] text-[#93A9C0]'
                           }`}
                         >
                           <Icon className="w-3.5 h-3.5" />
                           {label}
-                        </button>
+                        </SatinButton>
                       );
                     })}
                   </div>
@@ -1472,23 +1473,23 @@ export default function NotificationCenter() {
                 <p className="px-5 pb-3 text-xs text-[#93A9C0]">{composerBlockedReason}</p>
               )}
               <div className="flex gap-2.5 px-5 py-4 border-t border-[#2A4560]">
-                <button
+                <SatinButton variant="secondary"
                   type="button"
                   onClick={closeComposer}
                   disabled={composerSending}
-                  className="flex-1 min-h-[48px] rounded-xl bg-[#132A42] hover:bg-[#1B3753] text-[#BDD0E2] text-sm font-semibold disabled:opacity-50"
+                  className="flex-1 min-h-[48px] rounded-xl hover:bg-[#1B3753] text-[#BDD0E2] text-sm font-semibold disabled:opacity-50"
                 >
                   Cancel
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="primary"
                   type="button"
                   disabled={composerSending || Boolean(composerBlockedReason)}
                   onClick={handleSendComposer}
-                  className="flex-1 min-h-[48px] rounded-xl bg-[#0C55C0] hover:bg-[#1054AE] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+                  className="flex-1 min-h-[48px] rounded-xl hover:bg-[#1054AE] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
                 >
                   {composerSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                   Send Now
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>
@@ -1525,27 +1526,27 @@ export default function NotificationCenter() {
                 {/* Template Picker (NT-P0-7: fixed hover + removed empty emoji spans) */}
                 {!editingAnnouncement && (
                   <div>
-                    <button
+                    <SatinButton variant={showTemplates ? 'primary' : 'secondary'}
                       type="button"
                       onClick={() => setShowTemplates(prev => !prev)}
                       className={`w-full min-h-[44px] px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors ${
-                        showTemplates ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
+                        showTemplates ? 'text-white' : 'text-[#BDD0E2] hover:bg-[#1B3753]'
                       }`}
                     >
                       {showTemplates ? 'Hide Templates' : 'Use A Template'}
                       <ChevronDown className={`w-4 h-4 transition-transform ${showTemplates ? 'rotate-180' : ''}`} />
-                    </button>
+                    </SatinButton>
                     {showTemplates && (
                       <div className="grid grid-cols-2 gap-2 mt-2.5 max-h-52 overflow-y-auto">
                         {ANNOUNCEMENT_TEMPLATES.map((tpl) => (
-                          <button
+                          <SatinButton variant="primary"
                             key={tpl.name}
                             type="button"
                             onClick={() => applyTemplate(tpl)}
-                            className="min-h-[44px] px-3 py-2 rounded-xl bg-[#040D18] border border-[#2A4560] hover:border-[#1054AE] text-white text-left text-xs font-semibold transition-colors"
+                            className="min-h-[44px] px-3 py-2 rounded-xl border border-[#2A4560] hover:border-[#1054AE] text-white text-left text-xs font-semibold transition-colors"
                           >
                             {tpl.name}
-                          </button>
+                          </SatinButton>
                         ))}
                       </div>
                     )}
@@ -1665,22 +1666,22 @@ export default function NotificationCenter() {
               </div>
 
               <div className="flex gap-2.5 px-5 py-4 border-t border-[#2A4560]">
-                <button
+                <SatinButton variant="secondary"
                   type="button"
                   onClick={() => { setShowCreateForm(false); setEditingAnnouncement(null); }}
-                  className="flex-1 min-h-[48px] rounded-xl bg-[#132A42] hover:bg-[#1B3753] text-[#BDD0E2] text-sm font-semibold"
+                  className="flex-1 min-h-[48px] rounded-xl hover:bg-[#1B3753] text-[#BDD0E2] text-sm font-semibold"
                 >
                   Cancel
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant="primary"
                   type="button"
                   onClick={saveAnnouncement}
                   disabled={savingAnnouncement}
-                  className="flex-1 min-h-[48px] rounded-xl bg-[#0C55C0] hover:bg-[#1054AE] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+                  className="flex-1 min-h-[48px] rounded-xl hover:bg-[#1054AE] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
                 >
                   {savingAnnouncement ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                   {editingAnnouncement ? 'Save Changes' : (formData.starts_at ? 'Schedule' : 'Publish')}
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>

@@ -28,6 +28,7 @@ import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { addDaysToKey, businessDateKey, zonedTimeToDate, zonedParts } from '../../src/lib/commander/businessDate';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const ICON_MAP = {
     Trophy, Zap, Crown, Target, RefreshCw, Rocket, Crosshair
@@ -631,12 +632,12 @@ export default function TournamentSettingsPage() {
                                 </span>
                             </div>
                             {createSuccess.id && (
-                                <button
+                                <SatinButton variant="primary"
                                     onClick={() => router.push(`/commander/td/${createSuccess.id}`)}
-                                    className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-[#040D18] text-xs font-bold flex items-center gap-1.5"
+                                    className="px-3 py-1.5 rounded-lg text-[#040D18] text-xs font-bold flex items-center gap-1.5"
                                 >
                                     <Play className="w-3.5 h-3.5" /> Open TD Console
-                                </button>
+                                </SatinButton>
                             )}
                         </div>
                     )}
@@ -646,12 +647,12 @@ export default function TournamentSettingsPage() {
                         summary="Manage Saved Venue Templates Or Launch From Pre-Built Structures With Custom Date, Time, And Multi-Flight Linking."
                         steps={TEMPLATE_STEPS}
                     >
-                        <button
+                        <SatinButton variant="primary"
                             onClick={() => openCreateTemplate()}
-                            className="h-11 px-4 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center gap-2 flex-shrink-0"
+                            className="h-11 px-4 rounded-xl text-white text-sm font-semibold flex items-center gap-2 flex-shrink-0"
                         >
                             <Plus className="w-4 h-4" /> New Venue Template
-                        </button>
+                        </SatinButton>
                     </PageBar>
 
                     <TemplateComparison templates={[...venueTemplates, ...TOURNAMENT_TEMPLATES]} onLaunch={openLaunchModal} />
@@ -693,22 +694,22 @@ export default function TournamentSettingsPage() {
                                                         </p>
                                                     </div>
                                                     <div className="flex items-center gap-1 flex-shrink-0">
-                                                        <button
+                                                        <SatinButton variant="secondary"
                                                             onClick={() => openEditTemplate(tpl)}
                                                             title="Edit Template"
                                                             aria-label="Edit Template"
-                                                            className="p-2 rounded-lg bg-[#0D192E] hover:bg-[#132240] text-[#F2F7FF]"
+                                                            className="p-2 rounded-lg hover:bg-[#132240] text-[#F2F7FF]"
                                                         >
                                                             <Edit2 className="w-3.5 h-3.5" />
-                                                        </button>
-                                                        <button
+                                                        </SatinButton>
+                                                        <SatinButton variant="danger"
                                                             onClick={() => handleDeleteTemplate(tpl)}
                                                             title="Delete Template"
                                                             aria-label="Delete Template"
-                                                            className="p-2 rounded-lg bg-[#0D192E] hover:bg-[#EF4444]/15 text-[#EF4444]"
+                                                            className="p-2 rounded-lg hover:bg-[#EF4444]/15 text-[#EF4444]"
                                                         >
                                                             <Trash2 className="w-3.5 h-3.5" />
-                                                        </button>
+                                                        </SatinButton>
                                                     </div>
                                                 </div>
 
@@ -742,12 +743,12 @@ export default function TournamentSettingsPage() {
                                                     >
                                                         <Play className="w-3.5 h-3.5" /> Launch Event
                                                     </button>
-                                                    <button
+                                                    <SatinButton variant="secondary"
                                                         onClick={() => setViewingStructure(isExpanded ? null : expandKey)}
-                                                        className="h-10 px-3 bg-[#0D192E] hover:bg-[#132240] rounded-lg transition-colors flex items-center gap-1.5 text-sm text-[#A9BDD1]"
+                                                        className="h-10 px-3 hover:bg-[#132240] rounded-lg transition-colors flex items-center gap-1.5 text-sm text-[#A9BDD1]"
                                                     >
                                                         <Eye className="w-3.5 h-3.5" /> {isExpanded ? 'Hide' : 'Levels'}
-                                                    </button>
+                                                    </SatinButton>
                                                 </div>
                                             </div>
                                             {isExpanded && (
@@ -822,19 +823,19 @@ export default function TournamentSettingsPage() {
                                                 >
                                                     <Copy className="w-3.5 h-3.5" /> Launch Event
                                                 </button>
-                                                <button
+                                                <SatinButton variant="secondary"
                                                     onClick={() => openCreateTemplate(template)}
                                                     title="Customize And Save As Venue Template"
-                                                    className="h-10 px-3 bg-[#132A42] hover:bg-[#1B3753] rounded-lg transition-colors flex items-center gap-1.5 text-sm text-[#F2F7FF]"
+                                                    className="h-10 px-3 hover:bg-[#1B3753] rounded-lg transition-colors flex items-center gap-1.5 text-sm text-[#F2F7FF]"
                                                 >
                                                     <Bookmark className="w-3.5 h-3.5" /> Save
-                                                </button>
-                                                <button
+                                                </SatinButton>
+                                                <SatinButton variant="secondary"
                                                     onClick={() => setViewingStructure(isExpanded ? null : template.id)}
-                                                    className="h-10 px-3 bg-[#0D192E] hover:bg-[#132240] rounded-lg transition-colors flex items-center gap-1.5 text-sm text-[#A9BDD1]"
+                                                    className="h-10 px-3 hover:bg-[#132240] rounded-lg transition-colors flex items-center gap-1.5 text-sm text-[#A9BDD1]"
                                                 >
                                                     <Eye className="w-3.5 h-3.5" /> {isExpanded ? 'Hide' : 'Levels'}
-                                                </button>
+                                                </SatinButton>
                                             </div>
                                         </div>
 
@@ -930,29 +931,29 @@ export default function TournamentSettingsPage() {
                                     <p className="text-xs text-[#9FB3C8]">Per-Hand Decision Timer Visible On Dealer Tablets</p>
                                 </div>
                             </div>
-                            <button
+                            <SatinButton variant={shotClockEnabled ? 'danger' : 'secondary'}
                                 onClick={() => setShotClockEnabled(!shotClockEnabled)}
                                 aria-label="Toggle Shot Clock"
-                                className={`relative w-12 h-6 rounded-full transition-colors ${shotClockEnabled ? 'bg-[#EF4444]' : 'bg-[#132A42]'}`}
+                                className={`relative w-12 h-6 rounded-full transition-colors ${shotClockEnabled ? '' : ''}`}
                             >
                                 <div className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${shotClockEnabled ? 'translate-x-[26px]' : 'translate-x-0.5'}`} />
-                            </button>
+                            </SatinButton>
                         </div>
                         {shotClockEnabled && (
                             <div className="mt-3 pt-3 border-t border-[#1E3A5F]">
                                 <p className="text-xs text-[#9FB3C8] mb-2">Decision Time</p>
                                 <div className="grid grid-cols-4 gap-2">
                                     {[20, 30, 45, 60].map(s => (
-                                        <button
+                                        <SatinButton variant={shotClockSeconds === s ? 'danger' : 'secondary'}
                                             key={s}
                                             onClick={() => setShotClockSeconds(s)}
                                             className={`py-2.5 rounded-lg text-sm font-semibold transition-colors ${shotClockSeconds === s
-                                                ? 'bg-[#EF4444] text-white'
-                                                : 'bg-[#0D192E] text-[#A9BDD1] hover:bg-[#132240]'
+                                                ? 'text-white'
+                                                : 'text-[#A9BDD1] hover:bg-[#132240]'
                                                 }`}
                                         >
                                             {s}s
-                                        </button>
+                                        </SatinButton>
                                     ))}
                                 </div>
                                 <p className="text-xs text-[#9FB3C8] mt-2 flex items-center gap-1">
@@ -990,13 +991,13 @@ export default function TournamentSettingsPage() {
                     <div role="dialog" aria-modal="true" aria-labelledby="setup-title" className="cmd-panel w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 space-y-4" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-between">
                             <h2 id="setup-title" className="text-base font-bold text-white">{review ? 'Review Tournament Setup' : 'Set Up Tournament'}</h2>
-                            <button
+                            <SatinButton variant="secondary"
                                 onClick={() => !creating && setLaunchTemplate(null)}
                                 aria-label="Close Launch Modal"
-                                className="p-2 rounded-lg bg-[#132A42] text-[#BDD0E2]"
+                                className="p-2 rounded-lg text-[#BDD0E2]"
                             >
                                 <X className="w-4 h-4" />
-                            </button>
+                            </SatinButton>
                         </div>
 
                         {review ? <TournamentSetupReview template={launchTemplate} form={launchForm} timeZone={timeZone}
@@ -1159,21 +1160,21 @@ export default function TournamentSettingsPage() {
                         {launchError && <p role="alert">{launchError}</p>}
                         {createdEvent && <a className="underline" href="/commander/displays?filter=clock">Open Tournament Clocks</a>}
                         <div className="flex gap-2 pt-2">
-                            <button
+                            <SatinButton variant="secondary"
                                 onClick={() => setLaunchTemplate(null)}
                                 disabled={creating}
-                                className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-[#BDD0E2] text-sm font-semibold"
+                                className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-sm font-semibold"
                             >
                                 Cancel
-                            </button>
-                            <button
+                            </SatinButton>
+                            <SatinButton variant="primary"
                                 onClick={confirmLaunchTournament}
                                 disabled={creating}
-                                className="flex-1 py-2.5 rounded-lg bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+                                className="flex-1 py-2.5 rounded-lg text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
                             >
                                 {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
                                 {creating ? 'Saving…' : createdEvent ? 'Retry Screen Assignment' : review ? 'Schedule Tournament' : 'Review Tournament'}
-                            </button>
+                            </SatinButton>
                         </div>
                     </div>
                 </div>
@@ -1190,13 +1191,13 @@ export default function TournamentSettingsPage() {
                             <h2 className="text-base font-bold text-white">
                                 {editingTemplateId ? 'Edit Venue Template' : 'New Venue Template'}
                             </h2>
-                            <button
+                            <SatinButton variant="secondary"
                                 onClick={() => !savingTemplate && setEditorOpen(false)}
                                 aria-label="Close Template Editor"
-                                className="p-2 rounded-lg bg-[#132A42] text-[#BDD0E2]"
+                                className="p-2 rounded-lg text-[#BDD0E2]"
                             >
                                 <X className="w-4 h-4" />
-                            </button>
+                            </SatinButton>
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1344,21 +1345,21 @@ export default function TournamentSettingsPage() {
                         </div>
 
                         <div className="flex gap-2 pt-2">
-                            <button
+                            <SatinButton variant="secondary"
                                 onClick={() => setEditorOpen(false)}
                                 disabled={savingTemplate}
-                                className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-[#BDD0E2] text-sm font-semibold"
+                                className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-sm font-semibold"
                             >
                                 Cancel
-                            </button>
-                            <button
+                            </SatinButton>
+                            <SatinButton variant="primary"
                                 onClick={handleSaveTemplate}
                                 disabled={savingTemplate}
-                                className="flex-1 py-2.5 rounded-lg bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+                                className="flex-1 py-2.5 rounded-lg text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
                             >
                                 {savingTemplate ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bookmark className="w-4 h-4" />}
                                 {savingTemplate ? 'Saving...' : editingTemplateId ? 'Update Template' : 'Save Venue Template'}
-                            </button>
+                            </SatinButton>
                         </div>
                     </div>
                 </div>

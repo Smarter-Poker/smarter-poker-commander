@@ -1092,35 +1092,35 @@ export default function DealerRotation() {
             >
               <Volume2 className="w-3.5 h-3.5" /> Test Chime
             </SatinButton>
-            <button
+            <SatinButton variant="primary"
               type="button"
               onClick={() => setShowFairnessOptimizer((prev) => !prev)}
               aria-pressed={showFairnessOptimizer}
               className={`px-3 py-2 rounded-lg text-xs font-semibold border min-h-[44px] inline-flex items-center gap-1.5 transition-colors ${
                 showFairnessOptimizer
-                  ? 'bg-[#132A42] border-[#1054AE] text-[#F2F7FF]'
-                  : 'bg-[#0A1829] border-[#2A4560] text-[#F2F7FF] hover:border-[#1054AE]'
+                  ? 'border-[#1054AE] text-[#F2F7FF]'
+                  : 'border-[#2A4560] text-[#F2F7FF] hover:border-[#1054AE]'
               }`}
             >
               <Scale className="w-4 h-4" /> Fairness Optimizer
-            </button>
+            </SatinButton>
             <Link
               href="/commander/dealers"
               className="px-3 py-2 rounded-lg text-xs font-semibold bg-[#0A1829] border border-[#2A4560] text-[#BDD0E2] hover:text-white hover:border-[#1054AE] min-h-[44px] inline-flex items-center gap-1.5"
             >
               <Users className="w-4 h-4" /> Dealer Roster
             </Link>
-            <button
+            <SatinButton variant="secondary"
               type="button"
               onClick={() => {
                 fetchData();
                 setPanelRefreshKey((k) => k + 1);
               }}
               aria-label="Refresh Rotations"
-              className="w-11 h-11 rounded-lg bg-[#0A1829] border border-[#2A4560] text-[#BDD0E2] hover:text-white inline-flex items-center justify-center"
+              className="w-11 h-11 rounded-lg border border-[#2A4560] text-[#BDD0E2] hover:text-white inline-flex items-center justify-center"
             >
               <RefreshCw className="w-4 h-4" />
-            </button>
+            </SatinButton>
           </div>
         </PageBar>
 
@@ -1262,21 +1262,15 @@ export default function DealerRotation() {
                       </div>
                     </div>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                      <button
+                      <SatinButton variant="primary"
                         type="button"
                         onClick={handlePushString}
                         disabled={!pushAdvance.canAdvance}
-                        style={{
-                          minHeight: 44, padding: '0 16px', borderRadius: 8, fontSize: 13, fontWeight: 700,
-                          background: 'var(--sd-cobalt, #1054AE)',
-                          border: 'none', color: '#fff', cursor: pushAdvance.canAdvance ? 'pointer' : 'not-allowed',
-                          display: 'inline-flex', alignItems: 'center', gap: 6,
-                          opacity: pushAdvance.canAdvance ? 1 : 0.6,
-                        }}
+                        style={{ minHeight: 44, padding: '0 16px', borderRadius: 8, fontSize: 13, fontWeight: 700, border: 'none', color: '#fff', cursor: pushAdvance.canAdvance ? 'pointer' : 'not-allowed', display: 'inline-flex', alignItems: 'center', gap: 6, opacity: pushAdvance.canAdvance ? 1 : 0.6 }}
                       >
                         <Play style={{ width: 14, height: 14 }} />
                         {pushAdvance.advancing ? 'Pushing...' : 'Push String'}
-                      </button>
+                      </SatinButton>
                     </div>
                   </div>
 
@@ -1292,17 +1286,17 @@ export default function DealerRotation() {
                           {item.label}
                         </Link>
                       ) : (
-                        <button
+                        <SatinButton variant="primary"
                           key={item.label}
                           type="button"
                           onClick={() => {
                             fetchData();
                             setPanelRefreshKey((k) => k + 1);
                           }}
-                          className="inline-flex min-h-[44px] items-center rounded-lg border border-[#1054AE] bg-[#040D18] px-3 text-xs font-bold text-[#F2F7FF] hover:bg-[#132A42]"
+                          className="inline-flex min-h-[44px] items-center rounded-lg border border-[#1054AE] px-3 text-xs font-bold text-[#F2F7FF] hover:bg-[#132A42]"
                         >
                           {item.label}
-                        </button>
+                        </SatinButton>
                       )))}
                     </div>
                   )}
@@ -1686,30 +1680,22 @@ export default function DealerRotation() {
                         </div>
                       </div>
                       <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-                        <button
+                        <SatinButton variant="primary"
                           type="button"
                           onClick={() => returnFromBreak(d.id)}
                           disabled={actionLoading === d.id}
-                          style={{
-                            flex: 1, minHeight: 44, borderRadius: 8, fontSize: 12, fontWeight: 700,
-                            background: 'rgba(16, 84, 174,0.16)', color: '#F2F7FF', border: '1px solid rgba(16, 84, 174,0.4)',
-                            cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4,
-                          }}
+                          style={{ flex: 1, minHeight: 44, borderRadius: 8, fontSize: 12, fontWeight: 700, color: '#F2F7FF', border: '1px solid rgba(16, 84, 174,0.4)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
                         >
                           <RotateCcw style={{ width: 13, height: 13 }} /> Return
-                        </button>
-                        <button
+                        </SatinButton>
+                        <SatinButton variant="secondary"
                           type="button"
                           onClick={() => clockOffDealer(d)}
                           disabled={actionLoading === d.id}
-                          style={{
-                            minHeight: 44, padding: '0 12px', borderRadius: 8, fontSize: 12, fontWeight: 600,
-                            background: '#040D18', color: '#9FB3C8', border: '1px solid #2A4560',
-                            cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4,
-                          }}
+                          style={{ minHeight: 44, padding: '0 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, color: '#9FB3C8', border: '1px solid #2A4560', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
                         >
                           <Power style={{ width: 13, height: 13 }} /> Off
-                        </button>
+                        </SatinButton>
                       </div>
                     </div>
                   );
@@ -1770,7 +1756,7 @@ export default function DealerRotation() {
                       ) : (
                         <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
                           {activeTables.length > 0 && (
-                            <button
+                            <SatinButton variant="primary"
                               type="button"
                               data-focus="assign-dealer"
                               onClick={() => {
@@ -1781,39 +1767,29 @@ export default function DealerRotation() {
                                 }
                               }}
                               disabled={actionLoading === d.id}
-                              style={{
-                                flex: 1, minHeight: 44, borderRadius: 8, fontSize: 12, fontWeight: 700,
-                                background: 'rgba(16, 84, 174,0.16)', color: '#F2F7FF', border: '1px solid rgba(16, 84, 174,0.4)',
-                                cursor: 'pointer',
-                              }}
+                              style={{ flex: 1, minHeight: 44, borderRadius: 8, fontSize: 12, fontWeight: 700, color: '#F2F7FF', border: '1px solid rgba(16, 84, 174,0.4)', cursor: 'pointer' }}
                             >
                               {focusedTable ? `Assign To T${focusedTable.table_number}` : unassignedTables.length === 1
                                 ? `Assign To T${unassignedTables[0].table_number}`
                                 : 'Assign Table'}
-                            </button>
+                            </SatinButton>
                           )}
-                          <button
+                          <SatinButton variant="secondary"
                             type="button"
                             onClick={() => sendOnBreak(d.id)}
                             disabled={actionLoading === d.id}
-                            style={{
-                              minHeight: 44, padding: '0 12px', borderRadius: 8, fontSize: 12, fontWeight: 600,
-                              background: '#040D18', color: '#F2F7FF', border: '1px solid #2A4560', cursor: 'pointer',
-                            }}
+                            style={{ minHeight: 44, padding: '0 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, color: '#F2F7FF', border: '1px solid #2A4560', cursor: 'pointer' }}
                           >
                             Break
-                          </button>
-                          <button
+                          </SatinButton>
+                          <SatinButton variant="secondary"
                             type="button"
                             onClick={() => clockOffDealer(d)}
                             disabled={actionLoading === d.id}
-                            style={{
-                              minHeight: 44, padding: '0 12px', borderRadius: 8, fontSize: 12, fontWeight: 600,
-                              background: '#040D18', color: '#9FB3C8', border: '1px solid #2A4560', cursor: 'pointer',
-                            }}
+                            style={{ minHeight: 44, padding: '0 12px', borderRadius: 8, fontSize: 12, fontWeight: 600, color: '#9FB3C8', border: '1px solid #2A4560', cursor: 'pointer' }}
                           >
                             Off
-                          </button>
+                          </SatinButton>
                         </div>
                       )}
                     </div>
@@ -1824,35 +1800,27 @@ export default function DealerRotation() {
               {/* Off Duty (Collapsible) */}
               {offDutyDealers.length > 0 && (
                 <div style={{ marginTop: 16 }}>
-                  <button
+                  <SatinButton variant="secondary"
                     type="button"
                     onClick={() => setShowOffDuty(!showOffDuty)}
-                    style={{
-                      width: '100%', minHeight: 44, padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 700,
-                      background: '#0A1829', border: '1px solid #2A4560', color: '#9FB3C8',
-                      cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                    }}
+                    style={{ width: '100%', minHeight: 44, padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 700, border: '1px solid #2A4560', color: '#9FB3C8', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
                   >
                     <span>Off Duty ({offDutyDealers.length})</span>
                     {showOffDuty ? <ChevronUp style={{ width: 14, height: 14 }} /> : <ChevronDown style={{ width: 14, height: 14 }} />}
-                  </button>
+                  </SatinButton>
                   {showOffDuty && (
                     <div style={{ marginTop: 8 }}>
                       {offDutyDealers.map(d => (
                         <div key={d.id} className="dr-side-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                           <span style={{ fontSize: 13, color: '#9FB3C8', fontWeight: 600 }}>{d.name || d.display_name}</span>
-                          <button
+                          <SatinButton variant="primary"
                             type="button"
                             onClick={() => returnFromBreak(d.id)}
                             disabled={actionLoading === d.id}
-                            style={{
-                              minHeight: 44, padding: '0 12px', borderRadius: 8, fontSize: 12, fontWeight: 700,
-                              background: 'rgba(16, 84, 174,0.16)', color: '#F2F7FF', border: '1px solid rgba(16, 84, 174,0.4)',
-                              cursor: 'pointer',
-                            }}
+                            style={{ minHeight: 44, padding: '0 12px', borderRadius: 8, fontSize: 12, fontWeight: 700, color: '#F2F7FF', border: '1px solid rgba(16, 84, 174,0.4)', cursor: 'pointer' }}
                           >
                             Clock On
-                          </button>
+                          </SatinButton>
                         </div>
                       ))}
                     </div>

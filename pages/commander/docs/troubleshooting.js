@@ -22,6 +22,7 @@ import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { supabase } from '../../../src/lib/supabase';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 const TROUBLESHOOTING_SECTIONS = [
   {
@@ -370,15 +371,15 @@ export default function TroubleshootingPage() {
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={runQuickSelfCheck}
                   disabled={diagRunning}
-                  className="px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                  className="px-4 py-2 rounded-lg hover:bg-[#0A4AA8] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
                 >
                   {diagRunning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Activity className="w-4 h-4" />}
                   {diagRunning ? 'Checking...' : 'Run Quick Self-Check'}
-                </button>
+                </SatinButton>
                 <Link
                   href="/commander/system-info"
                   className="px-3.5 py-2 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
@@ -431,7 +432,7 @@ export default function TroubleshootingPage() {
                     const Icon = section.icon;
                     return (
                       <li key={section.id}>
-                        <button
+                        <SatinButton variant={activeSection === section.id && !query ? 'primary' : 'secondary'}
                           type="button"
                           onClick={() => {
                             setActiveSection(section.id);
@@ -440,7 +441,7 @@ export default function TroubleshootingPage() {
                           }}
                           className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-left transition-colors ${
                             activeSection === section.id && !query
-                              ? 'bg-[#0C55C0]/20 text-[#F2F7FF] font-medium'
+                              ? 'text-[#F2F7FF] font-medium'
                               : 'text-[#BDD0E2] hover:text-white hover:bg-[#132A42]'
                           }`}
                         >
@@ -449,7 +450,7 @@ export default function TroubleshootingPage() {
                           <span className="ml-auto text-xs bg-[#132A42] px-2 py-0.5 rounded">
                             {section.issues.length}
                           </span>
-                        </button>
+                        </SatinButton>
                       </li>
                     );
                   })}
