@@ -19,7 +19,11 @@
     "components/commander/shared/UpgradePlanDialog.module.css": "8b69edcc1c7bb3bd498ac0411ca8f51b1c5c7325",
     "components/commander/staff/GameGrid.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
     "components/commander/staff/TableStatus.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
+    "lib/commander/audit.js": "37e6fde872a4ce7b66f7461cb741335c32b1f663",
+    "lib/commander/auth.js": "37e6fde872a4ce7b66f7461cb741335c32b1f663",
     "lib/commander/businessDate.js": "5fb70d29bc66275bbe82da23efecd163b6e74ba9",
-    "lib/commander/tierConfig.js": "c303d080f514760dc4468885b6c666ea3457ea26"
+    "lib/commander/tierConfig.js": "c303d080f514760dc4468885b6c666ea3457ea26",
+    "lib/commander/tournamentAutoBreak.js": "37e6fde872a4ce7b66f7461cb741335c32b1f663",
+    "lib/home-games/rpcBridge.js": "37e6fde872a4ce7b66f7461cb741335c32b1f663"
   }
 }
