@@ -11,7 +11,7 @@
  * - New Call modal with live tappable active table grid + manual fallback
  * - History with response time metrics & CSV export
  */
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
@@ -271,6 +271,10 @@ export default function FloorCalls() {
   const [newReason, setNewReason] = useState(floorCallCodeForLabel(DEFAULT_FLOOR_CALL_CATEGORIES[0]));
   // The room's Floor Call Categories (Settings) are the reasons offered here.
   const [roomCategories, setRoomCategories] = useState([...DEFAULT_FLOOR_CALL_CATEGORIES]);
+  const roomCategoryLabels = useMemo(
+    () => roomCategories.map((label) => String(label)),
+    [roomCategories]
+  );
   const [newPriority, setNewPriority] = useState('normal');
   const [newDesc, setNewDesc] = useState('');
 
@@ -1424,7 +1428,7 @@ export default function FloorCalls() {
               <FloorCallsSecondaryPanels
                 mode="new_call"
                 pickerTables={pickerTables}
-                roomCategories={roomCategories}
+                roomCategories={roomCategoryLabels}
                 priorityConfig={PRIORITY_CONFIG}
                 reasonCfg={reasonCfg}
                 newTable={newTable}

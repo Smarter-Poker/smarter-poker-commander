@@ -1,5 +1,5 @@
 /**
- * Shared Staff Console Write-Recovery Hook & Banner (Wave 2 — Lane 3)
+ * Shared Staff Console Write-Recovery Hook & Banner (Wave 2 - Lane 3)
  *
  * Tracks interrupted floor writes (network drop / timeout mid-request),
  * automatically reconciles against the server when `window` fires `online`,
@@ -101,7 +101,7 @@ export function useFloorWriteRecovery({ onReconcile } = {}) {
       operationKey: input.operationKey || null,
       interruptedAt: Number.isFinite(Number(input.interruptedAt)) ? Number(input.interruptedAt) : Date.now(),
       status: WRITE_RECOVERY_STATUS.INTERRUPTED,
-      message: input.message || 'Connection Interrupted — Waiting To Reconnect...',
+      message: input.message || 'Connection Interrupted - Waiting To Reconnect...',
       meta: input.meta ?? null,
     };
     commitState(entry);
@@ -128,7 +128,7 @@ export function useFloorWriteRecovery({ onReconcile } = {}) {
     });
   }, [commitState]);
 
-  const markNeedsRetry = useCallback((message = 'Action Did Not Land — Tap Retry Action To Resend Safely') => {
+  const markNeedsRetry = useCallback((message = 'Action Did Not Land - Tap Retry Action To Resend Safely') => {
     const current = stateRef.current;
     if (!current) return;
     commitState({
@@ -157,7 +157,7 @@ export function useFloorWriteRecovery({ onReconcile } = {}) {
     const reconcilingState = {
       ...pending,
       status: WRITE_RECOVERY_STATUS.RECONCILING,
-      message: 'Connection Interrupted — Confirming Whether Action Landed...',
+      message: 'Connection Interrupted - Confirming Whether Action Landed...',
     };
     commitState(reconcilingState);
 
@@ -167,7 +167,7 @@ export function useFloorWriteRecovery({ onReconcile } = {}) {
         const retryState = {
           ...pending,
           status: WRITE_RECOVERY_STATUS.NEEDS_RETRY,
-          message: 'Connection Restored — Tap Retry Action To Resend Safely',
+          message: 'Connection Restored - Tap Retry Action To Resend Safely',
         };
         commitState(retryState);
         return retryState;
@@ -197,7 +197,7 @@ export function useFloorWriteRecovery({ onReconcile } = {}) {
       const retryState = {
         ...pending,
         status: WRITE_RECOVERY_STATUS.NEEDS_RETRY,
-        message: customMessage || 'Action Could Not Be Confirmed — Tap Retry Action To Resend Safely',
+        message: customMessage || 'Action Could Not Be Confirmed - Tap Retry Action To Resend Safely',
       };
       commitState(retryState);
       return retryState;
@@ -208,7 +208,7 @@ export function useFloorWriteRecovery({ onReconcile } = {}) {
       const retryState = {
         ...pending,
         status: WRITE_RECOVERY_STATUS.NEEDS_RETRY,
-        message: 'Could Not Confirm Action Yet — Tap Retry Action To Resend Safely',
+        message: 'Could Not Confirm Action Yet - Tap Retry Action To Resend Safely',
       };
       commitState(retryState);
       return retryState;
@@ -278,10 +278,10 @@ export function FloorWriteRecoveryBanner({ state, onRetry, onDismiss, className 
     || (isConfirmed
       ? 'Action Confirmed After Reconnect'
       : isReconciling
-        ? 'Connection Interrupted — Confirming Whether Action Landed...'
+        ? 'Connection Interrupted - Confirming Whether Action Landed...'
         : isNeedsRetry
-          ? 'Action Could Not Be Confirmed — Tap Retry Action To Resend Safely'
-          : 'Connection Interrupted — Waiting To Reconnect...');
+          ? 'Action Could Not Be Confirmed - Tap Retry Action To Resend Safely'
+          : 'Connection Interrupted - Waiting To Reconnect...');
 
   const buttons = [];
   if ((isNeedsRetry || isInterrupted) && typeof onRetry === 'function') {

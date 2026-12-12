@@ -279,8 +279,8 @@ export function QrPairingWizardModal({
           </SatinButton>
 
           {minted && (
-            <div style={{ marginTop: 10, padding: 10, borderRadius: 8, border: '1px solid rgba(52,211,153,0.45)', background: 'rgba(16,185,129,0.1)' }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: '#6EE7B7' }}>
+            <div style={{ marginTop: 10, padding: 10, borderRadius: 8, border: '1px solid rgba(134,218,255,0.45)', background: 'rgba(90,169,255,0.1)' }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF' }}>
                 Token Ready · Tablet {String(minted.pairing_id || '').slice(-8).toUpperCase()}
               </div>
               <div style={{ marginTop: 4, fontSize: 11, color: '#BDD0E2', fontFamily: 'monospace', wordBreak: 'break-all' }}>
@@ -1039,7 +1039,7 @@ export default function TabletFleetPanels({
           </div>
           {displayStatus && (
             <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 9px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: 'rgba(16,185,129,0.14)', border: '1px solid rgba(52,211,153,0.45)', color: '#6EE7B7' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 9px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: 'rgba(90,169,255,0.14)', border: '1px solid rgba(134,218,255,0.45)', color: '#86DAFF' }}>
                 <Wifi size={12} aria-hidden="true" /> {fleetCounts.online} Online
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 9px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: 'rgba(148,163,184,0.12)', border: '1px solid rgba(148,163,184,0.35)', color: '#BDD0E2' }}>
@@ -1124,9 +1124,9 @@ export default function TabletFleetPanels({
                           borderRadius: 999,
                           fontSize: 11,
                           fontWeight: 700,
-                          background: isOnline ? 'rgba(16,185,129,0.16)' : 'rgba(239,68,68,0.16)',
-                          border: `1px solid ${isOnline ? 'rgba(52,211,153,0.5)' : 'rgba(248,113,113,0.5)'}`,
-                          color: isOnline ? '#6EE7B7' : '#FCA5A5',
+                          background: isOnline ? 'rgba(90,169,255,0.16)' : 'rgba(239,68,68,0.16)',
+                          border: `1px solid ${isOnline ? 'rgba(134,218,255,0.5)' : 'rgba(248,113,113,0.5)'}`,
+                          color: isOnline ? '#86DAFF' : '#FCA5A5',
                         }}
                       >
                         {isOnline ? <Wifi size={12} aria-hidden="true" /> : <WifiOff size={12} aria-hidden="true" />}

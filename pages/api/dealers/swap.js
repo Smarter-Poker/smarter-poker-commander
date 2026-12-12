@@ -22,6 +22,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
+import { enforceVenueFloorPermission } from '../../../src/lib/commander/floorPermissions';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -130,6 +131,7 @@ export default async function handler(req, res) {
     }
 
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
+    if (!(await enforceVenueFloorPermission(getSupabase(), res, staff, 'swap_dealers', 'Swapping Dealers'))) return;
 
     const tableAId = typeof body.table_a === 'string'
       ? body.table_a.trim()

@@ -137,7 +137,7 @@ export default function FloorAttention({ staff, tier, handoff = false, venueOver
         await refresh();
         return { confirmed: true, message: 'Action Confirmed After Reconnect' };
       }
-      return { confirmed: false, message: 'Call Is Still Pending — Tap Retry Action To Claim' };
+      return { confirmed: false, message: 'Call Is Still Pending - Tap Retry Action To Claim' };
     }
 
     if (action.type === 'advance_push') {
@@ -154,7 +154,7 @@ export default function FloorAttention({ staff, tier, handoff = false, venueOver
         await refresh();
         return { confirmed: true, message: 'Action Confirmed After Reconnect' };
       }
-      return { confirmed: false, message: 'Push Not Confirmed Yet — Tap Retry Action To Resend Safely' };
+      return { confirmed: false, message: 'Push Not Confirmed Yet - Tap Retry Action To Resend Safely' };
     }
 
     return { confirmed: false };

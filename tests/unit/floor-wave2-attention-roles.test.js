@@ -265,7 +265,7 @@ describe('Staff Console Write-Recovery (floorReconnectRecovery.js)', () => {
       operationKey: '11111111-1111-4111-8111-111111111111',
       status: WRITE_RECOVERY_STATUS.INTERRUPTED,
     }));
-    expect(screen.getByText('Connection Interrupted — Confirming Whether Action Landed...')).toBeTruthy();
+    expect(screen.getByText('Connection Interrupted - Confirming Whether Action Landed...')).toBeTruthy();
 
     await act(async () => {
       resolveReconcile({ confirmed: true });
@@ -810,7 +810,7 @@ describe('OpenRoomWizardModal Dealer Readiness & Auto-Assign', () => {
     const short = evaluateDealerReadiness({ dealers: twoDealers, selectedPreset: preset5 });
     expect(short.status).toBe('short');
     expect(short.isShort).toBe(true);
-    expect(short.summaryMessage).toBe('Only 2 Available Dealers For 5 Selected Tables — Add Relief Before Opening');
+    expect(short.summaryMessage).toBe('Only 2 Available Dealers For 5 Selected Tables - Add Relief Before Opening');
 
     const noPloDealers = [
       { id: 'd1', name: 'Ana', is_active: true, current_status: 'available', certified_games: ['nlh'] },
@@ -939,11 +939,11 @@ describe('OpenRoomWizardModal Dealer Readiness & Auto-Assign', () => {
     fireEvent.click(screen.getByRole('tab', { name: /5\. Staff Check/ }));
 
     // Verify Dealer Readiness panel displays shortfall warning & certified games
-    expect(await screen.findByText('Only 1 Available Dealer For 2 Selected Tables — Add Relief Before Opening')).toBeTruthy();
+    expect(await screen.findByText('Only 1 Available Dealer For 2 Selected Tables - Add Relief Before Opening')).toBeTruthy();
     expect(screen.getByText('Certified Dealers By Game Type')).toBeTruthy();
 
     // Check Auto-Assign checkbox + confirm staff
-    fireEvent.click(screen.getByRole('checkbox', { name: /Auto-Assign Available Dealers After Opening/ }));
+    fireEvent.click(screen.getByRole('switch', { name: /Auto-Assign Available Dealers After Opening/ }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Confirm Opening Shift Staff Clocked In/ }));
 
     // Go to Step 6 and Flip Room Open

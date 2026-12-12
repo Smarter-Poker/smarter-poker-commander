@@ -225,3 +225,55 @@ export function canPerformFloorAction(staff, action, venueOverrides = null) {
   const perms = resolveFloorPermissions(staff.role, venueOverrides, staff.permissions);
   return perms[action] === true;
 }
+
+/**
+ * Server-side venue floor permission enforcement.
+ * Managers, admins, and owners always pass without an extra database query.
+ * For configurable roles (floor, dualrate, brush), loads the venue's
+ * `desk_customization` overrides (or uses a prefetched copy) and fails closed
+ * with 403 when the action is disallowed.
+ */
+export async function enforceVenueFloorPermission(
+  supabase,
+  res,
+  staff,
+  action,
+  actionLabel = 'This Floor Action',
+  prefetchedDeskCustomization = undefined
+) {
+  if (!staff || typeof staff !== 'object') {
+    res.status(401).json({
+      success: false,
+      error: { code: 'UNAUTHORIZED', message: 'Staff Session Required' },
+    });
+    return false;
+  }
+  const normalizedRole = normalizeRole(staff.role);
+  if (MANAGER_ROLE_SET.has(normalizedRole)) return true;
+
+  let deskCustomization = prefetchedDeskCustomization;
+  if (deskCustomization === undefined && supabase && staff.venue_id) {
+    const { data: settingsRow, error: permErr } = await supabase
+      .from('commander_venue_settings')
+      .select('desk_customization')
+      .eq('venue_id', staff.venue_id)
+      .maybeSingle();
+    if (permErr) {
+      res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Could Not Verify Floor Role Permissions' },
+      });
+      return false;
+    }
+    deskCustomization = settingsRow?.desk_customization || null;
+  }
+
+  if (!canPerformFloorAction(staff, action, deskCustomization)) {
+    res.status(403).json({
+      success: false,
+      error: { code: 'FORBIDDEN', message: `Your Role Is Not Permitted For ${actionLabel}` },
+    });
+    return false;
+  }
+  return true;
+}

@@ -104,6 +104,14 @@ export default function MustMoveManager() {
 
   // Wave 2: Notify + Grace Countdown, Feeder Priority, Room-Wide Table-Change Queue, Online Auto-Reconcile
   const [activeView, setActiveView] = useState('all'); // 'all' | 'chains' | 'table_changes'
+  useEffect(() => {
+    const qTab = typeof router.query?.tab === 'string' ? router.query.tab.trim().toLowerCase() : '';
+    if (qTab === 'changes' || qTab === 'table_changes') {
+      setActiveView('table_changes');
+    } else if (qTab === 'chains') {
+      setActiveView('chains');
+    }
+  }, [router.query?.tab]);
   const [settingsByGame, setSettingsByGame] = useState({});
   const [graceMinutesByGame, setGraceMinutesByGame] = useState({});
   const [sendSmsByGame, setSendSmsByGame] = useState({});

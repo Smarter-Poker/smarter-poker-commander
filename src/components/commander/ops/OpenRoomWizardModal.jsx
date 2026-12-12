@@ -272,14 +272,14 @@ export function evaluateDealerReadiness({
   if (selectedTablesCount === 0) {
     status = availableCount > 0 ? 'ready' : 'none';
     summaryMessage = availableCount > 0
-      ? `${availableCount} Available ${dealerNoun} Ready — No Preset Tables Selected`
+      ? `${availableCount} Available ${dealerNoun} Ready - No Preset Tables Selected`
       : 'No Available Dealers Ready On Roster';
   } else if (isShort) {
     status = 'short';
-    summaryMessage = `Only ${availableCount} Available ${dealerNoun} For ${selectedTablesCount} Selected ${tableNoun} — Add Relief Before Opening`;
+    summaryMessage = `Only ${availableCount} Available ${dealerNoun} For ${selectedTablesCount} Selected ${tableNoun} - Add Relief Before Opening`;
   } else if (certGaps.length > 0) {
     status = 'cert_gap';
-    summaryMessage = `${availableCount} Available ${dealerNoun} For ${selectedTablesCount} Selected ${tableNoun} — Add ${certGaps.map((g) => g.label).join(', ')} Relief`;
+    summaryMessage = `${availableCount} Available ${dealerNoun} For ${selectedTablesCount} Selected ${tableNoun} - Add ${certGaps.map((g) => g.label).join(', ')} Relief`;
   } else {
     status = 'ready';
     summaryMessage = `${availableCount} Available ${dealerNoun} For ${selectedTablesCount} Selected ${tableNoun}`;
@@ -561,7 +561,7 @@ export default function OpenRoomWizardModal({
         assigned: [],
         unassigned: [],
         failed: [],
-        note: 'Preset Launch Unconfirmed — Assign Dealers From Dealer Rotation Once Tables Are Verified',
+        note: 'Preset Launch Unconfirmed - Assign Dealers From Dealer Rotation Once Tables Are Verified',
       };
     }
 
@@ -578,7 +578,7 @@ export default function OpenRoomWizardModal({
           assigned: [],
           unassigned: [],
           failed: [{ table_number: null, reason: 'Could Not Load Opened Tables For Dealer Assignment' }],
-          note: 'Could Not Load Opened Tables — Assign Dealers Manually In Dealer Rotation',
+          note: 'Could Not Load Opened Tables - Assign Dealers Manually In Dealer Rotation',
         };
       }
       const tablesJson = await readJson(tablesRes.value);
@@ -587,7 +587,7 @@ export default function OpenRoomWizardModal({
           assigned: [],
           unassigned: [],
           failed: [{ table_number: null, reason: apiError(tablesJson, 'Could Not Load Opened Tables') }],
-          note: 'Could Not Load Opened Tables — Assign Dealers Manually In Dealer Rotation',
+          note: 'Could Not Load Opened Tables - Assign Dealers Manually In Dealer Rotation',
         };
       }
       const tablesPayload = apiData(tablesJson);
@@ -608,7 +608,7 @@ export default function OpenRoomWizardModal({
         assigned: [],
         unassigned: [],
         failed: [{ table_number: null, reason: 'Network Error Loading Opened Tables' }],
-        note: 'Could Not Load Opened Tables — Assign Dealers Manually In Dealer Rotation',
+        note: 'Could Not Load Opened Tables - Assign Dealers Manually In Dealer Rotation',
       };
     }
 
@@ -1434,7 +1434,7 @@ export default function OpenRoomWizardModal({
 
                         <SatinButton
                           variant="card"
-                          role="checkbox"
+                          role="switch"
                           aria-checked={autoAssignDealers}
                           onClick={() => setAutoAssignDealers((v) => !v)}
                           className="w-full min-h-[44px] p-3 rounded-xl text-left flex items-center gap-3"
@@ -1581,7 +1581,7 @@ export default function OpenRoomWizardModal({
                     </div>
                     <SatinButton
                       variant="card"
-                      role="checkbox"
+                      role="switch"
                       aria-checked={autoAssignDealers}
                       onClick={() => setAutoAssignDealers((v) => !v)}
                       className="w-full min-h-[44px] p-2.5 rounded-xl text-left flex items-center gap-3"

@@ -3,11 +3,13 @@
  * Wave 5E: P0 security/resilience fixes + Table Captain 1:1+ parity sections
  */
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
-  Save, Loader2, ChevronRight, Package, Upload, X as XIcon, Shield, Send, Plus, RefreshCw, RotateCcw,
+  Save, Loader2, ChevronRight, Package, Upload, X as XIcon, Shield, Send, Plus, RefreshCw, RotateCcw, Activity,
 } from 'lucide-react';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 import { getEffectivePermissions } from '@smarter-poker/commander-shared/lib/commander/roleAccess';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
@@ -24,6 +26,11 @@ import { VenueRewardRules } from '../../src/components/commander/members/VenueRe
 import { apiData, apiFailed, apiError, asArray, isPlainObject } from '../../src/lib/commander/apiShape';
 import s from '../../src/components/commander/settings/SettingsPage.module.css';
 import { FLOOR_ALERT_SWITCHES, floorAlertSwitches } from '../../src/lib/commander/floorAttention';
+
+const FloorReadinessDiagnosticModal = dynamic(
+  () => import('../../src/components/commander/tablets/FloorReadinessDiagnosticModal'),
+  { ssr: false }
+);
 
 /**
  * One tab per job an owner comes here to do. `keys` and `profile` name the
@@ -376,6 +383,7 @@ export default function CommanderSettingsPage() {
   const [downloadingAuditPack, setDownloadingAuditPack] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
   const [remoteUpdatePending, setRemoteUpdatePending] = useState(false);
+  const [showFloorReadiness, setShowFloorReadiness] = useState(false);
 
   // Test SMS state
   const [testSmsPhone, setTestSmsPhone] = useState('');
@@ -1806,9 +1814,20 @@ export default function CommanderSettingsPage() {
 
             {/* Needs Attention alerts: which alert types the Tables & Floor launcher and Shift Handoff show */}
             <section id="floor-attention-alerts" className="cmd-panel scroll-mt-40">
-              <div className="p-4 border-b border-[#445E77]">
-                <h2 className="font-semibold text-white">Needs Attention Alerts</h2>
-                <p className="text-xs text-[#BDD0E2]">Floor Calls, Dealer Coverage And Must-Move Are Always Shown</p>
+              <div className="p-4 border-b border-[#445E77] flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-semibold text-white">Needs Attention Alerts</h2>
+                  <p className="text-xs text-[#BDD0E2]">Floor Calls, Dealer Coverage And Must-Move Are Always Shown</p>
+                </div>
+                <SatinButton
+                  variant="secondary"
+                  onClick={() => setShowFloorReadiness(true)}
+                  disabled={!venueId}
+                  style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 12, fontWeight: 700, color: '#86DAFF' }}
+                >
+                  <Activity className="w-4 h-4" aria-hidden="true" />
+                  Test Floor Readiness
+                </SatinButton>
               </div>
               <div className="divide-y divide-[#445E77]">
                 {FLOOR_ALERT_SWITCHES.map((item) => (
@@ -2433,6 +2452,13 @@ export default function CommanderSettingsPage() {
 </div>
 </main>
         </div>
+        {showFloorReadiness && (
+          <FloorReadinessDiagnosticModal
+            open={showFloorReadiness}
+            onClose={() => setShowFloorReadiness(false)}
+            venueId={venueId}
+          />
+        )}
       </>
     </CommanderLayout>
   );

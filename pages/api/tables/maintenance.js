@@ -17,6 +17,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
+import { enforceVenueFloorPermission } from '../../../src/lib/commander/floorPermissions';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -210,8 +211,9 @@ export default async function handler(req, res) {
       });
     }
 
-    // Writes (POST / PATCH) require manager / floor / dualrate (SUPERVISOR_ROLES)
+    // Writes (POST / PATCH) require manager / floor / dualrate (SUPERVISOR_ROLES) and venue floor permission
     if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Updating Table Maintenance')) return;
+    if (!(await enforceVenueFloorPermission(sb, res, staff, 'manage_maintenance', 'Updating Table Maintenance'))) return;
 
     const tableId = typeof body.table_id === 'string' ? body.table_id.trim() : '';
     if (!tableId) {

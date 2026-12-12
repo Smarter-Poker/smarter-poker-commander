@@ -1799,9 +1799,9 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                 borderRadius: 10,
                                 fontSize: 13,
                                 fontWeight: 700,
-                                background: toast.type === 'success' ? 'rgba(16, 185, 129, 0.16)' : 'rgba(239, 68, 68, 0.18)',
-                                border: `1px solid ${toast.type === 'success' ? 'rgba(52, 211, 153, 0.5)' : 'rgba(248, 113, 113, 0.55)'}`,
-                                color: toast.type === 'success' ? '#6EE7B7' : '#FCA5A5',
+                                background: toast.type === 'success' ? 'rgba(90, 169, 255, 0.16)' : 'rgba(239, 68, 68, 0.18)',
+                                border: `1px solid ${toast.type === 'success' ? 'rgba(134, 218, 255, 0.5)' : 'rgba(248, 113, 113, 0.55)'}`,
+                                color: toast.type === 'success' ? '#86DAFF' : '#FCA5A5',
                             }}
                         >
                             {toast.text}

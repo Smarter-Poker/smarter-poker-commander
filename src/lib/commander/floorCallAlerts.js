@@ -26,7 +26,7 @@
 import { sendWebPushNotification, isWebPushConfigured, pruneExpiredVenueSettingsSubs } from './webPushSender';
 import { FIRST_ALERT_MS, ESCALATION_MS, STALE_AFTER_MS, STAGE_AFTER_MS, dueStages, nextDueMs } from './floorCallAlertTiming';
 import { canRoleAccessRoute } from './roleAccess';
-import { fetchVenueTimeZone } from './venueTimeZone';
+import { fetchVenueBusinessContext } from './venueTimeZone';
 import { zonedParts } from './businessDate';
 import { sendSMS } from './twilio';
 import { checkSmsDestination, globalSendAllowed } from './smsSendGuard';
@@ -551,7 +551,7 @@ export async function runFloorCallAlerts(sb, {
       if (!due.some((d) => d.stages.length)) { stillWaiting.push(...venueCalls); continue; }
 
       const hasStage2Due = due.some((d) => d.stages.includes(2));
-      const venueTz = timeZone || (hasScheduledQuietWindow(config) ? await fetchVenueTimeZone(sb, vid) : 'America/Chicago');
+      const venueTz = timeZone || (hasScheduledQuietWindow(config) ? (await fetchVenueBusinessContext(sb, vid)).timeZone : 'America/Chicago');
       const subs = staffSubscriptions(settings);
       const people = await loadPeople(sb, vid, subs, {
         loadEscalationRoster: hasStage2Due,

@@ -16,6 +16,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
+import { enforceVenueFloorPermission } from '../../../src/lib/commander/floorPermissions';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -368,6 +369,7 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
 
     const supabase = getSupabase();
+    if (req.method === 'POST' && !(await enforceVenueFloorPermission(supabase, res, staff, 'undo_push', 'Undoing A Dealer Push'))) return;
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     // Read slightly wider (10 min) so expired pushes produce an explicit window-expired reason

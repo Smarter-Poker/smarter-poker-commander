@@ -1136,6 +1136,22 @@ export default function FloorMap() {
             </SatinButton>
 
             <SatinButton
+              onClick={() => router.push('/commander/must-move?tab=changes').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e))}
+              aria-label="Open Table-Change Queue"
+              style={{
+                ...btnStyle,
+                width: 'auto',
+                padding: '0 10px',
+                gap: 5,
+                color: '#86DAFF',
+                fontSize: 12,
+                fontWeight: 700,
+              }}
+            >
+              Table-Change Queue
+            </SatinButton>
+
+            <SatinButton
               onClick={() => router.push('/commander/displays/floor-wallboard').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e))}
               aria-label="Open Pit Boss Wallboard"
               style={{

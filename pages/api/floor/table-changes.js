@@ -14,6 +14,7 @@
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { enforceVenueFloorPermission } from '../../../src/lib/commander/floorPermissions';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { denyUnlessAnyPermission, WAITLIST_FLOOR_KEYS } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -190,6 +191,20 @@ export default async function handler(req, res) {
     }
 
     const existingQueue = extractQueue(settingsRow?.desk_customization);
+
+    if (
+      req.method !== 'GET'
+      && !(await enforceVenueFloorPermission(
+        supabase,
+        res,
+        staff,
+        'manage_table_changes',
+        'Managing Table-Change Requests',
+        settingsRow?.desk_customization || null
+      ))
+    ) {
+      return;
+    }
 
     if (req.method === 'GET') {
       const { active, recent } = splitQueue(existingQueue);

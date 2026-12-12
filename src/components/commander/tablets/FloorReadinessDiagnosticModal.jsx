@@ -40,14 +40,14 @@ const REALTIME_TIMEOUT_MS = 4000;
 
 const TONE_STYLE = {
   ready: {
-    bg: 'rgba(16, 185, 129, 0.14)',
-    border: 'rgba(52, 211, 153, 0.5)',
-    color: '#6EE7B7',
+    bg: 'rgba(90, 169, 255, 0.14)',
+    border: 'rgba(134, 218, 255, 0.5)',
+    color: '#86DAFF',
     label: 'Ready',
   },
   warn: {
-    bg: 'rgba(245, 158, 11, 0.14)',
-    border: 'rgba(251, 191, 36, 0.55)',
+    bg: 'rgba(34, 211, 238, 0.14)',
+    border: 'rgba(34, 211, 238, 0.55)',
     color: '#FCD34D',
     label: 'Attention Needed',
   },
@@ -626,9 +626,9 @@ export default function FloorReadinessDiagnosticModal({
                           borderRadius: 999,
                           fontSize: 11,
                           fontWeight: 700,
-                          background: t.is_online ? 'rgba(16, 185, 129, 0.16)' : 'rgba(239, 68, 68, 0.16)',
-                          border: `1px solid ${t.is_online ? 'rgba(52, 211, 153, 0.5)' : 'rgba(248, 113, 113, 0.5)'}`,
-                          color: t.is_online ? '#6EE7B7' : '#FCA5A5',
+                          background: t.is_online ? 'rgba(90, 169, 255, 0.16)' : 'rgba(239, 68, 68, 0.16)',
+                          border: `1px solid ${t.is_online ? 'rgba(134, 218, 255, 0.5)' : 'rgba(248, 113, 113, 0.5)'}`,
+                          color: t.is_online ? '#86DAFF' : '#FCA5A5',
                         }}
                       >
                         {t.is_online ? <Wifi size={12} aria-hidden="true" /> : <WifiOff size={12} aria-hidden="true" />}

@@ -11,7 +11,8 @@
  *  - TableMaintenanceModal + TableHistoryPanel Drawer + ConfirmDialog Host
  */
 import { useEffect, useState } from 'react';
-import { Wrench, Search, Wifi, WifiOff, RefreshCw, History, X, AlertTriangle } from 'lucide-react';
+import Link from 'next/link';
+import { Wrench, Search, Wifi, WifiOff, RefreshCw, History, X, AlertTriangle, ArrowRightLeft } from 'lucide-react';
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
 import TestDataFilter from '../shared/TestDataFilter';
 import Pagination from '../shared/Pagination';
@@ -194,6 +195,14 @@ function FilterAndSearchBar({
         ))}
       </div>
       <TestDataFilter value={testData} onChange={onTestData} />
+      <Link
+        href="/commander/must-move?tab=changes"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-[#38BDF8]/40 bg-[#0A1829] px-3 text-xs font-bold text-[#86DAFF] hover:border-[#38BDF8]"
+        style={{ minHeight: 44 }}
+      >
+        <ArrowRightLeft size={14} aria-hidden="true" />
+        Table-Change Queue
+      </Link>
       <div style={{ position: 'relative', minWidth: 220, flex: '0 1 280px' }}>
         <Search size={15} color="#9FB3C8" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
         <input
