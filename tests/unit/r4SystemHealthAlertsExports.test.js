@@ -266,12 +266,12 @@ describe('Item #12 — systemHealthOps pure evaluators', () => {
   });
 
   it('GET /api/reports/system-health-ops enforces guardManager, denyCrossVenue, no-store, and fails closed on critical DB outage', async () => {
-    // This handler evaluates freshness against the request clock.
-    const requestTime = Date.now();
+    const liveNow = Date.now();
+    const liveAgo = (ms) => new Date(liveNow - ms).toISOString();
     setupDb({
-      commander_audit_chain_checkpoints: [{ venue_key: 12, chain_seq: 99, entry_hash: 'deadbeef', checked_at: ago(2 * HOUR, requestTime) }],
-      commander_audit_chain_anchors: [{ id: 1, venue_key: 12, anchor_date: ago(2 * HOUR, requestTime).slice(0, 10), head_seq: 99, head_hash: 'deadbeef', verified: true, anchored_at: ago(2 * HOUR, requestTime) }],
-      cron_execution_log: [{ id: 1, job_name: PURGE_EXPORTS_JOB_NAME, status: 'success', started_at: ago(20 * MIN, requestTime), completed_at: ago(20 * MIN, requestTime) }],
+      commander_audit_chain_checkpoints: [{ venue_key: 12, chain_seq: 99, entry_hash: 'deadbeef', checked_at: liveAgo(2 * HOUR) }],
+      commander_audit_chain_anchors: [{ id: 1, venue_key: 12, anchor_date: new Date(liveNow).toISOString().slice(0, 10), head_seq: 99, head_hash: 'deadbeef', verified: true, anchored_at: liveAgo(2 * HOUR) }],
+      cron_execution_log: [{ id: 1, job_name: PURGE_EXPORTS_JOB_NAME, status: 'success', started_at: liveAgo(20 * MIN), completed_at: liveAgo(20 * MIN) }],
     });
 
     // Unauthenticated -> 401

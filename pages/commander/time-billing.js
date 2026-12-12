@@ -41,6 +41,7 @@ import { getStaffSession, getVenueId } from '../../src/lib/commander/clientAuth'
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import useClientNow from '../../src/hooks/useClientNow';
 import useDebounce from '../../src/hooks/useDebounce';
 import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/apiShape';
@@ -856,14 +857,16 @@ export default function TimeBilling() {
             </p>
           </div>
           {isPinCached() && (
-            <button
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={lockPin}
-              className="px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs text-[#86DAFF] flex items-center gap-1"
+              className="px-2.5 py-1.5 text-xs text-[#86DAFF] flex items-center gap-1"
               title="Lock Cached Staff PIN"
             >
               <Lock className="w-3.5 h-3.5" />
               Lock PIN
-            </button>
+            </SatinButton>
           )}
           <button
             onClick={fetchData}
@@ -1027,13 +1030,14 @@ export default function TimeBilling() {
                 />
               )}
 
-              <button
+              <SatinButton
+                variant="primary"
                 onClick={handleStartSession}
                 disabled={starting || !startForm.player_name.trim()}
-                className="sm:col-span-2 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-sm font-bold disabled:opacity-50"
+                className="sm:col-span-2 flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-bold"
               >
                 {starting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Start'}
-              </button>
+              </SatinButton>
             </div>
 
             {/* Selected Member Prepaid Indicator & Optional Time Allocation */}
@@ -1067,18 +1071,20 @@ export default function TimeBilling() {
 
           {/* Active / Completed filter */}
           <div className="flex gap-2">
-            <button
+            <SatinChip
+              selected={filter === 'active'}
               onClick={() => setFilter('active')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium ${filter === 'active' ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}
+              className="px-3 py-1.5 text-xs font-medium"
             >
               Active ({activeSessions.length})
-            </button>
-            <button
+            </SatinChip>
+            <SatinChip
+              selected={filter === 'completed'}
               onClick={() => setFilter('completed')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium ${filter === 'completed' ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}
+              className="px-3 py-1.5 text-xs font-medium"
             >
               Completed ({completedSessions.length})
-            </button>
+            </SatinChip>
           </div>
 
           {/* Session list */}
@@ -1174,45 +1180,53 @@ export default function TimeBilling() {
                         <>
                           {s.status === 'active' ? (
                             <>
-                              <button
+                              <SatinButton
+                                variant="secondary"
+                                size="sm"
                                 onClick={() => handleSessionAction(s, 'pause')}
                                 disabled={isBusy}
-                                className="flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#86DAFF] text-xs font-medium disabled:opacity-50"
+                                className="flex items-center justify-center gap-1 px-2.5 py-2 text-[#86DAFF] text-xs font-medium"
                               >
                                 <Pause className="w-3.5 h-3.5" />
                                 Pause
-                              </button>
-                              <button
+                              </SatinButton>
+                              <SatinButton
+                                variant="secondary"
+                                size="sm"
                                 onClick={() => handleSessionAction(s, 'meal_break')}
                                 disabled={isBusy}
-                                className="flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#BDD0E2] text-xs font-medium disabled:opacity-50"
+                                className="flex items-center justify-center gap-1 px-2.5 py-2 text-xs font-medium"
                               >
                                 <Coffee className="w-3.5 h-3.5" />
                                 Meal Break
-                              </button>
+                              </SatinButton>
                             </>
                           ) : (
-                            <button
+                            <SatinButton
+                              variant="primary"
+                              size="sm"
                               onClick={() => handleSessionAction(s, 'resume')}
                               disabled={isBusy}
-                              className="flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-medium disabled:opacity-50"
+                              className="flex items-center justify-center gap-1 px-3 py-2 text-xs font-medium"
                             >
                               <Play className="w-3.5 h-3.5" />
                               Resume
-                            </button>
+                            </SatinButton>
                           )}
 
-                          <button
+                          <SatinButton
+                            variant="secondary"
+                            size="sm"
                             onClick={() => handleSessionAction(s, 'add_time', {
                               minutes: 60,
                               deduct_prepaid: Boolean(s.member_id && (Number(s.time_allocated_minutes) > 0 || Number(s.member_time_balance_minutes) > 0)),
                             })}
                             disabled={isBusy}
-                            className="flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#22D3EE] text-xs font-medium disabled:opacity-50"
+                            className="flex items-center justify-center gap-1 px-2.5 py-2 text-[#22D3EE] text-xs font-medium"
                           >
                             <PlusCircle className="w-3.5 h-3.5" />
                             +1 Hr
-                          </button>
+                          </SatinButton>
 
                           <button
                             onClick={() => requestPinFor('stop', s)}
@@ -1226,16 +1240,20 @@ export default function TimeBilling() {
                         </>
                       )}
 
-                      <button
+                      <SatinButton
+                        variant="primary"
+                        size="sm"
                         onClick={() => openPayModal(s)}
-                        className="flex-1 min-w-[84px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-medium"
+                        className="flex-1 min-w-[84px] flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium"
                       >
                         <CreditCard className="w-3.5 h-3.5" />
                         {balanceDue > 0 ? 'Collect Payment' : 'Pay'}
-                      </button>
+                      </SatinButton>
 
                       {!isActiveGroup && (
-                        <button
+                        <SatinButton
+                          variant="secondary"
+                          size="sm"
                           onClick={() => printTimeBillingReceipt({
                             player_name: s.player_name,
                             table_number: s.table_number,
@@ -1246,12 +1264,12 @@ export default function TimeBilling() {
                             type: paid >= charge && paid > 0 ? 'time_payment' : 'session_stop',
                             staff_name: verifiedStaff?.display_name || 'Staff',
                           })}
-                          className="flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#BDD0E2] text-xs font-medium"
+                          className="flex items-center justify-center gap-1 px-3 py-2 text-xs font-medium"
                           aria-label="Print Receipt"
                         >
                           <Printer className="w-3.5 h-3.5" />
                           Receipt
-                        </button>
+                        </SatinButton>
                       )}
                     </div>
                   </div>
@@ -1270,14 +1288,16 @@ export default function TimeBilling() {
               <h3 className="text-sm font-bold text-white">Pricing</h3>
               <div className="flex-1" />
               {pricingDirty && (
-                <button
+                <SatinButton
+                  variant="primary"
+                  size="sm"
                   onClick={savePricing}
                   disabled={pricingSaving}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-medium disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium"
                 >
                   {pricingSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
                   Save
-                </button>
+                </SatinButton>
               )}
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -1334,16 +1354,20 @@ export default function TimeBilling() {
               <p className="text-[10px] text-[#BDD0E2]">(Deals For Bulk Purchases)</p>
               <div className="flex-1" />
               {pricingDirty && (
-                <button
+                <SatinButton
+                  variant="primary"
+                  size="sm"
                   onClick={savePricing}
                   disabled={pricingSaving}
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0C55C0] text-white text-xs font-medium disabled:opacity-50 mr-1"
+                  className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium mr-1"
                 >
                   {pricingSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
                   Save
-                </button>
+                </SatinButton>
               )}
-              <button
+              <SatinButton
+                variant="secondary"
+                size="sm"
                 onClick={() => {
                   setPricing(p => ({
                     ...p,
@@ -1351,10 +1375,10 @@ export default function TimeBilling() {
                   }));
                   setPricingDirty(true);
                 }}
-                className="px-2.5 py-1 rounded-lg bg-[#132A42] text-[#86DAFF] text-xs font-medium"
+                className="px-2.5 py-1 text-[#86DAFF] text-xs font-medium"
               >
                 + Add
-              </button>
+              </SatinButton>
             </div>
 
             {(!pricing.bulk_time_packages || pricing.bulk_time_packages.length === 0) ? (
@@ -1500,14 +1524,16 @@ export default function TimeBilling() {
                             className="w-24 px-2 py-1.5 bg-[#132A42] border border-[#5A7590] rounded text-white text-lg font-mono text-center focus:outline-none focus:border-[#1981EC]"
                           />
                           {isDirty && (
-                            <button
+                            <SatinButton
+                              variant="primary"
+                              size="sm"
                               onClick={() => saveMemberPrice(plan, priceField, plan[priceField])}
                               disabled={memberSaving === plan.id}
-                              className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-medium disabled:opacity-50 flex items-center gap-1"
+                              className="px-3 py-1.5 text-xs font-medium flex items-center gap-1"
                             >
                               {memberSaving === plan.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
                               Save
-                            </button>
+                            </SatinButton>
                           )}
                         </div>
                       </div>
@@ -1550,19 +1576,15 @@ export default function TimeBilling() {
               {PAYMENT_METHODS.map(m => {
                 const requiresMember = (m.key === 'time_balance' || m.key === 'comp') && !payModal.member_id;
                 return (
-                  <button
+                  <SatinChip
                     key={m.key}
-                    type="button"
+                    selected={payMethod === m.key}
                     disabled={requiresMember}
                     onClick={() => setPayMethod(m.key)}
-                    className={`py-2 px-3 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-40 ${
-                      payMethod === m.key
-                        ? 'bg-[#0C55C0] border-[#1981EC] text-white'
-                        : 'bg-[#132A42] border-[#5A7590] text-[#BDD0E2]'
-                    }`}
+                    className="py-2 px-3 text-xs font-semibold justify-center"
                   >
                     {m.label}
-                  </button>
+                  </SatinChip>
                 );
               })}
             </div>
@@ -1577,14 +1599,15 @@ export default function TimeBilling() {
               onChange={e => setPayAmount(e.target.value)}
               className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-2xl font-mono text-center focus:outline-none focus:border-[#1981EC] mb-4"
             />
-            <button
+            <SatinButton
+              variant="primary"
               onClick={() => requestPinFor('payment')}
               disabled={paying || !payAmount || parseFloat(payAmount) <= 0}
-              className="w-full py-3 rounded-lg bg-[#0C55C0] text-white text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-2"
+              className="w-full py-3 text-sm font-bold flex items-center justify-center gap-2"
             >
               {paying && <Loader2 className="w-4 h-4 animate-spin" />}
               {paying ? 'Processing...' : 'Confirm Payment'}
-            </button>
+            </SatinButton>
           </div>
         </div>
       )}
@@ -1614,36 +1637,40 @@ export default function TimeBilling() {
             {pinError && <p className="text-center text-xs text-[#EF4444] mb-3">{pinError}</p>}
             <div className="grid grid-cols-3 gap-2">
               {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => (
-                <button
+                <SatinButton
                   key={n}
+                  variant="secondary"
                   onClick={() => handlePinDigit(String(n))}
                   disabled={pinVerifying}
-                  className="py-3 rounded-lg bg-[#132A42] text-white text-lg font-bold active:bg-[#1B3753] disabled:opacity-50"
+                  className="py-3 text-lg font-bold justify-center"
                 >
                   {n}
-                </button>
+                </SatinButton>
               ))}
-              <button
+              <SatinButton
+                variant="ghost"
                 onClick={() => setPinDigits('')}
                 disabled={pinVerifying}
-                className="py-3 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-medium active:bg-[#1B3753] disabled:opacity-50"
+                className="py-3 text-xs font-medium justify-center"
               >
                 Clear
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
                 onClick={() => handlePinDigit('0')}
                 disabled={pinVerifying}
-                className="py-3 rounded-lg bg-[#132A42] text-white text-lg font-bold active:bg-[#1B3753] disabled:opacity-50"
+                className="py-3 text-lg font-bold justify-center"
               >
                 0
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton
+                variant="ghost"
                 onClick={() => setPinDigits(d => d.slice(0, -1))}
                 disabled={pinVerifying}
-                className="py-3 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-medium active:bg-[#1B3753] disabled:opacity-50"
+                className="py-3 text-xs font-medium justify-center"
               >
                 Del
-              </button>
+              </SatinButton>
             </div>
             {pinVerifying && <div className="flex justify-center mt-4"><Loader2 className="w-5 h-5 text-[#86DAFF] animate-spin" /></div>}
           </div>

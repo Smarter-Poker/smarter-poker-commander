@@ -5,7 +5,7 @@
  * keys of desk_customization; logo, ticker, game types and font size are kept.
  * Pure.
  */
-import { DESK_COLOR_KEYS } from './sdPalette';
+import { DESK_COLOR_KEYS } from './sdPaletteRuntime';
 
 export const SMARTERDESIGN_WAITLIST_COLORS = Object.freeze({
   headerColor: '#1981EC', // Cobalt

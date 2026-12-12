@@ -189,6 +189,21 @@ export default function MemberProfile() {
   const [pinLoading, setPinLoading] = useState(false);
   const pinInputRef = useRef(null);
 
+  // Escape dismisses open Member Card or PIN modal
+  useEffect(() => {
+    if (!showCardModal && !pinModal) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape') return;
+      if (pinModal && !pinLoading) {
+        setPinModal(null);
+      } else if (showCardModal) {
+        setShowCardModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showCardModal, pinModal, pinLoading]);
+
   // Toast
   const [toast, setToast] = useState(null);
   useEffect(() => {
@@ -1175,7 +1190,19 @@ export default function MemberProfile() {
         {/* Print Member Card Modal */}
         {showCardModal && m && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <div className="absolute inset-0 bg-black/70" onClick={() => setShowCardModal(false)} />
+            <div
+              className="absolute inset-0 bg-black/70"
+              role="button"
+              tabIndex={0}
+              aria-label="Close Member Card Preview"
+              onClick={() => setShowCardModal(false)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') {
+                  e.preventDefault();
+                  setShowCardModal(false);
+                }
+              }}
+            />
             <div className="relative bg-[#0A1829] border border-[#445E77] rounded-2xl p-6 max-w-sm w-full shadow-2xl">
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-base font-bold text-[#F2F7FF]">Member Card</h3>
@@ -1202,7 +1229,19 @@ export default function MemberProfile() {
         {/* Staff PIN Verification Modal */}
         {pinModal && (
           <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-            <div className="absolute inset-0 bg-black/70" onClick={() => !pinLoading && setPinModal(null)} />
+            <div
+              className="absolute inset-0 bg-black/70"
+              role="button"
+              tabIndex={0}
+              aria-label="Close PIN Verification"
+              onClick={() => !pinLoading && setPinModal(null)}
+              onKeyDown={(e) => {
+                if (!pinLoading && (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape')) {
+                  e.preventDefault();
+                  setPinModal(null);
+                }
+              }}
+            />
             <div className="relative bg-[#0A1829] rounded-xl w-full max-w-xs p-6 border border-[#445E77] shadow-2xl text-center">
               <div className="w-12 h-12 bg-[#0C55C0]/20 rounded-full flex items-center justify-center mx-auto mb-3">
                 <Lock className="w-6 h-6 text-[#86DAFF]" />
