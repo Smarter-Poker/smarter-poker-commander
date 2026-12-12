@@ -35,6 +35,17 @@ export function createMaxRowsSupabase(tables = {}) {
         case 'lt': return present && cmp(v, val) < 0;
         case 'lte': return present && cmp(v, val) <= 0;
         case 'is': return val === null ? !present : v === val;
+        case 'or': return val.some(([c, o, x]) => {
+          const w = row[c];
+          const has = w !== null && w !== undefined;
+          if (o === 'is') return x === 'null' ? !has : String(w) === x;
+          if (o === 'eq') return String(w) === x;
+          if (o === 'gte') return has && cmp(w, x) >= 0;
+          if (o === 'gt') return has && cmp(w, x) > 0;
+          if (o === 'lte') return has && cmp(w, x) <= 0;
+          if (o === 'lt') return has && cmp(w, x) < 0;
+          return false;
+        });
         default: return true;
       }
     });
@@ -66,6 +77,15 @@ export function createMaxRowsSupabase(tables = {}) {
       lt(c, v) { filters.push(['lt', c, v]); return q; },
       lte(c, v) { filters.push(['lte', c, v]); return q; },
       is(c, v) { filters.push(['is', c, v]); return q; },
+      // Flat `a.op.value,b.op.value` lists only (what the routes use).
+      or(expr) {
+        const terms = String(expr).split(',').map((t) => {
+          const [c, o, ...rest] = t.split('.');
+          return [c, o, rest.join('.')];
+        });
+        filters.push(['or', null, terms]);
+        return q;
+      },
       order(c, opts = {}) { orders.push([c, opts.ascending !== false]); return q; },
       limit(n) { limitVal = n; return q; },
       range(a, b) { offset = a; limitVal = b - a + 1; return q; },

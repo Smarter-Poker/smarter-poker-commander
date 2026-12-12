@@ -19,6 +19,16 @@ import {
   zonedParts,
 } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
+
+// The most rows one source reads (r3 sweep 2026-12-11). Sessions, time
+// purchases and games were one request each with .limit(5000); PostgREST
+// returns at most 1,000 rows a request, so a quarter of a busy room lost
+// sessions and `sessions_truncated` (>= 5,000) could never say so.
+export const UTILIZATION_ROW_LIMIT = 50000;
+const pagedSource = (buildQuery) => readAllPages(buildQuery, { maxRows: UTILIZATION_ROW_LIMIT })
+  .then((r) => ({ data: r.rows, truncated: r.truncated, error: null }))
+  .catch((error) => ({ data: null, truncated: false, error }));
 import { gamesAsTableIntervals } from '../../../src/lib/commander/periodMetrics';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -138,7 +148,7 @@ export default async function handler(req, res) {
         .eq('venue_id', venueId)
         .order('table_number'),
       // Real column on commander_table_sessions is started_at (not created_at)
-      getSupabase()
+      pagedSource(() => getSupabase()
         .from('commander_table_sessions')
         .select('id, table_number, started_at, ended_at, status')
         .eq('venue_id', venueId)
@@ -147,25 +157,22 @@ export default async function handler(req, res) {
         // to be left out, so its seat hours vanished. Its time is clamped to the
         // window below; the heatmaps still count only starts inside the window.
         .lte('started_at', end)
-        .or(`ended_at.is.null,ended_at.gte.${start}`)
-        .limit(5000),
-      getSupabase()
+        .or(`ended_at.is.null,ended_at.gte.${start}`)),
+      pagedSource(() => getSupabase()
         .from('commander_cash_transactions')
-        .select('amount, table_number, voided_at')
+        .select('id, amount, table_number, voided_at')
         .eq('venue_id', venueId)
         .eq('type', 'time_purchase')
         .gte('created_at', start)
-        .lte('created_at', end)
-        .limit(5000),
+        .lte('created_at', end)),
       // Untimed (desk-seated) play has no table session; the games that ran are
       // the table-open time (2026-12-08, periodMetrics.gamesAsTableIntervals).
-      getSupabase()
+      pagedSource(() => getSupabase()
         .from('commander_games')
         .select('id, table_id, status, started_at, created_at, closed_at')
         .eq('venue_id', venueId)
         .lte('created_at', end)
-        .or(`closed_at.is.null,closed_at.gte.${start}`)
-        .limit(5000),
+        .or(`closed_at.is.null,closed_at.gte.${start}`)),
     ]);
 
     if (tablesRes.error) throw tablesRes.error;
@@ -318,7 +325,7 @@ export default async function handler(req, res) {
           total_table_hours: totalTableHours,
           total_seat_hours: totalSeatHours,
           total_sessions: totalSessions,
-          sessions_truncated: (sessionsRes.data || []).length >= 5000,
+          sessions_truncated: Boolean(sessionsRes.truncated || timeRevRes.truncated || gamesRes.truncated),
           avg_uptime_percent: avgUptime,
           avg_seat_occupancy_percent: avgSeatOccupancy,
           revenue_per_table_hour: overallRevenuePerTableHour,
