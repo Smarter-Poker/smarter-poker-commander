@@ -219,6 +219,17 @@ export default function IdCaptureModal({
         };
     }, [stopCamera, destroyImages, releaseFaceReader]);
 
+    // Capture mounted canvas elements so even an abrupt parent-driven unmount
+    // collapses their GPU backing stores after React detaches refs.
+    useEffect(() => {
+        const previewCanvas = previewRef.current;
+        const overlayCanvas = overlayRef.current;
+        return () => {
+            collapseCanvas(previewCanvas);
+            collapseCanvas(overlayCanvas);
+        };
+    }, [isOpen, phase]);
+
     const handleClose = useCallback(() => {
         sessionTokenRef.current += 1;
         stopCamera();

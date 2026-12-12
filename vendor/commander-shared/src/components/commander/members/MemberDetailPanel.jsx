@@ -193,19 +193,23 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
     const activeCapturedAt = (fullMember || member)?.id_images_captured_at || null;
 
     // Fetch and paint private Club ID Images onto ephemeral canvases when opened;
-    // collapse canvases immediately when hidden or unmounted.
+    // capture live DOM element references while mounted so cleanup still collapses
+    // their GPU backing stores even after React detaches refs on hide/unmount/edit.
     useEffect(() => {
-        if (!showIdImages || !activeMemberId) {
+        if (!showIdImages || editing || !activeMemberId) {
             collapseIdImageCanvases();
             setLoadingIdImages(false);
             return undefined;
         }
 
+        const frontCanvas = frontIdCanvasRef.current;
+        const backCanvas = backIdCanvasRef.current;
         const controller = new AbortController();
         let active = true;
         setLoadingIdImages(true);
         setIdImagesError('');
-        collapseIdImageCanvases();
+        collapseCanvas(frontCanvas);
+        collapseCanvas(backCanvas);
 
         const sidesToFetch = [];
         if (activeFrontPath || (!activeBackPath && activeCapturedAt)) sidesToFetch.push('front');
@@ -273,10 +277,12 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
         return () => {
             active = false;
             controller.abort();
+            collapseCanvas(frontCanvas);
+            collapseCanvas(backCanvas);
             collapseCanvas(frontIdCanvasRef.current);
             collapseCanvas(backIdCanvasRef.current);
         };
-    }, [showIdImages, activeMemberId, activeFrontPath, activeBackPath, activeCapturedAt, idImagesReloadKey, collapseIdImageCanvases]);
+    }, [showIdImages, editing, activeMemberId, activeFrontPath, activeBackPath, activeCapturedAt, idImagesReloadKey, collapseIdImageCanvases]);
 
     const handlePanelClose = useCallback(() => {
         setShowIdImages(false);
@@ -344,10 +350,11 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
     const canManageIdImages = Boolean(
         hasClubIdImages
         || activeMember.id_number !== undefined
-        || activeMember.date_of_birth !== undefined
-        || detailLoaded,
+        || activeMember.date_of_birth !== undefined,
     );
     const startEdit = () => {
+        collapseIdImageCanvases();
+        setShowIdImages(false);
         const addr = activeMember.address || {};
         setEditForm({
             first_name: activeMember.first_name || '',
@@ -708,6 +715,7 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
                                                 disabled={loadingIdImages || uploadingIdImages}
                                                 onClick={() => {
                                                     setIdImagesError('');
+                                                    if (showIdImages) collapseIdImageCanvases();
                                                     setShowIdImages((v) => !v);
                                                 }}
                                                 className="flex-1 py-2 px-3 bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-[#F2F7FF] rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"

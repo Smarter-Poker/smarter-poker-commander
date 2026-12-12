@@ -229,6 +229,31 @@ export default async function handler(req, res) {
     };
     const { tombstoneSha256, tombstoneSignature } = signTombstonePayload(tombstoneCore, signingSecret);
 
+    // Delete private ID images from Storage BEFORE redacting the DB row and
+    // signing the tombstone. Storage deletion is idempotent on retry; failing
+    // closed here guarantees we never attest erasure while raw ID images remain
+    // orphaned behind a 409 ALREADY_ERASED tombstone.
+    const idImagePaths = [member.id_front_storage_path, member.id_back_storage_path].filter(
+      (p) => isMemberIdObjectPathForVenue(p, venueId, member.id)
+    );
+    if (idImagePaths.length > 0 && supabase?.storage && typeof supabase.storage.from === 'function') {
+      const rmRes = await removeMemberIdImages(supabase, idImagePaths);
+      if (rmRes.error) {
+        console.error('[compliance/lawful-erasure] ID image storage removal failed:', {
+          venue_id: venueId,
+          member_id: member.id,
+          error: rmRes.error.message || rmRes.error,
+        });
+        return res.status(500).json({
+          success: false,
+          error: {
+            code: 'STORAGE_ERASURE_FAILED',
+            message: 'Could Not Erase Stored Member ID Images; No Tombstone Was Written',
+          },
+        });
+      }
+    }
+
     const { data: updatedMember, error: redactErr } = await supabase
       .from('commander_members')
       .update({
@@ -268,16 +293,6 @@ export default async function handler(req, res) {
           message: 'Member Record Could Not Be Redacted; No Tombstone Was Written',
         },
       });
-    }
-
-    const idImagePaths = [member.id_front_storage_path, member.id_back_storage_path].filter(
-      (p) => isMemberIdObjectPathForVenue(p, venueId, member.id)
-    );
-    if (idImagePaths.length > 0 && supabase?.storage && typeof supabase.storage.from === 'function') {
-      const rmRes = await removeMemberIdImages(supabase, idImagePaths);
-      if (rmRes.error) {
-        console.warn('[compliance/lawful-erasure] ID image storage removal warning:', rmRes.error.message || rmRes.error);
-      }
     }
 
     const ipAddress = sanitizeIpAddress(

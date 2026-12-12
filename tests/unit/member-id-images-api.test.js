@@ -519,4 +519,54 @@ describe('POST /api/compliance/lawful-erasure purges private ID images', () => {
     expect(storage.objects.has(`${storageMod.MEMBER_ID_BUCKET}/${validFront}`)).toBe(false);
     expect(storage.objects.has(`${storageMod.MEMBER_ID_BUCKET}/${foreignBack}`)).toBe(true);
   });
+
+  it('refuses DELETE /api/members/[id]/id-images on a lawfully erased tombstone with 409 ALREADY_ERASED', async () => {
+    db.tables.commander_members[0].first_name = 'REDACTED';
+    db.tables.commander_members[0].last_name = 'ERASURE';
+    db.tables.commander_members[0].notes = '[LAWFUL-ERASURE-TOMBSTONE: basis=ccpa; sha256=abcdef1234567890; at=2026-12-12T20:00:00.000Z]';
+
+    const beforeLogs = db.tables.commander_activity_log.length;
+    const res = await call(idImagesHandler, {
+      method: 'DELETE',
+      headers: await staffHeader(FLOOR),
+      query: { id: MEMBER_UUID, side: 'all' },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.body.code).toBe('ALREADY_ERASED');
+    expect(db.tables.commander_activity_log.length).toBe(beforeLogs);
+  });
+
+  it('fails closed (500) without redacting DB or writing a tombstone if Storage deletion errors during lawful erasure', async () => {
+    const frontPath = `12/${MEMBER_UUID}/front-77777777-7777-4777-8777-777777777777.jpg`;
+    db.tables.commander_members[0].id_front_storage_path = frontPath;
+    storage.objects.set(`${storageMod.MEMBER_ID_BUCKET}/${frontPath}`, { body: JPEG_BYTES, contentType: 'image/jpeg' });
+
+    const origStorageFrom = db.client.storage.from;
+    db.client.storage.from = (bucket) => {
+      const api = origStorageFrom(bucket);
+      return {
+        ...api,
+        remove: async () => ({ data: null, error: { message: 'storage unavailable' } }),
+      };
+    };
+
+    const res = await call(lawfulErasureHandler, {
+      method: 'POST',
+      headers: await staffHeader(OWNER),
+      body: {
+        venue_id: 12,
+        member_id: MEMBER_UUID,
+        legal_basis: 'ccpa',
+        reason: 'Verified CCPA request simulating transient storage failure',
+        owner_pin: '9911',
+      },
+    });
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body.error?.code).toBe('STORAGE_ERASURE_FAILED');
+    // Member row must remain untouched (still retryable, NOT permanently 409 ALREADY_ERASED)
+    expect(db.tables.commander_members[0].first_name).toBe('Elena');
+    expect(db.tables.commander_members[0].id_front_storage_path).toBe(frontPath);
+    expect(db.tables.commander_audit_logs).toHaveLength(0);
+  });
 });

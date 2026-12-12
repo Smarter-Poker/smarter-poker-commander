@@ -410,11 +410,14 @@ export default function MemberProfile() {
       return undefined;
     }
 
+    const frontCanvas = frontIdCanvasRef.current;
+    const backCanvas = backIdCanvasRef.current;
     const controller = new AbortController();
     let active = true;
     setLoadingIdImages(true);
     setIdImagesError('');
-    collapseIdImageCanvases();
+    collapseCanvas(frontCanvas);
+    collapseCanvas(backCanvas);
 
     const sidesToFetch = [];
     if (activeFrontIdPath || (!activeBackIdPath && activeIdCapturedAt)) sidesToFetch.push('front');
@@ -482,6 +485,8 @@ export default function MemberProfile() {
     return () => {
       active = false;
       controller.abort();
+      collapseCanvas(frontCanvas);
+      collapseCanvas(backCanvas);
       collapseCanvas(frontIdCanvasRef.current);
       collapseCanvas(backIdCanvasRef.current);
     };
@@ -1175,6 +1180,7 @@ export default function MemberProfile() {
                               disabled={loadingIdImages || uploadingIdImages}
                               onClick={() => {
                                 setIdImagesError('');
+                                if (showIdImages) collapseIdImageCanvases();
                                 setShowIdImages((v) => !v);
                               }}
                               className="flex-1 min-w-[140px]"

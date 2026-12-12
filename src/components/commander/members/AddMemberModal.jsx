@@ -415,6 +415,7 @@ export default function AddMemberModal({
   useEffect(() => {
     if (!isOpen) {
       appliedInitialIdRef.current = null;
+      clearPendingIdImages();
       return;
     }
     if (initialOpenScanner) setWedgeOpen(true);
@@ -427,7 +428,7 @@ export default function AddMemberModal({
         initialIdData.idImages || null,
       );
     }
-  }, [isOpen, initialIdData, initialOpenScanner, applyIdFields]);
+  }, [isOpen, initialIdData, initialOpenScanner, applyIdFields, clearPendingIdImages]);
 
   useEffect(() => {
     const supported = isWebSerialSupported();

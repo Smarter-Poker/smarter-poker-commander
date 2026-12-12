@@ -299,6 +299,14 @@ async function handlePost(req, res, sb, staff, member) {
 }
 
 async function handleDelete(req, res, sb, staff, member) {
+  if (isLawfullyErasedMember(member)) {
+    return res.status(409).json({
+      success: false,
+      code: 'ALREADY_ERASED',
+      error: 'Cannot Modify A Lawfully Erased Member Record',
+    });
+  }
+
   const rawSide = req.query?.side === undefined || req.query?.side === ''
     ? 'all'
     : String(req.query.side).trim().toLowerCase();

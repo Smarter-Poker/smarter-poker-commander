@@ -375,6 +375,7 @@ export default function AddMemberModal({
     useEffect(() => {
         if (!isOpen) {
             appliedInitialIdRef.current = null;
+            clearPendingIdImages();
             return;
         }
         if (initialOpenScanner) setWedgeOpen(true);
@@ -387,7 +388,7 @@ export default function AddMemberModal({
                 initialIdData.idImages || null,
             );
         }
-    }, [isOpen, initialIdData, initialOpenScanner, applyIdFields]);
+    }, [isOpen, initialIdData, initialOpenScanner, applyIdFields, clearPendingIdImages]);
 
     // Web Serial lifecycle: subscribe to the tab-wide shared scanner session at
     // high priority (10) while the modal is open, so opening/closing Add Member
