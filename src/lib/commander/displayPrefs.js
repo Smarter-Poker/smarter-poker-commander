@@ -1,14 +1,39 @@
 /**
- * TV Display Accessibility, Overscan & OLED Burn-In Protection Preferences
+ * TV Display Preferences, #SmarterDesign Waitlist Defaults, Portrait Mode,
+ * Fleet Telemetry, Force-Reload Guard & Public Embed Snippet Helpers.
  *
- * Persisted per-display device in localStorage so wall TVs in bright casino
- * rooms or 24/7 OLED/LED lobbies can independently toggle:
- *  - High-Contrast / Color-Blind Safe palette (distinct markers + high contrast)
- *  - TV Overscan Safe-Area Margin (0% | 2.5% | 5% for legacy HDMI monitors)
+ * Persisted per-display accessibility prefs in localStorage:
+ *  - High-Contrast / Color-Blind Safe palette
+ *  - TV Overscan Safe-Area Margin (0% | 2.5% | 5%)
  *  - OLED Burn-In Pixel-Shift (gentle periodic 2px micro-orbit)
+ *
+ * Shared pure helpers for:
+ *  - Waitlist TV #SmarterDesign Standard default palette (preserving any
+ *    explicitly saved room custom colors)
+ *  - Portrait (9:16) vs Landscape (16:9) orientation resolution
+ *  - Fleet telemetry sanitization & version-currency check
+ *  - Single-shot per-TV force-reload nonce guard (sessionStorage, fail-closed)
+ *  - Public website embed URL & iframe snippet generation
  */
+import { DESK_COLOR_KEYS, normalizeSdColor } from './sdPalette';
 
 export const DISPLAY_PREFS_KEY = 'commander_tv_display_prefs_v1';
+export const TV_FORCE_RELOAD_STORAGE_PREFIX = 'commander_tv_force_reload_nonce:';
+export const TV_ORIENTATIONS = Object.freeze(['landscape', 'portrait']);
+
+/**
+ * #SmarterDesign Standard palette for Waitlist TVs in rooms with no saved
+ * custom colors: Deep Navy stage, Satin panels, Deep Cobalt headers, Ice/Frost
+ * typography. Every hex is an approved SD_SWATCHES token and passes 4.5:1+.
+ */
+export const SMARTERDESIGN_WAITLIST_PALETTE = Object.freeze({
+  headerColor: '#07377E',
+  accentColor: '#86DAFF',
+  bgColor: '#040D18',
+  cardBgColor: '#0A1829',
+  textColor: '#F2F7FF',
+  borderColor: '#445E77',
+});
 
 export const DEFAULT_DISPLAY_PREFS = Object.freeze({
   highContrast: false,
@@ -17,6 +42,178 @@ export const DEFAULT_DISPLAY_PREFS = Object.freeze({
 });
 
 export const OVERSCAN_OPTIONS = Object.freeze([0, 2.5, 5]);
+
+/** True when a room has explicitly saved at least one custom waitlist color. */
+export function hasSavedWaitlistColors(saved) {
+  if (!saved || typeof saved !== 'object') return false;
+  return DESK_COLOR_KEYS.some((key) => typeof saved[key] === 'string' && saved[key].trim().length > 0);
+}
+
+/**
+ * Resolve Waitlist TV theme colors for a room:
+ *  - Rooms with no saved custom colors default to SMARTERDESIGN_WAITLIST_PALETTE.
+ *  - Rooms with explicitly saved custom colors keep their saved values (normalized
+ *    to approved #SmarterDesign swatches), filling any unset key from the standard.
+ */
+export function resolveWaitlistThemeColors(saved) {
+  const obj = saved && typeof saved === 'object' ? saved : {};
+  if (!hasSavedWaitlistColors(obj)) {
+    return { ...SMARTERDESIGN_WAITLIST_PALETTE, isDefault: true };
+  }
+  const resolved = { isDefault: false };
+  for (const key of DESK_COLOR_KEYS) {
+    const raw = typeof obj[key] === 'string' ? obj[key].trim() : '';
+    resolved[key] = raw
+      ? normalizeSdColor(raw, SMARTERDESIGN_WAITLIST_PALETTE[key])
+      : SMARTERDESIGN_WAITLIST_PALETTE[key];
+  }
+  return resolved;
+}
+
+/** Normalize a TV orientation string to 'portrait' or 'landscape'. */
+export function normalizeTvOrientation(value) {
+  return String(value || '').trim().toLowerCase() === 'portrait' ? 'portrait' : 'landscape';
+}
+
+/**
+ * Resolve active TV orientation:
+ *   1. Explicit URL query ?orientation=portrait|landscape (preview or forced)
+ *   2. Paired TV deviceConfig.config.orientation
+ *   3. Default 'landscape'
+ */
+export function resolveTvOrientation(queryOrientation, deviceConfig) {
+  const q = Array.isArray(queryOrientation) ? queryOrientation[0] : queryOrientation;
+  const cleanQ = String(q || '').trim().toLowerCase();
+  if (cleanQ === 'portrait' || cleanQ === 'landscape') return cleanQ;
+  const cfgOrient = String(deviceConfig?.config?.orientation || '').trim().toLowerCase();
+  if (cfgOrient === 'portrait' || cfgOrient === 'landscape') return cfgOrient;
+  return 'landscape';
+}
+
+const VIEWPORT_RE = /^\d{2,5}x\d{2,5}$/;
+const UNVERSIONED = new Set(['', 'local', 'dev', 'unknown']);
+
+/** Sanitize heartbeat telemetry stored in commander_table_displays.config.telemetry. */
+export function sanitizeTvTelemetry(raw, nowIso = new Date().toISOString()) {
+  if (!raw || typeof raw !== 'object') return null;
+  const versionRaw = typeof raw.app_version === 'string' ? raw.app_version.trim().slice(0, 64) : '';
+  const viewportRaw = typeof raw.viewport === 'string' ? raw.viewport.trim() : '';
+  const viewport = VIEWPORT_RE.test(viewportRaw) ? viewportRaw : '';
+  const orientRaw = String(raw.orientation || '').trim().toLowerCase();
+  const orientation = TV_ORIENTATIONS.includes(orientRaw) ? orientRaw : '';
+  const screenRaw = typeof raw.screen === 'string' ? raw.screen.trim().slice(0, 32) : '';
+
+  if (!versionRaw && !viewport && !orientation) return null;
+
+  return {
+    ...(versionRaw ? { app_version: versionRaw } : {}),
+    ...(viewport ? { viewport } : {}),
+    ...(orientation ? { orientation } : {}),
+    ...(screenRaw ? { screen: screenRaw } : {}),
+    reported_at: nowIso,
+  };
+}
+
+function cleanComparableVersion(value) {
+  const s = typeof value === 'string' ? value.trim() : '';
+  return UNVERSIONED.has(s.toLowerCase()) ? '' : s;
+}
+
+/**
+ * Returns 'current' | 'outdated' | 'unknown' comparing a TV's reported
+ * app_version against the server's current deployed version.
+ */
+export function tvVersionStatus(reportedVersion, currentVersion) {
+  const reported = cleanComparableVersion(reportedVersion);
+  const current = cleanComparableVersion(currentVersion);
+  if (!reported || !current) return 'unknown';
+  return reported === current ? 'current' : 'outdated';
+}
+
+export function isTvVersionOutdated(reportedVersion, currentVersion) {
+  return tvVersionStatus(reportedVersion, currentVersion) === 'outdated';
+}
+
+/**
+ * Claim a per-TV force_reload_nonce in sessionStorage (single-shot guard).
+ * Fails closed when storage is unavailable or read-only so a TV never loops.
+ */
+export function claimTvForceReload(storage, deviceId, nonce) {
+  const id = String(deviceId || '').trim();
+  const token = nonce !== undefined && nonce !== null ? String(nonce).trim() : '';
+  if (!id || !token || !storage) return false;
+  const key = `${TV_FORCE_RELOAD_STORAGE_PREFIX}${id}`;
+  try {
+    if (storage.getItem(key) === token) return false;
+    storage.setItem(key, token);
+    return storage.getItem(key) === token;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Determine whether a polled force_reload_nonce should trigger a reload now.
+ * Ignores nonces already claimed in sessionStorage and nonces older than
+ * page load on the very first read.
+ */
+export function shouldTriggerForceReload({
+  storage,
+  deviceId,
+  nonce,
+  pageLoadedAtMs = 0,
+  lastSeenNonce = undefined,
+}) {
+  const id = String(deviceId || '').trim();
+  const token = nonce !== undefined && nonce !== null ? String(nonce).trim() : '';
+  if (!id || !token) return { reload: false, recordOnly: false };
+
+  const key = `${TV_FORCE_RELOAD_STORAGE_PREFIX}${id}`;
+  try {
+    if (storage && storage.getItem(key) === token) {
+      return { reload: false, recordOnly: false };
+    }
+  } catch {
+    return { reload: false, recordOnly: false };
+  }
+
+  // On initial mount before any prior poll: if the nonce is clearly older than
+  // this page load (>10s before mount), this tab is already fresh after that reload.
+  if (lastSeenNonce === undefined) {
+    const numericNonce = Number(token);
+    if (Number.isFinite(numericNonce) && pageLoadedAtMs > 0 && numericNonce < pageLoadedAtMs - 10_000) {
+      return { reload: false, recordOnly: true };
+    }
+    return { reload: true, recordOnly: false };
+  }
+
+  if (token === String(lastSeenNonce)) {
+    return { reload: false, recordOnly: false };
+  }
+
+  return { reload: true, recordOnly: false };
+}
+
+/** Build the public website embed URL for a venue. */
+export function buildDisplayEmbedUrl(origin, venueId, { theme = 'dark' } = {}) {
+  const base = String(origin || 'https://commander.smarter.poker').replace(/\/+$/, '');
+  const vid = String(venueId ?? '').trim();
+  const cleanTheme = String(theme || 'dark').toLowerCase() === 'compact' ? 'compact' : 'dark';
+  if (!vid) return `${base}/commander/displays/embed?theme=${cleanTheme}`;
+  return `${base}/commander/displays/embed?venue=${encodeURIComponent(vid)}&theme=${cleanTheme}`;
+}
+
+/** Build a ready-to-paste responsive iframe embed code snippet. */
+export function buildDisplayEmbedSnippet(origin, venueId, { theme = 'dark', height = 680 } = {}) {
+  const url = buildDisplayEmbedUrl(origin, venueId, { theme });
+  const h = Math.max(320, Math.min(1400, Math.round(Number(height) || 680)));
+  return `<iframe src="${url}" title="Live Poker Room Board" width="100%" height="${h}" style="border:0;border-radius:16px;overflow:hidden;background:#040D18;" loading="lazy"></iframe>`;
+}
+
+/** Build a public promo / live board link for sharing on venue websites & socials. */
+export function buildPublicPromoUrl(origin, venueId) {
+  return buildDisplayEmbedUrl(origin, venueId, { theme: 'dark' });
+}
 
 export function loadDisplayPrefs(scope = 'default') {
   if (typeof window === 'undefined') return { ...DEFAULT_DISPLAY_PREFS };
@@ -90,8 +287,23 @@ export function buildDisplayContainerStyle(prefs, shiftStep = 0) {
 
 export default {
   DISPLAY_PREFS_KEY,
+  TV_FORCE_RELOAD_STORAGE_PREFIX,
+  TV_ORIENTATIONS,
+  SMARTERDESIGN_WAITLIST_PALETTE,
   DEFAULT_DISPLAY_PREFS,
   OVERSCAN_OPTIONS,
+  hasSavedWaitlistColors,
+  resolveWaitlistThemeColors,
+  normalizeTvOrientation,
+  resolveTvOrientation,
+  sanitizeTvTelemetry,
+  tvVersionStatus,
+  isTvVersionOutdated,
+  claimTvForceReload,
+  shouldTriggerForceReload,
+  buildDisplayEmbedUrl,
+  buildDisplayEmbedSnippet,
+  buildPublicPromoUrl,
   loadDisplayPrefs,
   saveDisplayPrefs,
   getBurnInShiftOffset,

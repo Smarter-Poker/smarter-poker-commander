@@ -4,7 +4,7 @@
  * Full-screen 100vh TV display with active promotions, Live High Hand Hero Slide,
  * Bad Beat Jackpot Ticker, interactive slide dots, and verified high hands.
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { supabase } from '../../../src/lib/supabase';
@@ -27,12 +27,22 @@ import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand'
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
 import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
+import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
+import TvSlideRotation, { useVenueDisplaySlides } from '../../../src/components/commander/displays/TvSlideRotation';
 import WaitlistQr from '../../../src/components/commander/displays/WaitlistQr';
 import usePublicWaitlistAccess from '../../../src/hooks/usePublicWaitlistAccess';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
+import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
+import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
 
 const TvTakeoverOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
+  { ssr: false }
+);
+
+const TvEmergencyOverlay = dynamic(
+  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
   { ssr: false }
 );
 
@@ -70,6 +80,11 @@ export default function PromotionsDisplay() {
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: highHandOnly ? 'high_hand' : 'promotions' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
   const [publicProfile, setPublicProfile] = useState(null);
+  const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
+  const customSlides = useVenueDisplaySlides(venueId, deviceConfig);
+  const lastHighHandIdRef = useRef(undefined);
+  const deviceConfigRef = useRef(deviceConfig);
+  deviceConfigRef.current = deviceConfig;
 
   useEffect(() => {
     try {
@@ -123,7 +138,19 @@ export default function PromotionsDisplay() {
       const handFeed = hhRes?.ok ? readDisplayHighHand(await hhRes.json().catch(() => null)) : null;
       // A failed read keeps the last good high hand on the TV.
       if (handFeed) {
-        setHighHand(handFeed.current ?? null);
+        const nextHh = handFeed.current ?? null;
+        const nextHhId = nextHh?.id ? String(nextHh.id) : null;
+        if (lastHighHandIdRef.current === undefined) {
+          lastHighHandIdRef.current = nextHhId;
+        } else if (nextHhId && nextHhId !== lastHighHandIdRef.current) {
+          lastHighHandIdRef.current = nextHhId;
+          triggerTvAudioAlert('high_hand', {
+            hand: stripPaidTag(nextHh.hand_description || nextHh.notes || '') || nextHh.hand_rank,
+            tableNumber: nextHh.table_number,
+            prizeAmount: nextHh.prize_amount,
+          }, deviceConfigRef.current);
+        }
+        setHighHand(nextHh);
         setRecentHighHands(handFeed.recent ?? []);
       }
       if (promotionsReady && jackpotsReady && handFeed) markGood();
@@ -200,8 +227,16 @@ export default function PromotionsDisplay() {
     promotions.forEach(p => {
       deck.push({ kind: 'promo', id: p.id || p.name, promo: p });
     });
+    customSlides.forEach((slide, idx) => {
+      deck.push({
+        kind: 'custom_slide',
+        id: `custom-${slide.id || idx}`,
+        slide,
+        durationMs: Math.max(5000, Math.min(120000, (Number(slide.duration_seconds) || 10) * 1000)),
+      });
+    });
     return deck;
-  }, [highHand, highHandOnly, recentHighHands, activeJackpot, promotions]);
+  }, [highHand, highHandOnly, recentHighHands, activeJackpot, promotions, customSlides]);
 
   const badBeatPromo = useMemo(() => {
     if (activeJackpot) {
@@ -229,8 +264,12 @@ export default function PromotionsDisplay() {
     return () => { _c.abort(); clearInterval(poll); clearInterval(clock); };
   }, [venueId, fetchData, setNow]);
 
-  // Commander Data Bus — sync promotions, high_hands, settings
+  // Commander Data Bus - sync promotions, high_hands, settings
   useCommanderSync(venueId, () => fetchData(), { entities: ['promotions', 'high_hands', 'settings'] });
+  useTvRealtime(venueId, () => fetchData(), {
+    events: ['high_hand', 'config', 'takeover', 'emergency'],
+    enabled: Boolean(venueId),
+  });
 
   // Supabase realtime for promotions + high hands + progressive jackpots
   useEffect(() => {
@@ -268,14 +307,15 @@ export default function PromotionsDisplay() {
     };
   }, [venueId, fetchData]);
 
-  // Auto-rotate every 8 seconds
+  // Auto-rotate slides honoring custom slide duration_seconds (clean timeout, zero leak)
+  const currentSlideDurationMs = slides[currentIndex]?.durationMs || 8000;
   useEffect(() => {
-    if (slides.length <= 1) return;
-    const rotate = setInterval(() => {
+    if (slides.length <= 1) return undefined;
+    const rotate = setTimeout(() => {
       setCurrentIndex(i => (i + 1) % slides.length);
-    }, 8000);
-    return () => clearInterval(rotate);
-  }, [slides.length]);
+    }, currentSlideDurationMs);
+    return () => clearTimeout(rotate);
+  }, [slides.length, currentIndex, currentSlideDurationMs]);
 
   const goFullscreen = () => {
     try {
@@ -326,12 +366,13 @@ export default function PromotionsDisplay() {
         .pulse-glow { animation: pulse-glow 3s ease-in-out infinite; }
       `} />
 
+      <TvOrientationFrame orientation={orientation}>
       <div
         onClick={goFullscreen}
         className={`${isPreview ? 'h-[calc(100vh-56px)]' : 'h-screen'} relative bg-black text-white font-sans select-none overflow-hidden flex flex-col`}
       >
         {/* CLUB BRANDING HEADER */}
-        <div style={{
+        <div className="cmd-tv-header-stack" style={{
           background: 'linear-gradient(135deg, #0C55C0 0%, #083A86 100%)',
           padding: '14px 32px',
           display: 'flex',
@@ -519,6 +560,8 @@ export default function PromotionsDisplay() {
                 </p>
               )}
             </div>
+          ) : currentSlide?.kind === 'custom_slide' && currentSlide?.slide ? (
+            <TvSlideRotation key={currentSlide.id} slide={currentSlide.slide} />
           ) : null}
         </div>
 
@@ -559,9 +602,11 @@ export default function PromotionsDisplay() {
           )}
         </footer>
       </div>
+      </TvOrientationFrame>
       <TvStaleNote label={staleLabel} />
       <TvDimOverlay config={deviceConfig} />
-      <TvTakeoverOverlay venueId={venueId} />
+      <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
+      <TvEmergencyOverlay venueId={venueId} venueName={clubName || ''} />
     </>
   );
 

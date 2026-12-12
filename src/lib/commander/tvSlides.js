@@ -1,0 +1,207 @@
+/**
+ * Custom Venue Flyer, F&B Special & Sponsor Ad Slides
+ *
+ * Pure validation, size-checking (<= 300KB data URLs), and date-range
+ * filtering for venue display slides stored in
+ * commander_venue_settings.desk_customization.display_slides (or per-TV
+ * config.custom_slides).
+ */
+
+export const MAX_DISPLAY_SLIDES = 20;
+export const MAX_SLIDE_DATA_URL_BYTES = 300 * 1024;
+export const MIN_SLIDE_DURATION_SEC = 5;
+export const MAX_SLIDE_DURATION_SEC = 120;
+export const DEFAULT_SLIDE_DURATION_SEC = 10;
+
+export const SLIDE_CATEGORIES = Object.freeze([
+  { value: 'flyer', label: 'Venue Flyer' },
+  { value: 'food_beverage', label: 'Food & Drink Special' },
+  { value: 'sponsor', label: 'Sponsor Spotlight' },
+  { value: 'event', label: 'Upcoming Event' },
+]);
+
+const VALID_CATEGORY_VALUES = new Set(SLIDE_CATEGORIES.map((c) => c.value));
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]+)$/i;
+
+/** Estimate decoded byte size of a base64 data URL. */
+export function estimateDataUrlBytes(dataUrl) {
+  const m = SAFE_DATA_IMAGE_RE.exec(String(dataUrl || '').trim());
+  if (!m) return Infinity;
+  const b64 = m[2];
+  const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
+  return Math.floor((b64.length * 3) / 4) - padding;
+}
+
+/**
+ * Validate a custom slide image URL (empty, https/http URL, or raster data URL <= 300KB).
+ * Rejects javascript:, SVG data URLs, and oversized images.
+ */
+export function validateSlideImageUrl(raw) {
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: true, value: '', error: '' };
+  }
+  if (typeof raw !== 'string') {
+    return { ok: false, value: '', error: 'Image URL Must Be A String' };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: '', error: '' };
+
+  if (trimmed.toLowerCase().startsWith('data:')) {
+    const m = SAFE_DATA_IMAGE_RE.exec(trimmed);
+    if (!m) {
+      return { ok: false, value: '', error: 'Image Data URL Must Be PNG, JPG, WEBP, Or GIF' };
+    }
+    const bytes = estimateDataUrlBytes(trimmed);
+    if (bytes > MAX_SLIDE_DATA_URL_BYTES) {
+      return { ok: false, value: '', error: 'Uploaded Slide Image Must Be 300KB Or Smaller' };
+    }
+    return { ok: true, value: trimmed, error: '' };
+  }
+
+  if (trimmed.length > 2000) {
+    return { ok: false, value: '', error: 'Image URL Is Too Long' };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (!['https:', 'http:'].includes(parsed.protocol)) {
+      return { ok: false, value: '', error: 'Image URL Must Use HTTP Or HTTPS' };
+    }
+    return { ok: true, value: trimmed, error: '' };
+  } catch {
+    return { ok: false, value: '', error: 'Enter A Valid HTTP/HTTPS Image URL Or Upload An Image' };
+  }
+}
+
+function cleanDateField(raw) {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, value: '' };
+  const s = String(raw).trim().slice(0, 10);
+  if (!s) return { ok: true, value: '' };
+  if (!ISO_DATE_RE.test(s)) return { ok: false, value: '', error: 'Dates Must Use YYYY-MM-DD Format' };
+  return { ok: true, value: s };
+}
+
+/** Validate and normalize a single slide object. Returns { ok, slide, error }. */
+export function sanitizeDisplaySlide(raw, index = 0) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, slide: null, error: 'Invalid Slide Entry' };
+  }
+  const title = typeof raw.title === 'string' ? raw.title.replace(/\s+/g, ' ').trim().slice(0, 100) : '';
+  if (!title) {
+    return { ok: false, slide: null, error: 'Slide Title Is Required' };
+  }
+  const subtitle = typeof raw.subtitle === 'string'
+    ? raw.subtitle.replace(/\s+/g, ' ').trim().slice(0, 240)
+    : '';
+  const rawCat = String(raw.category || 'flyer').trim().toLowerCase();
+  const category = VALID_CATEGORY_VALUES.has(rawCat) ? rawCat : 'flyer';
+
+  const imgCheck = validateSlideImageUrl(raw.image_url);
+  if (!imgCheck.ok) return { ok: false, slide: null, error: imgCheck.error };
+
+  const startCheck = cleanDateField(raw.start_date);
+  if (!startCheck.ok) return { ok: false, slide: null, error: startCheck.error };
+  const endCheck = cleanDateField(raw.end_date);
+  if (!endCheck.ok) return { ok: false, slide: null, error: endCheck.error };
+  if (startCheck.value && endCheck.value && endCheck.value < startCheck.value) {
+    return { ok: false, slide: null, error: 'End Date Must Be On Or After Start Date' };
+  }
+
+  const rawDur = raw.duration_seconds === undefined || raw.duration_seconds === null || raw.duration_seconds === ''
+    ? DEFAULT_SLIDE_DURATION_SEC
+    : Number(raw.duration_seconds);
+  const durationSeconds = Number.isFinite(rawDur)
+    ? Math.min(MAX_SLIDE_DURATION_SEC, Math.max(MIN_SLIDE_DURATION_SEC, Math.round(rawDur)))
+    : DEFAULT_SLIDE_DURATION_SEC;
+
+  const rawId = typeof raw.id === 'string' ? raw.id.trim().slice(0, 64) : '';
+  const id = rawId || `slide-${index + 1}-${Date.now().toString(36)}`;
+
+  return {
+    ok: true,
+    error: '',
+    slide: {
+      id,
+      title,
+      subtitle,
+      category,
+      image_url: imgCheck.value,
+      start_date: startCheck.value,
+      end_date: endCheck.value,
+      duration_seconds: durationSeconds,
+      active: raw.active !== false,
+    },
+  };
+}
+
+/** Validate and normalize a venue's slide array. Returns { ok, slides, error }. */
+export function sanitizeDisplaySlides(list) {
+  if (!Array.isArray(list)) {
+    return { ok: false, slides: [], error: 'Slides Must Be A List' };
+  }
+  if (list.length > MAX_DISPLAY_SLIDES) {
+    return { ok: false, slides: [], error: `At Most ${MAX_DISPLAY_SLIDES} Custom Slides Allowed` };
+  }
+  const slides = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const res = sanitizeDisplaySlide(list[i], i);
+    if (!res.ok) return { ok: false, slides: [], error: res.error };
+    slides.push(res.slide);
+  }
+  return { ok: true, slides, error: '' };
+}
+
+/** Format a Date (or ISO date string) as YYYY-MM-DD in local wall time. */
+export function localDateKey(nowDate = new Date()) {
+  if (typeof nowDate === 'string' && ISO_DATE_RE.test(nowDate.trim().slice(0, 10))) {
+    return nowDate.trim().slice(0, 10);
+  }
+  const d = nowDate instanceof Date ? nowDate : new Date(nowDate);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+/** True when slide is active and within its configured start_date..end_date inclusive. */
+export function isSlideInDateRange(slide, nowDate = new Date()) {
+  if (!slide || typeof slide !== 'object') return false;
+  if (slide.active === false) return false;
+  const today = localDateKey(nowDate);
+  if (!today) return true;
+  if (slide.start_date && ISO_DATE_RE.test(slide.start_date) && today < slide.start_date) {
+    return false;
+  }
+  if (slide.end_date && ISO_DATE_RE.test(slide.end_date) && today > slide.end_date) {
+    return false;
+  }
+  return true;
+}
+
+/** Return only active, in-date custom slides. */
+export function filterActiveSlides(slides, nowDate = new Date()) {
+  if (!Array.isArray(slides)) return [];
+  return slides.filter((s) => isSlideInDateRange(s, nowDate));
+}
+
+export function slideCategoryLabel(category) {
+  return SLIDE_CATEGORIES.find((c) => c.value === category)?.label || 'Venue Flyer';
+}
+
+export default {
+  MAX_DISPLAY_SLIDES,
+  MAX_SLIDE_DATA_URL_BYTES,
+  MIN_SLIDE_DURATION_SEC,
+  MAX_SLIDE_DURATION_SEC,
+  DEFAULT_SLIDE_DURATION_SEC,
+  SLIDE_CATEGORIES,
+  estimateDataUrlBytes,
+  validateSlideImageUrl,
+  sanitizeDisplaySlide,
+  sanitizeDisplaySlides,
+  localDateKey,
+  isSlideInDateRange,
+  filterActiveSlides,
+  slideCategoryLabel,
+};
