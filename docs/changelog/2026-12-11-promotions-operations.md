@@ -184,9 +184,22 @@ and the live `commander_waitlist`. Limits, stated on the panel:
   in it.
 - At most 20,000 rows per source are read (the panel says when capped).
 
-## 7. Splitting promotions.js into lazy tab components
+## 7. Splitting promotions.js into lazy tab components (second PR)
 
-Not done in this PR (see "Not done").
+`pages/commander/promotions.js` went from about 3,070 lines to about 2,180.
+Each tab's content is its own component under
+`src/components/commander/promotions/tabs/` (`PromotionsTab`, `HighHandsTab`,
+`PromoCodesTab`, `AnalyticsTab`; Drawings is the existing `DrawingPanel` and
+Ledger the new `PromotionsLedgerTab`), each loaded with `next/dynamic` when the
+tab is first rendered. The page keeps all state, effects and handlers and
+passes what a tab reads in one `ctx` object; the JSX moved unchanged, so the
+behaviour is the same. `HighHandCard` moved with the High Hands tab. The
+shared constants and helpers (`HAND_RANKS`, `TYPE_FILTER_OPTIONS`,
+`isPromoActive`, `formatHandRankLabel`, `extractError`, `PAYOUT_ROLE_REASON`)
+are in `tabs/promotionsShared.js`; the page re-exports `isPromoActive` and
+`formatHandRankLabel`. `npm run lint:undef` was used to prove every name a
+tab reads is passed in or imported. Source pins in four older tests now read
+the page together with its tab files.
 
 ## Tests
 
@@ -206,6 +219,9 @@ Not done in this PR (see "Not done").
   old draw reports none; the ledger for floor (and 403 for a dealer, 400 for
   a reversed range); results for a manager (403 for floor); `status=active`
   leaves out a promotion outside its hours with no write.
+- The tab split: every unit test and the promotions e2e spec pass; the spec
+  also opens every tab once and checks each loads its content with no page
+  error.
 - Updated pins: `promotions-displays-backlog.test.js`,
   `comps-high-hands-audit.test.js`, `qaWave2F.law.test.js`.
 - `tests/e2e/promotions-operations.spec.ts` (Chromium, every API mocked):
@@ -217,9 +233,6 @@ Not done in this PR (see "Not done").
 
 ## Not done
 
-- Item 7, splitting `pages/commander/promotions.js` into per-tab components
-  loaded with `next/dynamic`, is not in this PR. The three new views are
-  already separate components loaded with `next/dynamic`.
 - No drop history for progressive jackpot cards: "Add Drop" changes
   `commander_progressive_jackpots.current_amount` and writes no row, so the
   ledger cannot list those drops (the report counts the pool's amount as

@@ -391,7 +391,8 @@ describe('10. Void Hand: a verified hand that is not paid', () => {
 describe('payout controls follow the server roles (follow-up)', () => {
   const { readFileSync } = require('node:fs');
   const { resolve } = require('node:path');
-  const page = readFileSync(resolve(__dirname, '../../pages/commander/promotions.js'), 'utf8');
+  // The page and its tab components (split 2026-12-11).
+  const page = ['pages/commander/promotions.js', 'src/components/commander/promotions/tabs/PromotionsTab.jsx', 'src/components/commander/promotions/tabs/HighHandsTab.jsx', 'src/components/commander/promotions/tabs/PromoCodesTab.jsx', 'src/components/commander/promotions/tabs/AnalyticsTab.jsx'].map((p) => readFileSync(resolve(__dirname, '../..', p), 'utf8')).join('\n');
 
   it('disables Record Award, Approve, Mark Paid and Void for roles the award routes refuse', () => {
     expect(page).toContain("const canPayPromotions = canDo(staff, 'award.pay');");
