@@ -67,6 +67,19 @@ function getSupabase() {
 const DATE_FIELDS = new Set(['date_of_birth', 'id_expiry', 'membership_expires']);
 const NULLABLE_TEXT_FIELDS = new Set(['email', 'phone', 'id_number', 'id_state', 'notes', 'photo_url']);
 const VALID_STATUSES = new Set(['active', 'suspended', 'expired', 'banned']);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LINKED_PROFILE_SELECT = 'id, username, display_name, full_name, avatar_url';
+
+async function fetchLinkedProfile(userId) {
+  if (!userId) return { profile: null, error: null };
+  const { data, error } = await getSupabase()
+    .from('profiles')
+    .select(LINKED_PROFILE_SELECT)
+    .eq('id', userId)
+    .maybeSingle();
+  if (error) return { profile: null, error };
+  return { profile: data || null, error: null };
+}
 
 function coerceDateValue(raw) {
   if (raw === null) return { ok: true, value: null };
@@ -150,7 +163,21 @@ async function handleGet(req, res, id, staff) {
     if (history.error) return res.status(500).json({ success: false, error: 'Card Time History Unavailable' });
     receipts = history.data;
   }
-  return res.status(200).json({ success: true, data: { member: memberRowFor(staff, member), receipts } });
+
+  let linked_profile = null;
+  if (member.user_id) {
+    const profRes = await fetchLinkedProfile(member.user_id);
+    if (profRes.error) {
+      console.warn('[members/[id]] linked profile lookup warning:', profRes.error.message || profRes.error);
+    } else {
+      linked_profile = profRes.profile;
+    }
+  }
+
+  return res.status(200).json({
+    success: true,
+    data: { member: memberRowFor(staff, member), linked_profile, receipts },
+  });
 }
 
 async function handleUpdate(req, res, id, existingMember, terminalStaff) {
@@ -180,6 +207,53 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
       code: 'FORBIDDEN',
       error: 'Changing Prepaid Time Or The Membership End Date Is Not Available For Your Role',
     });
+  }
+
+  let resolvedLinkedProfile;
+  if (body.user_id !== undefined) {
+    if (!hasRole(actorStaff, PAID_FIELD_ROLES)) {
+      return res.status(403).json({
+        success: false,
+        code: 'FORBIDDEN',
+        error: 'Linking Or Unlinking A Player Account Is Not Available For Your Role',
+      });
+    }
+    if (body.user_id === null || (typeof body.user_id === 'string' && body.user_id.trim() === '')) {
+      updates.user_id = null;
+      resolvedLinkedProfile = null;
+    } else if (typeof body.user_id === 'string' && UUID_RE.test(body.user_id.trim())) {
+      const targetUserId = body.user_id.trim();
+      const profRes = await fetchLinkedProfile(targetUserId);
+      if (profRes.error) {
+        console.warn('[members/[id]] profile verify error:', profRes.error.message || profRes.error);
+        return res.status(500).json({ success: false, error: 'Could Not Verify Player Account' });
+      }
+      if (!profRes.profile) {
+        return res.status(404).json({ success: false, error: 'Player Account Not Found' });
+      }
+      const { data: dupLinks, error: dupErr } = await getSupabase()
+        .from('commander_members')
+        .select('id')
+        .eq('venue_id', existingMember.venue_id)
+        .eq('user_id', targetUserId)
+        .neq('id', id)
+        .limit(1);
+      if (dupErr) {
+        console.warn('[members/[id]] duplicate link check error:', dupErr.message || dupErr);
+        return res.status(500).json({ success: false, error: 'Could Not Verify Player Account Link' });
+      }
+      if (Array.isArray(dupLinks) && dupLinks.length > 0) {
+        return res.status(409).json({
+          success: false,
+          code: 'ALREADY_LINKED',
+          error: 'That Player Account Is Already Linked To Another Member In This Room',
+        });
+      }
+      updates.user_id = targetUserId;
+      resolvedLinkedProfile = profRes.profile;
+    } else {
+      return res.status(400).json({ success: false, error: 'Invalid Player Account ID' });
+    }
   }
 
   // A session that is not sent the ID-document fields (memberPrivacy.js) may
@@ -291,11 +365,33 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
     .maybeSingle();
 
   if (error) {
+    if (error.code === '23505') {
+      return res.status(409).json({
+        success: false,
+        code: 'ALREADY_LINKED',
+        error: 'That Player Account Is Already Linked To Another Member In This Room',
+      });
+    }
+    if (error.code === '23503') {
+      return res.status(404).json({ success: false, error: 'Player Account Not Found' });
+    }
     console.warn('Member update error:', error);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 
-  return res.status(200).json({ success: true, data: { member: memberRowFor(terminalStaff, member) } });
+  let linked_profile = resolvedLinkedProfile;
+  if (linked_profile === undefined && member?.user_id) {
+    const profRes = await fetchLinkedProfile(member.user_id);
+    if (!profRes.error) linked_profile = profRes.profile;
+  }
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      member: memberRowFor(terminalStaff, member),
+      ...(linked_profile !== undefined ? { linked_profile } : {}),
+    },
+  });
 }
 
 async function handleDelete(req, res, id, existingMember, staff) {

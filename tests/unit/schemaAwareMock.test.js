@@ -46,9 +46,9 @@ describe('Schema-aware Vitest Supabase mock harness', () => {
 
   it('throws PostgreSQL 42703 on phantom columns in .eq() / .order() / .or()', () => {
     const sb = createSchemaAwareSupabaseMock();
-    expect(() => sb.from('commander_members').select('id').eq('user_id', 'u1')).toThrow(/commander_members\.user_id does not exist/);
+    expect(() => sb.from('commander_members').select('id').eq('nonexistent_phantom_col', 'u1')).toThrow(/commander_members\.nonexistent_phantom_col does not exist/);
     expect(() => sb.from('commander_waitlist').select('id').order('updated_at')).toThrow(/commander_waitlist\.updated_at does not exist/);
-    expect(() => sb.from('commander_members').select('id').or('user_id.eq.u1')).toThrow(/commander_members\.user_id does not exist/);
+    expect(() => sb.from('commander_members').select('id').or('nonexistent_phantom_col.eq.u1')).toThrow(/commander_members\.nonexistent_phantom_col does not exist/);
   });
 
   it('supports return-error mode for handlers testing 500 error branches', async () => {
