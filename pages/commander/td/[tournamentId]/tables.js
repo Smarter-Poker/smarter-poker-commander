@@ -1058,7 +1058,7 @@ export default function TDTablesMap() {
               type="button"
               onClick={handleExecuteAutoBreakAndPrint}
               disabled={breakExecuting}
-              className="w-full py-3.5 rounded-xl bg-[#1054AE] text-[#040D18] text-sm font-bold flex items-center justify-center gap-2 active:bg-[#1054AE] disabled:opacity-50"
+              className="w-full py-3.5 rounded-xl bg-[#1054AE] text-white text-sm font-bold flex items-center justify-center gap-2 active:bg-[#1054AE] disabled:opacity-50"
             >
               {breakExecuting
                 ? <><Loader2 className="w-4 h-4 animate-spin" /> Executing Break...</>

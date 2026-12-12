@@ -876,7 +876,7 @@ export default function LeaderboardBuilder() {
                               onClick={() => toggleEligibleGame(game)}
                               className={`min-h-[36px] px-3 rounded-lg text-xs font-bold border ${
                                 selected
-                                  ? 'bg-[#1054AE] text-[#040D18] border-[#1054AE]'
+                                  ? 'bg-[#1054AE] text-white border-[#1054AE]'
                                   : 'bg-[#0A1829] text-[#BDD0E2] border-[#2A4560]'
                               }`}
                             >

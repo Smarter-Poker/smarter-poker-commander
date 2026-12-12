@@ -260,9 +260,9 @@ export default function FloorHeatmapBar({
                   minHeight: 40,
                   padding: '0 12px',
                   borderRadius: 10,
-                  background: isSelected ? `${item.accent}24` : '#132A42',
+                  background: isSelected ? (item.accent === '#EF4444' ? '#2A0A0A' : '#1054AE') : '#132A42',
                   border: `1px solid ${isSelected ? item.accent : '#2A4560'}`,
-                  color: isSelected ? item.accent : '#BDD0E2',
+                  color: isSelected ? (item.accent === '#EF4444' ? '#FCA5A5' : '#FFFFFF') : '#BDD0E2',
                   fontSize: 12,
                   fontWeight: 700,
                   cursor: 'pointer',
@@ -273,7 +273,7 @@ export default function FloorHeatmapBar({
                   transition: 'border-color 0.15s, background 0.15s',
                 }}
               >
-                <Icon size={14} color={isSelected ? item.accent : '#9FB3C8'} aria-hidden="true" />
+                <Icon size={14} color={isSelected ? (item.accent === '#EF4444' ? '#FCA5A5' : '#FFFFFF') : '#9FB3C8'} aria-hidden="true" />
                 <span>{item.label}</span>
                 {showCount && (
                   <span

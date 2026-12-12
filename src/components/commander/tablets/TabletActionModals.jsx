@@ -91,7 +91,7 @@ export default function TabletActionModals({
                     Seat {activeSeatModal.number} · {activeSeatModal.player?.player_name || 'Player'}
                   </h3>
                   {modalTimer && modalRem !== null && (
-                    <p style={{ margin: '4px 0 0', fontSize: 13, fontWeight: 800, fontFamily: 'monospace', color: modalExpired ? '#EF4444' : '#1054AE' }}>
+                    <p style={{ margin: '4px 0 0', fontSize: 13, fontWeight: 800, fontFamily: 'monospace', color: modalExpired ? '#EF4444' : '#F2F7FF' }}>
                       {modalTimer.label} · {modalExpired ? '0:00 EXPIRED' : formatTime(modalRem)}
                     </p>
                   )}

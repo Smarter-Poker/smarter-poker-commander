@@ -1240,11 +1240,11 @@ export default function IncidentsPage() {
               <div style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600 }}>Open</div>
             </div>
             <div style={{ background: '#0A1829', borderRadius: 10, padding: 12, textAlign: 'center', border: criticalCount > 0 ? '1px solid #22D3EE40' : '1px solid #2A4560' }}>
-              <div style={{ fontSize: 24, fontWeight: 800, color: criticalCount > 0 ? '#1054AE' : '#9FB3C8' }}>{criticalCount}</div>
+              <div style={{ fontSize: 24, fontWeight: 800, color: criticalCount > 0 ? '#F2F7FF' : '#9FB3C8' }}>{criticalCount}</div>
               <div style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600 }}>High / Critical</div>
             </div>
             <div style={{ background: '#0A1829', borderRadius: 10, padding: 12, textAlign: 'center', border: '1px solid #2A4560' }}>
-              <div style={{ fontSize: 24, fontWeight: 800, color: resolvedCount > 0 ? '#1054AE' : '#9FB3C8' }}>{resolvedCount}</div>
+              <div style={{ fontSize: 24, fontWeight: 800, color: resolvedCount > 0 ? '#F2F7FF' : '#9FB3C8' }}>{resolvedCount}</div>
               <div style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600 }}>Resolved</div>
             </div>
           </div>

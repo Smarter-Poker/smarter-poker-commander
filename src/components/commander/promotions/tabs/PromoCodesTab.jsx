@@ -72,9 +72,9 @@ export default function PromoCodesTab({ ctx }) {
                       }}>{code.code}</span>
                       <span style={{
                         fontSize: 12, fontWeight: 700, padding: '2px 8px', borderRadius: 20,
-                        background: code.is_active ? 'rgba(16, 84, 174,0.15)' : '#2A4560',
-                        color: code.is_active ? '#1054AE' : '#9FB3C8',
-                        border: `1px solid ${code.is_active ? 'rgba(16, 84, 174,0.3)' : '#3A5873'}`,
+                        background: code.is_active ? '#1054AE' : '#2A4560',
+                        color: code.is_active ? '#FFFFFF' : '#BDD0E2',
+                        border: `1px solid ${code.is_active ? '#1054AE' : '#3A5873'}`,
                       }}>
                         {code.is_active ? 'Active' : 'Inactive'}
                       </span>
@@ -85,7 +85,7 @@ export default function PromoCodesTab({ ctx }) {
                       aria-label={`Toggle ${code.code}`}
                       style={{
                         background: 'none', border: 'none', padding: 4, cursor: 'pointer',
-                        color: code.is_active ? '#1054AE' : '#9FB3C8',
+                        color: code.is_active ? '#F2F7FF' : '#9FB3C8',
                       }}
                     >
                       {code.is_active ? <ToggleRight size={26} /> : <ToggleLeft size={26} />}

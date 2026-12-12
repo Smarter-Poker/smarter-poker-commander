@@ -1025,10 +1025,10 @@ function ReconciliationSection({ data, onOpenCageWindow, onOpenTaxCompliance }) 
                         : <AlertTriangle className="w-5 h-5 text-[#EF4444]" />}
                     <p className="text-xs uppercase tracking-wider text-[#BDD0E2]">Cash Drawer</p>
                 </div>
-                <p className="text-3xl font-bold" style={{ color: balanced ? '#1054AE' : '#EF4444' }}>
+                <p className="text-3xl font-bold" style={{ color: balanced ? '#F2F7FF' : '#EF4444' }}>
                     {balanced ? 'Balanced' : formatSigned(overShort)}
                 </p>
-                <p className="text-xs mt-1" style={{ color: balanced ? '#1054AE' : '#EF4444' }}>
+                <p className="text-xs mt-1" style={{ color: balanced ? '#F2F7FF' : '#EF4444' }}>
                     {balanced
                         ? 'Expected And Actual Cash Agree'
                         : `Drawer Is ${v.over_short_label || (overShort > 0 ? 'Over' : 'Short')}`}

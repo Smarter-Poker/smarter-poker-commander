@@ -238,7 +238,7 @@ export default function TableChangeBoardPanel({
             padding: '2px 8px', borderRadius: '999px', fontSize: '12px', fontWeight: 800,
             background: requests.length > 0 ? 'rgba(16, 84, 174, 0.2)' : '#132A42',
             border: `1px solid ${requests.length > 0 ? '#1054AE' : '#2A4560'}`,
-            color: requests.length > 0 ? '#1054AE' : '#9FB3C8',
+            color: requests.length > 0 ? '#F2F7FF' : '#9FB3C8',
           }}>
             {requests.length} Waiting
           </span>
@@ -380,7 +380,7 @@ export default function TableChangeBoardPanel({
             disabled={submitting}
             style={{
               height: '36px', padding: '0 14px', borderRadius: '6px',
-              background: '#1054AE', border: '1px solid #1054AE', color: '#040D18',
+              background: '#1054AE', border: '1px solid #1054AE', color: '#FFFFFF',
               fontSize: '12px', fontWeight: 800, cursor: submitting ? 'not-allowed' : 'pointer',
               display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '5px',
               opacity: submitting ? 0.65 : 1,

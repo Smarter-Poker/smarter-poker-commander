@@ -72,15 +72,15 @@ function extractError(json, fallback) {
 function getGameBadgeStyle(gameType) {
   const g = String(gameType || 'NLH').toUpperCase();
   if (g.includes('PLO') || g.includes('OMAHA')) {
-    return { bg: 'rgba(16, 84, 174, 0.18)', border: 'rgba(16, 84, 174, 0.5)', text: '#1054AE' };
+    return { bg: 'rgba(16, 84, 174, 0.25)', border: 'rgba(16, 84, 174, 0.6)', text: '#F2F7FF' };
   }
   if (g.includes('MIX') || g.includes('HORSE') || g.includes('8-GAME') || g.includes('STUD')) {
-    return { bg: 'rgba(16, 84, 174, 0.18)', border: 'rgba(16, 84, 174, 0.5)', text: '#1054AE' };
+    return { bg: 'rgba(16, 84, 174, 0.25)', border: 'rgba(16, 84, 174, 0.6)', text: '#F2F7FF' };
   }
   if (g.includes('LIMIT') && !g.includes('NO') && !g.includes('NL')) {
-    return { bg: 'rgba(16, 84, 174, 0.18)', border: 'rgba(16, 84, 174, 0.5)', text: '#1054AE' };
+    return { bg: 'rgba(16, 84, 174, 0.25)', border: 'rgba(16, 84, 174, 0.6)', text: '#F2F7FF' };
   }
-  return { bg: 'rgba(16, 84, 174, 0.18)', border: 'rgba(16, 84, 174, 0.5)', text: '#1054AE' };
+  return { bg: 'rgba(16, 84, 174, 0.25)', border: 'rgba(16, 84, 174, 0.6)', text: '#F2F7FF' };
 }
 
 function computeSeatPositions(maxSeats) {
@@ -123,8 +123,8 @@ function formatTime(seconds) {
 function getTimerColor(seconds) {
   if (seconds <= 0) return '#EF4444';
   if (seconds <= 300) return '#EF4444';
-  if (seconds <= 900) return '#1054AE';
-  return '#1054AE';
+  if (seconds <= 900) return '#DCE8F5';
+  return '#F2F7FF';
 }
 
 export default function TablesDisplay() {
@@ -964,7 +964,7 @@ export default function TablesDisplay() {
             {overlayConfig.showTicker && (
               <div style={{ borderRadius: 10, overflow: 'hidden' }}>
                 <DealerTicker
-                  accentColor="#1054AE"
+                  accentColor="#F2F7FF"
                   bgColor="rgba(4, 13, 24, 0.88)"
                   fontSize={16}
                   borderColor="rgba(16, 84, 174, 0.35)"
@@ -1240,11 +1240,11 @@ export default function TablesDisplay() {
                             )}
                           </div>
                           <div className="ca-seat__text" style={{ overflow: 'hidden', textAlign: isRightSide ? 'right' : 'left' }}>
-                            <div className="ca-seat__name" style={{ fontSize: sp(15, 9), fontWeight: 600, lineHeight: 1.2, color: isOccupied ? '#F2F7FF' : (movingPlayer ? '#1054AE' : '#7F97B0'), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: sp(140, 40) }}>
+                            <div className="ca-seat__name" style={{ fontSize: sp(15, 9), fontWeight: 600, lineHeight: 1.2, color: isOccupied ? '#F2F7FF' : (movingPlayer ? '#F2F7FF' : '#7F97B0'), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: sp(140, 40) }}>
                               {isOccupied ? fullName : (movingPlayer ? 'Move Here' : 'Open')}
                             </div>
                             {isOccupied && seat.player?.session_status && seat.player.session_status !== 'active' && (
-                              <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), fontWeight: 700, color: seat.player.session_status === 'meal_break' ? '#1054AE' : '#1054AE', lineHeight: 1.2 }}>
+                              <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), fontWeight: 700, color: seat.player.session_status === 'meal_break' ? '#F2F7FF' : '#F2F7FF', lineHeight: 1.2 }}>
                                 {seat.player.session_status === 'paused' ? 'Paused' : 'Meal Break'}
                               </div>
                             )}
@@ -1273,7 +1273,7 @@ export default function TablesDisplay() {
             )}
           </div>
 
-          <DealerTicker accentColor="#1054AE" bgColor="#000" fontSize={22} borderColor="rgba(255,255,255,0.1)" speed={50} showBorder={true} />
+          <DealerTicker accentColor="#F2F7FF" bgColor="#000" fontSize={22} borderColor="rgba(255,255,255,0.1)" speed={50} showBorder={true} />
 
           <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', padding: '6px 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
             <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.35)', margin: 0 }}>Locked To Table {lockedTableNum} - Manager PIN Required To Unlock</p>

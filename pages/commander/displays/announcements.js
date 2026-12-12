@@ -74,8 +74,8 @@ function playUrgentChime() {
 
 const PRIORITY_CONFIG = {
   urgent: { color: '#EF4444', label: 'Urgent', bg: 'rgba(239,68,68,0.15)', border: 'rgba(239,68,68,0.5)', text: '#FF9C9C', pulse: true },
-  high: { color: '#F2F7FF', label: 'Important', bg: 'rgba(16, 84, 174,0.12)', border: 'rgba(16, 84, 174,0.4)', text: '#1054AE', pulse: false },
-  normal: { color: '#F2F7FF', label: 'Normal', bg: 'rgba(16, 84, 174,0.08)', border: 'rgba(16, 84, 174,0.25)', text: '#1054AE', pulse: false },
+  high: { color: '#F2F7FF', label: 'Important', bg: 'rgba(16, 84, 174,0.12)', border: 'rgba(16, 84, 174,0.4)', text: '#F2F7FF', pulse: false },
+  normal: { color: '#F2F7FF', label: 'Normal', bg: 'rgba(16, 84, 174,0.08)', border: 'rgba(16, 84, 174,0.25)', text: '#F2F7FF', pulse: false },
   low: { color: '#93A9C0', label: 'Low', bg: 'rgba(255,255,255,0.04)', border: 'rgba(255,255,255,0.08)', text: '#93A9C0', pulse: false },
 };
 

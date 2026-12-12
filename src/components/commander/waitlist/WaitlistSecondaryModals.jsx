@@ -413,7 +413,7 @@ export function WaitlistDeskSettingsModal({
               style={{
                 flex: 1, padding: '10px 8px', background: 'transparent', border: 'none',
                 borderBottom: activeTab === t.id ? '2px solid #1054AE' : '2px solid transparent',
-                color: activeTab === t.id ? '#1054AE' : '#9FB3C8', fontSize: '13px',
+                color: activeTab === t.id ? '#F2F7FF' : '#9FB3C8', fontSize: '13px',
                 fontWeight: 600, cursor: 'pointer',
               }}>
               {t.label}
@@ -550,7 +550,7 @@ export function WaitlistDeskSettingsModal({
                     update('gameTypes', [...(draft.gameTypes || []), newGame.trim()]);
                     setNewGame('');
                   }
-                }} style={{ padding: '8px 14px', background: '#1054AE', color: '#040D18', borderRadius: '6px', border: 'none', fontWeight: 700, fontSize: '13px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                }} style={{ padding: '8px 14px', background: '#1054AE', color: '#FFFFFF', borderRadius: '6px', border: 'none', fontWeight: 700, fontSize: '13px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <Plus size={14} /> Add
                 </button>
               </div>
@@ -563,7 +563,7 @@ export function WaitlistDeskSettingsModal({
           <button type="button" onClick={handleCancel} style={{ padding: '10px 20px', background: '#132A42', border: '1px solid #2A4560', borderRadius: '6px', color: '#BDD0E2', fontSize: '14px', fontWeight: 600, cursor: 'pointer' }}>
             Cancel
           </button>
-          <button type="button" disabled={busy || uploading} onClick={() => onSave(draft)} style={{ padding: '10px 24px', background: '#1054AE', border: 'none', borderRadius: '6px', color: '#040D18', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}>
+          <button type="button" disabled={busy || uploading} onClick={() => onSave(draft)} style={{ padding: '10px 24px', background: '#1054AE', border: 'none', borderRadius: '6px', color: '#FFFFFF', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}>
             Save Settings
           </button>
         </div>

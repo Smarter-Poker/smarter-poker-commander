@@ -1710,7 +1710,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                     {isOccupied ? (
                                         <span style={{ fontSize: sp(isFullscreen ? 24 : 20, 9), fontWeight: 800, color: '#fff' }}>{firstName.charAt(0).toUpperCase()}</span>
                                     ) : (
-                                        <span style={{ fontSize: sp(isFullscreen ? 18 : 16, 8), fontWeight: 600, color: movingPlayer && isFullscreen ? '#1054AE' : '#BDD0E2' }}>{seat.number}</span>
+                                        <span style={{ fontSize: sp(isFullscreen ? 18 : 16, 8), fontWeight: 600, color: movingPlayer && isFullscreen ? '#F2F7FF' : '#BDD0E2' }}>{seat.number}</span>
                                     )}
                                     {/* Missed Blinds Sticker - overlays top-right of avatar */}
                                     {isOccupied && (seat.taken?.missed_blinds || 0) > 0 && (
@@ -1732,7 +1732,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                 <div className="ca-seat__text" style={{ overflow: 'hidden', textAlign: isRightSide ? 'right' : 'left' }}>
                                     <div className="ca-seat__name" style={{
                                         fontSize, fontWeight: 600, lineHeight: 1.2,
-                                        color: isOccupied ? '#F2F7FF' : (movingPlayer && isFullscreen ? '#1054AE' : '#BDD0E2'),
+                                        color: isOccupied ? '#F2F7FF' : (movingPlayer && isFullscreen ? '#F2F7FF' : '#BDD0E2'),
                                         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                                         maxWidth: nameMaxWidth, position: 'relative' }}>
                                         {isOccupied ? fullName : (movingPlayer && isFullscreen ? 'Move Here' : 'Open')}
@@ -1740,7 +1740,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                     </div>
                                     {/* Session Status (Paused / Meal Break) */}
                                     {isOccupied && seat.taken?.session_status && seat.taken.session_status !== 'active' && (
-                                        <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), fontWeight: 700, color: seat.taken.session_status === 'meal_break' ? '#1054AE' : '#1054AE', lineHeight: 1.2 }}>
+                                        <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), fontWeight: 700, color: seat.taken.session_status === 'meal_break' ? '#F2F7FF' : '#F2F7FF', lineHeight: 1.2 }}>
                                             {seat.taken.session_status === 'paused' ? 'Paused' : 'Meal Break'}
                                         </div>
                                     )}
@@ -1802,7 +1802,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                 fontWeight: 700,
                                 background: toast.type === 'success' ? 'rgba(16, 84, 174, 0.16)' : 'rgba(239, 68, 68, 0.18)',
                                 border: `1px solid ${toast.type === 'success' ? 'rgba(16, 84, 174, 0.5)' : 'rgba(248, 113, 113, 0.55)'}`,
-                                color: toast.type === 'success' ? '#1054AE' : '#FCA5A5',
+                                color: toast.type === 'success' ? '#F2F7FF' : '#FCA5A5',
                             }}
                         >
                             {toast.text}

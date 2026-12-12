@@ -613,13 +613,13 @@ export default function TableDemandAdvisorPanel({
                             <td style={{ padding: '8px 10px', color: '#BDD0E2' }}>
                               {row.seated_players} / {row.total_seats}
                             </td>
-                            <td style={{ padding: '8px 10px', fontWeight: 700, color: row.occupancy_pct >= 85 ? '#1054AE' : '#1054AE' }}>
+                            <td style={{ padding: '8px 10px', fontWeight: 700, color: row.occupancy_pct >= 85 ? '#F2F7FF' : '#F2F7FF' }}>
                               {row.occupancy_pct}%
                             </td>
-                            <td style={{ padding: '8px 10px', fontWeight: 700, color: row.waitlist_count >= 7 ? '#1054AE' : '#F2F7FF' }}>
+                            <td style={{ padding: '8px 10px', fontWeight: 700, color: row.waitlist_count >= 7 ? '#F2F7FF' : '#F2F7FF' }}>
                               {row.waitlist_count}
                             </td>
-                            <td style={{ padding: '8px 10px', fontWeight: 700, color: row.estimated_wait_minutes > 0 ? '#1054AE' : '#7F97B0' }}>
+                            <td style={{ padding: '8px 10px', fontWeight: 700, color: row.estimated_wait_minutes > 0 ? '#F2F7FF' : '#7F97B0' }}>
                               {row.estimated_wait_minutes > 0 ? `${row.estimated_wait_minutes} Min` : 'Immediate'}
                             </td>
                           </tr>

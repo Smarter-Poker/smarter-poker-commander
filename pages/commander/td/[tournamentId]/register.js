@@ -717,7 +717,7 @@ export default function TDRegisterPlayer() {
                         border: `1px solid ${floorStats?.late_reg_open && !isTournamentEnded ? 'rgba(16, 84, 174,0.4)' : 'rgba(239,68,68,0.4)'}` }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                             <Clock size={16} color={floorStats?.late_reg_open && !isTournamentEnded ? '#1054AE' : '#EF4444'} />
-                            <span style={{ fontSize: 13, fontWeight: 700, color: floorStats?.late_reg_open && !isTournamentEnded ? '#1054AE' : '#EF4444' }}>
+                            <span style={{ fontSize: 13, fontWeight: 700, color: floorStats?.late_reg_open && !isTournamentEnded ? '#F2F7FF' : '#EF4444' }}>
                                 {isTournamentEnded
                                     ? `Registration Closed • Tournament ${tournament?.status === 'completed' ? 'Completed' : 'Cancelled'}`
                                     : floorStats?.late_reg_open
@@ -754,7 +754,7 @@ export default function TDRegisterPlayer() {
                         padding: '12px 16px', borderRadius: 12, display: 'flex', alignItems: 'center', gap: 8,
                         fontSize: 13, fontWeight: 600, marginBottom: 12,
                         background: message.type === 'success' ? 'rgba(16, 84, 174,0.15)' : 'rgba(239,68,68,0.15)',
-                        color: message.type === 'success' ? '#1054AE' : '#EF4444' }}>
+                        color: message.type === 'success' ? '#F2F7FF' : '#EF4444' }}>
                         {message.type === 'success' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
                         {message.text}
                     </div>
@@ -806,7 +806,7 @@ export default function TDRegisterPlayer() {
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 12 }}>
                             <Printer size={13} color={lastResult.printed ? '#1054AE' : '#1054AE'} />
-                            <span style={{ fontSize: 12, color: lastResult.printed ? '#1054AE' : '#1054AE' }}>
+                            <span style={{ fontSize: 12, color: lastResult.printed ? '#F2F7FF' : '#F2F7FF' }}>
                                 {lastResult.printed
                                     ? 'Buy-In And Seat Ticket Queued At The Print Station'
                                     : 'Tap Below To Queue Or Print Thermal Buy-In And Seat Ticket.'}
@@ -923,7 +923,7 @@ export default function TDRegisterPlayer() {
                                                     opacity: isRestricted ? 0.75 : 1,
                                                     textAlign: 'left', color: '#F2F7FF' }}>
                                                 <div style={{ width: 32, height: 32, borderRadius: '50%', background: isRestricted ? 'rgba(239,68,68,0.2)' : 'rgba(16, 84, 174,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                                                    <span style={{ fontSize: 12, fontWeight: 700, color: isRestricted ? '#EF4444' : '#1054AE' }}>{(name[0] || '?').toUpperCase()}</span>
+                                                    <span style={{ fontSize: 12, fontWeight: 700, color: isRestricted ? '#EF4444' : '#F2F7FF' }}>{(name[0] || '?').toUpperCase()}</span>
                                                 </div>
                                                 <div style={{ flex: 1, minWidth: 0 }}>
                                                     <p style={{ fontSize: 13, fontWeight: 700, margin: 0 }}>{name}</p>
@@ -1110,7 +1110,7 @@ export default function TDRegisterPlayer() {
                             <Printer size={15} color={autoPrintTicket ? '#1054AE' : '#9FB3C8'} />
                             Auto-Queue Thermal Seat Ticket On Register
                         </span>
-                        <span style={{ fontSize: 12, fontWeight: 700, color: autoPrintTicket ? '#1054AE' : '#9FB3C8' }}>
+                        <span style={{ fontSize: 12, fontWeight: 700, color: autoPrintTicket ? '#F2F7FF' : '#9FB3C8' }}>
                             {autoPrintTicket ? 'On' : 'Off'}
                         </span>
                     </button>

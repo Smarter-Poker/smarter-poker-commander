@@ -42,7 +42,7 @@ const TvEmergencyOverlay = dynamic(
 );
 
 // Medal inks are the light end of the room palette so they hold 4.5:1 on the TV rows.
-const MEDAL = ['#1054AE', '#DCE8F5', '#9CCBFF'];
+const MEDAL = ['#F2F7FF', '#DCE8F5', '#BDD0E2'];
 const MEDAL_LABEL = ['1st', '2nd', '3rd'];
 
 const PERIOD_OPTIONS = [
@@ -53,13 +53,13 @@ const PERIOD_OPTIONS = [
 
 const TIERS = {
   platinum: { l: 'Platinum', c: '#F2F7FF' },
-  gold: { l: 'Gold', c: '#1054AE' },
-  vip: { l: 'VIP', c: '#1054AE' },
+  gold: { l: 'Gold', c: '#F2F7FF' },
+  vip: { l: 'VIP', c: '#F2F7FF' },
   silver: { l: 'Silver', c: '#BDD0E2' },
-  annual: { l: 'Annual', c: '#1054AE' },
-  monthly: { l: 'Monthly', c: '#1054AE' },
-  weekly: { l: 'Weekly', c: '#1054AE' },
-  daily: { l: 'Daily', c: '#7F97B0' },
+  annual: { l: 'Annual', c: '#F2F7FF' },
+  monthly: { l: 'Monthly', c: '#DCE8F5' },
+  weekly: { l: 'Weekly', c: '#BDD0E2' },
+  daily: { l: 'Daily', c: '#BDD0E2' },
 };
 
 function ti(t) {

@@ -2155,7 +2155,7 @@ export default function PromotionsPage() {
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
           background: toast.type === 'success' ? '#1054AE' : '#EF4444',
-          color: toast.type === 'success' ? '#040D18' : '#fff',
+          color: '#fff',
           fontSize: 13, fontWeight: 700,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8, maxWidth: 380,

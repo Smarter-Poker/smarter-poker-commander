@@ -161,7 +161,7 @@ export default function HighHandsTab({ ctx }) {
               onClick={() => setShowHighHandModal(true)}
               style={{
                 padding: '10px 24px', borderRadius: 8,
-                background: '#1054AE', color: '#040D18',
+                background: '#1054AE', color: '#FFFFFF',
                 border: 'none', fontSize: 13, fontWeight: 700, cursor: 'pointer',
               }}
             >

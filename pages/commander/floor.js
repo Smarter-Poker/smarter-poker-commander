@@ -1045,7 +1045,7 @@ export default function FloorMap() {
                   onClick={() => setShowTemplatesPanel((v) => !v)}
                   aria-expanded={showTemplatesPanel}
                   aria-label="Layout Templates"
-                  style={{ ...btnStyle, width: 'auto', padding: '0 10px', gap: 5, color: showTemplatesPanel ? '#FFFFFF' : '#1054AE', fontSize: 12, fontWeight: 700 }}
+                  style={{ ...btnStyle, width: 'auto', padding: '0 10px', gap: 5, color: '#FFFFFF', fontSize: 12, fontWeight: 700 }}
                 >
                   <Layers size={14} aria-hidden="true" /> Templates
                 </SatinButton>
@@ -1109,7 +1109,7 @@ export default function FloorMap() {
                 width: 'auto',
                 padding: '0 10px',
                 gap: 5,
-                color: showBalanceAdvisor ? '#FFFFFF' : '#1054AE',
+                color: showBalanceAdvisor ? '#FFFFFF' : '#F2F7FF',
                 fontSize: 12,
                 fontWeight: 700,
               }}
@@ -1127,7 +1127,7 @@ export default function FloorMap() {
                 width: 'auto',
                 padding: '0 10px',
                 gap: 5,
-                color: showDemandAdvisor ? '#FFFFFF' : '#1054AE',
+                color: showDemandAdvisor ? '#FFFFFF' : '#F2F7FF',
                 fontSize: 12,
                 fontWeight: 700,
               }}

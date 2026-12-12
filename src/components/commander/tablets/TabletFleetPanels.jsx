@@ -1126,7 +1126,7 @@ export default function TabletFleetPanels({
                           fontWeight: 700,
                           background: isOnline ? 'rgba(16, 84, 174,0.16)' : 'rgba(239,68,68,0.16)',
                           border: `1px solid ${isOnline ? 'rgba(16, 84, 174,0.5)' : 'rgba(248,113,113,0.5)'}`,
-                          color: isOnline ? '#1054AE' : '#FCA5A5',
+                          color: isOnline ? '#F2F7FF' : '#FCA5A5',
                         }}
                       >
                         {isOnline ? <Wifi size={12} aria-hidden="true" /> : <WifiOff size={12} aria-hidden="true" />}

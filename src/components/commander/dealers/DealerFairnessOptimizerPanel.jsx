@@ -374,7 +374,7 @@ export default function DealerFairnessOptimizerPanel({
           style={{
             borderColor: toast.type === 'success' ? '#1054AE' : toast.type === 'error' ? '#DC2626' : '#1054AE',
             backgroundColor: toast.type === 'success' ? '#132A42' : toast.type === 'error' ? '#2A0A0A' : '#132A42',
-            color: toast.type === 'success' ? '#F2F7FF' : toast.type === 'error' ? '#F2F7FF' : '#1054AE',
+            color: toast.type === 'success' ? '#F2F7FF' : toast.type === 'error' ? '#F2F7FF' : '#F2F7FF',
           }}
         >
           <span>{toast.text}</span>
@@ -456,7 +456,7 @@ export default function DealerFairnessOptimizerPanel({
           </div>
           <div
             className="mt-1 text-2xl font-extrabold"
-            style={{ color: overdueBreakCount > 0 ? '#DC2626' : '#1054AE' }}
+            style={{ color: overdueBreakCount > 0 ? '#DC2626' : '#F2F7FF' }}
           >
             {loading ? '--' : overdueBreakCount}
           </div>
@@ -521,7 +521,7 @@ export default function DealerFairnessOptimizerPanel({
                   <div className="flex items-center gap-2 min-w-0">
                     <AlertTriangle
                       className="w-4 h-4 shrink-0"
-                      style={{ color: isCritical ? '#DC2626' : '#1054AE' }}
+                      style={{ color: isCritical ? '#DC2626' : '#F2F7FF' }}
                     />
                     <span className="truncate">{alert?.message || 'Fairness Alert'}</span>
                   </div>
@@ -529,7 +529,7 @@ export default function DealerFairnessOptimizerPanel({
                     className="shrink-0 rounded px-2 py-0.5 text-[11px] font-bold uppercase"
                     style={{
                       backgroundColor: '#040D18',
-                      color: isCritical ? '#DC2626' : '#1054AE',
+                      color: isCritical ? '#DC2626' : '#F2F7FF',
                       border: `1px solid ${isCritical ? '#DC2626' : '#1054AE'}`,
                     }}
                   >
@@ -553,7 +553,7 @@ export default function DealerFairnessOptimizerPanel({
               <span className="inline-flex items-center gap-1 rounded-md border border-[#2A4560] bg-[#0D192E] px-2 py-0.5 text-xs font-bold text-[#F2F7FF]">
                 <span>{fairnessScore}</span>
                 <ArrowRight className="w-3 h-3 text-[#F2F7FF]" />
-                <span style={{ color: scoreDelta >= 0 ? '#1054AE' : '#1054AE' }}>
+                <span style={{ color: scoreDelta >= 0 ? '#F2F7FF' : '#F2F7FF' }}>
                   {projectedScore}
                 </span>
                 <span className="text-[#9FB3C8]">Projected Score</span>

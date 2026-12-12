@@ -1027,7 +1027,7 @@ export default function TDControlCenter() {
                   onClick={handleBreakToggle}
                   disabled={!!floorControlBusy}
                   className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-50 ${alerts.on_break
-                    ? 'bg-[#1054AE] text-[#040D18]'
+                    ? 'bg-[#1054AE] text-white'
                     : 'bg-[#132A42] text-[#F2F7FF] border border-[#445E77]'
                     }`}
                 >

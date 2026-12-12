@@ -1367,7 +1367,7 @@ export default function TDPlayers() {
                   className="flex-1 py-3 rounded-xl font-bold active:opacity-80"
                   style={{
                     backgroundColor: confirmAction.color,
-                    color: confirmAction.color === '#1054AE' ? '#040D18' : '#fff'
+                    color: confirmAction.color === '#F2F7FF' ? '#040D18' : '#fff'
                   }}>
                   Confirm
                 </button>

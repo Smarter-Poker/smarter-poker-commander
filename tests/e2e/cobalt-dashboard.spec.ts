@@ -2056,7 +2056,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1000
     await page.goto('/commander/time-billing');
     const stop = page.getByRole('button', { name: 'Stop', exact: true });
     // The danger key is the shared lit-lip face (keyFaces.law.test.js), not a flat fill.
-    await expect(stop).toHaveCSS('background-image', /^linear-gradient\(rgb\(176, 74, 88\)/);
+    await expect(stop).toHaveCSS('background-image', /^linear-gradient\(rgb\(194, 85, 100\)/);
     await expect(stop).not.toHaveCSS('box-shadow', 'none');
     await page.getByRole('button', { name: /^(Collect Payment|Pay)$/ }).first().click();
     await expect(page.getByRole('dialog', { name: 'Record Payment' })).toBeVisible();
@@ -2155,8 +2155,8 @@ test('assignment cards show floor occupancy, preserve seat navigation and suppor
   await expect(grid).toContainText('Off Floor');
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
-    await expect(page.locator('button[data-mode="cash"] strong')).toHaveCSS('color', 'rgb(134, 218, 255)');
-    await expect(grid.getByText('Cash Game', { exact: true })).toHaveCSS('color', 'rgb(134, 218, 255)');
+    await expect(page.locator('button[data-mode="cash"] strong')).toHaveCSS('color', 'rgb(242, 247, 255)');
+    await expect(grid.getByText('Cash Game', { exact: true })).toHaveCSS('color', 'rgb(242, 247, 255)');
     await expect.poll(() => grid.locator('img').evaluateAll(images =>
       images.length === 2 && images.every(el => (el as HTMLImageElement).naturalWidth > 0))).toBe(true);
     expect(await grid.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);

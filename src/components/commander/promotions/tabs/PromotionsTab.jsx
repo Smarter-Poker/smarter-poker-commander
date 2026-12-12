@@ -247,8 +247,8 @@ export default function PromotionsTab({ ctx }) {
                 onClick={() => setTypeFilter(opt.value)}
                 style={{
                   padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                  background: selected ? 'rgba(16, 84, 174,0.18)' : '#0A1829',
-                  color: selected ? '#1054AE' : '#9FB3C8',
+                  background: selected ? '#1054AE' : '#0A1829',
+                  color: selected ? '#FFFFFF' : '#BDD0E2',
                   border: `1px solid ${selected ? '#1054AE' : '#2A4560'}`,
                 }}
               >
@@ -266,9 +266,9 @@ export default function PromotionsTab({ ctx }) {
             style={{
               display: 'flex', alignItems: 'center', gap: 6,
               padding: '7px 12px', borderRadius: 8, minHeight: 36,
-              background: selectedVisibleIds.length > 0 ? 'rgba(16, 84, 174,0.15)' : '#132A42',
-              color: selectedVisibleIds.length > 0 ? '#1054AE' : '#BDD0E2',
-              border: `1px solid ${selectedVisibleIds.length > 0 ? 'rgba(16, 84, 174,0.4)' : '#2A4560'}`,
+              background: selectedVisibleIds.length > 0 ? '#1054AE' : '#132A42',
+              color: selectedVisibleIds.length > 0 ? '#FFFFFF' : '#BDD0E2',
+              border: `1px solid ${selectedVisibleIds.length > 0 ? '#1054AE' : '#2A4560'}`,
               fontSize: 12, fontWeight: 600, cursor: 'pointer',
             }}
           >
@@ -458,9 +458,9 @@ export default function PromotionsTab({ ctx }) {
                         onClick={() => handleToggle(promo)}
                         style={{
                           padding: '4px 10px', borderRadius: 6,
-                          background: active ? 'rgba(16, 84, 174,0.12)' : 'rgba(16, 84, 174,0.12)',
-                          color: active ? '#1054AE' : '#1054AE',
-                          border: `1px solid ${active ? 'rgba(16, 84, 174,0.35)' : 'rgba(16, 84, 174,0.35)'}`,
+                          background: 'rgba(16, 84, 174,0.22)',
+                          color: '#F2F7FF',
+                          border: '1px solid #1054AE',
                           fontSize: 12, fontWeight: 600, cursor: 'pointer',
                         }}
                       >

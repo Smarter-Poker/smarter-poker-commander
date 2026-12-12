@@ -400,7 +400,7 @@ export default function FloorWallboardDisplay() {
               variant="secondary"
               pressed={autoCycle}
               onClick={() => { setAutoCycle((v) => !v); setCycleIndex(0); }}
-              style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: autoCycle ? '#FFFFFF' : '#1054AE' }}
+              style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: autoCycle ? '#FFFFFF' : '#F2F7FF' }}
             >
               {autoCycle ? <Pause className="w-4 h-4" aria-hidden="true" /> : <Play className="w-4 h-4" aria-hidden="true" />}
               {autoCycle ? `Auto-Cycle: ${titleWords(activeView)}` : 'Auto-Cycle Off'}

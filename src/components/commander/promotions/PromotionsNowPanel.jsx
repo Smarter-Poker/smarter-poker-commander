@@ -244,7 +244,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
       </div>
 
       {message && (
-        <p role={message.ok ? 'status' : 'alert'} style={{ margin: '0 0 10px', fontSize: 13, fontWeight: 600, color: message.ok ? '#1054AE' : '#FCA5A5' }}>{message.text}</p>
+        <p role={message.ok ? 'status' : 'alert'} style={{ margin: '0 0 10px', fontSize: 13, fontWeight: 600, color: message.ok ? '#F2F7FF' : '#FCA5A5' }}>{message.text}</p>
       )}
       {error && !data && (
         <p role="alert" style={{ margin: 0, fontSize: 13, color: '#FCA5A5', display: 'flex', alignItems: 'center', gap: 8 }}>

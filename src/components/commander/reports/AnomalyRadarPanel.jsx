@@ -69,21 +69,21 @@ function resolveRiskVisuals(level) {
       };
     case 'high':
       return {
-        accent: '#1054AE',
+        accent: '#F2F7FF',
         border: '#1054AE',
         badgeBg: '#0D192E',
         barColor: '#F2F7FF',
       };
     case 'elevated':
       return {
-        accent: '#1054AE',
+        accent: '#F2F7FF',
         border: '#1054AE',
         badgeBg: '#0D192E',
         barColor: '#F2F7FF',
       };
     default:
       return {
-        accent: '#1054AE',
+        accent: '#F2F7FF',
         border: '#1054AE',
         badgeBg: '#0A1829',
         barColor: '#F2F7FF',
@@ -409,7 +409,7 @@ export default function AnomalyRadarPanel({
                               className="text-xs font-bold px-2 py-0.5 rounded-full uppercase"
                               style={{
                                 backgroundColor: isCritical ? '#2A0A0A' : '#132A42',
-                                color: isCritical ? '#FCA5A5' : '#1054AE',
+                                color: isCritical ? '#FCA5A5' : '#F2F7FF',
                               }}
                             >
                               {isCritical ? 'Critical' : item.severity === 'warning' ? 'Warning' : 'Info'}

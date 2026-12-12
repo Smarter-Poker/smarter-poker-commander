@@ -129,10 +129,11 @@ export const approvedHeaderCss = `
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
-.sp-header-frame .sp-header-button:focus,
-.sp-header-frame .sp-header-button:focus-visible { outline: none; box-shadow: none; }
+.sp-header-frame .sp-header-button:focus { outline: none; }
 .sp-header-frame .sp-header-button:focus-visible {
-  background: radial-gradient(closest-side, rgba(54, 186, 255, .34), transparent 82%);
+  outline: 2px solid #f2f7ff;
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 1px rgba(16, 84, 174, .65);
 }
 .sp-header-frame .sp-header-button:active { opacity: .76; }
 .sp-header-nav-art,

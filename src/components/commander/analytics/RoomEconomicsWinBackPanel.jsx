@@ -509,7 +509,7 @@ export default function RoomEconomicsWinBackPanel({
                   style={{
                     fontSize: 22,
                     fontWeight: 800,
-                    color: isPositiveMargin ? '#1054AE' : '#F2F7FF',
+                    color: isPositiveMargin ? '#F2F7FF' : '#F2F7FF',
                   }}
                 >
                   {formatCurrency(hourlyNetMargin, 2)}
@@ -672,7 +672,7 @@ export default function RoomEconomicsWinBackPanel({
                               padding: '10px 12px',
                               textAlign: 'right',
                               fontWeight: 700,
-                              color: row.est_hourly_net_usd >= 0 ? '#1054AE' : '#1054AE',
+                              color: row.est_hourly_net_usd >= 0 ? '#F2F7FF' : '#F2F7FF',
                             }}
                           >
                             {formatCurrency(row.est_hourly_net_usd, 2)}
@@ -934,7 +934,7 @@ export default function RoomEconomicsWinBackPanel({
                                 fontSize: 11,
                                 fontWeight: 700,
                                 background: '#132A42',
-                                color: r.segment === 'at_risk_vips' ? '#1054AE' : '#1054AE',
+                                color: r.segment === 'at_risk_vips' ? '#F2F7FF' : '#F2F7FF',
                                 border: `1px solid ${r.segment === 'at_risk_vips' ? '#1054AE' : '#445E77'}`,
                               }}
                             >

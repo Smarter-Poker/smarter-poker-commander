@@ -225,7 +225,7 @@ export default function TableTabletModals({
                             return (
                                 <div style={{ marginTop: 16 }}>
                                     <div style={{ padding: '14px 16px', borderRadius: 12, border: '2px solid #1054AE', background: '#040D18', marginBottom: 10, textAlign: 'center', minHeight: 52, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                        <span style={{ fontSize: chipCountInput ? 28 : 16, fontWeight: 800, color: chipCountInput ? '#1054AE' : '#9FB3C8', letterSpacing: 2, fontVariantNumeric: 'tabular-nums' }}>
+                                        <span style={{ fontSize: chipCountInput ? 28 : 16, fontWeight: 800, color: chipCountInput ? '#F2F7FF' : '#9FB3C8', letterSpacing: 2, fontVariantNumeric: 'tabular-nums' }}>
                                             {chipCountInput || 'Enter Chip Count'}
                                         </span>
                                     </div>

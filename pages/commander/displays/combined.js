@@ -522,7 +522,7 @@ function ClockPanel({ data, seconds }) {
           </span>
         )}
         {isBreak && (
-          <span className="px-4 py-1 bg-[#1054AE] rounded-full text-lg font-extrabold text-[#040D18] animate-pulse">
+          <span className="px-4 py-1 bg-[#1054AE] rounded-full text-lg font-extrabold text-white animate-pulse">
             BREAK
           </span>
         )}

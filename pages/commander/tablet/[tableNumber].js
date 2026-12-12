@@ -1018,7 +1018,7 @@ export default function TabletDisplay() {
                                     padding: '6px 10px', borderRadius: 999,
                                     backgroundColor: active ? 'rgba(16, 84, 174,0.2)' : 'rgba(10,24,41,0.88)',
                                     border: `1px solid ${active ? '#1054AE' : '#445E77'}`,
-                                    color: active ? '#1054AE' : '#BDD0E2',
+                                    color: active ? '#F2F7FF' : '#BDD0E2',
                                     fontSize: 11, fontWeight: 700, cursor: 'pointer',
                                 }}
                             >
@@ -1047,7 +1047,7 @@ export default function TabletDisplay() {
                         {conciergeCount > 0 && (
                             <span style={{
                                 padding: '1px 6px', borderRadius: 999,
-                                background: '#1054AE', color: '#040D18',
+                                background: '#1054AE', color: '#FFFFFF',
                                 fontSize: 11, fontWeight: 900
                             }}>
                                 {conciergeCount}
@@ -1179,7 +1179,7 @@ export default function TabletDisplay() {
                                     padding: '5px 12px', borderRadius: 999,
                                     background: allTablesComplete ? 'rgba(16, 84, 174,0.2)' : '#132A42',
                                     border: `1px solid ${allTablesComplete ? '#1054AE' : '#445E77'}`,
-                                    color: allTablesComplete ? '#1054AE' : '#1054AE',
+                                    color: allTablesComplete ? '#F2F7FF' : '#F2F7FF',
                                     fontSize: 13, fontWeight: 800
                                 }}>
                                     {completedCount} Of {totalTables} Tables Complete
@@ -1361,7 +1361,7 @@ export default function TabletDisplay() {
                                     ) : (
                                         <div className="ca-seat__avatar" style={clubArenaDealerPuckStyle(sp(64, 22), { margin: '0 auto 6px', opacity: dealer ? 1 : 0.6 })}>D</div>
                                     )}
-                                    <div className="ca-seat__name" style={{ fontSize: sp(13, 8), fontWeight: 700, color: dealer ? '#1054AE' : '#9FB3C8', maxWidth: sp(110, 40), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    <div className="ca-seat__name" style={{ fontSize: sp(13, 8), fontWeight: 700, color: dealer ? '#F2F7FF' : '#9FB3C8', maxWidth: sp(110, 40), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                         {dealer?.name || 'No Dealer'}
                                     </div>
                                 </div>
@@ -1467,7 +1467,7 @@ export default function TabletDisplay() {
                                                 {isOccupied && (isPaused || isMealBreak) && (
                                                     <div className="ca-seat__meta" style={{
                                                         fontSize: sp(11, 8), fontWeight: 800,
-                                                        color: isMealBreak ? '#1054AE' : '#1054AE',
+                                                        color: isMealBreak ? '#F2F7FF' : '#F2F7FF',
                                                         textTransform: 'uppercase', letterSpacing: 0.5, lineHeight: 1.2
                                                     }}>
                                                         {isMealBreak ? 'Meal Break' : 'Paused'}
@@ -1476,7 +1476,7 @@ export default function TabletDisplay() {
                                                 {seatAwayTimer && seatAwayRem !== null && (
                                                     <div className="ca-seat__meta" style={{
                                                         fontSize: sp(11, 8), fontWeight: 900, fontFamily: 'monospace',
-                                                        color: seatAwayExpired ? '#EF4444' : '#1054AE',
+                                                        color: seatAwayExpired ? '#EF4444' : '#F2F7FF',
                                                         letterSpacing: 0.3, lineHeight: 1.2
                                                     }}>
                                                         {seatAwayExpired ? 'PICK UP 0:00' : `${seatAwayTimer.shortLabel} ${formatTime(seatAwayRem)}`}

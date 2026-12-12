@@ -303,7 +303,7 @@ export default function RulebookLookupModal({
                         className="px-2.5 py-1 rounded-lg text-xs font-bold"
                         style={{
                           background: isHouse ? 'rgba(16, 84, 174, 0.16)' : 'rgba(16, 84, 174, 0.14)',
-                          color: isHouse ? '#1054AE' : '#1054AE',
+                          color: isHouse ? '#F2F7FF' : '#F2F7FF',
                           border: `1px solid ${isHouse ? 'rgba(16, 84, 174, 0.4)' : 'rgba(16, 84, 174, 0.4)'}`,
                         }}
                       >
@@ -384,7 +384,7 @@ export default function RulebookLookupModal({
                             : isCopyFailed
                               ? 'rgba(239, 68, 68, 0.18)'
                               : '#132240',
-                          color: isCopied ? '#1054AE' : isCopyFailed ? '#EF4444' : '#1054AE',
+                          color: isCopied ? '#F2F7FF' : isCopyFailed ? '#EF4444' : '#F2F7FF',
                           border: `1px solid ${isCopied ? '#1054AE' : isCopyFailed ? '#EF4444' : '#445E77'}`,
                         }}
                       >

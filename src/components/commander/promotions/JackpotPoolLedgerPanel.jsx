@@ -470,7 +470,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
             onClick={() => setActiveTab(tab.id)}
             className={`min-h-[38px] px-3.5 rounded-lg text-xs font-bold border transition-colors ${
               activeTab === tab.id
-                ? 'bg-[#1054AE] text-[#040D18] border-[#1054AE]'
+                ? 'bg-[#1054AE] text-white border-[#1054AE]'
                 : 'bg-[#132A42] text-[#BDD0E2] border-[#445E77] hover:text-[#F2F7FF]'
             }`}
           >
@@ -642,7 +642,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
                 onClick={() => setFilterPool('all')}
                 className={`px-2.5 py-1 rounded-lg text-xs font-semibold border ${
                   filterPool === 'all'
-                    ? 'bg-[#1054AE] text-[#040D18] border-[#1054AE]'
+                    ? 'bg-[#1054AE] text-white border-[#1054AE]'
                     : 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]'
                 }`}
               >
@@ -655,7 +655,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
                   onClick={() => setFilterPool(def.key)}
                   className={`px-2.5 py-1 rounded-lg text-xs font-semibold border ${
                     filterPool === def.key
-                      ? 'bg-[#1054AE] text-[#040D18] border-[#1054AE]'
+                      ? 'bg-[#1054AE] text-white border-[#1054AE]'
                       : 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]'
                   }`}
                 >

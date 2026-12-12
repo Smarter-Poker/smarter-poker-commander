@@ -295,7 +295,7 @@ export default function TableConciergeQueuePanel({
                   borderRadius: 999,
                   background: orderedRequests.length > 0 ? 'rgba(16, 84, 174, 0.18)' : '#132A42',
                   border: `1px solid ${orderedRequests.length > 0 ? '#1054AE' : '#445E77'}`,
-                  color: orderedRequests.length > 0 ? '#1054AE' : '#BDD0E2',
+                  color: orderedRequests.length > 0 ? '#F2F7FF' : '#BDD0E2',
                 }}
               >
                 {orderedRequests.length} Active

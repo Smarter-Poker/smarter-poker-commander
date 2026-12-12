@@ -302,7 +302,7 @@ export default function FloorPhoneAlerts({ venueId, staff, calls, onNotice }) {
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
             <span style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>Quiet Hours &amp; Venue Mute</span>
-            <span style={{ fontSize: 12, fontWeight: 700, color: smsFallbackActive ? '#1054AE' : '#9FB3C8' }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: smsFallbackActive ? '#F2F7FF' : '#9FB3C8' }}>
               {smsFallbackActive ? 'SMS Fallback Active' : 'SMS Fallback Off'}
             </span>
           </div>

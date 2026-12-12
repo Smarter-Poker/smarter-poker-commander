@@ -602,7 +602,7 @@ export default function SeatActionDrawer({
               <span style={{
                 padding: '4px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700,
                 background: sessionStatus === 'active' ? 'rgba(16, 84, 174,0.18)' : 'rgba(16, 84, 174,0.18)',
-                color: sessionStatus === 'active' ? '#1054AE' : '#1054AE',
+                color: sessionStatus === 'active' ? '#F2F7FF' : '#F2F7FF',
                 border: `1px solid ${sessionStatus === 'active' ? '#1054AE50' : '#1054AE50'}`,
               }}>
                 {sessionStatus === 'meal_break' ? 'Meal Break' : sessionStatus === 'paused' ? 'Paused' : 'Active'}
@@ -844,7 +844,7 @@ export default function SeatActionDrawer({
                   </span>
                   <span style={{
                     padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 800,
-                    background: '#1054AE', color: '#040D18',
+                    background: '#1054AE', color: '#FFFFFF',
                   }}>
                     Ahead Of Waitlist
                   </span>

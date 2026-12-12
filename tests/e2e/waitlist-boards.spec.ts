@@ -1149,7 +1149,7 @@ for (const width of [390, 1440]) {
     await cobalt.click();
     await expect(cobalt).toHaveAttribute('aria-pressed', 'true');
 
-    for (const [label, color] of [['Cobalt', 'rgb(25, 129, 236)'], ['White', 'rgb(255, 255, 255)']]) {
+    for (const [label, color] of [['Royal Blue', 'rgb(16, 84, 174)'], ['Cobalt', 'rgb(12, 85, 192)'], ['White', 'rgb(255, 255, 255)']]) {
       const target = colors.getByRole('button', { name: `Column Header: ${label}`, exact: true });
       await expect(target).toHaveCSS('width', '44px');
       await expect(target).toHaveCSS('height', '44px');

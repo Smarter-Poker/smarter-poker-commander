@@ -243,7 +243,7 @@ for (const width of [390, 1440]) {
       const headings = page.locator('[class*="TableSessionHeading_heading"]');
       await expect(headings).toHaveCount(expected);
       for (const heading of await headings.all()) {
-        await expect(heading).toHaveCSS('background-image', /radial-gradient.*linear-gradient/);
+        await expect(heading).toHaveCSS('background-image', /satin-weave.*linear-gradient/);
         await expect(heading).toHaveCSS('box-shadow', /inset/);
         await expect(heading).toHaveCSS('box-shadow', /rgba?\([^)]+\) 0px [2-9]px/);
         expect(await heading.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);

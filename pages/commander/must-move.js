@@ -721,7 +721,7 @@ export default function MustMoveManager() {
             margin: '12px 16px 0', padding: '12px 16px', borderRadius: 12,
             display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600,
             background: message.type === 'success' ? 'rgba(16, 84, 174,0.14)' : 'rgba(239,68,68,0.14)',
-            color: message.type === 'success' ? '#1054AE' : '#F87171',
+            color: message.type === 'success' ? '#F2F7FF' : '#F87171',
             border: `1px solid ${message.type === 'success' ? 'rgba(16, 84, 174,0.35)' : 'rgba(239,68,68,0.35)'}`
           }}>
             {message.type === 'success' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
@@ -749,7 +749,7 @@ export default function MustMoveManager() {
               flexWrap: 'wrap',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, color: reconcileState.status === 'confirmed' ? '#1054AE' : '#1054AE' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, color: reconcileState.status === 'confirmed' ? '#F2F7FF' : '#F2F7FF' }}>
               {reconcileState.status === 'confirmed' ? <CheckCircle2 size={16} /> : <WifiOff size={16} />}
               <span>
                 {reconcileState.status === 'confirmed'
@@ -1095,7 +1095,7 @@ export default function MustMoveManager() {
                                   </div>
                                   <div style={{
                                     fontSize: 11, fontWeight: 700, letterSpacing: 0.4,
-                                    color: isMain ? '#1054AE' : '#1054AE'
+                                    color: isMain ? '#F2F7FF' : '#F2F7FF'
                                   }}>
                                     {isMain ? 'Main Table' : `${ordinal(chainIdx)} Feeder → T${targetGame?.table_number ?? '?'}`}
                                   </div>
@@ -1107,7 +1107,7 @@ export default function MustMoveManager() {
                                 </div>
                                 <div style={{
                                   fontSize: 11, fontWeight: 700,
-                                  color: openSeats.length > 0 ? '#1054AE' : '#F87171'
+                                  color: openSeats.length > 0 ? '#F2F7FF' : '#F87171'
                                 }}>
                                   {openSeats.length > 0 ? `${openSeats.length} Open` : 'Full'}
                                 </div>
@@ -1238,7 +1238,7 @@ export default function MustMoveManager() {
                                             <span style={{
                                               padding: '2px 6px', borderRadius: 4,
                                               background: targetOpenSeats > 0 ? '#1054AE' : '#132A42',
-                                              color: targetOpenSeats > 0 ? '#FFFFFF' : '#1054AE',
+                                              color: targetOpenSeats > 0 ? '#FFFFFF' : '#F2F7FF',
                                               fontSize: 10, fontWeight: 800, whiteSpace: 'nowrap'
                                             }}>
                                               Next Up To Move
@@ -1348,7 +1348,7 @@ export default function MustMoveManager() {
                                       borderRadius: 8,
                                       background: graceStatus.expired ? 'rgba(239,68,68,0.16)' : 'rgba(16, 84, 174,0.12)',
                                       border: `1px solid ${graceStatus.expired ? 'rgba(239,68,68,0.5)' : 'rgba(16, 84, 174,0.45)'}`,
-                                      color: graceStatus.expired ? '#FCA5A5' : '#1054AE',
+                                      color: graceStatus.expired ? '#FCA5A5' : '#F2F7FF',
                                       fontSize: 11,
                                       fontWeight: 800,
                                       display: 'flex',
@@ -1815,7 +1815,7 @@ export default function MustMoveManager() {
                           </span>
                           <span style={{
                             fontSize: 11, fontWeight: 700,
-                            color: item.status === 'completed' ? '#1054AE' : '#F87171',
+                            color: item.status === 'completed' ? '#F2F7FF' : '#F87171',
                           }}>
                             {item.status === 'completed' ? 'Moved' : 'Canceled'}
                           </span>

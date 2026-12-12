@@ -1001,7 +1001,7 @@ export default function DealerRotation() {
               flexWrap: 'wrap',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, color: reconcileState.status === 'confirmed' ? '#1054AE' : '#1054AE' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, color: reconcileState.status === 'confirmed' ? '#F2F7FF' : '#F2F7FF' }}>
               {reconcileState.status === 'confirmed' ? <CheckCircle2 size={16} /> : <WifiOff size={16} />}
               <span>
                 {reconcileState.status === 'confirmed'
@@ -1293,7 +1293,7 @@ export default function DealerRotation() {
                           <div className="dr-meta">
                             {tableInfo.gameType && <span>{formatGameLabel(tableInfo.gameType)}</span>}
                             {tableInfo.stakes && <span>{tableInfo.stakes}</span>}
-                            <span style={{ color: isOverdue ? '#EF4444' : isWarning ? '#1054AE' : '#BDD0E2', fontWeight: 700 }}>
+                            <span style={{ color: isOverdue ? '#EF4444' : isWarning ? '#F2F7FF' : '#BDD0E2', fontWeight: 700 }}>
                               {mins}m Down
                             </span>
                             <span>· {downsCount} {downsCount === 1 ? 'Down' : 'Downs'} Today</span>

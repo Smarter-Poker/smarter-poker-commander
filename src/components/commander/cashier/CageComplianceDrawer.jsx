@@ -619,7 +619,7 @@ export default function CageComplianceDrawer({
               label: 'Title 31 Compliance',
               Icon: ShieldAlert,
               badge: t31Counts.ctr + t31Counts.mtl,
-              badgeTone: t31Counts.ctr > 0 ? 'bg-[#EF4444] text-white' : 'bg-[#1054AE] text-[#040D18]',
+              badgeTone: t31Counts.ctr > 0 ? 'bg-[#EF4444] text-white' : 'bg-[#1054AE] text-white',
             },
             {
               id: 'counter',
@@ -810,7 +810,7 @@ export default function CageComplianceDrawer({
                   aria-pressed={blindMode}
                   className={`px-3 py-2 rounded-lg text-xs font-bold border inline-flex items-center gap-1.5 transition-colors ${
                     blindMode
-                      ? 'bg-[#1054AE] text-[#040D18] border-[#1054AE]'
+                      ? 'bg-[#1054AE] text-white border-[#1054AE]'
                       : 'bg-[#132A42] text-[#F2F7FF] border-[#445E77]'
                   }`}
                 >
@@ -1337,7 +1337,7 @@ export default function CageComplianceDrawer({
                               type="button"
                               disabled={vaultBusy}
                               onClick={() => handleVaultWithdraw(box)}
-                              className="py-2 px-3 rounded-lg bg-[#1054AE] text-[#040D18] text-xs font-extrabold disabled:opacity-50"
+                              className="py-2 px-3 rounded-lg bg-[#1054AE] text-white text-xs font-extrabold disabled:opacity-50"
                             >
                               Confirm Withdrawal
                             </button>

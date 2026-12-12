@@ -1174,7 +1174,7 @@ export default function FloorCalls() {
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                               <Clock size={13} color={isSlaCrit ? '#EF4444' : isSlaWarn ? '#1054AE' : '#9FB3C8'} />
-                              <span style={{ fontSize: 13, color: isSlaCrit ? '#EF4444' : isSlaWarn ? '#1054AE' : '#BDD0E2', fontWeight: 700 }}>
+                              <span style={{ fontSize: 13, color: isSlaCrit ? '#EF4444' : isSlaWarn ? '#F2F7FF' : '#BDD0E2', fontWeight: 700 }}>
                                 {formatElapsed(call.created_at, now)}
                               </span>
                             </div>
@@ -1624,7 +1624,7 @@ function ChipFillHandoffStepper({ call, busy, onAdvance }) {
                 fontSize: 12,
                 fontWeight: isCurrent ? 800 : 600,
                 background: isCurrent ? 'rgba(16, 84, 174,0.22)' : reached ? 'rgba(16, 84, 174,0.10)' : '#040D18',
-                color: isCurrent ? '#F2F7FF' : reached ? '#1054AE' : '#9FB3C8',
+                color: isCurrent ? '#F2F7FF' : reached ? '#F2F7FF' : '#9FB3C8',
                 border: `1px solid ${isCurrent ? '#1054AE' : reached ? '#1054AE' : '#2A4560'}`,
               }}
             >

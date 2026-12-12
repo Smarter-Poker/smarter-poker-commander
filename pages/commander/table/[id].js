@@ -539,7 +539,7 @@ export default function TableSeating() {
                           className="ca-seat__name"
                           style={{
                             fontSize: sp(13, 9), fontWeight: 700, lineHeight: 1.2,
-                            color: isOccupied ? '#F2F7FF' : held ? '#1054AE' : '#BDD0E2',
+                            color: isOccupied ? '#F2F7FF' : held ? '#F2F7FF' : '#BDD0E2',
                             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                             maxWidth: sp(110, 42),
                           }}

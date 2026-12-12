@@ -467,7 +467,7 @@ export default function PushStringPanel({
             type="button"
             onClick={handleAdvanceClick}
             disabled={!canAdvance}
-            className="min-h-[44px] rounded-lg bg-[#1054AE] px-3 py-1 text-xs font-extrabold text-[#040D18] hover:bg-[#1054AE] disabled:opacity-50"
+            className="min-h-[44px] rounded-lg bg-[#1054AE] px-3 py-1 text-xs font-extrabold text-white hover:bg-[#1054AE] disabled:opacity-50"
           >
             Advance Now
           </button>

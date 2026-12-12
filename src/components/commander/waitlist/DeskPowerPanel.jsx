@@ -332,7 +332,7 @@ export default function DeskPowerPanel({
               cursor: 'pointer',
               background: paOn ? 'rgba(16, 84, 174,0.2)' : '#132A42',
               border: `1px solid ${paOn ? '#1054AE' : '#445E77'}`,
-              color: paOn ? '#1054AE' : '#BDD0E2',
+              color: paOn ? '#F2F7FF' : '#BDD0E2',
             }}
           >
             {paOn ? <Volume2 size={14} /> : <VolumeX size={14} />}

@@ -357,9 +357,9 @@ export default function PlayerCheckIn() {
           : 'bg-[#EF4444]/10 border-[#EF4444]/30'
           }`}>
           <div className="flex items-center gap-3">
-            <Shield className="w-6 h-6 flex-shrink-0" style={{ color: membershipActive ? '#1054AE' : '#EF4444' }} />
+            <Shield className="w-6 h-6 flex-shrink-0" style={{ color: membershipActive ? '#F2F7FF' : '#EF4444' }} />
             <div>
-              <p className="text-base font-semibold" style={{ color: membershipActive ? '#1054AE' : '#EF4444' }}>
+              <p className="text-base font-semibold" style={{ color: membershipActive ? '#F2F7FF' : '#EF4444' }}>
                 {membershipActive
                   ? translate(lang, 'membershipActive', 'Membership Active')
                   : translate(lang, 'membershipInactive', 'Membership Inactive')}
@@ -381,7 +381,7 @@ export default function PlayerCheckIn() {
         <div className="grid grid-cols-2 gap-3 mb-3">
           <CommanderMetricCard
             className="text-2xl p-4"
-            header={<Timer className="w-6 h-6 mx-auto mb-1.5" style={{ color: timeBalance > 0 ? '#1054AE' : '#1054AE' }} />}
+            header={<Timer className="w-6 h-6 mx-auto mb-1.5" style={{ color: timeBalance > 0 ? '#F2F7FF' : '#F2F7FF' }} />}
             value={`${timeBalance} Min`}
             label={translate(lang, 'timeBalance', 'Time Balance')}
           />

@@ -781,7 +781,7 @@ export default function ResponsibleGaming() {
                 {[
                   { label: 'Total Members', value: summary.total_members },
                   { label: 'Active Exclusions', value: summary.active_exclusions, color: summary.active_exclusions > 0 ? '#EF4444' : undefined },
-                  { label: 'Venue Bans', value: summary.active_venue_bans, color: summary.active_venue_bans > 0 ? '#1054AE' : undefined },
+                  { label: 'Venue Bans', value: summary.active_venue_bans, color: summary.active_venue_bans > 0 ? '#F2F7FF' : undefined },
                   { label: 'Expired Or Lifted', value: summary.expired_count + summary.lifted_count },
                 ].map((kpi) => (
                   <CommanderMetricCard

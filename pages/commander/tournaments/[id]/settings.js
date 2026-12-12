@@ -1182,7 +1182,7 @@ export default function TournamentSettings() {
                     onClick={() => setAckedWarnings(warningsAcknowledged ? '' : warningSignature)}
                     className={`w-full min-h-[44px] rounded-lg text-sm font-semibold flex items-center justify-center gap-2 ${warningsAcknowledged
                       ? 'bg-[#1054AE]/20 text-[#F2F7FF] border border-[#1054AE]/40'
-                      : 'bg-[#1054AE] text-[#040D18]'}`}>
+                      : 'bg-[#1054AE] text-white'}`}>
                     {warningsAcknowledged ? <ShieldCheck className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />}
                     {warningsAcknowledged ? 'Warnings Acknowledged' : 'Acknowledge Warnings And Allow Saving'}
                   </button>

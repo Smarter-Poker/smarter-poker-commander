@@ -628,7 +628,7 @@ export default function FloorReadinessDiagnosticModal({
                           fontWeight: 700,
                           background: t.is_online ? 'rgba(16, 84, 174, 0.16)' : 'rgba(239, 68, 68, 0.16)',
                           border: `1px solid ${t.is_online ? 'rgba(16, 84, 174, 0.5)' : 'rgba(248, 113, 113, 0.5)'}`,
-                          color: t.is_online ? '#1054AE' : '#FCA5A5',
+                          color: t.is_online ? '#F2F7FF' : '#FCA5A5',
                         }}
                       >
                         {t.is_online ? <Wifi size={12} aria-hidden="true" /> : <WifiOff size={12} aria-hidden="true" />}
