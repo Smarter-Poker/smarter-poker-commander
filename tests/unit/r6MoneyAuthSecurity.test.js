@@ -37,7 +37,12 @@ vi.mock('../../src/lib/apiRateLimit', () => ({
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
 
 const { default: playerBoxesHandler } = await import('../../pages/api/cashier/player-boxes.js');
-const { default: vaultMarkersHandler } = await import('../../pages/api/cashier/vault-markers.js');
+const {
+  default: vaultMarkersHandler,
+  isSameStaffPerson,
+  findPlayerOutstandingUsd,
+  resolveServerMarkerLimit,
+} = await import('../../pages/api/cashier/vault-markers.js');
 const { default: chipPreorderHandler } = await import('../../pages/api/cashier/chip-preorder.js');
 const { default: arenaLedgerHandler } = await import('../../pages/api/arena-ledger.js');
 const { signStaffSession, verifyStaffSession } = await import('../../src/lib/commander/auth.js');
@@ -81,6 +86,7 @@ function seedRoom(extraTables = {}, tcConfig = {}, settingsExtra = {}) {
     commander_table_sessions: [],
     commander_member_comp_log: [],
     commander_members: [],
+    commander_self_exclusions: [],
     commander_subscriptions: [],
     ...extraTables,
   });
@@ -319,7 +325,78 @@ describe('R6-1.1 pages/api/cashier/player-boxes.js', () => {
 describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
   beforeEach(() => {
     seedRoom(
-      {},
+      {
+        commander_members: [
+          {
+            id: 'mem-vip-1',
+            venue_id: VENUE_ID,
+            first_name: 'Alice',
+            last_name: 'VIP',
+            phone: '555-0101',
+            email: 'alice@example.invalid',
+            membership_status: 'active',
+            membership_active: true,
+            notes: '',
+          },
+          {
+            id: 'mem-other-venue',
+            venue_id: 999,
+            first_name: 'Cross',
+            last_name: 'Venue',
+            phone: null,
+            email: null,
+            membership_status: 'active',
+            membership_active: true,
+            notes: '',
+          },
+          {
+            id: 'mem-banned-1',
+            venue_id: VENUE_ID,
+            first_name: 'Barry',
+            last_name: 'Banned',
+            phone: null,
+            email: null,
+            membership_status: 'banned',
+            membership_active: false,
+            notes: '',
+          },
+          {
+            id: 'mem-suspended-1',
+            venue_id: VENUE_ID,
+            first_name: 'Sue',
+            last_name: 'Suspended',
+            phone: null,
+            email: null,
+            membership_status: 'suspended',
+            membership_active: false,
+            notes: '',
+          },
+          {
+            id: 'mem-selfex-1',
+            venue_id: VENUE_ID,
+            first_name: 'Sam',
+            last_name: 'Excluded',
+            phone: null,
+            email: null,
+            membership_status: 'active',
+            membership_active: true,
+            notes: '',
+          },
+        ],
+        commander_self_exclusions: [
+          {
+            id: 'ex-1',
+            player_id: 'mem-selfex-1',
+            venue_id: VENUE_ID,
+            exclusion_type: 'self_exclusion',
+            exclusion_status: 'active',
+            scope: 'venue',
+            reason: 'Voluntary Self-Exclusion',
+            expires_at: null,
+            lifted_at: null,
+          },
+        ],
+      },
       {
         marker_config: {
           default_member_limit_usd: 2000,
@@ -445,6 +522,313 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
     expect(withinCap.statusCode).toBe(200);
     expect(withinCap.body.data.marker.member_limit_usd).toBe(1000);
     expect(withinCap.body.data.marker.credit_limit_override).toBe(false);
+  });
+
+  it('matches uppercase MEM-VIP-1 case-insensitively against stored limit and prior outstanding balance', async () => {
+    // Seed an existing $600 open marker under lowercase mem-vip-1
+    harness.db.tables.commander_venue_settings[0].desk_customization.tc_config.player_markers = [
+      {
+        id: 'm-existing-1',
+        venue_id: VENUE_ID,
+        member_id: 'mem-vip-1',
+        player_name: 'Alice VIP',
+        amount_usd: 600,
+        repaid_usd: 0,
+        remaining_usd: 600,
+        status: 'active',
+        repayments: [],
+      },
+    ];
+
+    // Pure helpers also agree case-insensitively
+    expect(
+      resolveServerMarkerLimit(
+        { member_marker_limits: { 'mem-vip-1': 1000 } },
+        'MEM-VIP-1',
+        'Alice VIP'
+      ).serverPolicyLimitUsd
+    ).toBe(1000);
+    expect(
+      findPlayerOutstandingUsd(
+        harness.db.tables.commander_venue_settings[0].desk_customization.tc_config.player_markers,
+        'MEM-VIP-1',
+        'Alice VIP'
+      )
+    ).toBe(600);
+
+    // Requesting $500 more with uppercase MEM-VIP-1 brings projected total to $1,100 > $1,000 cap
+    const blocked = await call(vaultMarkersHandler, {
+      method: 'POST',
+      headers: await staffHeader(CASHIER),
+      body: {
+        venue_id: VENUE_ID,
+        action: 'issue_marker',
+        member_id: 'MEM-VIP-1',
+        player_name: 'Alias Name',
+        member_limit_usd: 5000,
+        requested_amount_usd: 500,
+      },
+    });
+    expect(blocked.statusCode).toBe(403);
+    expect(blocked.body.code).toBe('MANAGER_PIN_REQUIRED');
+
+    // Requesting $300 brings total to $900 <= $1,000 and canonicalizes member_id + player_name
+    const ok = await call(vaultMarkersHandler, {
+      method: 'POST',
+      headers: await staffHeader(CASHIER),
+      body: {
+        venue_id: VENUE_ID,
+        action: 'issue_marker',
+        member_id: 'MEM-VIP-1',
+        player_name: 'Alias Name',
+        member_limit_usd: 5000,
+        requested_amount_usd: 300,
+      },
+    });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body.data.marker.member_id).toBe('mem-vip-1');
+    expect(ok.body.data.marker.player_name).toBe('Alice VIP');
+    expect(ok.body.data.marker.member_limit_usd).toBe(1000);
+    expect(ok.body.data.evaluation.currentOutstandingUsd).toBe(600);
+    expect(ok.body.data.evaluation.newOutstandingUsd).toBe(900);
+  });
+
+  it('rejects fabricated and cross-venue member_id with 404 MEMBER_NOT_FOUND', async () => {
+    const h = await staffHeader(CASHIER);
+
+    const fabricated = await call(vaultMarkersHandler, {
+      method: 'POST',
+      headers: h,
+      body: {
+        venue_id: VENUE_ID,
+        action: 'issue_marker',
+        member_id: 'fake-1',
+        player_name: 'Alice VIP',
+        member_limit_usd: 2000,
+        requested_amount_usd: 500,
+      },
+    });
+    expect(fabricated.statusCode).toBe(404);
+    expect(fabricated.body.code).toBe('MEMBER_NOT_FOUND');
+
+    const crossVenue = await call(vaultMarkersHandler, {
+      method: 'POST',
+      headers: h,
+      body: {
+        venue_id: VENUE_ID,
+        action: 'issue_marker',
+        member_id: 'mem-other-venue',
+        player_name: 'Cross Venue',
+        member_limit_usd: 2000,
+        requested_amount_usd: 500,
+      },
+    });
+    expect(crossVenue.statusCode).toBe(404);
+    expect(crossVenue.body.code).toBe('MEMBER_NOT_FOUND');
+    expect(harness.db.tables.commander_venue_settings[0].desk_customization.tc_config.player_markers).toHaveLength(0);
+  });
+
+  it('enforces stored cap and sums linked + unlinked outstanding balance even when member_id is omitted', async () => {
+    // Seed BOTH a prior linked marker ($400) and a prior unlinked marker ($300) for Alice VIP ($700 total)
+    harness.db.tables.commander_venue_settings[0].desk_customization.tc_config.player_markers = [
+      {
+        id: 'm-linked',
+        venue_id: VENUE_ID,
+        member_id: 'mem-vip-1',
+        player_name: 'Alice VIP',
+        amount_usd: 400,
+        repaid_usd: 0,
+        remaining_usd: 400,
+        status: 'active',
+        repayments: [],
+      },
+      {
+        id: 'm-unlinked',
+        venue_id: VENUE_ID,
+        member_id: null,
+        player_name: 'alice   vip',
+        amount_usd: 300,
+        repaid_usd: 0,
+        remaining_usd: 300,
+        status: 'active',
+        repayments: [],
+      },
+    ];
+
+    // Omitting member_id and requesting $400 -> projected $1,100 > $1,000 stored cap for mem-vip-1!
+    const omittedBlocked = await call(vaultMarkersHandler, {
+      method: 'POST',
+      headers: await staffHeader(CASHIER),
+      body: {
+        venue_id: VENUE_ID,
+        action: 'issue_marker',
+        player_name: '  ALICE  VIP ',
+        member_limit_usd: 5000,
+        requested_amount_usd: 400,
+      },
+    });
+    expect(omittedBlocked.statusCode).toBe(403);
+    expect(omittedBlocked.body.code).toBe('MANAGER_PIN_REQUIRED');
+    expect(omittedBlocked.body.data.server_policy_limit_usd).toBe(1000);
+    expect(omittedBlocked.body.data.evaluation.currentOutstandingUsd).toBe(700);
+
+    // Passing member_id ALSO includes the prior unlinked marker ($400 + $300 = $700)
+    const linkedSumsUnlinked = await call(vaultMarkersHandler, {
+      method: 'POST',
+      headers: await staffHeader(CASHIER),
+      body: {
+        venue_id: VENUE_ID,
+        action: 'issue_marker',
+        member_id: 'mem-vip-1',
+        player_name: 'Alice VIP',
+        member_limit_usd: 1000,
+        requested_amount_usd: 400,
+      },
+    });
+    expect(linkedSumsUnlinked.statusCode).toBe(400);
+    expect(linkedSumsUnlinked.body.code).toBe('CREDIT_LIMIT_EXCEEDED');
+    expect(linkedSumsUnlinked.body.data.evaluation.currentOutstandingUsd).toBe(700);
+
+    // Omitting member_id when member is ONLY known via a prior linked marker still resolves stored ID cap
+    harness.db.tables.commander_venue_settings[0].desk_customization.tc_config.member_marker_limits['mem-prior-only'] = 900;
+    harness.db.tables.commander_venue_settings[0].desk_customization.tc_config.player_markers.push({
+      id: 'm-prior-only',
+      venue_id: VENUE_ID,
+      member_id: 'mem-prior-only',
+      player_name: 'Legacy Patron',
+      amount_usd: 500,
+      repaid_usd: 0,
+      remaining_usd: 500,
+      status: 'active',
+      repayments: [],
+    });
+    const priorLinkedBlocked = await call(vaultMarkersHandler, {
+      method: 'POST',
+      headers: await staffHeader(CASHIER),
+      body: {
+        venue_id: VENUE_ID,
+        action: 'issue_marker',
+        player_name: 'legacy patron',
+        member_limit_usd: 5000,
+        requested_amount_usd: 500, // 500 + 500 = 1000 > 900 cap
+      },
+    });
+    expect(priorLinkedBlocked.statusCode).toBe(403);
+    expect(priorLinkedBlocked.body.code).toBe('MANAGER_PIN_REQUIRED');
+    expect(priorLinkedBlocked.body.data.server_policy_limit_usd).toBe(900);
+  });
+
+  it('refuses banned, suspended, and self-excluded members with 403 and fails closed with 503 when exclusion DB fails', async () => {
+    const h = await staffHeader(CASHIER);
+
+    // Banned member (with member_id)
+    const banned = await call(vaultMarkersHandler, {
+      method: 'POST',
+      headers: h,
+      body: { venue_id: VENUE_ID, action: 'issue_marker', member_id: 'mem-banned-1', player_name: 'Barry Banned', member_limit_usd: 1000, requested_amount_usd: 200 },
+    });
+    expect(banned.statusCode).toBe(403);
+    expect(banned.body.code).toBe('PLAYER_SELF_EXCLUDED');
+
+    // Suspended member (omitting member_id cannot bypass!)
+    const suspendedOmitted = await call(vaultMarkersHandler, {
+      method: 'POST',
+      headers: h,
+      body: { venue_id: VENUE_ID, action: 'issue_marker', player_name: 'sue   suspended', member_limit_usd: 1000, requested_amount_usd: 200 },
+    });
+    expect(suspendedOmitted.statusCode).toBe(403);
+    expect(suspendedOmitted.body.code).toBe('PLAYER_SELF_EXCLUDED');
+
+    // Actively self-excluded in commander_self_exclusions (both with and without member_id)
+    const selfExDirect = await call(vaultMarkersHandler, {
+      method: 'POST',
+      headers: h,
+      body: { venue_id: VENUE_ID, action: 'issue_marker', member_id: 'mem-selfex-1', player_name: 'Sam Excluded', member_limit_usd: 1000, requested_amount_usd: 200 },
+    });
+    expect(selfExDirect.statusCode).toBe(403);
+    expect(selfExDirect.body.code).toBe('PLAYER_SELF_EXCLUDED');
+
+    const selfExOmitted = await call(vaultMarkersHandler, {
+      method: 'POST',
+      headers: h,
+      body: { venue_id: VENUE_ID, action: 'issue_marker', player_name: 'Sam Excluded', member_limit_usd: 1000, requested_amount_usd: 200 },
+    });
+    expect(selfExOmitted.statusCode).toBe(403);
+    expect(selfExOmitted.body.code).toBe('PLAYER_SELF_EXCLUDED');
+
+    // Exclusion DB failure MUST fail closed with 503 EXCLUSION_CHECK_UNAVAILABLE
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    harness.db.failTables.commander_self_exclusions = true;
+    const dbDown = await call(vaultMarkersHandler, {
+      method: 'POST',
+      headers: h,
+      body: { venue_id: VENUE_ID, action: 'issue_marker', member_id: 'mem-vip-1', player_name: 'Alice VIP', member_limit_usd: 1000, requested_amount_usd: 200 },
+    });
+    expect(dbDown.statusCode).toBe(503);
+    expect(dbDown.body.code).toBe('EXCLUSION_CHECK_UNAVAILABLE');
+    expect(warnSpy).toHaveBeenCalled();
+    expect(harness.db.tables.commander_venue_settings[0].desk_customization.tc_config.player_markers).toHaveLength(0);
+  });
+
+  it('isSameStaffPerson fails closed on case-mismatched IDs, cross-field user_id matches, and missing/empty IDs', async () => {
+    // Uppercase vs lowercase ID match
+    expect(isSameStaffPerson({ id: 'MGR-A-R6' }, { staffId: 'mgr-a-r6' })).toBe(true);
+    // Cross-field match: owner session staff.id === pinCheck.userId (different case)
+    expect(
+      isSameStaffPerson(
+        { id: 'User-Owner-42', user_id: null, linked_user_id: null },
+        { staffId: 'staff-row-99', userId: 'user-owner-42', linkedUserId: null }
+      )
+    ).toBe(true);
+    // Cross-field match: staff.linked_user_id === pinCheck.staffId
+    expect(
+      isSameStaffPerson(
+        { id: 'staff-row-1', linked_user_id: 'UID-77' },
+        { staffId: 'uid-77' }
+      )
+    ).toBe(true);
+    // Fail-closed on empty/missing requester or co-signer identity
+    expect(isSameStaffPerson({}, { staffId: 'mgr-b-r6' })).toBe(true);
+    expect(isSameStaffPerson({ id: '   ' }, { staffId: 'mgr-b-r6' })).toBe(true);
+    expect(isSameStaffPerson({ id: 'cashier-r6' }, {})).toBe(true);
+    expect(isSameStaffPerson({ id: 'cashier-r6' }, { staffId: null, userId: '', linkedUserId: undefined })).toBe(true);
+    // Distinct valid identities allowed
+    expect(isSameStaffPerson({ id: 'cashier-r6', user_id: 'u-1' }, { staffId: 'mgr-b-r6', userId: 'u-2' })).toBe(false);
+
+    // End-to-end handler test: owner JWT session (staff.id === user_id) cannot co-sign with own staff PIN row
+    const ownerRow = staffRow('owner-staff-row', VENUE_ID, 'owner', {
+      display_name: 'Owen Owner',
+      pin: '8888',
+      user_id: OWNER_USER_ID.toUpperCase(),
+      linked_user_id: OWNER_USER_ID.toUpperCase(),
+    });
+    harness.db.tables.commander_staff.push(ownerRow);
+    harness.db.tables.commander_subscriptions.push({
+      id: 'sub-own-1',
+      venue_id: VENUE_ID,
+      owner_id: OWNER_USER_ID.toLowerCase(),
+      status: 'active',
+    });
+    // Remove staff-row match on user_id mismatch so Path 2 resolves via subscription with id=OWNER_USER_ID
+    const ownerSession = signStaffSession({
+      user_id: OWNER_USER_ID.toLowerCase(),
+      venue_id: VENUE_ID,
+      role: 'owner',
+    });
+    const res = await call(vaultMarkersHandler, {
+      method: 'POST',
+      headers: { 'x-staff-session': JSON.stringify(ownerSession) },
+      body: {
+        venue_id: VENUE_ID,
+        action: 'issue_marker',
+        player_name: 'High Roller',
+        member_limit_usd: 5000,
+        requested_amount_usd: 3000,
+        manager_pin: '8888',
+      },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.body.code).toBe('CO_SIGNER_IS_REQUESTER');
   });
 
   it('refuses mutating vault/marker writes with 409 DAY_CLOSED when the business day is closed (GET remains 200)', async () => {

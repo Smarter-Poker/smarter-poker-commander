@@ -34,6 +34,11 @@ import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
 import { refuseIfDayClosed } from '../../../src/lib/commander/closedDayGuard';
+import {
+  evaluateMemberExclusionRecord,
+  checkPlayerSelfExclusion,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../src/lib/commander/selfExclusionGuard';
 
 const MAX_DROP_RECONCILIATIONS = 200;
 const MAX_PLAYER_MARKERS = 500;
@@ -54,6 +59,22 @@ function parsePolicyLimit(raw) {
   return roundMoney(Math.min(n, MAX_MARKER_AMOUNT_USD));
 }
 
+const MEMBER_SELECT_COLUMNS =
+  'id, venue_id, first_name, last_name, phone, email, membership_status, membership_active, notes';
+
+function normalizeLookupName(value) {
+  return String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function normalizeIdentityToken(value) {
+  if (value === undefined || value === null) return '';
+  return String(value).trim().toLowerCase();
+}
+
+function escapeIlikeLiteral(value) {
+  return String(value || '').replace(/[\\%_]/g, '\\$&');
+}
+
 function lookupMemberStoredLimit(tcConfig, memberId, playerName) {
   const maps = [
     tcConfig?.member_marker_limits,
@@ -61,17 +82,21 @@ function lookupMemberStoredLimit(tcConfig, memberId, playerName) {
     tcConfig?.marker_config?.member_limits,
   ].filter((m) => m && typeof m === 'object' && !Array.isArray(m));
 
-  const cleanMemberId = memberId ? String(memberId).trim() : '';
-  const cleanName = String(playerName || '').trim().toLowerCase();
+  const cleanMemberId = normalizeIdentityToken(memberId);
+  const cleanName = normalizeLookupName(playerName);
 
   for (const limitMap of maps) {
-    if (cleanMemberId && Object.prototype.hasOwnProperty.call(limitMap, cleanMemberId)) {
-      const parsed = parsePolicyLimit(limitMap[cleanMemberId]);
-      if (parsed !== null) return parsed;
+    if (cleanMemberId) {
+      for (const [k, v] of Object.entries(limitMap)) {
+        if (normalizeIdentityToken(k) === cleanMemberId) {
+          const parsed = parsePolicyLimit(v);
+          if (parsed !== null) return parsed;
+        }
+      }
     }
     if (cleanName) {
       for (const [k, v] of Object.entries(limitMap)) {
-        if (String(k || '').trim().toLowerCase() === cleanName) {
+        if (normalizeLookupName(k) === cleanName) {
           const parsed = parsePolicyLimit(v);
           if (parsed !== null) return parsed;
         }
@@ -121,17 +146,250 @@ export function resolveServerMarkerLimit(tcConfig, memberId, playerName) {
   };
 }
 
-function isSameStaffPerson(staff, pinCheck) {
-  if (!staff || !pinCheck) return false;
-  if (pinCheck.staffId && staff.id && String(pinCheck.staffId) === String(staff.id)) {
+/**
+ * Fail-closed, case-insensitive dual-custody identity check.
+ * Returns true (same person / unverifiable -> refuse) if either requester or
+ * co-signer lacks a verifiable identity token or if any normalized identity
+ * token overlaps between them.
+ */
+export function isSameStaffPerson(staff, pinCheck) {
+  const reqIds = new Set(
+    [staff?.id, staff?.user_id, staff?.linked_user_id]
+      .map(normalizeIdentityToken)
+      .filter(Boolean)
+  );
+  const coIds = new Set(
+    [pinCheck?.staffId, pinCheck?.userId, pinCheck?.linkedUserId]
+      .map(normalizeIdentityToken)
+      .filter(Boolean)
+  );
+
+  if (reqIds.size === 0 || coIds.size === 0) {
     return true;
   }
-  const requesterUserIds = new Set(
-    [staff.user_id, staff.linked_user_id].filter(Boolean).map(String)
-  );
-  if (pinCheck.userId && requesterUserIds.has(String(pinCheck.userId))) return true;
-  if (pinCheck.linkedUserId && requesterUserIds.has(String(pinCheck.linkedUserId))) return true;
+
+  for (const id of reqIds) {
+    if (coIds.has(id)) return true;
+  }
   return false;
+}
+
+async function fetchVenueMemberById(supabase, venueId, rawId) {
+  const cleanId = String(rawId || '').trim();
+  if (!cleanId) return { member: null, error: null, invalidSyntax: false };
+
+  let { data: memberRow, error: memberErr } = await supabase
+    .from('commander_members')
+    .select(MEMBER_SELECT_COLUMNS)
+    .eq('venue_id', venueId)
+    .eq('id', cleanId)
+    .maybeSingle();
+
+  if (memberErr) {
+    if (String(memberErr.code || '') === '22P02') {
+      return { member: null, error: null, invalidSyntax: true };
+    }
+    return { member: null, error: memberErr, invalidSyntax: false };
+  }
+
+  if (!memberRow && cleanId !== cleanId.toLowerCase()) {
+    const lowerRes = await supabase
+      .from('commander_members')
+      .select(MEMBER_SELECT_COLUMNS)
+      .eq('venue_id', venueId)
+      .eq('id', cleanId.toLowerCase())
+      .maybeSingle();
+    if (lowerRes.error) {
+      if (String(lowerRes.error.code || '') === '22P02') {
+        return { member: null, error: null, invalidSyntax: true };
+      }
+      return { member: null, error: lowerRes.error, invalidSyntax: false };
+    }
+    memberRow = lowerRes.data;
+  }
+
+  return { member: memberRow || null, error: null, invalidSyntax: false };
+}
+
+async function findVenueMemberByName(supabase, venueId, playerName) {
+  const cleanName = String(playerName || '').trim().replace(/\s+/g, ' ');
+  const targetNorm = normalizeLookupName(cleanName);
+  if (!targetNorm) return { member: null, error: null };
+
+  const parts = cleanName.split(' ').filter(Boolean);
+  let query = supabase
+    .from('commander_members')
+    .select(MEMBER_SELECT_COLUMNS)
+    .eq('venue_id', venueId);
+
+  if (parts.length >= 2) {
+    query = query
+      .ilike('first_name', escapeIlikeLiteral(parts[0]))
+      .ilike('last_name', escapeIlikeLiteral(parts.slice(1).join(' ')));
+  } else {
+    query = query.ilike('first_name', escapeIlikeLiteral(parts[0]));
+  }
+
+  const { data: rows, error } = await query.limit(10);
+  if (error) return { member: null, error };
+
+  const matchRows = (list) =>
+    (list || []).find((m) => {
+      const full = [m?.first_name, m?.last_name].filter(Boolean).join(' ');
+      return normalizeLookupName(full) === targetNorm;
+    });
+
+  let exact = matchRows(rows);
+  if (!exact && parts.length > 2) {
+    const { data: altRows, error: altErr } = await supabase
+      .from('commander_members')
+      .select(MEMBER_SELECT_COLUMNS)
+      .eq('venue_id', venueId)
+      .ilike('first_name', escapeIlikeLiteral(parts.slice(0, -1).join(' ')))
+      .ilike('last_name', escapeIlikeLiteral(parts[parts.length - 1]))
+      .limit(10);
+    if (altErr) return { member: null, error: altErr };
+    exact = matchRows(altRows);
+  }
+  return { member: exact || null, error: null };
+}
+
+/**
+ * Resolves and validates the patron for marker issuance:
+ *  - Explicit member_id MUST exist in `commander_members` at `venueId` (404 otherwise; 503 on DB error).
+ *  - Omitted member_id resolves any matching venue member by normalized name or prior venue marker
+ *    member_id so omitting member_id can NEVER bypass stored caps or self-exclusion.
+ *  - Enforces member status (`banned`/`suspended`/`self_excluded`) and `commander_self_exclusions`
+ *    (403 if excluded; fail-closed 503 if exclusion check is unavailable).
+ */
+async function resolveAndCheckMarkerPatron(supabase, { venueId, rawMemberId, rawPlayerName, existingMarkers }) {
+  const cleanRawMemberId = rawMemberId !== undefined && rawMemberId !== null
+    ? String(rawMemberId).trim()
+    : '';
+  let memberRow = null;
+  let canonicalMemberId = null;
+  let canonicalPlayerName = rawPlayerName;
+
+  if (cleanRawMemberId) {
+    const lookup = await fetchVenueMemberById(supabase, venueId, cleanRawMemberId);
+    if (lookup.error) {
+      console.error('[Vault Markers] Member lookup error:', lookup.error.message || lookup.error);
+      return {
+        error: {
+          status: 503,
+          code: 'MEMBER_LOOKUP_UNAVAILABLE',
+          message: 'Could Not Verify Member Record - Please Try Again',
+        },
+      };
+    }
+    if (!lookup.member) {
+      return {
+        error: {
+          status: 404,
+          code: 'MEMBER_NOT_FOUND',
+          message: 'Member Not Found At This Venue',
+        },
+      };
+    }
+    memberRow = lookup.member;
+    canonicalMemberId = String(memberRow.id);
+    const fullName = [memberRow.first_name, memberRow.last_name].filter(Boolean).join(' ').trim();
+    if (fullName) canonicalPlayerName = fullName.slice(0, 120);
+  } else {
+    const byName = await findVenueMemberByName(supabase, venueId, rawPlayerName);
+    if (byName.error) {
+      console.error('[Vault Markers] Member name lookup error:', byName.error.message || byName.error);
+      return {
+        error: {
+          status: 503,
+          code: 'MEMBER_LOOKUP_UNAVAILABLE',
+          message: 'Could Not Verify Member Record - Please Try Again',
+        },
+      };
+    }
+    if (byName.member) {
+      memberRow = byName.member;
+      canonicalMemberId = String(memberRow.id);
+      const fullName = [memberRow.first_name, memberRow.last_name].filter(Boolean).join(' ').trim();
+      if (fullName) canonicalPlayerName = fullName.slice(0, 120);
+    } else {
+      // Check prior venue markers for this normalized player_name carrying a member_id
+      const targetNorm = normalizeLookupName(rawPlayerName);
+      const priorLinked = (Array.isArray(existingMarkers) ? existingMarkers : []).find(
+        (m) => m && m.member_id && normalizeLookupName(m.player_name) === targetNorm
+      );
+      if (priorLinked?.member_id) {
+        const linkedId = String(priorLinked.member_id).trim();
+        const linkedLookup = await fetchVenueMemberById(supabase, venueId, linkedId);
+        if (linkedLookup.error) {
+          console.error('[Vault Markers] Linked member lookup error:', linkedLookup.error.message || linkedLookup.error);
+          return {
+            error: {
+              status: 503,
+              code: 'MEMBER_LOOKUP_UNAVAILABLE',
+              message: 'Could Not Verify Member Record - Please Try Again',
+            },
+          };
+        }
+        if (linkedLookup.member) {
+          memberRow = linkedLookup.member;
+          canonicalMemberId = String(memberRow.id);
+          const fullName = [memberRow.first_name, memberRow.last_name].filter(Boolean).join(' ').trim();
+          if (fullName) canonicalPlayerName = fullName.slice(0, 120);
+        } else {
+          canonicalMemberId = linkedId;
+        }
+      }
+    }
+  }
+
+  if (memberRow) {
+    const memberVerdict = evaluateMemberExclusionRecord({ member: memberRow });
+    if (memberVerdict.excluded) {
+      return {
+        error: {
+          status: 403,
+          code: 'PLAYER_SELF_EXCLUDED',
+          message: memberVerdict.reason || 'Player Is Excluded From Marker Issuance',
+        },
+      };
+    }
+  }
+
+  if (canonicalMemberId || memberRow?.phone || memberRow?.email) {
+    const exclusionVerdict = await checkPlayerSelfExclusion(supabase, {
+      venueId,
+      playerId: canonicalMemberId || null,
+      memberId: canonicalMemberId || null,
+      playerPhone: memberRow?.phone || null,
+      playerEmail: memberRow?.email || null,
+    });
+    if (exclusionVerdict.excluded) {
+      return {
+        error: {
+          status: 403,
+          code: 'PLAYER_SELF_EXCLUDED',
+          message: exclusionVerdict.reason || 'Active Self-Exclusion On File',
+        },
+      };
+    }
+    if (exclusionVerdict.unavailable) {
+      return {
+        error: {
+          status: 503,
+          code: 'EXCLUSION_CHECK_UNAVAILABLE',
+          message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+        },
+      };
+    }
+  }
+
+  return {
+    memberRow,
+    canonicalMemberId,
+    canonicalPlayerName,
+    error: null,
+  };
 }
 
 function isOpenMarker(m) {
@@ -336,9 +594,13 @@ async function logVaultAudit(
   }
 }
 
-function findPlayerOutstandingUsd(markers, memberId, playerName) {
-  const cleanMemberId = memberId ? String(memberId).trim() : '';
-  const cleanName = String(playerName || '').trim().toLowerCase();
+export function findPlayerOutstandingUsd(markers, memberId, playerName, extraNames = []) {
+  const cleanMemberId = normalizeIdentityToken(memberId);
+  const nameCandidates = new Set(
+    [playerName, ...(Array.isArray(extraNames) ? extraNames : [])]
+      .map(normalizeLookupName)
+      .filter(Boolean)
+  );
   let sum = 0;
 
   for (const m of markers) {
@@ -350,10 +612,17 @@ function findPlayerOutstandingUsd(markers, memberId, playerName) {
     const remaining = roundMoney(Number(m.remaining_usd ?? 0));
     if (remaining <= 0) continue;
 
-    const matchesMember = cleanMemberId && m.member_id && String(m.member_id).trim() === cleanMemberId;
-    const matchesName = cleanName && String(m.player_name || '').trim().toLowerCase() === cleanName;
+    const markerMemberId = normalizeIdentityToken(m.member_id);
+    const markerName = normalizeLookupName(m.player_name);
 
-    if (matchesMember || (!cleanMemberId && matchesName)) {
+    const matchesMember = Boolean(cleanMemberId && markerMemberId && markerMemberId === cleanMemberId);
+    const matchesName = Boolean(markerName && nameCandidates.has(markerName));
+
+    // Include matching canonical member_id (case-insensitive), plus:
+    //  - any unlinked marker (!markerMemberId) matching normalized player name, OR
+    //  - when cleanMemberId is empty, any marker matching normalized player name
+    //    regardless of whether the prior marker carried a member_id.
+    if (matchesMember || (matchesName && (!cleanMemberId || !markerMemberId))) {
       sum = roundMoney(sum + remaining);
     }
   }
@@ -721,15 +990,15 @@ export default async function handler(req, res) {
         marker_ageing: markerAgeing,
       };
     } else if (action === 'issue_marker') {
-      const playerName = String(body.player_name ?? body.playerName ?? '').trim().slice(0, 120);
-      if (!playerName) {
+      const rawPlayerName = String(body.player_name ?? body.playerName ?? '').trim().slice(0, 120);
+      if (!rawPlayerName) {
         return res.status(400).json({
           success: false,
           error: 'Player Name Required',
         });
       }
 
-      const memberId = body.member_id ?? body.memberId ?? null;
+      const rawMemberId = body.member_id ?? body.memberId ?? null;
       const hasClientLimit =
         body.member_limit_usd !== undefined || body.memberLimitUsd !== undefined;
       const rawClientLimit = hasClientLimit
@@ -759,6 +1028,26 @@ export default async function handler(req, res) {
           error: 'The Room Has Reached Its Open Marker Limit, Settle Markers Before Issuing More',
         });
       }
+
+      // R6-1: Validate supplied member_id against commander_members scoped to venue_id,
+      // resolve canonical member_id/name even when omitted, and fail-closed on banned,
+      // suspended, self-excluded, or unreadable responsible-gaming status.
+      const patronCheck = await resolveAndCheckMarkerPatron(supabase, {
+        venueId: venue_id,
+        rawMemberId,
+        rawPlayerName,
+        existingMarkers: nextMarkers,
+      });
+      if (patronCheck.error) {
+        return res.status(patronCheck.error.status).json({
+          success: false,
+          code: patronCheck.error.code,
+          error: patronCheck.error.message,
+        });
+      }
+      const memberId = patronCheck.canonicalMemberId;
+      const playerName = patronCheck.canonicalPlayerName;
+
       // 2026-12-08 (wave 2): the amount above which a manager PIN is needed
       // came from the request, so it could be raised past any marker. A
       // request may only lower it below the platform threshold.
@@ -771,7 +1060,12 @@ export default async function handler(req, res) {
           ? Math.min(requestedSignoffThresholdUsd, DEFAULT_MARKER_DUAL_SIGNOFF_USD)
           : DEFAULT_MARKER_DUAL_SIGNOFF_USD;
 
-      const ledgerOutstandingUsd = findPlayerOutstandingUsd(nextMarkers, memberId, playerName);
+      const ledgerOutstandingUsd = findPlayerOutstandingUsd(
+        nextMarkers,
+        memberId,
+        playerName,
+        rawPlayerName !== playerName ? [rawPlayerName] : []
+      );
       const explicitOutstanding = Number(
         body.current_outstanding_usd ?? body.currentOutstandingUsd
       );
