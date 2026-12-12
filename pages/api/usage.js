@@ -16,6 +16,7 @@ import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../src/lib/commander/pagedRead';
 import { USAGE_ACTION, VISIT_ACTION, isVisitTrackedScreen, normalizeScreenPath, summarizeScreenUsage, summarizeScreenVisits } from '../../src/lib/commander/screenUsage';
 
 let _supabase;
@@ -60,22 +61,27 @@ export default async function handler(req, res) {
       if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
       const days = Math.min(90, Math.max(1, parseInt(req.query.days, 10) || 30));
       const since = new Date(Date.now() - days * 86400000).toISOString();
-      const { data, error } = await getSupabase()
-        .from('commander_system_log')
-        .select('details')
-        .eq('venue_id', venueId)
-        .eq('action', USAGE_ACTION)
-        .gte('created_at', since)
-        .limit(5000);
-      if (error) throw error;
-      const { data: visitRows, error: visitError } = await getSupabase()
-        .from('commander_system_log')
-        .select('details, created_at')
-        .eq('venue_id', venueId)
-        .eq('action', VISIT_ACTION)
-        .gte('created_at', since)
-        .limit(5000);
-      if (visitError) throw visitError;
+      const sb = getSupabase();
+      const [{ rows: data }, { rows: visitRows }] = await Promise.all([
+        readAllPages(
+          () => sb
+            .from('commander_system_log')
+            .select('id, details')
+            .eq('venue_id', venueId)
+            .eq('action', USAGE_ACTION)
+            .gte('created_at', since),
+          { maxRows: 50000 }
+        ),
+        readAllPages(
+          () => sb
+            .from('commander_system_log')
+            .select('id, details, created_at')
+            .eq('venue_id', venueId)
+            .eq('action', VISIT_ACTION)
+            .gte('created_at', since),
+          { maxRows: 50000 }
+        ),
+      ]);
       return res.status(200).json({ success: true, data: { days, screens: summarizeScreenUsage(data || []), visits: summarizeScreenVisits(visitRows || []) } });
     }
 

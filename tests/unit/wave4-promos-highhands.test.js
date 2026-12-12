@@ -180,10 +180,11 @@ function loadHighHandsHelpers() {
 }
 
 function loadPromotionsHelpers() {
-  const src = readSource('pages/commander/promotions.js');
-  const start = src.indexOf('const HAND_RANKS = [');
-  const end = src.indexOf('function extractError(');
-  const snippet = src.slice(start, end).replace(/export function /g, 'function ');
+  // Moved out of the page with the tab split (2026-12-11); the page re-exports them.
+  const src = readSource('src/components/commander/promotions/tabs/promotionsShared.js');
+  const start = src.indexOf('export const HAND_RANKS = [');
+  const end = src.indexOf('export function extractError(');
+  const snippet = src.slice(start, end).replace(/export function /g, 'function ').replace(/export const /g, 'const ');
   const factory = new Function(`${snippet}\nreturn { isPromoActive, formatHandRankLabel };`);
   return factory();
 }

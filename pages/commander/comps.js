@@ -55,6 +55,7 @@ import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/ap
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import { playSuccess } from '../../src/lib/commander/soundEngine';
 import { cashTimeMinutes, compLogSign, unitLabelForRateType } from '../../src/lib/commander/compRules';
+import { describeRate, gameLabel } from '../../src/lib/commander/compRateRules';
 
 const COMP_ROLES = ['owner', 'manager', 'dualrate'];
 
@@ -103,9 +104,10 @@ const RATE_TYPE_OPTIONS = [
   { key: 'hourly', label: 'Hourly' },
   { key: 'session', label: 'Per Session' },
   { key: 'tournament', label: 'Tournament' },
-  { key: 'tier', label: 'VIP Tier' },
-  { key: 'bonus', label: 'Bonus' },
 ];
+// 'tier' and 'bonus' were offered here but the database only accepts hourly,
+// buyin, session, tournament and manual, so saving them always failed
+// (found 2026-12-11). A saved rate of another type still shows its stored label.
 
 const EMPTY_RATE_FORM = {
   id: null,
@@ -160,9 +162,9 @@ function formatDurationMinutes(totalMins) {
   return h > 0 ? `${h}h${mins > 0 ? ` ${mins}m` : ''}` : `${mins}m`;
 }
 
-// In-page "?" help (2026-12-11). Says what each tab does today, including
-// what the rate multipliers do not do yet: no comp-earning path in this
-// repository reads them (docs/changelog/2026-12-11-promo-displays-crosscutting.md).
+// In-page "?" help (2026-12-11). Says what each tab does today. The earning
+// rule is src/lib/commander/compRateRules.js
+// (docs/changelog/2026-12-11-comp-rates-applied.md).
 const COMPS_HELP_STEPS = [
   {
     title: 'Dashboard',
@@ -173,12 +175,28 @@ const COMPS_HELP_STEPS = [
     body: 'Issue Comp Adds To A Member Balance With A Manager PIN. Redeem Spends A Balance On A Voucher Or Table Time. Every Award And Redemption Lands In The Comp Log.',
   },
   {
-    title: 'Auto Rake-Back',
-    body: 'When A Seat Timer Or Dealer Session Ends, The Member Earns The Room Auto Rake-Back Rate Per Hour Played. That Hourly Rate Is The Only Rate Applied Automatically.',
+    title: 'Hourly Rates',
+    body: 'When A Seat Timer Or Dealer Session Ends, The Member Earns Under The One Active Hourly Rate That Fits The Table: Its Game Is In The Rate\'s Game Types (Or The Rate Has None), Its Stakes Are At Or Above Min Stakes, And The Session Is Long Enough. When Several Fit, The Highest Min Stakes Wins, Then A Rate Naming Games, Then The Default For Type, Then The Oldest. Earned = Hours × Comp Value × Multiplier.',
   },
   {
-    title: 'Rates And Multipliers',
-    body: 'Rates Stores Your Earn Rules, Including Weekday, Weekend, Happy Hour And VIP Multipliers. The Multipliers Are Saved With Each Rate But Are Not Yet Applied When Comps Are Earned.',
+    title: 'Auto Rake-Back',
+    body: 'The Room Auto Rake-Back Rate Is The Floor: A Session Earns Whichever Is Higher, The Matching Hourly Rate Or The Auto Rake-Back Rate, So A Rate Can Raise What A Player Earns But Never Lower It. With No Matching Rate, Rake-Back Pays Exactly As Before. A Session Is Paid Once, Never Both.',
+  },
+  {
+    title: 'Per Session Rates',
+    body: 'A Per Session Rate That Fits The Table Pays Its Comp Value Once For Each Finished Session, On Top Of The Hourly Award.',
+  },
+  {
+    title: 'Multipliers',
+    body: 'One Multiplier Applies, Never Several: The Largest Of The Weekday Or Weekend Multiplier (By The Room\'s Local Day The Session Started; Saturday And Sunday Are The Weekend) And, For A Legacy VIP Access Member, The VIP Multiplier. The Happy Hour Multiplier Is Saved But Not Applied, Because The Room Does Not Store Happy Hour Times.',
+  },
+  {
+    title: 'Tournament Rates',
+    body: 'Tournament Rates Are Saved But Not Paid Automatically Yet. Award Tournament Comps With Issue Comp.',
+  },
+  {
+    title: 'Why A Comp Was Paid',
+    body: 'Every Automatic Award Names The Rate, Hours, Value And Multiplier In The Comp Log And On The Member\'s Comp History, For Example: Hourly Rate: NLH 1/2 · 3.5 Hr × $1.00 × 1.5 Weekend.',
   },
 ];
 
@@ -2073,7 +2091,7 @@ export default function CompSystem() {
                     </div>
                     <div>
                       <p className="text-base font-bold text-white">Default Auto Rake-Back</p>
-                      <p className="text-[13px] text-[#BDD0E2]">Players Earn Comps Per Hour Of Play Based On Active Table Rate</p>
+                      <p className="text-[13px] text-[#BDD0E2]">Paid Per Hour Of Play When No Active Hourly Rate Below Fits The Table</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-3">
@@ -2127,12 +2145,27 @@ export default function CompSystem() {
                               </span>
                             </div>
                             <p className="text-xs text-[#93A9C0] mt-1">
-                              {(RATE_TYPE_OPTIONS.find(o => o.key === r.rate_type)?.label) || 'Hourly'}
-                              {Array.isArray(r.game_types) && r.game_types.length > 0 ? ` · ${r.game_types.join(', ')}` : ''}
+                              {(RATE_TYPE_OPTIONS.find(o => o.key === r.rate_type)?.label) || (r.rate_type ? String(r.rate_type).replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : 'Hourly')}
+                              {Array.isArray(r.game_types) && r.game_types.length > 0 ? ` · ${r.game_types.map(gameLabel).join(', ')}` : ''}
                               {r.min_stakes ? ` · Min ${r.min_stakes}` : ''}
                               {Number(r.weekend_multiplier) > 1 ? ` · Weekend ${r.weekend_multiplier}x` : ''}
                               {Number(r.vip_multiplier) > 1 ? ` · VIP ${r.vip_multiplier}x` : ''}
                             </p>
+                            {(() => {
+                              const use = describeRate(r, compRates, { autoCompRate });
+                              return (
+                                <div className="mt-1.5 space-y-0.5" data-testid="comp-rate-usage">
+                                  <p className="text-xs text-[#BDD0E2]">
+                                    <span className={`font-semibold ${use.applied ? 'text-[#5AA9FF]' : 'text-[#93A9C0]'}`}>
+                                      {use.applied ? 'In Use For: ' : 'Not In Use: '}
+                                    </span>
+                                    {use.usedFor}
+                                    {use.shadowedBy ? ` · Same Tables Earn Under ${use.shadowedBy.name || 'Another Rate'}` : ''}
+                                  </p>
+                                  <p className="text-xs text-[#93A9C0]">{use.example}</p>
+                                </div>
+                              );
+                            })()}
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
                             <span className="text-base font-bold text-[#86DAFF] font-mono mr-2">

@@ -11,18 +11,17 @@ import { openPinGate, sendPinRefusal } from '../../src/lib/commander/pinGuessBud
 import { logAudit } from '../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
-import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
+import { businessDateKey, isDateKey } from '../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
 import { parseBreakMeta, encodeNotesWithBreak, computeNetHoursWorked } from './time-clock';
 import { releaseAllTableSeatsForVenue } from '../../src/lib/commander/tableSeatMirror';
 import { noteWrite } from '../../src/lib/commander/writeGuard';
 import { captureRoomSnapshot, findRestorableSnapshot, restoreRoomSnapshot, summarizeSnapshot, SNAPSHOT_ACTION } from '../../src/lib/commander/roomSnapshot';
-import { tournamentMoney, TOURNAMENT_MONEY_COLUMNS, TOURNAMENT_ENTRY_MONEY_COLUMNS } from '../../src/lib/commander/tournamentMoney';
-import { isCompAwardReversal } from '../../src/lib/commander/compVoids';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
-import { buildCageZReport, openingBankForDay, readCageTransactions, roundMoney } from '../../src/lib/commander/cageReport';
+import { buildCageZReport, openingBankForDay, roundMoney } from '../../src/lib/commander/cageReport';
 export { buildCageZReport, openingBankForDay };
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { computeDayMoneySummary } from '../../src/lib/commander/dayMoneySummary';
 import { resolveApprovingStaff } from '../../src/lib/commander/dualCustody';
 import { sendDailyReportsAfterClose } from '../../src/lib/commander/scheduledReports';
 import { readRoomBlockers, describeRoomBlockers, ROOM_NOT_CLEAR, ROOM_STATE_UNAVAILABLE } from '../../src/lib/commander/roomClear';
@@ -792,38 +791,23 @@ async function listCloses(req, res, staff) {
     };
 
     if (include_summary === '1' || include_summary === 'true') {
-      const range = businessDayRange(todayKey, timeZone, rolloverHour);
+      // The money half (cage, tournament fees, comps net of reversals) is the
+      // shared src/lib/commander/dayMoneySummary.js, which the accounting
+      // journal post route also uses, so both read one figure for one day.
       const [
-        cashRows,
-        tourneysTodayRes,
+        money,
         activeTourneysRes,
-        compsRes,
         clockOpenRes,
         floorCallsRes,
         handoffsRes,
-        settingsRes,
       ] = await Promise.all([
-        readCageTransactions(supabase, venueId, range),
-        supabase
-          .from('commander_tournaments')
-          .select(TOURNAMENT_MONEY_COLUMNS)
-          .eq('venue_id', venueId)
-          .gte('scheduled_start', range.start)
-          .lt('scheduled_start', range.end)
-          .limit(100),
+        computeDayMoneySummary(supabase, venueId, todayKey, { timeZone, rolloverHour }),
         supabase
           .from('commander_tournaments')
           .select('id, name, status')
           .eq('venue_id', venueId)
           .in('status', ['registration', 'running', 'paused', 'final_table'])
           .limit(50),
-        supabase
-          .from('commander_member_comp_log')
-          .select('type, amount, created_at')
-          .eq('venue_id', venueId)
-          .gte('created_at', range.start)
-          .lt('created_at', range.end)
-          .limit(2000),
         supabase
           .from('commander_time_clock')
           .select('id, staff_id, clock_in')
@@ -842,65 +826,19 @@ async function listCloses(req, res, staff) {
           .eq('venue_id', venueId)
           .eq('status', 'pending')
           .limit(50),
-        supabase
-          .from('commander_venue_settings')
-          .select('room_open, desk_customization')
-          .eq('venue_id', venueId)
-          .maybeSingle(),
       ]);
 
       for (const [label, qRes] of [
-        ['tournaments', tourneysTodayRes],
         ['active_tournaments', activeTourneysRes],
-        ['comps', compsRes],
         ['time_clock', clockOpenRes],
         ['floor_calls', floorCallsRes],
         ['handoffs', handoffsRes],
-        ['settings', settingsRes],
       ]) {
         if (qRes?.error) {
           console.warn(`[close-day] ${label} query error:`, qRes.error.message || qRes.error);
           throw qRes.error;
         }
       }
-
-      const openingBank = openingBankForDay(settingsRes.data, todayKey);
-      const cage = buildCageZReport(cashRows, openingBank ?? 0);
-      cage.opening_bank_recorded = openingBank !== null;
-
-      // Tournament fees & buy-ins (PIN-safe)
-      const todayTourneys = tourneysTodayRes.data || [];
-      let tournamentFees = 0;
-      let tournamentBuyins = 0;
-      let tournamentEntries = 0;
-      // One shared rule for tournament money (src/lib/commander/tournamentMoney.js)
-      // so Close Day and every report give the same figure for the same day.
-      let tournamentsRun = 0;
-      if (todayTourneys.length > 0) {
-        const tIds = todayTourneys.map((t) => t.id);
-        const { data: entries, error: entriesErr } = await supabase
-          .from('commander_tournament_entries')
-          .select(TOURNAMENT_ENTRY_MONEY_COLUMNS)
-          .in('tournament_id', tIds)
-          .limit(5000);
-        if (entriesErr) throw entriesErr;
-        const tm = tournamentMoney(todayTourneys, entries || []);
-        tournamentEntries = tm.entries;
-        tournamentBuyins = tm.prize_pools;
-        tournamentFees = tm.fees;
-        tournamentsRun = tm.events_run;
-      }
-
-      const compRows = compsRes.data || [];
-      const compAwards = compRows.filter((c) => c.type === 'award' || c.type === 'auto_hourly' || !c.type);
-      const compVoids = compRows.filter((c) => isCompAwardReversal(c));
-      const compsAwarded = roundMoney(
-        Math.max(
-          0,
-          compAwards.reduce((s, c) => s + Math.abs(Number(c.amount) || 0), 0) -
-          compVoids.reduce((s, c) => s + Math.abs(Number(c.amount) || 0), 0)
-        )
-      );
 
       // Enrich clocked-in staff names (real column is display_name, not name)
       const openClocks = clockOpenRes.data || [];
@@ -928,18 +866,9 @@ async function listCloses(req, res, staff) {
       }));
 
       payload.summary = {
-        room_open: settingsRes.data?.room_open ?? false,
-        cage,
-        revenue: {
-          time_revenue: cage.total_time_sales,
-          membership_revenue: cage.total_memberships,
-          tournament_fees: roundMoney(tournamentFees),
-          tournament_buyins: roundMoney(tournamentBuyins),
-          tournament_entries: tournamentEntries,
-          tournaments_run: tournamentsRun,
-          comps_awarded: compsAwarded,
-          total_revenue: roundMoney(cage.total_time_sales + cage.total_memberships + tournamentFees),
-        },
+        room_open: money.room_open,
+        cage: money.cage,
+        revenue: money.revenue,
         readiness: {
           active_tournaments: activeTourneysRes.data || [],
           clocked_in_staff: clockedInStaff,

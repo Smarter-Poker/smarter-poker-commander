@@ -20,7 +20,15 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
         select: (cols) => { q.cols = cols; return chain; },
         eq: (k, v) => { q.filters[k] = v; return chain; },
         gte: (k, v) => { q.filters[`${k}>=`] = v; return chain; },
-        limit: async () => { state.selects.push(q); return { data: state.rows[q.filters.action] || [], error: null }; },
+        gt: (k, v) => { q.filters[`${k}>`] = v; return chain; },
+        order: () => chain,
+        limit: async (n) => {
+          state.selects.push(q);
+          let rows = state.rows[q.filters.action] || [];
+          if (q.filters['id>'] !== undefined) rows = rows.filter((r) => r.id > q.filters['id>']);
+          const cap = Math.min(Number(n) || 1000, 1000);
+          return { data: rows.slice(0, cap), error: null };
+        },
       };
       return chain;
     },
@@ -110,10 +118,10 @@ describe('POST /api/commander/usage with visit', () => {
 
 describe('GET /api/commander/usage', () => {
   it('returns the visit count beside the ranked screens', async () => {
-    state.rows.screen_view = [{ details: { screen: '/commander/floor' } }];
+    state.rows.screen_view = [{ id: 1, details: { screen: '/commander/floor' } }];
     state.rows.screen_visit = [
-      { details: { screen: '/commander/marketplace' }, created_at: '2026-12-11T09:00:00Z' },
-      { details: { screen: '/commander/marketplace' }, created_at: '2026-12-11T10:00:00Z' },
+      { id: 1, details: { screen: '/commander/marketplace' }, created_at: '2026-12-11T09:00:00Z' },
+      { id: 2, details: { screen: '/commander/marketplace' }, created_at: '2026-12-11T10:00:00Z' },
     ];
     const res = mockRes();
     await handler({ method: 'GET', headers: {}, query: { venue_id: '7', days: '30' } }, res);
@@ -127,6 +135,19 @@ describe('GET /api/commander/usage', () => {
     await handler({ method: 'GET', headers: {}, query: { venue_id: '8' } }, res);
     expect(res.statusCode).toBe(403);
     expect(state.selects).toEqual([]);
+  });
+  it('pages past the 1,000-row PostgREST cap for both screen views and Marketplace visits', async () => {
+    state.rows.screen_view = Array.from({ length: 1205 }, (_, i) => ({ id: i + 1, details: { screen: '/commander/floor' } }));
+    state.rows.screen_visit = Array.from({ length: 1050 }, (_, i) => ({
+      id: i + 1,
+      details: { screen: '/commander/marketplace' },
+      created_at: `2026-12-11T10:00:${String(i % 60).padStart(2, '0')}Z`,
+    }));
+    const res = mockRes();
+    await handler({ method: 'GET', headers: {}, query: { venue_id: '7', days: '30' } }, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.screens).toEqual([{ screen: '/commander/floor', opens: 1205 }]);
+    expect(res.body.data.visits[0].visits).toBe(1050);
   });
 });
 

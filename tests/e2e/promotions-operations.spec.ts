@@ -225,3 +225,81 @@ test('Analytics tab shows promotion results as plain numbers', async ({ page, ba
   await page.getByTestId('promotion-results').scrollIntoViewIfNeeded();
   await shot(page, 'promotion-results');
 });
+
+// 2026-12-11 (lane wt-jackpot): progressive jackpot money rows.
+test('Ledger tab lists a progressive jackpot drop by name and says earlier drops are not itemized', async ({ page, baseURL }) => {
+  const state: State = { role: 'owner', empty: true, sent: [] };
+  await fixture(page, baseURL, state);
+  await page.route('**/api/commander/promotions/ledger?*', (route) => {
+    const url = new URL(route.request().url());
+    return route.fulfill({ json: { success: true, data: {
+      from: url.searchParams.get('from'), to: url.searchParams.get('to'), time_zone: 'America/Chicago',
+      rows: [
+        { at: iso(-20), event: 'Jackpot Drop', source: 'Jackpot: Bad Beat Jackpot', player: '', amount: 250, balance_after: 48250, by: 'QA Staff', ref: 'l1', kind: 'progressive', note: '' },
+        { at: iso(-60), event: 'Jackpot Closed', source: 'Jackpot: Holiday Pool', player: '', amount: 0, balance_after: 1200, by: 'QA Staff', ref: 'l2', kind: 'progressive', note: 'Pool Closed With $1,200 Left In It' },
+      ],
+      totals: { rows: 2, cage_paid_out: 0, cage_voided: 0 },
+      report: { jackpot_held: 48250, jackpot_held_progressive: 48250, jackpot_held_pools: 0, jackpot_paid_out: 0, jackpot_drops: 250, jackpot_drops_progressive: 250, jackpot_drops_pools: 0, jackpot_adjustments: 0, jackpot_paid_without_cage_row: 0, progressive_itemized_since: '2026-12-11', high_hand_paid: 0, awards_paid_count: 0, awards_paid_amount: 0, awards_voided_count: 0, awards_voided_amount: 0, cage_paid_out: 0, cage_voided: 0 },
+    } } });
+  });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto('/commander/promotions');
+  await page.getByRole('button', { name: 'Ledger', exact: true }).click();
+  await page.getByLabel('From Business Day').fill('2026-12-01');
+  const ledger = page.getByTestId('promotions-ledger');
+  const dropRow = ledger.getByRole('row').filter({ hasText: 'Jackpot Drop' });
+  await expect(dropRow).toContainText('Jackpot: Bad Beat Jackpot', { timeout: 60000 });
+  await expect(dropRow).toContainText('$250.00');
+  await expect(ledger.getByText('Pool Closed With $1,200 Left In It')).toBeVisible();
+  await expect(page.getByTestId('drops-not-itemized')).toContainText('Drops Before Dec 11 Are Not Itemized');
+  if (SHOTS) {
+    mkdirSync(SHOTS, { recursive: true });
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await page.waitForTimeout(400);
+      await ledger.getByText('Pool Closed With $1,200 Left In It').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${SHOTS}/promotions-ledger-progressive-${width}.png`, timeout: 60000 });
+    }
+  }
+});
+
+test('a quick drop sends the amount on screen, once, and shows a ledger warning', async ({ page, baseURL }) => {
+  const state: State = { role: 'owner', empty: true, sent: [] };
+  await fixture(page, baseURL, state);
+  await page.route('**/api/commander/promotions', async (route) => {
+    const req = route.request();
+    if (req.method() !== 'POST') return route.fallback();
+    state.sent.push({ method: 'POST', path: '/promotions', body: req.postDataJSON() });
+    await new Promise((r) => setTimeout(r, 300));
+    return route.fulfill({ json: { success: true, jackpot: { id: 'j1', name: 'Bad Beat Jackpot', current_amount: 48350, status: 'active' }, ledger_recorded: false, ledger_warning: 'Drop Saved; Ledger Entry Not Recorded', message: 'Added $100 Drop To Jackpot' } });
+  });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto('/commander/promotions');
+  const quick = page.getByRole('button', { name: '+$100', exact: true });
+  await expect(quick).toBeVisible({ timeout: 60000 });
+  await quick.dblclick();
+  await expect(page.getByText('Drop Saved; Ledger Entry Not Recorded')).toBeVisible();
+  const drops = state.sent.filter((s) => s.body?.action === 'add_drop');
+  expect(drops).toHaveLength(1);
+  expect(drops[0].body).toMatchObject({ drop_amount: 100, expected_amount: 48250, jackpot_id: 'j1' });
+});
+
+test('every tab loads its own content the first time it is opened, with no page error', async ({ page, baseURL }) => {
+  const state: State = { role: 'owner', empty: true, sent: [] };
+  await fixture(page, baseURL, state);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto('/commander/promotions');
+  await expect(page.getByText('Progressive Bad Beat Jackpot (BBJ)')).toBeVisible({ timeout: 60000 });
+  await expect(page.getByText('High Hand Every Hour').first()).toBeVisible();
+  await page.getByRole('button', { name: 'High Hands', exact: true }).click();
+  await expect(page.getByText('No High Hands Recorded Yet')).toBeVisible({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Promo Codes', exact: true }).click();
+  await expect(page.getByText('No Promo Codes Yet')).toBeVisible({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Analytics', exact: true }).click();
+  await expect(page.getByText('Promotions Analytics')).toBeVisible({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Promotions', exact: true }).click();
+  await expect(page.getByText('Progressive Bad Beat Jackpot (BBJ)')).toBeVisible();
+  expect(errors).toEqual([]);
+});
