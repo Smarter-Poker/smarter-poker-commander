@@ -12701,5 +12701,8 @@
   "analytics-daily-{{1}}-{{2}}.csv": "analitica-diaria-{{1}}-{{2}}.csv",
   "Period: {{1}} ({{2}} Recorded Days": "Período: {{1}} ({{2}} Días Registrados",
   "Staff Shift Summary": "Resumen De Turnos Del Personal",
-  "Staff SLA Scorecards": "Tarjetas De Cumplimiento SLA Del Personal"
+  "Staff SLA Scorecards": "Tarjetas De Cumplimiento SLA Del Personal",
+  "Unlinked": "Sin Vincular",
+  "Account Link Filters": "Filtros De Vinculación De Cuenta",
+  "Player Account": "Cuenta Del Jugador"
 }
