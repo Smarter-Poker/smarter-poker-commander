@@ -10,6 +10,7 @@
     "components/commander/home-games/RsvpForm.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
     "components/commander/home-games/RSVPManager.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
     "components/commander/leaderboards/LeaderboardDisplay.jsx": "5fb70d29bc66275bbe82da23efecd163b6e74ba9",
+    "components/commander/modals/AddBuyinModal.jsx": "53ef479614de9a6ff78d075e2a396e3dc0572120",
     "components/commander/modals/MustMoveModal.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
     "components/commander/player/VenueCard.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
     "components/commander/promotions/PromotionBuilder.jsx": "5fb70d29bc66275bbe82da23efecd163b6e74ba9",

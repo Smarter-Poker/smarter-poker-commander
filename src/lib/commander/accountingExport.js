@@ -56,6 +56,7 @@ function resolveAccounts(opts) {
   for (const [key, def] of Object.entries(DEFAULT_ACCOUNTS)) {
     const custom = overrides[key];
     merged[key] = {
+      key,
       code: custom?.code ? String(custom.code) : def.code,
       name: custom?.name ? String(custom.name) : def.name,
     };
@@ -66,6 +67,7 @@ function resolveAccounts(opts) {
 function pushLine(lines, account, debitCents, creditCents, memo) {
   if (debitCents === 0 && creditCents === 0) return;
   lines.push({
+    account_key: account.key,
     account_code: account.code,
     account_name: account.name,
     debit: fromCents(debitCents),
@@ -81,7 +83,10 @@ function pushLine(lines, account, debitCents, creditCents, memo) {
  *
  * @param {object} summary
  * @param {object} [opts]
- * @returns {Array<{ account_code: string, account_name: string, debit: number, credit: number, memo: string }>}
+ * Each line also names `account_key`, the DEFAULT_ACCOUNTS key it books to,
+ * which is what an owner maps to a QuickBooks or Xero account.
+ *
+ * @returns {Array<{ account_key: string, account_code: string, account_name: string, debit: number, credit: number, memo: string }>}
  */
 export function buildAccountingJournalLines(summary = {}, opts = {}) {
   const src = summary && typeof summary === 'object' ? summary : {};
@@ -163,6 +168,61 @@ export function buildAccountingJournalLines(summary = {}, opts = {}) {
   }
 
   return lines;
+}
+
+function num(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function plainObject(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
+/**
+ * The journal summary for one business day, from the day's money figures as
+ * GET /api/close-day?include_summary=1 returns them (payload.summary) or as
+ * src/lib/commander/dayMoneySummary.js computes them on the server.
+ *
+ * One mapping for the CSV downloads on the Exports page and for the journal
+ * the server posts to QuickBooks / Xero, so the two can never disagree.
+ *
+ * @param {{ cage?: object, revenue?: object }} money
+ * @param {{ dateKey: string, venueName?: string, cashVariance?: number }} opts
+ *   cashVariance: the recorded Close Day variance for that same date (0 when
+ *   the day has not been closed).
+ */
+export function journalSummaryFromDayMoney(money, { dateKey, venueName = 'Poker Room', cashVariance = 0 } = {}) {
+  const src = plainObject(money);
+  const cage = plainObject(src.cage);
+  const revenue = plainObject(src.revenue);
+  const timeRevenue = num(revenue.time_revenue ?? cage.total_time_sales);
+  const membershipRevenue = num(revenue.membership_revenue ?? cage.total_memberships);
+  return {
+    date: dateKey,
+    venue_name: venueName,
+    time_revenue: timeRevenue,
+    membership_revenue: membershipRevenue,
+    tournament_fees: num(revenue.tournament_fees),
+    comps_redeemed: num(revenue.comps_awarded),
+    cage_variance: num(cashVariance),
+    // Chip buy-ins only: time and membership sales are booked as revenue above.
+    total_cash_in: cage.buy_ins_only !== undefined && cage.buy_ins_only !== null
+      ? num(cage.buy_ins_only)
+      : Math.max(0, num(cage.total_buy_ins) - timeRevenue - membershipRevenue),
+    total_cash_out: num(cage.total_cash_outs),
+  };
+}
+
+/** Sum of debits and credits in whole cents. */
+export function journalTotalsCents(lines) {
+  let debitCents = 0;
+  let creditCents = 0;
+  for (const line of Array.isArray(lines) ? lines : []) {
+    debitCents += toCents(line?.debit || 0);
+    creditCents += toCents(line?.credit || 0);
+  }
+  return { debitCents, creditCents };
 }
 
 /**
@@ -253,6 +313,8 @@ export default {
   DEFAULT_ACCOUNTS,
   csvCell,
   buildAccountingJournalLines,
+  journalSummaryFromDayMoney,
+  journalTotalsCents,
   buildQuickBooksJournalCsv,
   buildXeroJournalCsv,
   triggerTextDownload,
