@@ -13,12 +13,13 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Monitor, Users, Loader2, Trophy, Clock, Timer, Armchair, ScanLine, X, CheckCircle, Maximize2, Copy, ExternalLink, ChevronDown, ChevronUp, Link2, Lock, Coins, Bell, Coffee, UtensilsCrossed, ArrowLeft, Sparkles } from 'lucide-react';
+import { Monitor, Users, Loader2, Trophy, Timer, Armchair, ScanLine, Maximize2, ChevronDown, ChevronUp, Link2, Activity } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinPanel } from '../../src/components/commander/shared/Satin';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
-import { getToken, getStaffSession } from '../../src/lib/commander/clientAuth';
+import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from "../../src/components/commander/shared/ConfirmModal";
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -26,12 +27,24 @@ import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { playSuccess, playClockWarning } from '../../src/lib/commander/soundEngine';
-import { floorAttentionRows, floorFeeds, formatLastSeen } from '../../src/lib/commander/floorAttention';
+import { floorAttentionRows, floorFeeds } from '../../src/lib/commander/floorAttention';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
 
 const TableTabletModals = dynamic(
     () => import('../../src/components/commander/tablets/TableTabletModals'),
+    { ssr: false }
+);
+const TabletFleetPanels = dynamic(
+    () => import('../../src/components/commander/tablets/TabletFleetPanels'),
+    { ssr: false }
+);
+const FullscreenTableChrome = dynamic(
+    () => import('../../src/components/commander/tablets/TabletFleetPanels').then((m) => m.FullscreenTableChrome),
+    { ssr: false }
+);
+const FloorReadinessDiagnosticModal = dynamic(
+    () => import('../../src/components/commander/tablets/FloorReadinessDiagnosticModal'),
     { ssr: false }
 );
 
@@ -211,12 +224,16 @@ export default function TableTabletsPage() {
     // Live countdown tick - tracks when API data was last fetched
     const lastFetchAt = useRef(Date.now());
     const [tickCounter, setTickCounter] = useState(0);
-    // Tablet assignment panel
+    // Tablet assignment & fleet controls
     const [showAssignPanel, setShowAssignPanel] = useState(false);
+    const [showReadinessModal, setShowReadinessModal] = useState(false);
     const [displayStatus, setDisplayStatus] = useState(null);
     const [registryError, setRegistryError] = useState(false);
     const [canUnpair, setCanUnpair] = useState(false);
+    const [canManageFleet, setCanManageFleet] = useState(false);
     const [copiedTable, setCopiedTable] = useState(null);
+    const [pingTimestamps, setPingTimestamps] = useState({});
+    const [pingingTable, setPingingTable] = useState(null);
     // Tablet lock mode
     const [lockedTable, setLockedTable] = useState(null); // table_number that is locked
     const [showPinModal, setShowPinModal] = useState(false);
@@ -296,6 +313,7 @@ export default function TableTabletsPage() {
             const parsed = JSON.parse(staff);
             setVenueId(parsed.venue_id);
             setCanUnpair(['owner', 'manager', 'admin'].includes(parsed.role));
+            setCanManageFleet(['owner', 'manager', 'admin', 'dualrate', 'floor'].includes(parsed.role));
             if (parsed.venue_name) setVenueName(parsed.venue_name);
             try {
                 const saved = JSON.parse(localStorage.getItem('tablet_locked_table') || 'null');
@@ -682,16 +700,8 @@ const headers = { };
         };
     }, [venueId, fetchAll, fetchDisplayStatus]);
 
-    // Unpair every tablet of this room (lost or retired device). Each tablet
-    // drops to shortened names until a staff PIN pairs it again.
-    const [unpairing, setUnpairing] = useState(false);
-    const [confirmUnpair, setConfirmUnpair] = useState(false);
+    // Fleet revocation, ping, and reassignment actions (Wave 2)
     const unpairAllTablets = async () => {
-        if (unpairing) return;
-        // Two taps: the first arms the button, the second unpairs.
-        if (!confirmUnpair) { setConfirmUnpair(true); return; }
-        setConfirmUnpair(false);
-        setUnpairing(true);
         try {
             const res = await commanderFetch('/api/commander/dealer/device-token', { method: 'DELETE' });
             const json = await parseApiResponse(res);
@@ -705,7 +715,96 @@ const headers = { };
         } catch {
             setToast({ type: 'error', text: 'Network Error - Try Again' });
         }
-        setUnpairing(false);
+    };
+
+    const revokeDeviceTablet = async (deviceId, tableNumber, pairingLabel) => {
+        try {
+            const res = await commanderFetch('/api/commander/dealer/device-token', {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ device_id: deviceId, table_number: tableNumber }),
+            });
+            const json = await parseApiResponse(res);
+            if (res.ok && json.success) {
+                setToast({
+                    type: 'success',
+                    text: pairingLabel
+                        ? `Tablet ${pairingLabel} Revoked At Table ${tableNumber}`
+                        : `Tablet Revoked At Table ${tableNumber}`,
+                });
+                await fetchDisplayStatus();
+            } else {
+                const msg = json?.error && typeof json.error === 'object' ? json.error.message : json?.error;
+                setToast({ type: 'error', text: msg || 'Could Not Revoke Tablet' });
+            }
+        } catch {
+            setToast({ type: 'error', text: 'Network Error - Try Again' });
+        }
+    };
+
+    const revokeTableTablets = async (tableNumber) => {
+        try {
+            const res = await commanderFetch('/api/commander/dealer/device-token', {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ table_number: tableNumber }),
+            });
+            const json = await parseApiResponse(res);
+            if (res.ok && json.success) {
+                setToast({ type: 'success', text: `Table ${tableNumber} Tablets Revoked` });
+                await fetchDisplayStatus();
+            } else {
+                const msg = json?.error && typeof json.error === 'object' ? json.error.message : json?.error;
+                setToast({ type: 'error', text: msg || 'Could Not Revoke Table Tablets' });
+            }
+        } catch {
+            setToast({ type: 'error', text: 'Network Error - Try Again' });
+        }
+    };
+
+    const pingTableTablet = async (tableNumber, deviceId = null) => {
+        setPingingTable(tableNumber);
+        try {
+            const res = await commanderFetch('/api/commander/dealer/device-token', {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'ping', table_number: tableNumber, device_id: deviceId || undefined }),
+            });
+            const json = await parseApiResponse(res);
+            if (res.ok && json.success) {
+                const pingAt = apiData(json).ping_requested_at || new Date().toISOString();
+                setPingTimestamps((prev) => ({ ...prev, [tableNumber]: pingAt }));
+                setToast({ type: 'success', text: `Ping Sent To Table ${tableNumber}` });
+            } else {
+                const msg = json?.error && typeof json.error === 'object' ? json.error.message : json?.error;
+                setToast({ type: 'error', text: msg || 'Could Not Ping Tablet' });
+            }
+        } catch {
+            setToast({ type: 'error', text: 'Network Error - Try Again' });
+        }
+        setPingingTable(null);
+    };
+
+    const reassignTableTablet = async ({ device_id, from_table, to_table }) => {
+        try {
+            const res = await commanderFetch('/api/commander/dealer/device-token', {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'reassign', device_id, from_table, to_table }),
+            });
+            const json = await parseApiResponse(res);
+            if (res.ok && json.success) {
+                setToast({ type: 'success', text: `Tablet Reassigned From Table ${from_table} To Table ${to_table}` });
+                await fetchDisplayStatus();
+                return true;
+            }
+            const msg = json?.error && typeof json.error === 'object' ? json.error.message : json?.error;
+            setToast({ type: 'error', text: msg || 'Could Not Reassign Tablet' });
+            return false;
+        } catch {
+            setToast({ type: 'error', text: 'Network Error - Try Again' });
+            return false;
+        }
     };
 
     const copyTabletUrl = async (tableNum) => {
@@ -1671,7 +1770,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
     return (
         <CommanderLayout title="Table Tablets | Commander" backHref="/commander/dashboard?card=floor">
             <SEOHead title="Commander - Table Tablets" description="Dealer tablet view for all tables." noindex={true} />
-            <div style={{ minHeight: '100vh', background: '#061321', color: '#F2F7FF', fontFamily: 'Inter, sans-serif' }}>
+            <div style={{ minHeight: '100vh', background: '#061321', color: '#F2F7FF', fontFamily: 'var(--sd-type, system-ui, -apple-system, sans-serif)' }}>
                 <div style={{ maxWidth: 1200, margin: '0 auto', padding: '16px' }}>
 
                     {/* Header */}
@@ -1680,127 +1779,97 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                         summary="The Dealer Tablet For Every Table. Tap A Table To Expand Its Controls. Tablet Assignment Gives Each Table A Unique URL: Open It In The Tablet Browser And That Table Shows Fullscreen. Tablets Register Themselves And Show As Online While The Page Is Open."
                         status={loading ? 'Loading Tables' : loadError ? 'Tables Unavailable' : `${tables.length} Tables · ${activeTables.length} Active`}
                         style={{ marginBottom: 16 }}
-                    />
+                    >
+                        <SatinButton
+                            variant="secondary"
+                            size="md"
+                            onClick={() => setShowReadinessModal(true)}
+                            style={{ minHeight: 44 }}
+                        >
+                            <Activity size={16} aria-hidden="true" /> Test Floor Readiness
+                        </SatinButton>
+                    </PageBar>
+
+                    {toast && !fullscreenTable && (
+                        <div
+                            role="status"
+                            style={{
+                                marginBottom: 12,
+                                padding: '10px 14px',
+                                borderRadius: 10,
+                                fontSize: 13,
+                                fontWeight: 700,
+                                background: toast.type === 'success' ? 'rgba(16, 185, 129, 0.16)' : 'rgba(239, 68, 68, 0.18)',
+                                border: `1px solid ${toast.type === 'success' ? 'rgba(52, 211, 153, 0.5)' : 'rgba(248, 113, 113, 0.55)'}`,
+                                color: toast.type === 'success' ? '#6EE7B7' : '#FCA5A5',
+                            }}
+                        >
+                            {toast.text}
+                        </div>
+                    )}
 
                     <FloorDataStatus lastGood={lastGood} onRetry={() => fetchAll()} />
                     {loadError && (
                         <LoadError message={loadError} onRetry={() => fetchAll()} />
                     )}
 
-                    {/* ── Tablet Assignment Panel ────────── */}
-                    <div style={{ background: '#0A1829', border: '1px solid #2A4560', borderRadius: 14, marginBottom: 16, overflow: 'hidden' }}>
+                    {/* ── Tablet Assignment & Fleet Panel (lazy body via TabletFleetPanels) ── */}
+                    <SatinPanel depth="raised" style={{ marginBottom: 16, overflow: 'hidden' }}>
                         <button
                             type="button"
                             aria-expanded={showAssignPanel}
                             onClick={() => setShowAssignPanel(!showAssignPanel)}
                             style={{
-                                width: '100%', padding: '14px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                                width: '100%', minHeight: 48, padding: '12px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                                 background: 'transparent', border: 'none', cursor: 'pointer', color: '#F2F7FF' }}
                         >
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                <Link2 size={16} color="#1981EC" />
+                                <Link2 size={16} color="#1981EC" aria-hidden="true" />
                                 <span style={{ fontSize: 14, fontWeight: 700 }}>Tablet Assignment</span>
                             </div>
-                            {showAssignPanel ? <ChevronUp size={16} color="#BDD0E2" /> : <ChevronDown size={16} color="#BDD0E2" />}
+                            {showAssignPanel ? <ChevronUp size={16} color="#BDD0E2" aria-hidden="true" /> : <ChevronDown size={16} color="#BDD0E2" aria-hidden="true" />}
                         </button>
                         {showAssignPanel && (
-                            <div style={{ padding: '0 16px 16px', borderTop: '1px solid #2A4560' }}>
-                                <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                                    <div style={{ fontSize: 11, color: '#BDD0E2', flex: 1, minWidth: 220 }}>
-                                        A Tablet Shows Full Names Once It Is Paired: Open Its Link While Signed In, Or Enter Any Staff PIN On The Tablet.
-                                    </div>
-                                    {canUnpair && <button
-                                        type="button"
-                                        onClick={unpairAllTablets}
-                                        disabled={unpairing}
-                                        style={{
-                                            minHeight: 44, padding: '6px 12px', borderRadius: 8, fontSize: 11, fontWeight: 600,
-                                            background: 'transparent', color: '#EF4444',
-                                            border: '1px solid rgba(239,68,68,0.5)', cursor: unpairing ? 'default' : 'pointer' }}
-                                    >
-                                        {unpairing ? 'Unpairing...' : confirmUnpair ? 'Tap Again To Unpair Every Tablet' : 'Unpair All Tablets'}
-                                    </button>}
-                                </div>
-                                <div style={{ marginTop: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 8 }}>
-                                    {tables.map(table => {
-                                        const tNum = table.table_number || table.number;
-                                        const devices = displayStatus?.[tNum] || [];
-                                        const isOnline = devices.some(d => d.is_online);
-                                        const isCopied = copiedTable === tNum;
-                                        const isFocused = Boolean(focusTableId && String(table.id) === focusTableId);
-                                        return (
-                                            <div key={tNum} id={table.id ? `tablet-row-${table.id}` : undefined}
-                                                aria-current={isFocused ? 'true' : undefined}
-                                                style={{
-                                                display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px',
-                                                background: '#1a1b1d', border: isFocused ? '2px solid #1981EC' : '1px solid #2A4560', borderRadius: 10,
-                                                boxShadow: isFocused ? '0 0 0 3px rgba(25, 129, 236, 0.35)' : 'none' }}>
-                                                {/* Online indicator */}
-                                                <div style={{
-                                                    width: 8, height: 8, borderRadius: '50%', flexShrink: 0,
-                                                    background: isOnline ? '#5AA9FF' : '#3A5873',
-                                                    boxShadow: isOnline ? '0 0 6px rgba(90, 169, 255,0.5)' : 'none' }} title={isOnline ? 'Tablet Online' : 'Tablet Offline'} />
-                                                {/* Table info */}
-                                                <div style={{ flex: 1, minWidth: 0 }}>
-                                                    <div style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}>Table {tNum}</div>
-                                                    <div style={{ fontSize: 12, color: '#BDD0E2', lineHeight: 1.5 }}>
-                                                        {!displayStatus ? (registryError ? 'Connection Status Unavailable' : 'Checking Pairing…') :
-                                                            devices.length ? devices.map(d => (
-                                                                <div key={d.device_id}>
-                                                                    {d.pairing_label && `Tablet ${d.pairing_label} · `}Paired · {d.is_online ? 'Online' : 'Offline'}
-                                                                    {' · '}{formatLastSeen(d.last_heartbeat)}
-                                                                    {registryError ? ' · Status Refresh Failed' : ''}
-                                                                </div>
-                                                            )) : (registryError ? 'No Paired Tablet Has Checked In · Status Refresh Failed' : 'No Paired Tablet Has Checked In')}
-                                                    </div>
-                                                </div>
-                                                {/* Actions */}
-                                                <button
-                                                    type="button"
-                                                    onClick={() => copyTabletUrl(tNum)}
-                                                    style={{
-                                                        minHeight: 44, padding: '6px 12px', borderRadius: 8, fontSize: 11, fontWeight: 600,
-                                                        background: isCopied ? '#5AA9FF' : '#2A4560',
-                                                        color: isCopied ? '#fff' : '#BDD0E2',
-                                                        border: 'none', cursor: 'pointer',
-                                                        display: 'flex', alignItems: 'center', gap: 4,
-                                                        transition: 'all 0.2s' }}
-                                                >
-                                                    {isCopied ? <><CheckCircle size={12} /> Copied</> : <><Copy size={12} /> Copy URL</>}
-                                                </button>
-                                                <a
-                                                    href={`/commander/tablet/${tNum}?venue=${encodeURIComponent(venueId)}&preview=1`}
-                                                    target="_blank" rel="noopener noreferrer"
-                                                    style={{
-                                                        minHeight: 44, minWidth: 44, justifyContent: 'center', padding: '6px 10px', borderRadius: 8,
-                                                        background: 'rgba(25, 129, 236,0.1)', border: '1px solid rgba(25, 129, 236,0.3)',
-                                                        color: '#1981EC', textDecoration: 'none',
-                                                        display: 'flex', alignItems: 'center' }}
-                                                    title="Preview In New Tab"
-                                                >
-                                                    <ExternalLink size={12} />
-                                                </a>
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            </div>
+                            <TabletFleetPanels
+                                tables={tables}
+                                venueId={venueId}
+                                displayStatus={displayStatus}
+                                registryError={registryError}
+                                focusTableId={focusTableId}
+                                copiedTable={copiedTable}
+                                canUnpair={canUnpair}
+                                canManageFleet={canManageFleet}
+                                pingTimestamps={pingTimestamps}
+                                pingingTable={pingingTable}
+                                onCopyUrl={copyTabletUrl}
+                                onRefreshStatus={() => fetchDisplayStatus()}
+                                onRevokeDevice={revokeDeviceTablet}
+                                onRevokeTable={revokeTableTablets}
+                                onUnpairAll={unpairAllTablets}
+                                onPingTablet={pingTableTablet}
+                                onReassignTablet={reassignTableTablet}
+                                setToast={setToast}
+                            />
                         )}
-                    </div>
+                    </SatinPanel>
 
                     {loading ? (
                         <div style={{ padding: '80px 0', textAlign: 'center' }}>
                             <Loader2 size={32} color="#1981EC" style={{ animation: 'spin 1s linear infinite' }} />
                         </div>
                     ) : tables.length === 0 ? (
-                        <div style={{ background: '#0A1829', border: '1px solid #2A4560', borderRadius: 16, padding: 40, textAlign: 'center' }}>
+                        <SatinPanel depth="raised" style={{ padding: 40, textAlign: 'center' }}>
                             <Monitor size={48} color="#445E77" style={{ margin: '0 auto 12px' }} />
                             <p style={{ color: '#9FB3C8', marginBottom: 16 }}>No Tables Configured</p>
-                            <button onClick={() => router.push('/commander/tables')}
-                                style={{ padding: '10px 20px', background: '#1981EC', color: '#fff', border: 'none', borderRadius: 10, fontWeight: 600, cursor: 'pointer' }}>
+                            <SatinButton
+                                variant="primary"
+                                size="lg"
+                                onClick={() => router.push('/commander/tables')}
+                                style={{ minHeight: 44 }}
+                            >
                                 Go To Tables & Floor
-                            </button>
-                        </div>
+                            </SatinButton>
+                        </SatinPanel>
                     ) : (
                         <>
                             {/* ACTIVE TOURNAMENT TABLES - amber section */}
@@ -1895,17 +1964,15 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                             </div>
                                                         </div>
                                                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                                            <button
+                                                            <SatinButton
+                                                                variant="secondary"
+                                                                size="sm"
                                                                 onClick={(e) => { e.stopPropagation(); openDealerScan(tNum); }}
-                                                                style={{
-                                                                    background: 'rgba(255,255,255,0.2)', border: '1px solid rgba(255,255,255,0.3)',
-                                                                    borderRadius: 8, minHeight: 44, padding: '6px 12px', cursor: 'pointer',
-                                                                    display: 'flex', alignItems: 'center', gap: 4,
-                                                                    fontSize: 11, fontWeight: 700, color: '#fff' }}
+                                                                style={{ minHeight: 44 }}
                                                                 title="Scan Dealer QR Code"
                                                             >
-                                                                <ScanLine size={12} /> Dealer
-                                                            </button>
+                                                                <ScanLine size={12} aria-hidden="true" /> Dealer
+                                                            </SatinButton>
                                                             <span style={{
                                                                 padding: '4px 10px', borderRadius: 20, fontSize: 11, fontWeight: 700,
                                                                 background: 'rgba(255,255,255,0.2)', textTransform: 'uppercase',
@@ -1937,11 +2004,15 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                             const maxSeats = table.max_seats || 9;
                                             const statusCfg = STATUS_BADGE[table.status] || STATUS_BADGE.available;
                                             return (
-                                                <button key={table.id || tNum} onClick={() => setFullscreenTable(table)}
+                                                <SatinButton
+                                                    variant="card"
+                                                    key={table.id || tNum}
+                                                    onClick={() => setFullscreenTable(table)}
                                                     style={{
-                                                        background: '#0A1829', border: '1px solid #2A4560', borderRadius: 12,
-                                                        padding: '14px 12px', cursor: 'pointer', textAlign: 'left',
-                                                        display: 'flex', flexDirection: 'column', gap: 6, transition: 'border-color 0.2s' }}>
+                                                        width: '100%', minHeight: 44, padding: '14px 12px', textAlign: 'left',
+                                                        display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'stretch',
+                                                    }}
+                                                >
                                                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
                                                         <FloorTableNumber number={tNum} />
                                                         <span style={{
@@ -1957,7 +2028,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                         )}
                                                     </div>
                                                     <span style={{ color: '#9bd8ff', fontSize: 12, fontWeight: 650 }}>Open Tablet Controls ›</span>
-                                                </button>
+                                                </SatinButton>
                                             );
                                         })}
                                     </div>
@@ -1975,507 +2046,65 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
         @keyframes pulse { from { transform: scale(1); opacity: 1; } to { transform: scale(1.08); opacity: 0.85; } }
       `} />
 
-            {/* ── FULLSCREEN TABLE POPUP ── */}
+            {/* ── FULLSCREEN TABLE POPUP (lazy-loaded via TabletFleetPanels) ── */}
             {fullscreenTable && (
-                <div style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#1a1f22', display: 'flex', flexDirection: 'column', animation: 'fullscreenIn 0.2s ease-out', overscrollBehavior: 'none', touchAction: 'manipulation', overflow: 'hidden', height: '100vh', width: '100vw' }}>
-                    {/* NO HEADER in fullscreen - table takes up full screen */}
-                    {!lockedTable && (
-                        <div style={{ position: 'absolute', top: 8, right: 8, zIndex: 70, display: 'flex', alignItems: 'center', gap: 10 }}>
-                            {/* Lock button - available on BOTH cash and tournament tables */}
-                            <button
-                                onClick={() => { haptic(); lockToTable(fullscreenTable.table_number || fullscreenTable.number); }}
-                                aria-label="Lock Table Kiosk"
-                                title="Lock Tablet To This Table (Manager PIN Required To Unlock)"
-                                style={{
-                                    background: 'rgba(10,24,41,0.85)', border: '1px solid #445E77', borderRadius: 12,
-                                    cursor: 'pointer', padding: '8px 14px', color: '#F2F7FF',
-                                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-                                    fontSize: 13, fontWeight: 700
-                                }}
-                            >
-                                <Lock size={16} color="#86DAFF" /> Lock Table
-                            </button>
-                            {/* Close X button */}
-                            <button
-                                onClick={() => { haptic('light'); setFullscreenTable(null); }}
-                                aria-label="Close Fullscreen"
-                                style={{
-                                    background: 'rgba(10,24,41,0.85)', border: '1px solid #445E77', borderRadius: '50%',
-                                    width: 40, height: 40, cursor: 'pointer',
-                                    display: 'flex', alignItems: 'center', justifyContent: 'center'
-                                }}
-                            >
-                                <X size={20} color="#fff" />
-                            </button>
-                        </div>
-                    )}
-                    {/* Locked: show small unlock button in top-right corner */}
-                    {/* Locked state: show Lock icon (page IS locked) with Unlock button */}
-                    {lockedTable && (
-                        <div style={{ position: 'absolute', top: 12, right: 12, zIndex: 10 }}>
-                            <button
-                                onClick={() => { haptic(); setShowPinModal(true); setPinValue(''); setPinError(''); }}
-                                style={{
-                                    background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.2)',
-                                    borderRadius: 10, padding: '6px 14px', cursor: 'pointer',
-                                    display: 'flex', alignItems: 'center', gap: 6,
-                                    fontSize: 12, fontWeight: 700, color: 'rgba(255,255,255,0.4)' }}
-                                title="Unlock - Requires Manager PIN"
-                            >
-                                <Lock size={12} /> Unlock
-                            </button>
-                        </div>
-                    )}
+                <FullscreenTableChrome
+                    fullscreenTable={fullscreenTable}
+                    lockedTable={lockedTable}
+                    isTournamentTable={isTournamentTable}
+                    haptic={haptic}
+                    lockToTable={lockToTable}
+                    setFullscreenTable={setFullscreenTable}
+                    setShowPinModal={setShowPinModal}
+                    setPinValue={setPinValue}
+                    setPinError={setPinError}
+                    callFloorId={callFloorId}
+                    callFloorStatus={callFloorStatus}
+                    callFloorSending={callFloorSending}
+                    setCallFloorSending={setCallFloorSending}
+                    setCallFloorStatus={setCallFloorStatus}
+                    setCallFloorId={setCallFloorId}
+                    prevTableNumRef={prevTableNumRef}
+                    venueId={venueId}
+                    commanderFetchFn={commanderFetch}
+                    parseApiResponse={parseApiResponse}
+                    broadcastChange={broadcastChange}
+                    setToast={setToast}
+                    trayBusy={trayBusy}
+                    sendTrayFloorCall={sendTrayFloorCall}
+                    sendTrayFoodRequest={sendTrayFoodRequest}
+                    handleTrayDealerBreak={handleTrayDealerBreak}
+                    setHhPlayerName={setHhPlayerName}
+                    setHhDescription={setHhDescription}
+                    setHighHandModal={setHighHandModal}
+                    showTournamentClock={showTournamentClock}
+                    lockedTournamentId={lockedTournamentId}
+                    setLockedTournamentId={setLockedTournamentId}
+                    setShowTournamentClock={setShowTournamentClock}
+                    callClockSeconds={callClockSeconds}
+                    setCallClockSeconds={setCallClockSeconds}
+                    callClockRef={callClockRef}
+                    playClockWarning={playClockWarning}
+                    shotClockSeconds={shotClockSeconds}
+                    setShotClockSeconds={setShotClockSeconds}
+                    shotClockCollapsed={shotClockCollapsed}
+                    setShotClockCollapsed={setShotClockCollapsed}
+                    shotClockRef={shotClockRef}
+                    shotClockVoiceFired={shotClockVoiceFired}
+                    toast={toast}
+                    movingPlayer={movingPlayer}
+                    setMovingPlayer={setMovingPlayer}
+                    renderTableVisual={renderTableVisual}
+                />
+            )}
 
-                    {/* Fullscreen table visual - leaves room for bottom icons */}
-                    <div style={{ flex: 1, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '8px 0 0 0', overflow: 'hidden', position: 'relative', background: '#1a1f22' }}>
-                        <div style={{ width: '100%', maxWidth: 1100 }}>
-                            {renderTableVisual(fullscreenTable, true)}
-                        </div>
-
-                        {/* ── #SMARTERDESIGN Table Captain Dealer Quick-Action Tray (zero 404 PNGs) ── */}
-                        {(() => {
-                            const n = fullscreenTable.table_number || fullscreenTable.number;
-                            const isA = Boolean(callFloorId);
-                            const pickedUp = ['acknowledged', 'en_route'].includes(callFloorStatus);
-                            const clockActive = callClockSeconds !== null;
-                            const clockDanger = clockActive && callClockSeconds <= 10;
-                            const trayBtnBase = {
-                                padding: '10px 14px', borderRadius: 12, cursor: 'pointer',
-                                display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 7,
-                                fontSize: 13, fontWeight: 700, minHeight: 46, whiteSpace: 'nowrap',
-                                transition: 'opacity 0.15s, transform 0.1s'
-                            };
-                            return (
-                                <div style={{
-                                    position: 'fixed', bottom: 10, left: 10, right: 10, zIndex: 60,
-                                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                                    gap: 8, flexWrap: 'wrap',
-                                    background: 'rgba(4,13,24,0.9)', border: '1px solid #445E77',
-                                    borderRadius: 16, padding: '8px 10px', backdropFilter: 'blur(10px)'
-                                }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                        {/* Call / Cancel Floor */}
-                                        <button
-                                            type="button"
-                                            disabled={callFloorSending || pickedUp}
-                                            onClick={!isA ? async () => {
-                                                haptic('heavy');
-                                                setCallFloorSending(true);
-                                                try {
-                                                    const r = await commanderFetch('/api/commander/floor-call', {
-                                                        method: 'POST',
-                                                        headers: { 'Content-Type': 'application/json' },
-                                                        body: JSON.stringify({ venue_id: venueId, table_number: n, table_name: fullscreenTable.table_name || `Table ${n}` })
-                                                    });
-                                                    const j = await parseApiResponse(r);
-                                                    if (j.success && prevTableNumRef.current !== n) {
-                                                        broadcastChange('floor_calls');
-                                                    } else if (j.success) {
-                                                        setCallFloorStatus(apiData(j).status || 'pending');
-                                                        setCallFloorId(apiData(j).id || null);
-                                                        setToast({ type: 'success', text: `Floor Called - Table ${n}` });
-                                                        broadcastChange('floor_calls');
-                                                    } else {
-                                                        setToast({ type: 'error', text: j.error || 'Floor Call Failed' });
-                                                    }
-                                                } catch {
-                                                    setToast({ type: 'error', text: 'Network Error' });
-                                                }
-                                                setCallFloorSending(false);
-                                            } : async () => {
-                                                haptic();
-                                                try {
-                                                    const r = await commanderFetch('/api/commander/floor-call', {
-                                                        method: 'POST',
-                                                        headers: { 'Content-Type': 'application/json' },
-                                                        body: JSON.stringify({ action: 'cancel', call_id: callFloorId, venue_id: venueId })
-                                                    });
-                                                    const j = await parseApiResponse(r);
-                                                    if (j.success && prevTableNumRef.current !== n) {
-                                                        broadcastChange('floor_calls');
-                                                    } else if (j.success) {
-                                                        setToast({ type: 'success', text: 'Floor Call Cancelled' });
-                                                        broadcastChange('floor_calls');
-                                                        setCallFloorStatus(null);
-                                                        setCallFloorId(null);
-                                                    } else {
-                                                        setToast({ type: 'error', text: j.error || 'Cancel Failed' });
-                                                    }
-                                                } catch {
-                                                    setToast({ type: 'error', text: 'Network Error' });
-                                                }
-                                            }}
-                                            style={{
-                                                ...trayBtnBase,
-                                                background: isA ? '#EF4444' : '#0C55C0',
-                                                border: `1px solid ${isA ? '#EF4444' : '#86DAFF'}`,
-                                                color: '#fff',
-                                                opacity: callFloorSending ? 0.5 : 1
-                                            }}
-                                        >
-                                            <Bell size={18} /> {pickedUp ? (callFloorStatus === 'en_route' ? 'Floor En Route' : 'Floor Claimed') : isA ? 'Cancel Floor' : 'Call Floor'}
-                                        </button>
-
-                                        {/* Chip Runner */}
-                                        <button type="button" disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'chip_fill', 'Chip Runner'); }}
-                                            style={{ ...trayBtnBase, background: '#0A1829', border: '1px solid #445E77', color: '#F2F7FF', opacity: trayBusy ? 0.6 : 1 }}>
-                                            <Coins size={16} color="#22D3EE" /> Chip Runner
-                                        </button>
-
-                                        {/* Brush / Table Change */}
-                                        <button type="button" disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'table_change', 'Brush'); }}
-                                            style={{ ...trayBtnBase, background: '#0A1829', border: '1px solid #445E77', color: '#F2F7FF', opacity: trayBusy ? 0.6 : 1 }}>
-                                            <Users size={16} color="#86DAFF" /> Brush
-                                        </button>
-
-                                        {/* Food / Drink */}
-                                        <button type="button" disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFoodRequest(n); }}
-                                            style={{ ...trayBtnBase, background: '#0A1829', border: '1px solid #445E77', color: '#F2F7FF', opacity: trayBusy ? 0.6 : 1 }}>
-                                            <UtensilsCrossed size={16} color="#5AA9FF" /> Food / Drink
-                                        </button>
-
-                                        {/* High Hand Alert */}
-                                        <button type="button" onClick={() => { haptic(); setHhPlayerName(''); setHhDescription(''); setHighHandModal(true); }}
-                                            style={{ ...trayBtnBase, background: '#0A1829', border: '1px solid rgba(34,211,238,0.5)', color: '#22D3EE' }}>
-                                            <Sparkles size={16} /> High Hand
-                                        </button>
-
-                                        {/* Time Collection */}
-                                        {!isTournamentTable(fullscreenTable) && (
-                                            <button type="button" disabled={trayBusy !== ''} onClick={() => { haptic(); sendTrayFloorCall(n, 'time_collection', 'Time Collection'); }}
-                                                style={{ ...trayBtnBase, background: '#0A1829', border: '1px solid #445E77', color: '#86DAFF', opacity: trayBusy ? 0.6 : 1 }}>
-                                                <Clock size={16} /> Time Collect
-                                            </button>
-                                        )}
-
-                                        {/* Dealer Break */}
-                                        <button type="button" disabled={trayBusy !== ''} onClick={() => { haptic(); handleTrayDealerBreak(n); }}
-                                            style={{ ...trayBtnBase, background: '#0A1829', border: '1px solid #445E77', color: '#BDD0E2', opacity: trayBusy ? 0.6 : 1 }}>
-                                            <Coffee size={16} /> Dealer Break
-                                        </button>
-                                    </div>
-
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                        {/* Tournament Clock Button */}
-                                        {isTournamentTable(fullscreenTable) && fullscreenTable.tournament_id && !showTournamentClock && (
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    haptic();
-                                                    const t = fullscreenTable.tournament_id;
-                                                    const U = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-                                                    if (!t || !U.test(t)) return;
-                                                    setLockedTournamentId(t);
-                                                    setShowTournamentClock(true);
-                                                }}
-                                                style={{ ...trayBtnBase, background: '#132A42', border: '1px solid #22D3EE', color: '#22D3EE' }}
-                                            >
-                                                <Trophy size={17} /> Tournament Clock
-                                            </button>
-                                        )}
-
-                                        {/* Call Clock Button */}
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                if (clockActive) {
-                                                    haptic('light');
-                                                    clearInterval(callClockRef.current);
-                                                    setCallClockSeconds(null);
-                                                } else {
-                                                    haptic();
-                                                    setCallClockSeconds(60);
-                                                    if (callClockRef.current) clearInterval(callClockRef.current);
-                                                    callClockRef.current = setInterval(() => {
-                                                        setCallClockSeconds(p => {
-                                                            if (p <= 1) {
-                                                                clearInterval(callClockRef.current);
-                                                                callClockRef.current = null;
-                                                                playClockWarning();
-                                                                return 0;
-                                                            }
-                                                            return p - 1;
-                                                        });
-                                                    }, 1000);
-                                                }
-                                            }}
-                                            style={{
-                                                ...trayBtnBase,
-                                                background: clockActive ? (clockDanger ? '#EF4444' : '#22D3EE') : '#132A42',
-                                                border: `1px solid ${clockActive ? (clockDanger ? '#EF4444' : '#22D3EE') : '#445E77'}`,
-                                                color: clockActive && !clockDanger ? '#040D18' : '#fff'
-                                            }}
-                                        >
-                                            <Timer size={18} /> {clockActive ? `${callClockSeconds}s` : 'Call Clock'}
-                                        </button>
-                                    </div>
-                                </div>
-                            );
-                        })()}
-
-                        {/* TOP-CENTER: Shot Clock button - only on tournament tables with shot_clock_enabled */}
-                        {fullscreenTable && isTournamentTable(fullscreenTable) && fullscreenTable._tournamentData?.settings?.shot_clock_enabled && (() => {
-                            const scDuration = fullscreenTable._tournamentData.settings.shot_clock_seconds || 30;
-                            const scActive = shotClockSeconds !== null;
-                            return (
-                                <button onClick={() => {
-                                    haptic();
-                                    // Start or reset the shot clock
-                                    setShotClockSeconds(scDuration);
-                                    setShotClockCollapsed(false);
-                                    shotClockVoiceFired.current = false;
-                                    if (shotClockRef.current) clearInterval(shotClockRef.current);
-                                    shotClockRef.current = setInterval(() => {
-                                        setShotClockSeconds(p => {
-                                            if (p <= 0) return p; // Already expired, waiting for reset timeout
-                                            if (p <= 1) {
-                                                // Hit zero - schedule auto-reset after brief flash
-                                                const dur = scDuration;
-                                                setTimeout(() => {
-                                                    shotClockVoiceFired.current = false;
-                                                    setShotClockSeconds(dur);
-                                                }, 1500);
-                                                return 0;
-                                            }
-                                            // Voice announcement at 5 seconds
-                                            if (p === 6 && !shotClockVoiceFired.current) {
-                                                shotClockVoiceFired.current = true;
-                                                try {
-                                                    const u = new SpeechSynthesisUtterance('5 seconds');
-                                                    u.rate = 1.1; u.pitch = 1.0; u.volume = 1.0;
-                                                    speechSynthesis.speak(u);
-                                                } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-                                            }
-                                            return p - 1;
-                                        });
-                                    }, 1000);
-                                }}
-                                    style={{
-                                        position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)',
-                                        zIndex: 60, width: 72, height: 48, border: 'none', cursor: 'pointer', padding: 0,
-                                        background: scActive ? 'rgba(239,68,68,0.2)' : 'rgba(59,130,246,0.15)',
-                                        borderRadius: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
-                                        transition: 'background 0.2s' }}>
-                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={scActive ? '#EF4444' : '#3B82F6'} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                                        <circle cx="12" cy="13" r="8" /><path d="M12 9v4l2 2" /><path d="M5 3l2 2" /><path d="M19 3l-2 2" /><path d="M12 5V3" />
-                                    </svg>
-                                    <span style={{ fontSize: 14, fontWeight: 800, color: scActive ? '#EF4444' : '#3B82F6' }}>
-                                        {scActive ? shotClockSeconds : scDuration}
-                                    </span>
-                                </button>
-                            );
-                        })()}
-
-                    </div>
-
-                    {/* ── TOURNAMENT CLOCK OVERLAY - 1:1 mirror via iframe ──
-                        SAFEGUARD CHAIN:
-                        1. lockedTournamentId must exist (set at click-time, UUID-validated)
-                        2. fullscreenTable must still be a tournament table
-                        3. fullscreenTable.tournament_id must MATCH lockedTournamentId
-                        If ANY condition fails, the overlay does NOT render.
-                    */}
-                    {showTournamentClock
-                        && lockedTournamentId
-                        && fullscreenTable?.tournament_id
-                        && fullscreenTable.tournament_id === lockedTournamentId
-                        && isTournamentTable(fullscreenTable) && (
-                            <div style={{
-                                position: 'absolute', inset: 0, zIndex: 10001,
-                                background: '#0D192E', display: 'flex', flexDirection: 'column' }}>
-                                {/* Tournament Table back button - crisp Lucide button (no 404 PNG) */}
-                                <button type="button" onClick={() => { haptic(); setShowTournamentClock(false); setLockedTournamentId(null); }}
-                                    style={{
-                                        position: 'absolute', top: 12, left: 12, zIndex: 10002,
-                                        padding: '10px 18px', borderRadius: 12,
-                                        background: 'rgba(10,24,41,0.92)', border: '1px solid #86DAFF',
-                                        color: '#F2F7FF', fontSize: 14, fontWeight: 700,
-                                        display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer'
-                                    }}>
-                                    <ArrowLeft size={18} color="#86DAFF" /> Back To Table
-                                </button>
-                                <iframe
-                                    src={'/commander/tournaments/' + lockedTournamentId + '/clock-display'}
-                                    style={{ flex: 1, width: '100%', border: 'none', display: 'block' }}
-                                    allow="autoplay; fullscreen"
-                                    title="Tournament Clock"
-                                />
-                            </div>
-                        )}
-
-                    {/* ── CALL CLOCK FULLSCREEN OVERLAY ── */}
-                    {callClockSeconds !== null && (() => {
-                        const secs = callClockSeconds;
-                        const isUrgent = secs <= 10;
-                        const isExpired = secs <= 0;
-                        const pct = Math.max(0, secs / 60);
-                        const radius = 120;
-                        const circumference = 2 * Math.PI * radius;
-                        const dashOffset = circumference * (1 - pct);
-                        return (
-                            <div onClick={() => { haptic('light'); clearInterval(callClockRef.current); callClockRef.current = null; setCallClockSeconds(null); }}
-                                style={{
-                                    position: 'absolute', inset: 0, zIndex: 10000,
-                                    background: isExpired ? 'rgba(239,68,68,0.92)' : isUrgent ? 'rgba(30,10,10,0.95)' : 'rgba(10,20,40,0.95)',
-                                    display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-                                    cursor: 'pointer', transition: 'background 0.5s',
-                                    animation: isUrgent && !isExpired ? 'pulse 0.5s infinite alternate' : 'none' }}>
-                                {/* Title */}
-                                <div style={{ fontSize: 22, fontWeight: 800, color: '#FFFFFF', letterSpacing: 3, textTransform: 'uppercase', marginBottom: 24, opacity: 0.9 }}>
-                                    {isExpired ? 'TIME\'S UP' : 'CALL CLOCK'}
-                                </div>
-                                {/* Circular timer */}
-                                <div style={{ position: 'relative', width: 280, height: 280, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                    <svg width="280" height="280" style={{ position: 'absolute', transform: 'rotate(-90deg)' }}>
-                                        <circle cx="140" cy="140" r={radius} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="10" />
-                                        <circle cx="140" cy="140" r={radius} fill="none"
-                                            stroke={isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#3B82F6'}
-                                            strokeWidth="10" strokeLinecap="round"
-                                            strokeDasharray={circumference} strokeDashoffset={dashOffset}
-                                            style={{ transition: 'stroke-dashoffset 1s linear, stroke 0.5s' }} />
-                                    </svg>
-                                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                                        <span style={{
-                                            fontSize: isExpired ? 72 : 96, fontWeight: 900, fontVariantNumeric: 'tabular-nums',
-                                            color: isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#FFFFFF',
-                                            textShadow: isUrgent ? '0 0 40px rgba(239,68,68,0.6)' : '0 0 20px rgba(59,130,246,0.3)',
-                                            lineHeight: 1, transition: 'color 0.5s' }}>{secs}</span>
-                                        <span style={{ fontSize: 18, fontWeight: 600, color: 'rgba(255,255,255,0.5)', marginTop: 4, letterSpacing: 2 }}>SECONDS</span>
-                                    </div>
-                                </div>
-                                {/* Cancel hint */}
-                                <div style={{ marginTop: 32, fontSize: 14, fontWeight: 500, color: 'rgba(255,255,255,0.35)', letterSpacing: 1 }}>
-                                    TAP ANYWHERE TO CANCEL
-                                </div>
-                            </div>
-                        );
-                    })()}
-
-                    {/* ── SHOT CLOCK OVERLAY - collapsible fullscreen decision timer ── */}
-                    {shotClockSeconds !== null && (() => {
-                        const secs = shotClockSeconds;
-                        const scDuration = fullscreenTable?._tournamentData?.settings?.shot_clock_seconds || 30;
-                        const isUrgent = secs <= 5;
-                        const isExpired = secs <= 0;
-                        const pct = Math.max(0, secs / scDuration);
-                        const radius = 110;
-                        const circumference = 2 * Math.PI * radius;
-                        const dashOffset = circumference * (1 - pct);
-
-                        if (shotClockCollapsed) {
-                            // Collapsed: small floating badge
-                            return (
-                                <div onClick={() => { haptic('light'); setShotClockCollapsed(false); }}
-                                    style={{
-                                        position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)',
-                                        zIndex: 9999, width: 80, height: 50,
-                                        background: isUrgent ? 'rgba(239,68,68,0.95)' : 'rgba(10,20,40,0.92)',
-                                        borderRadius: 14, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                        cursor: 'pointer', border: `2px solid ${isUrgent ? '#EF4444' : '#3B82F6'}`,
-                                        boxShadow: '0 4px 20px rgba(0,0,0,0.5)',
-                                        animation: isUrgent ? 'pulse 0.5s infinite alternate' : 'none' }}>
-                                    <span style={{ fontSize: 26, fontWeight: 900, color: '#fff', fontVariantNumeric: 'tabular-nums' }}>{secs}</span>
-                                    <span style={{ fontSize: 10, fontWeight: 600, color: 'rgba(255,255,255,0.5)', marginLeft: 2 }}>s</span>
-                                </div>
-                            );
-                        }
-
-                        // Expanded: fullscreen overlay
-                        return (
-                            <div style={{
-                                position: 'absolute', inset: 0, zIndex: 9999,
-                                background: isExpired ? 'rgba(239,68,68,0.92)' : isUrgent ? 'rgba(30,10,10,0.95)' : 'rgba(10,20,40,0.95)',
-                                display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-                                transition: 'background 0.5s',
-                                animation: isUrgent && !isExpired ? 'pulse 0.5s infinite alternate' : 'none' }}>
-                                {/* Title */}
-                                <div style={{ fontSize: 20, fontWeight: 800, color: '#FFFFFF', letterSpacing: 3, textTransform: 'uppercase', marginBottom: 20, opacity: 0.9 }}>
-                                    {isExpired ? 'TIME\'S UP' : 'SHOT CLOCK'}
-                                </div>
-                                {/* Circular timer */}
-                                <div style={{ position: 'relative', width: 260, height: 260, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                    <svg width="260" height="260" style={{ position: 'absolute', transform: 'rotate(-90deg)' }}>
-                                        <circle cx="130" cy="130" r={radius} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="8" />
-                                        <circle cx="130" cy="130" r={radius} fill="none"
-                                            stroke={isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#3B82F6'}
-                                            strokeWidth="8" strokeLinecap="round"
-                                            strokeDasharray={circumference} strokeDashoffset={dashOffset}
-                                            style={{ transition: 'stroke-dashoffset 1s linear, stroke 0.5s' }} />
-                                    </svg>
-                                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                                        <span style={{
-                                            fontSize: isExpired ? 64 : 88, fontWeight: 900, fontVariantNumeric: 'tabular-nums',
-                                            color: isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#FFFFFF',
-                                            textShadow: isUrgent ? '0 0 40px rgba(239,68,68,0.6)' : '0 0 20px rgba(59,130,246,0.3)',
-                                            lineHeight: 1, transition: 'color 0.5s' }}>{secs}</span>
-                                        <span style={{ fontSize: 16, fontWeight: 600, color: 'rgba(255,255,255,0.5)', marginTop: 4, letterSpacing: 2 }}>SECONDS</span>
-                                    </div>
-                                </div>
-                                {/* Bottom actions */}
-                                <div style={{ marginTop: 28, display: 'flex', gap: 16, alignItems: 'center' }}>
-                                    {/* Collapse button */}
-                                    <button onClick={(e) => { e.stopPropagation(); haptic('light'); setShotClockCollapsed(true); }}
-                                        style={{
-                                            padding: '10px 20px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.2)',
-                                            background: 'rgba(255,255,255,0.08)', color: '#fff', fontSize: 13, fontWeight: 600,
-                                            cursor: 'pointer', letterSpacing: 1 }}>
-                                        MINIMIZE
-                                    </button>
-                                    {/* Reset button */}
-                                    <button onClick={(e) => {
-                                        e.stopPropagation(); haptic();
-                                        shotClockVoiceFired.current = false;
-                                        setShotClockSeconds(scDuration);
-                                    }}
-                                        style={{
-                                            padding: '10px 20px', borderRadius: 10, border: 'none',
-                                            background: '#3B82F6', color: '#fff', fontSize: 13, fontWeight: 700,
-                                            cursor: 'pointer', letterSpacing: 1 }}>
-                                        RESET
-                                    </button>
-                                    {/* Stop button */}
-                                    <button onClick={(e) => {
-                                        e.stopPropagation(); haptic('light');
-                                        clearInterval(shotClockRef.current); shotClockRef.current = null;
-                                        setShotClockSeconds(null); setShotClockCollapsed(false);
-                                        shotClockVoiceFired.current = false;
-                                    }}
-                                        style={{
-                                            padding: '10px 20px', borderRadius: 10, border: '1px solid rgba(239,68,68,0.4)',
-                                            background: 'rgba(239,68,68,0.15)', color: '#EF4444', fontSize: 13, fontWeight: 600,
-                                            cursor: 'pointer', letterSpacing: 1 }}>
-                                        STOP
-                                    </button>
-                                </div>
-                            </div>
-                        );
-                    })()}
-
-                    {toast && (
-                        <div style={{
-                            position: 'absolute', top: 80, left: '50%', transform: 'translateX(-50%)', zIndex: 10001,
-                            padding: '12px 24px', borderRadius: 14,
-                            background: toast.type === 'success' ? 'rgba(90, 169, 255,0.95)' : 'rgba(239,68,68,0.95)',
-                            color: '#fff', fontSize: 15, fontWeight: 700, boxShadow: '0 8px 32px rgba(0,0,0,0.5)' }}>
-                            {toast.text}
-                        </div>
-                    )}
-
-                    {/* ── Move Mode Banner ── */}
-                    {movingPlayer && (
-                        <div style={{
-                            position: 'absolute', top: 80, left: '50%', transform: 'translateX(-50%)', zIndex: 10001,
-                            padding: '10px 20px', borderRadius: 14, display: 'flex', alignItems: 'center', gap: 12,
-                            background: 'rgba(25, 129, 236,0.95)', color: '#fff', fontSize: 14, fontWeight: 700,
-                            boxShadow: '0 8px 32px rgba(0,0,0,0.5)' }}>
-                            Moving {movingPlayer.player_name} - Tap An Empty Seat
-                            <button onClick={() => { haptic(); setMovingPlayer(null); setToast({ type: 'success', text: 'Move Cancelled' }); }}
-                                style={{ padding: '4px 12px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.3)', background: 'rgba(255,255,255,0.15)', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
-                            >Cancel</button>
-                        </div>
-                    )}
-                </div>
+            {showReadinessModal && (
+                <FloorReadinessDiagnosticModal
+                    open={showReadinessModal}
+                    onClose={() => setShowReadinessModal(false)}
+                    venueId={venueId}
+                    onPingTable={canManageFleet ? pingTableTablet : null}
+                />
             )}
 
             {(showPlayerMenu || tournamentNotice || restoreConfirm || seatScanner || addTimeModal || crossTableMoveFor || highHandModal || scanningTable || showPinModal) && (
