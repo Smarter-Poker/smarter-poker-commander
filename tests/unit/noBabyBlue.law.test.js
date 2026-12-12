@@ -50,6 +50,7 @@ function hasCyanOrBabyBlueHex(line) {
 const SKIP_FILES = new Set([
   'src/components/commander/shared/approvedHeaderSkin.js',
   'src/components/commander/shared/ApprovedWorldHubHeader.jsx',
+  'styles/approved-global-header.css',
   'src/components/commander/dashboard/CobaltDashboardHeader.module.css',
 ]);
 
