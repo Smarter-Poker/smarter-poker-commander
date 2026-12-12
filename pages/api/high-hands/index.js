@@ -302,14 +302,23 @@ async function createHighHand(req, res, staff) {
       return res.status(400).json({ success: false, error: 'Player Name Or Hand Description Is Too Long' });
     }
 
+    // Validate explicit prize_amount up front so negative or non-finite values are
+    // always rejected with HTTP 400 rather than silently coerced or skipped.
+    const hasPrizeInput = prize_amount !== undefined && prize_amount !== null && String(prize_amount).trim() !== '';
+    const parsedPrize = hasPrizeInput
+      ? (typeof prize_amount === 'boolean' || typeof prize_amount === 'object' ? NaN : Number(prize_amount))
+      : null;
+    if (parsedPrize !== null && (!Number.isFinite(parsedPrize) || parsedPrize < 0 || parsedPrize > 1000000)) {
+      return res.status(400).json({ success: false, error: 'Prize Amount Must Be Between 0 And 1,000,000' });
+    }
+
     // CMD-H 2026-12-10: a dealer or brush tablet files a high-hand ALERT (no
     // prize, not verified) for the floor to confirm. Recording a hand already
     // verified, or with a prize, is the floor's call: the High Hands and
     // Promotions pages (owner, manager, admin, dual rate, floor). Any staff
     // session could record a verified hand with any prize, which then stands
     // as the period's leader on the room's TVs and in the pay flow.
-    const wantsPrize = prize_amount !== undefined && prize_amount !== null && String(prize_amount).trim() !== ''
-      && Number(prize_amount) !== 0;
+    const wantsPrize = parsedPrize !== null && parsedPrize !== 0;
     if ((auto_verify || wantsPrize) && !canDo(staff, 'highhand.prize')) {
       return res.status(403).json({
         success: false,
@@ -342,12 +351,6 @@ async function createHighHand(req, res, staff) {
     const parsedTable = table_number !== undefined && table_number !== null && String(table_number).trim() !== ''
       ? parseInt(table_number, 10)
       : null;
-    const parsedPrize = prize_amount !== undefined && prize_amount !== null && String(prize_amount).trim() !== ''
-      ? Number(prize_amount)
-      : null;
-    if (parsedPrize !== null && (!Number.isFinite(parsedPrize) || parsedPrize < 0 || parsedPrize > 1000000)) {
-      return res.status(400).json({ success: false, error: 'Prize Amount Must Be Between 0 And 1,000,000' });
-    }
 
     const insertData = {
       venue_id: resolvedVenueId,

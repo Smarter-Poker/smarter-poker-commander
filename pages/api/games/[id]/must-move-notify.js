@@ -13,6 +13,7 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { enforceVenueFloorPermission } from '../../../../src/lib/commander/floorPermissions';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -102,6 +103,8 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+
+    if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Notifying A Must-Move Player')) return;
 
     const supabase = getSupabase();
     if (!(await enforceVenueFloorPermission(supabase, res, staff, 'manage_must_move', 'Notifying A Must-Move Player'))) return;

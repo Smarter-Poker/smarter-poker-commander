@@ -771,6 +771,34 @@ function isBagTagReceipt(receipt) {
   return !!receipt && receipt.receipt_kind === 'bag_tag';
 }
 
+/** A custom job is a kiosk comp redemption voucher when its receipts say so. */
+function isCompVoucherReceipt(receipt) {
+  return !!receipt && receipt.receipt_kind === 'comp_voucher';
+}
+
+export function buildCompVoucherHtml(receipts, options = {}) {
+  const list = Array.isArray(receipts) ? receipts : [receipts].filter(Boolean);
+  const body = list.map((r) => `
+<div class="ticket" style="width:72mm;margin:0 auto 10mm;padding:3mm 0;border-bottom:1px dashed #000;font-family:'Courier New',monospace;color:#000;font-size:12px;">
+  <div style="text-align:center;">
+    <div style="font-size:14px;font-weight:bold;">COMP REDEMPTION VOUCHER</div>
+    <div style="font-size:11px;margin-top:2px;">Smarter.Poker Club Commander</div>
+    <div style="display:inline-block;border:2px solid #000;padding:4px 10px;margin:6px 0;font-size:15px;font-weight:bold;letter-spacing:2px;">${escapeHtml(r.voucher_code || 'VOUCHER')}</div>
+  </div>
+  <div style="border-top:1px dashed #000;margin:6px 0;"></div>
+  <div style="display:flex;justify-content:space-between;margin:3px 0;"><span>Member:</span><strong>${escapeHtml(r.member_name || 'Member')}</strong></div>
+  ${r.member_number ? `<div style="display:flex;justify-content:space-between;margin:3px 0;"><span>Member #:</span><span>${escapeHtml(r.member_number)}</span></div>` : ''}
+  <div style="display:flex;justify-content:space-between;margin:3px 0;"><span>Redeem For:</span><strong>${escapeHtml(r.redemption_label || r.redemption_type || 'Comp Voucher')}</strong></div>
+  ${Number(r.time_minutes_added) > 0 ? `<div style="display:flex;justify-content:space-between;margin:3px 0;"><span>Table Time:</span><strong>+${escapeHtml(String(r.time_minutes_added))} Min</strong></div>` : ''}
+  <div style="border-top:1px dashed #000;margin:6px 0;"></div>
+  <div style="text-align:center;font-size:24px;font-weight:bold;margin:6px 0;">$${Number(r.amount || 0).toFixed(2)}</div>
+  <div style="border-top:1px dashed #000;margin:6px 0;"></div>
+  <div style="display:flex;justify-content:space-between;margin:3px 0;"><span>Remaining Comps:</span><strong>$${Number(r.new_balance || 0).toFixed(2)}</strong></div>
+  <div style="text-align:center;font-size:10px;margin-top:8px;">Present This Voucher At Point Of Service.</div>
+</div>`).join('\n');
+  return htmlDoc(options.title || 'Comp Redemption Voucher', '@page { size: 80mm auto; margin: 0; } body { margin: 0; padding: 2mm; }', body);
+}
+
 /* ── Job Dispatcher ───────────────────────────────────────────── */
 
 const JOB_TYPE_LABELS = {
@@ -830,9 +858,15 @@ export function buildJobHtml(job) {
       );
     case 'custom':
     case 'chip_race':
-      // Bag-and-tag files its tags under 'custom' (commander_print_jobs has no
-      // 'bag_tag' job_type and the CHECK constraint rejects one). The receipts
-      // carry receipt_kind 'bag_tag', so a genuine custom card is untouched.
+      // Bag-and-tag and kiosk comp vouchers file under 'custom' because
+      // commander_print_jobs_job_type_check accepts only the installed enum.
+      // Each dispatches on receipt_kind so genuine custom cards stay untouched.
+      if (receipts.some(isCompVoucherReceipt)) {
+        return buildCompVoucherHtml(
+          receipts.filter(isCompVoucherReceipt),
+          { title: job?.title || 'Comp Redemption Voucher' }
+        );
+      }
       if (receipts.some(isBagTagReceipt)) {
         return buildBagTagsHtml(
           receipts.filter(isBagTagReceipt),

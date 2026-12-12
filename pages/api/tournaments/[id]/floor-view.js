@@ -557,11 +557,18 @@ export default async function handler(req, res) {
             // Fallback for any PostgREST build that will not filter on a jsonb
             // path: the RPC is unguarded but still correct for a single writer.
             if (guardErr) {
-              await getSupabase().rpc('commander_clock_write', {
+              const { error: clockWriteErr } = await getSupabase().rpc('commander_clock_write', {
                 p_tournament_id: tournamentId,
                 p_clock_state: clockState,
                 p_updates: tournament.actual_start ? {} : { actual_start: clockState.levelStartedAt }
               });
+              if (clockWriteErr) {
+                console.error('[floor-view] Clock backfill RPC fallback failed:', {
+                  tournamentId,
+                  code: clockWriteErr.code,
+                  message: clockWriteErr.message || clockWriteErr,
+                });
+              }
             }
           } catch (backfillErr) {
             console.warn('[floor-view] Clock backfill skipped:', backfillErr?.message || backfillErr);
