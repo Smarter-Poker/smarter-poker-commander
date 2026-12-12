@@ -163,6 +163,7 @@ async function listHighHands(req, res, staff) {
       venueId: resolvedVenueId,
       promotionId: promotion_id || null,
       timeZone,
+      rolloverHour,
     });
 
     let verifiedQuery = getSupabase()

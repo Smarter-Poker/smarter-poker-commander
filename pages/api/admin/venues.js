@@ -14,6 +14,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, addDaysToKey, businessDayRange, DEFAULT_TIME_ZONE } from '../../../src/lib/commander/businessDate';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -93,39 +94,38 @@ export default async function handler(req, res) {
     let weekCashRows = [];
 
     if (venueIds.length > 0) {
+      const paged = (buildQuery, maxRows = 50000) => readAllPages(buildQuery, { maxRows })
+        .then((r) => ({ data: r.rows, error: null }), (error) => ({ data: null, error }));
+
       const [gamesRes, waitlistRes, settingsRes, sessionsRes, cashRes] = await Promise.all([
-        supabase
+        paged(() => supabase
           .from('commander_games')
           .select('id, venue_id, status')
           .in('venue_id', venueIds)
-          .in('status', ['waiting', 'running'])
-          .limit(5000),
-        supabase
+          .in('status', ['waiting', 'running'])),
+        paged(() => supabase
           .from('commander_waitlist')
           .select('id, venue_id, status')
           .in('venue_id', venueIds)
-          .in('status', ['waiting', 'called'])
-          .limit(5000),
+          .in('status', ['waiting', 'called'])),
         supabase
           .from('commander_venue_settings')
           .select('venue_id, club_logo_url')
           .in('venue_id', venueIds)
           .limit(1000),
         // Real columns on commander_table_sessions: started_at (not created_at), member_id (not player_id)
-        supabase
+        paged(() => supabase
           .from('commander_table_sessions')
           .select('id, venue_id, member_id, duration_minutes, total_charge, started_at, ended_at')
           .in('venue_id', venueIds)
-          .gte('started_at', weekStartIso)
-          .limit(5000),
+          .gte('started_at', weekStartIso)),
         // Real cash/buy-in totals live on commander_cash_transactions
-        supabase
+        paged(() => supabase
           .from('commander_cash_transactions')
           .select('id, venue_id, amount, type, voided_at, created_at')
           .in('venue_id', venueIds)
           .in('type', ['buy_in', 'add_on', 'time_purchase', 'membership'])
-          .gte('created_at', weekStartIso)
-          .limit(5000),
+          .gte('created_at', weekStartIso)),
       ]);
 
       for (const [label, qRes] of [

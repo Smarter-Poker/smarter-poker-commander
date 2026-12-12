@@ -18,6 +18,7 @@ import {
   toVenueIdInt,
 } from '../../../../src/lib/commander/dedicatedLedgerAdapter';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -250,14 +251,17 @@ export default async function handler(req, res) {
 
     if (autoRegister && targetTournament) {
       // Idempotently check if player is already registered in target tournament
-      const { data: targetEntries, error: targetEntriesErr } = await supabase
-        .from('commander_tournament_entries')
-        .select('id, player_id, player_name, status')
-        .eq('tournament_id', targetTournament.id)
-        .neq('status', 'cancelled')
-        .limit(5000);
-
-      if (targetEntriesErr) {
+      let targetEntries;
+      try {
+        ({ rows: targetEntries } = await readAllPages(
+          () => supabase
+            .from('commander_tournament_entries')
+            .select('id, player_id, player_name, status')
+            .eq('tournament_id', targetTournament.id)
+            .neq('status', 'cancelled'),
+          { maxRows: 50000 }
+        ));
+      } catch (targetEntriesErr) {
         console.error('[satellite-tickets] target entries read failed', {
           tournamentId,
           targetTournamentId: targetTournament.id,

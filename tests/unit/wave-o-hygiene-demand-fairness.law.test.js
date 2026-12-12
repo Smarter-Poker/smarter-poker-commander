@@ -519,7 +519,7 @@ describe('Wave O.3 — Dealer Push-Schedule & Down-Time Fairness Optimizer', () 
     expect(apiSrc).toContain('denyCrossVenue');
     expect(apiSrc).toContain('applyRateLimit');
     expect(apiSrc).toContain('reportApiError');
-    expect(apiSrc).toContain('fetchVenueTimeZone');
+    expect(apiSrc).toContain('fetchVenueBusinessContext');
     expect(apiSrc).toContain('businessDateKey');
     expect(apiSrc).toContain('businessDayStartISO');
     expect(apiSrc).toContain('commander_audit_logs');

@@ -19,7 +19,7 @@ import { logAction, AuditActions } from '../../../../src/lib/commander/audit';
 import { withRateLimit } from '../../../../src/lib/commander/rateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { businessDateKey } from '../../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { downloadExportFile, isExportObjectPathForVenue } from '../../../../src/lib/commander/exportStorage';
 
@@ -101,8 +101,8 @@ async function handler(req, res) {
     const contentType = isJson ? 'application/json; charset=utf-8' : 'text/csv; charset=utf-8';
     const ext = isJson ? 'json' : 'csv';
 
-    const tz = await fetchVenueTimeZone(sb, job.venue_id);
-    const dateSlug = businessDateKey(job.created_at ? new Date(job.created_at) : new Date(), tz) || 'export';
+    const { timeZone: tz, rolloverHour } = await fetchVenueBusinessContext(sb, job.venue_id);
+    const dateSlug = businessDateKey(job.created_at ? new Date(job.created_at) : new Date(), tz, rolloverHour) || 'export';
     const safeType = String(job.export_type || 'export').replace(/[^a-z0-9_-]/gi, '_');
     const filename = `${safeType}_${dateSlug}.${ext}`;
 

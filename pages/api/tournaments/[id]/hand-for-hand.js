@@ -9,6 +9,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -68,15 +69,18 @@ export function computeHandForHandProgress(activeTables, completedTables) {
 }
 
 async function fetchActiveTables(supabase, tournamentId) {
-  const { data: rows, error } = await supabase
-    .from('commander_tournament_entries')
-    .select('table_number')
-    .eq('tournament_id', tournamentId)
-    .in('status', ['active', 'seated'])
-    .not('table_number', 'is', null)
-    .limit(5000);
-
-  if (error) {
+  let rows;
+  try {
+    ({ rows } = await readAllPages(
+      () => supabase
+        .from('commander_tournament_entries')
+        .select('id, table_number')
+        .eq('tournament_id', tournamentId)
+        .in('status', ['active', 'seated'])
+        .not('table_number', 'is', null),
+      { maxRows: 50000 }
+    ));
+  } catch (error) {
     console.error('[tournaments/hand-for-hand] active tables query failed', {
       tournamentId, code: error.code, message: error.message, details: error.details
     });

@@ -991,6 +991,7 @@
       "total_hours_played": "number | null",
       "total_visits": "number | null",
       "updated_at": "string | null",
+      "user_id": "string | null",
       "venue_id": "number"
     },
     "commander_membership_plans": {

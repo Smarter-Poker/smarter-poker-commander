@@ -26,6 +26,7 @@ import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/us
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { hasRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../src/components/commander/shared/LoadError';
@@ -52,6 +53,7 @@ function buildPinOverrideHeaders(verifiedStaff) {
 }
 
 const MemberCard = dynamic(() => import('../../../src/components/commander/members/MemberCard'), { ssr: false });
+const LinkedPlayerAccountCard = dynamic(() => import('../../../src/components/commander/members/LinkedPlayerAccountCard'), { ssr: false });
 const PlayerAiInsightsCard = dynamic(() => import('../../../src/components/commander/members/PlayerAiInsightsCard'), { ssr: false });
 const MemberPlayRewards = dynamic(() => import('../../../src/components/commander/members/VenueRewards').then((m) => m.MemberPlayRewards), { ssr: false });
 const LoyaltyWalletPassCard = dynamic(() => import('../../../src/components/commander/members/LoyaltyWalletPassCard'), { ssr: false });
@@ -146,10 +148,12 @@ export default function MemberProfile() {
   // Auth / Venue
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
+  const [staffSession, setStaffSession] = useState(null);
   const [authReady, setAuthReady] = useState(false);
 
   // Member & related data
   const [member, setMember] = useState(null);
+  const [linkedProfile, setLinkedProfile] = useState(null);
   const [sessions, setSessions] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [compHistory, setCompHistory] = useState([]);
@@ -205,6 +209,7 @@ export default function MemberProfile() {
       if (!sd?.venue_id) { toLogin(); return; }
       setVenueId(sd.venue_id);
       setVenueName(sd.venue_name || '');
+      setStaffSession(sd);
       setAuthReady(true);
     } catch {
       toLogin();
@@ -245,6 +250,7 @@ export default function MemberProfile() {
 
       const loadedMember = apiData(memberJson).member || null;
       setMember(loadedMember);
+      setLinkedProfile(apiData(memberJson).linked_profile || null);
       setReceipts(asArray(apiData(memberJson).receipts));
       setNotesDraft(loadedMember?.notes || '');
 
@@ -730,7 +736,10 @@ export default function MemberProfile() {
                     </div>
                     <div className="flex-1 min-w-0">
                       <h2 className="text-lg font-bold text-[#F2F7FF] truncate">{memberName}</h2>
-                      <p className="text-xs font-mono text-[#86DAFF]">Member #{m.member_number || '--'}</p>
+                      <p className="text-xs font-mono text-[#86DAFF]">
+                        Member #{m.member_number || '--'}
+                        {m.user_id ? ' · Player Account Linked' : ''}
+                      </p>
                       {m.phone && <p className="text-sm text-white mt-1">{m.phone}</p>}
                       {m.email && <p className="text-sm text-[#BDD0E2] truncate">{m.email}</p>}
                       {m.date_of_birth && (
@@ -916,6 +925,21 @@ export default function MemberProfile() {
                         />
                       )}
                     </div>
+
+                    <LinkedPlayerAccountCard
+                      member={m}
+                      linkedProfile={linkedProfile}
+                      venueId={venueId}
+                      canManage={hasRole(staffSession, CASHIER_VIEW_ROLES)}
+                      requestConfirm={requestConfirm}
+                      onUpdated={({ member: updatedMember, linkedProfile: nextProfile, message }) => {
+                        if (updatedMember) setMember(updatedMember);
+                        setLinkedProfile(nextProfile ?? null);
+                        setToast({ type: 'success', text: message });
+                        fetchMember();
+                        broadcastChange('members');
+                      }}
+                    />
 
                     <PlayerAiInsightsCard
                       playerId={m.user_id || m.id}

@@ -39,6 +39,7 @@ function formatPhone(raw) {
 
 const MEMBER_SEARCH_SELECT = [
   'id',
+  'user_id',
   'first_name',
   'last_name',
   'phone',
@@ -110,19 +111,29 @@ export default async function handler(req, res) {
 
         let linkedMembers = [];
         if (staffUserIds.length > 0) {
-          const { data: byId, error: byIdErr } = await getSupabase()
-            .from('commander_members')
-            .select(MEMBER_SEARCH_SELECT)
-            .eq('venue_id', venueFilter)
-            .in('id', staffUserIds)
-            .limit(100);
-          if (byIdErr) console.warn('[members/search] linked staff lookup warning:', byIdErr.message);
-          if (byId) linkedMembers = byId;
+          const [byIdRes, byUserRes] = await Promise.all([
+            getSupabase()
+              .from('commander_members')
+              .select(MEMBER_SEARCH_SELECT)
+              .eq('venue_id', venueFilter)
+              .in('id', staffUserIds)
+              .limit(100),
+            getSupabase()
+              .from('commander_members')
+              .select(MEMBER_SEARCH_SELECT)
+              .eq('venue_id', venueFilter)
+              .in('user_id', staffUserIds)
+              .limit(100),
+          ]);
+          if (byIdRes.error) console.warn('[members/search] linked staff lookup warning:', byIdRes.error.message);
+          if (byUserRes.error) console.warn('[members/search] linked staff user_id lookup warning:', byUserRes.error.message);
+          linkedMembers = [...(byIdRes.data || []), ...(byUserRes.data || [])];
         }
 
         const memberByUserId = new Map();
         for (const m of linkedMembers) {
           if (m.id) memberByUserId.set(String(m.id), m);
+          if (m.user_id) memberByUserId.set(String(m.user_id), m);
         }
 
         for (const s of staffMembers) {

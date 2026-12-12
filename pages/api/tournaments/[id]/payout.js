@@ -28,6 +28,7 @@ import {
 } from '../../../../src/lib/commander/complianceGuard';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
 
 // 2026-12-10 route audit (CMD-B). Recording what a place is paid, saving a
 // deal and clearing one were open to every staff session: a dealer, brush or
@@ -626,14 +627,14 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
     if (denyCrossVenue(res, staff, tournament)) return;
 
     // Get all entries for prize pool calculation
-    const { data: entries, error: entriesErr } = await getSupabase()
-      .from('commander_tournament_entries')
-      .select('*, profiles(display_name, avatar_url)')
-      .eq('tournament_id', tournamentId)
-      .not('status', 'eq', 'cancelled')
-      .limit(5000);
-
-    if (entriesErr) throw entriesErr;
+    const { rows: entries } = await readAllPages(
+      () => getSupabase()
+        .from('commander_tournament_entries')
+        .select('*, profiles(display_name, avatar_url)')
+        .eq('tournament_id', tournamentId)
+        .not('status', 'eq', 'cancelled'),
+      { maxRows: 50000 }
+    );
 
     const totalEntries = (entries || []).length;
     const totalRebuys = (entries || []).reduce((sum, e) => sum + (e.rebuy_count || 0), 0);
@@ -748,15 +749,15 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
     }
 
     // Default: return saved payouts
-    const { data: payouts, error } = await getSupabase()
-      .from('commander_tournament_entries')
-      .select('*, profiles(id, display_name, avatar_url)')
-      .eq('tournament_id', tournamentId)
-      .not('payout_amount', 'is', null)
-      .order('finish_position', { ascending: true })
-      .limit(5000);
-
-    if (error) throw error;
+    const { rows: rawPayouts } = await readAllPages(
+      () => getSupabase()
+        .from('commander_tournament_entries')
+        .select('*, profiles(id, display_name, avatar_url)')
+        .eq('tournament_id', tournamentId)
+        .not('payout_amount', 'is', null),
+      { maxRows: 50000 }
+    );
+    const payouts = sortRows(rawPayouts, [['finish_position', 'asc']]);
 
     return res.status(200).json({
       success: true,
@@ -880,11 +881,13 @@ export async function recordPayoutsLocked(supabase, tournamentId, rows) {
       .select(PAYOUT_POOL_COLUMNS)
       .eq('id', tournamentId)
       .maybeSingle(),
-    supabase
-      .from('commander_tournament_entries')
-      .select('id, status, rebuy_count, addon_taken, payout_amount')
-      .eq('tournament_id', tournamentId)
-      .limit(5000)
+    readAllPages(
+      () => supabase
+        .from('commander_tournament_entries')
+        .select('id, status, rebuy_count, addon_taken, payout_amount')
+        .eq('tournament_id', tournamentId),
+      { maxRows: 50000 }
+    ).then((r) => ({ data: r.rows, error: null }), (error) => ({ data: null, error }))
   ]);
   if (poolRes.error || entriesRes.error || !poolRes.data) {
     console.error('[payout] prize pool check unavailable', {

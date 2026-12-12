@@ -15,6 +15,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { computeTableBalancePlan } from '../../../src/lib/commander/tableBalanceAdvisor';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -101,12 +102,14 @@ export default async function handler(req, res) {
           .eq('venue_id', venueId)
           .eq('tournament_id', tournamentId)
           .limit(200),
-        supabase
-          .from('commander_tournament_entries')
-          .select('id, player_id, player_name, table_number, seat_number, status')
-          .eq('tournament_id', tournamentId)
-          .in('status', ['seated', 'active', 'registered'])
-          .limit(2000),
+        readAllPages(
+          () => supabase
+            .from('commander_tournament_entries')
+            .select('id, player_id, player_name, table_number, seat_number, status')
+            .eq('tournament_id', tournamentId)
+            .in('status', ['seated', 'active', 'registered']),
+          { maxRows: 50000 }
+        ).then((r) => ({ data: r.rows, error: null }), (error) => ({ data: null, error })),
       ]);
 
       if (tablesRes.error || entriesRes.error) {

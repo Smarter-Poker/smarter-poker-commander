@@ -20,6 +20,7 @@ import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRole
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 
 import { isTournamentDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
 
 const TOURNAMENT_CORRECTION_ACTIONS = ['ticket_correction', 'seat_correction', 'correct_chip_count'];
 
@@ -111,19 +112,20 @@ async function registrationReport(req, res, tournamentId, staff) {
         bounties_collected, metadata,
         profiles (id, display_name, avatar_url)`;
 
-        const entriesQuery = (columns) => getSupabase()
-            .from('commander_tournament_entries')
-            .select(columns)
-            .eq('tournament_id', tournamentId)
-            .order('registered_at', { ascending: true })
-            .limit(5000);
+        const readEntriesWith = (columns) => readAllPages(
+            () => getSupabase()
+                .from('commander_tournament_entries')
+                .select(columns)
+                .eq('tournament_id', tournamentId),
+            { maxRows: 50000 }
+        ).then((r) => ({ data: sortRows(r.rows, [['registered_at', 'asc']]), error: null }), (err) => ({ data: null, error: err }));
 
-        let { data: entries, error } = await entriesQuery(
+        let { data: entries, error } = await readEntriesWith(
             `${BASE_ENTRY_COLUMNS}, bounty_value, bounty_winnings`
         );
         if (error && (error.code === '42703' || error.code === 'PGRST204' ||
             /column .* does not exist/i.test(String(error.message || '')))) {
-            ({ data: entries, error } = await entriesQuery(BASE_ENTRY_COLUMNS));
+            ({ data: entries, error } = await readEntriesWith(BASE_ENTRY_COLUMNS));
         }
 
         if (error) throw error;
@@ -255,18 +257,18 @@ async function cashierReport(req, res, tournamentId, staff) {
         // cashier attribution. See src/lib/commander/venueScope.js.
         if (denyCrossVenue(res, staff, tournament)) return;
 
-        const { data: entries, error } = await getSupabase()
-            .from('commander_tournament_entries')
-            .select(`
+        const { rows: rawCashierEntries } = await readAllPages(
+            () => getSupabase()
+                .from('commander_tournament_entries')
+                .select(`
         id, player_name, registration_method, payment_method, cashier_staff_id, status,
         rebuy_count, addon_taken, registered_at,
         profiles (display_name)
       `)
-            .eq('tournament_id', tournamentId)
-            .order('registered_at', { ascending: true })
-            .limit(5000);
-
-        if (error) throw error;
+                .eq('tournament_id', tournamentId),
+            { maxRows: 50000 }
+        );
+        const entries = sortRows(rawCashierEntries, [['registered_at', 'asc']]);
 
         const buyinAmount = tournament?.buyin_amount || 0;
         const buyinFee = tournament?.buyin_fee || 0;
@@ -374,19 +376,19 @@ async function activityReport(req, res, tournamentId, staff) {
         }
         if (denyCrossVenue(res, staff, tournament)) return;
 
-        const { data: entries, error } = await getSupabase()
-            .from('commander_tournament_entries')
-            .select(`
+        const { rows: rawActivityEntries } = await readAllPages(
+            () => getSupabase()
+                .from('commander_tournament_entries')
+                .select(`
         id, player_id, player_name, status, table_number, seat_number,
         rebuy_count, addon_taken, finish_position, payout_amount,
         registered_at, eliminated_at, current_chips,
         profiles (display_name, avatar_url)
       `)
-            .eq('tournament_id', tournamentId)
-            .order('registered_at', { ascending: true })
-            .limit(5000);
-
-        if (error) throw error;
+                .eq('tournament_id', tournamentId),
+            { maxRows: 50000 }
+        );
+        const entries = sortRows(rawActivityEntries, [['registered_at', 'asc']]);
 
         // Build activity timeline
         const activities = [];

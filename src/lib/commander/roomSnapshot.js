@@ -15,6 +15,8 @@
  * `close_day_snapshot`), so it needs no table of its own.
  */
 
+import { readAllPages, readAllOffsetPages } from './pagedRead';
+
 export const SNAPSHOT_ACTION = 'close_day_snapshot';
 export const SNAPSHOT_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 // 'waiting' games are open too: Close Day closes them, so the snapshot keeps them.
@@ -33,10 +35,16 @@ export async function captureRoomSnapshot(supabase, venueId, nowIso = new Date()
     supabase.from('commander_tables')
       .select('id, table_number, status, current_game_id, mode, table_purpose, game_type, stakes')
       .eq('venue_id', venueId).in('status', ['in_use', 'reserved']).limit(200),
-    supabase.from('commander_table_seats')
-      .select('table_number, seat_number, status, player_name, member_id, seated_at')
-      .eq('venue_id', venueId).neq('status', 'empty').limit(2000),
-    supabase.from('commander_waitlist').select('id, status').eq('venue_id', venueId).in('status', ['waiting', 'called']).limit(2000),
+    readAllOffsetPages(
+      () => supabase.from('commander_table_seats')
+        .select('table_number, seat_number, status, player_name, member_id, seated_at')
+        .eq('venue_id', venueId).neq('status', 'empty'),
+      { orderColumns: [['table_number', true], ['seat_number', true]], maxRows: 50000 }
+    ).then((r) => ({ data: r.rows, error: null }), (error) => ({ data: null, error })),
+    readAllPages(
+      () => supabase.from('commander_waitlist').select('id, status').eq('venue_id', venueId).in('status', ['waiting', 'called']),
+      { maxRows: 50000 }
+    ).then((r) => ({ data: r.rows, error: null }), (error) => ({ data: null, error })),
   ]);
   for (const [step, r] of [['games', gamesRes], ['tables', tablesRes], ['table seats', tableSeatsRes], ['waitlist', waitlistRes]]) {
     if (r.error) throw fail(`snapshot ${step}`, r.error);
@@ -44,11 +52,21 @@ export async function captureRoomSnapshot(supabase, venueId, nowIso = new Date()
   const games = gamesRes.data || [];
   let seats = [];
   if (games.length > 0) {
-    const seatsRes = await supabase.from('commander_seats')
-      .select('id, game_id, seat_number, status, player_id, player_name, buyin_amount, seated_at, away_since')
-      .in('game_id', games.map((g) => g.id)).neq('status', 'empty').limit(2000);
-    if (seatsRes.error) throw fail('snapshot seats', seatsRes.error);
-    seats = seatsRes.data || [];
+    const gameIds = games.map((g) => g.id);
+    try {
+      for (let i = 0; i < gameIds.length; i += 100) {
+        const chunk = gameIds.slice(i, i + 100);
+        const { rows: chunkSeats } = await readAllPages(
+          () => supabase.from('commander_seats')
+            .select('id, game_id, seat_number, status, player_id, player_name, buyin_amount, seated_at, away_since')
+            .in('game_id', chunk).neq('status', 'empty'),
+          { maxRows: 50000 }
+        );
+        seats.push(...chunkSeats);
+      }
+    } catch (seatsErr) {
+      throw fail('snapshot seats', seatsErr);
+    }
   }
   const snapshot = {
     taken_at: nowIso,

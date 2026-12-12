@@ -12,6 +12,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -91,26 +92,28 @@ async function getLeaderboard(req, res, id, staff) {
         // Get all points for this leaderboard. commander_tournament_points has no
         // FK to commander_tournaments, so tournament name/date are fetched separately
         // (a PostgREST embed here errors PGRST200).
-        const { data: points, error: ptsErr } = await getSupabase()
-            .from('commander_tournament_points')
-            .select('*')
-            .eq('leaderboard_id', id)
-            .order('created_at', { ascending: false })
-            .limit(5000);
-
-        if (ptsErr) throw ptsErr;
+        const { rows: rawPoints } = await readAllPages(
+            () => getSupabase()
+                .from('commander_tournament_points')
+                .select('*')
+                .eq('leaderboard_id', id),
+            { maxRows: 100000 }
+        );
+        const points = sortRows(rawPoints, [['created_at', 'desc']]);
 
         // Build tournament_id -> { name, scheduled_start } map for enrichment
-        const tournamentIds = [...new Set((points || []).map(p => p.tournament_id).filter(Boolean))];
+        const tournamentIds = [...new Set(points.map(p => p.tournament_id).filter(Boolean))];
         const tournamentMap = {};
-        if (tournamentIds.length > 0) {
-            const { data: tournaments, error: tErr } = await getSupabase()
-                .from('commander_tournaments')
-                .select('id, name, scheduled_start')
-                .in('id', tournamentIds)
-                .limit(2000);
-            if (tErr) throw tErr;
-            (tournaments || []).forEach(t => { tournamentMap[t.id] = t; });
+        for (let i = 0; i < tournamentIds.length; i += 100) {
+            const chunk = tournamentIds.slice(i, i + 100);
+            const { rows: tournaments } = await readAllPages(
+                () => getSupabase()
+                    .from('commander_tournaments')
+                    .select('id, name, scheduled_start')
+                    .in('id', chunk),
+                { maxRows: 50000 }
+            );
+            tournaments.forEach(t => { tournamentMap[t.id] = t; });
         }
 
         // Aggregate standings

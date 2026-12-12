@@ -217,7 +217,7 @@ export default async function handler(req, res) {
           .gte('started_at', historyStart)
           .order('started_at', { ascending: false })),
         readAllRows(() => sb.from('commander_members')
-          .select('id, first_name, last_name, phone, email, membership_tier')
+          .select('id, user_id, first_name, last_name, phone, email, membership_tier')
           .eq('venue_id', venue_id)
           .order('id', { ascending: true })),
         sb.from('commander_activity_log')

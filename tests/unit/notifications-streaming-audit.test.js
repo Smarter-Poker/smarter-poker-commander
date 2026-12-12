@@ -27,13 +27,14 @@ const page = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 
 const MANAGER = staffRow('mgr-a', 12, 'manager');
 const MEMBER = '11111111-1111-4111-8111-111111111111';
+const MEMBER_USER = '33333333-3333-4333-8333-333333333333';
 const WAITING = '22222222-2222-4222-8222-222222222222';
 const SEATED = '44444444-4444-4444-8444-444444444444';
 
 beforeEach(() => {
   resetCmdi({
     commander_staff: [MANAGER],
-    commander_members: [{ id: MEMBER, venue_id: 12, first_name: 'Pat', last_name: 'Player', membership_status: 'active' }],
+    commander_members: [{ id: MEMBER, user_id: MEMBER_USER, venue_id: 12, first_name: 'Pat', last_name: 'Player', membership_status: 'active' }],
     commander_waitlist: [{ id: 'w-1', venue_id: 12, player_id: WAITING, status: 'waiting' }],
     commander_player_sessions: [{ id: 's-1', venue_id: 12, player_id: SEATED, check_out_at: null }],
     commander_table_sessions: [],
@@ -49,7 +50,8 @@ describe('Specific Member with the default Announcement type', () => {
     // Exactly what the composer posts for audience "Specific Member".
     const res = await post({ venue_id: 12, type: 'announcement', channels: ['in_app'], message: 'Your Comp Is Ready', player_id: MEMBER });
     expect(res.statusCode).toBe(201);
-    expect(rows().map((r) => r.player_id)).toEqual([MEMBER]);
+    expect(rows().map((r) => r.player_id)).toEqual([MEMBER_USER]);
+    expect(rows()[0].metadata.member_id).toBe(MEMBER);
     expect(rows()[0].metadata.requested_type).toBe('announcement');
   });
 

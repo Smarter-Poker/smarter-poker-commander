@@ -48,6 +48,41 @@ export async function readAllPages(buildQuery, { keyColumn = 'id', pageSize = RE
   }
 }
 
+/**
+ * Offset-based paged read for tables that use a composite primary key and have
+ * no single `id` column (for example `commander_table_seats`, keyed on
+ * `(venue_id, table_number, seat_number)`).
+ *
+ * @param {() => object} buildQuery returns a FRESH filtered query each call;
+ *   no order, range or limit on it.
+ * @param {{ orderColumns?: Array<[string, boolean?]>, pageSize?: number, maxRows?: number }} [opts]
+ * @returns {Promise<{ rows: object[], truncated: boolean, pages: number }>}
+ */
+export async function readAllOffsetPages(buildQuery, { orderColumns = [], pageSize = READ_PAGE_SIZE, maxRows = EXPORT_ROW_LIMIT } = {}) {
+  if (typeof buildQuery !== 'function') throw new Error('readAllOffsetPages: buildQuery must be a function');
+  const size = Math.max(1, Math.floor(Number(pageSize) || READ_PAGE_SIZE));
+  const ceiling = Number.isFinite(Number(maxRows)) && Number(maxRows) > 0 ? Math.floor(Number(maxRows)) : Infinity;
+  const rows = [];
+  let offset = 0;
+  let pages = 0;
+  for (;;) {
+    let query = buildQuery();
+    for (const [col, ascending = true] of orderColumns) {
+      query = query.order(col, { ascending });
+    }
+    const { data, error } = await query.range(offset, offset + size - 1);
+    if (error) throw error;
+    pages += 1;
+    const page = Array.isArray(data) ? data : [];
+    for (const row of page) {
+      if (rows.length >= ceiling) return { rows, truncated: true, pages };
+      rows.push(row);
+    }
+    if (page.length < size) return { rows, truncated: false, pages };
+    offset += size;
+  }
+}
+
 function compareValues(a, b) {
   const aNull = a === null || a === undefined;
   const bNull = b === null || b === undefined;
