@@ -18,7 +18,7 @@ import { recordTournamentTaxEvent } from '../../../../src/lib/commander/taxEvent
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { isUniqueViolation } from '../../../../src/lib/commander/dbErrors';
 import { businessDateKey } from '../../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { sendSMS, isTwilioConfigured } from '../../../../src/lib/commander/twilio';
 import { sendPushNotification, isOneSignalConfigured } from '../../../../src/lib/commander/pushNotifications';
 import { publishVenueSocialEvent } from '../../../../src/lib/commander/socialAutoPost';
@@ -1570,11 +1570,11 @@ const DEFAULT_FINISH_POINTS = { 1: 100, 2: 70, 3: 50, 4: 40, 5: 30, 6: 25, 7: 20
  * venue-local date of its start (2026-11-28; it was the UTC date, so a 7 PM
  * Central start on a season's last day scored into the next season).
  */
-function tournamentDate(tournament, timeZone) {
+function tournamentDate(tournament, timeZone, rolloverHour = 0) {
   const raw = tournament?.actual_start || tournament?.scheduled_start;
   const d = raw ? new Date(raw) : new Date();
-  if (Number.isNaN(d.getTime())) return businessDateKey(new Date(), timeZone);
-  return businessDateKey(d, timeZone);
+  if (Number.isNaN(d.getTime())) return businessDateKey(new Date(), timeZone, rolloverHour);
+  return businessDateKey(d, timeZone, rolloverHour);
 }
 
 /**
@@ -1608,7 +1608,8 @@ async function resolveLeaderboard(tournament) {
   }
 
   if (tournament?.venue_id != null) {
-    const onDate = tournamentDate(tournament, await fetchVenueTimeZone(getSupabase(), tournament.venue_id));
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), tournament.venue_id);
+    const onDate = tournamentDate(tournament, timeZone, rolloverHour);
     const { data, error: lbByVenueErr } = await getSupabase()
       .from('commander_tournament_leaderboards')
       .select(columns)

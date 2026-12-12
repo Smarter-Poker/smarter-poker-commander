@@ -12,7 +12,10 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harne
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
 vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {}, write: {} } }));
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
-vi.mock('../../src/lib/commander/venueTimeZone', () => ({ fetchVenueTimeZone: async () => 'America/Chicago' }));
+vi.mock('../../src/lib/commander/venueTimeZone', () => ({
+  fetchVenueTimeZone: async () => 'America/Chicago',
+  fetchVenueBusinessContext: async () => ({ timeZone: 'America/Chicago', rolloverHour: 0 }),
+}));
 
 const { signDeviceCredential } = await import('../../src/lib/commander/deviceCredential');
 const { default: heartbeat } = await import(process.env.W2C_HEARTBEAT || '../../pages/api/displays/heartbeat.js');

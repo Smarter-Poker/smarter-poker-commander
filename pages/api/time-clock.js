@@ -18,7 +18,9 @@ import {
   isDateKey,
   startOfWeekKey,
 } from '../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
+import { readAllPages } from '../../src/lib/commander/pagedRead';
+import { hasRole, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 import { isEnterableStaffPin, STAFF_PIN_ENTRY_MESSAGE } from '../../src/lib/commander/staffPinRules';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 
@@ -166,6 +168,8 @@ export default async function handler(req, res) {
 
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
     const _staff = await guardStaff(req, res);
@@ -195,8 +199,20 @@ async function handleGet(req, res, authStaff) {
       return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
     }
 
-    const timeZone = await fetchVenueTimeZone(getSupabase(), venue_id);
-    const todayKey = businessDateKey(new Date(), timeZone);
+    // Privileged staff (owner, manager, admin, gm, dualrate, floor, cashier) may view
+    // all venue timecards; non-privileged roles (dealer, brush, security) are scoped to
+    // their own shifts only so they can use /commander/time-clock without scraping peers.
+    const canViewAllStaff = hasRole(authStaff, CASHIER_VIEW_ROLES);
+    const selfStaffId = authStaff && authStaff !== true && authStaff.id ? authStaff.id : null;
+    if (!canViewAllStaff && !selfStaffId) {
+      return res.status(403).json({
+        success: false,
+        error: 'Time Clock Records Are Not Available For Your Role',
+      });
+    }
+
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
+    const todayKey = businessDateKey(new Date(), timeZone, rolloverHour);
 
     let startKey = todayKey;
     let endKey = todayKey;
@@ -229,8 +245,8 @@ async function handleGet(req, res, authStaff) {
       includeOvernightOpen = startKey === todayKey;
     }
 
-    const startBounds = businessDayRange(startKey, timeZone);
-    const endBounds = businessDayRange(endKey, timeZone);
+    const startBounds = businessDayRange(startKey, timeZone, rolloverHour);
+    const endBounds = businessDayRange(endKey, timeZone, rolloverHour);
     if (!startBounds || !endBounds) {
       return res.status(400).json({ success: false, error: 'Invalid Date Range' });
     }
@@ -238,37 +254,39 @@ async function handleGet(req, res, authStaff) {
     const rangeStartIso = startBounds.start;
     const rangeEndIso = new Date(new Date(endBounds.end).getTime() - 1).toISOString();
 
-    const rangeQuery = getSupabase()
-      .from('commander_time_clock')
-      .select('*')
-      .eq('venue_id', venue_id)
-      .gte('clock_in', rangeStartIso)
-      .lte('clock_in', rangeEndIso)
-      .order('clock_in', { ascending: false })
-      .limit(1000);
+    const rangeRead = readAllPages(() => {
+      let q = getSupabase()
+        .from('commander_time_clock')
+        .select('*')
+        .eq('venue_id', venue_id)
+        .gte('clock_in', rangeStartIso)
+        .lte('clock_in', rangeEndIso);
+      if (!canViewAllStaff) q = q.eq('staff_id', selfStaffId);
+      return q;
+    }, { maxRows: 50000 });
 
     // Overnight shift fix (TC-P0-6): always pull open shifts (clock_out IS NULL)
     // when viewing today or a range covering today so staff who clocked in before
     // midnight stay visible as On Shift past midnight.
-    const openQuery = includeOvernightOpen
-      ? getSupabase()
-          .from('commander_time_clock')
-          .select('*')
-          .eq('venue_id', venue_id)
-          .is('clock_out', null)
-          .order('clock_in', { ascending: false })
-          .limit(200)
-      : Promise.resolve({ data: [], error: null });
+    const openRead = includeOvernightOpen
+      ? readAllPages(() => {
+          let q = getSupabase()
+            .from('commander_time_clock')
+            .select('*')
+            .eq('venue_id', venue_id)
+            .is('clock_out', null);
+          if (!canViewAllStaff) q = q.eq('staff_id', selfStaffId);
+          return q;
+        }, { maxRows: 50000 })
+      : Promise.resolve({ rows: [] });
 
-    const [rangeResult, openResult] = await Promise.all([rangeQuery, openQuery]);
-    if (rangeResult.error) throw rangeResult.error;
-    if (openResult.error) throw openResult.error;
+    const [rangeResult, openResult] = await Promise.all([rangeRead, openRead]);
 
     const mergedMap = new Map();
-    for (const row of openResult.data || []) {
+    for (const row of openResult.rows || []) {
       mergedMap.set(row.id, row);
     }
-    for (const row of rangeResult.data || []) {
+    for (const row of rangeResult.rows || []) {
       mergedMap.set(row.id, row);
     }
     const mergedRows = [...mergedMap.values()].sort(
@@ -278,21 +296,27 @@ async function handleGet(req, res, authStaff) {
     const staffIds = [...new Set(mergedRows.map((e) => e.staff_id).filter(Boolean))];
     let staffMap = {};
     if (staffIds.length > 0) {
-      const { data: staffList, error: staffListErr } = await getSupabase()
-        .from('commander_staff')
-        .select('id, display_name, role, qr_code')
-        .in('id', staffIds)
-        .limit(500);
-      if (staffListErr) {
-        console.error('[time-clock] Staff enrichment error:', staffListErr.message || staffListErr);
-      } else if (staffList) {
-        staffMap = Object.fromEntries(staffList.map((s) => [s.id, s]));
+      const STAFF_CHUNK_SIZE = 200;
+      for (let i = 0; i < staffIds.length; i += STAFF_CHUNK_SIZE) {
+        const chunk = staffIds.slice(i, i + STAFF_CHUNK_SIZE);
+        const { data: staffList, error: staffListErr } = await getSupabase()
+          .from('commander_staff')
+          .select('id, display_name, role, qr_code')
+          .eq('venue_id', venue_id)
+          .in('id', chunk);
+        if (staffListErr) {
+          console.error('[time-clock] Staff enrichment error:', staffListErr.message || staffListErr);
+          break;
+        }
+        for (const s of staffList || []) {
+          staffMap[s.id] = s;
+        }
       }
     }
 
     const entries = mergedRows.map((row) => {
       const meta = parseBreakMeta(row);
-      const clockInDayKey = businessDateKey(new Date(row.clock_in), timeZone);
+      const clockInDayKey = businessDateKey(new Date(row.clock_in), timeZone, rolloverHour);
       return {
         ...row,
         staff_name: staffMap[row.staff_id]?.display_name || 'Unknown',
@@ -332,7 +356,7 @@ async function handleGet(req, res, authStaff) {
       const hrs = parseFloat(entry.hours_worked || 0) || 0;
       if (hrs > 0) {
         agg.total_hours += hrs;
-        const dayK = businessDateKey(new Date(entry.clock_in), timeZone) || todayKey;
+        const dayK = businessDateKey(new Date(entry.clock_in), timeZone, rolloverHour) || todayKey;
         const wk = startOfWeekKey(dayK, 0) || dayK;
         const wkKey = `${sid}:${wk}`;
         staffWeekHours.set(wkKey, (staffWeekHours.get(wkKey) || 0) + hrs);

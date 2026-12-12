@@ -13,7 +13,7 @@ import { recordStaffAction } from '../../src/lib/commander/staffAudit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, zonedTimeToDate } from '../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
 import { noteWrite } from '../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { hasRecordedRoomOpening, OPEN_DAY_REQUIRED } from '../../src/lib/commander/roomOpening';
@@ -232,6 +232,37 @@ export default async function handler(req, res) {
               }
 
               for (const table of tablesToOpen) {
+                // Atomic table claim: require status === 'available' in SQL so two
+                // concurrent preset applies (or manual game opens) can never double-book
+                // the same physical table or leave an orphaned commander_games row.
+                const { data: claimedTable, error: claimErr } = await supabase
+                  .from('commander_tables')
+                  .update({
+                    status: 'in_use',
+                    mode: 'cash',
+                    game_type: canonicalGameType,
+                    stakes: stakesStr,
+                  })
+                  .eq('id', table.id)
+                  .eq('venue_id', venueId)
+                  .eq('status', 'available')
+                  .select('id')
+                  .maybeSingle();
+
+                if (claimErr) {
+                  results.warnings.push(`Failed To Claim Table ${table.table_number}`);
+                  results.tables_skipped++;
+                  continue;
+                }
+                if (!claimedTable?.id) {
+                  results.conflicts.push({
+                    table_number: table.table_number,
+                    reason: `Table ${table.table_number} Was Claimed Concurrently`,
+                  });
+                  results.tables_skipped++;
+                  continue;
+                }
+
                 const { data: createdGame, error: gameErr } = await supabase
                   .from('commander_games')
                   .insert({
@@ -249,6 +280,19 @@ export default async function handler(req, res) {
                   .maybeSingle();
 
                 if (gameErr || !createdGame?.id) {
+                  noteWrite(await supabase
+                    .from('commander_tables')
+                    .update({
+                      status: 'available',
+                      mode: null,
+                      current_game_id: null,
+                      game_type: null,
+                      stakes: null,
+                    })
+                    .eq('id', table.id)
+                    .eq('venue_id', venueId)
+                    .eq('status', 'in_use')
+                    .is('current_game_id', null), 'room-presets:commander_tables.rollback');
                   results.warnings.push(`Failed To Open Game On Table ${table.table_number}`);
                   results.tables_skipped++;
                   continue;
@@ -257,11 +301,7 @@ export default async function handler(req, res) {
                 const { error: tblUpdateErr } = await supabase
                   .from('commander_tables')
                   .update({
-                    status: 'in_use',
-                    mode: 'cash',
                     current_game_id: createdGame.id,
-                    game_type: canonicalGameType,
-                    stakes: stakesStr,
                   })
                   .eq('id', table.id)
                   .eq('venue_id', venueId);
@@ -308,12 +348,12 @@ export default async function handler(req, res) {
             }
           }
 
-          // ── 3. CREATE TOURNAMENT INSTANCES (venue timezone via businessDateKey + zonedTimeToDate) ──
+          // ── 3. CREATE TOURNAMENT INSTANCES (venue business context via businessDateKey + zonedTimeToDate) ──
           const tournamentTemplates = preset.tournaments || [];
           if (tournamentTemplates.length > 0) {
-            const venueTz = await fetchVenueTimeZone(supabase, venueId);
+            const { timeZone: venueTz, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
             const now = new Date();
-            const todayKey = businessDateKey(now, venueTz);
+            const todayKey = businessDateKey(now, venueTz, rolloverHour);
 
             for (const tmpl of tournamentTemplates) {
               let scheduledStart;

@@ -15,6 +15,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { denyUnless } from '../../../src/lib/commander/promotionRoles';
 import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import { runInBatches } from '../../../src/lib/commander/batchAsync';
 import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { logAction } from '../../../src/lib/commander/audit';
@@ -101,7 +102,7 @@ async function loadVenueAgingReport(supabase, venueId) {
   });
 }
 
-// Auth: STAFF (GET) / OWNER OR MANAGER (PUT/POST, supports PIN override)
+// Auth: OWNER OR MANAGER (GET/PUT/POST; PUT/POST support PIN override)
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
@@ -133,6 +134,7 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
 
     if (req.method === 'GET') {
+      if (denyUnless(res, staff, 'comp.expiry')) return;
       const report = await loadVenueAgingReport(supabase, venueId);
       return res.status(200).json({
         success: true,
@@ -440,9 +442,9 @@ async function handleExpireInactive(req, res, supabase, venueId, staff, override
   let failedCount = 0;
   let totalExpiredAmount = 0;
 
-  for (const member of eligible) {
+  const outcomes = await runInBatches(eligible, 10, async (member) => {
     const balance = Math.round(Number(member.comp_balance) * 100) / 100;
-    if (!(balance > 0)) continue;
+    if (!(balance > 0)) return { status: 'skipped', balance: 0 };
     const idemKey = buildExpiryIdempotencyKey(venueId, member.id, todayKey);
     const { data: rpcData, error: rpcErr } = await supabase.rpc('commander_txn_award_comp', {
       p_member_id: member.id,
@@ -464,15 +466,20 @@ async function handleExpireInactive(req, res, supabase, venueId, staff, override
 
     if (rpcErr) {
       console.warn('[comps/expiry] expire RPC failed for member:', member.id, rpcErr.message || rpcErr);
-      failedCount += 1;
-      continue;
+      return { status: 'failed', balance: 0 };
     }
-
     if (rpcData?.replayed === true) {
-      replayedCount += 1;
-    } else {
+      return { status: 'replayed', balance: 0 };
+    }
+    return { status: 'expired', balance };
+  });
+
+  for (const outcome of outcomes) {
+    if (outcome.status === 'failed') failedCount += 1;
+    else if (outcome.status === 'replayed') replayedCount += 1;
+    else if (outcome.status === 'expired') {
       expiredCount += 1;
-      totalExpiredAmount += balance;
+      totalExpiredAmount += outcome.balance;
     }
   }
 
