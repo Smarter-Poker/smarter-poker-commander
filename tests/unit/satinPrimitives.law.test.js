@@ -83,7 +83,7 @@ describe('satin primitive markup', () => {
     // Regression pin: SatinDialog must keep onDismiss in a ref so parent re-renders
     // on keystroke never re-run the focus-restore cleanup and steal input focus.
     const satinSrc = readFileSync(join(ROOT, 'src/components/commander/shared/Satin.jsx'), 'utf8');
-    expect(satinSrc).toContain('const onDismissRef = useRef(onDismiss);');
+    expect(satinSrc).toMatch(/(?:onDismissRef|metaRef)\.current(?:\.onDismiss)? = onDismiss;/);
     expect(satinSrc).toMatch(/\}\s*,\s*\[open\]\s*\);/);
   });
 

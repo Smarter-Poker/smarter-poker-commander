@@ -27,7 +27,7 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 import ReportEmptyState from '../../src/components/commander/reports/ReportEmptyState';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -145,20 +145,13 @@ function RentEquipmentModal({ isOpen, onClose, equipment, venueId, onSuccess }) 
     };
   }, [isOpen, equipment?.id]);
 
-  useEffect(() => {
-    if (!isOpen) return undefined;
-    const handleKey = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [isOpen, onClose]);
-
   const quote = useMemo(
     () => calculateRentalQuote(equipment, formData.start_date, formData.end_date),
     [equipment, formData.start_date, formData.end_date]
   );
 
   async function handleSubmit() {
-    if (!formData.start_date || !formData.end_date) return;
+    if (submitting || !formData.start_date || !formData.end_date) return;
     if (quote.invalidRange) {
       setErrorMsg('End Date Must Be On Or After Start Date.');
       return;
@@ -199,29 +192,27 @@ function RentEquipmentModal({ isOpen, onClose, equipment, venueId, onSuccess }) 
   if (!isOpen || !equipment) return null;
 
   return (
-    <div
-      className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-4"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Request Equipment Rental"
+    <SatinDialog
+      id="marketplace-rent-equipment"
+      open
+      onDismiss={() => { if (!submitting) onClose(); }}
+      disableEscape={submitting}
+      labelledBy="marketplace-rent-title"
+      sheetClassName="cmd-corner-lights w-full max-w-md max-h-[90vh] overflow-y-auto p-0"
     >
-      <div
-        className="cmd-panel cmd-corner-lights w-full max-w-md max-h-[90vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
-          <h3 className="text-lg font-semibold text-white">Request Equipment Rental</h3>
-          <SatinButton
-            variant="ghost"
-            size="sm"
-            onClick={onClose}
-            aria-label="Close Rental Modal"
-            className="min-h-[44px] min-w-[44px] p-0 flex items-center justify-center"
-          >
-            <X className="w-5 h-5 text-[#BDD0E2]" />
-          </SatinButton>
-        </div>
+      <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
+        <h3 id="marketplace-rent-title" className="text-lg font-semibold text-white">Request Equipment Rental</h3>
+        <SatinButton
+          variant="ghost"
+          size="sm"
+          disabled={submitting}
+          onClick={onClose}
+          aria-label="Close Rental Modal"
+          className="min-h-[44px] min-w-[44px] p-0 flex items-center justify-center"
+        >
+          <X className="w-5 h-5 text-[#BDD0E2]" />
+        </SatinButton>
+      </div>
 
         {success ? (
           <div className="p-8 text-center">
@@ -325,8 +316,7 @@ function RentEquipmentModal({ isOpen, onClose, equipment, venueId, onSuccess }) 
             </div>
           </>
         )}
-      </div>
-    </div>
+    </SatinDialog>
   );
 }
 
@@ -355,17 +345,10 @@ function BookDealerModal({ isOpen, onClose, dealer, venueId, onSuccess }) {
     };
   }, [isOpen, dealer?.id]);
 
-  useEffect(() => {
-    if (!isOpen) return undefined;
-    const handleKey = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [isOpen, onClose]);
-
   const parsedHours = Math.min(12, Math.max(1, parseInt(formData.hours, 10) || 1));
 
   async function handleSubmit() {
-    if (!formData.date) return;
+    if (submitting || !formData.date) return;
 
     setSubmitting(true);
     setErrorMsg(null);
@@ -404,29 +387,27 @@ function BookDealerModal({ isOpen, onClose, dealer, venueId, onSuccess }) {
   if (!isOpen || !dealer) return null;
 
   return (
-    <div
-      className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-4"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Book Freelance Dealer"
+    <SatinDialog
+      id="marketplace-book-dealer"
+      open
+      onDismiss={() => { if (!submitting) onClose(); }}
+      disableEscape={submitting}
+      labelledBy="marketplace-book-title"
+      sheetClassName="cmd-corner-lights w-full max-w-md max-h-[90vh] overflow-y-auto p-0"
     >
-      <div
-        className="cmd-panel cmd-corner-lights w-full max-w-md max-h-[90vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
-          <h3 className="text-lg font-semibold text-white">Book Dealer</h3>
-          <SatinButton
-            variant="ghost"
-            size="sm"
-            onClick={onClose}
-            aria-label="Close Dealer Booking Modal"
-            className="min-h-[44px] min-w-[44px] p-0 flex items-center justify-center"
-          >
-            <X className="w-5 h-5 text-[#BDD0E2]" />
-          </SatinButton>
-        </div>
+      <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
+        <h3 id="marketplace-book-title" className="text-lg font-semibold text-white">Book Dealer</h3>
+        <SatinButton
+          variant="ghost"
+          size="sm"
+          disabled={submitting}
+          onClick={onClose}
+          aria-label="Close Dealer Booking Modal"
+          className="min-h-[44px] min-w-[44px] p-0 flex items-center justify-center"
+        >
+          <X className="w-5 h-5 text-[#BDD0E2]" />
+        </SatinButton>
+      </div>
 
         {success ? (
           <div className="p-8 text-center">
@@ -522,8 +503,7 @@ function BookDealerModal({ isOpen, onClose, dealer, venueId, onSuccess }) {
             </div>
           </>
         )}
-      </div>
-    </div>
+    </SatinDialog>
   );
 }
 
@@ -552,12 +532,11 @@ function ListEquipmentModal({ isOpen, onClose, onSuccess }) {
       description: ''
     });
     setErrorMsg(null);
-    const handleKey = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [isOpen, onClose]);
+    return undefined;
+  }, [isOpen]);
 
   async function handleSubmit() {
+    if (submitting) return;
     if (!formData.name.trim() || !formData.daily_rate) {
       setErrorMsg('Equipment Name And Daily Rate Are Required.');
       return;
@@ -595,29 +574,27 @@ function ListEquipmentModal({ isOpen, onClose, onSuccess }) {
   if (!isOpen) return null;
 
   return (
-    <div
-      className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-4"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label="List Spare Equipment For Rent"
+    <SatinDialog
+      id="marketplace-list-equipment"
+      open
+      onDismiss={() => { if (!submitting) onClose(); }}
+      disableEscape={submitting}
+      labelledBy="marketplace-list-title"
+      sheetClassName="cmd-corner-lights w-full max-w-md max-h-[90vh] overflow-y-auto p-0"
     >
-      <div
-        className="cmd-panel cmd-corner-lights w-full max-w-md max-h-[90vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
-          <h3 className="text-lg font-semibold text-white">List Spare Equipment</h3>
-          <SatinButton
-            variant="ghost"
-            size="sm"
-            onClick={onClose}
-            aria-label="Close List Equipment Modal"
-            className="min-h-[44px] min-w-[44px] p-0 flex items-center justify-center"
-          >
-            <X className="w-5 h-5 text-[#BDD0E2]" />
-          </SatinButton>
-        </div>
+      <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
+        <h3 id="marketplace-list-title" className="text-lg font-semibold text-white">List Spare Equipment</h3>
+        <SatinButton
+          variant="ghost"
+          size="sm"
+          disabled={submitting}
+          onClick={onClose}
+          aria-label="Close List Equipment Modal"
+          className="min-h-[44px] min-w-[44px] p-0 flex items-center justify-center"
+        >
+          <X className="w-5 h-5 text-[#BDD0E2]" />
+        </SatinButton>
+      </div>
 
         <div className="p-4 space-y-3.5">
           {errorMsg && (
@@ -720,8 +697,7 @@ function ListEquipmentModal({ isOpen, onClose, onSuccess }) {
             Publish Equipment Listing
           </SatinButton>
         </div>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }
 

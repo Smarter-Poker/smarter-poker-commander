@@ -112,6 +112,61 @@ describe('popup registry', () => {
     expect([...used.keys()].filter((id) => !SATIN_DIALOG_IDS[id])).toEqual([]);
     for (const [id, file] of Object.entries(SATIN_DIALOG_IDS)) expect(used.get(id), id).toBe(file);
   });
+
+  // Shrink-only ledger of remaining legacy `fixed inset-0` modal backdrops in
+  // pages/commander/** that lack `role="dialog"` / `<dialog>` / `SatinDialog`.
+  // Migrate a modal to SatinDialog, then lower or delete its entry here.
+  // Never add a new file or raise an existing count.
+  const LEGACY_UNREGISTERED_MODAL_BACKDROPS = {
+    'pages/commander/comps.js': 3,
+    'pages/commander/high-hands.js': 1,
+    'pages/commander/leaderboard-builder.js': 1,
+    'pages/commander/members/[id].js': 2,
+    'pages/commander/td/[tournamentId]/clock.js': 2,
+    'pages/commander/td/[tournamentId]/color-up.js': 1,
+    'pages/commander/td/[tournamentId]/dealers.js': 1,
+    'pages/commander/td/[tournamentId]/index.js': 6,
+    'pages/commander/td/[tournamentId]/payouts.js': 1,
+    'pages/commander/td/[tournamentId]/results.js': 1,
+    'pages/commander/td/[tournamentId]/tables.js': 6,
+    'pages/commander/time-billing.js': 1,
+    'pages/commander/tournament-maintenance.js': 2,
+    'pages/commander/tournament-settings.js': 1,
+  };
+
+  it('no page under pages/commander/** adds an unregistered fixed inset-0 modal backdrop missing role="dialog" / SatinDialog', () => {
+    const found = {};
+    for (const f of PAGE_FILES) {
+      const lines = readFileSync(join(ROOT, f), 'utf8').split('\n');
+      let missingCount = 0;
+      for (let i = 0; i < lines.length; i += 1) {
+        if (/\bfixed\b/.test(lines[i]) && /\binset-0\b/.test(lines[i])) {
+          const windowTxt = lines.slice(Math.max(0, i - 2), Math.min(lines.length, i + 15)).join('\n');
+          const hasDialogRole = /role=["']dialog["']|role=\{["']dialog["']\}|<dialog[\s>]|<SatinDialog[\s>]/.test(windowTxt);
+          if (!hasDialogRole) missingCount += 1;
+        }
+      }
+      if (missingCount > 0) found[f] = missingCount;
+    }
+
+    const drift = [];
+    for (const [file, n] of Object.entries(found)) {
+      const allowed = LEGACY_UNREGISTERED_MODAL_BACKDROPS[file];
+      if (!allowed) {
+        drift.push(`${file}: ${n} unregistered fixed inset-0 modal backdrop(s) missing role="dialog". Build with SatinDialog and register in SATIN_DIALOG_IDS.`);
+      } else if (n > allowed) {
+        drift.push(`${file}: unregistered fixed inset-0 backdrops grew from ${allowed} to ${n}. Use SatinDialog instead.`);
+      } else if (n < allowed) {
+        drift.push(`${file}: fell from ${allowed} to ${n}. Lower LEGACY_UNREGISTERED_MODAL_BACKDROPS in staffRouteRegistry.law.test.js.`);
+      }
+    }
+    for (const file of Object.keys(LEGACY_UNREGISTERED_MODAL_BACKDROPS)) {
+      if (!found[file]) {
+        drift.push(`${file}: 0 unregistered fixed inset-0 backdrops remain. Delete its LEGACY_UNREGISTERED_MODAL_BACKDROPS entry.`);
+      }
+    }
+    expect(drift).toEqual([]);
+  });
 });
 
 describe('census floor', () => {

@@ -15,7 +15,7 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
 const AccountingConnections = dynamic(
   () => import('../../src/components/commander/exports/AccountingConnections'),
   { ssr: false }
@@ -199,11 +199,9 @@ export default function ExportsHub() {
   const [nowMs, setNowMs] = useState(0);
   const [businessToday, setBusinessToday] = useState('');
   const loadedOnce = useRef(false);
-  const optionsTrigger = useRef(null);
-  const sheetRef = useRef(null);
-  // Read by the sheet's Escape key: a file that is being built is not abandoned half way.
-  const busyRef = useRef(false);
-  busyRef.current = Boolean(creatingType);
+  const fetchSeqRef = useRef(0);
+  const fetchAbortRef = useRef(null);
+  const savingFileIdsRef = useRef(new Set());
 
   useEffect(() => {
     try {
@@ -224,17 +222,25 @@ export default function ExportsHub() {
 
   const fetchData = useCallback(async () => {
     if (!venueId) return;
+    const seq = ++fetchSeqRef.current;
+    fetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+    const { signal } = controller;
+
     // Only the first load blanks the page; a refresh keeps what is on screen.
     if (loadedOnce.current) setRefreshing(true);
     else setLoading(true);
     try {
       const [expRes, tRes] = await Promise.all([
-        commanderFetch(`/api/commander/exports?venue_id=${venueId}&limit=50`).catch(() => null),
-        commanderFetch(`/api/commander/tournaments?venue_id=${venueId}&status=completed&sort=desc&limit=50`).catch(() => null),
+        commanderFetch(`/api/commander/exports?venue_id=${venueId}&limit=50`, { signal }).catch(() => null),
+        commanderFetch(`/api/commander/tournaments?venue_id=${venueId}&status=completed&sort=desc&limit=50`, { signal }).catch(() => null),
       ]);
+      if (signal.aborted || seq !== fetchSeqRef.current) return;
 
       const expJson = expRes ? await readJson(expRes) : null;
       const tJson = tRes ? await readJson(tRes) : null;
+      if (signal.aborted || seq !== fetchSeqRef.current) return;
 
       if (!expRes || apiFailed(expRes, expJson)) {
         setLoadError(apiError(expRes, expJson, 'Exports'));
@@ -261,16 +267,23 @@ export default function ExportsHub() {
         setTournamentError(apiError(tRes, tJson, 'Completed Tournaments'));
       }
     } catch (err) {
+      if (err?.name === 'AbortError' || signal.aborted || seq !== fetchSeqRef.current) return;
       console.warn(err);
       setLoadError('Could Not Load Exports');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (!signal.aborted && seq === fetchSeqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [venueId]);
 
   useEffect(() => {
-    if (venueId) fetchData();
+    if (!venueId) return undefined;
+    fetchData();
+    return () => {
+      fetchAbortRef.current?.abort();
+    };
   }, [venueId, fetchData]);
 
   useCommanderSync(venueId || '', () => fetchData(), { entities: ['exports', 'tournaments'] });
@@ -328,12 +341,9 @@ export default function ExportsHub() {
 
   const closeOptions = useCallback(() => {
     setShowOptions(null);
-    const trigger = optionsTrigger.current;
-    optionsTrigger.current = null;
-    if (trigger && typeof trigger.focus === 'function') trigger.focus();
   }, []);
 
-  const openOptionsModal = (exportType, trigger) => {
+  const openOptionsModal = (exportType) => {
     if (staffRole && !canRoleExportType(staffRole, exportType)) {
       const label = EXPORT_TYPES.find((et) => et.value === exportType)?.label || 'Export';
       setPermissionDenied({
@@ -346,7 +356,6 @@ export default function ExportsHub() {
       return;
     }
     setPermissionDenied(null);
-    optionsTrigger.current = trigger || null;
     setPreset('all');
     setDateFrom('');
     setDateTo('');
@@ -354,33 +363,6 @@ export default function ExportsHub() {
     setModalError('');
     setShowOptions(exportType);
   };
-
-  useEffect(() => {
-    if (!showOptions) return undefined;
-    const first = sheetRef.current?.querySelector('[aria-pressed="true"]');
-    if (first) first.focus();
-    // Keyboard: Escape closes (not while the file is being built), Tab stays inside the sheet.
-    const onKey = (e) => {
-      if (e.key === 'Escape') {
-        if (busyRef.current) return;
-        e.preventDefault();
-        closeOptions();
-        return;
-      }
-      if (e.key !== 'Tab' || !sheetRef.current) return;
-      const focusable = Array.from(sheetRef.current.querySelectorAll(
-        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
-      )).filter((el) => el.offsetParent !== null || el === document.activeElement);
-      if (focusable.length === 0) return;
-      const head = focusable[0];
-      const tail = focusable[focusable.length - 1];
-      const inside = sheetRef.current.contains(document.activeElement);
-      if (e.shiftKey && (document.activeElement === head || !inside)) { e.preventDefault(); tail.focus(); }
-      else if (!e.shiftKey && (document.activeElement === tail || !inside)) { e.preventDefault(); head.focus(); }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [showOptions, closeOptions]);
 
   const applyDatePreset = (key) => {
     // The venue's business today from the exports route (zone and rollover).
@@ -392,19 +374,26 @@ export default function ExportsHub() {
   };
 
   const saveExportFile = async (exp) => {
-    const res = await commanderFetch(`/api/commander/exports/${exp.id}/download`);
-    if (!res.ok) {
-      const json = await readJson(res);
-      throw new Error(extractErrorMsg(json, `Download Failed (${res.status})`));
+    const fileKey = String(exp?.id || '');
+    if (!fileKey || savingFileIdsRef.current.has(fileKey)) return;
+    savingFileIdsRef.current.add(fileKey);
+    try {
+      const res = await commanderFetch(`/api/commander/exports/${exp.id}/download`);
+      if (!res.ok) {
+        const json = await readJson(res);
+        throw new Error(extractErrorMsg(json, `Download Failed (${res.status})`));
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const dateSlug = exp.created_at ? businessDateKey(new Date(exp.created_at)) : businessDateKey(new Date());
+      a.href = url;
+      a.download = `${exp.export_type || 'export'}_${dateSlug}.${exp.format || 'csv'}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      savingFileIdsRef.current.delete(fileKey);
     }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    const dateSlug = exp.created_at ? businessDateKey(new Date(exp.created_at)) : businessDateKey(new Date());
-    a.href = url;
-    a.download = `${exp.export_type || 'export'}_${dateSlug}.${exp.format || 'csv'}`;
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   const createExport = async (exportType, overrides = null) => {
@@ -1115,110 +1104,110 @@ export default function ExportsHub() {
 
         {/* Export options: range, format, go */}
         {showOptions && (
-          <div
-            className="fixed inset-0 bg-black/75 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Export ${activeExportMeta?.label || 'Dataset'}`}
-            onMouseDown={(e) => { if (e.target === e.currentTarget && !busyCreating) closeOptions(); }}
+          <SatinDialog
+            id="export-options"
+            open={Boolean(showOptions)}
+            onDismiss={() => { if (!busyCreating) closeOptions(); }}
+            disableEscape={busyCreating}
+            labelledBy="export-options-title"
+            className="items-end sm:items-center p-0 sm:p-4"
+            sheetClassName="w-full max-w-lg rounded-t-3xl sm:rounded-2xl overflow-hidden p-0"
           >
-            <div ref={sheetRef} className="bg-[#0A1829] border border-[#445E77] w-full max-w-lg rounded-t-3xl sm:rounded-2xl overflow-hidden">
-              <div className={styles.sheetHead}>
-                <ExportArt art={activeExportMeta?.art || 'exports'} small />
-                <h2 className={styles.sheetTitle}>
-                  Export {activeExportMeta?.label || showOptions.replace(/_/g, ' ')}
-                </h2>
-                <SatinButton
-                  variant="secondary"
-                  size="sm"
-                  onClick={closeOptions}
-                  disabled={busyCreating}
-                  className="w-11 h-11 min-w-[44px] min-h-[44px] p-0 flex items-center justify-center"
-                  aria-label="Close Export Options"
-                >
-                  <X className="w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
-                </SatinButton>
-              </div>
-              <div className="p-4 space-y-4">
-                <div className={styles.field}>
-                  <span className={styles.fieldLabel} id="exp-range-label">Date Range</span>
-                  <div className={styles.choices} role="group" aria-labelledby="exp-range-label">
-                    {DATE_PRESETS.map(pr => (
-                      <button
-                        key={pr.k}
-                        type="button"
-                        onClick={() => applyDatePreset(pr.k)}
-                        aria-pressed={preset === pr.k}
-                        className={styles.choice}
-                      >
-                        {pr.l}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <label className={styles.field}>
-                    <span className="text-xs text-[#BDD0E2]">From Date</span>
-                    <input
-                      type="date"
-                      value={dateFrom}
-                      max={dateTo || todayKey || undefined}
-                      onChange={e => { setDateFrom(e.target.value); setPreset('custom'); setModalError(''); }}
-                      className="w-full min-h-[44px] px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm focus:border-[#1054AE] focus:outline-none"
-                    />
-                  </label>
-                  <label className={styles.field}>
-                    <span className="text-xs text-[#BDD0E2]">To Date</span>
-                    <input
-                      type="date"
-                      value={dateTo}
-                      min={dateFrom || undefined}
-                      max={todayKey || undefined}
-                      onChange={e => { setDateTo(e.target.value); setPreset('custom'); setModalError(''); }}
-                      className="w-full min-h-[44px] px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm focus:border-[#1054AE] focus:outline-none"
-                    />
-                  </label>
-                </div>
-
-                <div className={styles.field}>
-                  <span className={styles.fieldLabel} id="exp-format-label">File Format</span>
-                  <div className={styles.choices} role="group" aria-labelledby="exp-format-label">
-                    {FORMAT_CHOICES.map(f => (
-                      <button
-                        key={f.k}
-                        type="button"
-                        onClick={() => setFormat(f.k)}
-                        aria-pressed={format === f.k}
-                        className={`${styles.choice} flex-1`}
-                      >
-                        {f.l}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <p className={styles.summary} data-export-summary="">
-                  {activeExportMeta?.label || 'Export'} • {exportRangeLabel(dateFrom, dateTo)} • {format.toUpperCase()}
-                </p>
-
-                {modalError && (
-                  <p className="text-sm font-semibold text-[#FCA5A5]" role="alert">{modalError}</p>
-                )}
-
-                <SatinButton
-                  variant="primary"
-                  size="lg"
-                  onClick={() => createExport(showOptions)}
-                  disabled={busyCreating}
-                  className="w-full min-h-[56px] py-3.5 font-bold text-lg flex items-center justify-center gap-2"
-                >
-                  {busyCreating ? <Loader2 className="w-5 h-5 animate-spin" /> : <Download className="w-5 h-5" />}
-                  {busyCreating ? 'Building Export...' : 'Export And Download'}
-                </SatinButton>
-              </div>
+            <div className={styles.sheetHead}>
+              <ExportArt art={activeExportMeta?.art || 'exports'} small />
+              <h2 id="export-options-title" className={styles.sheetTitle}>
+                Export {activeExportMeta?.label || showOptions.replace(/_/g, ' ')}
+              </h2>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={closeOptions}
+                disabled={busyCreating}
+                className="w-11 h-11 min-w-[44px] min-h-[44px] p-0 flex items-center justify-center"
+                aria-label="Close Export Options"
+              >
+                <X className="w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
+              </SatinButton>
             </div>
-          </div>
+            <div className="p-4 space-y-4">
+              <div className={styles.field}>
+                <span className={styles.fieldLabel} id="exp-range-label">Date Range</span>
+                <div className={styles.choices} role="group" aria-labelledby="exp-range-label">
+                  {DATE_PRESETS.map(pr => (
+                    <button
+                      key={pr.k}
+                      type="button"
+                      onClick={() => applyDatePreset(pr.k)}
+                      aria-pressed={preset === pr.k}
+                      className={styles.choice}
+                    >
+                      {pr.l}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className={styles.field}>
+                  <span className="text-xs text-[#BDD0E2]">From Date</span>
+                  <input
+                    type="date"
+                    value={dateFrom}
+                    max={dateTo || todayKey || undefined}
+                    onChange={e => { setDateFrom(e.target.value); setPreset('custom'); setModalError(''); }}
+                    className="w-full min-h-[44px] px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm focus:border-[#1054AE] focus:outline-none"
+                  />
+                </label>
+                <label className={styles.field}>
+                  <span className="text-xs text-[#BDD0E2]">To Date</span>
+                  <input
+                    type="date"
+                    value={dateTo}
+                    min={dateFrom || undefined}
+                    max={todayKey || undefined}
+                    onChange={e => { setDateTo(e.target.value); setPreset('custom'); setModalError(''); }}
+                    className="w-full min-h-[44px] px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm focus:border-[#1054AE] focus:outline-none"
+                  />
+                </label>
+              </div>
+
+              <div className={styles.field}>
+                <span className={styles.fieldLabel} id="exp-format-label">File Format</span>
+                <div className={styles.choices} role="group" aria-labelledby="exp-format-label">
+                  {FORMAT_CHOICES.map(f => (
+                    <button
+                      key={f.k}
+                      type="button"
+                      onClick={() => setFormat(f.k)}
+                      aria-pressed={format === f.k}
+                      className={`${styles.choice} flex-1`}
+                    >
+                      {f.l}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <p className={styles.summary} data-export-summary="">
+                {activeExportMeta?.label || 'Export'} • {exportRangeLabel(dateFrom, dateTo)} • {format.toUpperCase()}
+              </p>
+
+              {modalError && (
+                <p className="text-sm font-semibold text-[#FCA5A5]" role="alert">{modalError}</p>
+              )}
+
+              <SatinButton
+                variant="primary"
+                size="lg"
+                onClick={() => createExport(showOptions)}
+                disabled={busyCreating}
+                className="w-full min-h-[56px] py-3.5 font-bold text-lg flex items-center justify-center gap-2"
+              >
+                {busyCreating ? <Loader2 className="w-5 h-5 animate-spin" /> : <Download className="w-5 h-5" />}
+                {busyCreating ? 'Building Export...' : 'Export And Download'}
+              </SatinButton>
+            </div>
+          </SatinDialog>
         )}
       </main>
     </CommanderLayout>

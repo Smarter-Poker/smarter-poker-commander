@@ -1,10 +1,25 @@
 /**
- * Satin primitives (Lane B, 2026-12-11; hardened 2026-12-12).
+ * Satin primitives (Lane B, 2026-12-11).
  *
- * Actions & surfaces: SatinButton, SatinChip, SatinPanel, SatinDialog.
- * Standardized form controls live in ./SatinForms.jsx and unified
- * loading/empty/error states live in ./SatinStates.jsx so pages that only
- * import SatinButton pay zero extra First-Load JS bytes.
+ * The Members satin depth (#347, #356) - a raised upper highlight and a lower
+ * cast shadow on every surface and control - was painted over pages by broad
+ * selectors in styles/commander-smarterdesign.css. Any page that authored its
+ * own flat `bg-*` button or inline `background:` was a page somebody had to
+ * remember to sweep, and the owner kept finding the ones nobody did.
+ *
+ * These components carry the material BY CONSTRUCTION. Their classes are
+ * defined once in styles/commander-satin-primitives.css from the same
+ * variables the Members page uses (--sd-control, --sd-cobalt,
+ * --sd-danger-key, --sd-navy, --sd-key-depth, --sd-panel-depth,
+ * --sd-row-depth), so they look the same inside or outside the staff
+ * workspace scope, in a portal, or in a dialog.
+ *
+ * Callers pass layout (flex, gap, padding, width, margin) through className
+ * or style. The face, rim, shadow, focus ring, pressed and disabled states
+ * belong to the primitive: do not add `bg-*`, a `background` style, a border
+ * colour or a box-shadow to one. tests/unit/satinPrimitives.law.test.js pins
+ * the markup; scripts/scan-flat-buttons.mjs keeps new raw flat buttons off
+ * Commander pages.
  */
 import { forwardRef, useEffect, useRef } from 'react';
 
@@ -19,6 +34,12 @@ function pick(value, allowed, fallback) {
   return allowed.includes(value) ? value : fallback;
 }
 
+/**
+ * A raised satin key. `variant` is primary (cobalt), secondary (steel),
+ * danger (garnet), ghost (quiet steel with ice text) or card (a whole
+ * selectable navy panel, e.g. a table tile). `pressed` renders a toggle
+ * (aria-pressed): keys light cobalt, a card takes a cobalt rim.
+ */
 export const SatinButton = forwardRef(function SatinButton(
   { variant = 'secondary', size = 'md', pressed, type = 'button', className, children, ...rest },
   ref,
@@ -40,6 +61,11 @@ export const SatinButton = forwardRef(function SatinButton(
   );
 });
 
+/**
+ * A small rounded satin chip (filters, segmented choices). Its face is
+ * shallower than a key, as the Members quick filters were approved.
+ * `tone="danger"` lights a selected alert chip garnet instead of cobalt.
+ */
 export const SatinChip = forwardRef(function SatinChip(
   { selected = false, tone = 'default', type = 'button', className, children, ...rest },
   ref,
@@ -58,6 +84,10 @@ export const SatinChip = forwardRef(function SatinChip(
   );
 });
 
+/**
+ * A satin surface. `depth="raised"` is a page panel; `depth="inset"` is a
+ * quieter nested panel; `depth="row"` is a list row. `as` picks the element.
+ */
 export const SatinPanel = forwardRef(function SatinPanel(
   { as: Tag = 'div', depth = 'raised', className, children, ...rest },
   ref,
@@ -70,38 +100,128 @@ export const SatinPanel = forwardRef(function SatinPanel(
   );
 });
 
+const FOCUSABLE = 'a[href],area[href],button,input,select,textarea,iframe,[contenteditable="true"],[tabindex]';
+const dialogStack = [];
+const focusEl = (el) => el?.focus?.({ preventScroll: true });
+
+function getFocusables(root) {
+  if (!root) return [];
+  return Array.from(root.querySelectorAll(FOCUSABLE)).filter((el) => {
+    if (el.disabled || el.tabIndex === -1 || el.type === 'hidden') return false;
+    for (let n = el; n && n !== root; n = n.parentElement) {
+      if (n.hidden || n.hasAttribute('inert') || n.getAttribute('aria-hidden') === 'true') return false;
+      const s = window.getComputedStyle?.(n);
+      if (s && (s.display === 'none' || s.visibility === 'hidden')) return false;
+    }
+    return true;
+  });
+}
+
+/**
+ * A modal popup: scrim plus a satin sheet. `id` is the popup's registry id
+ * (src/components/commander/shared/staffRouteRegistry.js SATIN_DIALOG_IDS);
+ * the law test fails on an id that is not registered. Clicking the scrim
+ * calls onDismiss; clicks inside the sheet do not.
+ *
+ * Automatically provides WCAG modal keyboard behavior for every dialog:
+ *  - Captures trigger focus on open, moves initial focus into the sheet
+ *    (preserving any child autoFocus), and restores focus on close.
+ *  - Traps Tab / Shift+Tab inside the topmost dialog sheet.
+ *  - Dismisses the topmost dialog on Escape unless `disableEscape` is true.
+ */
 export function SatinDialog({
-  id, open = true, onDismiss, labelledBy, label, tone = 'info', className, sheetClassName, style, children,
+  id,
+  open = true,
+  onDismiss,
+  disableEscape = false,
+  labelledBy,
+  label,
+  tone = 'info',
+  className,
+  sheetClassName,
+  style,
+  scrimRef,
+  children,
 }) {
-  const prevFocus = useRef(null);
-  const onDismissRef = useRef(onDismiss);
-  onDismissRef.current = onDismiss;
+  const sheetRef = useRef(null);
+  const metaRef = useRef({ wasOpen: false, prev: null, onDismiss, disableEscape });
+  metaRef.current.onDismiss = onDismiss;
+  metaRef.current.disableEscape = disableEscape;
+
+  if (open && !metaRef.current.wasOpen) {
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    metaRef.current.prev = typeof active?.focus === 'function' ? active : null;
+  }
 
   useEffect(() => {
-    if (!open || typeof window === 'undefined') return undefined;
-    prevFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const onKey = (e) => {
-      if (e.key === 'Escape' && typeof onDismissRef.current === 'function') {
+    const meta = metaRef.current;
+    if (!open) {
+      meta.wasOpen = false;
+      meta.prev = null;
+      return undefined;
+    }
+
+    meta.wasOpen = true;
+    const sheet = sheetRef.current;
+    const trigger = meta.prev;
+    dialogStack.push(sheetRef);
+
+    if (sheet && !sheet.contains(document.activeElement)) {
+      focusEl(getFocusables(sheet)[0] || sheet);
+    }
+
+    const onKeyDown = (e) => {
+      if (dialogStack[dialogStack.length - 1] !== sheetRef) return;
+      if (e.key === 'Escape') {
+        if (!meta.disableEscape && !e.defaultPrevented && meta.onDismiss) {
+          e.preventDefault();
+          e.stopPropagation();
+          meta.onDismiss();
+        }
+        return;
+      }
+      const cur = e.key === 'Tab' && sheetRef.current;
+      if (!cur) return;
+      const list = getFocusables(cur);
+      const active = document.activeElement;
+      const outside = !cur.contains(active);
+      if (!list.length) {
         e.preventDefault();
-        onDismissRef.current();
+        focusEl(cur);
+      } else if (e.shiftKey ? (active === list[0] || active === cur || outside) : (active === list[list.length - 1] || outside)) {
+        e.preventDefault();
+        focusEl(e.shiftKey ? list[list.length - 1] : list[0]);
       }
     };
-    window.addEventListener('keydown', onKey);
+
+    document.addEventListener('keydown', onKeyDown);
     return () => {
-      window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = prevOverflow;
-      const el = prevFocus.current;
-      prevFocus.current = null;
-      if (el && el.isConnected) try { el.focus(); } catch { /* ignore */ }
+      document.removeEventListener('keydown', onKeyDown);
+      const i = dialogStack.lastIndexOf(sheetRef);
+      if (i >= 0) dialogStack.splice(i, 1);
+      meta.wasOpen = false;
+      const top = dialogStack[dialogStack.length - 1];
+      if (trigger && document.contains(trigger) && !trigger.hasAttribute('disabled') && !sheet?.contains(trigger) && (!top || top.current?.contains(trigger))) {
+        focusEl(trigger);
+      }
     };
   }, [open]);
 
   if (!open) return null;
+  // The sheet, not the scrim, is the dialog: assistive technology reads the
+  // sheet, and the shared dialog finish in commander-smarterdesign.css paints
+  // a [role="dialog"] element navy, which must never be the full-screen scrim.
   return (
-    <div className={cx('cmd-satin-scrim', className)} onClick={onDismiss} data-satin-scrim="">
+    <div
+      ref={scrimRef}
+      className={cx('cmd-satin-scrim', className)}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onDismiss?.();
+      }}
+      data-satin-scrim=""
+    >
       <div
+        ref={sheetRef}
         className={cx('cmd-satin-sheet', sheetClassName)}
         role="dialog"
         aria-modal="true"
@@ -109,6 +229,7 @@ export function SatinDialog({
         aria-label={labelledBy ? undefined : label}
         data-satin-dialog={id}
         data-tone={pick(tone, ['info', 'warning', 'danger'], 'info')}
+        tabIndex={-1}
         style={style}
         onClick={(e) => e.stopPropagation()}
       >
