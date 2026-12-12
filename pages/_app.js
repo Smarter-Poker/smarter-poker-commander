@@ -135,6 +135,7 @@ const DISPLAY_PREVIEW_LAYOUT_ROUTES = new Set([
   '/commander/displays/announcements',
   '/commander/displays/combined',
   '/commander/displays/dealers',
+  '/commander/displays/floor-wallboard',
   '/commander/displays/leaderboard',
   '/commander/displays/promotions',
   '/commander/displays/tables',
@@ -143,8 +144,24 @@ const OUTPUT_ONLY_ROUTES = new Set([
   '/commander/displays/embed',
   '/commander/displays/stream-overlay',
 ]);
+export function isOutputOnlyScreen(pathname, query = {}) {
+  if (OUTPUT_ONLY_ROUTES.has(pathname)) return true;
+  if (
+    pathname === '/commander/displays/tables'
+    && ['1', 'true'].includes(String(query.overlay || '').toLowerCase())
+  ) {
+    return true;
+  }
+  return false;
+}
 export function shouldShowPublicHeader(pathname, query = {}) {
   if (!isPublicScreenRoute(pathname) || OUTPUT_ONLY_ROUTES.has(pathname)) return false;
+  if (
+    pathname === '/commander/displays/tables'
+    && ['1', 'true'].includes(String(query.overlay || '').toLowerCase())
+  ) {
+    return false;
+  }
   if (pathname === '/commander/tournaments/[id]/clock-display' && ['1', 'true'].includes(query.preview)) return false;
   const previewOwnsHeader = DISPLAY_PREVIEW_LAYOUT_ROUTES.has(pathname) && (
     query.preview === '1' || (pathname === '/commander/displays/announcements' && query.manage === '1')
@@ -161,8 +178,9 @@ export default function CommanderApp({ Component, pageProps }) {
   const staffWorkspace = router.pathname === '/commander/waitlist/desk' || (
     router.pathname.startsWith('/commander/') && !needsAppHeader && !isPublicScreenRoute(router.pathname)
   );
+  const outputOnly = isOutputOnlyScreen(router.pathname, router.query);
 
-  const standaloneMaterial = !staffWorkspace && !OUTPUT_ONLY_ROUTES.has(router.pathname) && (
+  const standaloneMaterial = !staffWorkspace && !outputOnly && (
     needsAppHeader || isPublicScreenRoute(router.pathname) || router.pathname === '/auth/callback'
   );
 

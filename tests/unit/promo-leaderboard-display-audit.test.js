@@ -157,7 +157,7 @@ describe('High Hand leaderboard scoring', () => {
 
   it('the calculate route reads the typed name and uses the aggregator', () => {
     const route = read('pages/api/leaderboards/[id]/entries.js');
-    expect(route).toContain("select('player_id, player_name, hand_rank, prize_amount, verified_at, created_at')");
+    expect(route).toContain("select('id, player_id, player_name, hand_rank, prize_amount, verified_at, created_at')");
     expect(route).toContain('aggregateHighHands(hands, comparableHandScore)');
     expect(route).not.toContain('if (!h.player_id) return;');
   });
