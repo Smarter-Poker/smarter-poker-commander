@@ -7,12 +7,15 @@
 --      commander_floor_push and commander_floor_dealer, backed by commander_floor_operation_receipts.
 --   2. public.commander_floor_undo_push(integer, uuid, jsonb)
 --      Replaces sequential JS writes in pages/api/dealers/undo-push.js with an atomic, strictly
---      5-minute-bounded undo that locks tables -> dealers -> rotations, rejects post-push drift
---      with P0409, and restores prior rotations and dealer statuses in one transaction.
+--      5-minute-bounded undo (verified against locked DB rotation timestamps, not caller input
+--      alone) that locks tables -> dealers -> rotations, rejects post-push drift (including legacy
+--      table_id IS NULL rotations and off-duty dealers) with P0409, and restores prior rotations.
 --   3. public.commander_floor_table_change_seat(integer, uuid, jsonb)
 --      Upgrades voluntary Table-Change requests (pages/api/floor/table-changes.js) from status-only
---      notes to a real atomic seat transfer across commander_seats, commander_table_seats,
---      commander_table_sessions, and commander_games.current_players (matching commander_floor_move).
+--      notes to a real atomic seat transfer locking commander_tables FIRST then commander_games
+--      SECOND (matching commander_floor_break / close_cash / allocate to prevent AB/BA deadlocks),
+--      preserving 'occupied' physical mirror status across commander_seats, commander_table_seats,
+--      commander_table_sessions, and commander_games.current_players.
 --
 -- Security: SECURITY INVOKER, pinned search_path=public,pg_temp, service_role EXECUTE only.
 BEGIN;
@@ -115,9 +118,9 @@ BEGIN
   END IF;
 
   SELECT * INTO d_a FROM commander_dealers
-    WHERE venue_id = p_venue AND id = rot_a.dealer_id AND is_active IS NOT FALSE;
+    WHERE venue_id = p_venue AND id = rot_a.dealer_id AND is_active IS NOT FALSE AND current_status IS DISTINCT FROM 'off_duty';
   SELECT * INTO d_b FROM commander_dealers
-    WHERE venue_id = p_venue AND id = rot_b.dealer_id AND is_active IS NOT FALSE;
+    WHERE venue_id = p_venue AND id = rot_b.dealer_id AND is_active IS NOT FALSE AND current_status IS DISTINCT FROM 'off_duty';
   IF d_a.id IS NULL OR d_b.id IS NULL THEN
     RAISE EXCEPTION USING errcode = 'P0409', message = 'One or both assigned dealers are no longer active in this room.';
   END IF;
@@ -187,6 +190,7 @@ DECLARE
   max_age integer := least(greatest(coalesce((p_change->>'max_age_seconds')::integer, 300), 1), 300);
   curr_ids uuid[] := ARRAY[]::uuid[];
   restore_table_ids uuid[] := ARRAY[]::uuid[];
+  restore_table_numbers integer[] := ARRAY[]::integer[];
   restore_dealer_ids uuid[] := ARRAY[]::uuid[];
   displaced_dealer_ids uuid[] := ARRAY[]::uuid[];
   entry jsonb;
@@ -194,9 +198,9 @@ DECLARE
   dlr commander_dealers%rowtype;
   new_rot_id uuid;
   restored jsonb := '[]'::jsonb;
-  entered_id uuid;
   actor_id uuid;
   open_match_count integer;
+  fresh_open_count integer;
   tick timestamptz := clock_timestamp();
 BEGIN
   answer := commander_floor_begin(p_venue, p_key, 'undo_push', p_change);
@@ -206,6 +210,10 @@ BEGIN
     RAISE EXCEPTION USING errcode = 'P0400', message = 'Push timestamp is required.';
   END IF;
   push_ts := (p_change->>'push_timestamp')::timestamptz;
+
+  IF push_ts > tick + interval '60 seconds' THEN
+    RAISE EXCEPTION USING errcode = 'P0400', message = 'Push timestamp cannot be in the future.';
+  END IF;
 
   IF tick - push_ts > make_interval(secs => max_age) THEN
     RAISE EXCEPTION USING errcode = 'P0409', message = 'Undo window expired. Only pushes within the last 5 minutes can be undone.';
@@ -218,14 +226,11 @@ BEGIN
   END IF;
 
   IF p_change->'current_rotation_ids' IS NOT NULL AND jsonb_typeof(p_change->'current_rotation_ids') = 'array' THEN
-    SELECT coalesce(array_agg(value::uuid), ARRAY[]::uuid[])
+    SELECT coalesce(array_agg(DISTINCT value::uuid), ARRAY[]::uuid[])
       INTO curr_ids
       FROM jsonb_array_elements_text(p_change->'current_rotation_ids') AS value;
   END IF;
 
-  IF NULLIF(trim(coalesce(p_change->>'entered_dealer_id', '')), '') IS NOT NULL THEN
-    entered_id := (p_change->>'entered_dealer_id')::uuid;
-  END IF;
   IF NULLIF(trim(coalesce(p_change->>'actor', '')), '') IS NOT NULL THEN
     actor_id := (p_change->>'actor')::uuid;
   END IF;
@@ -251,7 +256,24 @@ BEGIN
   PERFORM id FROM commander_dealers WHERE venue_id = p_venue ORDER BY id FOR UPDATE;
   PERFORM id FROM commander_dealer_rotations WHERE venue_id = p_venue AND ended_at IS NULL ORDER BY id FOR UPDATE;
 
-  -- Every rotation created by that push must still be open (zero drift since push).
+  -- Verify all target tables and dealers exist in this room (and collect table_numbers for legacy drift check).
+  FOR entry IN SELECT value FROM jsonb_array_elements(p_change->'restore_assignments') ORDER BY value->>'table_id' LOOP
+    SELECT * INTO tbl FROM commander_tables WHERE venue_id = p_venue AND id = (entry->>'table_id')::uuid;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION USING errcode = 'P0404', message = 'Table not found in this room.';
+    END IF;
+    restore_table_numbers := array_append(restore_table_numbers, tbl.table_number);
+
+    SELECT * INTO dlr FROM commander_dealers
+      WHERE venue_id = p_venue AND id = (entry->>'dealer_id')::uuid
+        AND is_active IS NOT FALSE
+        AND current_status IS DISTINCT FROM 'off_duty';
+    IF NOT FOUND THEN
+      RAISE EXCEPTION USING errcode = 'P0409', message = 'A dealer in the prior push is no longer active.';
+    END IF;
+  END LOOP;
+
+  -- Enforce 5-minute undo bound directly against locked DB rotation timestamps (never trust caller push_timestamp alone).
   IF cardinality(curr_ids) > 0 THEN
     SELECT count(*) INTO open_match_count
       FROM commander_dealer_rotations
@@ -260,33 +282,52 @@ BEGIN
       RAISE EXCEPTION USING errcode = 'P0409', message = 'Dealer assignments changed after the push. Refresh before undoing.';
     END IF;
 
+    SELECT count(*) INTO fresh_open_count
+      FROM commander_dealer_rotations
+      WHERE venue_id = p_venue AND ended_at IS NULL AND id = ANY(curr_ids)
+        AND started_at IS NOT NULL
+        AND started_at <= tick + interval '60 seconds'
+        AND tick - started_at <= make_interval(secs => max_age);
+    IF fresh_open_count <> cardinality(curr_ids) THEN
+      RAISE EXCEPTION USING errcode = 'P0409', message = 'Undo window expired. Only pushes within the last 5 minutes can be undone.';
+    END IF;
+
     SELECT coalesce(array_agg(DISTINCT dealer_id), ARRAY[]::uuid[])
       INTO displaced_dealer_ids
       FROM commander_dealer_rotations
       WHERE venue_id = p_venue AND id = ANY(curr_ids) AND dealer_id IS NOT NULL;
+  ELSE
+    -- Single-table push-to-break (no new open rotations created): verify a recently ended rotation exists
+    -- within max_age for every restored (table_id/table_number, dealer_id) pair.
+    FOR entry IN SELECT value FROM jsonb_array_elements(p_change->'restore_assignments') ORDER BY value->>'table_id' LOOP
+      SELECT * INTO STRICT tbl FROM commander_tables WHERE venue_id = p_venue AND id = (entry->>'table_id')::uuid;
+      IF NOT EXISTS (
+        SELECT 1 FROM commander_dealer_rotations
+        WHERE venue_id = p_venue
+          AND dealer_id = (entry->>'dealer_id')::uuid
+          AND (table_id = tbl.id OR (table_id IS NULL AND table_number = tbl.table_number))
+          AND ended_at IS NOT NULL
+          AND ended_at <= tick + interval '60 seconds'
+          AND tick - ended_at <= make_interval(secs => max_age)
+      ) THEN
+        RAISE EXCEPTION USING errcode = 'P0409', message = 'Undo window expired. Only pushes within the last 5 minutes can be undone.';
+      END IF;
+    END LOOP;
   END IF;
 
-  -- Reject if any involved table or dealer now holds a DIFFERENT open rotation.
+  -- Reject if any involved table (including legacy table_id IS NULL rows) or dealer holds a DIFFERENT open rotation.
   IF EXISTS (
     SELECT 1 FROM commander_dealer_rotations
     WHERE venue_id = p_venue AND ended_at IS NULL
-      AND (table_id = ANY(restore_table_ids) OR dealer_id = ANY(restore_dealer_ids))
+      AND (
+        table_id = ANY(restore_table_ids)
+        OR (table_id IS NULL AND table_number = ANY(restore_table_numbers))
+        OR dealer_id = ANY(restore_dealer_ids)
+      )
       AND NOT (id = ANY(curr_ids))
   ) THEN
     RAISE EXCEPTION USING errcode = 'P0409', message = 'A table or dealer was reassigned after the push. Refresh before undoing.';
   END IF;
-
-  -- Verify all target tables and dealers exist in this room.
-  FOR entry IN SELECT value FROM jsonb_array_elements(p_change->'restore_assignments') ORDER BY value->>'table_id' LOOP
-    SELECT * INTO tbl FROM commander_tables WHERE venue_id = p_venue AND id = (entry->>'table_id')::uuid;
-    IF NOT FOUND THEN
-      RAISE EXCEPTION USING errcode = 'P0404', message = 'Table not found in this room.';
-    END IF;
-    SELECT * INTO dlr FROM commander_dealers WHERE venue_id = p_venue AND id = (entry->>'dealer_id')::uuid AND is_active IS NOT FALSE;
-    IF NOT FOUND THEN
-      RAISE EXCEPTION USING errcode = 'P0409', message = 'A dealer in the prior push is no longer active.';
-    END IF;
-  END LOOP;
 
   -- Close all open rotations created by the push first.
   IF cardinality(curr_ids) > 0 THEN
@@ -317,17 +358,20 @@ BEGIN
     ));
   END LOOP;
 
-  -- Return any relief dealer displaced by the undo (who is not dealing in restored) to available.
-  IF entered_id IS NOT NULL AND NOT (entered_id = ANY(restore_dealer_ids)) THEN
-    displaced_dealer_ids := array_append(displaced_dealer_ids, entered_id);
-  END IF;
-
+  -- Only return dealers actually displaced from closed curr_ids (who are active, not off_duty,
+  -- not in restore_dealer_ids, and hold no other open rotation) to available.
   IF cardinality(displaced_dealer_ids) > 0 THEN
     UPDATE commander_dealers
       SET current_status = 'available', break_started_at = NULL
       WHERE venue_id = p_venue
         AND id = ANY(displaced_dealer_ids)
-        AND NOT (id = ANY(restore_dealer_ids));
+        AND NOT (id = ANY(restore_dealer_ids))
+        AND is_active IS NOT FALSE
+        AND current_status IS DISTINCT FROM 'off_duty'
+        AND NOT EXISTS (
+          SELECT 1 FROM commander_dealer_rotations r
+          WHERE r.venue_id = p_venue AND r.dealer_id = commander_dealers.id AND r.ended_at IS NULL
+        );
   END IF;
 
   answer := jsonb_build_object(
@@ -360,10 +404,15 @@ DECLARE
   answer jsonb;
   src_id uuid;
   dst_id uuid;
+  orig_src_table_id uuid;
+  orig_dst_table_id uuid;
+  src_tbl commander_tables%rowtype;
+  dst_tbl commander_tables%rowtype;
   src commander_games%rowtype;
   dst commander_games%rowtype;
   player commander_seats%rowtype;
   physical commander_table_seats%rowtype;
+  physical_active boolean := false;
   source_session commander_table_sessions%rowtype;
   session_count integer;
   src_num integer;
@@ -392,7 +441,26 @@ BEGIN
     actor_id := (p_change->>'actor')::uuid;
   END IF;
 
-  -- Lock games in deterministic UUID order (matching commander_floor_move).
+  -- Discover table IDs unlocked first, then lock commander_tables FIRST and commander_games SECOND
+  -- (matching commander_floor_break, commander_floor_close_cash, and commander_floor_allocate
+  -- to eliminate AB/BA deadlock risk).
+  SELECT table_id INTO orig_src_table_id FROM commander_games WHERE venue_id = p_venue AND id = src_id;
+  SELECT table_id INTO orig_dst_table_id FROM commander_games WHERE venue_id = p_venue AND id = dst_id;
+  IF orig_src_table_id IS NULL OR orig_dst_table_id IS NULL THEN
+    IF NOT EXISTS (SELECT 1 FROM commander_games WHERE venue_id = p_venue AND id = src_id)
+       OR NOT EXISTS (SELECT 1 FROM commander_games WHERE venue_id = p_venue AND id = dst_id) THEN
+      RAISE EXCEPTION USING errcode = 'P0403', message = 'Game is outside this room.';
+    END IF;
+    RAISE EXCEPTION USING errcode = 'P0409', message = 'One or both games are not assigned to an active table.';
+  END IF;
+  IF orig_src_table_id = orig_dst_table_id THEN
+    RAISE EXCEPTION USING errcode = 'P0400', message = 'Choose a different destination table.';
+  END IF;
+
+  PERFORM id FROM commander_tables
+    WHERE venue_id = p_venue AND id IN (orig_src_table_id, orig_dst_table_id)
+    ORDER BY id FOR UPDATE;
+
   PERFORM id FROM commander_games
     WHERE venue_id = p_venue AND id IN (src_id, dst_id)
     ORDER BY id FOR UPDATE;
@@ -405,15 +473,25 @@ BEGIN
   IF src.status NOT IN ('waiting', 'running') OR dst.status NOT IN ('waiting', 'running') THEN
     RAISE EXCEPTION USING errcode = 'P0409', message = 'One or both games are no longer active.';
   END IF;
+  IF src.table_id IS DISTINCT FROM orig_src_table_id OR dst.table_id IS DISTINCT FROM orig_dst_table_id THEN
+    RAISE EXCEPTION USING errcode = 'P0409', message = 'Table assignment changed. Refresh and review the transfer.';
+  END IF;
 
-  PERFORM id FROM commander_tables
-    WHERE venue_id = p_venue AND id IN (src.table_id, dst.table_id)
-    ORDER BY id FOR UPDATE;
+  SELECT * INTO src_tbl FROM commander_tables WHERE venue_id = p_venue AND id = src.table_id;
+  SELECT * INTO dst_tbl FROM commander_tables WHERE venue_id = p_venue AND id = dst.table_id;
+  IF src_tbl.id IS NULL OR dst_tbl.id IS NULL THEN
+    RAISE EXCEPTION USING errcode = 'P0404', message = 'Table not found in this room.';
+  END IF;
+  IF dst_tbl.status IN ('maintenance', 'reserved', 'closed')
+     OR dst_tbl.mode = 'tournament'
+     OR (dst_tbl.current_game_id IS NOT NULL AND dst_tbl.current_game_id IS DISTINCT FROM dst.id)
+     OR (src_tbl.current_game_id IS NOT NULL AND src_tbl.current_game_id IS DISTINCT FROM src.id) THEN
+    RAISE EXCEPTION USING errcode = 'P0409', message = 'One or both tables are unavailable for a table change.';
+  END IF;
 
-  SELECT table_number INTO STRICT src_num FROM commander_tables WHERE venue_id = p_venue AND id = src.table_id;
-  SELECT table_number, least(coalesce(max_seats, 10), coalesce(dst.max_players, 9), 10)
-    INTO STRICT dst_num, cap
-    FROM commander_tables WHERE venue_id = p_venue AND id = dst.table_id;
+  src_num := src_tbl.table_number;
+  dst_num := dst_tbl.table_number;
+  cap := least(coalesce(dst_tbl.max_seats, 10), coalesce(dst.max_players, 9), 10);
 
   SELECT * INTO player FROM commander_seats
     WHERE game_id = src.id AND status IN ('occupied', 'away')
@@ -434,7 +512,8 @@ BEGIN
   IF physical.status IS NOT NULL AND physical.status NOT IN ('empty', 'occupied', 'away') THEN
     RAISE EXCEPTION USING errcode = 'P0409', message = 'The source seat is held. Review the physical table.';
   END IF;
-  IF physical.status IN ('occupied', 'away') AND physical.player_name IS NOT NULL
+  physical_active := (physical.status IN ('occupied', 'away'));
+  IF physical_active AND physical.player_name IS NOT NULL
      AND lower(trim(physical.player_name)) IS DISTINCT FROM lower(trim(player.player_name)) THEN
     RAISE EXCEPTION USING errcode = 'P0409', message = 'The physical seat occupant changed.';
   END IF;
@@ -456,10 +535,10 @@ BEGIN
       AND status IN ('active', 'paused', 'meal_break');
   IF (player.session_id IS NOT NULL AND player.session_id IS DISTINCT FROM source_session.id) OR
      (source_session.id IS NOT NULL AND (
-       (physical.member_id IS NOT NULL AND source_session.member_id IS NOT NULL AND physical.member_id <> source_session.member_id) OR
+       (physical_active AND physical.member_id IS NOT NULL AND source_session.member_id IS NOT NULL AND physical.member_id <> source_session.member_id) OR
        (source_session.player_name IS NOT NULL AND lower(trim(source_session.player_name)) IS DISTINCT FROM lower(trim(player.player_name))) OR
        (source_session.player_name IS NULL AND player.session_id IS NULL AND
-         (physical.member_id IS NULL OR physical.member_id IS DISTINCT FROM source_session.member_id))
+         (NOT physical_active OR physical.member_id IS NULL OR physical.member_id IS DISTINCT FROM source_session.member_id))
      )) THEN
     RAISE EXCEPTION USING errcode = 'P0409', message = 'The source session belongs to a different or unverified player.';
   END IF;
@@ -490,10 +569,24 @@ BEGIN
     RAISE EXCEPTION USING errcode = 'P0409', message = 'The destination seat is no longer open.';
   END IF;
 
+  -- Always write status = 'occupied' to commander_table_seats (matching commander_floor_move and
+  -- preserving away_status/away_since/missed_blinds under trg_commander_table_seat_clears_away_state
+  -- as well as commander_record_reward_seat). Never carry stale fields from an 'empty' physical row.
   INSERT INTO commander_table_seats(venue_id, table_number, seat_number, status, member_id, player_name, seated_at, away_status, away_since, missed_blinds)
-    VALUES (p_venue, dst_num, dest, coalesce(physical.status, player.status), coalesce(physical.member_id, source_session.member_id), player.player_name, tick, physical.away_status, physical.away_since, coalesce(physical.missed_blinds, 0))
+    VALUES (
+      p_venue,
+      dst_num,
+      dest,
+      'occupied',
+      coalesce(CASE WHEN physical_active THEN physical.member_id END, source_session.member_id),
+      player.player_name,
+      tick,
+      CASE WHEN physical_active THEN physical.away_status ELSE NULL END,
+      CASE WHEN physical_active THEN physical.away_since ELSE player.away_since END,
+      CASE WHEN physical_active THEN coalesce(physical.missed_blinds, 0) ELSE 0 END
+    )
     ON CONFLICT (venue_id, table_number, seat_number) DO UPDATE SET
-      status = excluded.status,
+      status = 'occupied',
       member_id = excluded.member_id,
       player_name = excluded.player_name,
       seated_at = tick,
