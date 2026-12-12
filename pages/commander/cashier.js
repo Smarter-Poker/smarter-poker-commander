@@ -180,6 +180,25 @@ export default function Cashier() {
   const [nfcListening, setNfcListening] = useState(false);
   const [thermalConnected, setThermalConnected] = useState(false);
   const stopNfcRef = useRef(null);
+
+  useEffect(() => {
+    let active = true;
+    let unsub = null;
+    import('../../src/lib/commander/escposPrinter').then((mod) => {
+      if (!active) return;
+      if (mod.isThermalPrinterConnected()) setThermalConnected(true);
+      unsub = mod.subscribeThermalPrinter((info) => {
+        if (active) setThermalConnected(Boolean(info?.connected));
+      });
+      mod.tryReconnectThermalPrinter().then((res) => {
+        if (active && res?.connected) setThermalConnected(true);
+      }).catch(() => {});
+    }).catch(() => {});
+    return () => {
+      active = false;
+      if (unsub) unsub();
+    };
+  }, []);
   const [title31AlertCount, setTitle31AlertCount] = useState(0);
   const [dualCustodyThreshold, setDualCustodyThreshold] = useState(500);
   const [dualCustodyRequired, setDualCustodyRequired] = useState(false);
@@ -874,10 +893,10 @@ export default function Cashier() {
       const json = wr.data;
       if (wr.ok && json?.success) {
         const saved = apiData(json);
-        const { printThermalReceipt } = await loadCashierUtils();
+        const { autoPrintThermalReceipt } = await loadCashierUtils();
         setMessage({ type: 'success', text: `Buy-In Recorded, ${formatCurrency(amt)}, ${playerName}` });
         setShowBuyIn(false);
-        const printed = printThermalReceipt({
+        const printed = await autoPrintThermalReceipt({
           id: saved.id || null,
           type: 'buy_in',
           player_name: playerName,
@@ -885,7 +904,7 @@ export default function Cashier() {
           payment_method: payMethod,
           created_at: saved.created_at || new Date().toISOString(),
           staff_name: staff?.display_name || 'Staff',
-        });
+        }, { venueName });
         if (!printed) {
           setMessage({ type: 'warning', text: 'Buy-In Recorded, Pop-Up Blocked For Receipt Print' });
         }
@@ -943,11 +962,11 @@ export default function Cashier() {
       const json = await readJson(res);
       if (res.ok && json?.success) {
         const saved = apiData(json);
-        const { getTxDisplayMeta, printThermalReceipt } = await loadCashierUtils();
+        const { getTxDisplayMeta, autoPrintThermalReceipt } = await loadCashierUtils();
         const meta = getTxDisplayMeta({ type: payload.type });
         setMessage({ type: 'success', text: `${meta.label} Recorded, ${formatCurrency(amt)}, ${payload.player_name}` });
         setCageOpMode(null);
-        const printed = printThermalReceipt({
+        const printed = await autoPrintThermalReceipt({
           id: saved.id || null,
           type: payload.type,
           player_name: payload.player_name,
@@ -957,7 +976,7 @@ export default function Cashier() {
           notes: saved.notes || payload.notes || null,
           created_at: saved.created_at || new Date().toISOString(),
           staff_name: staff?.display_name || 'Staff',
-        });
+        }, { venueName });
         if (!printed) {
           setMessage({ type: 'warning', text: `${meta.label} Recorded, Pop-Up Blocked For Receipt Print` });
         }
@@ -1080,8 +1099,8 @@ export default function Cashier() {
       fetchData();
       broadcastChange('members');
 
-      const { printThermalReceipt } = await loadCashierUtils();
-      printThermalReceipt({
+      const { autoPrintThermalReceipt } = await loadCashierUtils();
+      await autoPrintThermalReceipt({
         id: txId,
         type: 'time_purchase',
         player_name: selectedPlayer.player_name,
@@ -1091,7 +1110,7 @@ export default function Cashier() {
         payment_method: timePayMethod,
         staff_name: staff?.display_name || 'Staff',
         created_at: new Date().toISOString(),
-      });
+      }, { venueName });
     } catch (err) {
       console.warn('Add time error:', err);
       setMessage({ type: 'error', text: 'Add Time Failed, Please Try Again' });
@@ -1186,10 +1205,10 @@ export default function Cashier() {
         items: [{ label: `${planName} Membership`, amount: price }], total: price, status: 'completed',
       });
       setMessage({ type: 'success', text: `${planName} Membership, ${formatCurrency(price)}, ${name}` });
-      const { printThermalReceipt } = await loadCashierUtils();
-      printThermalReceipt({
+      const { autoPrintThermalReceipt } = await loadCashierUtils();
+      await autoPrintThermalReceipt({
         ...transaction, tier: planName, expires, staff_name: staff?.display_name || 'Staff',
-      });
+      }, { venueName });
     } catch (err) {
       console.warn('Membership settlement error:', err);
       setMessage({ type: 'error', text: 'Check The Cashier Receipt. If Unconfirmed, Retry The Same Membership Request.' });

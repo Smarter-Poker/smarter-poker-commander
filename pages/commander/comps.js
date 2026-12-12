@@ -55,6 +55,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
 import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/apiShape';
+import { autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import { playSuccess } from '../../src/lib/commander/soundEngine';
 import { cashTimeMinutes, compLogSign, unitLabelForRateType } from '../../src/lib/commander/compRules';
@@ -593,14 +594,9 @@ export default function CompSystem() {
     setTimeout(() => { setSuccessOverlay(null); }, 3200);
   };
 
-  // ─── HTML-escaped Thermal Receipt & Redemption Voucher Printing ───
-  const printCompReceipt = (data) => {
+  // ─── HTML-escaped Thermal Receipt & Redemption Voucher Auto-Printing ───
+  const printCompReceipt = async (data) => {
     try {
-      const receiptWindow = window.open('', '_blank', 'width=400,height=600');
-      if (!receiptWindow) {
-        setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print Receipts.' });
-        return;
-      }
       const safeMember = escapeHtml(data.memberName);
       const safeCategory = escapeHtml(data.category);
       const safeNotes = escapeHtml(data.notes || '');
@@ -617,7 +613,7 @@ export default function CompSystem() {
         ? `<div class="row"><span>Active Through:</span><span class="bold">${escapeHtml(new Date(data.newExpires).toLocaleDateString())}</span></div>`
         : `<div class="row"><span>New Comp Balance:</span><span class="bold">$${Number(data.newBalance || 0).toFixed(2)}</span></div>`;
 
-      receiptWindow.document.write(`<!DOCTYPE html>
+      const html = `<!DOCTYPE html>
         <html>
         <head><title>Comp Receipt</title>
         <style>
@@ -653,21 +649,37 @@ export default function CompSystem() {
             <p>This Comp Has Been Logged And Documented.</p>
           </div>
         </body>
-        </html>`);
-      receiptWindow.document.close();
-      setTimeout(() => { try { receiptWindow.print(); } catch { /* ignore */ } }, 300);
+        </html>`;
+
+      const thermalReceipts = [{
+        venueName: 'Club Commander',
+        title: 'COMP AWARD RECEIPT',
+        lines: [
+          { label: 'Date', value: data.timestamp || new Date().toLocaleString() },
+          { label: 'Member', value: data.memberName || 'Member' },
+          { label: 'Category', value: data.category || 'Comp' },
+          ...(data.isMembership && data.durationLabel ? [{ label: 'Plan', value: data.durationLabel }] : []),
+          ...(data.notes ? [{ label: 'Notes', value: data.notes }] : []),
+          data.isMembership && data.newExpires
+            ? { label: 'Active Through', value: new Date(data.newExpires).toLocaleDateString() }
+            : { label: 'New Balance', value: `$${Number(data.newBalance || 0).toFixed(2)}` },
+          { label: 'Authorized By', value: data.authorizedBy || 'Staff' },
+        ],
+        total: `$${Number(data.amount || 0).toFixed(2)}`,
+        footer: ['STAFF PIN VERIFIED', 'Club Commander'],
+      }];
+
+      const res = await autoPrintReceipt({ html, thermalReceipts, title: 'Comp Receipt' });
+      if (!res.printed) {
+        setToast({ type: 'error', text: 'Could Not Auto-Print Receipt. Check Printer Settings.' });
+      }
     } catch (e) {
       console.warn('Receipt print failed:', e);
     }
   };
 
-  const printRedemptionVoucher = (v) => {
+  const printRedemptionVoucher = async (v) => {
     try {
-      const win = window.open('', '_blank', 'width=400,height=620');
-      if (!win) {
-        setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print Vouchers.' });
-        return;
-      }
       const safeCode = escapeHtml(v.voucher_code || 'VOUCHER');
       const safeMember = escapeHtml(v.member_name || 'Member');
       const safeLabel = escapeHtml(v.redemption_label || v.redemption_type || 'Comp Redemption');
@@ -676,7 +688,7 @@ export default function CompSystem() {
       const safeAuth = escapeHtml(v.authorized_by || 'Staff');
       const safeDate = escapeHtml(v.created_at ? new Date(v.created_at).toLocaleString() : new Date().toLocaleString());
 
-      win.document.write(`<!DOCTYPE html>
+      const html = `<!DOCTYPE html>
         <html>
         <head><title>Comp Redemption Voucher</title>
         <style>
@@ -714,9 +726,30 @@ export default function CompSystem() {
             <p>Present This Voucher At Point Of Service.</p>
           </div>
         </body>
-        </html>`);
-      win.document.close();
-      setTimeout(() => { try { win.print(); } catch { /* ignore */ } }, 300);
+        </html>`;
+
+      const thermalReceipts = [{
+        venueName: 'Club Commander',
+        title: 'COMP REDEMPTION VOUCHER',
+        lines: [
+          { label: 'Voucher Code', value: v.voucher_code || 'VOUCHER' },
+          { label: 'Date', value: v.created_at ? new Date(v.created_at).toLocaleString() : new Date().toLocaleString() },
+          { label: 'Member', value: v.member_name || 'Member' },
+          { label: 'Redeem For', value: v.redemption_label || v.redemption_type || 'Comp Redemption' },
+          ...(v.location ? [{ label: 'Location', value: v.location }] : []),
+          ...(Number(v.time_minutes_added) > 0 ? [{ label: 'Table Time', value: formatDurationMinutes(v.time_minutes_added) }] : []),
+          ...(v.notes ? [{ label: 'Notes', value: v.notes }] : []),
+          { label: 'Remaining', value: `$${Number(v.new_balance || 0).toFixed(2)}` },
+          { label: 'Processed By', value: v.authorized_by || 'Staff' },
+        ],
+        total: `$${Number(v.amount || 0).toFixed(2)}`,
+        footer: ['Present This Voucher At Point Of Service.', 'Club Commander'],
+      }];
+
+      const res = await autoPrintReceipt({ html, thermalReceipts, title: 'Comp Redemption Voucher' });
+      if (!res.printed) {
+        setToast({ type: 'error', text: 'Could Not Auto-Print Voucher. Check Printer Settings.' });
+      }
     } catch (e) {
       console.warn('Voucher print failed:', e);
     }

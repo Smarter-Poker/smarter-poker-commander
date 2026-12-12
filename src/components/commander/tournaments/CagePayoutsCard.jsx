@@ -25,6 +25,11 @@ import {
   summarisePayouts, isPayable, payAllRemaining,
   DEFAULT_PAYOUT_PAYMENT_METHOD, payoutMoney
 } from '../../../lib/commander/payoutPayments';
+import {
+  buildActionReceiptsHtml,
+  buildThermalReceiptsForJob,
+  autoPrintReceipt,
+} from '../../../lib/commander/receiptTemplates';
 
 function formatMoney(n) {
   const num = Number(n);
@@ -96,6 +101,23 @@ export default function CagePayoutsCard({ tournamentId, rows, onRefresh, setToas
         paymentMethod: DEFAULT_PAYOUT_PAYMENT_METHOD,
         onProgress: setProgress
       });
+
+      if (paid.length > 0) {
+        const receipts = paid.map((p) => ({
+          tournament_name: p.tournament_name || 'Tournament',
+          action_type: 'Tournament Payout',
+          player_name: p.player_name || 'Player',
+          amount: payoutMoney(p.amount),
+          timestamp: new Date().toISOString(),
+          lines: [
+            ...(p.position ? [{ label: 'Finish', value: `#${p.position}` }] : []),
+            { label: 'Method', value: String(DEFAULT_PAYOUT_PAYMENT_METHOD).toUpperCase() },
+          ],
+        }));
+        const html = buildActionReceiptsHtml(receipts, { title: 'Tournament Payout Receipts' });
+        const thermalReceipts = buildThermalReceiptsForJob({ job_type: 'payout', payload: { receipts } });
+        autoPrintReceipt({ html, thermalReceipts, title: 'Tournament Payout Receipts' }).catch(() => {});
+      }
 
       if (setToast) {
         if (failed.length === 0) {

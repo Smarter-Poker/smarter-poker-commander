@@ -25,6 +25,11 @@ import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { calculateChipInventory } from '../../../../src/lib/commander/tournamentMath';
+import {
+  buildActionReceiptsHtml,
+  buildThermalReceiptsForJob,
+  autoPrintReceipt,
+} from '../../../../src/lib/commander/receiptTemplates';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 
 const TournamentProMathDrawer = dynamic(
@@ -529,6 +534,13 @@ export default function TDColorUp() {
     });
 
     try {
+      const title = `Chip Race, ${raceDenom.toLocaleString()} Into ${nextDenom.toLocaleString()}`;
+      const html = buildActionReceiptsHtml(receipts, { title });
+      const thermalReceipts = buildThermalReceiptsForJob({ job_type: 'chip_race', payload: { receipts } });
+      const localRes = await autoPrintReceipt({ html, thermalReceipts, title });
+      if (localRes.printed) {
+        return true;
+      }
       const res = await commanderFetch('/api/commander/print-jobs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -536,7 +548,7 @@ export default function TDColorUp() {
           job_type: 'chip_race',
           tournament_id: tournamentId,
           receipts,
-          title: `Chip Race, ${raceDenom.toLocaleString()} Into ${nextDenom.toLocaleString()}`,
+          title,
           source: 'td_color_up'
         })
       });

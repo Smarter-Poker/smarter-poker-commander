@@ -9,7 +9,7 @@
  *
  * Built exclusively on #SmarterDesign Satin primitives with >= 44x44px touch targets.
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -27,6 +27,8 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, asNumber } from '../../../lib/commander/apiShape';
 import { cashTimeMinutes } from '../../../lib/commander/compRules';
 import { parseCardPayload } from '../../../lib/commander/nfcReader';
+import { autoPrintReceipt } from '../../../lib/commander/receiptTemplates';
+import { isSilentAutoPrintEnabled } from '../../../lib/commander/escposPrinter';
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
 
 const DEFAULT_MENU = [
@@ -210,16 +212,19 @@ export default function KioskCompRedemptionPanel({
     }
   };
 
-  const handlePrintReceipt = () => {
-    if (!receipt || typeof window === 'undefined') return;
-    const win = window.open('', '_blank', 'width=380,height=600');
-    if (!win) return;
+  const autoPrintedVoucherRef = useRef(null);
+
+  const handlePrintReceipt = useCallback(async (targetReceipt = null) => {
+    const r = targetReceipt && typeof targetReceipt === 'object' && 'voucher_code' in targetReceipt
+      ? targetReceipt
+      : receipt;
+    if (!r || typeof window === 'undefined') return;
     const titleVenue = escapeHtml(venueName || 'Club Commander Poker Room');
-    const safeCode = escapeHtml(receipt.voucher_code || '');
-    const safeName = escapeHtml(receipt.member_name || 'Member');
-    const safeLabel = escapeHtml(receipt.redemption_label || 'Comp Voucher');
-    const safeDate = escapeHtml(receipt.created_at ? new Date(receipt.created_at).toLocaleString() : new Date().toLocaleString());
-    win.document.write(`<!DOCTYPE html>
+    const safeCode = escapeHtml(r.voucher_code || '');
+    const safeName = escapeHtml(r.member_name || 'Member');
+    const safeLabel = escapeHtml(r.redemption_label || 'Comp Voucher');
+    const safeDate = escapeHtml(r.created_at ? new Date(r.created_at).toLocaleString() : new Date().toLocaleString());
+    const html = `<!DOCTYPE html>
 <html>
 <head>
   <title>Comp Redemption Voucher</title>
@@ -243,17 +248,39 @@ export default function KioskCompRedemptionPanel({
   <div class="row"><span>Date:</span><span>${safeDate}</span></div>
   <div class="row"><span>Member:</span><strong>${safeName}</strong></div>
   <div class="row"><span>Option:</span><strong>${safeLabel}</strong></div>
-  ${Number(receipt.time_minutes_added) > 0 ? `<div class="row"><span>Table Time:</span><strong>+${escapeHtml(formatMinutes(receipt.time_minutes_added))}</strong></div>` : ''}
+  ${Number(r.time_minutes_added) > 0 ? `<div class="row"><span>Table Time:</span><strong>+${escapeHtml(formatMinutes(r.time_minutes_added))}</strong></div>` : ''}
   <div class="divider"></div>
-  <div class="amt">$${Number(receipt.amount || 0).toFixed(2)}</div>
+  <div class="amt">$${Number(r.amount || 0).toFixed(2)}</div>
   <div class="divider"></div>
-  <div class="row"><span>Remaining Comps:</span><strong>$${Number(receipt.new_balance || 0).toFixed(2)}</strong></div>
+  <div class="row"><span>Remaining Comps:</span><strong>$${Number(r.new_balance || 0).toFixed(2)}</strong></div>
   <p class="center" style="font-size:10px;margin-top:12px;">Present This Voucher At Point Of Service.</p>
 </body>
-</html>`);
-    win.document.close();
-    setTimeout(() => { try { win.print(); } catch { /* ignore */ } }, 250);
-  };
+</html>`;
+    const thermalReceipts = [{
+      venueName: venueName || 'Club Commander Poker Room',
+      title: 'KIOSK COMP VOUCHER',
+      lines: [
+        { label: 'Voucher Code', value: r.voucher_code || '' },
+        { label: 'Date', value: r.created_at ? new Date(r.created_at).toLocaleString() : new Date().toLocaleString() },
+        { label: 'Member', value: r.member_name || 'Member' },
+        { label: 'Option', value: r.redemption_label || 'Comp Voucher' },
+        ...(Number(r.time_minutes_added) > 0 ? [{ label: 'Table Time', value: `+${formatMinutes(r.time_minutes_added)}` }] : []),
+        { label: 'Remaining', value: `$${Number(r.new_balance || 0).toFixed(2)}` },
+      ],
+      total: `$${Number(r.amount || 0).toFixed(2)}`,
+      footer: ['Present This Voucher At Point Of Service.', 'Smarter.Poker Club Commander'],
+    }];
+    await autoPrintReceipt({ html, thermalReceipts, title: 'Comp Redemption Voucher' });
+  }, [receipt, venueName]);
+
+  useEffect(() => {
+    if (!receipt?.voucher_code) return;
+    if (autoPrintedVoucherRef.current === receipt.voucher_code) return;
+    autoPrintedVoucherRef.current = receipt.voucher_code;
+    if (isSilentAutoPrintEnabled()) {
+      handlePrintReceipt(receipt);
+    }
+  }, [receipt, handlePrintReceipt]);
 
   // ── STEP 3: Voucher Receipt Screen ──
   if (receipt) {

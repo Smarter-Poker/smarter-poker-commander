@@ -89,7 +89,9 @@ export async function runThermalToolbarPrint({ transactions, selectedPlayer, ven
         return;
       }
       setThermalConnected(true);
-      setMessage({ type: 'success', text: 'Thermal Printer Connected' });
+      const pName = conn.printer?.name || 'Thermal Printer';
+      const modeLabel = conn.protocol === 'star-graphic' ? 'Star Graphic' : 'ESC/POS';
+      setMessage({ type: 'success', text: `${pName} Connected (${modeLabel})` });
       return;
     }
 
@@ -104,7 +106,8 @@ export async function runThermalToolbarPrint({ transactions, selectedPlayer, ven
     });
     const res = await printEscPosReceipt(escpos);
     if (res.printed) {
-      setMessage({ type: 'success', text: 'Thermal Receipt Printed' });
+      const pName = res.printer?.name || 'Thermal Printer';
+      setMessage({ type: 'success', text: `Receipt Printed On ${pName}` });
     } else {
       setThermalConnected(false);
       setMessage({ type: 'warning', text: res.error || 'Thermal Print Failed - Reconnect Printer' });
