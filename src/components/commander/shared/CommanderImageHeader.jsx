@@ -42,22 +42,30 @@ export default function CommanderImageHeader({ title: layoutTitle }) {
   const help = (host && host.registered) || {};
   const sceneWidth = HEADER_SCENE_640[entry.art];
   const sceneSrcSet = sceneWidth ? `${asset}-scene-640.webp 640w, ${asset}-scene.webp ${sceneWidth}w` : undefined;
+  const avifSrcSet = sceneWidth ? `${asset}-scene-640.avif 640w, ${asset}-scene.avif ${sceneWidth}w` : `${asset}-scene.avif`;
 
   return (
     <div className="cmd-sd-header-wrap" data-page-image-header="">
       <header className="sd-masthead cmd-sd-header" data-header-art={entry.art}>
-        <img
-          className="cmd-sd-header__scene"
-          src={`${asset}-scene.webp`}
-          srcSet={sceneSrcSet}
-          sizes={sceneSrcSet ? SCENE_SIZES : undefined}
-          alt=""
-          width="1200"
-          height="240"
-          fetchPriority="high"
-          decoding="async"
-          aria-hidden="true"
-        />
+        <picture className="cmd-sd-header__scene-picture" aria-hidden="true">
+          <source
+            type="image/avif"
+            srcSet={avifSrcSet}
+            sizes={sceneWidth ? SCENE_SIZES : undefined}
+          />
+          <img
+            className="cmd-sd-header__scene"
+            src={`${asset}-scene.webp`}
+            srcSet={sceneSrcSet}
+            sizes={sceneSrcSet ? SCENE_SIZES : undefined}
+            alt=""
+            width="1200"
+            height="240"
+            fetchPriority="high"
+            decoding="async"
+            aria-hidden="true"
+          />
+        </picture>
         <span className="cmd-sd-header__seal" aria-hidden="true">
           <img src={seal} alt="" width="176" height="176" />
         </span>

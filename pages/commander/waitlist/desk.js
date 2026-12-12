@@ -1729,7 +1729,7 @@ export default function WaitlistDesk() {
                       >
                         <div style={{
                           padding: '10px 8px', textAlign: 'center',
-                          background: `linear-gradient(180deg, ${c.accentColor}25, ${c.accentColor}10)`,
+                          background: `linear-gradient(180deg, ${c.accentColor}30 0%, ${c.accentColor}1c 12%, ${c.accentColor}1c 88%, #040c1844 100%)`,
                           borderBottom: `2px solid ${c.accentColor}33`
                         }}>
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', marginBottom: '2px' }}>

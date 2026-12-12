@@ -274,7 +274,7 @@ export default function SystemInfoPage() {
             title="System Information"
             summary="Version, Platform And Health Details For Your Commander Setup. Share This Page With Support When Something Is Not Working. Refresh Reloads The Latest Details."
             status={venueName}
-            className="bg-[#0A1829] border-b border-[#445E77] sticky top-0 z-50 px-4 py-1.5"
+            className="bg-[#0A1829] border-b border-[#445E77] sticky top-0 z-30 px-4 py-1.5"
             innerClassName="max-w-3xl mx-auto"
           >
             <div className="flex items-center gap-2 ml-auto">

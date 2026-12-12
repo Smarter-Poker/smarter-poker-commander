@@ -109,8 +109,8 @@ const COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT = new Set([
   '/commander/my-promos',
 ]);
 
-// Public player screens and TVs may show branding. Staff controls stay on
-// authenticated staff routes, including explicitly opened display previews.
+// Public player screens, table tablets, and TV displays. Staff controls stay on
+// authenticated staff routes.
 const PUBLIC_SCREEN_ROUTES = new Set([
   '/commander/kiosk',
   '/commander/lobby',
@@ -131,39 +131,47 @@ export function isPublicScreenRoute(pathname) {
   return PUBLIC_SCREEN_ROUTES.has(pathname);
 }
 
-const DISPLAY_PREVIEW_LAYOUT_ROUTES = new Set([
-  '/commander/displays/announcements',
-  '/commander/displays/combined',
-  '/commander/displays/dealers',
-  '/commander/displays/leaderboard',
-  '/commander/displays/promotions',
-  '/commander/displays/tables',
+// Display pages and TV-connected screens never render the global header in any
+// mode (direct TV output, staff ?preview=1, or ?manage=1).
+const DISPLAY_AND_TV_ROUTES = new Set([
+  '/commander/lobby',
+  '/commander/player/[tableNumber]',
+  '/commander/tablet/[tableNumber]',
+  '/commander/dealer/[tableNumber]',
+  '/commander/tournaments/[id]/clock-display',
+  '/commander/tournaments/[id]/seating-display',
+  '/commander/tournaments/[id]/structure-display',
 ]);
+export function isDisplayOrTvRoute(pathname) {
+  if (!pathname) return false;
+  if (pathname.startsWith('/commander/displays/')) return true;
+  return DISPLAY_AND_TV_ROUTES.has(pathname);
+}
+
 const OUTPUT_ONLY_ROUTES = new Set([
   '/commander/displays/embed',
   '/commander/displays/stream-overlay',
 ]);
-export function shouldShowPublicHeader(pathname, query = {}) {
+export function shouldShowPublicHeader(pathname) {
   if (!isPublicScreenRoute(pathname) || OUTPUT_ONLY_ROUTES.has(pathname)) return false;
-  if (pathname === '/commander/tournaments/[id]/clock-display' && ['1', 'true'].includes(query.preview)) return false;
-  const previewOwnsHeader = DISPLAY_PREVIEW_LAYOUT_ROUTES.has(pathname) && (
-    query.preview === '1' || (pathname === '/commander/displays/announcements' && query.manage === '1')
-  );
-  return !previewOwnsHeader;
+  if (isDisplayOrTvRoute(pathname)) return false;
+  return true;
 }
 
 export default function CommanderApp({ Component, pageProps }) {
   useEffect(() => installSingleFieldFocus(document), []);
   const router = useRouter();
+  const isPublicScreen = isPublicScreenRoute(router.pathname);
   const needsAppHeader = COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT.has(router.pathname)
     && !isPublicScreenRoute(router.pathname);
   const showPublicHeader = shouldShowPublicHeader(router.pathname, router.query);
+  const usePublicStage = isPublicScreen && !OUTPUT_ONLY_ROUTES.has(router.pathname);
   const staffWorkspace = router.pathname === '/commander/waitlist/desk' || (
-    router.pathname.startsWith('/commander/') && !needsAppHeader && !isPublicScreenRoute(router.pathname)
+    router.pathname.startsWith('/commander/') && !needsAppHeader && !isPublicScreen
   );
 
   const standaloneMaterial = !staffWorkspace && !OUTPUT_ONLY_ROUTES.has(router.pathname) && (
-    needsAppHeader || isPublicScreenRoute(router.pathname) || router.pathname === '/auth/callback'
+    needsAppHeader || isPublicScreen || router.pathname === '/auth/callback'
   );
 
   // Report auth-flow failures (unhealable 401s, login/SSO completion errors)
@@ -204,7 +212,7 @@ export default function CommanderApp({ Component, pageProps }) {
   return (
     <PageHelpHost>
       <PageHeaderSlotContext.Provider value={renderPageHeader}>
-        <div className={`smarterdesign cmd-sd ${rajdhani.variable}${showPublicHeader ? ' commander-public-screen' : ''}`} data-commander-sd="" data-staff-workspace={staffWorkspace ? '' : undefined} data-standalone-material={standaloneMaterial ? '' : undefined}>
+        <div className={`smarterdesign cmd-sd ${rajdhani.variable}${usePublicStage ? ' commander-public-screen' : ''}${showPublicHeader ? ' commander-public-screen--with-header' : ''}`} data-commander-sd="" data-staff-workspace={staffWorkspace ? '' : undefined} data-standalone-material={standaloneMaterial ? '' : undefined}>
           {needsAppHeader && <StandaloneGlobalHeader />}
           {/* Standalone staff routes do not render CommanderLayout, so the
               image header comes from here (no entry = no header). */}
