@@ -100,6 +100,14 @@ paths = [
   '''(?:^|/)server/src/engine/[^/]+\.data\.ts$''',
 ]
 
+[[allowlists]]
+description = "generic-api-key: 40-hex git commit SHAs in vendor/commander-shared/UPSTREAM_SYNC.json (e.g. roleAccess.js -> commit SHA)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''(?:^|/)vendor/commander-shared/UPSTREAM_SYNC\.json$''']
+regexTarget = "secret"
+regexes = ['''^[0-9a-f]{40}$''']
+
 # 4. sourcegraph-access-token also matches any bare 40-hex string near the
 #    word, which is a git commit SHA. Modern Sourcegraph tokens carry the sgp_
 #    prefix and are still caught.
