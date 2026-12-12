@@ -1,0 +1,193 @@
+/* Satin primitives (src/components/commander/shared/Satin.jsx, 2026-12-11).
+   The Members material by construction: raised upper highlight, lower cast
+   shadow and a visible focus ring on every primitive, inside or outside the
+   staff workspace, in portals and in dialogs. Layout (display, gap, padding,
+   size, colour of the label) sits in :where() so a caller's Tailwind layout
+   classes win; the material itself is owned here and is not overridable by
+   a page's bg-* class. */
+
+/* Faces come only from the shared key tokens in commander-smarterdesign.css
+   (--sd-cobalt, --sd-control, --sd-danger-key, --sd-key-light, --sd-blue,
+   --sd-navy). A primitive never defines its own gradient or blue. */
+
+/* ── Buttons ─────────────────────────────────────────────────────────── */
+:where(.cmd-satin-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .375rem;
+  min-height: 40px;
+  padding: .5rem 1rem;
+  font-size: .875rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--sd-text, #f2f7ff);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+:where(.cmd-satin-btn[data-size="sm"]) { min-height: 32px; padding: .3rem .75rem; font-size: .8125rem; }
+:where(.cmd-satin-btn[data-size="lg"]) { min-height: 44px; padding: .65rem 1.25rem; font-size: 1rem; }
+:where(.cmd-satin-btn[data-variant="card"]) { display: block; min-height: 0; padding: 14px; text-align: left; font-weight: 400; }
+:where(.cmd-satin-btn[data-variant="primary"]) { color: #fff; }
+:where(.cmd-satin-btn[data-variant="danger"]) { color: #fff4f5; }
+:where(.cmd-satin-btn[data-variant="ghost"]) { color: var(--sd-ice, #f2f7ff); }
+
+.cmd-satin-btn[data-variant] {
+  border: 1px solid #46627d;
+  border-radius: 7px;
+  background-clip: padding-box;
+  box-shadow: var(--sd-key-depth);
+  transition: filter .12s ease, transform .06s ease;
+}
+.cmd-satin-btn[data-variant="secondary"] {
+  background-color: #0e2236;
+  background-image: var(--sd-control);
+}
+.cmd-satin-btn[data-variant="primary"] {
+  background-color: var(--sd-surface, #0a1829);
+  background-image: var(--sd-cobalt);
+  font-family: var(--sd-type);
+  font-weight: 700;
+  letter-spacing: .02em;
+}
+.cmd-satin-btn[data-variant="danger"] {
+  border-color: #a26370;
+  background-color: #542330;
+  background-image: var(--sd-danger-key);
+  font-family: var(--sd-type);
+  font-weight: 700;
+  letter-spacing: .02em;
+}
+.cmd-satin-btn[data-variant="ghost"] {
+  border-color: #2f4a64;
+  background-color: #0a1829;
+  background-image: var(--sd-key-light);
+}
+.cmd-satin-btn[data-variant][aria-pressed="true"] {
+  border-color: #46627d;
+  background-image: var(--sd-cobalt);
+  color: #fff;
+}
+.cmd-satin-btn[data-variant="card"] {
+  border-color: #2f4a64;
+  border-radius: 10px;
+  background-color: var(--sd-surface, #0a1829);
+  background-image: var(--sd-navy);
+  box-shadow: var(--sd-panel-depth);
+}
+.cmd-satin-btn[data-variant="card"][aria-pressed="true"] {
+  border-color: var(--sd-blue);
+  background-image: var(--sd-navy);
+  box-shadow: var(--sd-panel-depth), 0 0 0 1px var(--sd-blue);
+}
+.cmd-satin-btn[data-variant]:enabled:hover { filter: brightness(1.08); }
+.cmd-satin-btn[data-variant]:enabled:active {
+  transform: translateY(1px);
+  box-shadow: inset 0 2px 5px #020914, inset 0 -1px 0 #607f99, 0 1px 0 #01050d;
+}
+.cmd-satin-btn[data-variant]:disabled {
+  cursor: not-allowed;
+  opacity: .72;
+  filter: saturate(.55) brightness(.85);
+}
+
+/* ── Chips ───────────────────────────────────────────────────────────── */
+:where(.cmd-satin-chip) {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  min-height: 32px;
+  padding: .3rem .85rem;
+  font-size: .8125rem;
+  font-weight: 600;
+  color: var(--sd-silver, #bdd0e2);
+  cursor: pointer;
+}
+.cmd-satin-chip.cmd-satin-chip {
+  border: 1px solid #46627d;
+  border-radius: 999px;
+  background-color: #0e2236;
+  background-image: var(--sd-control);
+  box-shadow: var(--sd-row-depth);
+}
+.cmd-satin-chip.cmd-satin-chip[aria-pressed="true"] {
+  /* Outranks the shared selected-control rule, which squares the corners. */
+  border-radius: 999px;
+  background-image: var(--sd-cobalt);
+  color: #fff;
+}
+.cmd-satin-chip.cmd-satin-chip[aria-pressed="true"][data-tone="danger"] {
+  border-color: #a26370;
+  background-image: var(--sd-danger-key);
+  color: #fff4f5;
+}
+.cmd-satin-chip.cmd-satin-chip:enabled:active { transform: translateY(1px); }
+.cmd-satin-chip.cmd-satin-chip:disabled { cursor: not-allowed; opacity: .72; filter: saturate(.55) brightness(.85); }
+
+/* ── Panels ──────────────────────────────────────────────────────────── */
+.cmd-satin-panel[data-depth] {
+  border: 1px solid #46627d;
+  border-radius: 12px;
+  background-color: var(--sd-surface, #0a1829);
+  background-image: var(--sd-navy);
+  box-shadow: var(--sd-panel-depth);
+}
+.cmd-satin-panel[data-depth="inset"] {
+  border-color: var(--sd-line, #445e77);
+  background-image: var(--sd-navy);
+}
+.cmd-satin-panel[data-depth="row"] {
+  border-color: #2f4a64;
+  border-radius: 7px;
+  background-image: var(--sd-navy);
+  box-shadow: var(--sd-row-depth);
+}
+
+/* ── Dialogs ─────────────────────────────────────────────────────────── */
+.cmd-satin-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, .6);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+:where(.cmd-satin-sheet) {
+  width: 100%;
+  max-width: 400px;
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  padding: 24px;
+  color: var(--sd-text, #f2f7ff);
+}
+.cmd-satin-sheet.cmd-satin-sheet {
+  border: 1px solid #46627d;
+  border-radius: 16px;
+  background-color: var(--sd-surface, #0a1829);
+  background-image: var(--sd-navy);
+  box-shadow: var(--sd-panel-depth), 0 16px 42px #02091380;
+}
+.cmd-satin-sheet.cmd-satin-sheet[data-tone="danger"] { border-color: #a26370; }
+
+/* ── Focus: always visible, never only a colour change ───────────────── */
+:is(.cmd-satin-btn, .cmd-satin-chip):focus-visible {
+  outline: 2px solid #2d53d3;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.cmd-satin-btn, .cmd-satin-chip) { transition: none; }
+  :is(.cmd-satin-btn, .cmd-satin-chip):enabled:active { transform: none; }
+}
+@media (forced-colors: active) {
+  :is(.cmd-satin-btn, .cmd-satin-chip, .cmd-satin-panel, .cmd-satin-sheet) {
+    background-image: none !important;
+    box-shadow: none !important;
+    border-color: ButtonText !important;
+  }
+  :is(.cmd-satin-btn, .cmd-satin-chip)[aria-pressed="true"] { border-width: 2px; }
+}

@@ -25,6 +25,7 @@ import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { tableDisplayName } from '../../src/lib/commander/tableLabel';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 
 const LoadError = dynamic(() => import('../../src/components/commander/shared/LoadError'));
@@ -567,41 +568,35 @@ export default function CommanderTablesPage() {
                   Manage Must-Move
                 </a>
               )}
-              <button
-                type="button"
+              <SatinButton
+                variant={showDemandAdvisor ? 'primary' : 'secondary'}
                 aria-expanded={showDemandAdvisor}
                 onClick={() => setShowDemandAdvisor((v) => !v)}
-                style={{
-                  display: 'flex', alignItems: 'center', gap: '6px', padding: '0 14px', minHeight: 44,
-                  background: showDemandAdvisor ? '#0C55C0' : '#0D192E',
-                  color: showDemandAdvisor ? '#FFFFFF' : '#F2F7FF',
-                  fontWeight: 600, fontSize: '13px', borderRadius: '8px',
-                  border: `1px solid ${showDemandAdvisor ? '#2D53D3' : '#445E77'}`,
-                  cursor: 'pointer',
-                }}
+                style={{ gap: '6px', padding: '0 14px', minHeight: 44, color: showDemandAdvisor ? '#FFFFFF' : '#F2F7FF', fontWeight: 600, fontSize: '13px' }}
               >
                 <Table2 size={15} aria-hidden="true" /> Demand Advisor
-              </button>
-              <button
-                type="button"
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
                 onClick={() => setShowRuleTagsDrawer(true)}
-                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 14px', minHeight: 44, background: '#132240', color: '#F2F7FF', fontWeight: 600, fontSize: '13px', borderRadius: '8px', border: '1px solid #2D53D3', cursor: 'pointer' }}
+                style={{ gap: '6px', padding: '0 14px', minHeight: 44, color: '#F2F7FF', fontWeight: 600, fontSize: '13px' }}
               >
                 Rule Tags
-              </button>
-              <button
-                type="button"
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
                 onClick={() => setShowPrivateBookingModal(true)}
-                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 14px', minHeight: 44, background: '#132240', color: '#F2F7FF', fontWeight: 600, fontSize: '13px', borderRadius: '8px', border: '1px solid #445E77', cursor: 'pointer' }}
+                style={{ gap: '6px', padding: '0 14px', minHeight: 44, color: '#F2F7FF', fontWeight: 600, fontSize: '13px' }}
               >
                 <Lock size={15} /> Private Booking
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton
+                variant="primary"
                 onClick={() => setShowAddModal(true)}
-                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 16px', minHeight: 44, background: '#2D53D3', color: '#fff', fontWeight: 600, fontSize: '14px', borderRadius: '8px', border: 'none', cursor: 'pointer' }}
+                style={{ gap: '6px', padding: '0 16px', minHeight: 44, fontWeight: 600, fontSize: '14px' }}
               >
                 <Plus size={16} /> Add Table
-              </button>
+              </SatinButton>
             </div>
           </PageBar>
 
@@ -646,20 +641,19 @@ export default function CommanderTablesPage() {
                     { key: 'tournament', label: 'Tournament' },
                     { key: 'maintenance', label: 'Maintenance' },
                   ].map((f) => (
-                    <button
+                    <SatinButton
                       key={f.key}
-                      type="button"
+                      variant="secondary"
+                      pressed={filterMode === f.key}
                       onClick={() => { setFilterMode(f.key); setPage(1); }}
                       style={{
-                        minHeight: 40, padding: '0 14px', borderRadius: 8,
-                        background: filterMode === f.key ? '#0C55C0' : '#0A1829',
+                        minHeight: 40, padding: '0 14px',
                         color: filterMode === f.key ? '#fff' : '#BDD0E2',
-                        border: `1px solid ${filterMode === f.key ? '#2D53D3' : '#2A4560'}`,
-                        fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                        fontSize: 12, fontWeight: 700,
                       }}
                     >
                       {f.label}
-                    </button>
+                    </SatinButton>
                   ))}
                 </div>
                 <TestDataFilter value={testData} onChange={value => { setTestData(value); setPage(1); }} />
@@ -687,12 +681,13 @@ export default function CommanderTablesPage() {
                 <Table2 size={48} color="#2A4560" style={{ margin: '0 auto 16px' }} />
                 <h2 style={{ fontSize: '18px', fontWeight: 600, color: '#fff', marginBottom: '8px' }}>No Tables Yet</h2>
                 <p style={{ color: '#BDD0E2', marginBottom: '16px' }}>Add Tables To Start Managing Your Poker Room</p>
-                <button
+                <SatinButton
+                  variant="primary"
                   onClick={() => setShowAddModal(true)}
-                  style={{ padding: '10px 24px', minHeight: 44, background: '#2D53D3', color: '#fff', fontWeight: 600, borderRadius: '8px', border: 'none', cursor: 'pointer' }}
+                  style={{ padding: '10px 24px', minHeight: 44, fontWeight: 600 }}
                 >
                   Add First Table
-                </button>
+                </SatinButton>
               </div>
             ) : filteredTables.length === 0 ? (
               <div style={{ background: '#0A1829', border: '1px solid #2A4560', borderRadius: 12, padding: 32, textAlign: 'center', color: '#BDD0E2' }}>
@@ -999,16 +994,12 @@ export default function CommanderTablesPage() {
                         const sc = STATUS_COLORS[table.status] || STATUS_COLORS.available;
                         const isSelected = selectedTableId === table.id;
                         return (
-                          <button
+                          <SatinButton
                             key={table.id}
+                            variant="card"
+                            pressed={isSelected}
                             onClick={() => { setSelectedTableId(isSelected ? null : table.id); }}
-                            style={{
-                              width: '100%', textAlign: 'left', padding: '14px',
-                              background: isSelected ? 'rgba(45, 83, 211,0.12)' : '#0A1829',
-                              border: `2px solid ${isSelected ? '#2D53D3' : '#2A4560'}`,
-                              borderRadius: '10px', cursor: 'pointer',
-                              transition: 'all 0.2s',
-                            }}
+                            style={{ width: '100%' }}
                           >
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '6px' }}>
                               <div>
@@ -1045,7 +1036,7 @@ export default function CommanderTablesPage() {
                                 );
                               })()}
                             </div>
-                          </button>
+                          </SatinButton>
                         );
                       })}
                     </div>

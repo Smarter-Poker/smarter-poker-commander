@@ -33,6 +33,7 @@ import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../src/lib/commander/s
 const SdSwatchPicker = dynamic(() => import('../../../src/components/commander/shared/SdSwatchPicker'), { ssr: false });
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { parseGameLabel, deskGameAvailability, gameLabelFromParts } from '../../../src/lib/commander/waitlistGameChoices';
 import { usePublicWaitlistDetails } from '../../../src/hooks/usePublicWaitlistAccess';
 import { apiData } from '../../../src/lib/commander/apiShape';
@@ -1431,17 +1432,14 @@ export default function WaitlistDesk() {
               <AlertTriangle size={15} />
               <span>{loadError}</span>
             </div>
-            <button
-              type="button"
+            <SatinButton variant="primary" size="sm"
               onClick={() => fetchData()}
               style={{
-                padding: '6px 12px', borderRadius: '6px', background: '#0C55C0', color: '#FFFFFF',
-                border: 'none', fontSize: '12px', fontWeight: 700, cursor: 'pointer',
-                display: 'inline-flex', alignItems: 'center', gap: '4px'
+                padding: '6px 12px', color: '#FFFFFF', fontSize: '12px', fontWeight: 700, gap: '4px'
               }}
             >
               <RefreshCw size={12} /> Retry
-            </button>
+            </SatinButton>
           </div>
         )}
 
@@ -1457,17 +1455,15 @@ export default function WaitlistDesk() {
               {smsStatus.text}
             </span>
             {smsStatus.undoEntry && (
-              <button
-                type="button"
+              <SatinButton variant="primary" size="sm"
                 disabled={Boolean(actionLock)}
                 onClick={() => handleUndoNoShow(smsStatus.undoEntry)}
                 style={{
-                  padding: '4px 10px', borderRadius: '5px', background: '#0C55C0', color: '#FFFFFF',
-                  border: 'none', fontSize: '12px', fontWeight: 700, cursor: 'pointer'
+                  padding: '4px 10px', color: '#FFFFFF', fontSize: '12px', fontWeight: 700,
                 }}
               >
                 Undo No-Show
-              </button>
+              </SatinButton>
             )}
           </div>
         )}

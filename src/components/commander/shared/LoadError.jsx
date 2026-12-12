@@ -5,6 +5,7 @@
  * page never white-screens on a bad API answer.
  */
 import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { SatinButton } from './Satin';
 
 export default function LoadError({ message, onRetry, children }) {
   return (
@@ -13,13 +14,9 @@ export default function LoadError({ message, onRetry, children }) {
       <p className="text-[#F2F7FF] text-lg mb-4">{message || 'Could Not Load This Page'}</p>
       <div className="flex flex-wrap items-center justify-center gap-3">
         {onRetry ? (
-          <button
-            type="button"
-            onClick={onRetry}
-            className="inline-flex items-center gap-2 min-h-[44px] px-6 py-3 bg-[#0C55C0] text-white rounded-lg text-base font-medium"
-          >
+          <SatinButton variant="primary" size="lg" onClick={onRetry} className="gap-2 px-6 py-3 text-base">
             <RefreshCw className="w-4 h-4" aria-hidden="true" /> Try Again
-          </button>
+          </SatinButton>
         ) : null}
         {children}
       </div>
