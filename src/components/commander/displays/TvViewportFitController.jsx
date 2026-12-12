@@ -118,12 +118,21 @@ export default function TvViewportFitController({
     if (width <= 0 || height <= 0) return;
 
     const orientation = readOrientation(canvasEl, queryOrientation);
-    const fit = computeTvViewportFit({
-      viewportWidth: width,
-      viewportHeight: height,
-      orientation,
-      enabled: true,
-    });
+    const isBelowHeader = viewportEl.dataset.tvStageViewport === 'below-header';
+    const fit = isBelowHeader && width >= 1920
+      ? {
+          mode: 'native',
+          scale: 1,
+          stageWidth: width,
+          stageHeight: height,
+          orientation,
+        }
+      : computeTvViewportFit({
+          viewportWidth: width,
+          viewportHeight: height,
+          orientation,
+          enabled: true,
+        });
 
     canvasEl.dataset.tvStageCanvas = fit.mode === 'scaled' ? 'scaled' : 'native';
     canvasEl.dataset.tvStageOrientation = fit.orientation;
@@ -293,25 +302,13 @@ export default function TvViewportFitController({
     const { width, height } = readLiveViewportSize(viewportRef?.current);
     const isCompactTvViewport = width > height && width > 0 && width <= 1280 && height < 680;
 
-    // Attempt automatic fullscreen on mount ONLY when a real user gesture is
-    // already active (e.g. navigating from /commander/displays). On cold loads
-    // (such as opening a bookmark in Amazon Silk on Fire TV), browsers reject
-    // gestureless fullscreen calls, so surface the auto-focused remote prompt
-    // immediately instead and enter fullscreen on the first OK / click gesture.
-    const hasUserActivation = Boolean(window.navigator?.userActivation?.isActive);
-    if (!initiallyFull && canRequest) {
-      if (hasUserActivation) {
-        requestElementFullscreen(document.documentElement).then((entered) => {
-          const nowFull = entered || syncFullscreenState();
-          if (!nowFull && (isTvUa || isCompactTvViewport)) {
-            setShowPrompt(true);
-            schedulePromptAutoHide(PROMPT_AUTO_HIDE_MS);
-          }
-        });
-      } else if (isTvUa || isCompactTvViewport) {
-        setShowPrompt(true);
-        schedulePromptAutoHide(PROMPT_AUTO_HIDE_MS);
-      }
+    // Browsers reject gestureless fullscreen calls on cold load (and automated
+    // headless browsers can trap window bounds if invoked unsolicited on mount).
+    // Surface the auto-focused Fire TV / Silk fullscreen prompt immediately and
+    // enter true fullscreen on the first OK / Select / Enter / click gesture.
+    if (!initiallyFull && canRequest && (isTvUa || isCompactTvViewport)) {
+      setShowPrompt(true);
+      schedulePromptAutoHide(PROMPT_AUTO_HIDE_MS);
     }
 
     const onKeyDown = (event) => {

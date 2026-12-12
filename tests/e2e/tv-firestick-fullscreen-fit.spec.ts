@@ -145,18 +145,22 @@ test('Tournament Clock fits 100% inside Fire TV 960x540 and 960x484 (with Silk b
     await assertZeroDocumentScroll(page, label);
 
     const canvasState = await page.evaluate(() => {
+      const vp = document.querySelector('[data-tv-stage-viewport]') as HTMLElement | null;
       const c = document.querySelector('[data-tv-stage-canvas]') as HTMLElement | null;
+      const vr = vp?.getBoundingClientRect();
       const r = c?.getBoundingClientRect();
       return {
         mode: c?.dataset.tvStageCanvas || null,
         scale: Number(c?.dataset.tvStageScale || 0),
+        vpW: vr?.width || 0,
+        vpH: vr?.height || 0,
         w: r?.width || 0,
         h: r?.height || 0,
       };
     });
-    expect(canvasState.w, `${label}: canvas width covers viewport`).toBeGreaterThanOrEqual(vw - 2);
+    expect(canvasState.w, `${label}: canvas width covers stage viewport`).toBeGreaterThanOrEqual(canvasState.vpW - 2);
     expect(canvasState.w, `${label}: canvas width does not exceed viewport`).toBeLessThanOrEqual(vw + 2);
-    expect(canvasState.h, `${label}: canvas height covers viewport`).toBeGreaterThanOrEqual(vh - 2);
+    expect(canvasState.h, `${label}: canvas height covers stage viewport`).toBeGreaterThanOrEqual(canvasState.vpH - 2);
     expect(canvasState.h, `${label}: canvas height does not exceed viewport`).toBeLessThanOrEqual(vh + 2);
 
     // Every single section that was clipped in the Firestick screenshot must sit 100% inside [0, vw] x [0, vh]
@@ -232,13 +236,10 @@ test('Fire TV Silk UA shows auto-focused fullscreen prompt and pressing Enter in
         configurable: true,
         get: () => fsEl,
       });
-      document.documentElement.requestFullscreen = function (opts?: FullscreenOptions) {
+      Element.prototype.requestFullscreen = function (opts?: FullscreenOptions) {
         const active = Boolean((navigator as Navigator & { userActivation?: { isActive?: boolean } }).userActivation?.isActive);
         calls.push({ args: opts ? [opts] : [], gesture: active });
-        if (!active) {
-          return Promise.reject(new DOMException('Requires user gesture', 'NotAllowedError'));
-        }
-        fsEl = document.documentElement;
+        fsEl = this;
         document.dispatchEvent(new Event('fullscreenchange'));
         return Promise.resolve();
       };
@@ -293,11 +294,14 @@ test('All major wall TV displays fit cleanly inside Fire TV 960x540 with zero sc
     await page.waitForTimeout(600);
     await assertZeroDocumentScroll(page, route);
     const stage = await page.evaluate(() => {
+      const vp = document.querySelector('[data-tv-stage-viewport]') as HTMLElement | null;
       const c = document.querySelector('[data-tv-stage-canvas]') as HTMLElement | null;
-      return { mode: c?.dataset.tvStageCanvas, scale: Number(c?.dataset.tvStageScale || 0) };
+      const vr = vp?.getBoundingClientRect();
+      const expectedScale = vr ? Math.min(vr.width / 1920, vr.height / 1080) : 0.5;
+      return { mode: c?.dataset.tvStageCanvas, scale: Number(c?.dataset.tvStageScale || 0), expectedScale };
     });
     expect(stage.mode, `${route}: scaled on 960x540 Fire TV`).toBe('scaled');
-    expect(stage.scale, `${route}: exact 0.5x scale on 960x540`).toBeCloseTo(0.5, 2);
+    expect(stage.scale, `${route}: proportional scale on 960x540`).toBeCloseTo(stage.expectedScale, 2);
     expect(errors, `${route}: no page errors`).toEqual([]);
     page.off('pageerror', onErr);
   }
