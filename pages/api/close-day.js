@@ -3,6 +3,7 @@
  * GET  /api/commander/close-day - Recent close records + optional PIN-safe live Z-Report & readiness summary
  * POST /api/commander/close-day - Atomic force-close, clock-out remaining staff, reopen day, or persist day close
  */
+import crypto from 'crypto';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { hasRecordedRoomOpening, OPEN_DAY_REQUIRED } from '../../src/lib/commander/roomOpening';
 import { guardStaff, guardManager, verifyPin } from '../../src/lib/commander/auth';
@@ -25,6 +26,12 @@ import { computeDayMoneySummary } from '../../src/lib/commander/dayMoneySummary'
 import { resolveApprovingStaff } from '../../src/lib/commander/dualCustody';
 import { sendDailyReportsAfterClose } from '../../src/lib/commander/scheduledReports';
 import { readRoomBlockers, describeRoomBlockers, ROOM_NOT_CLEAR, ROOM_STATE_UNAVAILABLE } from '../../src/lib/commander/roomClear';
+import {
+  DEFAULT_VARIANCE_THRESHOLD_USD,
+  computeCageReconciliation,
+  assertBusinessDateUnlocked,
+  validateAdjustingEntry,
+} from '../../src/lib/commander/accountingPeriodLock';
 
 let _supabase = null;
 function getSupabase() {
@@ -75,7 +82,127 @@ async function handlePost(req, res, staff) {
   if (action === 'clock_out_staff') return clockOutRemainingStaff(req, res, staff);
   if (action === 'reopen_day') return reopenBusinessDay(req, res, staff);
   if (action === 'restore_room') return restoreRoom(req, res, staff);
+  if (action === 'record_adjustment') return recordAdjustingEntry(req, res, staff);
   return closeDay(req, res, staff);
+}
+
+/**
+ * Append an immutable Manager/Owner Adjusting Entry onto a locked closed day.
+ * Historical cash transactions are never mutated; adjustments are appended to
+ * `commander_day_closes.totals.adjustments` and logged to `commander_audit_logs`.
+ */
+async function recordAdjustingEntry(req, res, staff) {
+  const role = String(staff?.role || '').toLowerCase();
+  if (!['owner', 'manager', 'admin', 'gm'].includes(role)) {
+    return res.status(403).json({
+      success: false,
+      error: { code: 'FORBIDDEN', message: 'Manager Or Owner Role Required To Post Adjusting Entries' },
+    });
+  }
+
+  const venueId = parseInt(req.body?.venue_id ?? staff.venue_id, 10);
+  if (!Number.isInteger(venueId)) {
+    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Venue ID Required' } });
+  }
+  if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
+
+  const validated = validateAdjustingEntry(req.body);
+  if (validated.error) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: validated.error },
+    });
+  }
+  const { closeDate, category, amountDelta, reason } = validated.value;
+
+  try {
+    const supabase = getSupabase();
+    const lockState = await assertBusinessDateUnlocked(supabase, venueId, closeDate);
+    if (!lockState.locked || !lockState.closeRow) {
+      return res.status(404).json({
+        success: false,
+        error: {
+          code: 'CLOSE_NOT_FOUND',
+          message: 'No Closed Accounting Period Found For That Date',
+        },
+      });
+    }
+
+    const existingTotals = lockState.closeRow.totals && typeof lockState.closeRow.totals === 'object'
+      ? lockState.closeRow.totals
+      : {};
+    const existingAdjustments = Array.isArray(existingTotals.adjustments)
+      ? existingTotals.adjustments
+      : [];
+
+    const nowIso = new Date().toISOString();
+    const adjustment = {
+      id: typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `adj-${Date.now()}-${existingAdjustments.length + 1}`,
+      close_date: closeDate,
+      category,
+      amount_delta: amountDelta,
+      reason,
+      recorded_by: staff.id != null ? String(staff.id) : null,
+      recorded_by_name: staff.display_name || staff.name || 'Manager',
+      recorded_by_role: role,
+      recorded_at: nowIso,
+    };
+
+    const nextAdjustments = [...existingAdjustments, adjustment];
+    const adjustmentsNetDelta = roundMoney(
+      nextAdjustments.reduce((sum, entry) => sum + (Number(entry.amount_delta) || 0), 0)
+    );
+    const updatedTotals = {
+      ...existingTotals,
+      period_locked: true,
+      adjustments: nextAdjustments,
+      adjustments_net_delta: adjustmentsNetDelta,
+    };
+
+    const { data: updatedClose, error: updateErr } = await supabase
+      .from('commander_day_closes')
+      .update({ totals: updatedTotals })
+      .eq('id', lockState.closeId)
+      .eq('venue_id', venueId)
+      .select()
+      .maybeSingle();
+    if (updateErr) throw updateErr;
+
+    await logAudit({
+      venueId,
+      staffId: staff.id || null,
+      userId: staff.user_id || staff.linked_user_id || null,
+      actorType: 'staff',
+      action: 'close_day_adjusting_entry',
+      actionCategory: 'admin',
+      targetType: 'day_close',
+      targetId: lockState.closeId,
+      changes: adjustment,
+      metadata: {
+        close_date: closeDate,
+        adjustments_count: nextAdjustments.length,
+        adjustments_net_delta: adjustmentsNetDelta,
+      },
+      req,
+    });
+
+    return res.status(201).json({
+      success: true,
+      data: {
+        adjustment,
+        adjustments: nextAdjustments,
+        adjustments_net_delta: adjustmentsNetDelta,
+        close: updatedClose || { ...lockState.closeRow, totals: updatedTotals },
+      },
+    });
+  } catch (error) {
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('[close-day] Record adjustment error:', error);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'SERVER_ERROR', message: 'Failed To Record Adjusting Entry' },
+    });
+  }
 }
 
 /**
@@ -576,10 +703,15 @@ async function restoreRoom(req, res, staff) {
 async function closeDay(req, res, staff) {
   const {
     venue_id,
+    close_date,
     closed_by_name,
     shift_notes,
     report_snapshot,
     totals,
+    starting_bank,
+    counted_cash,
+    variance_threshold,
+    variance_reason,
     actual_cash_count,
     cash_variance,
     override_owner_pin,
@@ -600,14 +732,40 @@ async function closeDay(req, res, staff) {
     const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venueId);
     const todayDateKey = businessDateKey(new Date(), timeZone, rolloverHour);
 
-    // Daily Lock Check: if already closed today, require verified Owner session or verified Owner PIN (NEVER trust req.body.closed_by_role)
-    const { data: existingToday, error: existingErr } = await supabase
-      .from('commander_day_closes')
-      .select('id, close_date, closed_by_name')
-      .eq('venue_id', venueId)
-      .eq('close_date', todayDateKey)
-      .maybeSingle();
-    if (existingErr) throw existingErr;
+    let targetCloseDate = todayDateKey;
+    if (close_date !== undefined && close_date !== null && String(close_date).trim() !== '') {
+      const requestedCloseDate = String(close_date).trim();
+      if (!isDateKey(requestedCloseDate)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'BAD_DATE', message: 'Close Date Must Be YYYY-MM-DD' },
+        });
+      }
+      if (requestedCloseDate > todayDateKey) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'FUTURE_DATE_NOT_ALLOWED', message: 'Cannot Close A Future Business Day' },
+        });
+      }
+      targetCloseDate = requestedCloseDate;
+    }
+
+    // Immutable Accounting Period Lock Check: check existing close row for target date.
+    const lockState = await assertBusinessDateUnlocked(supabase, venueId, targetCloseDate);
+    const existingToday = lockState.locked ? lockState.closeRow : null;
+
+    // Historical / backdated closed periods are strictly immutable — never overwrite.
+    if (existingToday && targetCloseDate !== todayDateKey) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'PERIOD_LOCKED',
+          message: 'This Accounting Period Is Locked. Submit A Manager Adjusting Entry Instead.',
+          close_date: targetCloseDate,
+          closed_by_name: existingToday.closed_by_name || null,
+        },
+      });
+    }
 
     // 2026-12-10 (lane CMD-C): the close is filed under the person who was
     // verified: the manager PIN the Close Day screen took (sent as a signed
@@ -647,6 +805,19 @@ async function closeDay(req, res, staff) {
       verifiedCloserName = pinStaff.display_name || verifiedCloserName;
     }
 
+    if (existingToday && !override_owner_pin) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'PERIOD_LOCKED',
+          legacy_code: 'DAY_ALREADY_CLOSED',
+          message: 'Business Day Already Closed And Period Locked. Submit A Manager Adjusting Entry Instead.',
+          close_date: targetCloseDate,
+          closed_by_name: existingToday.closed_by_name || null,
+        },
+      });
+    }
+
     if (existingToday && verifiedCloserRole !== 'owner' && staff.role !== 'owner') {
       return res.status(409).json({
         success: false,
@@ -675,6 +846,68 @@ async function closeDay(req, res, staff) {
       });
     }
 
+    // Server-side Cage Reconciliation (Item #7): when counted_cash or actual_cash_count
+    // is supplied, compute expected closing cash authoritatively from the ledger and
+    // require a written variance reason whenever |variance| > variance_threshold.
+    const rawCountedCash = counted_cash !== undefined && counted_cash !== null && counted_cash !== ''
+      ? counted_cash
+      : (actual_cash_count !== undefined && actual_cash_count !== null && actual_cash_count !== ''
+        ? actual_cash_count
+        : null);
+
+    let serverReconciliation = null;
+    if (rawCountedCash !== null) {
+      const parsedCounted = Number(rawCountedCash);
+      if (!Number.isFinite(parsedCounted) || parsedCounted < 0) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_CASH_COUNT', message: 'Counted Cash Must Be A Non-Negative Number' },
+        });
+      }
+      const dayMoney = await computeDayMoneySummary(supabase, venueId, targetCloseDate, { timeZone, rolloverHour });
+      const parsedStartBank = starting_bank !== undefined && starting_bank !== null && starting_bank !== ''
+        ? Number(starting_bank)
+        : null;
+      if (parsedStartBank !== null && (!Number.isFinite(parsedStartBank) || parsedStartBank < 0)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_STARTING_BANK', message: 'Starting Bank Must Be A Non-Negative Number' },
+        });
+      }
+      const effectiveStartingBank = parsedStartBank !== null ? parsedStartBank : dayMoney.cage.opening_bank;
+      const reconciliation = computeCageReconciliation({
+        startingBank: effectiveStartingBank,
+        cashIn: dayMoney.cage.cash_in,
+        cashOut: dayMoney.cage.cash_out_cash,
+        payouts: dayMoney.cage.promo_payout_cash,
+        countedCash: parsedCounted,
+        varianceThreshold: variance_threshold !== undefined && variance_threshold !== null && variance_threshold !== ''
+          ? Number(variance_threshold)
+          : DEFAULT_VARIANCE_THRESHOLD_USD,
+      });
+      const trimmedVarianceReason = typeof variance_reason === 'string' ? variance_reason.trim() : '';
+      if (reconciliation.requires_reason && !trimmedVarianceReason) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'VARIANCE_REASON_REQUIRED',
+            message: 'Cash Variance Exceeds Threshold. Enter A Variance Reason Before Closing The Day.',
+          },
+          data: { reconciliation },
+        });
+      }
+      serverReconciliation = {
+        ...reconciliation,
+        variance_reason: trimmedVarianceReason || null,
+        reconciled_at: new Date().toISOString(),
+        reconciled_by: verifiedCloserName,
+      };
+    }
+
+    const existingAdjustments = Array.isArray(existingToday?.totals?.adjustments)
+      ? existingToday.totals.adjustments
+      : [];
+
     const mergedTotals = {
       ...(totals && typeof totals === 'object' ? totals : {}),
       ...(actual_cash_count !== undefined && actual_cash_count !== null && actual_cash_count !== ''
@@ -683,6 +916,17 @@ async function closeDay(req, res, staff) {
       ...(cash_variance !== undefined && cash_variance !== null && cash_variance !== ''
         ? { cash_variance: roundMoney(cash_variance) }
         : {}),
+      ...(serverReconciliation
+        ? {
+            expected_cash_drawer: serverReconciliation.expected_closing_cash,
+            actual_cash_count: serverReconciliation.counted_cash,
+            cash_variance: serverReconciliation.variance,
+            reconciliation: serverReconciliation,
+          }
+        : {}),
+      period_locked: true,
+      period_locked_at: new Date().toISOString(),
+      adjustments: existingAdjustments,
     };
 
     const mergedSnapshot = {
@@ -690,19 +934,25 @@ async function closeDay(req, res, staff) {
       time_zone: timeZone,
       closed_by_role: verifiedCloserRole,
       amended: Boolean(existingToday),
+      period_locked: true,
     };
+
+    const closeRowToWrite = {
+      venue_id: venueId,
+      close_date: businessDateKey(new Date(), timeZone, rolloverHour),
+      closed_by: verifiedCloserId,
+      closed_by_name: verifiedCloserName,
+      report_snapshot: mergedSnapshot,
+      shift_notes: shift_notes || null,
+      totals: mergedTotals,
+    };
+    if (targetCloseDate !== todayDateKey) {
+      closeRowToWrite.close_date = targetCloseDate;
+    }
 
     const { data: close, error } = await supabase
       .from('commander_day_closes')
-      .upsert({
-        venue_id: venueId,
-        close_date: businessDateKey(new Date(), timeZone, rolloverHour),
-        closed_by: verifiedCloserId,
-        closed_by_name: verifiedCloserName,
-        report_snapshot: mergedSnapshot,
-        shift_notes: shift_notes || null,
-        totals: mergedTotals,
-      }, { onConflict: 'venue_id,close_date' })
+      .upsert(closeRowToWrite, { onConflict: 'venue_id,close_date' })
       .select()
       .maybeSingle();
 
@@ -726,13 +976,15 @@ async function closeDay(req, res, staff) {
       action: existingToday ? 'amend_close_day' : 'close_day',
       actionCategory: 'settings',
       targetType: 'day_close',
-      targetId: close?.id || todayDateKey,
+      targetId: close?.id || targetCloseDate,
       changes: {
-        close_date: todayDateKey,
+        close_date: targetCloseDate,
         closed_by_name: close?.closed_by_name || closed_by_name,
         net_drop: mergedTotals.net_drop ?? null,
         actual_cash_count: mergedTotals.actual_cash_count ?? null,
         cash_variance: mergedTotals.cash_variance ?? null,
+        reconciliation: serverReconciliation,
+        period_locked: true,
         room_open: false,
       },
       req,
@@ -749,7 +1001,16 @@ async function closeDay(req, res, staff) {
       console.warn('[close-day] scheduled reports failed:', reportErr?.message || reportErr);
     }
 
-    return res.status(200).json({ success: true, data: { close, room_open: false, scheduled_reports: scheduledReports } });
+    return res.status(200).json({
+      success: true,
+      data: {
+        close,
+        reconciliation: serverReconciliation,
+        period_locked: true,
+        room_open: false,
+        scheduled_reports: scheduledReports,
+      },
+    });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Close day error:', error);
@@ -784,10 +1045,35 @@ async function listCloses(req, res, staff) {
     const { data: closes, error } = await query;
     if (error) throw error;
 
+    const targetDateKey = date && isDateKey(String(date)) ? String(date) : todayKey;
+    const targetClose = (closes || []).find((c) => c.close_date === targetDateKey) || null;
+    const targetLock = targetClose
+      ? {
+          locked: true,
+          close_id: targetClose.id,
+          close_date: targetClose.close_date,
+          closed_at: targetClose.created_at || null,
+          closed_by_name: targetClose.closed_by_name || null,
+          adjustments_count: Array.isArray(targetClose.totals?.adjustments) ? targetClose.totals.adjustments.length : 0,
+        }
+      : {
+          locked: false,
+          close_id: null,
+          close_date: targetDateKey,
+          closed_at: null,
+          closed_by_name: null,
+          adjustments_count: 0,
+        };
+    const targetAdjustments = Array.isArray(targetClose?.totals?.adjustments)
+      ? targetClose.totals.adjustments
+      : [];
+
     const payload = {
       closes: closes || [],
       today_key: todayKey,
       time_zone: timeZone,
+      period_lock: targetLock,
+      adjustments: targetAdjustments,
     };
 
     if (include_summary === '1' || include_summary === 'true') {
@@ -865,10 +1151,19 @@ async function listCloses(req, res, staff) {
         staff_role: staffMap[c.staff_id]?.role || 'staff',
       }));
 
+      const reconciliationPreview = computeCageReconciliation({
+        startingBank: money.cage.opening_bank,
+        cashIn: money.cage.cash_in,
+        cashOut: money.cage.cash_out_cash,
+        payouts: money.cage.promo_payout_cash,
+      });
+
+      payload.reconciliation_preview = reconciliationPreview;
       payload.summary = {
         room_open: money.room_open,
         cage: money.cage,
         revenue: money.revenue,
+        reconciliation_preview: reconciliationPreview,
         readiness: {
           active_tournaments: activeTourneysRes.data || [],
           clocked_in_staff: clockedInStaff,

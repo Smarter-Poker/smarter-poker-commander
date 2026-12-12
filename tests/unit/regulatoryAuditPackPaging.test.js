@@ -32,6 +32,7 @@ const pageLog = [];
 function paged(rows, { failOnPage = null } = {}) {
   let page = 0;
   return (ctx) => {
+    if (ctx.op && ctx.op !== 'select') return { data: ctx.payload ?? null, error: null };
     page += 1;
     if (failOnPage === page) return { data: null, error: { message: 'statement timeout' } };
     const after = ctx.filters.find((f) => f.op === 'gt' && f.col === 'id')?.val ?? null;

@@ -16,12 +16,17 @@ import CommanderMetricCard from '../../src/components/commander/shared/Commander
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import ReportFreshnessBar from '../../src/components/commander/reports/ReportFreshnessBar';
+import KpiDrillDownDialog from '../../src/components/commander/reports/KpiDrillDownDialog';
+import ReportPresetsBar from '../../src/components/commander/reports/ReportPresetsBar';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
-import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../src/lib/commander/apiShape';
+import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../src/lib/commander/apiShape';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
+import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 
 const RoomEconomicsWinBackPanel = dynamic(
   () => import('../../src/components/commander/analytics/RoomEconomicsWinBackPanel'),
@@ -77,6 +82,7 @@ const RISK_STYLES = {
 export default function ChurnPrediction() {
   useEffect(() => { busEmit.sessionStart('commander-churn-prediction'); }, []);
   const router = useRouter();
+  const venueTimeZone = useVenueTimeZone();
   const [staff, setStaff] = useState(null);
   const [predictions, setPredictions] = useState([]);
   const [summary, setSummary] = useState(null);
@@ -88,6 +94,18 @@ export default function ChurnPrediction() {
   const [expandedId, setExpandedId] = useState(null);
   const [toast, setToast] = useState(null);
   const [showRoomEconomics, setShowRoomEconomics] = useState(false);
+  const [dataAsOf, setDataAsOf] = useState(null);
+  const [drillDown, setDrillDown] = useState(null);
+
+  // Closed-Loop Tracked Win-Back Outreach & 14-Day Return Attribution state
+  const [attribution, setAttribution] = useState(null);
+  const [attributionLoading, setAttributionLoading] = useState(false);
+  const [trackedOfferTargetId, setTrackedOfferTargetId] = useState(null);
+  const [trackedOfferTitle, setTrackedOfferTitle] = useState('Come-Back Table Bonus');
+  const [trackedOfferCode, setTrackedOfferCode] = useState('WINBACK14');
+  const [trackedChannel, setTrackedChannel] = useState('in_app');
+  const [trackedMessage, setTrackedMessage] = useState('');
+  const [submittingTrackedOffer, setSubmittingTrackedOffer] = useState(false);
 
   // Win-Back Outreach Modal state
   const [outreachPlayer, setOutreachPlayer] = useState(null);
@@ -158,6 +176,7 @@ export default function ChurnPrediction() {
       const payload = apiData(json);
       setPredictions(asArray(payload.predictions));
       setSummary(asObject(payload.summary));
+      setDataAsOf(new Date().toISOString());
     } catch (err) {
       if (err?.name === 'AbortError') return;
       setLoadError('Could Not Load Churn Predictions');
@@ -167,12 +186,127 @@ export default function ChurnPrediction() {
     }
   }, [staff?.venue_id]);
 
-  useEffect(() => {
+  const fetchAttribution = useCallback(async (signal) => {
     if (!staff?.venue_id) return;
+    setAttributionLoading(true);
+    try {
+      const res = await commanderFetch(
+        `/api/commander/analytics/churn-outreach?venue_id=${staff.venue_id}&window_days=14`,
+        signal ? { signal } : {}
+      );
+      const json = await readJson(res);
+      if (signal?.aborted) return;
+      if (!apiFailed(res, json)) {
+        const d = apiData(json);
+        if (d && (typeof d.sent_count === 'number' || Array.isArray(d.per_player))) {
+          setAttribution(d);
+        }
+      }
+    } catch {
+      // Non-fatal: attribution degrades cleanly
+    } finally {
+      if (!signal?.aborted) setAttributionLoading(false);
+    }
+  }, [staff?.venue_id]);
+
+  useEffect(() => {
+    if (!staff?.venue_id) return undefined;
     const controller = new AbortController();
     fetchPredictions(controller.signal);
+    fetchAttribution(controller.signal);
     return () => controller.abort();
-  }, [staff?.venue_id, fetchPredictions]);
+  }, [staff?.venue_id, fetchPredictions, fetchAttribution]);
+
+  const recordTrackedWinBackOffer = async ({ player, offerTitle, offerCode, channel, message }) => {
+    if (!staff?.venue_id || !player) return { ok: false, error: 'Missing Context' };
+    try {
+      const res = await commanderFetch('/api/commander/analytics/churn-outreach', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: staff.venue_id,
+          player_id: player.profile_id || player.member_id || player.player_id,
+          member_id: player.member_id || undefined,
+          player_name: player.player_name || 'Player',
+          offer_title: offerTitle || 'Win-Back Offer',
+          offer_code: offerCode || '',
+          channel: channel || 'in_app',
+          message,
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        return { ok: false, error: apiError(res, json, 'Record Win-Back Offer') };
+      }
+      fetchAttribution();
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Could Not Record Tracked Win-Back Offer' };
+    }
+  };
+
+  const openTrackedOfferComposer = (player) => {
+    setTrackedOfferTargetId(player.player_id);
+    setTrackedOfferTitle('Come-Back Table Bonus');
+    setTrackedOfferCode('WINBACK14');
+    setTrackedChannel(player.phone ? 'sms' : player.email ? 'email' : 'in_app');
+    setTrackedMessage(
+      `Hi ${player.player_name}, We Miss You At The Tables! Show Code WINBACK14 Within 14 Days To Claim Your Come-Back Bonus.`
+    );
+  };
+
+  const handleSubmitTrackedOffer = async (player) => {
+    if (!player || submittingTrackedOffer) return;
+    if (!trackedMessage.trim()) {
+      setToast({ type: 'error', text: 'Win-Back Message Is Required' });
+      return;
+    }
+    setSubmittingTrackedOffer(true);
+    try {
+      const result = await recordTrackedWinBackOffer({
+        player,
+        offerTitle: trackedOfferTitle.trim() || 'Come-Back Table Bonus',
+        offerCode: trackedOfferCode.trim(),
+        channel: trackedChannel,
+        message: trackedMessage.trim(),
+      });
+      if (!result.ok) {
+        setToast({ type: 'error', text: result.error });
+        return;
+      }
+      updateLocalOutreachStatus(player.player_id, 'contacted');
+      setTrackedOfferTargetId(null);
+      setToast({ type: 'success', text: `Tracked Win-Back Offer Logged For ${player.player_name}` });
+    } finally {
+      setSubmittingTrackedOffer(false);
+    }
+  };
+
+  const handleApplyPreset = (filters) => {
+    const f = asObject(filters);
+    if (['all', 'high', 'medium', 'low', 'needs_outreach'].includes(f.filter)) setFilter(f.filter);
+    if (['risk', 'days', 'visits'].includes(f.sortBy)) setSortBy(f.sortBy);
+    if (typeof f.searchQuery === 'string') setSearchQuery(f.searchQuery);
+  };
+
+  const openKpiDrillDown = (tierKey, label, val) => {
+    const subset = tierKey === 'all'
+      ? predictions
+      : predictions.filter((p) => p.risk === tierKey);
+    setDrillDown({
+      title: `${label} Players Breakdown`,
+      subtitle: `Showing Up To 25 Players (${subset.length} Total)`,
+      value: String(val),
+      columns: ['Player', 'Risk Score', 'Days Away', 'Visits (30d)', 'Outreach'],
+      rows: subset.slice(0, 25).map((p) => [
+        p.player_name || 'Player',
+        String(p.risk_score ?? 0),
+        `${p.days_since_visit ?? 0}d`,
+        String(p.visits_last_30 ?? 0),
+        p.outreach_status ? String(p.outreach_status).replace(/\b\w/g, (c) => c.toUpperCase()) : 'Pending',
+      ]),
+    });
+  };
 
   // Wrap callback so useCommanderSync entity string ('members') is NEVER forwarded as AbortSignal
   useCommanderSync(staff?.venue_id || '', () => fetchPredictions(), { entities: ['members'] });
@@ -281,6 +415,13 @@ export default function ChurnPrediction() {
         `Come-Back Offer ($${amt.toFixed(2)}) Sent To ${comeBackPlayer.player_name}`,
         smsSent ? 'Comp Credit + SMS Invitation' : 'Comp Credit Issued'
       );
+      await recordTrackedWinBackOffer({
+        player: comeBackPlayer,
+        offerTitle: `$${amt} Come-Back Offer`,
+        offerCode: `COMEBACK${amt}`,
+        channel: smsSent ? 'sms' : 'in_app',
+        message: comeBackMessage.trim() || `Issued $${amt} Come-Back Comp Credit.`,
+      });
       setOfferSentIds((prev) => ({ ...prev, [comeBackPlayer.player_id]: amt }));
       updateLocalOutreachStatus(comeBackPlayer.player_id, 'contacted');
       setToast({
@@ -379,6 +520,13 @@ export default function ChurnPrediction() {
         `Win-Back Outreach Sent To ${outreachPlayer.player_name}`,
         `Channels: ${channels.join(', ').toUpperCase()}`
       );
+      await recordTrackedWinBackOffer({
+        player: outreachPlayer,
+        offerTitle: outreachTitle.trim() || 'We Miss You At The Tables',
+        offerCode: 'WINBACK14',
+        channel: channelSms ? 'sms' : 'in_app',
+        message: outreachMessage.trim(),
+      });
       updateLocalOutreachStatus(outreachPlayer.player_id, 'contacted');
       setToast({ type: 'success', text: `Win-Back Message Sent To ${outreachPlayer.player_name}` });
       setOutreachPlayer(null);
@@ -561,6 +709,22 @@ export default function ChurnPrediction() {
         )}
 
         <div className="max-w-4xl mx-auto px-4 py-4 space-y-4">
+          <ReportFreshnessBar
+            asOf={dataAsOf}
+            timeZone={attribution?.timezone || venueTimeZone || ''}
+            rolloverHour={attribution?.rollover_hour ?? 0}
+            onRefresh={() => { fetchPredictions(); fetchAttribution(); }}
+            refreshing={loading || attributionLoading}
+          />
+
+          <ReportPresetsBar
+            venueId={staff?.venue_id}
+            reportKey="churn_prediction"
+            currentFilters={{ filter, sortBy, searchQuery }}
+            onApplyPreset={handleApplyPreset}
+            boardPacketParams={{ range: 'month' }}
+          />
+
           {showRoomEconomics && staff?.venue_id && (
             <RoomEconomicsWinBackPanel
               venueId={staff.venue_id}
@@ -580,15 +744,105 @@ export default function ChurnPrediction() {
           {summary && !loadError && (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {[
-                { label: 'Analyzed', val: summary.total_players_analyzed ?? 0 },
-                { label: 'High Risk', val: summary.high_risk ?? 0 },
-                { label: 'Medium Risk', val: summary.medium_risk ?? 0 },
-                { label: 'Low Risk', val: summary.low_risk ?? 0 },
+                { key: 'all', label: 'Analyzed', val: summary.total_players_analyzed ?? 0 },
+                { key: 'high', label: 'High Risk', val: summary.high_risk ?? 0 },
+                { key: 'medium', label: 'Medium Risk', val: summary.medium_risk ?? 0 },
+                { key: 'low', label: 'Low Risk', val: summary.low_risk ?? 0 },
               ].map(c => (
-                <CommanderMetricCard key={c.label} className="p-3.5 text-xl" label={c.label} value={c.val} />
+                <CommanderMetricCard
+                  key={c.label}
+                  className="p-3.5 text-xl cursor-pointer hover:border-[#1981EC] transition-colors"
+                  label={c.label}
+                  value={c.val}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Inspect ${c.label} Players`}
+                  onClick={() => openKpiDrillDown(c.key, c.label, c.val)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      openKpiDrillDown(c.key, c.label, c.val);
+                    }
+                  }}
+                />
               ))}
             </div>
           )}
+
+          {/* 14-Day Return Attribution Panel */}
+          <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 space-y-3" data-return-attribution-panel="">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-[#F2F7FF]">
+                  14-Day Return Attribution
+                </h2>
+                <p className="text-xs text-[#BDD0E2]">
+                  Closed-Loop Tracking Of Win-Back Offers Matched Against Subsequent Check-Ins And Table Sessions Within 14 Days
+                </p>
+              </div>
+              <SatinButton
+                variant="ghost"
+                size="sm"
+                onClick={() => fetchAttribution()}
+                disabled={attributionLoading}
+                className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-[#86DAFF] ${attributionLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                <span>Refresh Attribution</span>
+              </SatinButton>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5">
+              <div className="bg-[#132A42]/60 border border-[#445E77]/60 rounded-xl p-3 text-center">
+                <p className="text-lg font-bold text-[#F2F7FF]">{asNumber(attribution?.sent_count, 0)}</p>
+                <p className="text-xs text-[#BDD0E2]">Offers Sent</p>
+              </div>
+              <div className="bg-[#132A42]/60 border border-[#445E77]/60 rounded-xl p-3 text-center">
+                <p className="text-lg font-bold text-[#5AA9FF]">{asNumber(attribution?.returned_count, 0)}</p>
+                <p className="text-xs text-[#BDD0E2]">Returned (14d)</p>
+              </div>
+              <div className="bg-[#132A42]/60 border border-[#445E77]/60 rounded-xl p-3 text-center">
+                <p className="text-lg font-bold text-[#22D3EE]">{asNumber(attribution?.conversion_rate_pct, 0)}%</p>
+                <p className="text-xs text-[#BDD0E2]">Return Conversion</p>
+              </div>
+            </div>
+
+            {asArray(attribution?.per_player).length > 0 ? (
+              <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                {asArray(attribution?.per_player).slice(0, 12).map((row, idx) => (
+                  <div
+                    key={row.outreach_id || `${row.player_id}-${idx}`}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#132A42]/50 border border-[#445E77]/50 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-[#F2F7FF] truncate">
+                        {row.player_name}
+                        {row.offer_code ? <span className="ml-2 text-[#86DAFF] font-mono">[{row.offer_code}]</span> : null}
+                      </p>
+                      <p className="text-[#93A9C0] truncate">
+                        {row.offer_title} · {String(row.channel || 'in_app').toUpperCase()}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      {row.returned ? (
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-full font-semibold bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/40">
+                          Returned In {row.days_to_return ?? 0}d
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-full font-semibold bg-[#132A42] text-[#BDD0E2] border border-[#445E77]">
+                          Awaiting Return
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-[#93A9C0] text-center py-2">
+                No Tracked Win-Back Offers Logged Yet. Send A Win-Back Offer Below To Begin 14-Day Return Attribution.
+              </p>
+            )}
+          </div>
 
           {/* Search, Sort & Risk Filter */}
           <div className="flex flex-wrap items-center gap-2">
@@ -832,7 +1086,88 @@ export default function ChurnPrediction() {
                             <BellOff className="w-3.5 h-3.5" />
                             Snooze
                           </button>
+                          <SatinButton
+                            variant="primary"
+                            size="sm"
+                            onClick={() => openTrackedOfferComposer(p)}
+                            className="min-h-[44px] px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
+                          >
+                            <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Send Win-Back Offer</span>
+                          </SatinButton>
                         </div>
+
+                        {trackedOfferTargetId === p.player_id && (
+                          <div className="p-3.5 rounded-xl bg-[#132A42]/60 border border-[#1981EC]/50 space-y-3" data-tracked-winback-composer="">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-xs font-bold text-[#86DAFF]">Tracked Win-Back Offer (14-Day Attribution)</p>
+                              <SatinButton
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setTrackedOfferTargetId(null)}
+                                className="min-h-[44px] px-2.5 py-1 text-xs"
+                              >
+                                Cancel
+                              </SatinButton>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <div>
+                                <label className="block text-xs text-[#BDD0E2] mb-1">Offer Title</label>
+                                <input
+                                  type="text"
+                                  value={trackedOfferTitle}
+                                  onChange={(e) => setTrackedOfferTitle(e.target.value)}
+                                  className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-[#0A1829] border border-[#5A7590] text-xs text-[#F2F7FF]"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs text-[#BDD0E2] mb-1">Offer Code</label>
+                                <input
+                                  type="text"
+                                  value={trackedOfferCode}
+                                  onChange={(e) => setTrackedOfferCode(e.target.value)}
+                                  className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-[#0A1829] border border-[#5A7590] text-xs text-[#F2F7FF] font-mono"
+                                />
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs text-[#BDD0E2]">Channel:</span>
+                              {[
+                                { value: 'in_app', label: 'In-App' },
+                                { value: 'sms', label: 'SMS' },
+                                { value: 'email', label: 'Email' },
+                              ].map((ch) => (
+                                <SatinChip
+                                  key={ch.value}
+                                  selected={trackedChannel === ch.value}
+                                  onClick={() => setTrackedChannel(ch.value)}
+                                  className="min-h-[44px] px-3 py-1.5 text-xs font-semibold"
+                                >
+                                  {ch.label}
+                                </SatinChip>
+                              ))}
+                            </div>
+                            <div>
+                              <label className="block text-xs text-[#BDD0E2] mb-1">Win-Back Message</label>
+                              <textarea
+                                rows={2}
+                                value={trackedMessage}
+                                onChange={(e) => setTrackedMessage(e.target.value)}
+                                className="w-full px-3 py-2 rounded-lg bg-[#0A1829] border border-[#5A7590] text-xs text-[#F2F7FF]"
+                              />
+                            </div>
+                            <SatinButton
+                              variant="primary"
+                              size="sm"
+                              disabled={submittingTrackedOffer}
+                              onClick={() => handleSubmitTrackedOffer(p)}
+                              className="min-h-[44px] px-4 py-2 text-xs font-semibold flex items-center gap-1.5"
+                            >
+                              {submittingTrackedOffer ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Send className="w-3.5 h-3.5" aria-hidden="true" />}
+                              <span>Log &amp; Send Win-Back Offer</span>
+                            </SatinButton>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1115,6 +1450,15 @@ export default function ChurnPrediction() {
             </div>
           </div>
         )}
+        <KpiDrillDownDialog
+          open={Boolean(drillDown)}
+          onClose={() => setDrillDown(null)}
+          title={drillDown?.title}
+          subtitle={drillDown?.subtitle}
+          value={drillDown?.value}
+          columns={drillDown?.columns}
+          rows={drillDown?.rows}
+        />
       </div>
     </CommanderLayout>
   );

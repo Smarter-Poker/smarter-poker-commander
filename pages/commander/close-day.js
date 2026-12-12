@@ -28,7 +28,13 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 import CurrencyReportsPanel from '../../src/components/commander/reports/CurrencyReportsPanel';
+import {
+  DEFAULT_VARIANCE_THRESHOLD_USD,
+  ADJUSTMENT_CATEGORIES,
+  computeCageReconciliation,
+} from '../../src/lib/commander/accountingPeriodLock';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -153,8 +159,21 @@ export default function CloseDay() {
   // Z-Report & revenue state
   const [dayStats, setDayStats] = useState({});
   const [cageStats, setCageStats] = useState({});
+  const [startingBankInput, setStartingBankInput] = useState('');
   const [actualCashCount, setActualCashCount] = useState('');
+  const [varianceThreshold, setVarianceThreshold] = useState(DEFAULT_VARIANCE_THRESHOLD_USD);
+  const [varianceReason, setVarianceReason] = useState('');
   const [notes, setNotes] = useState('');
+
+  // Immutable Accounting Period Lock & Manager Adjusting Entries (Items #7 & #8)
+  const [periodLock, setPeriodLock] = useState(null);
+  const [showAdjustmentPanel, setShowAdjustmentPanel] = useState(false);
+  const [adjCloseDate, setAdjCloseDate] = useState('');
+  const [adjCategory, setAdjCategory] = useState('cash_count_correction');
+  const [adjDelta, setAdjDelta] = useState('');
+  const [adjReason, setAdjReason] = useState('');
+  const [savingAdjustment, setSavingAdjustment] = useState(false);
+  const [adjustmentError, setAdjustmentError] = useState('');
 
   // Casino Blind Cage Count Mode state (Step 2 Cashier Closeout)
   const [blindMode, setBlindMode] = useState(false);
@@ -287,11 +306,18 @@ export default function CloseDay() {
       setCloseHistory(closes);
       setLastClose(closes[0] || null);
       if (closePayload.today_key) setTodayKey(String(closePayload.today_key));
+      setPeriodLock(closePayload.period_lock || null);
+      if (closes.length > 0) {
+        setAdjCloseDate((prev) => prev || closes[0].close_date || '');
+      }
 
       const liveSummary = asObject(closePayload.summary);
       const cage = asObject(liveSummary.cage);
       const revenue = asObject(liveSummary.revenue);
       const readiness = asObject(liveSummary.readiness);
+      if (cage.opening_bank !== undefined && cage.opening_bank !== null) {
+        setStartingBankInput((prev) => (prev === '' ? String(asNumber(cage.opening_bank, 0)) : prev));
+      }
 
       setRoomOpen(Boolean(liveSummary.room_open));
       setCageStats({
@@ -365,11 +391,23 @@ export default function CloseDay() {
   const todayClose = todayKey ? closeHistory.find((c) => c.close_date === todayKey) : null;
   const isDayLocked = Boolean(todayClose && !roomOpen);
 
-  // Cash variance calculation
+  // Cash variance & server-parity cage reconciliation calculation (Item #7)
+  const parsedStartingBank = startingBankInput.trim() === ''
+    ? asNumber(cageStats.opening_bank, 0)
+    : (Number.isFinite(Number(startingBankInput)) ? Number(startingBankInput) : asNumber(cageStats.opening_bank, 0));
   const parsedActualCash = actualCashCount.trim() === '' ? null : Number(actualCashCount);
   const hasActualCash = parsedActualCash !== null && Number.isFinite(parsedActualCash);
-  const expectedDrawer = asNumber(cageStats.expected_cash_drawer, 0);
-  const cashVariance = hasActualCash ? Math.round((parsedActualCash - expectedDrawer) * 100) / 100 : null;
+  const cageReconciliation = computeCageReconciliation({
+    startingBank: parsedStartingBank,
+    cashIn: asNumber(cageStats.cash_in, 0),
+    cashOut: asNumber(cageStats.cash_out_cash, 0),
+    payouts: asNumber(cageStats.promo_payout_cash, 0),
+    countedCash: hasActualCash ? parsedActualCash : null,
+    varianceThreshold,
+  });
+  const expectedDrawer = cageReconciliation.expected_closing_cash;
+  const cashVariance = cageReconciliation.variance;
+  const varianceReasonMissing = Boolean(cageReconciliation.requires_reason && !varianceReason.trim());
   const blindPhysicalTotal = calculateDenominationTotal(blindDenomCounts);
   const blindBlocked = blindMode && (
     !blindSubmitted || (Boolean(blindResult?.requiresManagerSignoff) && !blindManagerCoSign)
@@ -722,6 +760,10 @@ export default function CloseDay() {
           closed_by_role: pinRole,
           override_owner_pin: todayClose ? pin : undefined,
           shift_notes: notes.trim() || null,
+          starting_bank: parsedStartingBank,
+          counted_cash: hasActualCash ? parsedActualCash : null,
+          variance_threshold: varianceThreshold,
+          variance_reason: varianceReason.trim() || null,
           actual_cash_count: hasActualCash ? parsedActualCash : null,
           cash_variance: cashVariance,
           report_snapshot: {
@@ -774,11 +816,61 @@ export default function CloseDay() {
     }
   }, [
     loadError, loading, pin, verifying, venueId, todayClose, dayStats, cageStats, expectedDrawer,
+    parsedStartingBank, varianceThreshold, varianceReason,
     hasActualCash, parsedActualCash, cashVariance, notes, openTables.length,
     activeSessions.length, waitlistCount, activeTournaments.length,
     clockedInStaff.length, openFloorCalls.length, pendingHandoffs.length,
     blindMode, blindManagerCoSign, fetchStatus
   ]);
+
+  const handleSubmitAdjustment = async (e) => {
+    e.preventDefault();
+    if (!venueId || savingAdjustment) return;
+    setAdjustmentError('');
+    const trimmedReason = adjReason.trim();
+    const delta = Number(adjDelta);
+    if (!adjCloseDate) {
+      setAdjustmentError('Select A Closed Business Date');
+      return;
+    }
+    if (!Number.isFinite(delta) || delta === 0) {
+      setAdjustmentError('Enter A Non-Zero Dollar Delta');
+      return;
+    }
+    if (trimmedReason.length < 10) {
+      setAdjustmentError('Adjusting Entry Reason Must Be At Least 10 Characters');
+      return;
+    }
+    setSavingAdjustment(true);
+    try {
+      const res = await commanderFetch('/api/commander/close-day', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'record_adjustment',
+          close_date: adjCloseDate,
+          category: adjCategory,
+          amount_delta: delta,
+          reason: trimmedReason,
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setAdjustmentError(extractErrorMessage(json, 'Could Not Record Adjusting Entry'));
+        return;
+      }
+      setAdjDelta('');
+      setAdjReason('');
+      setShowAdjustmentPanel(false);
+      setToast({ type: 'success', text: `Manager Adjusting Entry Recorded For ${adjCloseDate}` });
+      await fetchStatus();
+    } catch {
+      setAdjustmentError('Connection Error. Please Try Again.');
+    } finally {
+      setSavingAdjustment(false);
+    }
+  };
 
   // A table opened, a player checked in or a name joined the list after the
   // checklist passed: sign-off returns to the checklist instead of closing over it.
@@ -1079,35 +1171,155 @@ export default function CloseDay() {
             <LoadError message={loadError} onRetry={() => fetchStatus()} />
           )}
 
-          {/* Daily Lock Banner (CD-P1-4) */}
-          {!loadError && isDayLocked && step !== 4 && (
-            <div className="bg-[#0A1829] border-2 border-[#5AA9FF]/50 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-lg bg-[#5AA9FF]/15 flex items-center justify-center flex-shrink-0">
-                  <Lock className="w-5 h-5 text-[#5AA9FF]" />
+          {/* Daily Lock Banner (CD-P1-4 + Item #8 Immutable Period Lock & Adjusting Entries) */}
+          {!loadError && (isDayLocked || periodLock?.locked) && step !== 4 && (
+            <div className="bg-[#0A1829] border-2 border-[#5AA9FF]/50 rounded-xl p-4 space-y-3" data-period-locked="true">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-lg bg-[#5AA9FF]/15 flex items-center justify-center flex-shrink-0">
+                    <Lock className="w-5 h-5 text-[#5AA9FF]" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-bold text-[#5AA9FF]">Business Day Locked</p>
+                    <p className="text-xs text-[#BDD0E2] mt-0.5">
+                      Closed By {todayClose?.closed_by_name || periodLock?.closed_by_name || 'Manager'} • Immutable Accounting Period Lock Active
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <p className="text-sm font-bold text-[#5AA9FF]">Business Day Locked</p>
-                  <p className="text-xs text-[#BDD0E2] mt-0.5">
-                    Closed By {todayClose.closed_by_name || 'Manager'} • Amending Or Reopening Requires Owner PIN
+                <div className="flex flex-wrap items-center gap-2">
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setAdjustmentError('');
+                      setAdjCloseDate((prev) => prev || todayClose?.close_date || periodLock?.close_date || '');
+                      setShowAdjustmentPanel((v) => !v);
+                    }}
+                    className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <FileText className="w-3.5 h-3.5" /> Record Adjusting Entry
+                  </SatinButton>
+                  <button
+                    onClick={() => printZReport(todayClose)}
+                    className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 hover:bg-[#1B3753]"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> Print Z-Report
+                  </button>
+                  <button
+                    onClick={() => { setReopenPin(''); setReopenError(''); setShowReopenModal(true); }}
+                    className="px-3 py-2 rounded-lg bg-[#0C55C0] text-xs font-semibold text-white flex items-center gap-1.5 hover:bg-[#0A4AA8]"
+                  >
+                    <Unlock className="w-3.5 h-3.5" /> Reopen Room
+                  </button>
+                </div>
+              </div>
+              {Array.isArray(todayClose?.totals?.adjustments) && todayClose.totals.adjustments.length > 0 && (
+                <div className="border-t border-[#445E77]/60 pt-2.5 space-y-1.5">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
+                    Recorded Adjusting Entries ({todayClose.totals.adjustments.length})
                   </p>
+                  {todayClose.totals.adjustments.map((adj) => (
+                    <div key={adj.id} className="flex items-center justify-between gap-2 text-xs bg-[#040D18] border border-[#2A4560] rounded-lg px-3 py-2">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-white capitalize">{String(adj.category || 'other').replace(/_/g, ' ')}</p>
+                        <p className="text-[#BDD0E2] truncate">{adj.reason}</p>
+                        <p className="text-[#93A9C0]">By {adj.recorded_by_name || 'Manager'}</p>
+                      </div>
+                      <span className={`font-bold shrink-0 ${Number(adj.amount_delta) >= 0 ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>
+                        {Number(adj.amount_delta) > 0 ? '+' : ''}{formatMoney(adj.amount_delta)}
+                      </span>
+                    </div>
+                  ))}
                 </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => printZReport(todayClose)}
-                  className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 hover:bg-[#1B3753]"
-                >
-                  <Printer className="w-3.5 h-3.5" /> Print Z-Report
-                </button>
-                <button
-                  onClick={() => { setReopenPin(''); setReopenError(''); setShowReopenModal(true); }}
-                  className="px-3 py-2 rounded-lg bg-[#0C55C0] text-xs font-semibold text-white flex items-center gap-1.5 hover:bg-[#0A4AA8]"
-                >
-                  <Unlock className="w-3.5 h-3.5" /> Reopen Room
-                </button>
-              </div>
+              )}
             </div>
+          )}
+
+          {/* Inline Manager Adjusting Entry Form (Item #8 — Append-Only Over Locked Close) */}
+          {!loadError && showAdjustmentPanel && closeHistory.length > 0 && (
+            <form
+              onSubmit={handleSubmitAdjustment}
+              className="bg-[#0A1829] border border-[#22D3EE]/50 rounded-xl p-4 space-y-3"
+              data-adjusting-entry-form="true"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-white uppercase tracking-wider">Manager Adjusting Entry</h3>
+                <SatinButton
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setShowAdjustmentPanel(false)}
+                  className="min-h-[44px] px-3 text-xs font-semibold"
+                >
+                  Cancel
+                </SatinButton>
+              </div>
+              <p className="text-xs text-[#BDD0E2]">
+                Closed Accounting Periods Are Immutable. Adjustments Are Appended To The Audit Trail Without Altering Historical Transactions.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <label className="text-xs text-[#BDD0E2] space-y-1">
+                  <span className="font-semibold">Closed Business Date</span>
+                  <select
+                    value={adjCloseDate}
+                    onChange={(e) => setAdjCloseDate(e.target.value)}
+                    className="w-full min-h-[44px] px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white"
+                  >
+                    {closeHistory.map((c) => (
+                      <option key={c.id || c.close_date} value={c.close_date}>{c.close_date}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-xs text-[#BDD0E2] space-y-1">
+                  <span className="font-semibold">Category</span>
+                  <select
+                    value={adjCategory}
+                    onChange={(e) => setAdjCategory(e.target.value)}
+                    className="w-full min-h-[44px] px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white"
+                  >
+                    {ADJUSTMENT_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat.split('_').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-xs text-[#BDD0E2] space-y-1">
+                  <span className="font-semibold">Dollar Delta (+/-)</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={adjDelta}
+                    onChange={(e) => setAdjDelta(e.target.value)}
+                    placeholder="-25.00 Or 50.00"
+                    className="w-full min-h-[44px] px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white placeholder-[#93A9C0]"
+                  />
+                </label>
+              </div>
+              <label className="block text-xs text-[#BDD0E2] space-y-1">
+                <span className="font-semibold">Audit Reason (Minimum 10 Characters)</span>
+                <textarea
+                  rows={2}
+                  value={adjReason}
+                  onChange={(e) => setAdjReason(e.target.value)}
+                  placeholder="Describe Why This Locked Accounting Period Requires An Adjustment..."
+                  className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white placeholder-[#93A9C0]"
+                />
+              </label>
+              {adjustmentError && (
+                <p role="alert" className="text-xs font-semibold text-[#EF4444]">{adjustmentError}</p>
+              )}
+              <div className="flex justify-end gap-2">
+                <SatinButton
+                  type="submit"
+                  variant="primary"
+                  disabled={savingAdjustment}
+                  className="min-h-[44px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  {savingAdjustment && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  Post Adjusting Entry
+                </SatinButton>
+              </div>
+            </form>
           )}
 
           {restoreOffer && (
@@ -1333,35 +1545,70 @@ export default function CloseDay() {
                       <span className="text-white font-bold">{formatMoney(expectedDrawer)}</span>
                     </div>
 
-                    <div>
-                      <label htmlFor="actual-cash-count" className="block text-xs text-[#BDD0E2] font-semibold uppercase tracking-wider mb-1.5">
-                        Actual Cash Drawer Count ($)
-                      </label>
-                      <input
-                        id="actual-cash-count"
-                        type="number"
-                        step="0.01"
-                        value={actualCashCount}
-                        onChange={(e) => setActualCashCount(e.target.value)}
-                        placeholder="Enter Physical Cash Count..."
-                        className="w-full px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC]"
-                      />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label htmlFor="starting-bank-input" className="block text-xs text-[#BDD0E2] font-semibold uppercase tracking-wider mb-1.5">
+                          Starting Cage Bank ($)
+                        </label>
+                        <input
+                          id="starting-bank-input"
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={startingBankInput}
+                          onChange={(e) => setStartingBankInput(e.target.value)}
+                          placeholder="0.00"
+                          className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC]"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="actual-cash-count" className="block text-xs text-[#BDD0E2] font-semibold uppercase tracking-wider mb-1.5">
+                          Actual Cash Drawer Count ($)
+                        </label>
+                        <input
+                          id="actual-cash-count"
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={actualCashCount}
+                          onChange={(e) => setActualCashCount(e.target.value)}
+                          placeholder="Enter Physical Cash Count..."
+                          className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC]"
+                        />
+                      </div>
                     </div>
 
                     {hasActualCash && (
-                      <div className={`flex items-center justify-between px-3 py-2 rounded-lg border text-sm font-bold ${
-                        cashVariance === 0
-                          ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
-                          : cashVariance > 0
-                            ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
-                            : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
-                      }`}>
-                        <span>
-                          {cashVariance === 0 ? 'Drawer Balanced' : cashVariance > 0 ? 'Cash Over' : 'Cash Short'}
-                        </span>
-                        <span>
-                          {cashVariance > 0 ? '+' : ''}{formatMoney(cashVariance)}
-                        </span>
+                      <div className="space-y-2.5">
+                        <div className={`flex items-center justify-between px-3 py-2 rounded-lg border text-sm font-bold ${
+                          cashVariance === 0
+                            ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+                            : cashVariance > 0
+                              ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
+                              : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
+                        }`}>
+                          <span>
+                            {cashVariance === 0 ? 'Drawer Balanced' : cashVariance > 0 ? 'Cash Over' : 'Cash Short'}
+                          </span>
+                          <span>
+                            {cashVariance > 0 ? '+' : ''}{formatMoney(cashVariance)}
+                          </span>
+                        </div>
+                        {cageReconciliation.requires_reason && (
+                          <div className="p-3 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/40 space-y-1.5" data-variance-reason-required="true">
+                            <label htmlFor="variance-reason-input" className="block text-xs font-bold uppercase tracking-wider text-[#EF4444]">
+                              Variance Reason Required (Exceeds {formatMoney(cageReconciliation.variance_threshold)} Threshold)
+                            </label>
+                            <textarea
+                              id="variance-reason-input"
+                              rows={2}
+                              value={varianceReason}
+                              onChange={(e) => setVarianceReason(e.target.value)}
+                              placeholder="Explain Over/Short Cash Variance Before Manager Sign-Off..."
+                              className="w-full px-3 py-2 bg-[#132A42] border border-[#EF4444]/50 rounded-lg text-xs text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#EF4444]"
+                            />
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1602,12 +1849,14 @@ export default function CloseDay() {
 
               <button
                 onClick={() => { setPin(''); setPinError(''); setStep(3); }}
-                disabled={blindBlocked}
+                disabled={blindBlocked || varianceReasonMissing}
                 className="w-full py-4 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 hover:bg-[#0A4AA8] disabled:opacity-40"
               >
                 {blindBlocked
                   ? (!blindSubmitted ? 'Submit Blind Count To Continue' : 'Manager PIN Co-Sign Required To Continue')
-                  : <>Next: Manager Sign-Off <ChevronRight className="w-5 h-5" /></>}
+                  : varianceReasonMissing
+                    ? 'Enter Variance Reason To Continue'
+                    : <>Next: Manager Sign-Off <ChevronRight className="w-5 h-5" /></>}
               </button>
             </div>
           )}
@@ -1831,16 +2080,35 @@ export default function CloseDay() {
                             </span>
                           )}
                         </div>
+                        {Array.isArray(t.adjustments) && t.adjustments.length > 0 && (
+                          <p className="text-xs text-[#22D3EE] mt-1 font-semibold">
+                            {t.adjustments.length} Adjusting {t.adjustments.length === 1 ? 'Entry' : 'Entries'} (Net {Number(t.adjustments_net_delta || 0) > 0 ? '+' : ''}{formatMoney(t.adjustments_net_delta || 0)})
+                          </p>
+                        )}
                         {item.shift_notes && (
                           <p className="text-xs text-[#BDD0E2] mt-1 line-clamp-2">{item.shift_notes}</p>
                         )}
                       </div>
-                      <button
-                        onClick={() => printZReport(item)}
-                        className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 hover:bg-[#1B3753] self-start sm:self-center"
-                      >
-                        <Printer className="w-3.5 h-3.5" /> Print
-                      </button>
+                      <div className="flex items-center gap-2 self-start sm:self-center">
+                        <SatinButton
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            setAdjustmentError('');
+                            setAdjCloseDate(item.close_date);
+                            setShowAdjustmentPanel(true);
+                          }}
+                          className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                        >
+                          Adjust
+                        </SatinButton>
+                        <button
+                          onClick={() => printZReport(item)}
+                          className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 hover:bg-[#1B3753]"
+                        >
+                          <Printer className="w-3.5 h-3.5" /> Print
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
