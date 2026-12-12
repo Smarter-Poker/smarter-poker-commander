@@ -1504,9 +1504,9 @@ export default function TablesDisplay() {
                     : '/commander/displays/floor-wallboard';
                   router.push(href).catch(() => {});
                 }}
-                style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: '#86DAFF' }}
+                style={{ minHeight: 44, padding: '0 16px', gap: 8, fontSize: 18, fontWeight: 700, color: '#F2F7FF' }}
               >
-                <Monitor className="w-4 h-4" aria-hidden="true" /> Pit Boss Wallboard
+                <Monitor className="w-5 h-5" aria-hidden="true" /> Pit Boss Wallboard
               </SatinButton>
             )}
             <p className="text-lg text-[#DCE8F5]">Tap A Table To Lock Display</p>

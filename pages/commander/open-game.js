@@ -1483,7 +1483,7 @@ export default function OpenGame() {
                     className="w-full py-4 min-h-[56px] rounded-2xl bg-[#0C55C0] text-white text-lg font-bold flex items-center justify-center gap-2.5 active:bg-[#22558D] disabled:opacity-50"
                   >
                     {opening ? <Loader2 className="w-5 h-5 animate-spin" /> : <PhoneCall className="w-5 h-5" />}
-                    Open Game &amp; Notify Top {selectedWaitlistIds.length} Player{selectedWaitlistIds.length !== 1 ? 's' : ''}
+                    Open Game &amp; Call Top {selectedWaitlistIds.length} Player{selectedWaitlistIds.length !== 1 ? 's' : ''}
                   </button>
                 )}
 
