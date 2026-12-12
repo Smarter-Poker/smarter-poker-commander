@@ -159,7 +159,8 @@ async function playerBelongsToVenue(venueId, playerId) {
   if (!UUID_RE.test(id)) return { ok: false };
   const sb = getSupabase();
   const checks = [
-    sb.from('commander_members').select('id, email, phone').eq('venue_id', venueId).eq('id', id).limit(1),
+    sb.from('commander_members').select('id, user_id, email, phone').eq('venue_id', venueId).eq('id', id).limit(1),
+    sb.from('commander_members').select('id, user_id, email, phone').eq('venue_id', venueId).eq('user_id', id).limit(1),
     sb.from('commander_player_stats').select('id').eq('venue_id', venueId).eq('player_id', id).limit(1),
     sb.from('commander_waitlist').select('id').eq('venue_id', venueId).eq('player_id', id).limit(1),
     sb.from('commander_player_sessions').select('id').eq('venue_id', venueId).eq('player_id', id).limit(1),
@@ -168,8 +169,8 @@ async function playerBelongsToVenue(venueId, playerId) {
   for (const [i, q] of checks.entries()) {
     const { data, error } = await q;
     if (error) { readFailed = true; continue; }
-    // The first check is the room roster: hand back the member's own contact.
-    if (Array.isArray(data) && data.length > 0) return i === 0 ? { ok: true, member: data[0] } : { ok: true };
+    // The first two checks match the room roster (by member id or linked user_id).
+    if (Array.isArray(data) && data.length > 0) return i <= 1 ? { ok: true, member: data[0] } : { ok: true };
   }
   return { ok: false, unknown: readFailed };
 }
@@ -275,15 +276,15 @@ async function resolveBroadcastRecipients(venueId, target, gameType) {
       if (memberIds.length > 0) {
         const { data: seatedMembers, error: memErr } = await getSupabase()
           .from('commander_members')
-          .select('id, phone')
+          .select('id, user_id, phone')
           .eq('venue_id', venueId)
           .in('id', memberIds);
         if (memErr) {
           console.warn('Announcement seated members lookup error:', memErr.message || memErr);
         } else {
           for (const m of seatedMembers || []) {
-            if (m.phone) {
-              addRecipient(null, m.phone, 'seated');
+            if (m.user_id || m.phone) {
+              addRecipient(m.user_id || null, m.phone || null, 'seated');
             }
           }
         }
@@ -660,12 +661,12 @@ export default async function handler(req, res) {
         if (await denyTypedPhoneSms(res, venue_id, phone)) return;
       }
 
-      // A room member (the composer sends a commander_members id) has no
-      // platform profile: commander_members carries no profile, user or
-      // player account column, so the profile lookups below find nothing for
-      // that id. Email and SMS go to the member's own roster address and
-      // phone instead (2026-12-11, lane 4). A typed phone still wins for SMS.
+      // Direct sends to a room member resolve to the member's linked Smarter.Poker
+      // profile (commander_members.user_id) for player_id so in-app and push reach
+      // the player's account without ever writing a member UUID into the profiles FK.
+      // Email and SMS still prefer the member's roster contact (typed phone wins for SMS).
       const contact = memberContactForSend(roomMember, phone);
+      const resolvedPlayerId = roomMember ? (roomMember.user_id || null) : (player_id || null);
       // A roster phone is a text destination like a typed one: same per-number
       // and per-room limit, so picking a member cannot route around it.
       if (!phone && contact.phone && requestedChannels.includes('sms')) {
@@ -681,7 +682,7 @@ export default async function handler(req, res) {
           .from('commander_notifications')
           .insert({
             venue_id,
-            player_id: player_id || null,
+            player_id: resolvedPlayerId,
             notification_type: storedNotificationType(type),
             channel,
             title: title ? String(title).trim() : getDefaultTitle(type),
@@ -988,11 +989,30 @@ async function sendEmailNotification(notification) {
 }
 
 async function sendPushNotification(notification) {
+  if (!isOneSignalConfigured() && !isWebPushConfigured()) {
+    noteWrite(await getSupabase()
+      .from('commander_notifications')
+      .update({ status: 'pending' })
+      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
+    return { ok: false, status: 'pending', error: 'Push Provider Not Configured' };
+  }
+
+  if (!notification.player_id) {
+    noteWrite(await getSupabase()
+      .from('commander_notifications')
+      .update({
+        status: 'failed',
+        metadata: { ...(notification.metadata || {}), error: 'No Player Account For Push' }
+      })
+      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
+    return { ok: false, status: 'failed', error: 'No Player Account For Push' };
+  }
+
   // The room's own web push (the keys this project holds) carries the push
   // channel when no OneSignal account is connected. Before 2026-12-07 a push
   // sent from the notification center stayed "pending" forever, while seat
   // calls (which already used web push) were delivered.
-  if (!isOneSignalConfigured() && isWebPushConfigured() && notification.player_id) {
+  if (!isOneSignalConfigured() && isWebPushConfigured()) {
     const wp = await sendWebPushToPlayer(getSupabase(), {
       venueId: notification.venue_id || null,
       playerId: notification.player_id,
@@ -1013,25 +1033,6 @@ async function sendPushNotification(notification) {
     return delivered
       ? { ok: true, status: 'sent' }
       : { ok: false, status: 'failed', error: 'Player Has Not Turned On Notifications On Any Device' };
-  }
-
-  if (!isOneSignalConfigured()) {
-    noteWrite(await getSupabase()
-      .from('commander_notifications')
-      .update({ status: 'pending' })
-      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
-    return { ok: false, status: 'pending', error: 'Push Provider Not Configured' };
-  }
-
-  if (!notification.player_id) {
-    noteWrite(await getSupabase()
-      .from('commander_notifications')
-      .update({
-        status: 'failed',
-        metadata: { ...(notification.metadata || {}), error: 'No Player Account For Push' }
-      })
-      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
-    return { ok: false, status: 'failed', error: 'No Player Account For Push' };
   }
 
   const appId = process.env.ONESIGNAL_APP_ID;
