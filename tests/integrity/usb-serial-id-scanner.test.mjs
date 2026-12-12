@@ -273,8 +273,10 @@ test('AddMemberModal holds ID images in ref only, uploads to Club DB endpoint, a
   assert.doesNotMatch(modal, /\bindexedDB\b/);
   assert.doesNotMatch(modal, /\bcaches\./);
   assert.doesNotMatch(modal, /localStorage\.setItem\([^)]*(?:idImage|pendingId|front|back)/i);
-  // Escape effect has explicit dependency array.
-  assert.match(modal, /\}, \[isOpen, showIdCapture, handleClose\]\);/);
+  // SatinDialog owns Escape and focus-trap pausing during IdCaptureModal (no redundant document Escape listener).
+  assert.match(modal, /disableEscape=\{showIdCapture\}/);
+  assert.match(modal, /pauseFocusTrap=\{showIdCapture\}/);
+  assert.doesNotMatch(modal, /if\s*\(!isOpen \|\| showIdCapture\)\s*return undefined;/);
 });
 
 test('Member profile page gates Club ID Images behind CASHIER_VIEW_ROLES and renders canvas-only with zero downloads', () => {

@@ -481,9 +481,10 @@ describe('2. /commander/my-promos public-screen header and mobile player nav lin
       [
         getSet('COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT'),
         getSet('PUBLIC_SCREEN_ROUTES'),
-        getSet('DISPLAY_PREVIEW_LAYOUT_ROUTES'),
+        getSet('DISPLAY_AND_TV_ROUTES'),
         getSet('OUTPUT_ONLY_ROUTES'),
         getFn('isPublicScreenRoute'),
+        getFn('isDisplayOrTvRoute'),
         getFn('shouldShowPublicHeader'),
         '({ isPublicScreenRoute, shouldShowPublicHeader, withoutShared: COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT })',
       ].join('\n')
