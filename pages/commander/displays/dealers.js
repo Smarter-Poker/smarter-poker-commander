@@ -422,7 +422,7 @@ export default function DealerRotationDisplay() {
                             <p className="text-lg font-semibold text-white truncate">{d.name}</p>
                           </div>
                           {idx === 0 && (
-                            <span className="text-lg font-bold px-2 py-0.5 rounded-full bg-[#1054AE]/20 text-[#9CCBFF] shrink-0">
+                            <span className="text-lg font-bold px-2 py-0.5 rounded-full bg-[#1054AE]/20 text-[#F2F7FF] shrink-0">
                               Next Up
                             </span>
                           )}

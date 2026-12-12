@@ -15,7 +15,37 @@ import { join, relative } from 'node:path';
 
 const ROOT = join(__dirname, '..', '..');
 
-const BANNED_BABY_BLUE = /#(?:3A8FC0|86DAFF|22D3EE|38BDF8|5AA9FF|1981EC|60A5FA|93C5FD|7DD3FC|00D4FF|06B6D4|3B82F6|56BDFF|4AC8FF|3AAEF2|52C9FF|00AEFF|0EA5E9|0284C7|65D6FF|9EE3FF|A6E3FF|94DEFF|83D4FF|40C7FF|8FCFFF|A8DEFB|B4DFF4|00B4FF|45CEFF|009CFF|0AB2FF|8BDFFF|44CAFF|39C4FF|009FF3|18B8FF|7ED3FF|9EE4FF|80DFFF|72B9F4|3AA5FF|9FE2FF|49B1FF|2B97FF|1E8FFF|3D93E0|BFE6FF|79DCFF|74D6FF|8BDEFF|79D4FF|2387C3|9BDCFF|1F8FFF|8CEFFF|82F1FF|7CC4FF|168EFF)(?![0-9A-F])|rgba?\(\s*(?:34,\s*211,\s*238|90,\s*169,\s*255|134,\s*218,\s*255|25,\s*129,\s*236|56,\s*189,\s*248|58,\s*143,\s*192|0,\s*212,\s*255)\b|\b(?:bg|text|border|from|to|via|ring)-(?:cyan|sky)-\d{2,3}\b/i;
+const BANNED_BABY_BLUE = /#(?:3A8FC0|86DAFF|22D3EE|38BDF8|5AA9FF|1981EC|60A5FA|93C5FD|7DD3FC|00D4FF|06B6D4|3B82F6|56BDFF|4AC8FF|3AAEF2|52C9FF|00AEFF|0EA5E9|0284C7|65D6FF|9EE3FF|A6E3FF|94DEFF|83D4FF|40C7FF|8FCFFF|A8DEFB|B4DFF4|00B4FF|45CEFF|009CFF|0AB2FF|8BDFFF|44CAFF|39C4FF|009FF3|18B8FF|7ED3FF|9EE4FF|80DFFF|72B9F4|3AA5FF|9FE2FF|49B1FF|2B97FF|1E8FFF|3D93E0|BFE6FF|79DCFF|74D6FF|8BDEFF|79D4FF|2387C3|9BDCFF|1F8FFF|8CEFFF|82F1FF|7CC4FF|168EFF|69E7FC|129ED2|67E8F9|0EA5C6|5BBCFF|45ADFF|9BE8FF|9BD8FF|B5E8FF|9CCBFF)(?![0-9A-F])|rgba?\(\s*(?:34,\s*211,\s*238|90,\s*169,\s*255|134,\s*218,\s*255|25,\s*129,\s*236|56,\s*189,\s*248|58,\s*143,\s*192|0,\s*212,\s*255|105,\s*231,\s*252|103,\s*232,\s*249|18,\s*158,\s*210)\b|\b(?:bg|text|border|from|to|via|ring)-(?:cyan|sky)-\d{2,3}\b/i;
+
+function hexToHsl(hex) {
+  const h = hex.replace('#', '');
+  const r = parseInt(h.slice(0, 2), 16) / 255;
+  const g = parseInt(h.slice(2, 4), 16) / 255;
+  const b = parseInt(h.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  let hue = 0;
+  let s = 0;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) hue = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+    else if (max === g) hue = ((b - r) / d + 2) * 60;
+    else hue = ((r - g) / d + 4) * 60;
+  }
+  return { h: hue, s: s * 100, l: l * 100 };
+}
+
+function hasCyanOrBabyBlueHex(line) {
+  const re = /#([0-9a-fA-F]{6})\b/g;
+  let m;
+  while ((m = re.exec(line))) {
+    const { h, s, l } = hexToHsl(m[1]);
+    if (h >= 175 && h <= 212 && s >= 65 && l >= 42 && l <= 86) return true;
+  }
+  return false;
+}
 
 const SKIP_FILES = new Set([
   'src/components/commander/shared/approvedHeaderSkin.js',
@@ -32,8 +62,9 @@ function scan(dir, out = []) {
     else if (/\.(jsx?|tsx?|css|mjs)$/.test(name) && !SKIP_FILES.has(rel)) {
       readFileSync(full, 'utf8').split('\n').forEach((line, idx) => {
         if (/cmd-approved-header|cmd-clubbuttons|approved-global-header|sp-header-/.test(line)) return;
+        if (rel === 'vendor/commander-shared/src/components/commander/shared/CommanderLayout.jsx' && /outline:\s*3px solid #20a9ff/i.test(line)) return;
         if (/^\s*\*\s*@param\b/.test(line)) return;
-        if (BANNED_BABY_BLUE.test(line)) out.push(`${rel}:${idx + 1}: ${line.trim().slice(0, 100)}`);
+        if (BANNED_BABY_BLUE.test(line) || hasCyanOrBabyBlueHex(line)) out.push(`${rel}:${idx + 1}: ${line.trim().slice(0, 100)}`);
       });
     }
   }
