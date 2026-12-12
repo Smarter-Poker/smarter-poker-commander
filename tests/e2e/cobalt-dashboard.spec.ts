@@ -1948,12 +1948,27 @@ test.describe('shared Smarter.Poker header', () => {
     }
   });
 
-  test('direct player and TV routes use one branding-only header', async ({ page, dashboard }) => {
+  test('player phone pages wear the full global header (owner, 2026-12-11)', async ({ page, dashboard }) => {
+    test.setTimeout(120_000);
+    await dashboard.open();
+    for (const route of ['check-in/example', 'waitlist/status/example', 'tournaments/example/public']) {
+      await test.step(route, async () => {
+        await page.goto(`/commander/${route}?venue_id=990001`, { waitUntil: 'domcontentloaded' });
+        const header = page.locator('[data-cobalt-global-header]');
+        await expect(header).toHaveCount(1);
+        await expect(header).not.toHaveAttribute('data-public-commander-header', '');
+        await expect(header.getByRole('button', { name: 'Open Menu', exact: true })).toBeVisible();
+        await expect(header.getByRole('link', { name: 'My Profile', exact: true })).toBeVisible();
+      });
+    }
+  });
+
+  test('TV and locked table device routes use one branding-only header', async ({ page, dashboard }) => {
     test.setTimeout(120_000);
     await dashboard.open();
     const routes = [
-      'lobby', 'check-in/example', 'waitlist/status/example', 'player/1', 'tablet/1', 'dealer/1',
-      'tournaments/example/public', 'tournaments/example/clock-display', 'tournaments/example/seating-display',
+      'lobby', 'player/1', 'tablet/1', 'dealer/1',
+      'tournaments/example/clock-display', 'tournaments/example/seating-display',
       'tournaments/example/structure-display',
       ...['announcements', 'combined', 'dealers', 'leaderboard', 'promotions', 'tables', 'waitlist'].map(name => `displays/${name}`),
     ];

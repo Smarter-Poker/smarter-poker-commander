@@ -33,40 +33,119 @@ const pageRoute = (file) => {
   return route || '/';
 };
 
-test('all discovered Commander staff routes own the shared layout or the app-root global header', () => {
-  const pages = walk(join(root, 'pages/commander'));
-  assert.ok(pages.length > 0, 'the Commander route inventory must not be empty');
+// The exceptions the owner allowed (2026-12-11): screens physically shown on a
+// room TV, a locked table tablet or a locked kiosk. Adding a route here is a
+// deliberate, reviewed act: it must be a full-screen device output.
+const DEVICE_OUTPUT_EXCEPTIONS = [
+  '/commander/dealer/[tableNumber]',
+  '/commander/displays/announcements',
+  '/commander/displays/cashier-customer',
+  '/commander/displays/combined',
+  '/commander/displays/dealers',
+  '/commander/displays/embed',
+  '/commander/displays/leaderboard',
+  '/commander/displays/promotions',
+  '/commander/displays/stream-overlay',
+  '/commander/displays/tables',
+  '/commander/displays/waitlist',
+  '/commander/kiosk',
+  '/commander/lobby',
+  '/commander/player/[tableNumber]',
+  '/commander/tablet/[tableNumber]',
+  '/commander/tournaments/[id]/clock-display',
+  '/commander/tournaments/[id]/seating-display',
+  '/commander/tournaments/[id]/structure-display',
+];
 
-  // The app owns both the standalone-header routes and intentional public
-  // screen exclusions. Read those exact declarations, not unrelated route
-  // strings in the power/language exclusions or a second hand-maintained list.
-  const routeSet = (name) => {
+/** The single decision point, evaluated from pages/_app.js itself. */
+function headerPolicy() {
+  const set = (name) => {
     const match = appRoot.match(new RegExp(`^const ${name} = new Set\\(\\[[\\s\\S]*?\\]\\);$`, 'm'));
     assert.ok(match, `${name} must be a declared route set in pages/_app.js`);
     return match[0];
   };
-  const publicPredicate = appRoot.match(/^export function isPublicScreenRoute\(pathname\) \{[\s\S]*?^\}/m);
-  assert.ok(publicPredicate, 'pages/_app.js must export its public-screen predicate');
-  const policy = runInNewContext(
-    `${routeSet('COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT')}\n${routeSet('PUBLIC_SCREEN_ROUTES')}\n`
-      + `${publicPredicate[0].replace(/^export /, '')}\n`
-      + '({ fallback: [...COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT], publicScreens: [...PUBLIC_SCREEN_ROUTES], publicFlags: routes.map(isPublicScreenRoute) })',
-    { routes: pages.map(pageRoute) },
+  const fn = (name) => {
+    const match = appRoot.match(new RegExp(`^(?:export )?function ${name}\\([\\s\\S]*?^\\}`, 'm'));
+    assert.ok(match, `pages/_app.js must declare ${name}`);
+    return match[0].replace(/^export /, '');
+  };
+  return runInNewContext(
+    [...['COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT', 'PUBLIC_SCREEN_ROUTES', 'DEVICE_OUTPUT_ROUTES',
+      'DISPLAY_PREVIEW_LAYOUT_ROUTES', 'OUTPUT_ONLY_ROUTES'].map(set),
+    ...['isPublicScreenRoute', 'isDeviceOutputRoute', 'globalHeaderOwner', 'isDirectPublicScreen',
+      'shouldShowPublicHeader'].map(fn),
+    '({ globalHeaderOwner, isPublicScreenRoute, shouldShowPublicHeader })'].join('\n'),
+    {},
     { timeout: 1000 }
   );
-  for (const [name, routes] of Object.entries({ fallback: policy.fallback, publicScreens: policy.publicScreens })) {
-    assert.ok(Array.isArray(routes) && routes.length > 0, `${name} route set must not be empty`);
-    assert.ok(routes.every((route) => typeof route === 'string' && route.startsWith('/')), `${name} route set must contain absolute route paths`);
-  }
-  assert.ok(policy.publicFlags.every((flag) => typeof flag === 'boolean'), 'the public-screen predicate must return a boolean for every route');
-  const fallbackRoutes = new Set(policy.fallback);
-  const uncovered = pages
-    .filter((file, index) => !policy.publicFlags[index])
-    .filter((file) => !/<(?:CommanderLayout|CommanderPageShell)\b/.test(readFileSync(file, 'utf8')))
-    .map(pageRoute)
-    .filter((route) => !fallbackRoutes.has(route));
+}
 
-  assert.deepEqual(uncovered, []);
+test('LAW: every Commander page and sub page wears the approved global header unless it is a listed device output', () => {
+  const files = walk(join(root, 'pages')).filter((file) => {
+    const rel = relative(join(root, 'pages'), file).split(sep).join('/');
+    return !rel.startsWith('api/') && !/(^|\/)_/.test(rel);
+  });
+  const routes = files.map(pageRoute);
+  assert.ok(routes.filter((route) => route.startsWith('/commander/')).length >= 100, 'the Commander route inventory must be complete');
+  const { globalHeaderOwner, isPublicScreenRoute, shouldShowPublicHeader } = headerPolicy();
+
+  const owners = Object.fromEntries(routes.map((route) => [route, globalHeaderOwner(route)]));
+  for (const [route, owner] of Object.entries(owners)) {
+    assert.ok(['app', 'layout', 'device'].includes(owner), `${route}: unknown header owner ${owner}`);
+  }
+  // Exactly the reviewed exception list, and every listed route still exists.
+  assert.deepEqual(routes.filter((route) => owners[route] === 'device').sort(), [...DEVICE_OUTPUT_EXCEPTIONS].sort());
+  for (const route of DEVICE_OUTPUT_EXCEPTIONS) {
+    assert.ok(isPublicScreenRoute(route), `${route}: a device output carries no staff power host or chrome`);
+  }
+
+  // A page the app draws for must not draw a second bar through CommanderLayout.
+  files.forEach((file, index) => {
+    const route = routes[index];
+    const source = readFileSync(file, 'utf8');
+    if (owners[route] === 'app') assert.doesNotMatch(source, /<CommanderLayout\b/, `${route}: two global headers`);
+    // The layout registers with the app through the local shim only.
+    assert.doesNotMatch(source, /commander-shared\/components\/commander\/shared\/CommanderLayout/, `${route}: import the CommanderLayout shim`);
+  });
+
+  // New routes get the header by default; sign-in, PIN, auth hops, errors and player phone pages too.
+  for (const route of ['/commander/a-page-added-tomorrow', '/commander/new-area/[id]/detail']) assert.equal(globalHeaderOwner(route), 'layout', route);
+  for (const route of ['/404', '/500', '/_error', '/auth/callback', '/auth/sso', '/commander/login', '/commander/register',
+    '/commander/admin/pin-entry', '/commander/check-in/[code]', '/commander/waitlist/status/[id]',
+    '/commander/tournaments/[id]/public']) assert.equal(globalHeaderOwner(route), 'app', route);
+  // Staff pages that configure devices are ordinary staff pages.
+  for (const route of ['/commander/displays', '/commander/table-tablets', '/commander/td/[tournamentId]/clock',
+    '/commander/print-station', '/commander/clock-setup']) assert.equal(owners[route], 'layout', route);
+  // The brand-only strip is for device outputs alone.
+  for (const route of routes.filter((r) => owners[r] !== 'device')) assert.equal(shouldShowPublicHeader(route), false, route);
+});
+
+test('LAW: the app draws the bar wherever no CommanderLayout has drawn it, and never twice', () => {
+  assert.match(appRoot, /const headerOwner = globalHeaderOwner\(router\.pathname\);/);
+  assert.match(appRoot, /const appHeader = <StandaloneGlobalHeader \/>;/);
+  assert.match(appRoot, /\{headerOwner === 'app' && appHeader\}/);
+  assert.match(appRoot, /\{headerOwner === 'layout' && <LayoutHeaderFallback registry=\{headerRegistry\}>\{appHeader\}<\/LayoutHeaderFallback>\}/);
+  assert.match(appRoot, /\{showPublicHeader && <GlobalHeader publicScreen \/>\}/);
+  assert.match(appRoot, /<GlobalHeaderRegistryContext\.Provider value=\{headerRegistry\}>/);
+  assert.equal((appRoot.match(/<StandaloneGlobalHeader\b/g) || []).length, 1, 'one app-drawn bar');
+  const shim = readFileSync(join(root, 'src/components/commander/shared/CommanderLayout.jsx'), 'utf8');
+  assert.match(shim, /useRegisterLayoutGlobalHeader\(\);/);
+  const registry = readFileSync(join(root, 'src/lib/commander/globalHeaderRegistry.js'), 'utf8');
+  assert.match(registry, /registry \? registry\.register\(\) : undefined/);
+  // The fallback never draws on the server or before mount, and the page is
+  // never re-rendered by the bookkeeping (no header state in _app).
+  assert.match(registry, /return mounted && layoutHeaders === 0 \? children : null;/);
+  assert.match(registry, /const serverCount = \(\) => 1;/);
+  assert.doesNotMatch(appRoot, /setLayoutHeaders|setHydrated/);
+  // Player phone pages and sign-in wear this bar too: without a staff
+  // session its menu offers no staff screens, account switching or sign-out.
+  assert.match(fallbackHeader, /const GUEST_MENU_ITEMS = \[\['Staff Sign In', '\/commander\/login'\]\];/);
+  assert.match(fallbackHeader, /\(staffMenu \? MENU_ITEMS : GUEST_MENU_ITEMS\)\.map/);
+  assert.match(fallbackHeader, /\{staffMenu && <AccountSwitcher /);
+  // The census proves it in a browser: one bar on every visited route.
+  const census = readFileSync(join(root, 'tests/e2e/staff-headers.spec.ts'), 'utf8');
+  assert.match(census, /exactly one Smarter\.Poker global header/);
+  assert.match(census, /every Commander route outside the registry/);
 });
 
 test('Commander shares the dashboard bar and keeps the original menu owners', () => {
@@ -102,15 +181,13 @@ test('Commander shares the dashboard bar and keeps the original menu owners', ()
   assert.doesNotMatch(publicBranch, /<button|<nav|<a |<Link|<img/);
 });
 
-test('public pages brand their direct view and leave embedded output clean', () => {
-  const set = (name) => appRoot.match(new RegExp(`^const ${name} = new Set\\(\\[[\\s\\S]*?\\]\\);$`, 'm'))[0];
-  const predicate = (name) => appRoot.match(new RegExp(`^export function ${name}\\([\\s\\S]*?^\\}`, 'm'))[0].replace(/^export /, '');
-  const shouldShow = runInNewContext(
-    [...['PUBLIC_SCREEN_ROUTES', 'DISPLAY_PREVIEW_LAYOUT_ROUTES', 'OUTPUT_ONLY_ROUTES'].map(set),
-      ...['isPublicScreenRoute', 'shouldShowPublicHeader'].map(predicate), 'shouldShowPublicHeader'].join('\n')
-  );
+test('device outputs brand their direct view and leave embedded output clean', () => {
+  const { shouldShowPublicHeader: shouldShow } = headerPolicy();
   assert.equal(shouldShow('/commander/cashier'), false);
   assert.equal(shouldShow('/commander/displays'), false);
+  assert.equal(shouldShow('/commander/check-in/[code]'), false);
+  assert.equal(shouldShow('/commander/waitlist/status/[id]'), false);
+  assert.equal(shouldShow('/commander/tournaments/[id]/public'), false);
   assert.equal(shouldShow('/commander/displays/cashier-customer'), true);
   assert.equal(shouldShow('/commander/tournaments/[id]/clock-display'), true);
   assert.equal(shouldShow('/commander/tournaments/[id]/clock-display', { preview: '1' }), false);
