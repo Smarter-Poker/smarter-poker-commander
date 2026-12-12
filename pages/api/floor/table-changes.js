@@ -1,8 +1,13 @@
 /**
- * Room-Wide Table-Change Request Queue API
+ * Room-Wide Table-Change Request Queue & Atomic Seat Transfer API
  * GET   /api/commander/floor/table-changes?venue_id=X - List active & recent table-change requests
+ * GET   /api/commander/floor/table-changes?venue_id=X&preview_transfer_id=ID[&target_table_number=N]
+ *       - Also resolve live source seat + destination open seats (`transfer_preview`)
  * POST  /api/commander/floor/table-changes - Create a table-change request with duplicate guard
  * PATCH /api/commander/floor/table-changes - Update status (`complete` | `cancel`) or FIFO priority (`move_up` | `move_down`)
+ *       - On `complete`, executes atomic `commander_floor_table_change_seat` FIRST when the player
+ *         is seated in an active game and a destination active game exists, failing closed (409)
+ *         without completing the queue row if the seat was taken or the player moved.
  *
  * Persists inside `commander_venue_settings.desk_customization.table_change_queue`
  * using optimistic CAS (`patchDeskKeyIfUnchanged`), strictly bounded to active items
@@ -25,6 +30,11 @@ import {
   DESK_CONFLICT_BODY,
   patchDeskKeyIfUnchanged,
 } from '../../../src/lib/commander/deskCustomizationWrite';
+import {
+  floorRejection,
+  isFloorRequestId,
+  invalidRequestId,
+} from '../../../src/lib/commander/floorOperationServer';
 
 export const MAX_RECENT_CLOSED_REQUESTS = 25;
 const MAX_ACTIVE_REQUESTS = 100;
@@ -51,8 +61,19 @@ function parseTableNumber(raw, required = false) {
   return num;
 }
 
+function parseSeatNumber(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const num = Number(raw);
+  if (!Number.isInteger(num) || num < 1 || num > 10) return undefined;
+  return num;
+}
+
 function normalizePlayerKey(name) {
   return String(name || '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function normalizeStakes(stakes) {
+  return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
 }
 
 function sortActiveQueue(items) {
@@ -107,6 +128,268 @@ function splitQueue(queue) {
   const active = compacted.filter((r) => r.status === 'waiting');
   const recent = compacted.filter((r) => r.status !== 'waiting');
   return { active, recent, compacted };
+}
+
+/**
+ * Resolves the player's current active seat on `from_table` and the destination table's
+ * active game + live open seats (excluding `commander_seats`, `commander_table_seats`,
+ * and active `commander_table_sessions`).
+ */
+export async function resolveTableChangeTransferPreview(
+  supabase,
+  venueId,
+  queueItem,
+  requestedTargetTableNumber = null,
+  { forPreview = true } = {}
+) {
+  const [tablesRes, gamesRes] = await Promise.all([
+    supabase
+      .from('commander_tables')
+      .select('id, table_number, table_name, max_seats, game_type, stakes, status')
+      .eq('venue_id', venueId)
+      .limit(200),
+    supabase
+      .from('commander_games')
+      .select('id, table_id, game_type, stakes, status, current_players, max_players')
+      .eq('venue_id', venueId)
+      .in('status', ['waiting', 'running'])
+      .limit(200),
+  ]);
+
+  if (tablesRes.error || gamesRes.error) {
+    return { error: tablesRes.error || gamesRes.error };
+  }
+
+  const tables = Array.isArray(tablesRes.data) ? tablesRes.data : [];
+  const games = Array.isArray(gamesRes.data) ? gamesRes.data : [];
+
+  const tableById = new Map(tables.map((t) => [String(t.id), t]));
+  const tableByNum = new Map(tables.map((t) => [Number(t.table_number), t]));
+
+  const activeGameByTableNum = new Map();
+  for (const g of games) {
+    const t = g.table_id ? tableById.get(String(g.table_id)) : null;
+    if (t && t.table_number != null && !activeGameByTableNum.has(Number(t.table_number))) {
+      activeGameByTableNum.set(Number(t.table_number), { game: g, table: t });
+    }
+  }
+
+  const fromTableNum = Number(queueItem.from_table);
+  const sourceEntry = activeGameByTableNum.get(fromTableNum) || null;
+  const sourceGame = sourceEntry?.game || null;
+  const sourceTable = sourceEntry?.table || tableByNum.get(fromTableNum) || null;
+
+  const effectiveTargetTableNumber = requestedTargetTableNumber != null
+    ? Number(requestedTargetTableNumber)
+    : (queueItem.to_table != null ? Number(queueItem.to_table) : null);
+
+  const relevantEntries = [];
+  const seenGameIds = new Set();
+  const addEntry = (entry) => {
+    if (!entry?.game?.id) return;
+    const gid = String(entry.game.id);
+    if (seenGameIds.has(gid)) return;
+    seenGameIds.add(gid);
+    relevantEntries.push(entry);
+  };
+
+  if (sourceEntry) addEntry(sourceEntry);
+  if (effectiveTargetTableNumber != null) {
+    const explicitTarget = activeGameByTableNum.get(effectiveTargetTableNumber);
+    if (explicitTarget) addEntry(explicitTarget);
+  }
+  if (forPreview) {
+    for (const entry of activeGameByTableNum.values()) {
+      addEntry(entry);
+    }
+  }
+
+  const relevantGameIds = relevantEntries.map((e) => e.game.id);
+  const relevantTableNumbers = [...new Set(relevantEntries.map((e) => Number(e.table.table_number)).filter(Number.isFinite))];
+
+  let gameSeats = [];
+  let tableSeats = [];
+  let tableSessions = [];
+
+  if (relevantGameIds.length > 0 && relevantTableNumbers.length > 0) {
+    const [seatsRes, physRes, sessRes] = await Promise.all([
+      supabase
+        .from('commander_seats')
+        .select('id, game_id, seat_number, player_id, player_name, status, seated_at')
+        .in('game_id', relevantGameIds)
+        .neq('status', 'empty')
+        .limit(500),
+      supabase
+        .from('commander_table_seats')
+        .select('table_number, seat_number, member_id, player_name, status')
+        .eq('venue_id', venueId)
+        .in('table_number', relevantTableNumbers)
+        .neq('status', 'empty')
+        .limit(500),
+      supabase
+        .from('commander_table_sessions')
+        .select('id, table_number, seat_number, member_id, player_name, status')
+        .eq('venue_id', venueId)
+        .in('table_number', relevantTableNumbers)
+        .in('status', ['active', 'paused', 'meal_break'])
+        .limit(500),
+    ]);
+
+    if (seatsRes.error || physRes.error || sessRes.error) {
+      return { error: seatsRes.error || physRes.error || sessRes.error };
+    }
+
+    gameSeats = Array.isArray(seatsRes.data) ? seatsRes.data : [];
+    tableSeats = Array.isArray(physRes.data) ? physRes.data : [];
+    tableSessions = Array.isArray(sessRes.data) ? sessRes.data : [];
+  }
+
+  const seatsByGameId = new Map();
+  for (const s of gameSeats) {
+    const gid = String(s.game_id);
+    if (!seatsByGameId.has(gid)) seatsByGameId.set(gid, []);
+    seatsByGameId.get(gid).push(s);
+  }
+
+  const physByTableNum = new Map();
+  for (const ts of tableSeats) {
+    const tn = Number(ts.table_number);
+    if (!physByTableNum.has(tn)) physByTableNum.set(tn, []);
+    physByTableNum.get(tn).push(ts);
+  }
+
+  const sessByTableNum = new Map();
+  for (const ses of tableSessions) {
+    if (ses.seat_number == null) continue;
+    const tn = Number(ses.table_number);
+    if (!sessByTableNum.has(tn)) sessByTableNum.set(tn, []);
+    sessByTableNum.get(tn).push(ses);
+  }
+
+  const computeOpenSeats = (entry) => {
+    if (!entry?.game || !entry?.table) return [];
+    const tn = Number(entry.table.table_number);
+    const maxSeats = Math.min(Number(entry.table.max_seats) || 10, Number(entry.game.max_players) || 9, 10);
+    const occupied = new Set();
+    for (const s of seatsByGameId.get(String(entry.game.id)) || []) {
+      occupied.add(Number(s.seat_number));
+    }
+    for (const ts of physByTableNum.get(tn) || []) {
+      occupied.add(Number(ts.seat_number));
+    }
+    for (const ses of sessByTableNum.get(tn) || []) {
+      occupied.add(Number(ses.seat_number));
+    }
+    const open = [];
+    for (let n = 1; n <= maxSeats; n += 1) {
+      if (!occupied.has(n)) open.push(n);
+    }
+    return open;
+  };
+
+  // Match the player's current seat on sourceGame
+  let sourceSeat = null;
+  if (sourceGame) {
+    const srcSeats = (seatsByGameId.get(String(sourceGame.id)) || []).filter((s) =>
+      ['occupied', 'away'].includes(String(s.status || '').toLowerCase())
+    );
+    const targetPlayerKey = normalizePlayerKey(queueItem.player_name);
+    const memberIdLower = queueItem.member_id ? String(queueItem.member_id).toLowerCase() : null;
+    sourceSeat = (memberIdLower
+      ? srcSeats.find((s) => s.player_id && String(s.player_id).toLowerCase() === memberIdLower)
+      : null)
+      || srcSeats.find((s) => normalizePlayerKey(s.player_name) === targetPlayerKey)
+      || null;
+  }
+
+  // Build candidate destination tables for 'Any Table' or destination switching in modal
+  const reqGameNorm = String(queueItem.game_type || '').trim().toLowerCase();
+  const reqStakesNorm = normalizeStakes(queueItem.stakes);
+  const candidateTargets = [];
+  for (const entry of activeGameByTableNum.values()) {
+    if (sourceGame && String(entry.game.id) === String(sourceGame.id)) continue;
+    if (Number(entry.table.table_number) === fromTableNum) continue;
+    const openSeats = computeOpenSeats(entry);
+    const maxSeats = Math.min(Number(entry.table.max_seats) || 10, Number(entry.game.max_players) || 9, 10);
+    const sameGame =
+      (!reqGameNorm || String(entry.game.game_type || '').trim().toLowerCase() === reqGameNorm)
+      && (!reqStakesNorm || normalizeStakes(entry.game.stakes) === reqStakesNorm);
+    candidateTargets.push({
+      game_id: entry.game.id,
+      table_id: entry.table.id,
+      table_number: Number(entry.table.table_number),
+      game_type: String(entry.game.game_type || entry.table.game_type || '').toUpperCase(),
+      stakes: entry.game.stakes || entry.table.stakes || '',
+      max_seats: maxSeats,
+      player_count: Math.max(0, maxSeats - openSeats.length),
+      open_seats: openSeats,
+      same_game: sameGame,
+    });
+  }
+  candidateTargets.sort((a, b) => (
+    (b.same_game ? 1 : 0) - (a.same_game ? 1 : 0)
+    || (b.open_seats.length > 0 ? 1 : 0) - (a.open_seats.length > 0 ? 1 : 0)
+    || a.table_number - b.table_number
+  ));
+
+  let resolvedTargetEntry = effectiveTargetTableNumber != null
+    ? (activeGameByTableNum.get(effectiveTargetTableNumber) || null)
+    : null;
+
+  if (!resolvedTargetEntry && forPreview && effectiveTargetTableNumber == null && candidateTargets.length > 0) {
+    const firstCandidate = candidateTargets.find((c) => c.open_seats.length > 0) || candidateTargets[0];
+    resolvedTargetEntry = activeGameByTableNum.get(firstCandidate.table_number) || null;
+  }
+
+  const targetGame = resolvedTargetEntry?.game || null;
+  const targetTable = resolvedTargetEntry?.table || null;
+  const targetTableNumber = targetTable?.table_number != null
+    ? Number(targetTable.table_number)
+    : (effectiveTargetTableNumber != null ? Number(effectiveTargetTableNumber) : null);
+  const openSeats = resolvedTargetEntry ? computeOpenSeats(resolvedTargetEntry) : [];
+
+  let canExecuteSeatMove = true;
+  let reason = null;
+
+  if (!sourceGame) {
+    canExecuteSeatMove = false;
+    reason = `No Active Game Found On Table ${fromTableNum}`;
+  } else if (!sourceSeat) {
+    canExecuteSeatMove = false;
+    reason = `${queueItem.player_name} Was Not Found Seated At Table ${fromTableNum}`;
+  } else if (!targetGame) {
+    canExecuteSeatMove = false;
+    reason = targetTableNumber != null
+      ? `No Active Game Found On Table ${targetTableNumber}`
+      : 'Select A Destination Table To Preview Open Seats';
+  } else if (String(sourceGame.id) === String(targetGame.id)) {
+    canExecuteSeatMove = false;
+    reason = 'Destination Table Must Differ From Origin Table';
+  } else if (openSeats.length === 0) {
+    canExecuteSeatMove = false;
+    reason = `Table ${targetTableNumber} Has No Open Seats Available`;
+  }
+
+  return {
+    preview: {
+      request_id: queueItem.id,
+      player_name: queueItem.player_name,
+      from_table_number: fromTableNum,
+      source_table_id: sourceTable?.id || null,
+      source_game_id: sourceGame?.id || null,
+      source_seat_number: sourceSeat?.seat_number != null ? Number(sourceSeat.seat_number) : null,
+      seat_id: sourceSeat?.id || null,
+      source_player_id: sourceSeat?.player_id || queueItem.member_id || null,
+      source_player_name: sourceSeat?.player_name || queueItem.player_name,
+      source_seated_at: sourceSeat?.seated_at || null,
+      target_game_id: targetGame?.id || null,
+      target_table_number: targetTableNumber,
+      open_seats: openSeats,
+      can_execute_seat_move: canExecuteSeatMove,
+      reason,
+      candidate_targets: candidateTargets,
+    },
+  };
 }
 
 async function writeAudit(supabase, { venueId, staff, action, requestId, targetName, metadata }) {
@@ -208,6 +491,52 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET') {
       const { active, recent } = splitQueue(existingQueue);
+      const previewTransferId = typeof req.query?.preview_transfer_id === 'string'
+        ? req.query.preview_transfer_id.trim()
+        : '';
+
+      if (previewTransferId) {
+        const targetItem = active.find((r) => String(r.id) === previewTransferId) || null;
+        if (!targetItem) {
+          return res.status(404).json({
+            success: false,
+            error: { code: 'NOT_FOUND', message: 'Table-Change Request Not Found' },
+          });
+        }
+        const targetTableOverride = parseTableNumber(req.query?.target_table_number, false);
+        if (targetTableOverride === undefined) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Invalid Destination Table Number' },
+          });
+        }
+        const { preview, error: previewErr } = await resolveTableChangeTransferPreview(
+          supabase,
+          venueId,
+          targetItem,
+          targetTableOverride,
+          { forPreview: true }
+        );
+        if (previewErr) {
+          console.error('[floor/table-changes] Transfer preview query error:', previewErr.message || previewErr);
+          return res.status(500).json({
+            success: false,
+            error: { code: 'DATABASE_ERROR', message: 'Failed To Load Seat Transfer Preview' },
+          });
+        }
+        return res.status(200).json({
+          success: true,
+          data: {
+            venue_id: venueId,
+            requests: active,
+            active_requests: active,
+            recent_history: recent,
+            total_active: active.length,
+            transfer_preview: preview,
+          },
+        });
+      }
+
       return res.status(200).json({
         success: true,
         data: {
@@ -364,10 +693,25 @@ export default async function handler(req, res) {
       });
     }
 
-    // PATCH — complete | cancel | move_up | move_down
-    const requestId = String(body.id || body.request_id || '').trim();
+    // PATCH - complete | cancel | move_up | move_down
+    // Note: when both `id` and `request_id` are present, `id` is the queue row ID and
+    // `request_id` (or `operation_key`) is the idempotency UUID for atomic seat transfer.
+    const hasExplicitId = typeof body.id === 'string' && body.id.trim().length > 0;
+    const queueItemId = hasExplicitId
+      ? body.id.trim()
+      : (typeof body.request_id === 'string' ? body.request_id.trim() : '');
+    const rawOpKey = typeof body.operation_key === 'string' && body.operation_key.trim()
+      ? body.operation_key.trim()
+      : (hasExplicitId && typeof body.request_id === 'string' && body.request_id.trim()
+        ? body.request_id.trim()
+        : null);
+
+    if (rawOpKey && !isFloorRequestId(rawOpKey)) {
+      return invalidRequestId(res);
+    }
+
     const action = String(body.action || '').trim().toLowerCase();
-    if (!requestId) {
+    if (!queueItemId) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'Request ID Is Required' },
@@ -381,11 +725,31 @@ export default async function handler(req, res) {
     }
 
     const { active, recent } = splitQueue(existingQueue);
-    const activeIdx = active.findIndex((r) => String(r.id) === requestId);
+    const activeIdx = active.findIndex((r) => String(r.id) === queueItemId);
 
     if (activeIdx === -1) {
-      const inHistory = recent.find((r) => String(r.id) === requestId);
+      const inHistory = recent.find((r) => String(r.id) === queueItemId);
       if (inHistory) {
+        if (
+          action === 'complete'
+          && rawOpKey
+          && inHistory.status === 'completed'
+          && inHistory.transfer_receipt?.operation_key === rawOpKey
+        ) {
+          res.setHeader('X-Idempotent-Replay', 'true');
+          return res.status(200).json({
+            success: true,
+            data: {
+              request: inHistory,
+              requests: active,
+              active_requests: active,
+              recent_history: recent,
+              total_active: active.length,
+              transfer_receipt: inHistory.transfer_receipt,
+              message: `Moved ${inHistory.player_name} To Table ${inHistory.transfer_receipt.to_table} Seat ${inHistory.transfer_receipt.to_seat}`,
+            },
+          });
+        }
         return res.status(409).json({
           success: false,
           error: { code: 'REQUEST_ALREADY_CLOSED', message: 'Table-Change Request Is Already Closed' },
@@ -401,6 +765,8 @@ export default async function handler(req, res) {
     const nextRecentList = recent.slice();
     let updatedItem = nextActiveList[activeIdx];
     let responseMessage = 'Table-Change Queue Updated';
+    let transferReceipt = null;
+    let seatMoveSkipped = false;
 
     if (action === 'move_up' || action === 'move_down') {
       const swapIdx = action === 'move_up' ? activeIdx - 1 : activeIdx + 1;
@@ -413,22 +779,153 @@ export default async function handler(req, res) {
       for (let i = 0; i < nextActiveList.length; i += 1) {
         nextActiveList[i] = { ...nextActiveList[i], priority: i + 1 };
       }
-      updatedItem = nextActiveList.find((r) => String(r.id) === requestId) || updatedItem;
+      updatedItem = nextActiveList.find((r) => String(r.id) === queueItemId) || updatedItem;
       responseMessage = action === 'move_up'
         ? `Moved ${updatedItem.player_name} Up In Queue`
         : `Moved ${updatedItem.player_name} Down In Queue`;
     } else {
       const isComplete = action === 'complete';
-      const seatedTable = isComplete ? parseTableNumber(body.seated_table, false) : null;
-      if (seatedTable === undefined) {
-        return res.status(400).json({
-          success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'Invalid Seated Table Number' },
-        });
+      const targetItem = nextActiveList[activeIdx];
+      let seatedTable = null;
+
+      if (isComplete) {
+        const requestedTargetTable = parseTableNumber(
+          body.target_table_number ?? body.seated_table,
+          false
+        );
+        if (requestedTargetTable === undefined) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Invalid Seated Table Number' },
+          });
+        }
+
+        const destinationSeatNumber = parseSeatNumber(body.destination_seat_number);
+        if (destinationSeatNumber === undefined) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Invalid Destination Seat Number' },
+          });
+        }
+
+        seatedTable = requestedTargetTable;
+        const isMarkOnly = body.mark_only === true || body.execute_seat_move === false;
+        const explicitSeatMove = body.execute_seat_move === true || destinationSeatNumber !== null;
+
+        if (isMarkOnly) {
+          seatMoveSkipped = true;
+        } else {
+          const { preview, error: previewErr } = await resolveTableChangeTransferPreview(
+            supabase,
+            venueId,
+            targetItem,
+            requestedTargetTable,
+            { forPreview: false }
+          );
+          if (previewErr) {
+            console.error('[floor/table-changes] Complete transfer lookup error:', previewErr.message || previewErr);
+            return res.status(500).json({
+              success: false,
+              error: { code: 'DATABASE_ERROR', message: 'Failed To Resolve Seat Transfer State' },
+            });
+          }
+
+          const hasSeatAndGames = Boolean(
+            preview.source_game_id
+            && preview.target_game_id
+            && String(preview.source_game_id) !== String(preview.target_game_id)
+            && (preview.source_seat_number != null || preview.seat_id)
+          );
+
+          if (hasSeatAndGames) {
+            const targetSeatNum = destinationSeatNumber ?? preview.open_seats[0] ?? null;
+            if (targetSeatNum === null) {
+              return res.status(409).json({
+                success: false,
+                error: {
+                  code: 'NO_OPEN_SEATS',
+                  message: preview.reason || `Table ${preview.target_table_number} Has No Open Seats Available`,
+                },
+                data: { transfer_preview: preview },
+              });
+            }
+
+            const actorId = staff.id && UUID_RE.test(String(staff.id)) ? String(staff.id) : null;
+            const requestKey = rawOpKey || crypto.randomUUID();
+            const pChange = {
+              source_game_id: preview.source_game_id,
+              target_game_id: preview.target_game_id,
+              ...(preview.source_seat_number != null ? { source_seat_number: preview.source_seat_number } : {}),
+              target_seat_number: targetSeatNum,
+              ...(preview.seat_id ? { seat_id: preview.seat_id } : {}),
+              expected: {
+                ...(preview.source_player_id ? { player_id: preview.source_player_id } : {}),
+                player_name: preview.source_player_name || targetItem.player_name,
+                ...(preview.source_seated_at ? { seated_at: preview.source_seated_at } : {}),
+              },
+              ...(actorId ? { actor: actorId } : {}),
+            };
+
+            const { data: rpcData, error: rpcErr } = await supabase.rpc('commander_floor_table_change_seat', {
+              p_venue: venueId,
+              p_key: requestKey,
+              p_change: pChange,
+            });
+
+            if (rpcErr) {
+              const rejected = floorRejection(rpcErr, 'TABLE_CHANGE_SEAT_CONFLICT');
+              if (rejected) {
+                return res.status(rejected.status).json({
+                  success: false,
+                  error: rejected.error,
+                  data: { transfer_preview: preview },
+                });
+              }
+              console.error('[floor/table-changes] Atomic seat transfer RPC failed:', rpcErr.message || rpcErr);
+              return res.status(500).json({
+                success: false,
+                error: { code: 'DATABASE_ERROR', message: 'Failed To Execute Atomic Seat Transfer' },
+              });
+            }
+
+            const toTableRes = rpcData?.to_table ?? preview.target_table_number;
+            const toSeatRes = rpcData?.to_seat ?? targetSeatNum;
+            const fromTableRes = rpcData?.from_table ?? targetItem.from_table;
+            const fromSeatRes = rpcData?.from_seat ?? preview.source_seat_number;
+
+            transferReceipt = {
+              from_table: fromTableRes,
+              from_seat: fromSeatRes,
+              to_table: toTableRes,
+              to_seat: toSeatRes,
+              player_name: rpcData?.player_name ?? targetItem.player_name,
+              player_id: rpcData?.player_id ?? preview.source_player_id ?? null,
+              source_players: rpcData?.source_players ?? null,
+              target_players: rpcData?.target_players ?? null,
+              session_moved: Boolean(rpcData?.session_moved),
+              operation_key: requestKey,
+              transferred_at: nowIso,
+            };
+            seatedTable = toTableRes;
+            responseMessage = rpcData?.message
+              || `Moved ${transferReceipt.player_name} From Table ${fromTableRes} Seat ${fromSeatRes} To Table ${toTableRes} Seat ${toSeatRes}`;
+          } else if (explicitSeatMove) {
+            return res.status(409).json({
+              success: false,
+              error: {
+                code: 'SEAT_TRANSFER_UNAVAILABLE',
+                message: preview.reason || 'Player Seat Or Destination Game Is Unavailable For Transfer',
+              },
+              data: { transfer_preview: preview },
+            });
+          } else {
+            seatMoveSkipped = true;
+          }
+        }
       }
 
       updatedItem = {
-        ...nextActiveList[activeIdx],
+        ...targetItem,
         status: isComplete ? 'completed' : 'canceled',
         updated_at: nowIso,
         ...(isComplete
@@ -436,6 +933,8 @@ export default async function handler(req, res) {
               completed_at: nowIso,
               completed_by_staff_id: staff.id || null,
               ...(seatedTable ? { seated_table: seatedTable } : {}),
+              ...(transferReceipt ? { transfer_receipt: transferReceipt } : {}),
+              ...(seatMoveSkipped ? { seat_move_skipped: true } : {}),
             }
           : {
               canceled_at: nowIso,
@@ -445,23 +944,45 @@ export default async function handler(req, res) {
 
       nextActiveList.splice(activeIdx, 1);
       nextRecentList.unshift(updatedItem);
-      responseMessage = isComplete
-        ? `Marked ${updatedItem.player_name} As Moved`
-        : `Canceled Table-Change Request For ${updatedItem.player_name}`;
+      if (!transferReceipt) {
+        responseMessage = isComplete
+          ? `Marked ${updatedItem.player_name} As Moved`
+          : `Canceled Table-Change Request For ${updatedItem.player_name}`;
+      }
     }
 
-    const { active: finalActive, recent: finalRecent, compacted } = splitQueue([
-      ...nextActiveList,
-      ...nextRecentList,
-    ]);
-
-    const saved = await patchDeskKeyIfUnchanged(supabase, {
+    let finalSplit = splitQueue([...nextActiveList, ...nextRecentList]);
+    let saved = await patchDeskKeyIfUnchanged(supabase, {
       venueId,
       readRow: settingsRow || null,
       path: ['table_change_queue'],
-      value: compacted,
+      value: finalSplit.compacted,
       updatedBy: staff.id || null,
     });
+
+    // If the atomic seat move ALREADY committed in PostgreSQL and a concurrent
+    // desk_customization edit raced our queue CAS write, re-read once and retry
+    // so the moved player is never left dangling in the waiting queue.
+    if (saved.conflict && transferReceipt) {
+      const { data: freshRow, error: freshErr } = await supabase
+        .from('commander_venue_settings')
+        .select(DESK_VERSION_COLUMNS)
+        .eq('venue_id', venueId)
+        .maybeSingle();
+      if (!freshErr && freshRow) {
+        const freshSplit = splitQueue(extractQueue(freshRow.desk_customization));
+        const freshActive = freshSplit.active.filter((r) => String(r.id) !== queueItemId);
+        const freshRecent = [updatedItem, ...freshSplit.recent.filter((r) => String(r.id) !== queueItemId)];
+        finalSplit = splitQueue([...freshActive, ...freshRecent]);
+        saved = await patchDeskKeyIfUnchanged(supabase, {
+          venueId,
+          readRow: freshRow,
+          path: ['table_change_queue'],
+          value: finalSplit.compacted,
+          updatedBy: staff.id || null,
+        });
+      }
+    }
 
     if (saved.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
     if (saved.error) {
@@ -483,8 +1004,11 @@ export default async function handler(req, res) {
         player_name: updatedItem.player_name,
         from_table: updatedItem.from_table,
         to_table: updatedItem.to_table,
+        seated_table: updatedItem.seated_table ?? null,
         status: updatedItem.status,
         priority: updatedItem.priority ?? null,
+        ...(transferReceipt ? { transfer_receipt: transferReceipt } : {}),
+        ...(seatMoveSkipped ? { seat_move_skipped: true } : {}),
       },
     });
 
@@ -492,10 +1016,12 @@ export default async function handler(req, res) {
       success: true,
       data: {
         request: updatedItem,
-        requests: finalActive,
-        active_requests: finalActive,
-        recent_history: finalRecent,
-        total_active: finalActive.length,
+        requests: finalSplit.active,
+        active_requests: finalSplit.active,
+        recent_history: finalSplit.recent,
+        total_active: finalSplit.active.length,
+        ...(transferReceipt ? { transfer_receipt: transferReceipt } : {}),
+        ...(seatMoveSkipped ? { seat_move_skipped: true } : {}),
         message: responseMessage,
       },
     });
