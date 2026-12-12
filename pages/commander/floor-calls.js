@@ -53,6 +53,10 @@ const FloorCallsSecondaryPanels = dynamic(
   () => import('../../src/components/commander/floor/FloorCallsSecondaryPanels'),
   { ssr: false }
 );
+const FloorQuickJumpBar = dynamic(
+  () => import('../../src/components/commander/floor/FloorQuickJumpBar'),
+  { ssr: false }
+);
 
 const RulebookLookupModal = dynamic(
   () => import('../../src/components/commander/ops/RulebookLookupModal'),
@@ -1715,6 +1719,7 @@ export default function FloorCalls() {
           </button>
         </div>
       )}
+      <FloorQuickJumpBar />
     </CommanderLayout>
   );
 }

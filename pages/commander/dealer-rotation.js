@@ -27,6 +27,7 @@ const SkeletonDark = dynamic(() => import('../../src/components/ui/SkeletonDark'
 const PushStringPanel = dynamic(() => import('../../src/components/commander/dealers/PushStringPanel'), { ssr: false });
 const DealerFairnessOptimizerPanel = dynamic(() => import('../../src/components/commander/dealers/DealerFairnessOptimizerPanel'), { ssr: false });
 const DealerRotationModals = dynamic(() => import('../../src/components/commander/dealers/DealerRotationModals'), { ssr: false });
+const FloorQuickJumpBar = dynamic(() => import('../../src/components/commander/floor/FloorQuickJumpBar'), { ssr: false });
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -1907,6 +1908,7 @@ export default function DealerRotation() {
           </button>
         </div>
       )}
+      <FloorQuickJumpBar tables={tables} />
     </CommanderLayout>
   );
 }

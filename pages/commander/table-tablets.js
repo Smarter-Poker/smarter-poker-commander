@@ -41,6 +41,10 @@ const TableTabletModals = dynamic(
     () => import('../../src/components/commander/tablets/TableTabletModals'),
     { ssr: false }
 );
+const FloorQuickJumpBar = dynamic(
+    () => import('../../src/components/commander/floor/FloorQuickJumpBar'),
+    { ssr: false }
+);
 const TabletFleetPanels = dynamic(
     () => import('../../src/components/commander/tablets/TabletFleetPanels'),
     { ssr: false }
@@ -2474,6 +2478,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                 />
             )}
 
+      <FloorQuickJumpBar tables={tables} />
       <ConfirmDialog />
     </CommanderLayout>
     );

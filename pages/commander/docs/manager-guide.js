@@ -113,11 +113,12 @@ const GUIDE_SECTIONS = [
       {
         title: 'Needs Attention, Phone Alerts, SMS Escalation And Floor Permissions',
         steps: [
-          'Settings, Waitlist & Floor, Needs Attention Alerts: Turn Push Due, Table Tablets, Clocks Running, Urgent Call Phone Alerts, SMS Fallback On Escalation And Delegate Escalations To On-Duty Managers First On Or Off For This Room',
+          'Settings, Waitlist & Floor, Needs Attention Alerts: Turn Push Due, Table Tablets, Clocks Running, Overdue Seat Holds & Meal Breaks (Configurable Pickup Minutes), Overdue Chip Fill SLA Minutes, Urgent Call Phone Alerts, SMS Fallback On Escalation And Delegate Escalations To On-Duty Managers First On Or Off For This Room',
           'Floor Calls, Dealer Coverage, Open Maintenance Issues And Must-Move Surface Automatically. Run Test Floor Readiness From Settings Or Table Tablets Before Opening To Verify API Latency, Realtime WebSocket, Web Push And Paired Tablet Health In 10 Seconds',
           'Urgent Call Phone Alerts Page On-Shift Floor Staff After 1 Minute And Escalate After 3 Minutes (To Clocked-In Managers First Before Off-Shift Owners, With Optional SMS Fallback If No Push Reaches Anyone). Staff Can Set Personal Quiet Hours On Floor Calls',
           'Use Floor Role Permissions In Settings To Customize Which Floor Actions Brush / Runner, Floor Lead, Dual-Rate And Manager Roles Can Perform',
-          'Revoke Or Reassign A Single Lost Or Broken Tablet On Table Tablets Without Disconnecting The Rest Of The Room',
+          'Send Silent Floor-To-Table Directives With Dealer Acknowledge, Ping Any Tablet To Flash Its Screen, Or Revoke / Reassign A Single Lost Or Broken Tablet On Table Tablets With Immediate Re-Pair Recovery',
+          'Launch Pit Boss Wallboard Directly From Tables, Floor Map Or TV Displays (With Compact / Standard / Large Density And Loud-Room Urgent Visual Flash), Or Print An Offline-Cached Emergency Pit Sheet Anytime',
         ],
         tip: 'Staff Only Receive Phone Alerts After Tapping Get Phone Alerts On Floor Calls On Their Own Phone (iPhones Require Adding The Site To The Home Screen First).',
       },
@@ -133,7 +134,7 @@ const GUIDE_SECTIONS = [
         title: 'Floor Shift Report, Table History Export And Closing',
         steps: [
           'Staff Activity, Floor Shift Report: Calls, Time To Claim And Resolve, Dealer Pushes On Time, Per-Dealer Breakdown, 4-Week Same-Weekday Trends, Must-Move Fill Times And Occupancy By Hour, With CSV And Print Export',
-          'Table History Shows Everything That Happened At One Table In Time Order (Games, Dealers, Calls, Holds, Moves, Maintenance And Sessions) With One-Click CSV And Printable Dispute Export',
+          'Table History Shows Everything That Happened At One Table In Time Order (Games, Dealers, Calls, Holds, Moves, Maintenance And Sessions) With One-Click CSV And Printable Dispute Export; Unified Floor Audit Filters Across All Staff, Tables And Floor Actions With CSV Export',
           'Open Room Wizard Verifies Presets, Tablets And Clocked-In Certified Dealers; Close Day Lists Everything Still Open Before The Room Closes',
         ],
       },

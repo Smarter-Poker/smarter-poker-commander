@@ -42,6 +42,10 @@ const TableChangeTransferModal = dynamic(
   () => import('../../src/components/commander/mustmove/TableChangeTransferModal'),
   { ssr: false }
 );
+const FloorQuickJumpBar = dynamic(
+  () => import('../../src/components/commander/floor/FloorQuickJumpBar'),
+  { ssr: false }
+);
 
 const GAME_LABELS = {
   nlh: 'NLH', plo: 'PLO', plo5: 'PLO5', plo8: 'PLO8', o8: 'O8',
@@ -1957,6 +1961,7 @@ export default function MustMoveManager() {
           onInterrupted={(entry) => writeRecovery.recordInterrupted(entry)}
         />
       )}
+      <FloorQuickJumpBar />
       <ConfirmDialog />
     </CommanderLayout>
   );
