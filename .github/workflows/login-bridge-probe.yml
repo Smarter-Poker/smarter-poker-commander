@@ -452,6 +452,22 @@ jobs:
           if [ -n "$line" ]; then echo "::notice title=Business date::${line}"; fi
           if [ "$status" -ne 0 ]; then echo "### Business date: FAILED. ${line}" >> "$GITHUB_STEP_SUMMARY"; exit "$status"; fi
           echo "### Business date: PASSED. ${line}" >> "$GITHUB_STEP_SUMMARY"
+      # 2026-12-11: tests/e2e/commander-full-lifecycle.spec.ts (public and kiosk
+      # pages render, /api/health and the public embed/snapshot feeds answer
+      # with zero PII) existed but ran nowhere. It needs the live backend, so
+      # it runs here against production. Signed out, GET only.
+      - name: Playwright - public pages and public feeds (signed out, zero PII)
+        id: public_lifecycle
+        if: ${{ !cancelled() }}
+        env:
+          CI: '1'
+          PLAYWRIGHT_BASE_URL: https://commander.smarter.poker
+          BASE_URL: https://commander.smarter.poker
+        run: |
+          npx playwright test tests/e2e/commander-full-lifecycle.spec.ts --project=chromium --retries=1 --reporter=line 2>&1 | tee public-lifecycle.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then echo "### Public pages and feeds: FAILED" >> "$GITHUB_STEP_SUMMARY"; exit "$status"; fi
+          echo "### Public pages and feeds: PASSED" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload traces on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

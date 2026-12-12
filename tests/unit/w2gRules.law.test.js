@@ -35,7 +35,26 @@ describe('poker tournaments', () => {
     expect(BACKUP_WITHHOLDING_RATE).toBe(0.24);
     expect(backupWithholdingBase('tournament_win', 25000, 24450)).toBe(25000);
     expect(backupWithholdingAmount('tournament_win', 25000, 24450)).toBe(6000);
-    expect(evaluateW2GTournamentPayout({ grossPayout: 25000, buyIn: 550 }).backup_withholding_usd).toBe(6000);
+    expect(evaluateW2GTournamentPayout({ grossPayout: 25000, buyIn: 550, tinStatus: 'refused' }).backup_withholding_usd).toBe(6000);
+  });
+
+  // r3 sweep 2026-12-11: the payout evaluator assumed "no TIN" when nothing was
+  // recorded, so the regulatory packet stated 24% withheld for every winner.
+  it('withhold nothing on an unrecorded or furnished TIN, and show what a refusal would take', () => {
+    const unrecorded = evaluateW2GTournamentPayout({ grossPayout: 25000, buyIn: 550 });
+    expect(unrecorded.tin_status).toBe('unrecorded');
+    expect(unrecorded.backup_withholding_usd).toBe(0);
+    expect(unrecorded.backup_withholding_rate).toBe(0);
+    expect(unrecorded.backup_withholding_if_refused_usd).toBe(6000);
+    const onFile = evaluateW2GTournamentPayout({ grossPayout: 25000, buyIn: 550, tinStatus: 'on_file' });
+    expect(onFile.tin_status).toBe('on_file');
+    expect(onFile.backup_withholding_usd).toBe(0);
+    const refused = evaluateW2GTournamentPayout({ grossPayout: 25000, buyIn: 550, tinStatus: 'refused' });
+    expect(refused.backup_withholding_rate).toBe(0.24);
+    expect(refused.backup_withholding_usd).toBe(6000);
+    const belowThreshold = evaluateW2GTournamentPayout({ grossPayout: 3000, buyIn: 100, tinStatus: 'refused' });
+    expect(belowThreshold.backup_withholding_usd).toBe(0);
+    expect(belowThreshold.backup_withholding_if_refused_usd).toBe(0);
   });
 });
 

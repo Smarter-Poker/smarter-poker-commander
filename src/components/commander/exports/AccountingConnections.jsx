@@ -15,8 +15,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import { Link2, Loader2, Send, Unlink, X, ListTree } from 'lucide-react';
 import LoadError from '../shared/LoadError';
-import { useConfirmAction } from '../shared/ConfirmModal';
 import { SatinDialog } from '../shared/Satin';
+import { useConfirmAction } from '../shared/ConfirmModal';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../../lib/commander/apiShape';
 import { formatDateKey } from '../../../lib/commander/businessDate';
@@ -134,7 +134,7 @@ function MapAccountsDialog({ provider, label, venueId, onClose, onSaved }) {
 
   return (
     <SatinDialog
-      id="accounting-map-accounts"
+      id="accounting-account-map"
       open
       onDismiss={() => { if (!saving) onClose(); }}
       labelledBy={titleId}

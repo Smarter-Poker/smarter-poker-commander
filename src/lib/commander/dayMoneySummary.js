@@ -10,7 +10,7 @@
  * Server only. Throws the first query error, as listCloses always did.
  */
 import { businessDayRange } from './businessDate';
-import { buildCageZReport, openingBankForDay, readCageTransactions, roundMoney } from './cageReport';
+import { buildCageZReport, openingBankForDay, readCageTransactions, readSnapshotRows, roundMoney } from './cageReport';
 import { tournamentMoney, TOURNAMENT_MONEY_COLUMNS, TOURNAMENT_ENTRY_MONEY_COLUMNS } from './tournamentMoney';
 import { isCompAwardReversal } from './compVoids';
 
@@ -32,13 +32,16 @@ export async function computeDayMoneySummary(supabase, venueId, dateKey, { timeZ
       .gte('scheduled_start', range.start)
       .lt('scheduled_start', range.end)
       .limit(100),
-    supabase
+    // Every comp of the day, 500 a page (r3 sweep 2026-12-11): one .limit(2000)
+    // request was cut to 1,000 rows by PostgREST, so Close Day and posted
+    // accounting journals silently undercounted Comps Awarded on a busy day.
+    readSnapshotRows(() => supabase
       .from('commander_member_comp_log')
-      .select('type, amount, created_at')
+      .select('id, type, amount, created_at')
       .eq('venue_id', venueId)
       .gte('created_at', range.start)
-      .lt('created_at', range.end)
-      .limit(2000),
+      .lt('created_at', range.end))
+      .then((rows) => ({ data: rows, error: null }), (error) => ({ data: null, error })),
     supabase
       .from('commander_venue_settings')
       .select('room_open, desk_customization')
@@ -70,13 +73,18 @@ export async function computeDayMoneySummary(supabase, venueId, dateKey, { timeZ
   let tournamentsRun = 0;
   if (todayTourneys.length > 0) {
     const tIds = todayTourneys.map((t) => t.id);
-    const { data: entries, error: entriesErr } = await supabase
-      .from('commander_tournament_entries')
-      .select(TOURNAMENT_ENTRY_MONEY_COLUMNS)
-      .in('tournament_id', tIds)
-      .limit(5000);
-    if (entriesErr) throw entriesErr;
-    const tm = tournamentMoney(todayTourneys, entries || []);
+    // Every entry of the day's events, 100 tournament ids and 500 rows a page
+    // (r3 sweep; was one .limit(5000) request that PostgREST cut to 1,000 rows).
+    const entries = [];
+    for (let i = 0; i < tIds.length; i += 100) {
+      const chunk = tIds.slice(i, i + 100);
+      const chunkRows = await readSnapshotRows(() => supabase
+        .from('commander_tournament_entries')
+        .select(TOURNAMENT_ENTRY_MONEY_COLUMNS)
+        .in('tournament_id', chunk));
+      entries.push(...chunkRows);
+    }
+    const tm = tournamentMoney(todayTourneys, entries);
     tournamentEntries = tm.entries;
     tournamentBuyins = tm.prize_pools;
     tournamentFees = tm.fees;

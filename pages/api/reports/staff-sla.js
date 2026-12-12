@@ -16,6 +16,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { addDaysToKey, zonedParts } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -371,9 +372,14 @@ export function computeStaffSlaSummary(scorecards = []) {
  * One source read. A failed read is named in `unavailable` so the screen can
  * say which figures are missing; it is never passed off as an empty result.
  */
-async function readSource(label, unavailable, queryFactory) {
+// `paged` reads the source 1,000 rows a page until done (r3 sweep 2026-12-11):
+// the activity sources were one .limit(5000) request each, which PostgREST
+// cuts to 1,000 rows, so a busy 30-day window scored staff on part of it.
+async function readSource(label, unavailable, queryFactory, { paged = false } = {}) {
   try {
-    const { data, error } = await queryFactory();
+    const { data, error } = paged
+      ? await readAllPages(queryFactory).then((r) => ({ data: r.rows, error: null }), (e) => ({ data: null, error: e }))
+      : await queryFactory();
     if (error) {
       console.error('[reports/staff-sla] source read failed', { source: label, code: error.code, message: error.message });
       unavailable.push(label);
@@ -433,33 +439,29 @@ export default async function handler(req, res) {
           .from('commander_floor_calls')
           .select('id, responded_by, created_at, responded_at, status')
           .eq('venue_id', venueId)
-          .gte('created_at', sinceIso)
-          .limit(5000)
-      ),
+          .gte('created_at', sinceIso),
+        { paged: true }),
       readSource('Dealer Rotations', unavailable, () =>
         sb
           .from('commander_dealer_rotations')
           .select('id, dealer_id, dealer_name, started_at, ended_at')
           .eq('venue_id', venueId)
-          .gte('started_at', sinceIso)
-          .limit(5000)
-      ),
+          .gte('started_at', sinceIso),
+        { paged: true }),
       readSource('Cashier Transactions', unavailable, () =>
         sb
           .from('commander_cash_transactions')
           .select('id, type, processed_by, voided_by, voided_at, created_at')
           .eq('venue_id', venueId)
-          .gte('created_at', sinceIso)
-          .limit(5000)
-      ),
+          .gte('created_at', sinceIso),
+        { paged: true }),
       readSource('Time Clock', unavailable, () =>
         sb
           .from('commander_time_clock')
           .select('id, staff_id, clock_in, clock_out, hours_worked')
           .eq('venue_id', venueId)
-          .gte('clock_in', sinceIso)
-          .limit(5000)
-      ),
+          .gte('clock_in', sinceIso),
+        { paged: true }),
       // commander_staff_shifts.venue_id is text; the day before the window is
       // read too so an overnight shift still finds its scheduled start.
       readSource('Staff Schedule', unavailable, () =>
@@ -467,9 +469,8 @@ export default async function handler(req, res) {
           .from('commander_staff_shifts')
           .select('id, staff_id, shift_date, start_time')
           .eq('venue_id', String(venueId))
-          .gte('shift_date', addDaysToKey(sinceDateKey, -1))
-          .limit(5000)
-      ),
+          .gte('shift_date', addDaysToKey(sinceDateKey, -1)),
+        { paged: true }),
     ]);
 
     // Without the roster there is nobody to score; say so instead of an empty table.
