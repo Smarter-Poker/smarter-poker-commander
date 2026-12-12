@@ -59,11 +59,34 @@ export function comparableHandScore(rawRank) {
   return n <= 10 ? n * 1000000 : n;
 }
 
+const PROOF_PHOTO_TAG_RE = /\[PROOF_PHOTO:([^\]]+)\]/i;
+
 /**
- * Strip legacy internal `[PAID ...]` notes tags before displaying hand
- * descriptions on public TVs or table tablets.
+ * Extract an embedded felt proof photo URL/data-URI from high-hand notes.
+ */
+export function extractProofPhotoTag(text) {
+  if (typeof text !== 'string') return null;
+  const match = text.match(PROOF_PHOTO_TAG_RE);
+  return match && match[1] ? match[1].trim() : null;
+}
+
+/**
+ * Attach or replace a felt proof photo tag inside high-hand notes.
+ */
+export function attachProofPhotoTag(text, photoUrl) {
+  const base = String(text || '').replace(/\s*\[PROOF_PHOTO:[^\]]*\]/gi, '').trim();
+  if (!photoUrl) return base;
+  return base ? `${base} [PROOF_PHOTO:${photoUrl}]` : `[PROOF_PHOTO:${photoUrl}]`;
+}
+
+/**
+ * Strip legacy internal `[PAID ...]` and `[PROOF_PHOTO:...]` notes tags
+ * before displaying hand descriptions on public TVs or table tablets.
  */
 export function stripPaidTag(text) {
   if (typeof text !== 'string') return '';
-  return text.replace(/\s*\[PAID[^\]]*\]/gi, '').trim();
+  return text
+    .replace(/\s*\[PROOF_PHOTO:[^\]]*\]/gi, '')
+    .replace(/\s*\[PAID[^\]]*\]/gi, '')
+    .trim();
 }

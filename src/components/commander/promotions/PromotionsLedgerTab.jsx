@@ -5,11 +5,18 @@
  * Read only (GET /api/commander/promotions/ledger).
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, Loader2, AlertCircle, RefreshCw } from 'lucide-react';
+import dynamic from 'next/dynamic';
+import { Download, Loader2, AlertCircle, RefreshCw, AlertTriangle, Camera, ShieldCheck } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { readJson } from '../../../lib/commander/apiShape';
 import { downloadCsv } from '../../../lib/commander/reportExport';
 import { LEDGER_CSV_HEADERS, ledgerCsvRows } from '../../../lib/commander/promotionsLedger';
+import { SatinButton, SatinPanel } from '../shared/Satin';
+
+const FeltPhotoLightboxModal = dynamic(
+  () => import('./FeltPhotoLightboxModal'),
+  { ssr: false }
+);
 
 function money(n) {
   const v = Number(n) || 0;
@@ -53,6 +60,7 @@ export default function PromotionsLedgerTab({ venueId, today }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [eventFilter, setEventFilter] = useState('all');
+  const [lightboxPhoto, setLightboxPhoto] = useState(null);
 
   useEffect(() => {
     if (today && !from) { setFrom(today); setTo(today); }
@@ -85,6 +93,8 @@ export default function PromotionsLedgerTab({ venueId, today }) {
   const rows = useMemo(() => (data?.rows || []).filter((r) => eventFilter === 'all' || r.event === eventFilter), [data, eventFilter]);
   const shownTotal = rows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
   const r = data?.report;
+  const solvency = r?.solvency || null;
+  const unfiledW2gCount = Number(r?.unfiled_w2g_count || 0);
   const itemizedSince = r?.progressive_itemized_since || '';
   const dropsNotItemized = Boolean(itemizedSince) && from && from < itemizedSince;
 
@@ -186,6 +196,111 @@ export default function PromotionsLedgerTab({ venueId, today }) {
         </section>
       )}
 
+      {solvency && (
+        <SatinPanel as="section" depth="raised" style={{ padding: 14 }} aria-label="Promo Fund Solvency" data-testid="promo-fund-solvency">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+            <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <ShieldCheck size={17} color={solvency.burn_warning ? '#FCA5A5' : '#86DAFF'} aria-hidden="true" />
+              Promo Fund Solvency And Burn Rate
+            </h2>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span
+                data-testid="solvency-status-pill"
+                style={{
+                  fontSize: 12,
+                  fontWeight: 700,
+                  padding: '3px 10px',
+                  borderRadius: 999,
+                  background: solvency.burn_warning ? 'rgba(239,68,68,0.18)' : 'rgba(90,169,255,0.15)',
+                  color: solvency.burn_warning ? '#FCA5A5' : '#86DAFF',
+                  border: `1px solid ${solvency.burn_warning ? 'rgba(239,68,68,0.45)' : 'rgba(90,169,255,0.4)'}`,
+                }}
+              >
+                {solvency.status === 'critical'
+                  ? 'Critical Deficit'
+                  : solvency.status === 'deficit'
+                    ? 'Burn Exceeds Drops'
+                    : solvency.status === 'watch'
+                      ? 'Watch Burn Rate'
+                      : 'Healthy Solvency'}
+              </span>
+              {unfiledW2gCount > 0 && (
+                <span
+                  data-testid="unfiled-w2g-summary-badge"
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 700,
+                    padding: '3px 10px',
+                    borderRadius: 999,
+                    background: 'rgba(239,68,68,0.18)',
+                    color: '#FCA5A5',
+                    border: '1px solid rgba(239,68,68,0.45)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                  }}
+                >
+                  <AlertTriangle size={13} aria-hidden="true" />
+                  {`${unfiledW2gCount} Unfiled W-2G`}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
+            <div style={{ boxShadow: 'var(--sd-row-depth)', borderRadius: 10, padding: '10px 12px', background: '#0A182999' }}>
+              <div style={{ fontSize: 12, color: 'var(--sd-silver)' }}>Drops Collected</div>
+              <div className="tabular-nums" style={{ fontSize: 18, fontWeight: 700 }}>{money(solvency.drops_collected)}</div>
+              <div style={{ fontSize: 11, color: 'var(--sd-silver)' }}>Selected Window</div>
+            </div>
+            <div style={{ boxShadow: 'var(--sd-row-depth)', borderRadius: 10, padding: '10px 12px', background: '#0A182999' }}>
+              <div style={{ fontSize: 12, color: 'var(--sd-silver)' }}>Total Promo Payouts</div>
+              <div className="tabular-nums" style={{ fontSize: 18, fontWeight: 700 }}>{money(solvency.total_payouts)}</div>
+              <div style={{ fontSize: 11, color: 'var(--sd-silver)' }}>Jackpots, High Hands, Awards</div>
+            </div>
+            <div style={{ boxShadow: 'var(--sd-row-depth)', borderRadius: 10, padding: '10px 12px', background: '#0A182999' }}>
+              <div style={{ fontSize: 12, color: 'var(--sd-silver)' }}>Net Fund Flow</div>
+              <div className="tabular-nums" style={{ fontSize: 18, fontWeight: 700, color: solvency.net_flow < 0 ? '#FCA5A5' : '#86DAFF' }}>
+                {`${solvency.net_flow < 0 ? '-' : '+'}${money(Math.abs(solvency.net_flow))}`}
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--sd-silver)' }}>Drops Minus Payouts</div>
+            </div>
+            <div style={{ boxShadow: 'var(--sd-row-depth)', borderRadius: 10, padding: '10px 12px', background: '#0A182999' }}>
+              <div style={{ fontSize: 12, color: 'var(--sd-silver)' }}>Reserve Ratio</div>
+              <div className="tabular-nums" style={{ fontSize: 18, fontWeight: 700 }}>
+                {solvency.reserve_ratio === null ? 'N/A' : `${solvency.reserve_ratio}x`}
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--sd-silver)' }}>
+                {solvency.burn_rate_pct === null ? 'No Drops Recorded' : `Burn Rate: ${solvency.burn_rate_pct}%`}
+              </div>
+            </div>
+          </div>
+
+          {solvency.burn_warning && (
+            <p
+              role="alert"
+              data-testid="solvency-burn-warning"
+              style={{
+                margin: '10px 0 0',
+                padding: '8px 12px',
+                borderRadius: 8,
+                background: 'rgba(239,68,68,0.14)',
+                border: '1px solid rgba(239,68,68,0.4)',
+                fontSize: 12,
+                fontWeight: 600,
+                color: '#FCA5A5',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <AlertTriangle size={15} aria-hidden="true" />
+              {solvency.warning_message || 'Burn Rate Alert: Promotion Payouts Exceed Jackpot Drops In This Window.'}
+            </p>
+          )}
+        </SatinPanel>
+      )}
+
       <section style={panel} aria-label="Ledger">
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
           <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Ledger</h2>
@@ -205,6 +320,7 @@ export default function PromotionsLedgerTab({ venueId, today }) {
                   <th style={{ padding: '6px 8px' }}>Player</th>
                   <th style={{ padding: '6px 8px', textAlign: 'right' }}>Amount</th>
                   <th style={{ padding: '6px 8px' }}>By</th>
+                  <th style={{ padding: '6px 8px' }}>Compliance</th>
                 </tr>
               </thead>
               <tbody>
@@ -221,6 +337,53 @@ export default function PromotionsLedgerTab({ venueId, today }) {
                     <td style={{ padding: '6px 8px' }}>{row.player}</td>
                     <td className="tabular-nums" style={{ padding: '6px 8px', textAlign: 'right' }}>{money(row.amount)}</td>
                     <td style={{ padding: '6px 8px' }}>{row.by}</td>
+                    <td style={{ padding: '6px 8px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        {row.w2g_unfiled && (
+                          <span
+                            data-testid="unfiled-w2g-badge"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              padding: '2px 8px',
+                              borderRadius: 999,
+                              fontSize: 11,
+                              fontWeight: 700,
+                              background: 'rgba(239,68,68,0.18)',
+                              color: '#FCA5A5',
+                              border: '1px solid rgba(239,68,68,0.45)',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            <AlertTriangle size={12} aria-hidden="true" />
+                            Unfiled W-2G
+                          </span>
+                        )}
+                        {row.proof_photo_url && (
+                          <SatinButton
+                            variant="ghost"
+                            size="sm"
+                            data-testid="ledger-photo-thumb"
+                            aria-label={`View Felt Photo For ${row.player || row.source || 'Entry'}`}
+                            onClick={() => setLightboxPhoto({
+                              url: row.proof_photo_url,
+                              title: `Felt Photo Proof - ${row.player || row.source}`,
+                              subtitle: `${row.event} | ${money(row.amount)}`,
+                            })}
+                            className="min-h-[36px] px-2 text-xs inline-flex items-center gap-1.5"
+                          >
+                            <img
+                              src={row.proof_photo_url}
+                              alt="Felt Proof"
+                              style={{ width: 24, height: 18, objectFit: 'cover', borderRadius: 4 }}
+                            />
+                            <Camera size={13} aria-hidden="true" />
+                            Photo
+                          </SatinButton>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -228,6 +391,16 @@ export default function PromotionsLedgerTab({ venueId, today }) {
           </div>
         )}
       </section>
+
+      {lightboxPhoto && (
+        <FeltPhotoLightboxModal
+          open={Boolean(lightboxPhoto)}
+          photoUrl={lightboxPhoto.url}
+          title={lightboxPhoto.title}
+          subtitle={lightboxPhoto.subtitle}
+          onClose={() => setLightboxPhoto(null)}
+        />
+      )}
     </div>
   );
 }

@@ -86,23 +86,30 @@ describe('promotionRoles table', () => {
     expect(canDo({ role: 'Floor' }, 'highhand.verify')).toBe(true);
   });
 
-  it('keeps the lists the routes enforced on 2026-12-11', () => {
-    expect(rolesFor('award.pay')).toEqual(['owner', 'manager']);
+  it('keeps the lists the routes enforce in the role matrix', () => {
+    expect(rolesFor('award.pay')).toEqual(['owner', 'manager', 'admin']);
     expect(rolesFor('drawing.draw')).toEqual(['owner', 'manager', 'admin']);
+    expect(rolesFor('drawing.pay')).toEqual(['owner', 'manager', 'admin']);
     expect(rolesFor('drawing.view')).toEqual(['owner', 'manager', 'admin', 'dualrate', 'floor', 'cashier']);
     expect(rolesFor('highhand.edit')).toEqual(['owner', 'manager', 'admin', 'dualrate', 'floor']);
     expect(rolesFor('highhand.view')).toEqual(['owner', 'manager', 'admin', 'dualrate', 'floor', 'brush']);
     expect(rolesFor('comp.void')).toEqual(['owner', 'manager', 'dualrate']);
     expect(rolesFor('leaderboard.entries')).toEqual(['owner', 'manager']);
     expect(rolesFor('jackpot.ledger_post')).toEqual(['owner', 'manager', 'admin']);
+    expect(rolesFor('promo.dual_custody_approve')).toEqual(['owner', 'manager', 'admin', 'dualrate', 'cashier']);
   });
 
-  it('refuses floor and admin the money actions, and unknown actions', () => {
-    for (const a of ['award.record', 'award.approve', 'award.pay', 'award.void', 'highhand.pay', 'highhand.void', 'highhand.delete', 'highhand.close_period', 'highhand.rollover', 'jackpot.payout', 'drawing.pay']) {
+  it('refuses floor all money actions and leaderboard writes, allows admin on drawing and award payouts, and refuses unknown actions', () => {
+    for (const a of ['award.record', 'award.approve', 'award.pay', 'award.void', 'highhand.pay', 'highhand.void', 'highhand.delete', 'highhand.close_period', 'highhand.rollover', 'jackpot.payout', 'drawing.pay', 'leaderboard.entries']) {
       expect(canDo('floor', a), a).toBe(false);
-      expect(canDo('admin', a), a).toBe(false);
       expect(canDo('manager', a), a).toBe(true);
     }
+    for (const a of ['award.record', 'award.approve', 'award.void', 'highhand.pay', 'highhand.void', 'highhand.delete', 'highhand.close_period', 'highhand.rollover', 'jackpot.payout', 'leaderboard.entries']) {
+      expect(canDo('admin', a), a).toBe(false);
+    }
+    expect(canDo('admin', 'drawing.draw')).toBe(true);
+    expect(canDo('admin', 'drawing.pay')).toBe(true);
+    expect(canDo('admin', 'award.pay')).toBe(true);
     expect(canDo('owner', 'no.such.action')).toBe(false);
     expect(canDo('', 'award.pay')).toBe(false);
   });
