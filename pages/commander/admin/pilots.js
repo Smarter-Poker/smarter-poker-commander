@@ -21,6 +21,7 @@ import {
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import LoadError from '../../../src/components/commander/shared/LoadError';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { getToken, getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { busEmit } from '../../../src/engine/EventBus';
@@ -331,14 +332,15 @@ export default function PilotVenuesPage() {
             <Plus className="w-4 h-4" />
             Add Pilot
           </button>
-          <button
-            type="button"
+          <SatinButton
+            variant="danger"
+            size="sm"
             onClick={handleLockAdmin}
-            className="px-3 py-2 rounded-lg bg-[#EF4444]/15 hover:bg-[#EF4444]/25 border border-[#EF4444]/40 text-xs font-semibold text-[#FCA5A5] flex items-center gap-1.5"
+            className="px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
           >
             <Lock className="w-3.5 h-3.5" />
             Lock Admin
-          </button>
+          </SatinButton>
           <PageHelp
             title="Pilot Venues"
             summary="Track Each Pilot Venue Against The Success Criteria: Uptime, Tickets Per Week, Staff Satisfaction And Player Adoption. Add A Pilot To Start Tracking It."
@@ -828,15 +830,16 @@ function PilotDetailModal({ pilot, onClose, onUpdated, requestConfirm }) {
           </div>
 
           <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#445E77]">
-            <button
-              type="button"
+            <SatinButton
+              variant="danger"
+              size="sm"
               onClick={handleDelete}
               disabled={deleting || saving}
-              className="px-3.5 py-2 rounded-lg bg-[#EF4444]/15 hover:bg-[#EF4444]/25 border border-[#EF4444]/40 text-[#FCA5A5] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+              className="px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
             >
               {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
               Delete Pilot
-            </button>
+            </SatinButton>
             <div className="flex gap-2">
               <button type="button" onClick={onClose} className="cmd-btn text-sm">Cancel</button>
               <button
