@@ -19,6 +19,7 @@ import {
   buildWinBackCampaign,
 } from '../../../src/lib/commander/roomEconomics';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessPermission, hasPermission, hasRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 
@@ -202,28 +203,28 @@ async function handleGetRoomEconomics(req, res, sb, { venueId, timeZone, todayKe
     return res.status(400).json({ success: false, error: 'Invalid Win-Back Parameters' });
   }
 
+  const paged = (build) => readAllPages(build, { maxRows: 50000 })
+    .then(({ rows }) => ({ data: rows, error: null }), (error) => ({ data: null, error }));
   const [gamesRes, cashRes, dealersRes, membersRes] = await Promise.all([
     sb
       .from('commander_games')
       .select('id, venue_id, table_id, game_type, stakes, status, current_players, max_players, started_at, settings')
       .eq('venue_id', venueId)
       .in('status', ['running', 'waiting']),
-    sb
+    paged(() => sb
       .from('commander_cash_transactions')
       .select('id, venue_id, type, amount, voided_at, created_at')
       .eq('venue_id', venueId)
-      .gte('created_at', todayStartIso)
-      .limit(5000),
+      .gte('created_at', todayStartIso)),
     sb
       .from('commander_dealers')
       .select('id, venue_id, name, current_status, is_active')
       .eq('venue_id', venueId)
       .neq('is_active', false),
-    sb
+    paged(() => sb
       .from('commander_members')
       .select('id, venue_id, first_name, last_name, membership_status, membership_active, membership_tier, total_hours_played, total_visits, last_visit, notes')
-      .eq('venue_id', venueId)
-      .limit(5000),
+      .eq('venue_id', venueId)),
   ]);
 
   if (gamesRes.error) {
@@ -316,11 +317,13 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
   // staff page already defines; the campaign now needs the one it uses.
   const needed = issueComps && compOfferUsd > 0 ? 'issue_comps' : 'send_notifications';
   if (denyUnlessPermission(res, staff, needed, 'Queueing A Win-Back Campaign')) return;
-  const { data: membersData, error: membersErr } = await sb
-    .from('commander_members')
-    .select('id, venue_id, first_name, last_name, membership_status, membership_active, membership_tier, total_hours_played, total_visits, last_visit, notes, comp_balance, comp_lifetime_earned')
-    .eq('venue_id', venueId)
-    .limit(5000);
+  const { data: membersData, error: membersErr } = await readAllPages(
+    () => sb
+      .from('commander_members')
+      .select('id, venue_id, first_name, last_name, membership_status, membership_active, membership_tier, total_hours_played, total_visits, last_visit, notes, comp_balance, comp_lifetime_earned')
+      .eq('venue_id', venueId),
+    { maxRows: 50000 }
+  ).then(({ rows }) => ({ data: rows, error: null }), (error) => ({ data: null, error }));
 
   if (membersErr) {
     console.error('[analytics/room-economics] Members fetch for campaign failed:', membersErr.message || membersErr);
@@ -341,13 +344,15 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
   const campaignKey = `${venueId}:${todayKey}`;
 
   // Idempotency: check which members already received a win-back comp for this campaignKey today.
-  const { data: existingTx, error: existingErr } = await sb
-    .from('commander_comp_transactions')
-    .select('metadata')
-    .eq('venue_id', venueId)
-    .eq('source_type', 'win_back_campaign')
-    .eq('source_id', campaignKey)
-    .limit(5000);
+  const { data: existingTx, error: existingErr } = await readAllPages(
+    () => sb
+      .from('commander_comp_transactions')
+      .select('id, metadata')
+      .eq('venue_id', venueId)
+      .eq('source_type', 'win_back_campaign')
+      .eq('source_id', campaignKey),
+    { maxRows: 50000 }
+  ).then(({ rows }) => ({ data: rows, error: null }), (error) => ({ data: null, error }));
   if (existingErr) {
     console.error('[analytics/room-economics] Existing win-back check failed:', existingErr.message || existingErr);
     return res.status(500).json({ success: false, error: 'Database Error' });

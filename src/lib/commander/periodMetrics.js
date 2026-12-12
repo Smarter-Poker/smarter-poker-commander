@@ -4,6 +4,10 @@
  * owner email compute the same week with the same code.
  */
 import { tournamentMoney, TOURNAMENT_MONEY_COLUMNS, TOURNAMENT_ENTRY_MONEY_COLUMNS } from './tournamentMoney';
+import { readAllPages } from './pagedRead';
+
+const PERIOD_METRICS_ROW_CAP = 50000;
+const TOURNAMENT_ID_CHUNK = 100;
 
 function round1(n) {
   return Math.round((Number(n) || 0) * 10) / 10;
@@ -84,72 +88,83 @@ export async function computePeriodMetrics(supabase, venueId, startIso, endIso) 
   // players and 0 table-open hours. Table hours now also come from the games
   // that ran (open time per table, merged), and cash players also from desk
   // seatings in the window. Seat hours stay billed seat time.
-  const [tournamentsRes, sessionsRes, cashierRes, gamesRes, tablesRes, seatedRes] = await Promise.all([
-    supabase
-      .from('commander_tournaments')
-      .select(`${TOURNAMENT_MONEY_COLUMNS}, actual_prizepool, guaranteed_pool`)
-      .eq('venue_id', venueId)
-      .gte('scheduled_start', startIso)
-      .lte('scheduled_start', endIso)
-      .limit(5000),
-    supabase
-      .from('commander_table_sessions')
-      .select('id, table_number, member_id, player_name, started_at, ended_at, status')
-      .eq('venue_id', venueId)
-      .gte('started_at', startIso)
-      .lte('started_at', endIso)
-      .limit(5000),
-    supabase
-      .from('commander_cash_transactions')
-      .select('id, type, amount, payment_method, voided_at')
-      .eq('venue_id', venueId)
-      .gte('created_at', startIso)
-      .lte('created_at', endIso)
-      .limit(5000),
-    supabase
-      .from('commander_games')
-      .select('id, table_id, status, started_at, created_at, closed_at')
-      .eq('venue_id', venueId)
-      .lte('created_at', endIso)
-      .or(`closed_at.is.null,closed_at.gte.${startIso}`)
-      .limit(5000),
+  const [tournamentsRead, sessionsRead, cashierRead, gamesRead, tablesRes, seatedRead] = await Promise.all([
+    readAllPages(
+      () => supabase
+        .from('commander_tournaments')
+        .select(`${TOURNAMENT_MONEY_COLUMNS}, actual_prizepool, guaranteed_pool`)
+        .eq('venue_id', venueId)
+        .gte('scheduled_start', startIso)
+        .lte('scheduled_start', endIso),
+      { maxRows: PERIOD_METRICS_ROW_CAP }
+    ),
+    readAllPages(
+      () => supabase
+        .from('commander_table_sessions')
+        .select('id, table_number, member_id, player_name, started_at, ended_at, status')
+        .eq('venue_id', venueId)
+        .gte('started_at', startIso)
+        .lte('started_at', endIso),
+      { maxRows: PERIOD_METRICS_ROW_CAP }
+    ),
+    readAllPages(
+      () => supabase
+        .from('commander_cash_transactions')
+        .select('id, type, amount, payment_method, voided_at')
+        .eq('venue_id', venueId)
+        .gte('created_at', startIso)
+        .lte('created_at', endIso),
+      { maxRows: PERIOD_METRICS_ROW_CAP }
+    ),
+    readAllPages(
+      () => supabase
+        .from('commander_games')
+        .select('id, table_id, status, started_at, created_at, closed_at')
+        .eq('venue_id', venueId)
+        .lte('created_at', endIso)
+        .or(`closed_at.is.null,closed_at.gte.${startIso}`),
+      { maxRows: PERIOD_METRICS_ROW_CAP }
+    ),
     supabase
       .from('commander_tables')
       .select('id, table_number')
       .eq('venue_id', venueId)
       .limit(1000),
-    supabase
-      .from('commander_waitlist')
-      .select('id, player_id, player_name, seated_at')
-      .eq('venue_id', venueId)
-      .gte('seated_at', startIso)
-      .lte('seated_at', endIso)
-      .limit(5000),
+    readAllPages(
+      () => supabase
+        .from('commander_waitlist')
+        .select('id, player_id, player_name, seated_at')
+        .eq('venue_id', venueId)
+        .gte('seated_at', startIso)
+        .lte('seated_at', endIso),
+      { maxRows: PERIOD_METRICS_ROW_CAP }
+    ),
   ]);
 
-  if (tournamentsRes.error) throw tournamentsRes.error;
-  if (sessionsRes.error) throw sessionsRes.error;
-  if (cashierRes.error) throw cashierRes.error;
-  if (gamesRes.error) throw gamesRes.error;
   if (tablesRes.error) throw tablesRes.error;
-  if (seatedRes.error) throw seatedRes.error;
 
-  const tournaments = tournamentsRes.data || [];
-  const sessions = sessionsRes.data || [];
-  const cashTxns = cashierRes.data || [];
+  const tournaments = tournamentsRead.rows || [];
+  const sessions = sessionsRead.rows || [];
+  const cashTxns = cashierRead.rows || [];
+  const games = gamesRead.rows || [];
+  const seated = seatedRead.rows || [];
 
 
-  // Batch tournament entries query (no N+1)
+  // Batch tournament entries query (chunked 100 ids, paged past 1,000-row cap)
   const tournamentIds = tournaments.map((t) => t.id).filter(Boolean);
   let entries = [];
   if (tournamentIds.length > 0) {
-    const { data: entryRows, error: entriesErr } = await supabase
-      .from('commander_tournament_entries')
-      .select(TOURNAMENT_ENTRY_MONEY_COLUMNS)
-      .in('tournament_id', tournamentIds)
-      .limit(5000);
-    if (entriesErr) throw entriesErr;
-    entries = entryRows || [];
+    for (let i = 0; i < tournamentIds.length; i += TOURNAMENT_ID_CHUNK) {
+      const chunk = tournamentIds.slice(i, i + TOURNAMENT_ID_CHUNK);
+      const { rows: entryRows } = await readAllPages(
+        () => supabase
+          .from('commander_tournament_entries')
+          .select(TOURNAMENT_ENTRY_MONEY_COLUMNS)
+          .in('tournament_id', chunk),
+        { maxRows: PERIOD_METRICS_ROW_CAP }
+      );
+      entries.push(...entryRows);
+    }
   }
 
   // One shared rule for tournament money (src/lib/commander/tournamentMoney.js).
@@ -189,13 +204,13 @@ export async function computePeriodMetrics(supabase, venueId, startIso, endIso) 
   });
 
   // Desk seatings (untimed seats) count as cash players.
-  (seatedRes.data || []).forEach((w) => {
+  seated.forEach((w) => {
     if (w.player_name) cashPlayerKeys.add(`n:${String(w.player_name).toLowerCase()}`);
     else if (w.player_id) cashPlayerKeys.add(`u:${w.player_id}`);
   });
 
   // Games that ran count as table-open time, merged with timed sessions.
-  for (const iv of gamesAsTableIntervals(gamesRes.data, tablesRes.data, windowStartMs, windowEndMs)) {
+  for (const iv of gamesAsTableIntervals(games, tablesRes.data, windowStartMs, windowEndMs)) {
     const tKey = String(iv.table_number);
     if (!intervalsByTable.has(tKey)) intervalsByTable.set(tKey, []);
     intervalsByTable.get(tKey).push([new Date(iv.started_at).getTime(), new Date(iv.ended_at).getTime()]);

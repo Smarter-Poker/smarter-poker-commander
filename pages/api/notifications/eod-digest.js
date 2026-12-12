@@ -13,7 +13,8 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { sendSMS, isTwilioConfigured } from '../../../src/lib/commander/twilio';
 import { normalizePhoneNumber } from '../../../src/lib/commander/notifications';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
@@ -97,28 +98,32 @@ export function formatEodDigestText(summary = {}, meta = {}) {
   ].join('\n');
 }
 
-async function aggregateVenueDaySummary(supabase, venueId, businessDate, timeZone) {
-  const range = businessDayRange(businessDate, timeZone);
-  const [cashRes, tablesRes, compsRes, tourneysRes] = await Promise.all([
-    supabase
-      .from('commander_cash_transactions')
-      .select('id, type, amount, payment_method, voided_at, created_at')
-      .eq('venue_id', venueId)
-      .gte('created_at', range.start)
-      .lt('created_at', range.end)
-      .limit(2000),
+async function aggregateVenueDaySummary(supabase, venueId, businessDate, timeZone, rolloverHour = 0) {
+  const range = businessDayRange(businessDate, timeZone, rolloverHour);
+  const [cashRead, tablesRes, compsRead, tourneysRes] = await Promise.all([
+    readAllPages(
+      () => supabase
+        .from('commander_cash_transactions')
+        .select('id, type, amount, payment_method, voided_at, created_at')
+        .eq('venue_id', venueId)
+        .gte('created_at', range.start)
+        .lt('created_at', range.end),
+      { maxRows: 50000 }
+    ),
     supabase
       .from('commander_tables')
       .select('id, status, mode')
       .eq('venue_id', venueId)
       .limit(250),
-    supabase
-      .from('commander_member_comp_log')
-      .select('type, amount, created_at')
-      .eq('venue_id', venueId)
-      .gte('created_at', range.start)
-      .lt('created_at', range.end)
-      .limit(2000),
+    readAllPages(
+      () => supabase
+        .from('commander_member_comp_log')
+        .select('id, type, amount, created_at')
+        .eq('venue_id', venueId)
+        .gte('created_at', range.start)
+        .lt('created_at', range.end),
+      { maxRows: 50000 }
+    ),
     supabase
       .from('commander_tournaments')
       .select('id, buyin_fee, current_entries, created_at')
@@ -128,14 +133,10 @@ async function aggregateVenueDaySummary(supabase, venueId, businessDate, timeZon
       .limit(100),
   ]);
 
-  if (cashRes?.error) {
-    console.warn('[eod-digest] cash transactions query warning:', cashRes.error.message || cashRes.error);
-  }
-  if (tablesRes?.error) {
-    console.warn('[eod-digest] tables query warning:', tablesRes.error.message || tablesRes.error);
-  }
+  if (tablesRes?.error) throw tablesRes.error;
+  if (tourneysRes?.error) throw tourneysRes.error;
 
-  const cashRows = Array.isArray(cashRes?.data) ? cashRes.data : [];
+  const cashRows = cashRead.rows || [];
   const activeCash = cashRows.filter(
     (t) => t && !t.voided_at && t.type !== 'void' && t.type !== 'refund'
   );
@@ -164,7 +165,7 @@ async function aggregateVenueDaySummary(supabase, venueId, businessDate, timeZon
     (t) => ['in_use', 'reserved'].includes(t?.status) && t?.mode !== 'inactive'
   ).length;
 
-  const compRows = Array.isArray(compsRes?.data) ? compsRes.data : [];
+  const compRows = compsRead.rows || [];
   const compsRedeemed = roundMoney(
     compRows
       .filter((c) => c && (c.type === 'redeem' || c.type === 'award' || c.type === 'auto_hourly'))
@@ -216,10 +217,10 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
 
     const supabase = getSupabase();
-    const timeZone = await fetchVenueTimeZone(supabase, venueId);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
     const businessDate = body.date && isDateKey(String(body.date))
       ? String(body.date)
-      : businessDateKey(new Date(), timeZone);
+      : businessDateKey(new Date(), timeZone, rolloverHour);
 
     // Fetch venue name and optional saved digest recipients cleanly
     const [venueRes, settingsRes] = await Promise.all([
@@ -263,7 +264,7 @@ export default async function handler(req, res) {
                   (Number(body.summary.total_cash_out ?? body.summary.total_cash_outs ?? 0) || 0)
                 ),
         }
-      : await aggregateVenueDaySummary(supabase, venueId, businessDate, timeZone);
+      : await aggregateVenueDaySummary(supabase, venueId, businessDate, timeZone, rolloverHour);
 
     const digestText = formatEodDigestText(effectiveSummary, { venueName, businessDate });
 

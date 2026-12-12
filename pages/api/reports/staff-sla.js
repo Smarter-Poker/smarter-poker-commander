@@ -14,8 +14,8 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { addDaysToKey, zonedParts } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { addDaysToKey, businessDateKey, businessDayRange, zonedParts } from '../../../src/lib/commander/businessDate';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
@@ -417,13 +417,14 @@ export default async function handler(req, res) {
 
     const rawDays = parseInt(req.query?.days, 10);
     const windowDays = Number.isFinite(rawDays) ? Math.min(365, Math.max(1, rawDays)) : 30;
-    const sinceIso = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000).toISOString();
 
     const sb = getSupabase();
 
     const unavailable = [];
-    const timeZone = await fetchVenueTimeZone(sb, venueId);
-    const sinceDateKey = sinceIso.slice(0, 10);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(sb, venueId);
+    const todayKey = businessDateKey(new Date(), timeZone, rolloverHour);
+    const sinceDateKey = addDaysToKey(todayKey, -(windowDays - 1));
+    const sinceIso = businessDayRange(sinceDateKey, timeZone, rolloverHour).start;
 
     const [staffRows, floorCallRows, rotationRows, cashTableRows, clockRows, scheduleRows] = await Promise.all([
       readSource('Staff Roster', unavailable, () =>
