@@ -10,7 +10,7 @@
  *      recipient preview (PII-stripped), and 1-click audited campaign queue
  *      with an in-app confirmation drawer.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -29,6 +29,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { SatinButton, SatinDialog } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { useCommanderSync } from '../../../lib/commander/useCommanderSync';
 import {
@@ -80,6 +81,7 @@ export default function RoomEconomicsWinBackPanel({
   const [queuing, setQueuing] = useState(false);
   const [queueError, setQueueError] = useState('');
   const [queuedNotice, setQueuedNotice] = useState(null);
+  const queuingRef = useRef(false);
 
   const fetchRoomEconomics = useCallback(
     async (signal) => {
@@ -134,7 +136,8 @@ export default function RoomEconomicsWinBackPanel({
   );
 
   const handleQueueCampaign = async () => {
-    if (!venueId || queuing) return;
+    if (!venueId || queuing || queuingRef.current) return;
+    queuingRef.current = true;
     setQueuing(true);
     setQueueError('');
     try {
@@ -166,6 +169,7 @@ export default function RoomEconomicsWinBackPanel({
     } catch (_err) {
       setQueueError('Unable To Queue VIP Win-Back Campaign');
     } finally {
+      queuingRef.current = false;
       setQueuing(false);
     }
   };
@@ -987,42 +991,32 @@ export default function RoomEconomicsWinBackPanel({
               </button>
             </div>
 
-            {confirmOpen && (
-              <div
-                role="dialog"
-                aria-modal="true"
-                aria-label="Confirm VIP Win-Back Campaign"
-                style={{
-                  background: '#0D192E',
-                  border: '2px solid #1054AE',
-                  borderRadius: 12,
-                  padding: 16,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 12,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <SatinDialog
+              id="room-economics-winback-confirm"
+              open={confirmOpen}
+              onDismiss={() => { if (!queuing) setConfirmOpen(false); }}
+              disableEscape={queuing}
+              labelledBy="room-economics-winback-confirm-title"
+              sheetClassName="w-full max-w-md p-5"
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <ShieldCheck size={18} color="#F2F7FF" />
-                    <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: '#FFFFFF' }}>
+                    <h3 id="room-economics-winback-confirm-title" style={{ margin: 0, fontSize: 14, fontWeight: 700, color: '#FFFFFF' }}>
                       Confirm Audited VIP Win-Back Campaign
                     </h3>
                   </div>
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant="ghost"
+                    size="sm"
                     onClick={() => setConfirmOpen(false)}
                     disabled={queuing}
                     aria-label="Close Confirmation Drawer"
-                    style={{
-                      background: 'transparent',
-                      border: 'none',
-                      color: '#BDD0E2',
-                      cursor: 'pointer',
-                    }}
+                    className="min-h-[36px] min-w-[36px] p-1.5"
                   >
                     <X size={16} />
-                  </button>
+                  </SatinButton>
                 </div>
 
                 <p style={{ margin: 0, fontSize: 13, color: '#BDD0E2', lineHeight: 1.45 }}>
@@ -1049,48 +1043,28 @@ export default function RoomEconomicsWinBackPanel({
                 )}
 
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
                     onClick={() => setConfirmOpen(false)}
                     disabled={queuing}
-                    style={{
-                      padding: '8px 14px',
-                      borderRadius: 8,
-                      background: '#132A42',
-                      border: '1px solid #445E77',
-                      color: '#BDD0E2',
-                      fontSize: 12,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                    }}
+                    className="min-h-[40px] px-4 text-xs font-semibold"
                   >
                     Cancel
-                  </button>
-                  <button
-                    type="button"
+                  </SatinButton>
+                  <SatinButton
+                    variant="primary"
+                    size="sm"
                     onClick={handleQueueCampaign}
                     disabled={queuing}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      padding: '8px 16px',
-                      borderRadius: 8,
-                      background: '#0C55C0',
-                      border: '1px solid #1054AE',
-                      color: '#FFFFFF',
-                      fontSize: 12,
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      opacity: queuing ? 0.65 : 1,
-                    }}
+                    className="min-h-[40px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
                   >
                     {queuing ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
                     Confirm & Queue Campaign
-                  </button>
+                  </SatinButton>
                 </div>
               </div>
-            )}
+            </SatinDialog>
           </div>
         )}
       </div>

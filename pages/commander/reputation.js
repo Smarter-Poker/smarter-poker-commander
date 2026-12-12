@@ -15,7 +15,7 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 import { busEmit } from '../../src/engine/EventBus';
 import { broadcastChange, useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -198,33 +198,7 @@ function ReviewDialog({ venueId, lockedPlayer, onClose, onSaved }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const inFlight = useRef(false);
-  const dialogRef = useRef(null);
-  const searchRef = useRef(null);
   const rated = ratedCount(form);
-
-  // Keyboard: Escape closes, Tab stays inside, focus returns to the opener.
-  useEffect(() => {
-    const opener = document.activeElement;
-    const first = searchRef.current || dialogRef.current?.querySelector('[role="radio"][tabindex="0"]');
-    if (first) first.focus();
-    const onKey = (e) => {
-      if (e.key === 'Escape' && !inFlight.current) { e.preventDefault(); onClose(); return; }
-      if (e.key !== 'Tab' || !dialogRef.current) return;
-      const focusable = Array.from(dialogRef.current.querySelectorAll(
-        'button:not([disabled]):not([tabindex="-1"]), input, textarea, [tabindex="0"]'
-      ));
-      if (focusable.length === 0) return;
-      const head = focusable[0];
-      const tail = focusable[focusable.length - 1];
-      if (e.shiftKey && document.activeElement === head) { e.preventDefault(); tail.focus(); }
-      else if (!e.shiftKey && document.activeElement === tail) { e.preventDefault(); head.focus(); }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      if (opener && typeof opener.focus === 'function' && document.contains(opener)) opener.focus();
-    };
-  }, [onClose]);
 
   useEffect(() => {
     if (member || !venueId) return undefined;
@@ -285,17 +259,17 @@ function ReviewDialog({ venueId, lockedPlayer, onClose, onSaved }) {
 
   const name = memberDisplayName(member);
   return (
-    <div
-      className={styles.scrim}
-      onMouseDown={(e) => { if (e.target === e.currentTarget && !inFlight.current) onClose(); }}
+    <SatinDialog
+      id="reputation-review"
+      open
+      onDismiss={() => { if (!inFlight.current) onClose(); }}
+      disableEscape={submitting}
+      labelledBy="reputation-dialog-title"
+      sheetClassName="w-full max-w-[34rem] p-0"
     >
       <form
-        ref={dialogRef}
         onSubmit={submit}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="reputation-dialog-title"
-        className={`cmd-panel ${styles.dialog}`}
+        className={styles.dialog}
       >
         <div className="flex items-center justify-between gap-3">
           <h2 id="reputation-dialog-title" className={styles.dialogTitle}>
@@ -338,8 +312,8 @@ function ReviewDialog({ venueId, lockedPlayer, onClose, onSaved }) {
                 <div className="relative">
                   <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
                   <input
-                    ref={searchRef}
                     type="text"
+                    autoFocus
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="Search By Name, Phone, Or Member Number"
@@ -458,7 +432,7 @@ function ReviewDialog({ venueId, lockedPlayer, onClose, onSaved }) {
           </SatinButton>
         </div>
       </form>
-    </div>
+    </SatinDialog>
   );
 }
 

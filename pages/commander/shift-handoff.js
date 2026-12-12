@@ -24,7 +24,7 @@ import FloorAttention from '../../src/components/commander/floor/FloorAttention'
 import { currentClubOfflineActions, OFFLINE_QUEUE_EVENT } from '../../src/lib/commander/offlineQueue';
 import { useConfirmationClub, CLUB_CHANGED } from '../../src/lib/commander/clubConfirmation';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 
 function extractErrorMessage(json, fallback) {
   if (!json || typeof json !== 'object') return fallback;
@@ -307,15 +307,11 @@ export default function ShiftHandoff() {
     }
   }, [ackModalHandoff, ackPin, acknowledgingId, staff, fetchHandoffs]);
 
-  // Keyboard support for PIN Counter-Signature Modal
+  // Keyboard digit/enter support for PIN Counter-Signature Modal (Escape handled by SatinDialog)
   useEffect(() => {
     if (!ackModalHandoff) return undefined;
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        setAckModalHandoff(null);
-        setAckPin('');
-        setAckPinError('');
-      } else if (e.key >= '0' && e.key <= '9') {
+      if (e.key >= '0' && e.key <= '9') {
         e.preventDefault();
         setAckPinError('');
         setAckPin((prev) => (prev.length < 4 ? prev + e.key : prev));
@@ -1017,82 +1013,80 @@ export default function ShiftHandoff() {
 
       {/* 4-Digit PIN Counter-Signature Modal (SH-P1-2) */}
       {ackModalHandoff && (
-        <div
-          className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-4"
-          onClick={() => { setAckModalHandoff(null); setAckPin(''); setAckPinError(''); }}
+        <SatinDialog
+          id="shift-handoff-pin"
+          open
+          onDismiss={() => { if (!acknowledgingId) { setAckModalHandoff(null); setAckPin(''); setAckPinError(''); } }}
+          disableEscape={Boolean(acknowledgingId)}
+          labelledBy="shift-handoff-pin-title"
+          sheetClassName="w-full max-w-sm p-6 space-y-4 text-center"
         >
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="w-full max-w-sm bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 space-y-4 text-center"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="text-lg font-bold text-white">Incoming Shift PIN Sign-Off</h3>
-            <p className="text-xs text-[#BDD0E2]">
-              Enter Incoming Staff 4-Digit PIN To Counter-Sign Custody Transfer From {ackModalHandoff.outgoing_staff_name}
-            </p>
+          <h3 id="shift-handoff-pin-title" className="text-lg font-bold text-white">Incoming Shift PIN Sign-Off</h3>
+          <p className="text-xs text-[#BDD0E2]">
+            Enter Incoming Staff 4-Digit PIN To Counter-Sign Custody Transfer From {ackModalHandoff.outgoing_staff_name}
+          </p>
 
-            {ackPinError && (
-              <div className="p-2.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#EF4444] font-semibold">
-                {ackPinError}
+          {ackPinError && (
+            <div className="p-2.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#EF4444] font-semibold">
+              {ackPinError}
+            </div>
+          )}
+
+          <div className="flex justify-center gap-3 my-3">
+            {[0, 1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className={`w-12 h-12 rounded-xl border-2 flex items-center justify-center text-xl font-bold ${
+                  ackPin.length > i
+                    ? 'border-[#1054AE] bg-[#0C55C0]/20 text-white'
+                    : 'border-[#445E77] bg-[#040D18] text-[#7F97B0]'
+                }`}
+              >
+                {ackPin[i] ? '*' : ''}
               </div>
-            )}
-
-            <div className="flex justify-center gap-3 my-3">
-              {[0, 1, 2, 3].map((i) => (
-                <div
-                  key={i}
-                  className={`w-12 h-12 rounded-xl border-2 flex items-center justify-center text-xl font-bold ${
-                    ackPin.length > i
-                      ? 'border-[#1054AE] bg-[#0C55C0]/20 text-white'
-                      : 'border-[#445E77] bg-[#040D18] text-[#7F97B0]'
-                  }`}
-                >
-                  {ackPin[i] ? '*' : ''}
-                </div>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-3 gap-2 max-w-[240px] mx-auto">
-              {[1, 2, 3, 4, 5, 6, 7, 8, 9, null, 0, 'del'].map((key, idx) => {
-                if (key === null) return <div key={idx} />;
-                return (
-                  <SatinButton
-                    key={idx}
-                    variant={key === 'del' ? 'ghost' : 'secondary'}
-                    onClick={() => {
-                      setAckPinError('');
-                      if (key === 'del') setAckPin((p) => p.slice(0, -1));
-                      else if (ackPin.length < 4) setAckPin((p) => p + key);
-                    }}
-                    className="py-3 text-lg font-semibold justify-center"
-                  >
-                    {key === 'del' ? 'Del' : key}
-                  </SatinButton>
-                );
-              })}
-            </div>
-
-            <div className="flex gap-2 pt-2">
-              <SatinButton
-                variant="secondary"
-                onClick={() => { setAckModalHandoff(null); setAckPin(''); setAckPinError(''); }}
-                className="flex-1 py-2.5 text-sm font-semibold justify-center"
-              >
-                Cancel
-              </SatinButton>
-              <SatinButton
-                variant="primary"
-                disabled={ackPin.length !== 4 || Boolean(acknowledgingId)}
-                onClick={submitAcknowledgeWithPin}
-                className="flex-1 py-2.5 text-sm font-bold flex items-center justify-center gap-1.5"
-              >
-                {acknowledgingId ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
-                Confirm PIN
-              </SatinButton>
-            </div>
+            ))}
           </div>
-        </div>
+
+          <div className="grid grid-cols-3 gap-2 max-w-[240px] mx-auto">
+            {[1, 2, 3, 4, 5, 6, 7, 8, 9, null, 0, 'del'].map((key, idx) => {
+              if (key === null) return <div key={idx} />;
+              return (
+                <SatinButton
+                  key={idx}
+                  variant={key === 'del' ? 'ghost' : 'secondary'}
+                  onClick={() => {
+                    setAckPinError('');
+                    if (key === 'del') setAckPin((p) => p.slice(0, -1));
+                    else if (ackPin.length < 4) setAckPin((p) => p + key);
+                  }}
+                  className="py-3 text-lg font-semibold justify-center"
+                >
+                  {key === 'del' ? 'Del' : key}
+                </SatinButton>
+              );
+            })}
+          </div>
+
+          <div className="flex gap-2 pt-2">
+            <SatinButton
+              variant="secondary"
+              disabled={Boolean(acknowledgingId)}
+              onClick={() => { setAckModalHandoff(null); setAckPin(''); setAckPinError(''); }}
+              className="flex-1 py-2.5 text-sm font-semibold justify-center"
+            >
+              Cancel
+            </SatinButton>
+            <SatinButton
+              variant="primary"
+              disabled={ackPin.length !== 4 || Boolean(acknowledgingId)}
+              onClick={submitAcknowledgeWithPin}
+              className="flex-1 py-2.5 text-sm font-bold flex items-center justify-center gap-1.5"
+            >
+              {acknowledgingId ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
+              Confirm PIN
+            </SatinButton>
+          </div>
+        </SatinDialog>
       )}
     </CommanderLayout>
   );
