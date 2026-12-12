@@ -20,8 +20,11 @@ import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
 import { addDaysToKey, isDateKey } from '../../../src/lib/commander/businessDate';
-import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
+import useVenueTimeZone, { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
 import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
+import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
+import KpiDrillDownDialog from '../../../src/components/commander/reports/KpiDrillDownDialog';
+import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
 
 const RANGES = [
   { value: 'today', label: 'Today' },
@@ -45,6 +48,7 @@ function fmtHour(h) {
 export default function WaitlistMetrics() {
   useEffect(() => { busEmit.sessionStart('commander-reports-waitlist-metrics'); }, []);
   const router = useRouter();
+  const venueTimeZone = useVenueTimeZone();
   const today = useBusinessToday();
 
   const [report, setReport] = useState(null);
@@ -55,6 +59,8 @@ export default function WaitlistMetrics() {
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [staffChecked, setStaffChecked] = useState(false);
+  const [dataAsOf, setDataAsOf] = useState(null);
+  const [drillDown, setDrillDown] = useState(null);
 
   useEffect(() => {
     if (!router.isReady) return;
@@ -116,6 +122,7 @@ export default function WaitlistMetrics() {
         return;
       }
       setReport({ key, data: apiData(json) });
+      setDataAsOf(new Date().toISOString());
     } catch (err) {
       if (!isCurrent() || err?.name === 'AbortError') return;
       setReport({ key, error: 'Could Not Load Waitlist Metrics' });
@@ -146,6 +153,32 @@ export default function WaitlistMetrics() {
   const rangeLabel = range === 'custom'
     ? `${customStart || '--'} To ${customEnd || '--'}`
     : (RANGES.find((r) => r.value === range)?.label || '7 Days');
+
+  const handleApplyPreset = (filters) => {
+    const f = asObject(filters);
+    if (RANGES.some((r) => r.value === f.range)) setRange(f.range);
+    if (isDateKey(String(f.customStart || ''))) setCustomStart(String(f.customStart));
+    if (isDateKey(String(f.customEnd || ''))) setCustomEnd(String(f.customEnd));
+  };
+
+  const openKpiDrillDown = (kpi) => {
+    setDrillDown({
+      title: `${kpi.label} Breakdown By Game`,
+      subtitle: `Period: ${rangeLabel}`,
+      value: String(kpi.value),
+      columns: ['Game', 'Entries', 'Seated', 'Conv %', 'No-Shows', 'Abandoned', 'Avg Wait'],
+      rows: gameBreakdown.map((g) => [
+        g.game,
+        String(asNumber(g.total)),
+        String(asNumber(g.seated)),
+        `${asNumber(g.conversion_rate)}%`,
+        String(asNumber(g.no_show)),
+        `${asNumber(g.abandonment_rate)}%`,
+        `${asNumber(g.avg_wait)}m`,
+      ]),
+      footnote: `${asNumber(summary.resolved_entries)} Resolved Entries · ${asNumber(summary.total_passes)} Total Passes`,
+    });
+  };
 
   const handleExportCsv = () => {
     downloadCsv({
@@ -284,6 +317,22 @@ export default function WaitlistMetrics() {
               </label>
             </div>
           )}
+
+          <ReportFreshnessBar
+            asOf={dataAsOf}
+            timeZone={data?.range?.timezone || venueTimeZone || ''}
+            rolloverHour={0}
+            onRefresh={() => fetchData()}
+            refreshing={loading}
+          />
+
+          <ReportPresetsBar
+            venueId={venueId}
+            reportKey="waitlist_metrics"
+            currentFilters={{ range, customStart, customEnd }}
+            onApplyPreset={handleApplyPreset}
+            boardPacketParams={{ range, start: customStart, end: customEnd, disabled: invalidDates }}
+          />
         </div>
 
         {loading ? (
@@ -350,10 +399,20 @@ export default function WaitlistMetrics() {
               ].map((c) => (
                 <CommanderMetricCard
                   key={c.label}
-                  className="p-3.5 text-xl"
+                  className="p-3.5 text-xl cursor-pointer hover:border-[#1981EC] transition-colors"
                   label={c.label}
                   value={c.value}
                   labelFirst
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Inspect ${c.label} Breakdown`}
+                  onClick={() => openKpiDrillDown(c)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      openKpiDrillDown(c);
+                    }
+                  }}
                 />
               ))}
             </div>
@@ -444,6 +503,17 @@ export default function WaitlistMetrics() {
             )}
           </div>
         )}
+
+        <KpiDrillDownDialog
+          open={Boolean(drillDown)}
+          onClose={() => setDrillDown(null)}
+          title={drillDown?.title}
+          subtitle={drillDown?.subtitle}
+          value={drillDown?.value}
+          columns={drillDown?.columns}
+          rows={drillDown?.rows}
+          footnote={drillDown?.footnote}
+        />
       </div>
     </CommanderLayout>
   );
