@@ -76,7 +76,7 @@ export function cashTimeMinutes(amount, hourlyRate) {
  */
 export function compLogSign(entry) {
   if (!entry) return '+';
-  if (entry.type === 'redeem') return '-';
+  if (entry.type === 'redeem' || entry.type === 'expired') return '-';
   if (entry.type === 'void') return (Number(entry.amount) || 0) < 0 ? '-' : '+';
   return '+';
 }
@@ -85,6 +85,8 @@ const RATE_UNIT_LABELS = {
   hourly: 'hr',
   session: 'session',
   tournament: 'entry',
+  buyin: 'buy-in',
+  manual: 'award',
   tier: 'hr',
   bonus: 'bonus',
 };
