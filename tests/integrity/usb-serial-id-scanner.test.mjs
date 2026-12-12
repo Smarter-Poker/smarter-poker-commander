@@ -1,16 +1,19 @@
 /**
- * USB SERIAL ID SCANNER + SHARED TAB SESSION + SCAN ID STACKING CONTRACT
+ * USB SERIAL + M280 WEBUSB FLATBED ID SCANNER + SCAN ID STACKING CONTRACT
  *
  * Pins the end-to-end Club Commander hardware ID scanner integration:
- *  - AddMemberModal and MembersPage share ONE tab-wide Web Serial scanner
- *    session (`getSharedSerialScanner`) with priority payload routing so
- *    opening/closing Add Member never drops the port or hits "Port Is Busy".
+ *  - AddMemberModal and MembersPage share ONE tab-wide Web Serial session
+ *    (`getSharedSerialScanner`) and ONE tab-wide WebUSB M280 flatbed session
+ *    (`getSharedFlatbedScanner`) with priority routing so opening/closing
+ *    Add Member never drops the hardware or hits "Port Is Busy".
+ *  - M280/M280v2 flatbed driver (0x28A6:0x0282 / 0x0280) decodes 20-byte
+ *    calibration packets, 16-bit status/physical-button words, and 1024x768
+ *    big-endian RGB565 frames locally with zero companion software.
  *  - IdCaptureModal paints above SatinDialog scrims (99999) and global headers,
  *    and offers a 1-click "Use USB ID Scanner" fallback when no camera exists.
  *  - next.config.js allows serial=(self) and usb=(self) in Permissions-Policy.
- *  - E-Seek M280v2 (VID 0x0403 / PID 0x6001, 9600 8N1) streams chunked AAMVA
- *    PDF417 and MagStripe records cleanly, rejects payment cards, and surfaces
- *    PII-free baud-mismatch diagnostics on garbled bytes.
+ *  - E-Seek M280v2 FTDI profile defaults to 9600 8N1, recognizes NR0..NR3
+ *    no-read codes, supports TXPING ACK test, and rejects payment cards.
  */
 
 import test from 'node:test';
@@ -26,15 +29,28 @@ import {
   diagnoseRawScanPayload,
   DEFAULT_BAUD_RATE,
 } from '../../vendor/commander-shared/src/lib/idscan/serialScanner.mjs';
+import {
+  M280_USB_VENDOR_ID,
+  describeFlatbedDevice,
+  parseM280Status,
+  parseM280ImageInfo,
+  decodeM280PixelsToRgba,
+} from '../../vendor/commander-shared/src/lib/idscan/m280Flatbed.mjs';
 import { parseAamva, looksLikeAamva } from '../../vendor/commander-shared/src/lib/idscan/aamva.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 
-test('AddMemberModal wires shared Web Serial session, baud diagnostics, camera fallback, and zero emoji', () => {
+test('AddMemberModal wires WebUSB M280 flatbed, shared Web Serial session, baud toggle, and zero emoji', () => {
   const modal = read('src/components/commander/members/AddMemberModal.jsx');
   assert.match(modal, /@smarter-poker\/commander-shared\/lib\/idscan\/serialScanner\.mjs/);
+  assert.match(modal, /@smarter-poker\/commander-shared\/lib\/idscan\/m280Flatbed\.mjs/);
   assert.match(modal, /getSharedSerialScanner/);
+  assert.match(modal, /getSharedFlatbedScanner/);
+  assert.match(modal, /decodeM280FlatbedFrame/);
+  assert.match(modal, /Connect M280 Flatbed Glass/);
+  assert.match(modal, /Scan ID On Flatbed/);
+  assert.match(modal, /Test Slot Reader/);
   assert.match(modal, /diagnoseRawScanPayload/);
   assert.match(modal, /initialIdData/);
   assert.match(modal, /initialOpenScanner/);
@@ -48,9 +64,12 @@ test('AddMemberModal wires shared Web Serial session, baud diagnostics, camera f
   assert.doesNotMatch(modal, /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/u);
 });
 
-test('MembersPage wires shared Web Serial toolbar button, scan lookup/pre-fill, and zero emoji', () => {
+test('MembersPage wires shared Web Serial + WebUSB flatbed toolbar controls and zero emoji', () => {
   const page = read('pages/commander/members.js');
   assert.match(page, /getSharedSerialScanner/);
+  assert.match(page, /getSharedFlatbedScanner/);
+  assert.match(page, /decodeM280FlatbedFrame/);
+  assert.match(page, /Scan Flatbed/);
   assert.match(page, /diagnoseRawScanPayload/);
   assert.match(page, /looksLikeAamva/);
   assert.match(page, /parseAamva/);
@@ -74,7 +93,28 @@ test('Commander Permissions-Policy enables serial=(self) and usb=(self)', () => 
   assert.match(nextCfg, /usb=\(self\)/);
 });
 
-test('E-Seek M280v2 FTDI profile defaults to 9600 baud, parses PDF417/MagStripe, and diagnoses wrong baud', () => {
+test('M280v2 WebUSB flatbed protocol decodes real calibration bytes, button status, and RGB565 pixels', () => {
+  const dev = describeFlatbedDevice({ vendorId: M280_USB_VENDOR_ID, productId: 0x0282 });
+  assert.equal(dev.label, 'E-Seek M280v2 Flatbed');
+  assert.equal(dev.known, true);
+
+  const cal = parseM280ImageInfo(Uint8Array.from(Buffer.from('00310069037c0234018e0000017c011000000000', 'hex')));
+  assert.equal(cal.datumX, 49);
+  assert.equal(cal.datumY, 105);
+  assert.equal(cal.cropWidth, 892);
+  assert.equal(cal.cropHeight, 564);
+  assert.equal(cal.rgbFormat, 1);
+  assert.equal(cal.dpi, 272);
+
+  const pressed = parseM280Status(new Uint8Array([0x19, 0x00]));
+  assert.equal(pressed.cameraInitialized, true);
+  assert.equal(pressed.captureButtonPressed, true);
+
+  const rgba = decodeM280PixelsToRgba(new Uint8Array([0xF8, 0x00, 0x07, 0xE0]), 2, 1, 1);
+  assert.deepEqual(Array.from(rgba), [255, 0, 0, 255, 0, 255, 0, 255]);
+});
+
+test('E-Seek M280v2 FTDI profile defaults to 9600 baud, parses PDF417/MagStripe, and diagnoses NR0 + wrong baud', () => {
   const info = describeSerialPort({ getInfo: () => ({ usbVendorId: 0x0403, usbProductId: 0x6001 }) });
   assert.equal(info.known, true);
   assert.equal(info.defaultBaudRate, DEFAULT_BAUD_RATE);
@@ -104,7 +144,11 @@ test('E-Seek M280v2 FTDI profile defaults to 9600 baud, parses PDF417/MagStripe,
   assert.equal(looksLikeAamva(card), false);
   assert.equal(parseAamva(card).ok, false);
 
-  const garbled = diagnoseRawScanPayload('\x00\x01\x02\x03\x04\x05\x06\x07\x08\x0f\x11\x12');
+  const noRead = diagnoseRawScanPayload('NR0');
+  assert.equal(noRead.isNoRead, true);
+  assert.match(noRead.suggestion, /Barcode Slot Could Not Read/i);
+
+  const garbled = diagnoseRawScanPayload('\u00f8\u0080\u00fe\u00fc\u00e0\u00ff\u0081\u0099\u00aa\u00bb\u00cc\u00dd');
   assert.equal(garbled.likelyBaudMismatch, true);
   assert.match(garbled.suggestion, /Baud Rate/i);
 

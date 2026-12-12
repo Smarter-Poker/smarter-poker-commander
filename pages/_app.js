@@ -4,6 +4,7 @@
  * Was entirely missing, which caused ALL Tailwind classes to produce no output.
  */
 import '../styles/globals.css';
+import '../styles/approved-global-header.css';
 import '../styles/single-field-focus.css';
 import '../styles/smarterdesign.css';
 import '../styles/commander-smarterdesign.css';
@@ -16,12 +17,17 @@ import { useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Rajdhani } from 'next/font/google';
-import CommanderImageHeader from '../src/components/commander/shared/CommanderImageHeader';
 import GlobalHeader from '../src/components/commander/shared/GlobalHeader';
 import { PageHelpHost } from '../src/components/commander/shared/PageHelpHost';
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
 import { installAuthFlowMonitor } from '../src/lib/authFlowMonitor';
 import { installVersionSkewRecovery } from '../src/lib/commander/versionSkew';
+
+// Code-split the 85-route image header registry + PageHelp out of _app's
+// synchronous First-Load JS chunk (SSR stays enabled so zero layout shift).
+const CommanderImageHeader = dynamic(
+  () => import('../src/components/commander/shared/CommanderImageHeader')
+);
 
 // Standalone staff pages keep their own menu owner and share the global bar.
 const StandaloneGlobalHeader = dynamic(

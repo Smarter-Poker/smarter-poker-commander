@@ -20,7 +20,7 @@
     "components/commander/home-games/RsvpForm.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/home-games/RSVPManager.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/leaderboards/LeaderboardDisplay.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
-    "components/commander/members/AddMemberModal.jsx": "05a0c623343a1bb8da76fbf51aff1fd77ec547be",
+    "components/commander/members/AddMemberModal.jsx": "4253eba250296fda69e2842b2fa5ac9aa2d48019",
     "components/commander/members/IdCaptureModal.jsx": "05a0c623343a1bb8da76fbf51aff1fd77ec547be",
     "components/commander/members/MemberCard.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/members/MemberDetailPanel.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
@@ -62,6 +62,7 @@
     "lib/commander/audit.js": "37e6fde872a4ce7b66f7461cb741335c32b1f663",
     "lib/commander/auth.js": "37e6fde872a4ce7b66f7461cb741335c32b1f663",
     "lib/commander/businessDate.js": "5fb70d29bc66275bbe82da23efecd163b6e74ba9",
+    "lib/commander/colorUtils.js": "a687e33caaa884c9501a1f006729a7d6a74c0886",
     "lib/commander/memberCardQrPayload.js": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "lib/commander/qrSymbol.js": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "lib/commander/roleAccess.js": "e84aaff5cf64cafc3b77d26598c45f34b5a85bd2",
@@ -70,6 +71,7 @@
     "lib/commander/tournamentAutoBreak.js": "37e6fde872a4ce7b66f7461cb741335c32b1f663",
     "lib/home-games/rpcBridge.js": "37e6fde872a4ce7b66f7461cb741335c32b1f663",
     "lib/idscan/aamva.mjs": "c46cfc940570009e368c208fe1161db10c25a391",
-    "lib/idscan/serialScanner.mjs": "05a0c623343a1bb8da76fbf51aff1fd77ec547be"
+    "lib/idscan/m280Flatbed.mjs": "44c02c8a3e13aceaa9b0af3dd839c9c11a924da2",
+    "lib/idscan/serialScanner.mjs": "4253eba250296fda69e2842b2fa5ac9aa2d48019"
   }
 }
