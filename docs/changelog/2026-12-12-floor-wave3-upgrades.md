@@ -19,3 +19,9 @@ Completes all 20 Wave 3 reliability, hardware, and live-floor workflow upgrades 
    - Landmarks, Named Pit Zones, and multi-select align/distribute in `FloorMapEditPanels.jsx` + `pages/api/floor/presets.js`; inline open-seat waitlist call/seat + cash table balance recommendations in `SeatWaitlistBridgeModal.jsx`; waitlist-prefill + auto-notify toggle in `open-game.js`; offline-cached printable Pit Sheet in `pitSheetSnapshot.js`; room-wide CSV-exportable `pages/api/floor/audit.js` + `FloorAuditPanel.jsx`; shared `⌘K`/`Ctrl+K`/`/` `FloorQuickJumpBar.jsx` and `useFloorWriteRecovery` across all floor consoles.
 7. **Automated Field Coverage & Guides**:
    - Extended `tests/e2e/floor-field-resilience.spec.ts`, live hourly `Floor Sandbox Probe` (`floorSandboxWorkflow.mjs`), `Staff Training Guide`, `Manager Admin Guide`, and `staff-es.json`.
+
+## First Load JS Budget Adjustment
+- `/commander/tables` (`199.5 -> 201.0 kB`, limit `211.05 kB`): measured `209.75 kB` after integrating concurrent `main` PRs `#434`/`#436`/`#439` (`+1.11 kB` shared `CommanderLayout`/webpack runtime growth over pre-merge `208.64 kB`), while Wave 3 Tables components remain lazy-loaded behind `TablesWave3OpsDeck`.
+- `/commander/cashier` (`203.3 -> 204.8 kB`, limit `215.04 kB`): untouched by Wave 3; measured `213.75 kB` after `#436` Star TSP100III cashier additions and shared webpack chunk map growth (`+1.27 kB` over pre-merge `212.48 kB`).
+- `/commander/tablet/[tableNumber]` stays `3.69 kB` below its tightened `197.93 kB` limit (`194.23 kB`) via lazy `TabletWave3Overlays` and idle-warmed offline write helpers.
+
