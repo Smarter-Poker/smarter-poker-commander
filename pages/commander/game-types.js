@@ -386,7 +386,7 @@ export default function GameTypesPage() {
           title="Game Types"
           summary="The Games Your Room Spreads: Variant, Stakes, Buy-In Range, Rake Structure, Priority Order And Whether Each Is Active. Active Games Feed Open Game, Table Assignments, Waitlist And TV Displays."
           status={`${venueName ? `${venueName} - ` : ''}${activeCount} Active`}
-          className="bg-[#0A1829] border-b border-[#445E77] sticky top-0 z-50 px-4 py-1.5"
+          className="bg-[#0A1829] border-b border-[#445E77] sticky top-0 z-30 px-4 py-1.5"
           innerClassName="max-w-4xl mx-auto"
         >
           {canManage && (

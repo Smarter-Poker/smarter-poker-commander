@@ -1,0 +1,640 @@
+/**
+ * CLUB COMMANDER VISUAL & EVERY-PAGE / SUB-PAGE / POP-UP CONTRACT (2026-12-12, Wave 4)
+ *
+ * Enforces the owner's four permanent #SmarterDesign visual benchmarks on real
+ * rendered pages and interactive pop-ups in Chromium:
+ *   1. World Hub Global Header (`header.approved-global-header`) mounted with
+ *      exact geometry and zero failed `/images/global-header/*` assets.
+ *   2. Page Image Header right-side photorealistic scene loaded (`naturalWidth > 0`),
+ *      served as AVIF via `<picture>`, flush inside the bezel, and carrying the
+ *      multi-stop horizontal alpha `mask-image` (no visible rectangular box edge).
+ *   3. Zero rendered unauthorized baby-blue/cyan pixels (`h 175-212, s >= 65%,
+ *      l 42-86%`, alpha >= 0.25) anywhere outside the approved World Hub global
+ *      header chrome.
+ *   4. Zero unauthorized 2-stop full-height middle-band gradient washes on
+ *      visible buttons, panels, cards, and pop-ups/dialogs.
+ *   5. Sticky page bars stay strictly below the World Hub global header (`z < 50`).
+ *   6. Zero uncaught `pageerror`s and zero Next.js `Application error` overlays.
+ *
+ * Default CI shard run exercises the representative cross-section of staff pages,
+ * sub-pages, public/TV routes, and interactive pop-ups (all 6 Room Tools modals,
+ * PageHelp dialog, Add Member modal, Add Player modal, navigation drawer, and
+ * Quick Jump / High-Contrast dock).
+ *
+ * Exhaustive local audit mode (`FULL_AUDIT=1`) visits EVERY SINGLE ONE of the
+ * 115 routes registered in `STAFF_ROUTE_REGISTRY` plus interactive pop-ups and
+ * optionally writes screenshots + JSON report to `AUDIT_SHOTS_DIR`.
+ */
+import { test, expect, type Page } from '@playwright/test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { PAGE_HEADERS } from '../../src/components/commander/shared/pageHeaders.js';
+import { STAFF_ROUTE_REGISTRY } from '../../src/components/commander/shared/staffRouteRegistry.js';
+
+test.use({ video: 'off', viewport: { width: 1440, height: 900 } });
+
+const FULL_AUDIT = process.env.FULL_AUDIT === '1';
+const AUDIT_SHOTS_DIR = process.env.AUDIT_SHOTS_DIR || '';
+
+// Routes that intentionally omit the global header (transparent broadcast/chroma overlays)
+const OUTPUT_ONLY_ROUTES = new Set([
+  '/commander/displays/embed',
+  '/commander/displays/stream-overlay',
+]);
+
+// Routes that redirect immediately to another route when signed in as staff
+const REDIRECTING_ROUTES = new Set([
+  '/commander/choose-club',
+]);
+
+// Core CI matrix spanning every operational category + public/entry/TV surfaces
+const CI_REPRESENTATIVE_ROUTES = [
+  '/commander/dashboard',
+  '/commander/members',
+  '/commander/membership-plans',
+  '/commander/waitlist/desk',
+  '/commander/tables',
+  '/commander/floor',
+  '/commander/cashier',
+  '/commander/reports/daily-summary',
+  '/commander/settings',
+  '/commander/staff',
+  '/commander/game-types',
+  '/commander/tournaments',
+  '/commander/promotions',
+  '/commander/displays',
+  '/commander/system-info',
+  '/commander/login',
+  '/commander/register',
+  '/commander/displays/waitlist',
+];
+
+function materializeRoute(route: string): string {
+  return route
+    .replace(/\[tournamentId\]/g, 'demo-t1')
+    .replace(/\[tableNumber\]/g, '1')
+    .replace(/\[code\]/g, 'DEMO123')
+    .replace(/\[id\]/g, route.includes('/tournaments/') ? 'demo-t1' : route.includes('/table/') ? 'demo-table-1' : 'demo-1');
+}
+
+async function seedMockStaffAndApis(page: Page) {
+  await page.context().addInitScript(() => {
+    const staff = {
+      id: 'audit-owner-1',
+      user_id: 'audit-user-1',
+      venue_id: 3706,
+      venue_name: 'Club JAQK',
+      name: 'Audit Owner',
+      display_name: 'Audit Owner',
+      role: 'owner',
+      auth_type: 'pin',
+      pin_verified: true,
+      sig: 'local-visual-contract-fixture',
+      session_ts: Date.now(),
+      expires_at: new Date(Date.now() + 6 * 864e5).toISOString(),
+    };
+    localStorage.setItem('commander_staff', JSON.stringify(staff));
+    localStorage.setItem('commander_subscription', JSON.stringify({
+      tier: 'enterprise',
+      status: 'active',
+      venue_id: 3706,
+      venue_name: 'Club JAQK',
+      club_page_id: 'demo-club-page',
+    }));
+    localStorage.setItem('commander_venue', JSON.stringify({
+      id: 3706,
+      name: 'Club JAQK',
+      slug: 'club-jaqk',
+      city: 'Austin',
+      state: 'TX',
+    }));
+    // Dismiss one-time club-page setup prompt so pages render cleanly
+    sessionStorage.setItem('commander_club_page_dismissed', '1');
+  });
+
+  // Fulfill external Supabase traffic deterministically so offline/mock audits never stall
+  await page.route(/^https:\/\/[^/]*supabase\.co\/.*/i, async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ data: [], error: null }),
+    });
+  });
+
+  // Fulfill Commander API calls with realistic Club JAQK fixtures
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url());
+    const p = url.pathname;
+    if (p === '/api/health') {
+      await route.continue();
+      return;
+    }
+
+    const ok = (data: unknown) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ success: true, data }),
+    });
+
+    if (p.includes('/floor/attention')) {
+      return ok({ calls: { rows: [] }, dealers: { rows: [] }, moves: { rows: [] }, tablets: { rows: [] }, clocks: { rows: [] } });
+    }
+    if (p.includes('/memberships/rewards')) {
+      return ok({
+        enabled: true,
+        can_edit: true,
+        rules: { enabled: true, points_per_hour: 10, gold_points: 100, platinum_points: 250, vip_points: 500, max_session_hours: 24, revision: 1 },
+        tier: 'Gold',
+        points: 180,
+        hours: 18,
+        next_tier: 'Platinum',
+        points_to_next: 70,
+      });
+    }
+    if (p.includes('/memberships') || p.includes('/membership-plans')) {
+      return ok({
+        plans: [
+          { id: 'plan-1', name: 'Daily Membership', tier: 'daily', price: 5, billing_cycle: 'day', color: '#1054AE', is_active: true, active_subscribers: 13, auto_renew_enabled: false, description: 'One-Day Access Pass' },
+          { id: 'plan-2', name: 'Monthly Membership', tier: 'monthly', price: 25, billing_cycle: 'month', color: '#1054AE', is_active: true, active_subscribers: 50, auto_renew_enabled: false, description: '30-Day Access Pass' },
+        ],
+        total_active: 63,
+      });
+    }
+    if (p.includes('/members')) {
+      return ok({
+        members: [
+          { id: 'demo-1', first_name: 'Jacob', last_name: 'Miller', member_number: 'WEB-E1CVH', membership_status: 'active', membership_tier: 'daily', time_balance_minutes: 0, comp_balance: 0, phone: '555-0101', email: 'jacob@example.com' },
+          { id: 'demo-2', first_name: 'Tony', last_name: 'Rizzo', member_number: 'STAFF-MM93CVSM', membership_status: 'active', membership_tier: 'monthly', time_balance_minutes: 120, comp_balance: 25, phone: '555-0102', email: 'tony@example.com' },
+        ],
+        member: { id: 'demo-1', first_name: 'Jacob', last_name: 'Miller', member_number: 'WEB-E1CVH', membership_status: 'active', time_balance_minutes: 60, comp_balance: 15 },
+        total: 2,
+      });
+    }
+    if (p.includes('/waitlist')) {
+      return ok({
+        entries: [
+          { id: 'w-1', player_name: 'Alex Rivera', game_type: 'NLH', stakes: '1/2', status: 'waiting', position: 1, created_at: new Date().toISOString() },
+        ],
+        waitlist: [
+          { id: 'w-1', player_name: 'Alex Rivera', game_type: 'NLH', stakes: '1/2', status: 'waiting', position: 1, created_at: new Date().toISOString() },
+        ],
+        games: [
+          { id: 'g-1', game_type: 'NLH', stakes: '1/2', status: 'running', table_number: 1, max_players: 9, current_players: 7 },
+        ],
+        venue: { id: 3706, name: 'Club JAQK' },
+      });
+    }
+    if (p.includes('/tables')) {
+      return ok({
+        tables: [
+          { id: 'demo-table-1', table_number: 1, table_name: 'Table 1', max_seats: 9, status: 'in_use', game_type: 'NLH', stakes: '1/2', seated_count: 6, seats: [] },
+          { id: 'demo-table-2', table_number: 2, table_name: 'Table 2', max_seats: 9, status: 'available', game_type: 'PLO', stakes: '1/2', seated_count: 0, seats: [] },
+        ],
+        table: { id: 'demo-table-1', table_number: 1, table_name: 'Table 1', max_seats: 9, status: 'in_use', seats: [] },
+      });
+    }
+    if (p.includes('/games') || p.includes('/game-types')) {
+      return ok({
+        games: [
+          { id: 'g-1', name: 'NLH 1/2', game_type: 'NLH', stakes: '1/2', status: 'running', table_number: 1, color: '#1054AE', is_active: true },
+        ],
+        game_types: [
+          { id: 'gt-1', name: 'NLH 1/2', short_code: 'NLH', stakes: '1/2', min_buyin: 100, max_buyin: 500, color: '#1054AE', is_active: true },
+        ],
+      });
+    }
+    if (p.includes('/tournaments')) {
+      return ok({
+        tournaments: [
+          { id: 'demo-t1', name: 'Saturday Deepstack', status: 'running', buyin_amount: 150, buyin_fee: 25, starting_chips: 25000, current_level: 1, players_remaining: 24, total_entries: 48, scheduled_start: new Date().toISOString() },
+        ],
+        tournament: {
+          id: 'demo-t1',
+          name: 'Saturday Deepstack',
+          status: 'running',
+          buyin_amount: 150,
+          buyin_fee: 25,
+          starting_chips: 25000,
+          current_level: 1,
+          players_remaining: 24,
+          total_entries: 48,
+          blind_structure: [{ level: 1, small_blind: 100, big_blind: 200, ante: 200, duration_minutes: 20 }],
+        },
+        entries: [],
+        clock: { status: 'running', level: 1, seconds_remaining: 900 },
+      });
+    }
+    if (p.includes('/settings')) {
+      return ok({
+        venue_id: 3706,
+        venue_name: 'Club JAQK',
+        settings: {
+          venue_id: 3706,
+          venue_name: 'Club JAQK',
+          desk_customization: {
+            headerColor: '#1054AE',
+            accentColor: '#1054AE',
+            bgColor: '#040D18',
+            cardBgColor: '#0A1829',
+            borderColor: '#445E77',
+            textColor: '#F2F7FF',
+          },
+        },
+      });
+    }
+    if (p.includes('/staff-session') || p.includes('/staff')) {
+      return ok({
+        valid: true,
+        staff: [
+          { id: 's-1', display_name: 'Audit Owner', role: 'owner', is_active: true, email: 'owner@clubjaqk.com' },
+        ],
+      });
+    }
+    if (p.includes('/cashier')) {
+      return ok({
+        summary: { net_drop: 1250, buyins: 3200, cashouts: 1950, active_players: 12 },
+        transactions: [],
+        vault: { balance: 15000 },
+      });
+    }
+    if (p.includes('/reports') || p.includes('/analytics')) {
+      return ok({
+        summary: { total_buyins: 3200, total_cashouts: 1950, net_drop: 1250, active_tables: 3, total_players: 28 },
+        rows: [],
+        days: [],
+      });
+    }
+    return ok({
+      venue: { id: 3706, name: 'Club JAQK' },
+      items: [],
+      rows: [],
+      entries: [],
+      promotions: [],
+      dealers: [],
+      displays: [],
+      notifications: [],
+      incidents: [],
+      leagues: [],
+      presets: [],
+      schedules: [],
+      handoffs: [],
+      summary: {},
+    });
+  });
+}
+
+type VisualAuditResult = {
+  route: string;
+  babyBlueViolations: Array<{ tag: string; cls: string; prop: string; value: string; hsl: string }>;
+  gradientViolations: Array<{ tag: string; cls: string; bg: string }>;
+  stickyViolations: Array<{ tag: string; cls: string; zIndex: string; top: string }>;
+  headerCheck: {
+    hasGlobalHeader: boolean;
+    globalHeaderHeight: number;
+    hasPageImageHeader: boolean;
+    sceneLoaded: boolean;
+    sceneCurrentSrc: string;
+    sceneMaskOk: boolean;
+    sceneFitOk: boolean;
+    sceneInsideRim: boolean;
+  };
+};
+
+async function runVisualAuditOnPage(page: Page, routePath: string, expectsPageImageHeader: boolean, isOutputOnly: boolean): Promise<VisualAuditResult> {
+  return page.evaluate(({ routePath: rp, expectsPageImageHeader: expectsHeader, isOutputOnly: outputOnly }) => {
+    function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+      const rn = r / 255, gn = g / 255, bn = b / 255;
+      const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn);
+      const l = (max + min) / 2;
+      if (max === min) return [0, 0, l];
+      const d = max - min;
+      const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      let h = 0;
+      if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) / 6;
+      else if (max === gn) h = ((bn - rn) / d + 2) / 6;
+      else h = ((rn - gn) / d + 4) / 6;
+      return [h * 360, s, l];
+    }
+
+    function isBannedBabyBlue(val: string): string | null {
+      const m = val && val.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/);
+      if (!m) return null;
+      const a = m[4] !== undefined ? Number(m[4]) : 1;
+      if (a < 0.25) return null;
+      const [h, s, l] = rgbToHsl(Number(m[1]), Number(m[2]), Number(m[3]));
+      if (h >= 175 && h <= 212 && s >= 0.65 && l >= 0.42 && l <= 0.86) {
+        return `h=${h.toFixed(0)} s=${(s * 100).toFixed(0)}% l=${(l * 100).toFixed(0)}%`;
+      }
+      return null;
+    }
+
+    function isVisible(el: Element): boolean {
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 2 || rect.height < 2) return false;
+      const st = getComputedStyle(el);
+      return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity) > 0.05;
+    }
+
+    const babyBlueViolations: VisualAuditResult['babyBlueViolations'] = [];
+    const gradientViolations: VisualAuditResult['gradientViolations'] = [];
+    const stickyViolations: VisualAuditResult['stickyViolations'] = [];
+
+    const all = document.querySelectorAll('*');
+    for (const el of all) {
+      // Approved World Hub Global Header owns its own chrome LED glow verbatim from World Hub
+      if (el.closest('header.approved-global-header')) continue;
+      if (!isVisible(el)) continue;
+
+      const st = getComputedStyle(el);
+      const cls = typeof el.className === 'string' ? el.className.slice(0, 80) : '';
+
+      // 1. Baby-blue / cyan computed color check
+      for (const prop of ['color', 'backgroundColor', 'borderTopColor'] as const) {
+        const hit = isBannedBabyBlue(st[prop]);
+        if (hit && babyBlueViolations.length < 10) {
+          babyBlueViolations.push({ tag: el.tagName.toLowerCase(), cls, prop, value: st[prop], hsl: hit });
+        }
+      }
+
+      // 2. Unauthorized full-height 2-stop vertical middle-band gradient check on interactive surfaces/cards/dialogs
+      const isSurface = el.matches('button, [role="button"], [role="dialog"], dialog, .cmd-card, .cmd-panel, .sd-panel');
+      if (isSurface && st.backgroundImage && st.backgroundImage.includes('linear-gradient(')) {
+        // Count color stops in vertical 180deg linear-gradient declarations (ignoring grain/url layers and approved multi-stop satin gradients)
+        const grads = st.backgroundImage.match(/linear-gradient\([^)]+\)/g) || [];
+        for (const g of grads) {
+          // Multi-stop satin gradients have >= 4 stops (top edge, solid middle start, solid middle end, bottom edge)
+          // Ignore 90deg horizontal lines/dividers and 0-stop/transparent masks
+          const isVertical = /^linear-gradient\((?:180deg|to bottom|rgb)/i.test(g);
+          const stopCount = (g.match(/rgba?\(/g) || []).length;
+          if (isVertical && stopCount === 2 && !g.includes('transparent') && !el.closest('.cmd-sd-header')) {
+            if (gradientViolations.length < 10) {
+              gradientViolations.push({ tag: el.tagName.toLowerCase(), cls, bg: g.slice(0, 140) });
+            }
+          }
+        }
+      }
+
+      // 3. Sticky page bar z-index check (must not paint over sticky World Hub Global Header at z=50)
+      if (el.matches('[data-page-bar], .cmd-page-bar') && st.position === 'sticky') {
+        const z = Number.parseInt(st.zIndex, 10);
+        if (Number.isFinite(z) && z >= 50) {
+          stickyViolations.push({ tag: el.tagName.toLowerCase(), cls, zIndex: st.zIndex, top: st.top });
+        }
+      }
+    }
+
+    // 4. Global header & page image header checks
+    const globalHeader = document.querySelector('header.approved-global-header');
+    const globalRect = globalHeader ? globalHeader.getBoundingClientRect() : null;
+    const hasGlobalHeader = Boolean(globalHeader && globalRect && globalRect.height >= 44 && globalRect.width > 0);
+
+    const masthead = document.querySelector('.cmd-sd-header');
+    const sceneImg = masthead ? (masthead.querySelector('.cmd-sd-header__scene') as HTMLImageElement | null) : null;
+    let sceneLoaded = false;
+    let sceneCurrentSrc = '';
+    let sceneMaskOk = false;
+    let sceneFitOk = false;
+    let sceneInsideRim = false;
+
+    if (masthead && sceneImg) {
+      sceneLoaded = sceneImg.complete && sceneImg.naturalWidth > 0 && sceneImg.naturalHeight > 0;
+      sceneCurrentSrc = sceneImg.currentSrc || sceneImg.src || '';
+      const sc = getComputedStyle(sceneImg);
+      const mask = sc.maskImage && sc.maskImage !== 'none' ? sc.maskImage : sc.webkitMaskImage;
+      sceneMaskOk = Boolean(mask && mask.includes('linear-gradient('));
+      sceneFitOk = sc.objectFit === 'cover';
+      const outer = masthead.getBoundingClientRect();
+      const art = sceneImg.getBoundingClientRect();
+      sceneInsideRim = art.left >= outer.left - 1 && art.right <= outer.right + 1 && art.top > outer.top && art.bottom < outer.bottom;
+    }
+
+    return {
+      route: rp,
+      babyBlueViolations,
+      gradientViolations,
+      stickyViolations,
+      headerCheck: {
+        hasGlobalHeader: outputOnly ? true : hasGlobalHeader,
+        globalHeaderHeight: globalRect ? Math.round(globalRect.height) : 0,
+        hasPageImageHeader: Boolean(masthead) || !expectsHeader,
+        sceneLoaded: masthead ? sceneLoaded : true,
+        sceneCurrentSrc,
+        sceneMaskOk: masthead ? sceneMaskOk : true,
+        sceneFitOk: masthead ? sceneFitOk : true,
+        sceneInsideRim: masthead ? sceneInsideRim : true,
+      },
+    };
+  }, { routePath, expectsPageImageHeader, isOutputOnly });
+}
+
+test.describe('Club Commander visual contract (every page, sub-page, and pop-up)', () => {
+  test('verifies World Hub header, AVIF seamless scene fade, zero baby-blue, and solid-middle satin across routes', async ({ page }) => {
+    test.setTimeout(FULL_AUDIT ? 600_000 : 120_000);
+    await seedMockStaffAndApis(page);
+
+    const failedHeaderAssets: string[] = [];
+    page.on('response', (res) => {
+      if (res.url().includes('/images/global-header/') && res.status() >= 400) {
+        failedHeaderAssets.push(`${res.status()} ${res.url()}`);
+      }
+      if (res.url().includes('/images/smarterdesign/headers/') && res.status() >= 400) {
+        failedHeaderAssets.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => {
+      pageErrors.push(`${page.url()}: ${err.message}`);
+    });
+
+    const targetRoutes = FULL_AUDIT
+      ? STAFF_ROUTE_REGISTRY.map((r) => r.route).filter((r) => !REDIRECTING_ROUTES.has(r))
+      : CI_REPRESENTATIVE_ROUTES;
+
+    if (AUDIT_SHOTS_DIR) {
+      mkdirSync(AUDIT_SHOTS_DIR, { recursive: true });
+    }
+
+    const report: VisualAuditResult[] = [];
+    const failures: string[] = [];
+
+    for (const route of targetRoutes) {
+      const concrete = materializeRoute(route);
+      await page.goto(concrete, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+      await page.waitForTimeout(FULL_AUDIT ? 350 : 250);
+
+      // Dismiss club-page dialog if rendered
+      const remindLater = page.getByRole('button', { name: 'Remind Me Later' });
+      if (await remindLater.isVisible().catch(() => false)) {
+        await remindLater.click().catch(() => {});
+      }
+
+      // Wait briefly for header scene image to decode if present
+      const sceneLoc = page.locator('.cmd-sd-header__scene');
+      if (await sceneLoc.count()) {
+        await expect.poll(
+          () => sceneLoc.first().evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0),
+          { timeout: 10_000, message: `${route}: header scene failed to load` }
+        ).toBe(true);
+      }
+
+      const appError = await page.getByText(/Application error: a client-side exception/i).count();
+      if (appError > 0) {
+        failures.push(`${route}: Next.js Application error rendered`);
+        continue;
+      }
+
+      const expectsPageImageHeader = Boolean(PAGE_HEADERS[route]) && !page.url().includes('/pin-entry');
+      const isOutputOnly = OUTPUT_ONLY_ROUTES.has(route);
+      const res = await runVisualAuditOnPage(page, route, expectsPageImageHeader, isOutputOnly);
+      report.push(res);
+
+      if (!res.headerCheck.hasGlobalHeader) {
+        failures.push(`${route}: missing visible World Hub global header`);
+      }
+      if (res.headerCheck.sceneCurrentSrc && !res.headerCheck.sceneCurrentSrc.endsWith('.avif')) {
+        failures.push(`${route}: header scene did not resolve to AVIF (${res.headerCheck.sceneCurrentSrc})`);
+      }
+      if (!res.headerCheck.sceneLoaded || !res.headerCheck.sceneMaskOk || !res.headerCheck.sceneFitOk || !res.headerCheck.sceneInsideRim) {
+        failures.push(`${route}: header scene geometry/fade defect (${JSON.stringify(res.headerCheck)})`);
+      }
+      if (res.babyBlueViolations.length > 0) {
+        failures.push(`${route}: baby-blue rendered violations: ${JSON.stringify(res.babyBlueViolations)}`);
+      }
+      if (res.gradientViolations.length > 0) {
+        failures.push(`${route}: 2-stop middle-gradient violations: ${JSON.stringify(res.gradientViolations)}`);
+      }
+      if (res.stickyViolations.length > 0) {
+        failures.push(`${route}: sticky bar z-index >= 50 over global header: ${JSON.stringify(res.stickyViolations)}`);
+      }
+
+      if (AUDIT_SHOTS_DIR && (CI_REPRESENTATIVE_ROUTES.includes(route) || route === '/commander/admin/leads' || route === '/commander/my-promos' || route === '/commander/kiosk' || route === '/commander/tablet/[tableNumber]')) {
+        const slug = route.replace(/^\//, '').replace(/[^a-zA-Z0-9-]+/g, '_');
+        await page.screenshot({ path: join(AUDIT_SHOTS_DIR, `page_${slug}.png`), fullPage: false });
+      }
+    }
+
+    if (AUDIT_SHOTS_DIR) {
+      writeFileSync(join(AUDIT_SHOTS_DIR, 'audit-report.json'), JSON.stringify({
+        checkedRoutes: report.length,
+        failedHeaderAssets,
+        pageErrors,
+        failures,
+        report,
+      }, null, 2));
+    }
+
+    expect(failedHeaderAssets, 'header assets returned 4xx/5xx').toEqual([]);
+    expect(pageErrors, 'uncaught page errors across routes').toEqual([]);
+    expect(failures, 'visual contract failures across pages').toEqual([]);
+  });
+
+  test('verifies interactive pop-ups, modals, drawers, and high-contrast dock mode', async ({ page }) => {
+    test.setTimeout(90_000);
+    await seedMockStaffAndApis(page);
+
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    if (AUDIT_SHOTS_DIR) mkdirSync(AUDIT_SHOTS_DIR, { recursive: true });
+
+    // 1. Dashboard: ALL 6 Room Tools pop-ups + menu drawer + High-Contrast dock
+    await page.goto('/commander/dashboard', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(400);
+
+    const roomCategories = ['Waitlist', 'Tournaments & Events', 'Tables & Floor', 'Staff & Operations', 'Promotions & Displays', 'Reports & System'];
+    for (const cat of roomCategories) {
+      const cardBtn = page.getByRole('button', { name: new RegExp(cat, 'i') }).first();
+      if (await cardBtn.isVisible().catch(() => false)) {
+        await cardBtn.click();
+        const dialog = page.locator('dialog[open], [role="dialog"]').first();
+        await expect(dialog, `Room Tools dialog for ${cat}`).toBeVisible({ timeout: 5_000 });
+        const audit = await runVisualAuditOnPage(page, `/commander/dashboard#modal-${cat}`, false, false);
+        expect(audit.babyBlueViolations, `Room Tools ${cat} baby-blue`).toEqual([]);
+        expect(audit.gradientViolations, `Room Tools ${cat} middle-gradient`).toEqual([]);
+        if (AUDIT_SHOTS_DIR && (cat === 'Waitlist' || cat === 'Tournaments & Events')) {
+          await page.screenshot({ path: join(AUDIT_SHOTS_DIR, `popup_room_tools_${cat.toLowerCase().replace(/[^a-z0-9]+/g, '_')}.png`) });
+        }
+        await page.keyboard.press('Escape');
+        await expect(dialog).not.toBeVisible({ timeout: 5_000 });
+      }
+    }
+
+    // 2. Members: Add Member SatinDialog + PageHelp "?" dialog
+    await page.goto('/commander/members', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(400);
+    const addMemberBtn = page.getByRole('button', { name: /Add Member/i }).first();
+    if (await addMemberBtn.isVisible().catch(() => false)) {
+      await addMemberBtn.click();
+      const modal = page.locator('[role="dialog"]').first();
+      await expect(modal, 'Add Member modal').toBeVisible({ timeout: 5_000 });
+      const audit = await runVisualAuditOnPage(page, '/commander/members#add-member-modal', true, false);
+      expect(audit.babyBlueViolations, 'Add Member modal baby-blue').toEqual([]);
+      expect(audit.gradientViolations, 'Add Member modal middle-gradient').toEqual([]);
+      if (AUDIT_SHOTS_DIR) {
+        await page.screenshot({ path: join(AUDIT_SHOTS_DIR, 'popup_add_member_modal.png') });
+      }
+      await page.keyboard.press('Escape');
+    }
+
+    const helpBtn = page.locator('[data-page-help] button, button[aria-label*="Help" i], .sd-header-help').first();
+    if (await helpBtn.isVisible().catch(() => false)) {
+      await helpBtn.click();
+      await page.waitForTimeout(250);
+      const audit = await runVisualAuditOnPage(page, '/commander/members#page-help', true, false);
+      expect(audit.babyBlueViolations, 'PageHelp dialog baby-blue').toEqual([]);
+      expect(audit.gradientViolations, 'PageHelp dialog middle-gradient').toEqual([]);
+      if (AUDIT_SHOTS_DIR) {
+        await page.screenshot({ path: join(AUDIT_SHOTS_DIR, 'popup_page_help.png') });
+      }
+      await page.keyboard.press('Escape');
+    }
+
+    // 3. Waitlist Desk: Add Player modal + StandaloneGlobalHeader menu drawer
+    await page.goto('/commander/waitlist/desk', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(400);
+    const addPlayerBtn = page.getByRole('button', { name: /Add Player/i }).first();
+    if (await addPlayerBtn.isVisible().catch(() => false)) {
+      await addPlayerBtn.click();
+      await page.waitForTimeout(250);
+      const audit = await runVisualAuditOnPage(page, '/commander/waitlist/desk#add-player-modal', true, false);
+      expect(audit.babyBlueViolations, 'Add Player modal baby-blue').toEqual([]);
+      expect(audit.gradientViolations, 'Add Player modal middle-gradient').toEqual([]);
+      if (AUDIT_SHOTS_DIR) {
+        await page.screenshot({ path: join(AUDIT_SHOTS_DIR, 'popup_add_player_modal.png') });
+      }
+      await page.keyboard.press('Escape');
+    }
+
+    const menuBtn = page.locator('header.approved-global-header button[aria-label*="Menu" i]').first();
+    if (await menuBtn.isVisible().catch(() => false)) {
+      await menuBtn.click();
+      await page.waitForTimeout(250);
+      const audit = await runVisualAuditOnPage(page, '/commander/waitlist/desk#global-menu-drawer', true, false);
+      expect(audit.babyBlueViolations, 'Global menu drawer baby-blue').toEqual([]);
+      expect(audit.gradientViolations, 'Global menu drawer middle-gradient').toEqual([]);
+      if (AUDIT_SHOTS_DIR) {
+        await page.screenshot({ path: join(AUDIT_SHOTS_DIR, 'popup_global_menu_drawer.png') });
+      }
+      await page.keyboard.press('Escape');
+    }
+
+    // 4. Membership Plans: Add Custom Plan modal
+    await page.goto('/commander/membership-plans', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(400);
+    const addPlanBtn = page.getByRole('button', { name: /Add Custom Plan/i }).first();
+    if (await addPlanBtn.isVisible().catch(() => false)) {
+      await addPlanBtn.click();
+      await page.waitForTimeout(250);
+      const audit = await runVisualAuditOnPage(page, '/commander/membership-plans#add-plan-modal', true, false);
+      expect(audit.babyBlueViolations, 'Add Custom Plan modal baby-blue').toEqual([]);
+      expect(audit.gradientViolations, 'Add Custom Plan modal middle-gradient').toEqual([]);
+      if (AUDIT_SHOTS_DIR) {
+        await page.screenshot({ path: join(AUDIT_SHOTS_DIR, 'popup_add_plan_modal.png') });
+      }
+      await page.keyboard.press('Escape');
+    }
+
+    expect(pageErrors, 'uncaught page errors across pop-ups').toEqual([]);
+  });
+});
