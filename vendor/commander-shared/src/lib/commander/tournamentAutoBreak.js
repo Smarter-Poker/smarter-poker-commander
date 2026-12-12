@@ -12,6 +12,22 @@
  */
 import { createClient } from '@supabase/supabase-js';
 
+// 2026-12-09: the service-role key, or a loud error. This module used to fall
+// back to NEXT_PUBLIC_SUPABASE_ANON_KEY, so with the service key missing every
+// query silently ran as the public anon role. Read at call time, never at
+// import, so a build with no secrets still imports this file.
+function requireServiceRoleKey(label) {
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!key) {
+    const err = new Error(`[${label}] SUPABASE_SERVICE_ROLE_KEY is not configured. Refusing to fall back to the anon key.`);
+    err.name = 'ServiceRoleKeyMissingError';
+    err.code = 'SERVICE_ROLE_KEY_MISSING';
+    console.error(err.message);
+    throw err;
+  }
+  return key;
+}
+
 // Lazy getter - prevents SSG/SSR crashes when env vars aren't available at module load time.
 // Missing env vars throw at FIRST USE (never at import) instead of silently
 // building a client against a placeholder host that fails every query.
@@ -19,9 +35,9 @@ let _supabase;
 function getSupabase() {
     if (!_supabase) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        if (!url || !key) {
-            throw new Error('[tournamentAutoBreak] Supabase env vars missing: NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (or NEXT_PUBLIC_SUPABASE_ANON_KEY) are required');
+        const key = requireServiceRoleKey('tournamentAutoBreak');
+        if (!url) {
+            throw new Error('[tournamentAutoBreak] Supabase env var missing: NEXT_PUBLIC_SUPABASE_URL is required');
         }
         _supabase = createClient(url, key);
     }
