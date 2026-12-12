@@ -53,3 +53,17 @@ describe('export From / To', () => {
     expect(fs.readFileSync('pages/api/high-hands/index.js', 'utf8')).toContain('businessDayRange(String(date), timeZone, rolloverHour)');
   });
 });
+
+describe('weekly owner email weeks', () => {
+  it('run on business days, rollover hour included', async () => {
+    const { weeklyReportWindows } = await import('../../pages/api/internal/weekly-owner-report.js');
+    // Each business day of the week starts at 4 AM Central (10:00Z) with a
+    // 4 AM rollover, and at midnight (06:00Z) without one.
+    const w = weeklyReportWindows({ timezone: 'America/Chicago' }, { business_day_rollover_hour: 4 }, new Date('2026-12-14T08:00:00.000Z'));
+    expect(w.rolloverHour).toBe(4);
+    expect(w.current.start.endsWith('T10:00:00.000Z')).toBe(true);
+    expect(w.current.end.endsWith('T10:00:00.000Z')).toBe(true);
+    const midnight = weeklyReportWindows({ timezone: 'America/Chicago' }, {}, new Date('2026-12-14T08:00:00.000Z'));
+    expect(midnight.current.start.endsWith('T06:00:00.000Z')).toBe(true);
+  });
+});
