@@ -130,14 +130,16 @@
    Scoped to the public-screen wrapper, so chroma overlays, the waitlist's
    saved desk theme and printed boards are untouched. */
 @media screen and (forced-colors: none) {
-  .commander-public-screen > .bg-black {
+  .commander-public-screen > .bg-black,
+  .commander-public-screen > [data-tv-orientation] > .bg-black {
     background-color: var(--sd-ink);
     background-image:
       radial-gradient(ellipse 95% 58% at 50% -10%, #1d4f8494, transparent 64%),
       radial-gradient(ellipse 70% 38% at 50% 114%, #0c55c03d, transparent 62%),
       linear-gradient(180deg, #071729, #030b15 72%);
   }
-  .commander-public-screen > .bg-black .bg-black { background-color: transparent; }
+  .commander-public-screen > .bg-black .bg-black,
+  .commander-public-screen > [data-tv-orientation] > .bg-black .bg-black { background-color: transparent; }
   .commander-public-screen .cmd-tv-panel {
     background-color: var(--sd-surface);
     background-image: var(--sd-navy);
@@ -234,4 +236,41 @@
   z-index: 88;
   background: rgba(0, 0, 0, .85);
   pointer-events: none;
+}
+
+/* Sticky Emergency Room Notice: sits above both dim veil (88) and timed takeovers (90). */
+.cmd-tv-emergency {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+}
+
+/* Portrait (9:16 vertical) Wall TV layout mode (e.g. 1080x1920):
+   Switches multi-column landscape boards to vertical stacked multi-row panels
+   with >= 18px typography and zero horizontal overflow. */
+.cmd-tv-portrait {
+  width: 100%;
+  max-width: 100vw;
+  overflow-x: hidden;
+}
+.cmd-tv-portrait .cmd-tv-grid {
+  grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-rows: none !important;
+  grid-auto-rows: minmax(0, 1fr);
+}
+.cmd-tv-portrait .cmd-tv-split-row {
+  flex-direction: column !important;
+}
+.cmd-tv-portrait .cmd-tv-side-rail {
+  width: auto !important;
+  max-width: 100% !important;
+  margin-left: 0.75rem !important;
+}
+.cmd-tv-portrait .cmd-tv-header-stack {
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  gap: 12px !important;
+}
+.cmd-tv-portrait .cmd-tv-dealer-grid {
+  grid-template-columns: minmax(0, 1fr) !important;
 }

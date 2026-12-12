@@ -32,10 +32,20 @@ import { stripPaidTag } from '../../../src/lib/commander/handScore';
 import { displayPlayerName, displayRefreshMs } from '../../../src/lib/commander/displayPrivacy';
 import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
+import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
+import TvSlideRotation, { useVenueDisplaySlides } from '../../../src/components/commander/displays/TvSlideRotation';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
+import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
+import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
 
 const TvTakeoverOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
+  { ssr: false }
+);
+
+const TvEmergencyOverlay = dynamic(
+  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
   { ssr: false }
 );
 
@@ -122,6 +132,11 @@ export default function CombinedDisplay() {
   const { clubName, logoUrl: clubLogoUrl } = useClubBranding();
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: rawLayout === 'clock' ? 'clock' : 'combined', tournamentId: clockData?.tournament?.id || null });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
+  const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
+  const customSlides = useVenueDisplaySlides(venueId, deviceConfig);
+  const lastHighHandIdRef = useRef(undefined);
+  const deviceConfigRef = useRef(deviceConfig);
+  deviceConfigRef.current = deviceConfig;
 
   // Strip any stray query corruption and normalize panel names.
   // Next.js decodes '+' in query strings to spaces, so split on '+', whitespace, or commas.
@@ -254,7 +269,19 @@ export default function CombinedDisplay() {
               const json = await res.json().catch(() => null);
               const handFeed = readDisplayHighHand(json);
               if (!handFeed) { anyError = true; return; }
-              setHighHand(handFeed.current ?? null);
+              const nextHh = handFeed.current ?? null;
+              const nextHhId = nextHh?.id ? String(nextHh.id) : null;
+              if (lastHighHandIdRef.current === undefined) {
+                lastHighHandIdRef.current = nextHhId;
+              } else if (nextHhId && nextHhId !== lastHighHandIdRef.current) {
+                lastHighHandIdRef.current = nextHhId;
+                triggerTvAudioAlert('high_hand', {
+                  hand: stripPaidTag(nextHh.hand_description || nextHh.notes || '') || nextHh.hand_rank,
+                  tableNumber: nextHh.table_number,
+                  prizeAmount: nextHh.prize_amount,
+                }, deviceConfigRef.current);
+              }
+              setHighHand(nextHh);
               setRecentHighHands(handFeed.recent ?? []);
             })
             .catch(() => { anyError = true; })
@@ -315,6 +342,10 @@ export default function CombinedDisplay() {
   }, [clockData?.clock?.isRunning, clockData?.clock?.isPaused, setNow]);
 
   useCommanderSync(venueId, () => fetchData(), { entities: ['tables', 'waitlist', 'tournaments', 'promotions', 'high_hands', 'settings'] });
+  useTvRealtime(venueId, () => fetchData(), {
+    events: ['high_hand', 'dealer_rotation', 'config', 'takeover', 'emergency'],
+    enabled: Boolean(venueId),
+  });
 
   // Wake lock with proper listener removal
   useEffect(() => {
@@ -361,6 +392,7 @@ export default function CombinedDisplay() {
         .called { animation: pulse-called 1.5s ease-in-out infinite; }
       `} />
 
+      <TvOrientationFrame orientation={orientation}>
       <div
         onClick={goFullscreen}
         className={`${isPreview ? 'h-[calc(100vh-56px)]' : 'h-screen'} bg-black text-white font-sans select-none overflow-hidden flex flex-col`}
@@ -403,7 +435,7 @@ export default function CombinedDisplay() {
                 case 'tables':
                   return <TablesPanel key="tables" tables={tables} />;
                 case 'promotions':
-                  return <PromotionsPanel key="promotions" promotions={promotions} />;
+                  return <PromotionsPanel key="promotions" promotions={promotions} customSlides={customSlides} />;
                 case 'high_hand':
                   return <HighHandPanel key="high_hand" highHand={highHand} recent={recentHighHands} />;
                 default:
@@ -429,9 +461,11 @@ export default function CombinedDisplay() {
           />
         </div>
       </div>
+      </TvOrientationFrame>
       <TvStaleNote label={staleLabel} />
       <TvDimOverlay config={deviceConfig} />
-      <TvTakeoverOverlay venueId={venueId} />
+      <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
+      <TvEmergencyOverlay venueId={venueId} venueName={clubName || ''} />
     </>
   );
 
@@ -673,20 +707,49 @@ function TablesPanel({ tables }) {
   );
 }
 
-function PromotionsPanel({ promotions }) {
+function PromotionsPanel({ promotions, customSlides = [] }) {
+  const deck = useMemo(() => {
+    const items = asArray(promotions).map((promo, i) => ({
+      kind: 'promo',
+      id: promo?.id || `p-${i}`,
+      promo,
+      durationMs: 6000,
+    }));
+    asArray(customSlides).forEach((slide, i) => {
+      items.push({
+        kind: 'custom_slide',
+        id: slide?.id || `c-${i}`,
+        slide,
+        durationMs: Math.max(5000, Math.min(120000, (Number(slide?.duration_seconds) || 10) * 1000)),
+      });
+    });
+    return items;
+  }, [promotions, customSlides]);
+
   const [idx, setIdx] = useState(0);
 
   useEffect(() => {
-    setIdx(prev => (promotions.length === 0 ? 0 : prev >= promotions.length ? 0 : prev));
-  }, [promotions.length]);
+    setIdx(prev => (deck.length === 0 ? 0 : prev >= deck.length ? 0 : prev));
+  }, [deck.length]);
+
+  const activeItem = deck[idx] || null;
+  const activeDurationMs = activeItem?.durationMs || 6000;
 
   useEffect(() => {
-    if (promotions.length <= 1) return;
-    const i = setInterval(() => setIdx(prev => (prev + 1) % promotions.length), 6000);
-    return () => clearInterval(i);
-  }, [promotions.length]);
+    if (deck.length <= 1) return undefined;
+    const t = setTimeout(() => setIdx(prev => (prev + 1) % deck.length), activeDurationMs);
+    return () => clearTimeout(t);
+  }, [deck.length, idx, activeDurationMs]);
 
-  const promo = promotions[idx];
+  if (activeItem?.kind === 'custom_slide') {
+    return (
+      <div className="cmd-tv-panel p-4 flex flex-col items-center justify-center overflow-hidden text-center">
+        <TvSlideRotation slide={activeItem.slide} compact />
+      </div>
+    );
+  }
+
+  const promo = activeItem?.promo || null;
   const typeLabel = promo?.promotion_type
     ? String(promo.promotion_type).replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
     : 'Promotion';
