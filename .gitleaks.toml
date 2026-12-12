@@ -76,7 +76,10 @@ regexes = [
   '''(?i)(?:session|entity|leg|hand|turn|event|audit|operation|idempotency|cache|row|bundle|stable|scale|natural|dedupe?|lock)[_-]?key''',
   '''(?i)ownership[_-]?token''',
   # Hash manifests: "some/file.sql": "<hex digest>", 'fn_name', '<hex>'.
-  '''["'][\w./@-]+\.(?:py|pyi|pyx|sql|json|ts|tsx|mjs|cjs|js|sh|md|txt|c|h|yml|yaml)["']\s*[:,]\s*["'][0-9a-fA-F]{32,}''',
+  # Leading quote is optional because generic-api-key's match window starts at
+  # the secret keyword inside a path (e.g. `auth.js": "<40-hex>"` in a
+  # `"lib/commander/auth.js": "<sha>"` entry).
+  '''["']?[\w./@-]+\.(?:py|pyi|pyx|sql|json|ts|tsx|mjs|cjs|js|sh|md|txt|c|h|yml|yaml)["']\s*[:,]\s*["'][0-9a-fA-F]{32,}''',
   '''["'](?:fn_|grant_)[a-z0-9_]+["']\s*[:,]\s*["'][0-9a-fA-F]{32,}''',
   # RFC 6455 handshake nonce.
   '''(?i)sec-websocket-key''',

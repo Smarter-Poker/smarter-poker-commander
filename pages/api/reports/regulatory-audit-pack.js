@@ -36,7 +36,7 @@ import {
   businessDayRange,
   isDateKey,
 } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { computeAuditEntryHash } from '../../../src/lib/commander/auditChain';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages, sortRows, EXPORT_ROW_LIMIT } from '../../../src/lib/commander/pagedRead';
@@ -209,8 +209,8 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Regulatory Audit Pack')) return;
 
     const supabase = getSupabase();
-    const timeZone = await fetchVenueTimeZone(supabase, venueId);
-    const todayKey = businessDateKey(new Date(), timeZone);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
+    const todayKey = businessDateKey(new Date(), timeZone, rolloverHour);
 
     const rawStart = firstParam(req.query.startDate);
     const rawEnd = firstParam(req.query.endDate);
@@ -223,8 +223,8 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Start Date Must Be On Or Before End Date' });
     }
 
-    const startBounds = businessDayRange(startKey, timeZone);
-    const endBounds = businessDayRange(endKey, timeZone);
+    const startBounds = businessDayRange(startKey, timeZone, rolloverHour);
+    const endBounds = businessDayRange(endKey, timeZone, rolloverHour);
     if (!startBounds || !endBounds) {
       return res.status(400).json({ success: false, error: 'Invalid Date Range' });
     }

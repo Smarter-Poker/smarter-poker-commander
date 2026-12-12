@@ -138,7 +138,7 @@ describe('responsible gaming limits reach member-card players and never save ove
   it('the check counts cashier buy-ins and table time for a room member and throws on a failed read', () => {
     const src = read('pages/api/responsible-gaming/check/[playerId].js');
     expect(src).toContain(".from('commander_table_sessions')");
-    expect(src).toContain('if (cardTxErr) throw cardTxErr;');
+    expect(src).toContain("readAllPages(");
     expect(src).toContain('if (cardSeatsErr) throw cardSeatsErr;');
     expect(src).toContain('dailyMinutes = Math.max(dailyMinutes, cardMinutes);');
   });

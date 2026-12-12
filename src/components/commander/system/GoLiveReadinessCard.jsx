@@ -126,6 +126,13 @@ export default function GoLiveReadinessCard({ venueId }) {
               ))}
             </ol>
           )}
+          {Array.isArray(usage.visits) && usage.visits.map((v) => (
+            <p key={v.screen} className="mt-2 text-xs text-[#BDD0E2]" data-screen-visits={v.screen}>
+              <span className="text-white">{screenLabel(v.screen)} Visits:</span>{' '}
+              <span className="tabular-nums">{Number(v.visits) || 0}</span>
+              {v.last_visit_at ? <span>{' · Last Visit '}{new Date(v.last_visit_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span> : null}
+            </p>
+          ))}
         </div>
       )}
     </section>

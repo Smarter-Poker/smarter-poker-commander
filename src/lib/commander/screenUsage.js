@@ -8,6 +8,33 @@
 export const USAGE_ACTION = 'screen_view';
 const SEEN_KEY = 'commander_screens_seen';
 
+/**
+ * Screens whose every open is recorded (action `screen_visit`), not only the
+ * first per device per day: a screen on its way out needs a true visit count
+ * before it is retired. Marketplace (2026-12-11): removed from the dashboard,
+ * URL kept, no bookings or rentals yet.
+ */
+export const VISIT_ACTION = 'screen_visit';
+export const VISIT_TRACKED_SCREENS = Object.freeze(['/commander/marketplace']);
+
+export function isVisitTrackedScreen(screen) {
+  return VISIT_TRACKED_SCREENS.includes(screen);
+}
+
+/** Visits per tracked screen, newest first: [{ screen, visits, last_visit_at }]. Every tracked screen is listed, with 0 when unvisited. */
+export function summarizeScreenVisits(rows) {
+  const by = new Map(VISIT_TRACKED_SCREENS.map((screen) => [screen, { screen, visits: 0, last_visit_at: null }]));
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const screen = row?.details?.screen;
+    const entry = by.get(screen);
+    if (!entry) continue;
+    entry.visits += 1;
+    const at = typeof row.created_at === 'string' ? row.created_at : null;
+    if (at && (!entry.last_visit_at || at > entry.last_visit_at)) entry.last_visit_at = at;
+  }
+  return [...by.values()];
+}
+
 /** Collapse ids out of a path so /commander/td/<uuid>/clock counts as one screen. */
 export function normalizeScreenPath(pathname) {
   const clean = String(pathname || '').split('?')[0].split('#')[0];

@@ -20,7 +20,10 @@ vi.mock('../../src/lib/commander/auth', () => ({
   guardManager: async () => ({ id: 'mgr', role: 'manager', venue_id: 7 }),
   guardStaff: async () => ({ id: 'mgr', role: 'manager', venue_id: 7 }),
 }));
-vi.mock('../../src/lib/commander/venueTimeZone', () => ({ fetchVenueTimeZone: async () => 'America/Chicago' }));
+vi.mock('../../src/lib/commander/venueTimeZone', () => ({
+  fetchVenueTimeZone: async () => 'America/Chicago',
+  fetchVenueBusinessContext: async () => ({ timeZone: 'America/Chicago', rolloverHour: 0 }),
+}));
 
 const { default: handler } = await import('../../pages/api/reports/regulatory-audit-pack.js');
 

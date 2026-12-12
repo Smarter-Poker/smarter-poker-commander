@@ -189,6 +189,9 @@ export default function ExportsHub() {
   const loadedOnce = useRef(false);
   const optionsTrigger = useRef(null);
   const sheetRef = useRef(null);
+  // Read by the sheet's Escape key: a file that is being built is not abandoned half way.
+  const busyRef = useRef(false);
+  busyRef.current = Boolean(creatingType);
 
   useEffect(() => {
     try {
@@ -287,7 +290,25 @@ export default function ExportsHub() {
     if (!showOptions) return undefined;
     const first = sheetRef.current?.querySelector('[aria-pressed="true"]');
     if (first) first.focus();
-    const onKey = (e) => { if (e.key === 'Escape') closeOptions(); };
+    // Keyboard: Escape closes (not while the file is being built), Tab stays inside the sheet.
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        if (busyRef.current) return;
+        e.preventDefault();
+        closeOptions();
+        return;
+      }
+      if (e.key !== 'Tab' || !sheetRef.current) return;
+      const focusable = Array.from(sheetRef.current.querySelectorAll(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+      )).filter((el) => el.offsetParent !== null || el === document.activeElement);
+      if (focusable.length === 0) return;
+      const head = focusable[0];
+      const tail = focusable[focusable.length - 1];
+      const inside = sheetRef.current.contains(document.activeElement);
+      if (e.shiftKey && (document.activeElement === head || !inside)) { e.preventDefault(); tail.focus(); }
+      else if (!e.shiftKey && (document.activeElement === tail || !inside)) { e.preventDefault(); head.focus(); }
+    };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [showOptions, closeOptions]);
@@ -609,7 +630,7 @@ export default function ExportsHub() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
+      <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Data Exports"
           summary="Download Venue Data As CSV Or JSON, Stream Completed Exports, Or Generate Hendon Mob Tournament Files."
@@ -1025,7 +1046,7 @@ export default function ExportsHub() {
             </div>
           </div>
         )}
-      </div>
+      </main>
     </CommanderLayout>
   );
 }

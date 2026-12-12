@@ -9,6 +9,7 @@ import { guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -111,16 +112,32 @@ export default async function handler(req, res) {
       ));
 
       if (searchLower) {
-        // Filter across full venue roster BEFORE paginating so matches beyond page 1 are never missed
-        const { data, error } = await query.limit(5000);
-        if (error) throw error;
-        const matchedStats = (Array.isArray(data) ? data : []).filter((p) =>
+        // Filter across full venue roster (paged past PostgREST 1,000-row cap) BEFORE paginating
+        const sb = getSupabase();
+        const [{ rows: statsRows }, { rows: memberRows }] = await Promise.all([
+          readAllPages(
+            () => sb
+              .from('commander_player_stats')
+              .select(`
+                ${PLAYER_STATS_COLUMNS},
+                profiles:player_id (id, display_name, avatar_url, email)
+              `)
+              .eq('venue_id', venue_id),
+            { maxRows: 50000 }
+          ),
+          readAllPages(
+            () => sb
+              .from('commander_members')
+              .select('id, first_name, last_name, total_visits, total_hours_played, last_visit')
+              .eq('venue_id', venue_id),
+            { maxRows: 50000 }
+          ),
+        ]);
+        const matchedStats = statsRows.filter((p) =>
           p.profiles?.display_name?.toLowerCase().includes(searchLower) ||
           p.profiles?.email?.toLowerCase().includes(searchLower)
         );
-        const { data: memberRows, error: memberErr } = await memberQuery().limit(5000);
-        if (memberErr) throw memberErr;
-        const matchedMembers = (Array.isArray(memberRows) ? memberRows : [])
+        const matchedMembers = memberRows
           .map(memberAsPlayer)
           .filter((p) => p.display_name.toLowerCase().includes(searchLower));
         const matched = mergeSorted([...matchedStats, ...matchedMembers]);
