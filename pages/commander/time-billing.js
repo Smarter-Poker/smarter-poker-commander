@@ -8,7 +8,7 @@
  * - PIN-gated Stop & idempotent Payment recording with Cash/Card/Time Balance/Comp tender
  * - Clean HTML-escaped 80mm thermal receipts
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -186,6 +186,14 @@ export default function TimeBilling() {
 
   // Memoized venueId for Supabase sync
   const [syncVenueId] = useState(() => getVenueId());
+  const fetchSeqRef = useRef(0);
+  const pricingSavingRef = useRef(false);
+  const pinVerifyingRef = useRef(false);
+  const actionBusyRef = useRef(null);
+  const stoppingRef = useRef(null);
+  const startingRef = useRef(false);
+  const payingRef = useRef(false);
+  const memberSavingRef = useRef(null);
 
   // Auth guard on mount (never return router.replace from useEffect)
   useEffect(() => {
@@ -205,30 +213,37 @@ export default function TimeBilling() {
   const isPinCached = () => verifiedStaff && Date.now() < pinCacheExpiry;
   const lockPin = () => { setVerifiedStaff(null); setPinCacheExpiry(0); };
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (signal = undefined) => {
     const venueId = getVenueId();
     if (!venueId) {
       setLoading(false);
       return;
     }
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
+    const seq = ++fetchSeqRef.current;
+    const isCurrent = () => !validSignal?.aborted && seq === fetchSeqRef.current;
+    const fetchOpts = validSignal ? { signal: validSignal } : {};
     try {
       // Fetch tables for the live Table/Seat picker (non-fatal)
       try {
-        const tabRes = await commanderFetch(`/api/commander/tables?venue_id=${venueId}`);
+        const tabRes = await commanderFetch(`/api/commander/tables?venue_id=${venueId}`, fetchOpts);
         if (tabRes.ok) {
           const tabJson = await readJson(tabRes);
+          if (!isCurrent()) return;
           if (tabJson?.success) {
             const tabObj = apiData(tabJson);
             const tablesArr = Array.isArray(tabJson.data) ? tabJson.data : asArray(tabObj.tables);
             setTables(tablesArr);
           }
         }
-      } catch {
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
         /* non-fatal */
       }
 
-      const sRes = await commanderFetch(`/api/commander/time-billing/sessions?venue_id=${venueId}`);
+      const sRes = await commanderFetch(`/api/commander/time-billing/sessions?venue_id=${venueId}`, fetchOpts);
       const sJson = await readJson(sRes);
+      if (!isCurrent()) return;
       if (!sRes.ok || sJson?.success === false) {
         setLoadError(extractError(sJson, `Failed To Load Time Billing Sessions (${sRes.status})`));
         return;
@@ -236,17 +251,22 @@ export default function TimeBilling() {
       setLoadError('');
       setSessions(asArray(sJson?.data));
     } catch (err) {
+      if (err?.name === 'AbortError' || !isCurrent()) return;
       console.warn('Time billing load error:', err);
       setLoadError('Unable To Load Time Billing Sessions. Check Your Connection.');
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchData();
-    const i = setInterval(() => { fetchData(); }, 30000);
-    return () => clearInterval(i);
+    const controller = new AbortController();
+    fetchData(controller.signal);
+    const i = setInterval(() => { fetchData(controller.signal); }, 30000);
+    return () => {
+      controller.abort();
+      clearInterval(i);
+    };
   }, [fetchData]);
 
   // Cross-tab + cross-device real-time sync (wrapped so AbortSignal is never passed as arg)
@@ -261,13 +281,14 @@ export default function TimeBilling() {
   // Load pricing settings & membership plans
   useEffect(() => {
     if (!getStaffSession()) return undefined;
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
 
     const loadPricing = async () => {
       try {
-        const res = await commanderFetch('/api/commander/settings');
+        const res = await commanderFetch('/api/commander/settings', { signal });
         const json = await readJson(res);
-        if (!cancelled && res.ok && json?.success) {
+        if (!signal.aborted && res.ok && json?.success) {
           const d = apiData(json);
           const rate = asNumber(d.time_billing_rate, 0);
           const comp = asNumber(d.auto_comp_rate, 0);
@@ -279,7 +300,8 @@ export default function TimeBilling() {
           setRateInput(String(rate));
           setAutoCompInput(String(comp));
         }
-      } catch {
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
         /* non-fatal */
       }
     };
@@ -288,19 +310,20 @@ export default function TimeBilling() {
       try {
         const venueId = getVenueId();
         if (!venueId) return;
-        const res = await commanderFetch(`/api/commander/membership-plans?venue_id=${venueId}&include_inactive=true`);
+        const res = await commanderFetch(`/api/commander/membership-plans?venue_id=${venueId}&include_inactive=true`, { signal });
         const json = await readJson(res);
-        if (!cancelled && res.ok && json?.success) {
+        if (!signal.aborted && res.ok && json?.success) {
           setMemberPlans(asArray(apiData(json).plans));
         }
-      } catch {
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
         /* non-fatal */
       }
     };
 
     loadPricing();
     loadMemberPlans();
-    return () => { cancelled = true; };
+    return () => { controller.abort(); };
   }, []);
 
   // Debounced member search for Start Session picker
@@ -314,30 +337,34 @@ export default function TimeBilling() {
       setMemberResults([]);
       return undefined;
     }
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     const runSearch = async () => {
       setMemberSearching(true);
       try {
         const venueId = getVenueId();
         const res = await commanderFetch(
-          `/api/commander/members/search?q=${encodeURIComponent(q)}&limit=6${venueId ? `&venue_id=${venueId}` : ''}`
+          `/api/commander/members/search?q=${encodeURIComponent(q)}&limit=6${venueId ? `&venue_id=${venueId}` : ''}`,
+          { signal }
         );
         const json = await readJson(res);
-        if (!cancelled && res.ok && json?.success) {
+        if (!signal.aborted && res.ok && json?.success) {
           setMemberResults(asArray(json.data));
         }
-      } catch {
-        if (!cancelled) setMemberResults([]);
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        if (!signal.aborted) setMemberResults([]);
       } finally {
-        if (!cancelled) setMemberSearching(false);
+        if (!signal.aborted) setMemberSearching(false);
       }
     };
     runSearch();
-    return () => { cancelled = true; };
+    return () => { controller.abort(); };
   }, [debouncedPlayerQuery, startForm.member_id]);
 
   // Save pricing settings
   const savePricing = async () => {
+    if (pricingSaving || pricingSavingRef.current) return;
     const parsedRate = parseFloat(rateInput);
     const parsedComp = parseFloat(autoCompInput);
     if (!Number.isFinite(parsedRate) || parsedRate < 0 || parsedRate > 500) {
@@ -348,6 +375,7 @@ export default function TimeBilling() {
       setToast({ type: 'error', text: 'Enter A Valid Auto-Comp Rate.' });
       return;
     }
+    pricingSavingRef.current = true;
     setPricingSaving(true);
     try {
       const res = await commanderFetch('/api/commander/settings', {
@@ -372,6 +400,7 @@ export default function TimeBilling() {
       console.warn(err);
       setToast({ type: 'error', text: 'Failed To Save Pricing. Check Your Connection.' });
     } finally {
+      pricingSavingRef.current = false;
       setPricingSaving(false);
     }
   };
@@ -379,7 +408,7 @@ export default function TimeBilling() {
   // PIN gate: request PIN before a financial action
   const requestPinFor = (type, session = null) => {
     if (type === 'payment') {
-      if (paying) return;
+      if (paying || payingRef.current) return;
       if (!payAmount || parseFloat(payAmount) <= 0) {
         setToast({ type: 'error', text: 'Enter A Valid Payment Amount' });
         return;
@@ -402,7 +431,8 @@ export default function TimeBilling() {
 
   // PIN gate: verify then execute pending action (always reads JSON before checking res.ok)
   const verifyPinAndExecute = async (digits) => {
-    if (digits.length !== 4) return;
+    if (digits.length !== 4 || pinVerifying || pinVerifyingRef.current) return;
+    pinVerifyingRef.current = true;
     setPinVerifying(true);
     setPinError('');
     try {
@@ -438,12 +468,13 @@ export default function TimeBilling() {
       setPinError('Network Error. Please Try Again.');
       setPinDigits('');
     } finally {
+      pinVerifyingRef.current = false;
       setPinVerifying(false);
     }
   };
 
   const handlePinDigit = (d) => {
-    if (pinVerifying || pinDigits.length >= 4) return;
+    if (pinVerifying || pinVerifyingRef.current || pinDigits.length >= 4) return;
     const next = pinDigits + d;
     setPinDigits(next);
     setPinError('');
@@ -452,7 +483,8 @@ export default function TimeBilling() {
 
   // Pause / Resume / Meal Break / Add Time action handler
   const handleSessionAction = async (session, action, extraBody = {}) => {
-    if (!session?.id || actionBusyId === session.id) return;
+    if (!session?.id || actionBusyId === session.id || actionBusyRef.current) return;
+    actionBusyRef.current = session.id;
     setActionBusyId(session.id);
     try {
       const res = await commanderFetch(`/api/commander/time-billing/sessions/${session.id}`, {
@@ -478,13 +510,15 @@ export default function TimeBilling() {
       console.warn('Session action error:', err);
       setToast({ type: 'error', text: 'Session Action Failed. Check Your Connection.' });
     } finally {
+      actionBusyRef.current = null;
       setActionBusyId(null);
     }
   };
 
   // Atomic stop session — closes clock and calculates charge; does NOT double-post to cashier
   const doStopSession = async (sessionId, staff) => {
-    if (!sessionId) return;
+    if (!sessionId || stopping || stoppingRef.current) return;
+    stoppingRef.current = sessionId;
     setStopping(sessionId);
     try {
       const res = await commanderFetch(`/api/commander/time-billing/sessions/${sessionId}/stop`, {
@@ -531,12 +565,14 @@ export default function TimeBilling() {
       console.warn('Stop session error:', err);
       setToast({ type: 'error', text: 'Failed To Stop Session. Check Your Connection.' });
     } finally {
+      stoppingRef.current = null;
       setStopping(null);
     }
   };
 
   // Start a new time-billing session
   const handleStartSession = async () => {
+    if (starting || startingRef.current) return;
     if (!startForm.player_name.trim()) {
       setToast({ type: 'error', text: 'Player Name Required' });
       return;
@@ -549,6 +585,7 @@ export default function TimeBilling() {
       setToast({ type: 'error', text: 'Select A Seat' });
       return;
     }
+    startingRef.current = true;
     setStarting(true);
     try {
       const payload = {
@@ -587,6 +624,7 @@ export default function TimeBilling() {
       console.warn('Start session error:', err);
       setToast({ type: 'error', text: 'Failed To Start Session. Check Your Connection.' });
     } finally {
+      startingRef.current = false;
       setStarting(false);
     }
   };
@@ -655,13 +693,14 @@ export default function TimeBilling() {
 
   // Record payment with double-submit lock + server idempotency + cashier reconciliation
   const doRecordPayment = async (staff) => {
-    if (!payModal || !payAmount || paying) return;
+    if (!payModal || !payAmount || paying || payingRef.current) return;
     const numericAmount = parseFloat(payAmount);
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
       setToast({ type: 'error', text: 'Valid Payment Amount Required' });
       return;
     }
 
+    payingRef.current = true;
     setPaying(true);
     try {
       const idemKey = payIdemKey || makeIdempotencyKey('tb_pay', payModal.id);
@@ -719,6 +758,7 @@ export default function TimeBilling() {
       console.warn('Record payment error:', err);
       setToast({ type: 'error', text: 'Payment Failed. Check Your Connection.' });
     } finally {
+      payingRef.current = false;
       setPaying(false);
     }
   };
@@ -795,6 +835,8 @@ export default function TimeBilling() {
 
   // Save membership plan price (empty string saves null instead of $0)
   const saveMemberPrice = async (plan, field, value) => {
+    if (!plan?.id || memberSaving || memberSavingRef.current) return;
+    memberSavingRef.current = plan.id;
     setMemberSaving(plan.id);
     try {
       const venueId = getVenueId();
@@ -819,6 +861,7 @@ export default function TimeBilling() {
       console.warn(err);
       setToast({ type: 'error', text: 'Failed To Save Plan. Check Your Connection.' });
     } finally {
+      memberSavingRef.current = null;
       setMemberSaving(null);
     }
   };

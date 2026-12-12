@@ -30,7 +30,6 @@ import dynamic from 'next/dynamic';
 import SEOHead from '../../src/components/seo/SEOHead';
 import Link from 'next/link';
 import { Loader2 } from 'lucide-react';
-import { supabase } from '../../src/lib/supabase';
 import {
   completeCommanderLogin,
   consumeReturnUrl,
@@ -52,6 +51,14 @@ const LoginAuthModals = dynamic(
 );
 
 const HUB_ORIGIN = process.env.NEXT_PUBLIC_MAIN_HUB_URL || 'https://smarter.poker';
+
+let supabaseClientPromise = null;
+function loadSupabase() {
+  if (!supabaseClientPromise) {
+    supabaseClientPromise = import('../../src/lib/supabase').then((m) => m.supabase);
+  }
+  return supabaseClientPromise;
+}
 
 function isHubOrigin() {
   if (typeof window === 'undefined') return false;
@@ -166,6 +173,7 @@ export default function CommanderLogin() {
   const bridgeToCommanderOrigin = useCallback(async () => {
     // getSession() refreshes an expired access token before handing it over;
     // the raw localStorage copy may be an hour stale.
+    const supabase = await loadSupabase();
     const { data: { session } } = await supabase.auth.getSession();
     const accessToken = session?.access_token || null;
     if (!accessToken) return false;
@@ -263,6 +271,7 @@ export default function CommanderLogin() {
             recentAttempt = Date.now() - last < 60 * 1000;
           } catch { /* ignore */ }
 
+          const supabase = await loadSupabase();
           const { data: { session } } = await supabase.auth.getSession();
           let recoveryTried = false;
           if (session?.user && !recentAttempt) {
@@ -304,6 +313,7 @@ export default function CommanderLogin() {
         // while their platform session is alive. A healthy (signed, unexpired)
         // staff session goes straight to the dashboard; anything else is
         // re-minted from the live session first.
+        const supabase = await loadSupabase();
         const { data: { session } } = await supabase.auth.getSession();
         if (session?.user) {
           stopTimers();
@@ -373,6 +383,7 @@ export default function CommanderLogin() {
 
     try {
       // Sign in with Supabase
+      const supabase = await loadSupabase();
       const { data, error: authError } = await supabase.auth.signInWithPassword({
         email,
         password
@@ -411,6 +422,7 @@ export default function CommanderLogin() {
     setError(null);
     setSsoLoading(true);
     try {
+      const supabase = await loadSupabase();
       const { data: { session } } = await supabase.auth.getSession();
       if (session?.user && session?.access_token) {
         const ok = await completeLogin(session.user, session.access_token);
@@ -442,6 +454,7 @@ export default function CommanderLogin() {
     (async () => {
       try {
         setLoading(true);
+        const supabase = await loadSupabase();
         const { data: { session } } = await supabase.auth.getSession();
         if (session?.user) {
           const ok = await completeLogin(session.user, session.access_token);
@@ -463,6 +476,7 @@ export default function CommanderLogin() {
     try {
       setLoading(true);
       setError(null);
+      const supabase = await loadSupabase();
       const { error } = await supabase.auth.signInWithOAuth({
         provider,
         options: {

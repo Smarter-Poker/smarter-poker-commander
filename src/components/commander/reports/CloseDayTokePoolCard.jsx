@@ -4,23 +4,31 @@
  * End-of-night Dealer Toke Pool & Downs reconciliation card mounted inside
  * `/commander/close-day`, powered by `/api/commander/reports/close-day-toke-summary`.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Coins, Download, RefreshCw } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiData, asArray } from '../../../lib/commander/apiShape';
+import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 
 export default function CloseDayTokePoolCard({ venueId, date }) {
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
+  const reqSeqRef = useRef(0);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal = undefined) => {
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
+    const seq = ++reqSeqRef.current;
+    const isCurrent = () => !validSignal?.aborted && seq === reqSeqRef.current;
     setLoading(true);
     try {
       const params = new URLSearchParams();
       if (venueId) params.set('venue_id', String(venueId));
       if (date) params.set('date', String(date));
-      const res = await commanderFetch(`/api/commander/reports/close-day-toke-summary?${params.toString()}`);
-      const json = await res.json().catch(() => null);
+      const res = await commanderFetch(
+        `/api/commander/reports/close-day-toke-summary?${params.toString()}`,
+        validSignal ? { signal: validSignal } : {}
+      );
+      const json = await readJson(res);
+      if (!isCurrent()) return;
       if (res.ok && json?.success) {
         const payload = apiData(json);
         if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
@@ -29,13 +37,17 @@ export default function CloseDayTokePoolCard({ venueId, date }) {
           setSummary(null);
         }
       }
+    } catch (err) {
+      if (err?.name === 'AbortError' || !isCurrent()) return;
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [venueId, date]);
 
   useEffect(() => {
-    load();
+    const controller = new AbortController();
+    load(controller.signal);
+    return () => controller.abort();
   }, [load]);
 
   const dealers = asArray(summary?.dealers);
@@ -80,7 +92,7 @@ export default function CloseDayTokePoolCard({ venueId, date }) {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={load}
+            onClick={() => load()}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-xs font-medium text-[#F2F7FF]"
           >
             <RefreshCw className="w-3.5 h-3.5" />

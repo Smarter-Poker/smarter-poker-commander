@@ -3,40 +3,51 @@
  * Lazy-loaded inside /commander/analytics via next/dynamic({ ssr: false }).
  */
 import CommanderMetricCard from '../shared/CommanderMetricCard';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Gauge, RefreshCw, Loader2,
 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiData } from '../../../lib/commander/apiShape';
+import { apiData, readJson } from '../../../lib/commander/apiShape';
 
 export default function RoomIntelligencePanel({ venueId, days = 7 } = {}) {
   const [intel, setIntel] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const reqSeqRef = useRef(0);
 
-  const loadIntel = useCallback(async () => {
+  const loadIntel = useCallback(async (signal = undefined) => {
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
+    const seq = ++reqSeqRef.current;
+    const isCurrent = () => !validSignal?.aborted && seq === reqSeqRef.current;
     setLoading(true);
     setError('');
     try {
       const qs = new URLSearchParams({ days: String(days || 7) });
       if (venueId) qs.set('venue_id', String(venueId));
-      const res = await commanderFetch(`/api/commander/analytics/room-intelligence?${qs.toString()}`);
-      const json = await res.json().catch(() => ({}));
+      const res = await commanderFetch(
+        `/api/commander/analytics/room-intelligence?${qs.toString()}`,
+        validSignal ? { signal: validSignal } : {}
+      );
+      const json = await readJson(res);
+      if (!isCurrent()) return;
       if (res.ok && json?.success) {
         setIntel(apiData(json));
       } else {
         setError(json?.error?.message || 'Could Not Load Room Intelligence');
       }
-    } catch {
+    } catch (err) {
+      if (err?.name === 'AbortError' || !isCurrent()) return;
       setError('Connection Error Loading Room Intelligence');
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [venueId, days]);
 
   useEffect(() => {
-    loadIntel();
+    const controller = new AbortController();
+    loadIntel(controller.signal);
+    return () => controller.abort();
   }, [loadIntel]);
 
   return (
@@ -55,7 +66,7 @@ export default function RoomIntelligencePanel({ venueId, days = 7 } = {}) {
         </div>
         <button
           type="button"
-          onClick={loadIntel}
+          onClick={() => loadIntel()}
           disabled={loading}
           className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1.5"
         >

@@ -25,7 +25,6 @@ import { apiData, apiError, apiFailed, asNumber, asObject, readJson } from '../.
 import { addDaysToKey, isDateKey } from '../../../src/lib/commander/businessDate';
 import useVenueTimeZone, { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
 import useGroupSummary from '../../../src/hooks/useGroupSummary';
-import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
 import { comparisonRows, headlineFigures } from '../../../src/lib/commander/periodComparison';
 import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
 import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
@@ -379,8 +378,9 @@ export default function ReportsHubPage() {
   // Comparisons live in the packet only; the hub boxes stay plain (owner, 2026-12-11).
   const comparison = () => comparisonRows(headlineFigures(summary, prev));
 
-  const handleExportPacketCsv = () => {
+  const handleExportPacketCsv = async () => {
     if (!canExport) return;
+    const { downloadCsv } = await import('../../../src/lib/commander/reportExport');
     downloadCsv({
       filename: `shift-summary-${dateRange}-${today || 'report'}.csv`,
       sections: [
@@ -393,8 +393,9 @@ export default function ReportsHubPage() {
     });
   };
 
-  const handlePrintPacket = () => {
+  const handlePrintPacket = async () => {
     if (!canExport) return;
+    const { openPrintReport } = await import('../../../src/lib/commander/reportExport');
     openPrintReport({
       title: 'Executive Shift Summary Packet',
       subtitle: `Period: ${rangeLabel}. Compared With: ${prevLabel}`,

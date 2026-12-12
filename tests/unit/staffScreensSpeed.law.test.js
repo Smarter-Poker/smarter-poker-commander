@@ -126,9 +126,11 @@ describe('staff screens speed', () => {
     expect(hasCryptoPolyfill('export const x = 1')).toBe(false);
     const budget = JSON.parse(read('scripts/ci/first-load-budget.json')).budgets;
     expect(Object.keys(budget).sort()).toEqual([
+      '/commander/analytics',
       '/commander/cashier',
       '/commander/dashboard',
       '/commander/login',
+      '/commander/settings',
       '/commander/system-info',
       '/commander/tables',
       '/commander/tablet/[tableNumber]',

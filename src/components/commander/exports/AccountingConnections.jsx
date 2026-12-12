@@ -62,12 +62,13 @@ function MapAccountsDialog({ provider, label, venueId, onClose, onSaved }) {
   const titleId = `acct-map-title-${provider}`;
 
   useEffect(() => {
-    let live = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     (async () => {
       try {
-        const res = await commanderFetch(`/api/commander/accounting/accounts?provider=${provider}&venue_id=${venueId}`);
+        const res = await commanderFetch(`/api/commander/accounting/accounts?provider=${provider}&venue_id=${venueId}`, { signal });
         const json = await readJson(res);
-        if (!live) return;
+        if (signal.aborted) return;
         if (apiFailed(res, json)) {
           setError(errorText(json, res, `${label} Accounts`));
           return;
@@ -78,13 +79,14 @@ function MapAccountsDialog({ provider, label, venueId, onClose, onSaved }) {
         const next = {};
         for (const a of asArray(d.commander_accounts)) next[a.key] = map[a.key]?.id || '';
         setChoice(next);
-      } catch {
-        if (live) setError(`Could Not Load ${label} Accounts`);
+      } catch (err) {
+        if (err?.name === 'AbortError' || signal.aborted) return;
+        setError(`Could Not Load ${label} Accounts`);
       } finally {
-        if (live) setLoading(false);
+        if (!signal.aborted) setLoading(false);
       }
     })();
-    return () => { live = false; };
+    return () => { controller.abort(); };
   }, [provider, venueId, label]);
 
   useEffect(() => {
@@ -213,25 +215,38 @@ export default function AccountingConnections({ venueId, onMessage }) {
   const [busy, setBusy] = useState(null);
   const [mapping, setMapping] = useState(null);
   const mapTrigger = useRef(null);
+  const loadSeqRef = useRef(0);
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal = undefined) => {
     if (!venueId) return;
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
+    const seq = ++loadSeqRef.current;
+    const isCurrent = () => !validSignal?.aborted && seq === loadSeqRef.current;
     try {
-      const res = await commanderFetch(`/api/commander/accounting/status?venue_id=${venueId}`);
+      const res = await commanderFetch(
+        `/api/commander/accounting/status?venue_id=${venueId}`,
+        validSignal ? { signal: validSignal } : {}
+      );
       const json = await readJson(res);
+      if (!isCurrent()) return;
       if (apiFailed(res, json)) {
         setLoadError(apiError(res, json, 'Accounting Connections'));
         return;
       }
       setLoadError('');
       setStatus(apiData(json));
-    } catch {
+    } catch (err) {
+      if (err?.name === 'AbortError' || !isCurrent()) return;
       setLoadError('Could Not Load Accounting Connections');
     }
   }, [venueId]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const controller = new AbortController();
+    load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
 
   // Back from the provider's sign-in: say how it went, then drop the query.
   const outcome = typeof router?.query?.accounting === 'string' ? router.query.accounting : '';

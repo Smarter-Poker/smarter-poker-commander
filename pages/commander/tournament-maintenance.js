@@ -112,6 +112,9 @@ export default function TournamentMaintenance() {
     const [cloneValue, setCloneValue] = useState('');
     const [cloneCount, setCloneCount] = useState(1);
     const [cloning, setCloning] = useState(false);
+    const reschedulingRef = useRef(false);
+    const cloningRef = useRef(false);
+    const cancellingRef = useRef(false);
 
     const [showCreateModal, setShowCreateModal] = useState(false);
     const [toast, setToast] = useState(null);
@@ -266,12 +269,13 @@ export default function TournamentMaintenance() {
     };
 
     const submitReschedule = async () => {
-        if (!rescheduleTarget || !rescheduleValue || rescheduling) return;
+        if (!rescheduleTarget || !rescheduleValue || rescheduling || reschedulingRef.current) return;
         const dt = parseVenueLocalStart(rescheduleValue, venueTz, rescheduleTarget.scheduled_start);
         if (!dt) {
             setToast({ type: 'error', text: 'Enter A Valid Start Date And Time At The Venue.' });
             return;
         }
+        reschedulingRef.current = true;
         setRescheduling(true);
         try {
             const res = await commanderFetch(`/api/commander/tournaments/${rescheduleTarget.id}`, {
@@ -292,6 +296,7 @@ export default function TournamentMaintenance() {
             console.warn(err);
             setToast({ type: 'error', text: 'Failed To Reschedule Tournament.' });
         } finally {
+            reschedulingRef.current = false;
             setRescheduling(false);
         }
     };
@@ -303,12 +308,13 @@ export default function TournamentMaintenance() {
     };
 
     const submitClone = async () => {
-        if (!cloneTarget || !cloneValue || cloning) return;
+        if (!cloneTarget || !cloneValue || cloning || cloningRef.current) return;
         const dt = parseVenueLocalStart(cloneValue, venueTz);
         if (!dt) {
             setToast({ type: 'error', text: 'Enter A Valid Start Date And Time At The Venue.' });
             return;
         }
+        cloningRef.current = true;
         setCloning(true);
         try {
             const res = await commanderFetch(`/api/commander/tournaments/${cloneTarget.id}/clone`, {
@@ -329,14 +335,18 @@ export default function TournamentMaintenance() {
             console.warn(err);
             setToast({ type: 'error', text: 'Failed To Clone Tournament.' });
         } finally {
+            cloningRef.current = false;
             setCloning(false);
         }
     };
 
     const handleCancelEvent = (t) => {
+        if (cancellingRef.current) return;
         requestConfirm(
             `Cancel "${t.name || 'Tournament'}"? This Marks The Event As Cancelled On The Schedule.`,
             async () => {
+                if (cancellingRef.current) return;
+                cancellingRef.current = true;
                 try {
                     const res = await commanderFetch(`/api/commander/tournaments/${t.id}`, {
                         method: 'DELETE'
@@ -352,6 +362,8 @@ export default function TournamentMaintenance() {
                 } catch (err) {
                     console.warn(err);
                     setToast({ type: 'error', text: 'Failed To Cancel Event.' });
+                } finally {
+                    cancellingRef.current = false;
                 }
             },
             { confirmLabel: 'Cancel Event', variant: 'danger' }

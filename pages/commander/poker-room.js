@@ -26,7 +26,7 @@ import { floorOperationKey, finishFloorOperation } from '../../src/lib/commander
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession, getStaffData } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import { apiData, asArray, apiError } from '../../src/lib/commander/apiShape';
+import { apiData, asArray, apiError, readJson } from '../../src/lib/commander/apiShape';
 
 const POKER_ROOM_STEPS = [
   { title: 'Room Open Or Closed', body: 'Managers Control Whether The Poker Room Is Open For New Signups. Manual Close Is Never Overridden Automatically.' },
@@ -109,11 +109,13 @@ export default function PokerRoomFunctions() {
   const canManageRoom = staffRole === 'owner' || staffRole === 'manager';
 
   const fetchData = useCallback(async (signal) => {
-    const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
+    const fetchOpts = validSignal ? { signal: validSignal } : {};
     try {
       const vRes = await commanderFetch('/api/commander/settings', fetchOpts);
-      const vJson = await vRes.json().catch(() => ({}));
-      if (!vRes.ok || !vJson.success) {
+      const vJson = await readJson(vRes);
+      if (validSignal?.aborted) return;
+      if (!vRes.ok || !vJson?.success) {
         setLoadError(apiError(vRes, vJson, 'Poker Room'));
         throw new Error(extractError(vJson, `Request Failed (${vRes.status})`));
       }
@@ -125,14 +127,22 @@ export default function PokerRoomFunctions() {
       if (vid && vid !== venueId) setVenueId(vid);
 
       if (vid) {
+        const readOrFail = (url) =>
+          commanderFetch(url, fetchOpts)
+            .then((r) => readJson(r))
+            .catch((err) => {
+              if (err?.name === 'AbortError') throw err;
+              return { success: false };
+            });
         const [tabJson, gamesJson, wlJson, fcJson] = await Promise.all([
-          commanderFetch(`/api/commander/tables?venue_id=${vid}`, fetchOpts).then(r => r.json()).catch(() => ({ success: false })),
-          commanderFetch(`/api/commander/games/venue/${vid}`, fetchOpts).then(r => r.json()).catch(() => ({ success: false })),
-          commanderFetch(`/api/commander/waitlist?venue_id=${vid}`, fetchOpts).then(r => r.json()).catch(() => ({ success: false })),
-          commanderFetch(`/api/commander/floor-calls?venue_id=${vid}&status=pending,acknowledged,en_route`, fetchOpts).then(r => r.json()).catch(() => ({ success: false })),
+          readOrFail(`/api/commander/tables?venue_id=${vid}`),
+          readOrFail(`/api/commander/games/venue/${vid}`),
+          readOrFail(`/api/commander/waitlist?venue_id=${vid}`),
+          readOrFail(`/api/commander/floor-calls?venue_id=${vid}&status=pending,acknowledged,en_route`),
         ]);
+        if (validSignal?.aborted) return;
 
-        if (tabJson.success) {
+        if (tabJson?.success) {
           const tabPayload = apiData(tabJson);
           let tList = (Array.isArray(tabJson.data) ? tabJson.data : asArray(tabPayload.tables)).map(t => ({
             ...t, assignment_snapshot: { status: t.status ?? null, mode: t.mode ?? null, game: t.current_game_id ?? null,
@@ -140,7 +150,7 @@ export default function PokerRoomFunctions() {
           }));
 
           const gamesPayload = apiData(gamesJson);
-          const gamesArr = Array.isArray(gamesJson.data) ? gamesJson.data : asArray(gamesPayload.games);
+          const gamesArr = Array.isArray(gamesJson?.data) ? gamesJson.data : asArray(gamesPayload.games);
           const activeGames = gamesArr.filter(g => g && ['running', 'waiting', 'active'].includes(g.status));
 
           if (tList.length > 0 && activeGames.length > 0) {
@@ -165,13 +175,13 @@ export default function PokerRoomFunctions() {
           setTables(tList);
         }
 
-        if (wlJson.success) {
+        if (wlJson?.success) {
           const wlPayload = apiData(wlJson);
           const wlList = Array.isArray(wlJson.data) ? wlJson.data : asArray(wlPayload.entries || wlPayload.waitlist);
           setWaitlist(wlList.filter(w => w && w.status === 'waiting'));
         }
 
-        if (fcJson.success) {
+        if (fcJson?.success) {
           const fcPayload = apiData(fcJson);
           const fcList = Array.isArray(fcJson.data) ? fcJson.data : asArray(fcPayload.calls || fcPayload.floor_calls);
           setFloorCalls(fcList.filter(c => c && ['pending', 'acknowledged', 'en_route'].includes(c.status)));
@@ -184,7 +194,7 @@ export default function PokerRoomFunctions() {
         setToast({ type: 'error', text: err?.message || 'Failed To Load Room Status' });
       }
     } finally {
-      setLoading(false);
+      if (!validSignal?.aborted) setLoading(false);
     }
   }, [venueId]);
 
