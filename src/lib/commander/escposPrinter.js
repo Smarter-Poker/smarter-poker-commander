@@ -1,16 +1,64 @@
 /**
- * ESC/POS Thermal Receipt Encoder & WebSerial/WebUSB Direct Print Bridge
- * Zero-dependency 80mm thermal receipt generator + direct hardware print helper.
+ * Thermal Receipt Encoder & Direct Hardware Print Bridge (WebUSB + WebSerial)
+ *
+ * Zero-dependency 80mm thermal receipt engine supporting:
+ *  - Star Micronics TSP100III / TSP143IIIU (USB VID 0x0519) via WebUSB in native
+ *    Star Graphic Mode (576-dot / 72-byte raster stream with partial cut)
+ *  - Standard ESC/POS USB (Printer Class 7, Epson, Bixolon, Citizen, Generic POS)
+ *    and WebSerial thermal printers
+ *  - Automatic silent reconnect of previously authorized USB/Serial printers
+ *  - Auto-Print enabled by default as the Club Commander receipt standard
  */
 
 export const SILENT_AUTOPRINT_KEY = 'commander_silent_autoprint';
+export const PRINTER_PROTOCOL_KEY = 'commander_thermal_printer_protocol';
+export const PRINTER_INFO_KEY = 'commander_thermal_printer_info';
+
+export const STAR_VENDOR_ID = 0x0519;
+export const STAR_TSP100III_PRODUCT_IDS = [0x0003, 0x0001, 0x0002, 0x000b, 0x0017, 0x0023, 0x0033];
+
+export const USB_PRINTER_FILTERS = [
+  { vendorId: STAR_VENDOR_ID, productId: 0x0003 }, // Star TSP100III / TSP143IIIU / TSP100
+  { vendorId: STAR_VENDOR_ID },                    // All Star Micronics thermal printers
+  { vendorId: 0x04b8 },                            // Epson TM series
+  { vendorId: 0x1504 },                            // Bixolon
+  { vendorId: 0x1d90 },                            // Citizen
+  { vendorId: 0x0dd4 },                            // Custom Engineering
+  { vendorId: 0x0fe6 },                            // ICS / Generic POS
+  { vendorId: 0x0416 },                            // Winbond / Generic POS
+  { vendorId: 0x0483 },                            // STMicro / Generic POS
+  { vendorId: 0x1fc9 },                            // NXP / Generic POS
+  { vendorId: 0x28e9 },                            // GigaDevice / Generic POS
+  { vendorId: 0x6868 },                            // Generic 80mm POS
+  { classCode: 7 },                                // Standard USB Printer Class
+];
+
+const VENDOR_NAMES = {
+  [STAR_VENDOR_ID]: 'Star Micronics',
+  0x04b8: 'Epson',
+  0x1504: 'Bixolon',
+  0x1d90: 'Citizen',
+  0x0dd4: 'Custom',
+};
 
 const ESC = 0x1b;
 const GS = 0x1d;
 const LF = 0x0a;
 const LINE_WIDTH = 42;
+const STAR_RASTER_WIDTH = 576; // 80mm 203 DPI = 576 dots = 72 bytes/row
+const STAR_ROW_BYTES = STAR_RASTER_WIDTH / 8;
+const USB_CHUNK_SIZE = 4096;
 
 let _connectedPort = null;
+let _connectedUsb = null; // { device, interfaceNumber, endpointNumber, info }
+let _connectedInfo = null;
+let _reconnectPromise = null;
+let _writeQueue = Promise.resolve();
+let _usbListenersBound = false;
+const _listeners = new Set();
+const _escposPayloads = new WeakMap();
+
+/* ─── ASCII & Formatting Helpers ────────────────────────────────────────── */
 
 function sanitizeAscii(text) {
   return String(text ?? '')
@@ -46,31 +94,169 @@ function formatKeyValueLine(label, value, width = LINE_WIDTH) {
   return `${left.slice(0, maxLeft)} ${right}`;
 }
 
+function normalizeReceipt(receipt) {
+  const r = receipt && typeof receipt === 'object' ? receipt : {};
+  return {
+    venueName: String(r.venueName ?? r.venue_name ?? '').trim(),
+    subtitle: String(r.subtitle ?? '').trim(),
+    title: String(r.title ?? '').trim(),
+    lines: Array.isArray(r.lines) ? r.lines.filter((x) => x !== null && x !== undefined) : [],
+    highlightBoxes: Array.isArray(r.highlightBoxes) ? r.highlightBoxes.filter(Boolean) : [],
+    total: r.total !== null && r.total !== undefined ? String(r.total).trim() : '',
+    footer: Array.isArray(r.footer)
+      ? r.footer.filter(Boolean).map((s) => String(s).trim())
+      : (r.footer ? String(r.footer).split('\n').map((s) => s.trim()).filter(Boolean) : []),
+  };
+}
+
+function notifyListeners() {
+  const snapshot = getConnectedPrinterInfo();
+  for (const fn of _listeners) {
+    try { fn(snapshot); } catch { /* ignore subscriber errors */ }
+  }
+}
+
+function savePrinterInfo(info) {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    if (info) {
+      window.localStorage.setItem(PRINTER_INFO_KEY, JSON.stringify({
+        name: info.name,
+        manufacturer: info.manufacturer,
+        productName: info.productName,
+        vendorId: info.vendorId ?? null,
+        productId: info.productId ?? null,
+        transport: info.transport,
+        protocol: info.protocol,
+      }));
+    } else {
+      window.localStorage.removeItem(PRINTER_INFO_KEY);
+    }
+  } catch { /* ignore storage errors */ }
+}
+
+function loadSavedPrinterInfo() {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(PRINTER_INFO_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+/* ─── Printer Identification (Star TSP100III & POS Registry) ────────────── */
+
+/**
+ * Identify a USB or Serial printer from its descriptors and choose the native
+ * wire protocol. Star TSP100 / TSP100III / TSP143III printers operate in native
+ * Star Graphic Mode (576-dot raster) rather than ESC/POS text mode.
+ *
+ * @param {object} descriptor  WebUSB USBDevice or WebSerial port info
+ * @param {'usb'|'serial'} [transport='usb']
+ */
+export function identifyThermalPrinter(descriptor = {}, transport = 'usb') {
+  const vendorId = Number(descriptor?.vendorId ?? descriptor?.usbVendorId);
+  const productId = Number(descriptor?.productId ?? descriptor?.usbProductId);
+  const validVid = Number.isFinite(vendorId) && vendorId > 0 ? vendorId : null;
+  const validPid = Number.isFinite(productId) && productId > 0 ? productId : null;
+  const rawManufacturer = String(descriptor?.manufacturerName || '').trim();
+  const rawProduct = String(descriptor?.productName || '').trim();
+  const combined = `${rawManufacturer} ${rawProduct}`.toLowerCase();
+
+  const isStarVendor = validVid === STAR_VENDOR_ID || /\bstar\b/.test(combined);
+  const isTsp100Model =
+    (validVid === STAR_VENDOR_ID && validPid === 0x0003) ||
+    /tsp\s*100|tsp\s*143|futureprnt/i.test(combined);
+
+  const isStarTsp100 = Boolean(isTsp100Model || (isStarVendor && STAR_TSP100III_PRODUCT_IDS.includes(validPid) && !/tsp\s*[6789]00|mc-?print|sp\s*700/i.test(combined)));
+
+  let manufacturer = rawManufacturer || (validVid ? VENDOR_NAMES[validVid] : '') || 'Thermal Printer';
+  let name = rawProduct || '';
+  if (isStarTsp100) {
+    manufacturer = 'Star Micronics';
+    name = rawProduct && /tsp\s*100|tsp\s*143/i.test(rawProduct)
+      ? rawProduct
+      : 'Star TSP100III';
+  } else if (isStarVendor) {
+    manufacturer = 'Star Micronics';
+    name = rawProduct || 'Star Micronics Printer';
+  } else if (!name) {
+    name = validVid && VENDOR_NAMES[validVid]
+      ? `${VENDOR_NAMES[validVid]} Thermal Printer`
+      : (transport === 'usb' ? 'USB Thermal Printer' : 'Serial Thermal Printer');
+  }
+
+  const override = getPrinterProtocolOverride();
+  let protocol = isStarTsp100 ? 'star-graphic' : 'escpos';
+  if (override === 'star-graphic' || override === 'escpos') {
+    protocol = override;
+  }
+
+  return {
+    name,
+    manufacturer,
+    productName: rawProduct || name,
+    vendorId: validVid,
+    productId: validPid,
+    isStarTsp100,
+    transport,
+    protocol,
+  };
+}
+
+/**
+ * Get optional protocol override ('auto' | 'star-graphic' | 'escpos').
+ */
+export function getPrinterProtocolOverride() {
+  if (typeof window === 'undefined' || !window.localStorage) return 'auto';
+  try {
+    const v = window.localStorage.getItem(PRINTER_PROTOCOL_KEY);
+    if (v === 'star-graphic' || v === 'escpos') return v;
+    return 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
+/**
+ * Persist protocol override ('auto' | 'star-graphic' | 'escpos').
+ */
+export function setPrinterProtocolOverride(mode) {
+  const next = mode === 'star-graphic' || mode === 'escpos' ? mode : 'auto';
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.setItem(PRINTER_PROTOCOL_KEY, next);
+    } catch { /* ignore */ }
+  }
+  if (_connectedInfo) {
+    const refreshed = identifyThermalPrinter(_connectedInfo, _connectedInfo.transport);
+    _connectedInfo = { ..._connectedInfo, protocol: refreshed.protocol };
+    if (_connectedUsb) _connectedUsb.info = _connectedInfo;
+    savePrinterInfo(_connectedInfo);
+    notifyListeners();
+  }
+  return next;
+}
+
+/* ─── ESC/POS Encoder ───────────────────────────────────────────────────── */
+
 /**
  * Encode a structured receipt into raw ESC/POS bytes.
  *
  * Includes:
  *  - ESC @ printer initialization
  *  - Centered bold venue header & receipt title
+ *  - Optional Table / Seat highlight block
  *  - Left-aligned key/value or string detail lines
  *  - Optional emphasized total row
  *  - Centered footer, paper feed, and GS V partial cut
  *
  * @param {object} receipt
- * @param {string} [receipt.venueName]
- * @param {string} [receipt.title]
- * @param {Array<string|{label?:string,value?:string|number}>} [receipt.lines]
- * @param {string|number} [receipt.total]
- * @param {string|string[]} [receipt.footer]
  * @returns {Uint8Array}
  */
-export function buildEscPosReceipt({
-  venueName = '',
-  title = '',
-  lines = [],
-  total = '',
-  footer = '',
-} = {}) {
+export function buildEscPosReceipt(receipt = {}) {
+  const r = normalizeReceipt(receipt);
   const bytes = [];
   const divider = '-'.repeat(LINE_WIDTH);
   const doubleDivider = '='.repeat(LINE_WIDTH);
@@ -82,26 +268,44 @@ export function buildEscPosReceipt({
   bytes.push(ESC, 0x61, 0x01); // Align center
   bytes.push(ESC, 0x45, 0x01); // Bold ON
 
-  if (venueName) {
+  if (r.venueName) {
     bytes.push(GS, 0x21, 0x11); // Double width & height
-    pushLine(bytes, String(venueName).trim());
+    pushLine(bytes, r.venueName);
     bytes.push(GS, 0x21, 0x00); // Normal character size
   }
 
-  if (title) {
-    pushLine(bytes, String(title).trim());
+  if (r.subtitle) {
+    bytes.push(ESC, 0x45, 0x00);
+    pushLine(bytes, r.subtitle);
+    bytes.push(ESC, 0x45, 0x01);
+  }
+
+  if (r.title) {
+    pushLine(bytes, r.title);
   }
 
   bytes.push(ESC, 0x45, 0x00); // Bold OFF
-  if (venueName || title) {
+  if (r.venueName || r.title) {
     pushLine(bytes, doubleDivider);
+  }
+
+  // Highlight boxes (e.g., TABLE / SEAT for tournament tickets)
+  if (r.highlightBoxes.length > 0) {
+    bytes.push(ESC, 0x61, 0x01); // Center
+    bytes.push(ESC, 0x45, 0x01); // Bold ON
+    bytes.push(GS, 0x21, 0x11);  // Double width & height
+    const boxLine = r.highlightBoxes
+      .map((b) => `${sanitizeAscii(b.label || '').toUpperCase()} ${sanitizeAscii(b.value ?? '--')}`.trim())
+      .join('   ');
+    pushLine(bytes, boxLine);
+    bytes.push(GS, 0x21, 0x00);
+    bytes.push(ESC, 0x45, 0x00);
+    pushLine(bytes, divider);
   }
 
   // Left-aligned body lines
   bytes.push(ESC, 0x61, 0x00); // Align left
-  const safeLines = Array.isArray(lines) ? lines : [];
-  for (const item of safeLines) {
-    if (item === null || item === undefined) continue;
+  for (const item of r.lines) {
     if (typeof item === 'object') {
       const label = item.label ?? item.key ?? '';
       const value = item.value ?? '';
@@ -112,23 +316,19 @@ export function buildEscPosReceipt({
   }
 
   // Optional total row
-  const totalText = total !== null && total !== undefined ? String(total).trim() : '';
-  if (totalText) {
+  if (r.total) {
     pushLine(bytes, divider);
     bytes.push(ESC, 0x45, 0x01); // Bold ON
-    pushLine(bytes, formatKeyValueLine('TOTAL', totalText));
+    pushLine(bytes, formatKeyValueLine('TOTAL', r.total));
     bytes.push(ESC, 0x45, 0x00); // Bold OFF
   }
 
   // Optional centered footer
-  const footerLines = Array.isArray(footer)
-    ? footer.filter(Boolean)
-    : (footer ? String(footer).split('\n').filter(Boolean) : []);
-  if (footerLines.length > 0) {
+  if (r.footer.length > 0) {
     pushLine(bytes, divider);
     bytes.push(ESC, 0x61, 0x01); // Align center
-    for (const fl of footerLines) {
-      pushLine(bytes, String(fl).trim());
+    for (const fl of r.footer) {
+      pushLine(bytes, fl);
     }
   }
 
@@ -138,26 +338,426 @@ export function buildEscPosReceipt({
   // GS V 1 — Partial cut
   bytes.push(GS, 0x56, 0x01);
 
-  return new Uint8Array(bytes);
+  const out = new Uint8Array(bytes);
+  _escposPayloads.set(out, r);
+  return out;
+}
+
+/* ─── Star Graphic Mode (Star TSP100III Raster) Encoder ─────────────────── */
+
+// Compact 5x7 uppercase/ASCII bitmap glyphs used ONLY when Canvas 2D is
+// unavailable (SSR / Node tests). In browsers, Canvas 2D renders full 203 DPI fonts.
+const MINI_FONT_5X7 = {
+  ' ': [0, 0, 0, 0, 0, 0, 0],
+  '!': [4, 4, 4, 4, 4, 0, 4],
+  '"': [10, 10, 0, 0, 0, 0, 0],
+  '#': [10, 31, 10, 10, 31, 10, 0],
+  '$': [4, 15, 20, 14, 5, 30, 4],
+  '%': [25, 25, 2, 4, 8, 19, 19],
+  '&': [12, 18, 20, 8, 21, 18, 13],
+  "'": [4, 4, 8, 0, 0, 0, 0],
+  '(': [2, 4, 8, 8, 8, 4, 2],
+  ')': [8, 4, 2, 2, 2, 4, 8],
+  '*': [0, 4, 21, 14, 21, 4, 0],
+  '+': [0, 4, 4, 31, 4, 4, 0],
+  ',': [0, 0, 0, 0, 4, 4, 8],
+  '-': [0, 0, 0, 31, 0, 0, 0],
+  '.': [0, 0, 0, 0, 0, 12, 12],
+  '/': [1, 1, 2, 4, 8, 16, 16],
+  '0': [14, 17, 19, 21, 25, 17, 14],
+  '1': [4, 12, 4, 4, 4, 4, 14],
+  '2': [14, 17, 1, 2, 4, 8, 31],
+  '3': [31, 2, 4, 2, 1, 17, 14],
+  '4': [2, 6, 10, 18, 31, 2, 2],
+  '5': [31, 16, 30, 1, 1, 17, 14],
+  '6': [6, 8, 16, 30, 17, 17, 14],
+  '7': [31, 1, 2, 4, 8, 8, 8],
+  '8': [14, 17, 17, 14, 17, 17, 14],
+  '9': [14, 17, 17, 15, 1, 2, 12],
+  ':': [0, 12, 12, 0, 12, 12, 0],
+  ';': [0, 12, 12, 0, 12, 4, 8],
+  '=': [0, 0, 31, 0, 31, 0, 0],
+  '?': [14, 17, 1, 2, 4, 0, 4],
+  '@': [14, 17, 23, 21, 23, 16, 14],
+  A: [14, 17, 17, 31, 17, 17, 17],
+  B: [30, 17, 17, 30, 17, 17, 30],
+  C: [14, 17, 16, 16, 16, 17, 14],
+  D: [28, 18, 17, 17, 17, 18, 28],
+  E: [31, 16, 16, 30, 16, 16, 31],
+  F: [31, 16, 16, 30, 16, 16, 16],
+  G: [14, 17, 16, 23, 17, 17, 15],
+  H: [17, 17, 17, 31, 17, 17, 17],
+  I: [14, 4, 4, 4, 4, 4, 14],
+  J: [7, 2, 2, 2, 2, 18, 12],
+  K: [17, 18, 20, 24, 20, 18, 17],
+  L: [16, 16, 16, 16, 16, 16, 31],
+  M: [17, 27, 21, 21, 17, 17, 17],
+  N: [17, 25, 21, 19, 17, 17, 17],
+  O: [14, 17, 17, 17, 17, 17, 14],
+  P: [30, 17, 17, 30, 16, 16, 16],
+  Q: [14, 17, 17, 17, 21, 18, 13],
+  R: [30, 17, 17, 30, 20, 18, 17],
+  S: [15, 16, 16, 14, 1, 1, 30],
+  T: [31, 4, 4, 4, 4, 4, 4],
+  U: [17, 17, 17, 17, 17, 17, 14],
+  V: [17, 17, 17, 17, 17, 10, 4],
+  W: [17, 17, 17, 21, 21, 27, 17],
+  X: [17, 17, 10, 4, 10, 17, 17],
+  Y: [17, 17, 10, 4, 4, 4, 4],
+  Z: [31, 1, 2, 4, 8, 16, 31],
+};
+
+function rasterizeReceiptWithCanvas(r) {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = STAR_RASTER_WIDTH;
+  const ctx = canvas.getContext ? canvas.getContext('2d') : null;
+  if (!ctx || typeof ctx.getImageData !== 'function') return null;
+
+  const PAD_X = 16;
+  const INNER_W = STAR_RASTER_WIDTH - PAD_X * 2;
+  const ops = [];
+  let y = 18;
+
+  const pushWrapped = (text, font, lineH, align = 'center') => {
+    ctx.font = font;
+    const words = sanitizeAscii(text).trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) return;
+    let line = '';
+    for (const w of words) {
+      const test = line ? `${line} ${w}` : w;
+      if (ctx.measureText(test).width > INNER_W && line) {
+        ops.push({ type: 'text', text: line, font, y, align });
+        y += lineH;
+        line = w;
+      } else {
+        line = test;
+      }
+    }
+    if (line) {
+      ops.push({ type: 'text', text: line, font, y, align });
+      y += lineH;
+    }
+  };
+
+  if (r.venueName) {
+    pushWrapped(r.venueName.toUpperCase(), '900 34px Arial, Helvetica, sans-serif', 40, 'center');
+  }
+  if (r.subtitle) {
+    pushWrapped(r.subtitle.toUpperCase(), '600 20px Arial, Helvetica, sans-serif', 26, 'center');
+  }
+  if (r.title) {
+    y += 4;
+    pushWrapped(r.title.toUpperCase(), '800 24px Arial, Helvetica, sans-serif', 30, 'center');
+  }
+  if (r.venueName || r.title) {
+    y += 6;
+    ops.push({ type: 'rule', y, solid: true });
+    y += 14;
+  }
+
+  if (r.highlightBoxes.length > 0) {
+    const count = Math.min(r.highlightBoxes.length, 3);
+    const boxW = Math.min(200, Math.floor((INNER_W - (count - 1) * 24) / count));
+    const totalW = count * boxW + (count - 1) * 24;
+    const startX = Math.floor((STAR_RASTER_WIDTH - totalW) / 2);
+    ops.push({
+      type: 'boxes',
+      y,
+      boxes: r.highlightBoxes.slice(0, count),
+      boxW,
+      startX,
+    });
+    y += 112;
+    ops.push({ type: 'rule', y, solid: false });
+    y += 14;
+  }
+
+  for (const item of r.lines) {
+    if (typeof item === 'object') {
+      const label = sanitizeAscii(item.label ?? item.key ?? '').trim();
+      const value = sanitizeAscii(item.value ?? '').trim();
+      ops.push({ type: 'kv', label, value, y });
+      y += 30;
+    } else {
+      const txt = sanitizeAscii(item).trim();
+      if (/^[-=]{6,}$/.test(txt)) {
+        ops.push({ type: 'rule', y: y + 6, solid: txt.startsWith('=') });
+        y += 18;
+      } else {
+        pushWrapped(txt, '600 22px Arial, Helvetica, sans-serif', 28, 'left');
+      }
+    }
+  }
+
+  if (r.total) {
+    y += 4;
+    ops.push({ type: 'rule', y, solid: true });
+    y += 16;
+    ops.push({ type: 'total', label: 'TOTAL', value: sanitizeAscii(r.total), y });
+    y += 40;
+  }
+
+  if (r.footer.length > 0) {
+    y += 4;
+    ops.push({ type: 'rule', y, solid: false });
+    y += 14;
+    for (const fl of r.footer) {
+      pushWrapped(fl, '600 20px Arial, Helvetica, sans-serif', 26, 'center');
+    }
+  }
+
+  y += 40; // Bottom feed margin before partial cut
+  const height = Math.max(80, Math.min(y, 4096));
+  canvas.height = height;
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, STAR_RASTER_WIDTH, height);
+  ctx.fillStyle = '#000000';
+  ctx.strokeStyle = '#000000';
+  ctx.textBaseline = 'top';
+
+  for (const op of ops) {
+    if (op.type === 'text') {
+      ctx.font = op.font;
+      ctx.textAlign = op.align === 'center' ? 'center' : 'left';
+      ctx.fillText(op.text, op.align === 'center' ? STAR_RASTER_WIDTH / 2 : PAD_X, op.y);
+    } else if (op.type === 'rule') {
+      ctx.lineWidth = op.solid ? 3 : 2;
+      ctx.setLineDash(op.solid ? [] : [8, 6]);
+      ctx.beginPath();
+      ctx.moveTo(PAD_X, op.y);
+      ctx.lineTo(STAR_RASTER_WIDTH - PAD_X, op.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (op.type === 'boxes') {
+      op.boxes.forEach((box, idx) => {
+        const bx = op.startX + idx * (op.boxW + 24);
+        ctx.font = '800 20px Arial, Helvetica, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(sanitizeAscii(box.label || '').toUpperCase(), bx + op.boxW / 2, op.y);
+        ctx.lineWidth = 4;
+        ctx.strokeRect(bx, op.y + 26, op.boxW, 74);
+        ctx.font = '900 50px Arial, Helvetica, sans-serif';
+        ctx.fillText(sanitizeAscii(box.value ?? '--'), bx + op.boxW / 2, op.y + 38);
+      });
+    } else if (op.type === 'kv') {
+      ctx.font = '600 22px Arial, Helvetica, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(op.label, PAD_X, op.y);
+      ctx.font = '800 22px Arial, Helvetica, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(op.value, STAR_RASTER_WIDTH - PAD_X, op.y);
+    } else if (op.type === 'total') {
+      ctx.font = '900 30px Arial, Helvetica, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(op.label, PAD_X, op.y);
+      ctx.textAlign = 'right';
+      ctx.fillText(op.value, STAR_RASTER_WIDTH - PAD_X, op.y);
+    }
+  }
+
+  const img = ctx.getImageData(0, 0, STAR_RASTER_WIDTH, height).data;
+  const rows = [];
+  for (let rowY = 0; rowY < height; rowY++) {
+    const rowBytes = new Uint8Array(STAR_ROW_BYTES);
+    const rowOffset = rowY * STAR_RASTER_WIDTH * 4;
+    for (let x = 0; x < STAR_RASTER_WIDTH; x++) {
+      const p = rowOffset + x * 4;
+      const lum = (img[p] * 77 + img[p + 1] * 150 + img[p + 2] * 29) >> 8;
+      if (lum < 160) {
+        rowBytes[x >> 3] |= 0x80 >> (x & 7);
+      }
+    }
+    rows.push(rowBytes);
+  }
+  return rows;
+}
+
+function rasterizeReceiptPureJs(r) {
+  const textLines = [];
+  if (r.venueName) textLines.push({ text: r.venueName.toUpperCase(), scale: 3, center: true });
+  if (r.subtitle) textLines.push({ text: r.subtitle.toUpperCase(), scale: 2, center: true });
+  if (r.title) textLines.push({ text: r.title.toUpperCase(), scale: 2, center: true });
+  if (r.venueName || r.title) textLines.push({ rule: true });
+  if (r.highlightBoxes.length > 0) {
+    const line = r.highlightBoxes
+      .map((b) => `${sanitizeAscii(b.label || '').toUpperCase()} ${sanitizeAscii(b.value ?? '--')}`)
+      .join('  ');
+    textLines.push({ text: line, scale: 3, center: true });
+    textLines.push({ rule: true });
+  }
+  for (const item of r.lines) {
+    if (typeof item === 'object') {
+      textLines.push({ text: formatKeyValueLine(item.label ?? item.key ?? '', item.value ?? '', 36), scale: 2, center: false });
+    } else {
+      textLines.push({ text: sanitizeAscii(item), scale: 2, center: false });
+    }
+  }
+  if (r.total) {
+    textLines.push({ rule: true });
+    textLines.push({ text: formatKeyValueLine('TOTAL', r.total, 36), scale: 2, center: false });
+  }
+  if (r.footer.length > 0) {
+    textLines.push({ rule: true });
+    for (const fl of r.footer) {
+      textLines.push({ text: fl, scale: 2, center: true });
+    }
+  }
+
+  const rows = [];
+  const pushBlank = (n) => {
+    for (let i = 0; i < n; i++) rows.push(new Uint8Array(STAR_ROW_BYTES));
+  };
+
+  pushBlank(12);
+  for (const entry of textLines) {
+    if (entry.rule) {
+      const ruleRow = new Uint8Array(STAR_ROW_BYTES);
+      for (let x = 16; x < STAR_RASTER_WIDTH - 16; x++) {
+        ruleRow[x >> 3] |= 0x80 >> (x & 7);
+      }
+      rows.push(ruleRow, ruleRow);
+      pushBlank(8);
+      continue;
+    }
+    const scale = entry.scale || 2;
+    const str = sanitizeAscii(entry.text).toUpperCase();
+    const charW = 6 * scale;
+    const maxChars = Math.max(1, Math.floor((STAR_RASTER_WIDTH - 32) / charW));
+    const clipped = str.slice(0, maxChars);
+    const totalPx = clipped.length * charW;
+    const startX = entry.center ? Math.max(16, Math.floor((STAR_RASTER_WIDTH - totalPx) / 2)) : 16;
+
+    for (let gy = 0; gy < 7; gy++) {
+      const rowBytes = new Uint8Array(STAR_ROW_BYTES);
+      for (let ci = 0; ci < clipped.length; ci++) {
+        const glyph = MINI_FONT_5X7[clipped[ci]] || MINI_FONT_5X7[' '];
+        const bits = glyph[gy] || 0;
+        const gx0 = startX + ci * charW;
+        for (let bx = 0; bx < 5; bx++) {
+          if (bits & (1 << (4 - bx))) {
+            for (let sx = 0; sx < scale; sx++) {
+              const px = gx0 + bx * scale + sx;
+              if (px >= 0 && px < STAR_RASTER_WIDTH) {
+                rowBytes[px >> 3] |= 0x80 >> (px & 7);
+              }
+            }
+          }
+        }
+      }
+      for (let sy = 0; sy < scale; sy++) {
+        rows.push(rowBytes);
+      }
+    }
+    pushBlank(6);
+  }
+  pushBlank(24);
+  return rows;
 }
 
 /**
- * Returns true if the current browser exposes WebSerial or WebUSB.
+ * Encode a structured receipt into native Star Graphic Mode (Star Raster) bytes
+ * for the Star Micronics TSP100III / TSP143IIIU (576 dots / 72 bytes per row).
+ *
+ * Wire sequence:
+ *  - 1B 2A 72 52          (ESC * r R : Initialize raster mode)
+ *  - 1B 2A 72 41          (ESC * r A : Enter raster mode)
+ *  - 1B 2A 72 50 30 00    (ESC * r P 0 NUL : Continuous page length)
+ *  - 1B 2A 72 45 31 33 00 (ESC * r E 13 NUL : EOT partial cut)
+ *  - [62 48 00 <72 bytes>] per dot row (b nL=72 nH=0 data)
+ *  - 1B 0C 04             (ESC FF EOT : Flush & execute partial cut)
+ *  - 1B 2A 72 42          (ESC * r B : Quit raster mode)
+ *
+ * @param {object} receipt
+ * @returns {Uint8Array}
+ */
+export function buildStarGraphicReceipt(receipt = {}) {
+  const r = normalizeReceipt(receipt);
+  const rows = rasterizeReceiptWithCanvas(r) || rasterizeReceiptPureJs(r);
+
+  const header = [
+    ESC, 0x2a, 0x72, 0x52,                   // ESC * r R (Initialize raster mode)
+    ESC, 0x2a, 0x72, 0x41,                   // ESC * r A (Enter raster mode)
+    ESC, 0x2a, 0x72, 0x50, 0x30, 0x00,       // ESC * r P 0 NUL (Continuous length)
+    ESC, 0x2a, 0x72, 0x45, 0x31, 0x33, 0x00, // ESC * r E 13 NUL (EOT partial cut)
+  ];
+  const trailer = [
+    ESC, 0x0c, 0x04,                         // ESC FF EOT (Execute EOT partial cut)
+    ESC, 0x2a, 0x72, 0x42,                   // ESC * r B (Quit raster mode)
+  ];
+
+  const rowStride = 3 + STAR_ROW_BYTES;
+  const totalLen = header.length + rows.length * rowStride + trailer.length;
+  const out = new Uint8Array(totalLen);
+  let offset = 0;
+
+  out.set(header, offset);
+  offset += header.length;
+
+  for (let i = 0; i < rows.length; i++) {
+    out[offset++] = 0x62; // 'b' transfer raster data w/ auto line feed
+    out[offset++] = STAR_ROW_BYTES & 0xff; // 0x48 (72)
+    out[offset++] = (STAR_ROW_BYTES >> 8) & 0xff; // 0x00
+    out.set(rows[i], offset);
+    offset += STAR_ROW_BYTES;
+  }
+
+  out.set(trailer, offset);
+  return out;
+}
+
+function extractFallbackReceiptFromEscPos(bytes) {
+  const lines = [];
+  let current = '';
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i];
+    if (b === ESC || b === GS) {
+      // Skip 2-3 byte ESC/POS control sequences cleanly
+      const next = bytes[i + 1];
+      if (next === 0x40) { i += 1; continue; }
+      i += 2;
+      continue;
+    }
+    if (b === LF || b === 0x0d) {
+      if (current.trim()) lines.push(current.trim());
+      current = '';
+      continue;
+    }
+    if (b >= 0x20 && b <= 0x7e) {
+      current += String.fromCharCode(b);
+    }
+  }
+  if (current.trim()) lines.push(current.trim());
+  return {
+    venueName: lines[0] || '',
+    title: lines[1] || '',
+    lines: lines.slice(2),
+  };
+}
+
+/* ─── Support & Preferences (Auto-Print Standard = ON) ──────────────────── */
+
+/**
+ * Returns true if the current browser exposes WebUSB or WebSerial.
  */
 export function isDirectPrintSupported() {
-  return typeof navigator !== 'undefined' && Boolean(navigator.serial || navigator.usb);
+  return typeof navigator !== 'undefined' && Boolean(navigator.usb || navigator.serial);
 }
 
 /**
- * Returns true when Silent Auto-Print is enabled in localStorage.
+ * Returns true when Auto-Print is enabled.
+ * Standard policy: Auto-Print is ON by default unless explicitly turned off.
  */
 export function isSilentAutoPrintEnabled() {
-  if (typeof window === 'undefined' || !window.localStorage) return false;
+  if (typeof window === 'undefined' || !window.localStorage) return true;
   try {
     const val = window.localStorage.getItem(SILENT_AUTOPRINT_KEY);
+    if (val === null || val === undefined || val === '') return true;
+    if (val === '0' || val === 'false' || val === 'off') return false;
     return val === '1' || val === 'true' || val === 'on';
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -179,36 +779,313 @@ export function setSilentAutoPrintEnabled(enabled) {
 }
 
 /**
- * Returns true when a WebSerial thermal printer port is currently connected.
+ * Returns true when a WebUSB or WebSerial thermal printer is currently connected.
  */
 export function isThermalPrinterConnected() {
+  if (_connectedUsb && _connectedUsb.device && _connectedUsb.device.opened) {
+    return true;
+  }
   return Boolean(_connectedPort && _connectedPort.writable);
 }
 
 /**
- * Disconnect and clear the cached thermal printer port handle.
+ * Return metadata about the connected (or last remembered) thermal printer.
  */
-export async function disconnectThermalPrinter() {
-  const port = _connectedPort;
-  _connectedPort = null;
-  if (port && typeof port.close === 'function') {
-    try {
-      await port.close();
-    } catch {
-      /* ignore close errors */
-    }
+export function getConnectedPrinterInfo() {
+  if (isThermalPrinterConnected() && _connectedInfo) {
+    return { ..._connectedInfo, connected: true };
   }
+  const saved = loadSavedPrinterInfo();
+  return saved ? { ...saved, connected: false } : { connected: false, name: null, transport: null, protocol: null };
 }
 
 /**
- * Request and open a WebSerial thermal printer port (defaults to 9600 baud,
- * with automatic 115200 baud fallback if the device rejects 9600).
+ * Subscribe to thermal printer connection state changes.
+ * Returns an unsubscribe function.
+ */
+export function subscribeThermalPrinter(listener) {
+  if (typeof listener !== 'function') return () => {};
+  _listeners.add(listener);
+  return () => { _listeners.delete(listener); };
+}
+
+/* ─── WebUSB Interface / Endpoint Setup ─────────────────────────────────── */
+
+function bindUsbHotplugListeners() {
+  if (_usbListenersBound) return;
+  if (typeof navigator === 'undefined' || !navigator.usb || typeof navigator.usb.addEventListener !== 'function') return;
+  _usbListenersBound = true;
+
+  navigator.usb.addEventListener('disconnect', (event) => {
+    if (_connectedUsb && event?.device === _connectedUsb.device) {
+      _connectedUsb = null;
+      _connectedInfo = null;
+      notifyListeners();
+    }
+  });
+
+  navigator.usb.addEventListener('connect', (event) => {
+    if (!isThermalPrinterConnected() && event?.device) {
+      openUsbDevice(event.device).catch(() => {});
+    }
+  });
+}
+
+function findUsbPrinterInterface(device) {
+  const configs = Array.isArray(device?.configurations) ? device.configurations : [];
+  const activeConfig = device?.configuration || configs[0] || null;
+  const interfaces = Array.isArray(activeConfig?.interfaces) ? activeConfig.interfaces : [];
+
+  // Pass 1: Prefer USB Printer Class (classCode 7) with an OUT endpoint
+  for (const iface of interfaces) {
+    const alternates = Array.isArray(iface?.alternates) ? iface.alternates : [iface?.alternate].filter(Boolean);
+    for (const alt of alternates) {
+      if (alt?.interfaceClass === 7) {
+        const endpoints = Array.isArray(alt.endpoints) ? alt.endpoints : [];
+        const bulkOut = endpoints.find((ep) => ep.direction === 'out' && ep.type === 'bulk')
+          || endpoints.find((ep) => ep.direction === 'out');
+        if (bulkOut) {
+          return {
+            interfaceNumber: iface.interfaceNumber,
+            alternateSetting: alt.alternateSetting ?? 0,
+            endpointNumber: bulkOut.endpointNumber,
+          };
+        }
+      }
+    }
+  }
+
+  // Pass 2: Any interface exposing a bulk-OUT (or any OUT) endpoint
+  for (const iface of interfaces) {
+    const alternates = Array.isArray(iface?.alternates) ? iface.alternates : [iface?.alternate].filter(Boolean);
+    for (const alt of alternates) {
+      const endpoints = Array.isArray(alt?.endpoints) ? alt.endpoints : [];
+      const bulkOut = endpoints.find((ep) => ep.direction === 'out' && ep.type === 'bulk')
+        || endpoints.find((ep) => ep.direction === 'out');
+      if (bulkOut) {
+        return {
+          interfaceNumber: iface.interfaceNumber,
+          alternateSetting: alt.alternateSetting ?? 0,
+          endpointNumber: bulkOut.endpointNumber,
+        };
+      }
+    }
+  }
+
+  return { interfaceNumber: 0, alternateSetting: 0, endpointNumber: 2 };
+}
+
+async function openUsbDevice(device) {
+  if (!device) return { connected: false, error: 'No USB Printer Selected.' };
+  bindUsbHotplugListeners();
+
+  if (!device.opened) {
+    await device.open();
+  }
+  if (!device.configuration && typeof device.selectConfiguration === 'function') {
+    const configVal = device.configurations?.[0]?.configurationValue ?? 1;
+    await device.selectConfiguration(configVal);
+  }
+
+  const target = findUsbPrinterInterface(device);
+  if (typeof device.claimInterface === 'function') {
+    await device.claimInterface(target.interfaceNumber);
+  }
+  if (target.alternateSetting && typeof device.selectAlternateInterface === 'function') {
+    try {
+      await device.selectAlternateInterface(target.interfaceNumber, target.alternateSetting);
+    } catch { /* default alternate already active */ }
+  }
+
+  const info = identifyThermalPrinter(device, 'usb');
+  _connectedUsb = {
+    device,
+    interfaceNumber: target.interfaceNumber,
+    endpointNumber: target.endpointNumber,
+    info,
+  };
+  _connectedPort = null;
+  _connectedInfo = info;
+  savePrinterInfo(info);
+  notifyListeners();
+
+  return {
+    connected: true,
+    device,
+    transport: 'usb',
+    protocol: info.protocol,
+    printer: info,
+  };
+}
+
+/* ─── Connect / Auto-Reconnect / Disconnect ─────────────────────────────── */
+
+/**
+ * Disconnect and release any active WebUSB or WebSerial printer handle.
+ */
+export async function disconnectThermalPrinter() {
+  const usb = _connectedUsb;
+  const port = _connectedPort;
+  _connectedUsb = null;
+  _connectedPort = null;
+  _connectedInfo = null;
+
+  if (usb?.device) {
+    try {
+      if (typeof usb.device.releaseInterface === 'function') {
+        await usb.device.releaseInterface(usb.interfaceNumber);
+      }
+    } catch { /* ignore */ }
+    try {
+      if (typeof usb.device.close === 'function') {
+        await usb.device.close();
+      }
+    } catch { /* ignore */ }
+  }
+
+  if (port && typeof port.close === 'function') {
+    try {
+      await port.close();
+    } catch { /* ignore */ }
+  }
+
+  notifyListeners();
+}
+
+/**
+ * Silently reconnect a previously authorized Star TSP100III / USB / Serial printer
+ * without prompting the user. Safe to call on page mount and before every print.
  *
- * @param {{ baudRate?: number }} [options]
- * @returns {Promise<{ connected: boolean, port?: object, baudRate?: number, error?: string }>}
+ * @returns {Promise<{ connected: boolean, printer?: object, transport?: string, protocol?: string }>}
+ */
+export async function tryReconnectThermalPrinter() {
+  if (isThermalPrinterConnected()) {
+    return {
+      connected: true,
+      printer: _connectedInfo,
+      transport: _connectedInfo?.transport,
+      protocol: _connectedInfo?.protocol,
+    };
+  }
+  if (_reconnectPromise) return _reconnectPromise;
+
+  _reconnectPromise = (async () => {
+    try {
+      // 1. Check previously authorized WebUSB printers (Star TSP100III prioritized)
+      if (typeof navigator !== 'undefined' && navigator.usb && typeof navigator.usb.getDevices === 'function') {
+        const devices = await navigator.usb.getDevices();
+        if (Array.isArray(devices) && devices.length > 0) {
+          const saved = loadSavedPrinterInfo();
+          const sorted = [...devices].sort((a, b) => {
+            const score = (d) => {
+              if (saved?.vendorId && d.vendorId === saved.vendorId && (!saved.productId || d.productId === saved.productId)) return 0;
+              if (d.vendorId === STAR_VENDOR_ID && d.productId === 0x0003) return 1;
+              if (d.vendorId === STAR_VENDOR_ID) return 2;
+              return 3;
+            };
+            return score(a) - score(b);
+          });
+          for (const dev of sorted) {
+            try {
+              const res = await openUsbDevice(dev);
+              if (res.connected) return res;
+            } catch { /* try next authorized USB device */ }
+          }
+        }
+      }
+
+      // 2. Check previously authorized WebSerial thermal printers
+      if (typeof navigator !== 'undefined' && navigator.serial && typeof navigator.serial.getPorts === 'function') {
+        const ports = await navigator.serial.getPorts();
+        if (Array.isArray(ports) && ports.length > 0) {
+          const saved = loadSavedPrinterInfo();
+          const port = ports.find((p) => {
+            const info = typeof p.getInfo === 'function' ? p.getInfo() : {};
+            return saved?.vendorId && info.usbVendorId === saved.vendorId;
+          }) || ports[0];
+
+          if (port) {
+            if (!port.writable) {
+              try {
+                await port.open({ baudRate: 9600 });
+              } catch (openErr) {
+                if (openErr?.name !== 'InvalidStateError') {
+                  await port.open({ baudRate: 115200 });
+                }
+              }
+            }
+            const rawInfo = typeof port.getInfo === 'function' ? port.getInfo() : {};
+            const info = identifyThermalPrinter(rawInfo, 'serial');
+            _connectedPort = port;
+            _connectedUsb = null;
+            _connectedInfo = info;
+            savePrinterInfo(info);
+            notifyListeners();
+            return { connected: true, port, transport: 'serial', protocol: info.protocol, printer: info };
+          }
+        }
+      }
+      return { connected: false };
+    } catch {
+      return { connected: false };
+    } finally {
+      _reconnectPromise = null;
+    }
+  })();
+
+  return _reconnectPromise;
+}
+
+/**
+ * Request and open a thermal receipt printer.
+ * Uses WebUSB first (recognizing Star Micronics TSP100III VID 0x0519 and all
+ * USB Printer Class 7 thermal printers), with WebSerial support as well.
+ *
+ * @param {{ transport?: 'auto'|'usb'|'serial', baudRate?: number }} [options]
+ * @returns {Promise<{ connected: boolean, printer?: object, device?: object, port?: object, transport?: string, protocol?: string, baudRate?: number, error?: string }>}
  */
 export async function connectThermalPrinter(options = {}) {
-  if (typeof navigator === 'undefined' || !navigator.serial || typeof navigator.serial.requestPort !== 'function') {
+  const transport = options.transport || 'auto';
+  const hasUsb = typeof navigator !== 'undefined' && Boolean(navigator.usb && typeof navigator.usb.requestDevice === 'function');
+  const hasSerial = typeof navigator !== 'undefined' && Boolean(navigator.serial && typeof navigator.serial.requestPort === 'function');
+
+  if (!hasUsb && !hasSerial) {
+    return {
+      connected: false,
+      error: 'Direct USB / Serial Printing Requires Chrome Or Edge. Browser Auto-Print Remains Active.',
+    };
+  }
+
+  // Prefer WebUSB for Star TSP100III and modern USB receipt printers
+  if ((transport === 'usb' || transport === 'auto') && hasUsb) {
+    try {
+      const device = await navigator.usb.requestDevice({ filters: USB_PRINTER_FILTERS });
+      if (!device) {
+        return { connected: false, error: 'No USB Printer Selected.' };
+      }
+      return await openUsbDevice(device);
+    } catch (err) {
+      if (err?.name === 'NotFoundError') {
+        return { connected: false, error: 'Printer Selection Cancelled.' };
+      }
+      if (err?.name === 'SecurityError' || err?.name === 'NetworkError' || /claim|access denied/i.test(String(err?.message || ''))) {
+        return {
+          connected: false,
+          error: 'Star TSP100III / USB Printer Interface Is Held By The OS Print Driver. Use Browser Auto-Print Or Release The OS Driver.',
+        };
+      }
+      // Only fall through to WebSerial if explicitly auto and WebUSB is blocked by policy
+      if (transport === 'usb' || !hasSerial) {
+        return {
+          connected: false,
+          error: err?.message || 'Could Not Connect To USB Thermal Printer.',
+        };
+      }
+    }
+  }
+
+  // WebSerial path (serial / virtual COM receipt printers)
+  if (!hasSerial) {
     return {
       connected: false,
       error: 'Direct WebSerial Printing Is Not Supported In This Browser.',
@@ -229,17 +1106,28 @@ export async function connectThermalPrinter(options = {}) {
       try {
         await port.open({ baudRate: preferredBaud });
       } catch (openErr) {
-        if (openErr?.name === 'InvalidStateError') {
-          // Port already open
-        } else {
+        if (openErr?.name !== 'InvalidStateError') {
           await port.open({ baudRate: fallbackBaud });
           activeBaud = fallbackBaud;
         }
       }
     }
 
+    const rawInfo = typeof port.getInfo === 'function' ? port.getInfo() : {};
+    const info = identifyThermalPrinter(rawInfo, 'serial');
     _connectedPort = port;
-    return { connected: true, port, baudRate: activeBaud };
+    _connectedUsb = null;
+    _connectedInfo = info;
+    savePrinterInfo(info);
+    notifyListeners();
+    return {
+      connected: true,
+      port,
+      baudRate: activeBaud,
+      transport: 'serial',
+      protocol: info.protocol,
+      printer: info,
+    };
   } catch (err) {
     if (err?.name === 'NotFoundError') {
       return { connected: false, error: 'Printer Selection Cancelled.' };
@@ -251,39 +1139,136 @@ export async function connectThermalPrinter(options = {}) {
   }
 }
 
+/* ─── Direct Print Execution (Star Graphic Mode + ESC/POS) ──────────────── */
+
+async function writeBytesToConnectedPrinter(bytes) {
+  if (_connectedUsb && _connectedUsb.device && _connectedUsb.device.opened) {
+    const { device, endpointNumber } = _connectedUsb;
+    for (let offset = 0; offset < bytes.length; offset += USB_CHUNK_SIZE) {
+      const chunk = bytes.subarray(offset, Math.min(offset + USB_CHUNK_SIZE, bytes.length));
+      const res = await device.transferOut(endpointNumber, chunk);
+      if (res && res.status && res.status !== 'ok') {
+        throw new Error(`USB Transfer Failed (${res.status}).`);
+      }
+    }
+    return { bytesWritten: bytes.length, transport: 'usb' };
+  }
+
+  if (_connectedPort && _connectedPort.writable) {
+    let writer = null;
+    try {
+      writer = _connectedPort.writable.getWriter();
+      await writer.write(bytes);
+      return { bytesWritten: bytes.length, transport: 'serial' };
+    } finally {
+      if (writer) {
+        try { writer.releaseLock(); } catch { /* ignore */ }
+      }
+    }
+  }
+
+  throw new Error('Thermal Printer Not Connected.');
+}
+
 /**
- * Write ESC/POS bytes directly to the connected WebSerial printer.
- * Accepts either a pre-encoded Uint8Array or a receipt config object.
- * Returns `{ printed: false, fallback: true }` when no direct printer is connected
- * so callers can seamlessly fall back to browser printing.
+ * Write a receipt directly to the connected thermal printer (Star TSP100III over
+ * WebUSB Star Graphic Mode, or ESC/POS over WebUSB/WebSerial).
+ *
+ * Automatically attempts silent reconnect if a printer was previously paired.
+ * Accepts either a structured receipt object OR a Uint8Array from buildEscPosReceipt().
+ * Returns `{ printed: false, fallback: true }` when no direct printer is available
+ * so callers seamlessly fall back to browser auto-print.
  *
  * @param {Uint8Array|object} receipt
- * @returns {Promise<{ printed: boolean, fallback: boolean, bytesWritten?: number, error?: string }>}
+ * @returns {Promise<{ printed: boolean, fallback: boolean, bytesWritten?: number, printer?: object, protocol?: string, transport?: string, error?: string }>}
  */
 export async function printEscPosReceipt(receipt) {
-  if (!_connectedPort || !_connectedPort.writable) {
+  if (!isThermalPrinterConnected()) {
+    await tryReconnectThermalPrinter();
+  }
+  if (!isThermalPrinterConnected()) {
     return { printed: false, fallback: true };
   }
 
-  const bytes = receipt instanceof Uint8Array
-    ? receipt
-    : buildEscPosReceipt(receipt && typeof receipt === 'object' ? receipt : {});
+  const info = _connectedInfo || { protocol: 'escpos', transport: _connectedUsb ? 'usb' : 'serial' };
+  let bytes;
 
-  let writer = null;
+  if (info.protocol === 'star-graphic') {
+    if (receipt instanceof Uint8Array) {
+      const original = _escposPayloads.get(receipt) || extractFallbackReceiptFromEscPos(receipt);
+      bytes = buildStarGraphicReceipt(original);
+    } else {
+      bytes = buildStarGraphicReceipt(receipt && typeof receipt === 'object' ? receipt : {});
+    }
+  } else {
+    bytes = receipt instanceof Uint8Array
+      ? receipt
+      : buildEscPosReceipt(receipt && typeof receipt === 'object' ? receipt : {});
+  }
+
+  // Serialize writes so multi-copy tournament receipts never interleave USB transfers
+  const runWrite = _writeQueue.then(() => writeBytesToConnectedPrinter(bytes));
+  _writeQueue = runWrite.catch(() => {});
+
   try {
-    writer = _connectedPort.writable.getWriter();
-    await writer.write(bytes);
-    return { printed: true, fallback: false, bytesWritten: bytes.length };
+    const written = await runWrite;
+    return {
+      printed: true,
+      fallback: false,
+      bytesWritten: written.bytesWritten,
+      transport: written.transport,
+      protocol: info.protocol,
+      printer: info,
+    };
   } catch (err) {
+    _connectedUsb = null;
     _connectedPort = null;
+    _connectedInfo = null;
+    notifyListeners();
     return {
       printed: false,
       fallback: true,
       error: err?.message || 'Thermal Printer Write Failed.',
     };
-  } finally {
-    if (writer) {
-      try { writer.releaseLock(); } catch { /* ignore */ }
-    }
   }
+}
+
+/**
+ * Print an array of structured receipts sequentially directly to the connected
+ * Star TSP100III or ESC/POS thermal printer (one partial cut per receipt copy).
+ *
+ * @param {Array<object>} receipts
+ * @returns {Promise<{ printed: boolean, fallback: boolean, count?: number, bytesWritten?: number, printer?: object, error?: string }>}
+ */
+export async function printReceiptsDirect(receipts) {
+  const list = Array.isArray(receipts) ? receipts.filter(Boolean) : [receipts].filter(Boolean);
+  if (list.length === 0) return { printed: false, fallback: true };
+
+  if (!isThermalPrinterConnected()) {
+    await tryReconnectThermalPrinter();
+  }
+  if (!isThermalPrinterConnected()) {
+    return { printed: false, fallback: true };
+  }
+
+  let totalBytes = 0;
+  let lastResult = null;
+  for (const item of list) {
+    const res = await printEscPosReceipt(item);
+    if (!res.printed) {
+      return res;
+    }
+    totalBytes += Number(res.bytesWritten) || 0;
+    lastResult = res;
+  }
+
+  return {
+    printed: true,
+    fallback: false,
+    count: list.length,
+    bytesWritten: totalBytes,
+    printer: lastResult?.printer || _connectedInfo,
+    protocol: lastResult?.protocol,
+    transport: lastResult?.transport,
+  };
 }

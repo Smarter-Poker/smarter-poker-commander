@@ -20,7 +20,11 @@ import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync'
 // A cage workstation has a wired printer and wants the paper NOW, not in a queue
 // somebody has to walk to. Same template as the queued job, so the two are
 // byte-identical.
-import { buildBuyinReceiptHtml, printHtml } from '../../../../src/lib/commander/receiptTemplates';
+import {
+    buildBuyinReceiptsHtml,
+    buildThermalReceiptsForJob,
+    autoPrintReceipt,
+} from '../../../../src/lib/commander/receiptTemplates';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
@@ -327,34 +331,23 @@ export default function TDRegisterPlayer() {
         await executeSearch(trimmed);
     };
 
-    /**
-     * Queue the 3-copy buy-in receipt on the floor print station.
-     *
-     * The cashier screen (tournament-registration.js) opens print popups
-     * itself. This screen runs on a TD tablet, which usually has no printer
-     * and blocks popups, so the job goes to the queue instead and the station
-     * renders a byte-identical receipt from the same template.
-     */
-    const queueBuyinReceipt = async ({ playerName, playerId, tableNumber, seatNumber, entryId }) => {
+    const buildBuyinReceiptList = ({ playerName, playerId, tableNumber, seatNumber, entryId }) => {
         const cfg = tournament?.settings?.receipts || { player: true, dealer: true, cage: true };
         const copies = [];
         if (cfg.player !== false) copies.push('PLAYER COPY');
         if (cfg.dealer !== false) copies.push('DEALER COPY');
         if (cfg.cage !== false) copies.push('CASHIER COPY');
-        if (copies.length === 0) return;
+        if (copies.length === 0) return [];
 
         let staff = {};
         try { staff = getStaffData() || {}; } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-        // PIN terminal sessions carry no venue_name; the venue blob does.
         let venue = {};
         try { venue = JSON.parse(localStorage.getItem('commander_venue') || '{}') || {}; }
         catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
         const receiptNum = ticketNumber(entryId);
         const timestamp = new Date().toISOString();
 
-        // snake_case keys - buildBuyinReceiptHtml accepts either shape, and the
-        // print station renders the queued payload directly.
-        const receipts = copies.map(copyLabel => ({
+        return copies.map(copyLabel => ({
             copyLabel,
             venue_name: staff.venue_name || venue.name || '',
             venue_city: staff.venue_city || venue.city || '',
@@ -365,12 +358,18 @@ export default function TDRegisterPlayer() {
             player_id: playerId || '',
             buyin_amount: tournament?.buyin_amount || 0,
             buyin_fee: tournament?.buyin_fee || 0,
+            starting_chips: tournament?.starting_chips,
             table_number: tableNumber || '',
             seat_number: seatNumber || '',
             staff_name: staff.name || staff.display_name || '',
             receipt_num: receiptNum,
             timestamp
         }));
+    };
+
+    const queueBuyinReceipt = async ({ playerName, playerId, tableNumber, seatNumber, entryId }) => {
+        const receipts = buildBuyinReceiptList({ playerName, playerId, tableNumber, seatNumber, entryId });
+        if (receipts.length === 0) return false;
 
         try {
             const res = await commanderFetch('/api/commander/print-jobs', {
@@ -397,64 +396,40 @@ export default function TDRegisterPlayer() {
     };
 
     /**
-     * Print the 3-copy buy-in receipt from THIS browser, right now.
-     *
-     * Ported from the retired cashier screen. The queue path above is still the
-     * default because a TD tablet has no printer, but a cage workstation does,
-     * and walking to the print station with a player waiting is not a workflow.
-     *
-     * Copies are staggered 800ms apart: browsers block a burst of print windows
-     * opened in the same tick, and a blocked window is a receipt that silently
-     * never existed. printHtml returns false when it was blocked, so the cashier
-     * is told rather than left guessing.
+     * Auto-print all enabled buy-in receipt copies immediately.
+     * Routes to paired Star TSP100III / USB / Serial thermal printer first
+     * (zero clicks, zero dialog), then falls back to a single combined 80mm
+     * hidden-iframe auto-print document (never popup-blocked after async fetch).
      */
-    const printBuyinReceiptsHere = (result) => {
-        if (!result) return;
-        const cfg = tournament?.settings?.receipts || { player: true, dealer: true, cage: true };
-        const copies = [];
-        if (cfg.player !== false) copies.push('PLAYER COPY');
-        if (cfg.dealer !== false) copies.push('DEALER COPY');
-        if (cfg.cage !== false) copies.push('CASHIER COPY');
-        if (copies.length === 0) {
+    const printBuyinReceiptsHere = async (result, { fallbackToQueue = false } = {}) => {
+        if (!result) return { printed: false, method: 'none' };
+        const receipts = buildBuyinReceiptList(result);
+        if (receipts.length === 0) {
             setMessage({ type: 'error', text: 'No Receipt Copies Are Enabled For This Tournament.' });
-            return;
+            return { printed: false, method: 'none' };
         }
 
-        let staff = {};
-        try { staff = getStaffData() || {}; } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-        let venue = {};
-        try { venue = JSON.parse(localStorage.getItem('commander_venue') || '{}') || {}; }
-        catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-
-        const receiptNum = ticketNumber(result.entryId);
-        let blocked = false;
-
-        copies.forEach((copyLabel, index) => {
-            setTimeout(() => {
-                const html = buildBuyinReceiptHtml({
-                    copyLabel,
-                    venueName: staff.venue_name || venue.name || '',
-                    venueCity: staff.venue_city || venue.city || '',
-                    venueState: staff.venue_state || venue.state || '',
-                    tournamentName: tournament?.name || 'Tournament',
-                    scheduledStart: tournament?.scheduled_start || null,
-                    playerName: result.playerName,
-                    playerId: result.playerId || '',
-                    buyinAmount: tournament?.buyin_amount || 0,
-                    buyinFee: tournament?.buyin_fee || 0,
-                    startingChips: tournament?.starting_chips,
-                    tableNumber: result.tableNumber || '',
-                    seatNumber: result.seatNumber || '',
-                    staffName: staff.name || staff.display_name || '',
-                    receiptNum
-                }, copyLabel);
-                const printed = printHtml(html, { title: copyLabel });
-                if (!printed && !blocked) {
-                    blocked = true;
-                    setMessage({ type: 'error', text: 'Popup Blocked. Allow Popups To Print Receipts Here, Or Use The Print Station.' });
-                }
-            }, index * 800);
+        const html = buildBuyinReceiptsHtml(receipts, {
+            title: `Buy-In Receipt, ${result.playerName || 'Player'}`,
+            copies: ['CUSTOMER COPY'],
         });
+        const thermalReceipts = buildThermalReceiptsForJob({
+            job_type: 'buyin',
+            payload: { receipts },
+        });
+        const res = await autoPrintReceipt({
+            html,
+            thermalReceipts,
+            title: `Buy-In Receipt, ${result.playerName || 'Player'}`,
+        });
+        if (!res.printed && fallbackToQueue) {
+            const queued = await queueBuyinReceipt(result);
+            return { printed: queued, method: queued ? 'queued' : 'none' };
+        }
+        if (!res.printed) {
+            setMessage({ type: 'error', text: 'Could Not Auto-Print Receipt. Check Printer Connection Or Use Print Station.' });
+        }
+        return res;
     };
 
     const registerPlayer = async () => {
@@ -519,8 +494,11 @@ export default function TDRegisterPlayer() {
             });
 
             if (autoPrintTicket) {
-                const printed = await queueBuyinReceipt({ playerName, playerId, tableNumber, seatNumber, entryId: entry.id });
-                setLastResult(prev => (prev ? { ...prev, printed: !!printed } : prev));
+                const printRes = await printBuyinReceiptsHere(
+                    { playerName, playerId, tableNumber, seatNumber, entryId: entry.id },
+                    { fallbackToQueue: true }
+                );
+                setLastResult(prev => (prev ? { ...prev, printed: !!printRes?.printed, printMethod: printRes?.method || 'none' } : prev));
             }
 
             await fetchTournament();
@@ -613,6 +591,30 @@ export default function TDRegisterPlayer() {
             const resData = apiData(json);
             setConvertResult(resData);
             setMessage({ type: 'success', text: resData.message || 'Waitlist Converted.' });
+            if (autoPrintTicket && Array.isArray(resData.converted) && resData.converted.length > 0) {
+                const allReceipts = resData.converted.flatMap((c) => buildBuyinReceiptList({
+                    playerName: c.player_name || 'Player',
+                    playerId: c.player_id || '',
+                    tableNumber: c.table_number || '',
+                    seatNumber: c.seat_number || '',
+                    entryId: c.entry_id || c.id || '',
+                }));
+                if (allReceipts.length > 0) {
+                    const html = buildBuyinReceiptsHtml(allReceipts, {
+                        title: `Buy-In Receipts (${resData.converted.length})`,
+                        copies: ['CUSTOMER COPY'],
+                    });
+                    const thermalReceipts = buildThermalReceiptsForJob({
+                        job_type: 'buyin',
+                        payload: { receipts: allReceipts },
+                    });
+                    await autoPrintReceipt({
+                        html,
+                        thermalReceipts,
+                        title: `Buy-In Receipts (${resData.converted.length})`,
+                    });
+                }
+            }
             setSelectedWaitlist([]);
             await fetchTournament();
             broadcastChange('tournaments');
@@ -808,8 +810,10 @@ export default function TDRegisterPlayer() {
                             <Printer size={13} color={lastResult.printed ? '#1054AE' : '#1054AE'} />
                             <span style={{ fontSize: 12, color: lastResult.printed ? '#F2F7FF' : '#F2F7FF' }}>
                                 {lastResult.printed
-                                    ? 'Buy-In And Seat Ticket Queued At The Print Station'
-                                    : 'Tap Below To Queue Or Print Thermal Buy-In And Seat Ticket.'}
+                                    ? (lastResult.printMethod === 'queued'
+                                        ? 'Buy-In And Seat Ticket Queued At The Print Station'
+                                        : 'Buy-In And Seat Ticket Auto-Printed')
+                                    : 'Tap Below To Reprint Or Queue Thermal Buy-In And Seat Ticket.'}
                             </span>
                         </div>
 
@@ -1108,7 +1112,7 @@ export default function TDRegisterPlayer() {
                         }}>
                         <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
                             <Printer size={15} color={autoPrintTicket ? '#1054AE' : '#9FB3C8'} />
-                            Auto-Queue Thermal Seat Ticket On Register
+                            Auto-Print Tournament Receipt On Register
                         </span>
                         <span style={{ fontSize: 12, fontWeight: 700, color: autoPrintTicket ? '#F2F7FF' : '#9FB3C8' }}>
                             {autoPrintTicket ? 'On' : 'Off'}
