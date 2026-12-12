@@ -55,13 +55,34 @@ export function classifyHardwareScan(raw) {
     };
   }
 
-  // Club Commander member pass / QR / satellite voucher codes
+  // Check-in URL QR codes (e.g. https://commander.smarter.poker/check-in/CMD-101-a1b2c3d4 or ?code=...)
+  const checkInMatch = value.match(/\/check-in\/([^/?#]+)/i);
+  if (checkInMatch && checkInMatch[1]) {
+    let extracted = checkInMatch[1].trim();
+    try { extracted = decodeURIComponent(extracted).trim(); } catch { /* keep raw */ }
+    if (extracted) {
+      return { kind: 'member_card', raw: value, code: extracted, lookupQuery: extracted };
+    }
+  }
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      const u = new URL(value);
+      const qCode = u.searchParams.get('code') || u.searchParams.get('qr_code') || u.searchParams.get('member_number');
+      if (qCode && qCode.trim()) {
+        const extracted = qCode.trim();
+        return { kind: 'member_card', raw: value, code: extracted, lookupQuery: extracted };
+      }
+    } catch { /* fall through */ }
+  }
+
+  // Club Commander member pass / staff badge / QR / satellite voucher codes
   if (/^SAT-[A-Z0-9-]{4,}$/i.test(value)) {
     return { kind: 'satellite_voucher', raw: value.toUpperCase(), code: value.toUpperCase(), lookupQuery: value.toUpperCase() };
   }
 
-  if (/^(CMD-|MBR-|SP-)[A-Z0-9-]{3,}$/i.test(value)) {
-    return { kind: 'member_card', raw: value.toUpperCase(), code: value.toUpperCase(), lookupQuery: value.toUpperCase() };
+  // Preserve original case for CMD-/STAFF-/MBR-/SP- tokens so lowercase hex QR codes stay exact
+  if (/^(CMD-|STAFF-|MBR-|SP-)[A-Za-z0-9-]{3,}$/i.test(value)) {
+    return { kind: 'member_card', raw: value, code: value, lookupQuery: value };
   }
 
   // Pure hex/numeric RFID/NFC badge or barcode ID

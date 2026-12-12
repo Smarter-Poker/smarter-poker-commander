@@ -12,6 +12,8 @@
  *  - Auto-Print enabled by default as the Club Commander receipt standard
  */
 
+import QRCode from 'qrcode';
+
 export const SILENT_AUTOPRINT_KEY = 'commander_silent_autoprint';
 export const PRINTER_PROTOCOL_KEY = 'commander_thermal_printer_protocol';
 export const PRINTER_INFO_KEY = 'commander_thermal_printer_info';
@@ -214,6 +216,9 @@ function normalizeReceipt(receipt) {
     venueName: String(r.venueName ?? r.venue_name ?? '').trim(),
     subtitle: String(r.subtitle ?? '').trim(),
     title: String(r.title ?? '').trim(),
+    centeredName: String(r.centeredName ?? r.centered_name ?? '').trim(),
+    qrCode: String(r.qrCode ?? r.qr_code ?? '').trim(),
+    qrCaption: String(r.qrCaption ?? r.qr_caption ?? '').trim(),
     lines: Array.isArray(r.lines) ? r.lines.filter((x) => x !== null && x !== undefined) : [],
     highlightBoxes: Array.isArray(r.highlightBoxes) ? r.highlightBoxes.filter(Boolean) : [],
     total: r.total !== null && r.total !== undefined ? String(r.total).trim() : '',
@@ -221,6 +226,44 @@ function normalizeReceipt(receipt) {
       ? r.footer.filter(Boolean).map((s) => String(s).trim())
       : (r.footer ? String(r.footer).split('\n').map((s) => s.trim()).filter(Boolean) : []),
   };
+}
+
+function buildQrMatrix(payload) {
+  const text = String(payload || '').trim();
+  if (!text) return null;
+  try {
+    const { modules } = QRCode.create(text, { errorCorrectionLevel: 'M' });
+    if (!modules || !modules.size || !modules.data) return null;
+    return { size: modules.size, data: modules.data };
+  } catch {
+    return null;
+  }
+}
+
+function pushEscPosQrCode(bytes, payload, moduleSize = 8) {
+  const clean = sanitizeAscii(payload).trim();
+  if (!clean) return;
+  const dataBytes = [];
+  for (let i = 0; i < clean.length; i++) {
+    dataBytes.push(clean.charCodeAt(i) & 0x7f);
+  }
+  const storeLen = dataBytes.length + 3;
+  const pL = storeLen & 0xff;
+  const pH = (storeLen >> 8) & 0xff;
+  const clampedModule = Math.max(4, Math.min(10, Number(moduleSize) || 8));
+
+  bytes.push(ESC, 0x61, 0x01); // Align center
+  // GS ( k — QR Code Model 2
+  bytes.push(GS, 0x28, 0x6b, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00);
+  // GS ( k — Module size
+  bytes.push(GS, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x43, clampedModule);
+  // GS ( k — Error correction level M (0x31)
+  bytes.push(GS, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x45, 0x31);
+  // GS ( k — Store symbol data
+  bytes.push(GS, 0x28, 0x6b, pL, pH, 0x31, 0x50, 0x30, ...dataBytes);
+  // GS ( k — Print QR symbol
+  bytes.push(GS, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x51, 0x30);
+  bytes.push(LF);
 }
 
 function notifyListeners() {
@@ -427,6 +470,27 @@ export function buildEscPosReceipt(receipt = {}) {
     pushLine(bytes, divider);
   }
 
+  // Optional centered hero name + large centered QR code (member cards & badges)
+  if (r.centeredName) {
+    bytes.push(ESC, 0x61, 0x01); // Align center
+    bytes.push(ESC, 0x45, 0x01); // Bold ON
+    bytes.push(GS, 0x21, 0x11);  // Double width & height
+    pushLine(bytes, r.centeredName.toUpperCase());
+    bytes.push(GS, 0x21, 0x00);
+    bytes.push(ESC, 0x45, 0x00);
+    bytes.push(LF);
+  }
+  if (r.qrCode) {
+    pushEscPosQrCode(bytes, r.qrCode, 8);
+    if (r.qrCaption) {
+      bytes.push(ESC, 0x61, 0x01);
+      bytes.push(ESC, 0x45, 0x01);
+      pushLine(bytes, r.qrCaption);
+      bytes.push(ESC, 0x45, 0x00);
+    }
+    if (r.lines.length > 0) pushLine(bytes, divider);
+  }
+
   // Left-aligned body lines
   bytes.push(ESC, 0x61, 0x00); // Align left
   for (const item of r.lines) {
@@ -597,6 +661,46 @@ function rasterizeReceiptWithCanvas(r) {
     y += 14;
   }
 
+  if (r.centeredName) {
+    y += 4;
+    pushWrapped(r.centeredName.toUpperCase(), '900 32px Arial, Helvetica, sans-serif', 38, 'center');
+    y += 6;
+  }
+
+  if (r.qrCode) {
+    const qrMatrix = buildQrMatrix(r.qrCode);
+    if (qrMatrix) {
+      // Large centered crisp QR code in the middle of the 576-dot (80mm) printout
+      // Target ~340-384 dots (~43-48mm) with full 4-module white quiet zone
+      const quietModules = 4;
+      const totalModules = qrMatrix.size + quietModules * 2;
+      const modPx = Math.max(4, Math.floor(420 / totalModules));
+      const qrDrawPx = qrMatrix.size * modPx;
+      const quietPx = quietModules * modPx;
+      const framePx = qrDrawPx + quietPx * 2;
+      const qrX = Math.floor((STAR_RASTER_WIDTH - qrDrawPx) / 2);
+      ops.push({
+        type: 'qr',
+        matrix: qrMatrix,
+        modPx,
+        x: qrX,
+        y: y + quietPx,
+        frameX: Math.floor((STAR_RASTER_WIDTH - framePx) / 2),
+        frameY: y,
+        framePx,
+      });
+      y += framePx + 12;
+    }
+    if (r.qrCaption) {
+      pushWrapped(r.qrCaption, '800 24px monospace', 30, 'center');
+      y += 6;
+    }
+    if (r.lines.length > 0) {
+      ops.push({ type: 'rule', y, solid: false });
+      y += 14;
+    }
+  }
+
   for (const item of r.lines) {
     if (typeof item === 'object') {
       const label = sanitizeAscii(item.label ?? item.key ?? '').trim();
@@ -665,6 +769,16 @@ function rasterizeReceiptWithCanvas(r) {
         ctx.font = '900 50px Arial, Helvetica, sans-serif';
         ctx.fillText(sanitizeAscii(box.value ?? '--'), bx + op.boxW / 2, op.y + 38);
       });
+    } else if (op.type === 'qr') {
+      const { matrix, modPx, x, y: qy } = op;
+      ctx.fillStyle = '#000000';
+      for (let my = 0; my < matrix.size; my++) {
+        for (let mx = 0; mx < matrix.size; mx++) {
+          if (matrix.data[my * matrix.size + mx]) {
+            ctx.fillRect(x + mx * modPx, qy + my * modPx, modPx, modPx);
+          }
+        }
+      }
     } else if (op.type === 'kv') {
       ctx.font = '600 22px Arial, Helvetica, sans-serif';
       ctx.textAlign = 'left';
@@ -711,6 +825,19 @@ function rasterizeReceiptPureJs(r) {
     textLines.push({ text: line, scale: 3, center: true });
     textLines.push({ rule: true });
   }
+  if (r.centeredName) {
+    textLines.push({ text: r.centeredName.toUpperCase(), scale: 3, center: true });
+  }
+  if (r.qrCode) {
+    const qrMatrix = buildQrMatrix(r.qrCode);
+    if (qrMatrix) {
+      textLines.push({ qrMatrix });
+    }
+    if (r.qrCaption) {
+      textLines.push({ text: r.qrCaption, scale: 2, center: true });
+    }
+    if (r.lines.length > 0) textLines.push({ rule: true });
+  }
   for (const item of r.lines) {
     if (typeof item === 'object') {
       textLines.push({ text: formatKeyValueLine(item.label ?? item.key ?? '', item.value ?? '', 36), scale: 2, center: false });
@@ -736,6 +863,33 @@ function rasterizeReceiptPureJs(r) {
 
   pushBlank(12);
   for (const entry of textLines) {
+    if (entry.qrMatrix) {
+      const m = entry.qrMatrix;
+      const quietModules = 4;
+      const modPx = Math.max(4, Math.floor(420 / (m.size + quietModules * 2)));
+      const qrDrawPx = m.size * modPx;
+      const startX = Math.floor((STAR_RASTER_WIDTH - qrDrawPx) / 2);
+      pushBlank(quietModules * modPx);
+      for (let my = 0; my < m.size; my++) {
+        const rowBytes = new Uint8Array(STAR_ROW_BYTES);
+        for (let mx = 0; mx < m.size; mx++) {
+          if (m.data[my * m.size + mx]) {
+            const px0 = startX + mx * modPx;
+            for (let dx = 0; dx < modPx; dx++) {
+              const px = px0 + dx;
+              if (px >= 0 && px < STAR_RASTER_WIDTH) {
+                rowBytes[px >> 3] |= 0x80 >> (px & 7);
+              }
+            }
+          }
+        }
+        for (let dy = 0; dy < modPx; dy++) {
+          rows.push(rowBytes);
+        }
+      }
+      pushBlank(quietModules * modPx);
+      continue;
+    }
     if (entry.rule) {
       const ruleRow = new Uint8Array(STAR_ROW_BYTES);
       for (let x = 16; x < STAR_RASTER_WIDTH - 16; x++) {

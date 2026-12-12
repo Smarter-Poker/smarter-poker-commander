@@ -85,7 +85,7 @@ export function resolveTvOrientation(queryOrientation, deviceConfig) {
   const q = Array.isArray(queryOrientation) ? queryOrientation[0] : queryOrientation;
   const cleanQ = String(q || '').trim().toLowerCase();
   if (cleanQ === 'portrait' || cleanQ === 'landscape') return cleanQ;
-  const cfgOrient = String(deviceConfig?.config?.orientation || '').trim().toLowerCase();
+  const cfgOrient = String(deviceConfig?.config?.orientation || deviceConfig?.orientation || '').trim().toLowerCase();
   if (cfgOrient === 'portrait' || cfgOrient === 'landscape') return cfgOrient;
   return 'landscape';
 }

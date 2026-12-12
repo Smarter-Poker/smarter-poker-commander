@@ -115,6 +115,64 @@ export function nextRotationScreen(playlist, currentScreen) {
   return next === current ? null : next;
 }
 
+function parseLocalScreenUrl(url) {
+  try {
+    const parsed = new URL(String(url || ''), 'http://localhost');
+    const pathname = parsed.pathname.replace(/\/+$/, '') || '/';
+    return { pathname, params: parsed.searchParams };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Determine whether a paired TV should navigate to `targetUrl` for its remote
+ * pinned `mode`. Compares pathname and mode-specific query params so changes
+ * such as clearing `clock_tournament_id` back to null or updating
+ * `stream_overlay` bg/position propagate without redirect loops.
+ */
+export function shouldNavigateToTargetScreen({
+  mode,
+  currentScreen,
+  currentUrl = '',
+  targetUrl = '',
+  currentTournamentId = null,
+  targetTournamentId = null,
+}) {
+  const cleanMode = String(mode || '').trim().toLowerCase();
+  if (!cleanMode || cleanMode === 'rotation' || !currentScreen || !targetUrl) return false;
+
+  const cur = currentUrl ? parseLocalScreenUrl(currentUrl) : null;
+  const tgt = parseLocalScreenUrl(targetUrl);
+  if (cur && tgt) {
+    if (cur.pathname !== tgt.pathname) return true;
+    if (cleanMode === 'stream_overlay') {
+      for (const key of ['tournamentId', 'bg', 'position']) {
+        if ((cur.params.get(key) || '') !== (tgt.params.get(key) || '')) return true;
+      }
+      const targetVenue = tgt.params.get('venue_id') || '';
+      const currentVenue = cur.params.get('venue_id') || cur.params.get('venueId') || '';
+      if (targetVenue && currentVenue !== targetVenue) return true;
+      return false;
+    }
+    if (cleanMode === 'clock') {
+      return (cur.params.get('layout') || '') !== (tgt.params.get('layout') || '');
+    }
+    if (cleanMode === 'high_hand') {
+      return (cur.params.get('screen') || '') !== (tgt.params.get('screen') || '');
+    }
+    return false;
+  }
+
+  if (cleanMode !== String(currentScreen).trim().toLowerCase()) return true;
+  if (cleanMode === 'clock' || cleanMode === 'stream_overlay') {
+    const curTid = currentTournamentId ? String(currentTournamentId) : '';
+    const tgtTid = targetTournamentId ? String(targetTournamentId) : '';
+    return curTid !== tgtTid;
+  }
+  return false;
+}
+
 export default function useDisplayHeartbeat({
   venueId = null,
   currentScreen = '',
@@ -235,12 +293,9 @@ export default function useDisplayHeartbeat({
           lastSeenReloadNonceRef.current = '';
         }
 
-        // Follow remote pinned display_mode changes on non-preview TVs
+        // Follow remote pinned display_mode, tournament, and stream_overlay config changes on non-preview TVs
         const mode = String(display.display_mode || '').trim().toLowerCase();
-        const wrongEvent = (mode === 'clock' || mode === 'stream_overlay')
-          && display.clock_tournament_id
-          && display.clock_tournament_id !== tournamentId;
-        if (mode && mode !== 'rotation' && currentScreen && (mode !== currentScreen || wrongEvent)) {
+        if (mode && mode !== 'rotation' && currentScreen) {
           const target = buildScreenUrl(
             mode,
             deviceId,
@@ -248,7 +303,17 @@ export default function useDisplayHeartbeat({
             display.clock_tournament_id,
             display.config?.stream_overlay || null
           );
-          if (target) {
+          const currentUrl = router?.asPath
+            || (typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : '');
+          const shouldNav = shouldNavigateToTargetScreen({
+            mode,
+            currentScreen,
+            currentUrl,
+            targetUrl: target,
+            currentTournamentId: tournamentId,
+            targetTournamentId: display.clock_tournament_id || display.config?.stream_overlay?.tournament_id || null,
+          });
+          if (target && shouldNav) {
             router.replace(target).catch(() => {});
           }
         }
@@ -286,18 +351,29 @@ export default function useDisplayHeartbeat({
   const intervalSec = Math.min(300, Math.max(10, Number(deviceConfig?.rotation_interval) || 30));
   const rotationVenue = venueId || deviceConfig?.venue_id;
   const rotationTournament = deviceConfig?.clock_tournament_id;
+  const rotationStreamOverlay = deviceConfig?.config?.stream_overlay && typeof deviceConfig.config.stream_overlay === 'object'
+    ? deviceConfig.config.stream_overlay
+    : null;
+  const rotationStreamOverlayKey = rotationStreamOverlay ? JSON.stringify(rotationStreamOverlay) : '';
 
   // Identical config readbacks must not restart the countdown every 45 seconds.
   useEffect(() => {
     if (disabled || isPreview || !deviceId || rotationMode !== 'rotation') return undefined;
     const nextScreen = nextRotationScreen(playlist, currentScreen);
     if (!nextScreen) return undefined;
+    const streamOverlayExtra = rotationStreamOverlayKey ? JSON.parse(rotationStreamOverlayKey) : null;
     const timer = setTimeout(() => {
-      const target = buildScreenUrl(nextScreen, deviceId, rotationVenue, rotationTournament);
+      const target = buildScreenUrl(
+        nextScreen,
+        deviceId,
+        rotationVenue,
+        rotationTournament,
+        streamOverlayExtra
+      );
       if (target) router.replace(target).catch(() => {});
     }, intervalSec * 1000);
     return () => clearTimeout(timer);
-  }, [disabled, isPreview, deviceId, rotationMode, playlist, intervalSec, currentScreen, rotationVenue, rotationTournament, router]);
+  }, [disabled, isPreview, deviceId, rotationMode, playlist, intervalSec, currentScreen, rotationVenue, rotationTournament, rotationStreamOverlayKey, router]);
 
   return { deviceId, deviceConfig };
 }

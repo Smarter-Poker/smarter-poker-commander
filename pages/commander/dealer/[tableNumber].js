@@ -19,6 +19,8 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import { AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, ShieldOff, Timer, Plus, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Users, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand, Radio, Wifi, WifiOff, MessageSquare } from 'lucide-react';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { startNfcScan, isWebNfcSupported, parseCardPayload } from '../../../src/lib/commander/nfcReader';
+import { HARDWARE_SCAN_EVENT } from '../../../src/lib/commander/hardwareWedge';
+import useWakeLock from '../../../src/hooks/useWakeLock';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffSession, getVenueId } from '../../../src/lib/commander/clientAuth';
@@ -703,18 +705,28 @@ export default function DealerTablet() {
 
   const startCamera = async () => {
     setScanError(''); setScannedMember(null);
-    if (typeof window === 'undefined' || !('BarcodeDetector' in window)) {
-      setScanError('Camera QR Auto-Detect Is Unsupported On This Browser. Enter Member Code Or QR Below.');
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setScanError('Camera Access Is Unavailable On This Device. Enter Member Code Or QR Below.');
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } }
-      });
-      streamRef.current = stream;
-      if (!detectorRef.current) {
-        detectorRef.current = new window.BarcodeDetector({ formats: ['qr_code'] });
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } }
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
+        });
       }
+      streamRef.current = stream;
+      const [{ ensureQrFallbackInstalled }, { decodeQrFromSource }] = await Promise.all([
+        import('../../../src/lib/commander/registerQrFallback'),
+        import('../../../src/lib/commander/qrDecode'),
+      ]);
+      ensureQrFallbackInstalled();
+      detectorRef.current = decodeQrFromSource;
       if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); }
       setScanning(true);
       detectQR();
@@ -722,31 +734,50 @@ export default function DealerTablet() {
   };
 
   const stopCamera = () => {
-    if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+    if (animFrameRef.current) { clearTimeout(animFrameRef.current); animFrameRef.current = null; }
     if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
     setScanning(false);
   };
 
   const detectQR = () => {
     if (!videoRef.current || !streamRef.current) return;
-    if (videoRef.current.readyState !== 4 || !detectorRef.current) {
-      animFrameRef.current = requestAnimationFrame(detectQR);
+    if (videoRef.current.readyState < 2 || typeof detectorRef.current !== 'function') {
+      animFrameRef.current = setTimeout(detectQR, 140);
       return;
     }
-    detectorRef.current.detect(videoRef.current).then(barcodes => {
-      if (barcodes.length > 0) {
-        const code = barcodes[0].rawValue;
-        const normalized = parseCardPayload(code);
-        if (normalized && (normalized.startsWith('CMD-') || code.includes('/check-in/'))) {
+    detectorRef.current(videoRef.current).then(decoded => {
+      const rawValue = decoded?.ok ? decoded.value : '';
+      if (rawValue) {
+        const normalized = parseCardPayload(rawValue) || String(rawValue).trim();
+        if (normalized) {
           stopCamera();
           stopNfc();
           submitScannedPayload(normalized);
           return;
         }
       }
-      animFrameRef.current = requestAnimationFrame(detectQR);
-    }).catch(() => { animFrameRef.current = requestAnimationFrame(detectQR); });
+      if (streamRef.current) animFrameRef.current = setTimeout(detectQR, 140);
+    }).catch(() => {
+      if (streamRef.current) animFrameRef.current = setTimeout(detectQR, 180);
+    });
   };
+
+  // Hardware USB/Bluetooth QR wedge support whenever the dealer scanner modal is open
+  useEffect(() => {
+    if (!scannerOpen) return undefined;
+    const onHardwareScan = (event) => {
+      const parsed = event?.detail;
+      if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id')) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      stopCamera();
+      stopNfc();
+      submitScannedPayload(code);
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [scannerOpen]);
 
   // Dealer scan-in handler
   const dealerScanIn = async (qrCode) => {

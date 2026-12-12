@@ -6,7 +6,7 @@
  */
 export const STREAM_DELAY_MAX_MINUTES = 120;
 export const STREAM_LOCK_MIN_DELAY_MINUTES = 15;
-const LOCK_OFF_ROLES = ['owner', 'manager', 'admin'];
+export const LOCK_OFF_ROLES = Object.freeze(['owner', 'manager', 'admin']);
 
 /** '' when the typed delay can be saved, otherwise the reason it cannot. */
 export function streamDelayError(input, lockActive = false) {
@@ -51,7 +51,7 @@ export function pickOverlayTournament(tournaments) {
   const list = Array.isArray(tournaments) ? tournaments : [];
   const statusOf = (t) => String(t?.status || '').toLowerCase();
   return (
-    list.find((t) => ['running', 'final_table', 'paused', 'break'].includes(statusOf(t))) ||
+    list.find((t) => ['running', 'final_table', 'paused', 'break', 'hand_for_hand'].includes(statusOf(t))) ||
     list.find((t) => ['registering', 'registration', 'scheduled'].includes(statusOf(t))) ||
     list[0] ||
     null

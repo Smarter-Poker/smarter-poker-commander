@@ -22,8 +22,9 @@ import {
   QrCode, Loader2, CheckCircle2, AlertTriangle,
   Receipt, Users, Printer, Clock, Crown,
   Trophy, ListOrdered, ArrowUpRight, ArrowDownLeft, Layers, History, X,
-  ShieldAlert, Coins, Nfc, Vault,
+  ShieldAlert, Coins, Nfc, Vault, Armchair,
 } from 'lucide-react';
+import { HARDWARE_SCAN_EVENT } from '../../src/lib/commander/hardwareWedge';
 import { busEmit } from '../../src/engine/EventBus';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -78,6 +79,10 @@ const ThermalReceiptModal = dynamic(
 );
 const PrintMemberCardModal = dynamic(
   () => import('../../src/components/commander/cashier/PrintMemberCardModal'),
+  { ssr: false }
+);
+const CashierSeatAndTournamentModal = dynamic(
+  () => import('../../src/components/commander/cashier/CashierSeatAndTournamentModal'),
   { ssr: false }
 );
 const PlayerHistoryModal = dynamic(
@@ -677,6 +682,25 @@ export default function Cashier() {
       setMessage({ type: 'error', text: 'Error Looking Up Player' });
     }
   };
+
+  const handleScanResultRef = useRef(null);
+  handleScanResultRef.current = handleScanResult;
+  const [seatOrTournMode, setSeatOrTournMode] = useState(null); // null | 'seat_cash' | 'register_tournament'
+
+  // Scan-anywhere hardware wedge listener on Cashier Cage
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const onHardwareScan = (event) => {
+      const parsed = event?.detail;
+      if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id')) return;
+      const code = parsed.code || parsed.raw;
+      if (!code) return;
+      event.preventDefault();
+      handleScanResultRef.current?.(code);
+    };
+    window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+    return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+  }, [venueId]);
 
   // Select a member from search results or scan
   const selectMember = (member) => {
@@ -1670,9 +1694,14 @@ export default function Cashier() {
                   onClick: () => { setSelectedTier(MEMBERSHIP_TIERS.find(plan => plan.tier === selectedPlayer?.membership_tier)?.planId || null); setShowMembership(true); },
                 },
                 {
+                  label: 'Seat In Cash Game',
+                  Icon: Armchair,
+                  onClick: () => setSeatOrTournMode('seat_cash'),
+                },
+                {
                   label: 'Tournament Registration',
                   Icon: Trophy,
-                  onClick: () => router.push('/commander/tournament-controls'),
+                  onClick: () => setSeatOrTournMode('register_tournament'),
                 },
                 {
                   label: showLog ? 'Hide Transaction Log' : 'Transaction Log',
@@ -1898,6 +1927,22 @@ export default function Cashier() {
             initialPlayer={printCardInitialPlayer}
             onClose={() => setShowPrintCard(false)}
             onNotify={setMessage}
+          />
+        )}
+
+        {/* === SEAT IN CASH GAME / TOURNAMENT QR REGISTRATION MODAL (Lazy-Loaded) === */}
+        {seatOrTournMode && (
+          <CashierSeatAndTournamentModal
+            mode={seatOrTournMode}
+            venueId={venueId}
+            selectedPlayer={selectedPlayer}
+            onSelectPlayer={selectMember}
+            onRequestScan={() => {
+              setSeatOrTournMode(null);
+              startScan();
+            }}
+            onNotify={setMessage}
+            onClose={() => setSeatOrTournMode(null)}
           />
         )}
 

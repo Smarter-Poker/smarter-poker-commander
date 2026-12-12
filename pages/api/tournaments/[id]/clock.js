@@ -700,6 +700,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         clock: {
           isRunning: clockState?.isRunning || false,
           isPaused: tournament.status === 'paused',
+          handForHand: Boolean(clockState?.hand_for_hand || tournament.status === 'hand_for_hand'),
           timeRemaining: remainingSeconds, // in seconds
           levelDuration: (currentBlind?.duration ?? currentBlind?.duration_minutes ?? 0), // in minutes
           levelStartedAt: clockState?.levelStartedAt,
