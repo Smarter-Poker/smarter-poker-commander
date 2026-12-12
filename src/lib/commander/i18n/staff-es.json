@@ -12760,5 +12760,8 @@
   "Felt Proof": "Prueba Del Paño",
   "High Hand Payout Slip": "Comprobante De Pago De Mano Alta",
   "{{1}} ({{2}} Recorded Days": "{{1}} ({{2}} Días Registrados",
-  "Select A Date Window Or Run An On-Demand Analytics Rollup Below": "Selecciona Una Ventana De Fechas O Ejecuta Un Resumen Analítico Bajo Demanda Abajo"
+  "Select A Date Window Or Run An On-Demand Analytics Rollup Below": "Selecciona Una Ventana De Fechas O Ejecuta Un Resumen Analítico Bajo Demanda Abajo",
+  "Smarter.Poker Club Commander": "Smarter.Poker Club Commander",
+  "Could Not Auto-Print Receipt. Check Printer Settings.": "No Se Pudo Imprimir El Recibo Automáticamente. Revisa La Configuración De La Impresora.",
+  "Could Not Auto-Print Voucher. Check Printer Settings.": "No Se Pudo Imprimir El Cupón Automáticamente. Revisa La Configuración De La Impresora."
 }
