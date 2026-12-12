@@ -68,6 +68,7 @@ describe('single reads stay within PostgREST max_rows', () => {
       'pages/api/reports/table-utilization.js',
       'pages/api/reports/daily.js',
       'pages/api/close-day.js',
+      'pages/api/reports/revenue.js',
     ]) {
       expect(found[f] || 0, f).toBe(0);
     }
