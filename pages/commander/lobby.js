@@ -13,6 +13,7 @@
  *
  * Auto-refreshes, wake lock, fullscreen on tap, auto-paginates when > 6 games run.
  */
+import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -262,9 +263,7 @@ export default function LobbyDisplay() {
   }, [highHand, promotions, clubName]);
 
   const joinQrTarget = origin && venueId ? `${origin}/commander/kiosk?venue=${venueId}` : '';
-  const joinQrSrc = joinQrTarget
-    ? `https://api.qrserver.com/v1/create-qr-code/?size=140x140&margin=4&data=${encodeURIComponent(joinQrTarget)}`
-    : '';
+  const joinQrSrc = useMemo(() => qrImageUrl(joinQrTarget), [joinQrTarget]);
 
   return (
     <>

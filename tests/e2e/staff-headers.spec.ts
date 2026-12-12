@@ -210,6 +210,7 @@ async function expectWholeHeaderScene(masthead: Locator, label: string) {
     const outer = element.getBoundingClientRect();
     const art = image.getBoundingClientRect();
     return {
+      helpClear: art.right <= element.querySelector('[data-page-help]')!.getBoundingClientRect().left + .5,
       fit: scene.objectFit,
       mask: scene.maskImage,
       hostBorders: [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth],
@@ -220,6 +221,7 @@ async function expectWholeHeaderScene(masthead: Locator, label: string) {
       horizontalOverflow: element.scrollWidth > element.clientWidth,
     };
   });
+  expect(geometry.helpClear, label + ': help button clears the scene').toBe(true);
   expect(geometry.fit, label + ': retain the entire panoramic or tall scene').toBe('contain');
   expect(geometry.mask, label + ': do not erase a scene edge').toBe('none');
   expect(geometry.hostBorders, label + ': no second host frame').toEqual(['0px', '0px', '0px', '0px']);

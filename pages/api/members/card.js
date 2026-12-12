@@ -2,6 +2,8 @@
  * Commander Member Card API
  * GET: Returns member data needed for card generation (client-side rendering)
  */
+import { getMemberCardQrPayload } from '../../../src/lib/commander/memberCardQr';
+import { qrImageUrl } from '../../../src/lib/commander/qrSymbol';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -54,18 +56,14 @@ export default async function handler(req, res) {
     }
 
     // Strictly encode qr_code or member_number — NEVER fall back to raw member.id UUID
-    const qrValue = (typeof member.qr_code === 'string' && member.qr_code.trim())
-      ? member.qr_code.trim()
-      : ((typeof member.member_number === 'string' && member.member_number.trim())
-        ? member.member_number.trim()
-        : null);
+    const qrValue = getMemberCardQrPayload(member);
     if (!qrValue) {
       return res.status(400).json({
         success: false,
         error: 'Member Has No QR Code Or Member Number Assigned',
       });
     }
-    const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrValue)}&bgcolor=ffffff&color=000000`;
+    const qrCodeUrl = qrImageUrl(qrValue);
 
     return res.status(200).json({
       success: true,
