@@ -19,6 +19,7 @@ import { busEmit } from '../../../src/engine/EventBus';
 import { asArray } from '../../../src/lib/commander/apiShape';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { supabase } from '../../../src/lib/supabase';
+import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 
 export const CASHIER_DISPLAY_CHANNEL = 'commander_cashier_customer_display';
 
@@ -257,7 +258,7 @@ export default function CashierCustomerDisplay() {
       if (document.fullscreenElement) {
         document.exitFullscreen?.().catch?.(() => {});
       } else {
-        document.documentElement?.requestFullscreen?.().catch?.(() => {});
+        requestElementFullscreen(document.documentElement);
       }
     } catch {
       /* ignore */

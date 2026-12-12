@@ -22,6 +22,7 @@ import { getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
+import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import useClientNow, { formatClientTime, formatClientDate } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { toDateTimeLocalValue } from '../../../src/lib/commander/businessDate';
@@ -444,10 +445,7 @@ export default function AnnouncementsDisplay() {
 
   const goFullscreen = () => {
     if (isPreview || isManageQuery || showPanel || showForm) return;
-    try {
-      const p = document.documentElement?.requestFullscreen?.();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch { /* ignore */ }
+    requestElementFullscreen(document.documentElement);
   };
 
   const activePage = Math.min(currentPage, totalPages - 1);
@@ -497,7 +495,7 @@ export default function AnnouncementsDisplay() {
       >
         {/* HEADER BAR */}
         <div className="cmd-device-band cmd-announcement-heading announcements-bar" style={{
-          padding: '12px clamp(12px, 3vw, 32px)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+          padding: '12px clamp(12px, calc(var(--tv-stage-w, 100vw) * 0.03), 32px)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
           backgroundColor: '#0A1829', borderBottom: '1px solid #2A4560', flexShrink: 0,
         }}>
           <div className="announcements-title" style={{ display: 'flex', alignItems: 'center', gap: 16 }}>

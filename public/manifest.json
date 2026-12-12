@@ -5,6 +5,7 @@
   "start_url": "/commander/dashboard",
   "scope": "/commander/",
   "display": "standalone",
+  "display_override": ["fullscreen", "standalone"],
   "orientation": "any",
   "background_color": "#040D18",
   "theme_color": "#040D18",

@@ -19,6 +19,7 @@ import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../../src/hooks/useClientNow';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
+import { requestElementFullscreen } from '../../../../src/lib/commander/tvViewportFit';
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
@@ -165,7 +166,7 @@ export default function StructureDisplay() {
     }
   }, [currentLevel]);
 
-  const goFullscreen = () => document.documentElement.requestFullscreen?.();
+  const goFullscreen = () => requestElementFullscreen(document.documentElement);
   const handlePrint = () => {
     if (typeof window !== 'undefined') window.print();
   };
@@ -192,7 +193,27 @@ export default function StructureDisplay() {
     ? `${Number(tournament.starting_chips).toLocaleString()} Chips${startingBB > 0 ? ` (${startingBB} BB)` : ''}`
     : '-- Chips';
 
-  let levelNum = 0;
+  let runningLevelNum = 0;
+  const annotatedLevels = levels.map((level, idx) => {
+    if (!level.is_break) runningLevelNum++;
+    return {
+      level,
+      idx,
+      levelNum: level.is_break ? null : runningLevelNum,
+      isCurrent: idx === currentLevel,
+      isPast: currentLevel >= 0 && idx < currentLevel,
+      isLateRegEnd: !level.is_break && Number(tournament?.late_registration_levels) === runningLevelNum,
+      isRebuyEnd: !level.is_break && Boolean(tournament?.allows_rebuys) && Number(tournament?.rebuy_end_level) === runningLevelNum,
+      isRowBba: !level.is_break && Number(level.ante) > 0 && Number(level.ante) === Number(level.big_blind),
+      colorUpTag: level.is_break ? detectColorUpLabel(levels, idx) : null,
+    };
+  });
+  const useTwoColScreen = annotatedLevels.length > 10;
+  const splitIndex = useTwoColScreen ? Math.ceil(annotatedLevels.length / 2) : annotatedLevels.length;
+  const levelColumns = useTwoColScreen
+    ? [annotatedLevels.slice(0, splitIndex), annotatedLevels.slice(splitIndex)]
+    : [annotatedLevels];
+  const rowPadClass = annotatedLevels.length > 16 ? 'py-1.5' : 'py-2.5';
 
   return (
     <>
@@ -210,6 +231,8 @@ export default function StructureDisplay() {
           .no-print { display: none !important; }
           .structure-root { height: auto !important; background: #ffffff !important; color: #000000 !important; }
           .structure-scroll { overflow: visible !important; }
+          .structure-columns { display: block !important; }
+          .structure-col-header-secondary { display: none !important; }
         }
       `} />
 
@@ -291,110 +314,106 @@ export default function StructureDisplay() {
               <p className="text-xl font-semibold text-[#BDD0E2]">No Blind Structure Configured</p>
             </div>
           ) : (
-            <>
-              {/* Column headers */}
-              <div className="grid grid-cols-[36px_1fr_1fr_1fr_52px] sm:grid-cols-[72px_1fr_1fr_1fr_100px] gap-2 sm:gap-4 px-4 py-2 text-sm text-[#BDD0E2] uppercase tracking-wider border-b border-[#445E77] sticky top-0 bg-[#040D18] z-10 font-bold">
-                <span>Level</span>
-                <span>Small Blind</span>
-                <span>Big Blind</span>
-                <span>Ante</span>
-                <span className="text-right">Duration</span>
-              </div>
+            <div className={`structure-columns grid gap-x-6 gap-y-2 ${useTwoColScreen ? 'grid-cols-1 md:grid-cols-2 cmd-tv-landscape-cols-2' : 'grid-cols-1'}`}>
+              {levelColumns.map((colItems, colIdx) => (
+                <div key={colIdx} className="min-w-0">
+                  {/* Column headers */}
+                  <div className={`${colIdx > 0 ? 'structure-col-header-secondary ' : ''}grid grid-cols-[36px_1fr_1fr_1fr_52px] sm:grid-cols-[72px_1fr_1fr_1fr_100px] gap-2 sm:gap-4 px-4 py-2 text-sm text-[#BDD0E2] uppercase tracking-wider border-b border-[#445E77] sticky top-0 bg-[#040D18] z-10 font-bold`}>
+                    <span>Level</span>
+                    <span>Small Blind</span>
+                    <span>Big Blind</span>
+                    <span>Ante</span>
+                    <span className="text-right">Duration</span>
+                  </div>
 
-              <div className="space-y-1 pt-2">
-                {levels.map((level, i) => {
-                  if (!level.is_break) levelNum++;
-                  const isCurrent = i === currentLevel;
-                  const isPast = currentLevel >= 0 && i < currentLevel;
-                  const isLateRegEnd = !level.is_break && Number(tournament?.late_registration_levels) === levelNum;
-                  const isRebuyEnd = !level.is_break && Boolean(tournament?.allows_rebuys) && Number(tournament?.rebuy_end_level) === levelNum;
-                  const isRowBba = !level.is_break && Number(level.ante) > 0 && Number(level.ante) === Number(level.big_blind);
+                  <div className="space-y-1 pt-2">
+                    {colItems.map(({ level, idx: i, levelNum, isCurrent, isPast, isLateRegEnd, isRebuyEnd, isRowBba, colorUpTag }) => {
+                      if (level.is_break) {
+                        return (
+                          <div
+                            key={i}
+                            ref={isCurrent ? currentRef : null}
+                            className={`grid grid-cols-[36px_1fr_52px] sm:grid-cols-[72px_1fr_100px] gap-2 sm:gap-4 items-center px-4 ${rowPadClass} rounded-lg ${
+                              isCurrent ? 'bg-[#1054AE]/20 border-2 border-[#1054AE] current-level' :
+                              isPast ? 'opacity-35 bg-[#1054AE]/5' : 'bg-[#1054AE]/10 border border-[#1054AE]/30'
+                            }`}
+                          >
+                            <span className="text-[#F2F7FF] font-extrabold">BRK</span>
+                            <div className="flex items-center gap-3 flex-wrap">
+                              <span className="text-[#F2F7FF] font-bold text-lg">{level.label || 'Break'}</span>
+                              {colorUpTag && (
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#0C55C0]/40 border border-[#1054AE]/60 text-[#F2F7FF] text-xs font-extrabold tracking-wide">
+                                  <span className="w-2 h-2 rounded-full bg-[#1054AE]" aria-hidden="true" />
+                                  {colorUpTag}
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-right text-[#F2F7FF] font-bold text-lg">{level.duration ?? level.duration_minutes ?? 0}m</span>
+                          </div>
+                        );
+                      }
 
-                  if (level.is_break) {
-                    const colorUpTag = detectColorUpLabel(levels, i);
-                    return (
-                      <div
-                        key={i}
-                        ref={isCurrent ? currentRef : null}
-                        className={`grid grid-cols-[36px_1fr_52px] sm:grid-cols-[72px_1fr_100px] gap-2 sm:gap-4 items-center px-4 py-3 rounded-lg ${
-                          isCurrent ? 'bg-[#1054AE]/20 border-2 border-[#1054AE] current-level' :
-                          isPast ? 'opacity-35 bg-[#1054AE]/5' : 'bg-[#1054AE]/10 border border-[#1054AE]/30'
-                        }`}
-                      >
-                        <span className="text-[#F2F7FF] font-extrabold">BRK</span>
-                        <div className="flex items-center gap-3 flex-wrap">
-                          <span className="text-[#F2F7FF] font-bold text-lg">{level.label || 'Break'}</span>
-                          {colorUpTag && (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#0C55C0]/40 border border-[#1054AE]/60 text-[#F2F7FF] text-xs font-extrabold tracking-wide">
-                              <span className="w-2 h-2 rounded-full bg-[#1054AE]" aria-hidden="true" />
-                              {colorUpTag}
+                      return (
+                        <div key={i} className="space-y-1">
+                          <div
+                            ref={isCurrent ? currentRef : null}
+                            className={`grid grid-cols-[36px_1fr_1fr_1fr_52px] sm:grid-cols-[72px_1fr_1fr_1fr_100px] gap-2 sm:gap-4 items-center px-4 ${rowPadClass} rounded-lg ${
+                              isCurrent ? 'bg-[#0C55C0]/25 border-2 border-[#1054AE] current-level text-white' :
+                              isPast ? 'opacity-35 bg-[#0A1829]/50' :
+                              isLateRegEnd ? 'bg-[#0A1829] border border-[#1054AE]/60' : 'bg-[#0A1829] border border-[#445E77]/40'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <span className={`text-lg font-extrabold ${isCurrent ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'}`}>{levelNum}</span>
+                            </div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className={`text-xl font-semibold ${isCurrent ? 'text-white font-extrabold' : ''}`}>
+                                {level.small_blind?.toLocaleString()}
+                              </span>
+                              {isLateRegEnd && (
+                                <span className="px-2 py-0.5 rounded-full bg-[#1054AE]/20 border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold">
+                                  Late Reg Ends
+                                </span>
+                              )}
+                              {isRebuyEnd && (
+                                <span className="px-2 py-0.5 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold">
+                                  Rebuys End
+                                </span>
+                              )}
+                            </div>
+                            <span className={`text-xl font-semibold ${isCurrent ? 'text-white font-extrabold' : ''}`}>
+                              {level.big_blind?.toLocaleString()}
                             </span>
-                          )}
-                        </div>
-                        <span className="text-right text-[#F2F7FF] font-bold text-lg">{level.duration ?? level.duration_minutes ?? 0}m</span>
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div key={i} className="space-y-1">
-                      <div
-                        ref={isCurrent ? currentRef : null}
-                        className={`grid grid-cols-[36px_1fr_1fr_1fr_52px] sm:grid-cols-[72px_1fr_1fr_1fr_100px] gap-2 sm:gap-4 items-center px-4 py-3 rounded-lg ${
-                          isCurrent ? 'bg-[#0C55C0]/25 border-2 border-[#1054AE] current-level text-white' :
-                          isPast ? 'opacity-35 bg-[#0A1829]/50' :
-                          isLateRegEnd ? 'bg-[#0A1829] border border-[#1054AE]/60' : 'bg-[#0A1829] border border-[#445E77]/40'
-                        }`}
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <span className={`text-lg font-extrabold ${isCurrent ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'}`}>{levelNum}</span>
-                        </div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className={`text-xl font-semibold ${isCurrent ? 'text-white font-extrabold' : ''}`}>
-                            {level.small_blind?.toLocaleString()}
-                          </span>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className={`text-xl ${level.ante > 0 ? 'text-[#F2F7FF]' : 'text-white/25'} ${isCurrent ? 'font-extrabold' : ''}`}>
+                                {level.ante > 0 ? level.ante.toLocaleString() : '-'}
+                              </span>
+                              {isRowBba && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#1054AE]/20 border border-[#1054AE]/50 text-[#F2F7FF] text-[11px] font-extrabold tracking-wide">
+                                  BBA
+                                </span>
+                              )}
+                            </div>
+                            <span className={`text-right text-lg ${isCurrent ? 'font-extrabold text-white' : 'text-[#BDD0E2]'}`}>
+                              {level.duration ?? level.duration_minutes ?? 0}m
+                            </span>
+                          </div>
                           {isLateRegEnd && (
-                            <span className="px-2 py-0.5 rounded-full bg-[#1054AE]/20 border border-[#1054AE]/50 text-[#F2F7FF] text-xs font-bold">
-                              Late Reg Ends
-                            </span>
-                          )}
-                          {isRebuyEnd && (
-                            <span className="px-2 py-0.5 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold">
-                              Rebuys End
-                            </span>
-                          )}
-                        </div>
-                        <span className={`text-xl font-semibold ${isCurrent ? 'text-white font-extrabold' : ''}`}>
-                          {level.big_blind?.toLocaleString()}
-                        </span>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className={`text-xl ${level.ante > 0 ? 'text-[#F2F7FF]' : 'text-white/25'} ${isCurrent ? 'font-extrabold' : ''}`}>
-                            {level.ante > 0 ? level.ante.toLocaleString() : '-'}
-                          </span>
-                          {isRowBba && (
-                            <span className="px-1.5 py-0.5 rounded bg-[#1054AE]/20 border border-[#1054AE]/50 text-[#F2F7FF] text-[11px] font-extrabold tracking-wide">
-                              BBA
-                            </span>
+                            <div className="flex items-center gap-3 px-3 py-0.5">
+                              <div className="flex-1 border-t border-dashed border-[#1054AE]/60" />
+                              <span className="text-xs font-bold text-[#F2F7FF] tracking-wide">
+                                Late Registration Closes After Level {levelNum}
+                              </span>
+                              <div className="flex-1 border-t border-dashed border-[#1054AE]/60" />
+                            </div>
                           )}
                         </div>
-                        <span className={`text-right text-lg ${isCurrent ? 'font-extrabold text-white' : 'text-[#BDD0E2]'}`}>
-                          {level.duration ?? level.duration_minutes ?? 0}m
-                        </span>
-                      </div>
-                      {isLateRegEnd && (
-                        <div className="flex items-center gap-3 px-3 py-1">
-                          <div className="flex-1 border-t border-dashed border-[#1054AE]/60" />
-                          <span className="text-xs font-bold text-[#F2F7FF] tracking-wide">
-                            Late Registration Closes After Level {levelNum}
-                          </span>
-                          <div className="flex-1 border-t border-dashed border-[#1054AE]/60" />
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
         </div>
 

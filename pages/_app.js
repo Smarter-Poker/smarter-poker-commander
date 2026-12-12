@@ -13,7 +13,7 @@ import '../styles/commander-device-materials.css';
 import '../styles/commander-satin-primitives.css';
 import '../styles/commander-print.css';
 import { installSingleFieldFocus } from '../src/lib/singleFieldFocus.mjs';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Rajdhani } from 'next/font/google';
@@ -68,6 +68,37 @@ const StaffLanguageBridge = dynamic(
   () => import('../src/components/commander/shared/StaffLanguageBridge'),
   { ssr: false }
 );
+
+// Real-time TV viewport auto-fit + Fire TV / browser fullscreen controller.
+// Dynamically loaded (ssr: false) ONLY on full-screen wall TV display routes so
+// staff routes pay zero First-Load JS cost.
+const TvViewportFitController = dynamic(
+  () => import('../src/components/commander/displays/TvViewportFitController'),
+  { ssr: false }
+);
+
+const TV_VIEWPORT_ROUTES = new Set([
+  '/commander/displays/waitlist',
+  '/commander/displays/combined',
+  '/commander/displays/promotions',
+  '/commander/displays/tables',
+  '/commander/displays/dealers',
+  '/commander/displays/leaderboard',
+  '/commander/displays/announcements',
+  '/commander/displays/floor-wallboard',
+  '/commander/displays/cashier-customer',
+  '/commander/tournaments/[id]/clock-display',
+  '/commander/tournaments/[id]/seating-display',
+  '/commander/tournaments/[id]/structure-display',
+  '/commander/lobby',
+]);
+export function isTvViewportRoute(pathname, query = {}) {
+  if (!pathname || !TV_VIEWPORT_ROUTES.has(pathname)) return false;
+  if (pathname === '/commander/displays/announcements' && String(query?.manage || '') === '1') {
+    return false;
+  }
+  return true;
+}
 const STAFF_LANGUAGE_EXCLUDED_ROUTES = new Set([
   '/commander/kiosk',
   '/commander/lobby',
@@ -155,9 +186,13 @@ export function shouldShowPublicHeader(pathname, query = {}) {
 export default function CommanderApp({ Component, pageProps }) {
   useEffect(() => installSingleFieldFocus(document), []);
   const router = useRouter();
+  const tvViewportRef = useRef(null);
+  const tvCanvasRef = useRef(null);
   const needsAppHeader = COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT.has(router.pathname)
     && !isPublicScreenRoute(router.pathname);
   const showPublicHeader = shouldShowPublicHeader(router.pathname, router.query);
+  const useTvViewportStage = isTvViewportRoute(router.pathname, router.query);
+  const isTvPreview = router.query?.preview === '1' || router.query?.preview === 'true';
   const staffWorkspace = router.pathname === '/commander/waitlist/desk' || (
     router.pathname.startsWith('/commander/') && !needsAppHeader && !isPublicScreenRoute(router.pathname)
   );
@@ -210,7 +245,26 @@ export default function CommanderApp({ Component, pageProps }) {
               image header comes from here (no entry = no header). */}
           {needsAppHeader && <CommanderImageHeader />}
           {showPublicHeader && <GlobalHeader publicScreen />}
-          <Component {...pageProps} />
+          {useTvViewportStage ? (
+            <>
+              <div
+                ref={tvViewportRef}
+                data-tv-stage-viewport={showPublicHeader ? 'below-header' : 'active'}
+              >
+                <div ref={tvCanvasRef} data-tv-stage-canvas="native">
+                  <Component {...pageProps} />
+                </div>
+              </div>
+              <TvViewportFitController
+                viewportRef={tvViewportRef}
+                canvasRef={tvCanvasRef}
+                isPreview={isTvPreview}
+                queryOrientation={router.query?.orientation}
+              />
+            </>
+          ) : (
+            <Component {...pageProps} />
+          )}
           {shouldMountPowerHost(router.pathname) && <CommanderPowerHost />}
           {shouldMountVenuePush(router.pathname) && <VenuePushBridge />}
           {shouldMountStaffLanguage(router.pathname) && <StaffLanguageBridge />}

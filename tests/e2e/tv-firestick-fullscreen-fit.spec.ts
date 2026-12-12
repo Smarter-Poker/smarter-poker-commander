@@ -1,0 +1,349 @@
+/**
+ * Fire TV Stick / Amazon Silk Fullscreen & Real-Time Viewport Auto-Fit E2E
+ *
+ * Proves that on a Fire TV Stick (960x540 fullscreen AND 960x484 with Silk's
+ * top browser bar visible), 720p TVs (1280x720), and live viewport resizes:
+ *  1. Zero horizontal or vertical scrolling occurs on any TV display.
+ *  2. 100% of Tournament Clock data (Round, Entries, Players In, Rebuys,
+ *     Chip Count, Avg Stack, Total Pot, Timer, Blinds, Next Round, Current
+ *     Chip Leaders, Next Break, Remaining Payouts, Live Updates QR, Sports
+ *     Ticker, Dealer Rotation, Powered By) stays completely visible inside the
+ *     viewport with zero clipping.
+ *  3. Real-time viewport changes (e.g. Silk browser bar hiding 960x484 -> 960x540
+ *     -> 1920x1080) rescale immediately without a page reload.
+ *  4. On Fire TV / Amazon Silk user agents, the auto-focused "Press OK For
+ *     Fullscreen" prompt appears and pressing Enter (Fire TV remote OK/Select)
+ *     invokes document.documentElement.requestFullscreen({ navigationUI: 'hide' })
+ *     and clears the prompt once fullscreen activates.
+ */
+import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { installTvRoom, screenUrl, TV_VENUE_ID } from './tvFixtures';
+
+const FIRE_TV_SILK_UA =
+  'Mozilla/5.0 (Linux; Android 9; AFTMM) AppleWebKit/537.36 (KHTML, like Gecko) Silk/120.1.0 like Chrome/120.0.0.0 Safari/537.36';
+const TOURNAMENT_ID = 'tourn-firetv-1';
+
+test.use({ serviceWorkers: 'block', video: 'off' });
+test.describe.configure({ timeout: 120_000 });
+
+async function installTournamentClockRoom(context: BrowserContext, baseURL: string | undefined) {
+  await installTvRoom(context, baseURL);
+  const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
+
+  const blindStructure = Array.from({ length: 16 }, (_, idx) => {
+    if (idx === 4 || idx === 9) {
+      return { is_break: true, label: 'Color Up Break', duration: 15, color_up: 'Color Up 100s' };
+    }
+    const base = (idx + 1) * 100;
+    return { small_blind: base, big_blind: base * 2, ante: base * 2, duration: 20 };
+  });
+
+  const playerStacks = Array.from({ length: 16 }, (_, i) => ({
+    id: `p-${i + 1}`,
+    entry_id: `e-${i + 1}`,
+    name: `Player ${i + 1} Name`,
+    player_name: `Player ${i + 1} Name`,
+    chips: 45000 - i * 1500,
+    current_chips: 45000 - i * 1500,
+    table_number: (i % 4) + 1,
+    seat_number: (i % 8) + 1,
+    status: 'active',
+  }));
+
+  const payload = {
+    server_now_ms: Date.now(),
+    tournament: {
+      id: TOURNAMENT_ID,
+      venue_id: TV_VENUE_ID,
+      name: '4PM BOUNTY HUNT NLH',
+      status: 'running',
+      buyin_amount: 120,
+      buyin_fee: 30,
+      starting_chips: 20000,
+      allows_rebuys: true,
+      rebuy_end_level: 6,
+      late_registration_levels: 6,
+      clock_color: 'red',
+      blind_structure: blindStructure,
+      payout_structure: [
+        { place: 1, pct: 45 },
+        { place: 2, pct: 25 },
+        { place: 3, pct: 15 },
+        { place: 4, pct: 10 },
+        { place: 5, pct: 5 },
+      ],
+    },
+    clock: {
+      current_level: 2,
+      display_level: 3,
+      current_blinds: { small_blind: 300, big_blind: 600, ante: 600 },
+      next_blinds: { small_blind: 400, big_blind: 800, ante: 800 },
+      clock_state: {
+        status: 'running',
+        remaining_seconds: 640,
+        next_break_seconds: 1540,
+      },
+    },
+    stats: {
+      total_entries: 20,
+      players_remaining: 16,
+      total_rebuys: 4,
+      total_chips: 400000,
+      prize_pool: 2400,
+      late_reg_open: true,
+      player_stacks: playerStacks,
+    },
+    alerts: { on_break: false, hand_for_hand: false },
+    tables: [1, 2, 3, 4].map((n) => ({
+      table_number: n,
+      players: playerStacks.filter((p) => p.table_number === n),
+    })),
+  };
+
+  await context.route(`${origin}/api/commander/tournaments/${TOURNAMENT_ID}/**`, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/floor-view') || url.pathname.endsWith('/clock')) {
+      return route.fulfill({ status: 200, json: { success: true, data: payload } });
+    }
+    if (url.pathname.endsWith('/entries')) {
+      return route.fulfill({ status: 200, json: { success: true, data: { entries: playerStacks } } });
+    }
+    return route.fulfill({ status: 200, json: { success: true, data: payload } });
+  });
+
+  await context.route(`${origin}/api/commander/tournaments/${TOURNAMENT_ID}`, async (route) => {
+    return route.fulfill({ status: 200, json: { success: true, data: { tournament: payload.tournament } } });
+  });
+}
+
+async function assertZeroDocumentScroll(page: Page, label: string) {
+  const scroll = await page.evaluate(() => ({
+    scrollX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    scrollY: document.documentElement.scrollHeight - document.documentElement.clientHeight,
+  }));
+  expect(scroll.scrollX, `${label}: horizontal scroll`).toBeLessThanOrEqual(0);
+  expect(scroll.scrollY, `${label}: vertical scroll`).toBeLessThanOrEqual(0);
+}
+
+test('Tournament Clock fits 100% inside Fire TV 960x540 and 960x484 (with Silk bar) and adapts in real time', async ({ page, context, baseURL }) => {
+  await installTournamentClockRoom(context, baseURL);
+
+  // Start at 960x484 (Fire TV Stick with Amazon Silk top browser bar still visible)
+  await page.setViewportSize({ width: 960, height: 484 });
+  await page.goto(`/commander/tournaments/${TOURNAMENT_ID}/clock-display?venue_id=${TV_VENUE_ID}`, {
+    waitUntil: 'domcontentloaded',
+    timeout: 60_000,
+  });
+
+  await expect(page.getByText('4PM BOUNTY HUNT NLH')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('timer', { name: 'Tournament Countdown' })).toBeVisible();
+
+  const checkAllClockSectionsInsideViewport = async (vw: number, vh: number, label: string) => {
+    await page.waitForTimeout(250);
+    await assertZeroDocumentScroll(page, label);
+
+    const canvasState = await page.evaluate(() => {
+      const c = document.querySelector('[data-tv-stage-canvas]') as HTMLElement | null;
+      const r = c?.getBoundingClientRect();
+      return {
+        mode: c?.dataset.tvStageCanvas || null,
+        scale: Number(c?.dataset.tvStageScale || 0),
+        w: r?.width || 0,
+        h: r?.height || 0,
+      };
+    });
+    expect(canvasState.w, `${label}: canvas width covers viewport`).toBeGreaterThanOrEqual(vw - 2);
+    expect(canvasState.w, `${label}: canvas width does not exceed viewport`).toBeLessThanOrEqual(vw + 2);
+    expect(canvasState.h, `${label}: canvas height covers viewport`).toBeGreaterThanOrEqual(vh - 2);
+    expect(canvasState.h, `${label}: canvas height does not exceed viewport`).toBeLessThanOrEqual(vh + 2);
+
+    // Every single section that was clipped in the Firestick screenshot must sit 100% inside [0, vw] x [0, vh]
+    const requiredMarkers = [
+      'Round',
+      'Entries',
+      'Players In',
+      'Rebuys',
+      'Chip Count',
+      'Avg Stack',
+      'Total Pot',
+      'Blinds',
+      '300 / 600',
+      'Next Round',
+      'CURRENT CHIP LEADERS',
+      'Next Break',
+      'Remaining Payouts',
+      'Live Updates',
+      'Powered By Smarter.Poker',
+    ];
+    for (const marker of requiredMarkers) {
+      const loc = page.getByText(marker, { exact: false }).first();
+      await expect(loc, `${label}: "${marker}" visible`).toBeVisible();
+      const box = await loc.boundingBox();
+      expect(box, `${label}: "${marker}" has bounding box`).not.toBeNull();
+      expect(box!.x, `${label}: "${marker}" left >= 0`).toBeGreaterThanOrEqual(-1);
+      expect(box!.y, `${label}: "${marker}" top >= 0`).toBeGreaterThanOrEqual(-1);
+      expect(box!.x + box!.width, `${label}: "${marker}" right <= ${vw}`).toBeLessThanOrEqual(vw + 2);
+      expect(box!.y + box!.height, `${label}: "${marker}" bottom <= ${vh}`).toBeLessThanOrEqual(vh + 2);
+    }
+  };
+
+  // 1. Fire TV Stick WITH Silk browser bar still visible (960x484)
+  await checkAllClockSectionsInsideViewport(960, 484, 'Fire TV 960x484 (with Silk bar)');
+
+  // 2. Real-time resize to Fire TV Stick fullscreen (960x540) without page reload
+  await page.setViewportSize({ width: 960, height: 540 });
+  await checkAllClockSectionsInsideViewport(960, 540, 'Fire TV 960x540 (fullscreen)');
+
+  // 3. Real-time resize to 720p TV (1280x720)
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await checkAllClockSectionsInsideViewport(1280, 720, '720p TV 1280x720');
+
+  // 4. Real-time resize back to 1080p native (1920x1080) -> mode switches back to native
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await checkAllClockSectionsInsideViewport(1920, 1080, '1080p Native 1920x1080');
+  const nativeMode = await page.evaluate(
+    () => (document.querySelector('[data-tv-stage-canvas]') as HTMLElement | null)?.dataset.tvStageCanvas
+  );
+  expect(nativeMode).toBe('native');
+});
+
+test('Fire TV Silk UA shows auto-focused fullscreen prompt and pressing Enter invokes requestFullscreen({ navigationUI: hide })', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({
+    userAgent: FIRE_TV_SILK_UA,
+    viewport: { width: 960, height: 484 },
+    serviceWorkers: 'block',
+  });
+  try {
+    await installTournamentClockRoom(context, baseURL);
+    await context.addInitScript(() => {
+      const calls: Array<{ args: unknown[]; gesture: boolean }> = [];
+      let fsEl: Element | null = null;
+      (window as unknown as Record<string, unknown>).__fsCalls = calls;
+      Object.defineProperty(document, 'fullscreenElement', {
+        configurable: true,
+        get: () => fsEl,
+      });
+      document.documentElement.requestFullscreen = function (opts?: FullscreenOptions) {
+        const active = Boolean((navigator as Navigator & { userActivation?: { isActive?: boolean } }).userActivation?.isActive);
+        calls.push({ args: opts ? [opts] : [], gesture: active });
+        if (!active) {
+          return Promise.reject(new DOMException('Requires user gesture', 'NotAllowedError'));
+        }
+        fsEl = document.documentElement;
+        document.dispatchEvent(new Event('fullscreenchange'));
+        return Promise.resolve();
+      };
+    });
+
+    const page = await context.newPage();
+    await page.goto(`${baseURL}/commander/tournaments/${TOURNAMENT_ID}/clock-display?venue_id=${TV_VENUE_ID}`, {
+      waitUntil: 'domcontentloaded',
+      timeout: 60_000,
+    });
+
+    const promptBtn = page.getByRole('button', { name: 'Press OK For Fullscreen' });
+    await expect(promptBtn).toBeVisible({ timeout: 30_000 });
+
+    // Fire TV remote OK / Select press -> Enter on focused button
+    await page.keyboard.press('Enter');
+
+    await expect(promptBtn).toBeHidden({ timeout: 10_000 });
+    const result = await page.evaluate(() => ({
+      calls: (window as unknown as { __fsCalls: Array<{ args: unknown[]; gesture: boolean }> }).__fsCalls,
+      state: document.documentElement.dataset.tvFullscreenState,
+    }));
+    expect(result.state).toBe('fullscreen');
+    expect(result.calls.some((c) => c.gesture && JSON.stringify(c.args).includes('hide'))).toBe(true);
+  } finally {
+    await context.close();
+  }
+});
+
+test('All major wall TV displays fit cleanly inside Fire TV 960x540 with zero scrolling', async ({ page, context, baseURL }) => {
+  await installTournamentClockRoom(context, baseURL);
+  await page.setViewportSize({ width: 960, height: 540 });
+
+  const routes = [
+    screenUrl('/commander/displays/waitlist'),
+    screenUrl('/commander/displays/combined'),
+    screenUrl('/commander/displays/promotions'),
+    screenUrl('/commander/displays/tables'),
+    screenUrl('/commander/displays/dealers'),
+    screenUrl('/commander/displays/leaderboard'),
+    screenUrl('/commander/displays/announcements'),
+    screenUrl('/commander/displays/floor-wallboard'),
+    `/commander/tournaments/${TOURNAMENT_ID}/seating-display?venue_id=${TV_VENUE_ID}`,
+    `/commander/tournaments/${TOURNAMENT_ID}/structure-display?venue_id=${TV_VENUE_ID}`,
+  ];
+
+  for (const route of routes) {
+    const errors: string[] = [];
+    const onErr = (e: Error) => errors.push(e.message);
+    page.on('pageerror', onErr);
+    await page.goto(route, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await page.waitForTimeout(600);
+    await assertZeroDocumentScroll(page, route);
+    const stage = await page.evaluate(() => {
+      const c = document.querySelector('[data-tv-stage-canvas]') as HTMLElement | null;
+      return { mode: c?.dataset.tvStageCanvas, scale: Number(c?.dataset.tvStageScale || 0) };
+    });
+    expect(stage.mode, `${route}: scaled on 960x540 Fire TV`).toBe('scaled');
+    expect(stage.scale, `${route}: exact 0.5x scale on 960x540`).toBeCloseTo(0.5, 2);
+    expect(errors, `${route}: no page errors`).toEqual([]);
+    page.off('pageerror', onErr);
+  }
+});
+
+test('Dealer Rotation is locked to the very bottom of Waiting List and Tournament Clock with Powered By Smarter.Poker on the same row to the right and nothing underneath', async ({ page, context, baseURL }) => {
+  await installTournamentClockRoom(context, baseURL);
+
+  for (const [vw, vh] of [[960, 540], [1920, 1080]] as const) {
+    await page.setViewportSize({ width: vw, height: vh });
+    for (const [name, url] of [
+      ['waitlist', screenUrl('/commander/displays/waitlist')],
+      ['clock-display', `/commander/tournaments/${TOURNAMENT_ID}/clock-display?venue_id=${TV_VENUE_ID}`],
+    ] as const) {
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+      const bar = page.locator('[data-tv-bottom-bar="1"]');
+      await expect(bar, `${name} @ ${vw}x${vh}: bottom bar visible`).toBeVisible({ timeout: 30_000 });
+      const dealerStrip = bar.getByRole('complementary', { name: 'Dealer Rotation And Table Breaks' });
+      await expect(dealerStrip, `${name} @ ${vw}x${vh}: dealer rotation inside bottom bar`).toContainText('Dealer Rotation');
+      const poweredBy = bar.locator('[data-tv-powered-by="1"]');
+      await expect(poweredBy, `${name} @ ${vw}x${vh}: Powered By inside same bottom bar`).toHaveText('Powered By Smarter.Poker');
+
+      const geom = await page.evaluate(() => {
+        const b = document.querySelector('[data-tv-bottom-bar="1"]')!.getBoundingClientRect();
+        const d = document.querySelector('[data-tv-bottom-bar="1"] aside')!.getBoundingClientRect();
+        const p = document.querySelector('[data-tv-powered-by="1"]')!.getBoundingClientRect();
+        const nothingBelow = Array.from(document.querySelectorAll('main > *, [data-tv-stage-canvas] > *'))
+          .filter((el) => !el.contains(document.querySelector('[data-tv-bottom-bar="1"]')))
+          .every((el) => el.getBoundingClientRect().top < b.bottom - 1);
+        return {
+          vh: window.innerHeight,
+          vw: window.innerWidth,
+          barBottom: b.bottom,
+          barRight: b.right,
+          dealerCenterY: d.top + d.height / 2,
+          dealerRight: d.right,
+          poweredCenterY: p.top + p.height / 2,
+          poweredLeft: p.left,
+          poweredRight: p.right,
+          barTop: b.top,
+          poweredTop: p.top,
+          poweredBottom: p.bottom,
+          nothingBelow,
+        };
+      });
+
+      // Locked to the very bottom edge of the viewport (nothing under it)
+      expect(Math.abs(geom.barBottom - geom.vh), `${name} @ ${vw}x${vh}: bottom bar flush with bottom edge`).toBeLessThanOrEqual(4);
+      expect(geom.nothingBelow, `${name} @ ${vw}x${vh}: nothing appears under the bottom bar`).toBe(true);
+      // Same bottom row, inside the same frame, Powered By all the way to the right
+      expect(geom.poweredTop, `${name} @ ${vw}x${vh}: Powered By inside bar top`).toBeGreaterThanOrEqual(geom.barTop - 1);
+      expect(geom.poweredBottom, `${name} @ ${vw}x${vh}: Powered By inside bar bottom`).toBeLessThanOrEqual(geom.barBottom + 1);
+      expect(Math.abs(geom.dealerCenterY - geom.poweredCenterY), `${name} @ ${vw}x${vh}: same row as Dealer Rotation`).toBeLessThanOrEqual(8);
+      expect(geom.poweredLeft, `${name} @ ${vw}x${vh}: Powered By to the right of Dealer Rotation`).toBeGreaterThanOrEqual(geom.dealerRight - 1);
+      expect(geom.barRight - geom.poweredRight, `${name} @ ${vw}x${vh}: Powered By aligned to right edge`).toBeLessThanOrEqual(30);
+    }
+  }
+});

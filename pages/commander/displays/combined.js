@@ -34,6 +34,7 @@ import { displayPlayerName, displayRefreshMs } from '../../../src/lib/commander/
 import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
 import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
+import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import TvSlideRotation, { useVenueDisplaySlides } from '../../../src/components/commander/displays/TvSlideRotation';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
@@ -367,19 +368,16 @@ export default function CombinedDisplay() {
   }, []);
 
   const goFullscreen = () => {
-    try {
-      const p = document.documentElement?.requestFullscreen?.();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch { /* ignore */ }
+    requestElementFullscreen(document.documentElement);
   };
 
   const gridClass = panels.length <= 1
     ? 'grid-cols-1 grid-rows-1'
     : panels.length === 2
-      ? 'grid-cols-1 grid-rows-2 md:grid-cols-2 md:grid-rows-1'
+      ? 'grid-cols-1 grid-rows-2 md:grid-cols-2 md:grid-rows-1 cmd-tv-landscape-cols-2'
       : panels.length === 3
-        ? 'grid-cols-1 grid-rows-3 lg:grid-cols-3 lg:grid-rows-1'
-        : 'grid-cols-1 auto-rows-[minmax(16rem,1fr)] md:grid-cols-2';
+        ? 'grid-cols-1 grid-rows-3 md:grid-cols-3 md:grid-rows-1 cmd-tv-landscape-cols-3'
+        : 'grid-cols-1 auto-rows-[minmax(16rem,1fr)] md:grid-cols-2 cmd-tv-landscape-cols-2';
 
   const content = (
     <>
@@ -421,7 +419,7 @@ export default function CombinedDisplay() {
         {venueId && <RoomBoardTickerStrip venueId={venueId} />}
 
         {/* Panel Grid */}
-        <div className={`flex-1 grid ${gridClass} cmd-tv-grid gap-px bg-[#445E77] overflow-auto min-h-0`}>
+        <div className={`flex-1 grid ${gridClass} cmd-tv-grid gap-px bg-[#445E77] overflow-hidden min-h-0`}>
           {loading ? (
             <div className="col-span-full bg-black flex items-center justify-center">
               <Loader2 className="w-12 h-12 text-[#F2F7FF] animate-spin" />
@@ -511,7 +509,7 @@ function ClockPanel({ data, seconds }) {
         </p>
       )}
 
-      <p className="font-mono font-black tabular-nums leading-none my-2" style={{ fontSize: 'clamp(56px, 7vw, 96px)', color: timeColor }}>
+      <p className="font-mono font-black tabular-nums leading-none my-2" style={{ fontSize: 'clamp(56px, calc(var(--tv-stage-w, 100vw) * 0.07), 96px)', color: timeColor }}>
         {formatClockTime(displaySeconds)}
       </p>
 

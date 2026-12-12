@@ -29,6 +29,7 @@ import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, t } from '../../src/lib/commander/i18n';
+import { requestElementFullscreen } from '../../src/lib/commander/tvViewportFit';
 
 const GAMES_PER_PAGE = 6;
 
@@ -203,10 +204,7 @@ export default function LobbyDisplay() {
   });
 
   const goFullscreen = () => {
-    try {
-      const p = document.documentElement.requestFullscreen?.();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch { /* unsupported on iOS Safari */ }
+    requestElementFullscreen(document.documentElement);
   };
 
   const activeTables = useMemo(() => tables.filter(t =>

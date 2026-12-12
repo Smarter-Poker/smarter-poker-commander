@@ -19,6 +19,7 @@ import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../../src/hooks/useClientNow';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
+import { requestElementFullscreen } from '../../../../src/lib/commander/tvViewportFit';
 
 const SEATED_LIVE_STATUSES = ['active', 'seated', 'playing', 'registered'];
 const TABLES_PER_PAGE = 6;
@@ -197,7 +198,7 @@ export default function SeatingDisplay() {
     (currentPage + 1) * PLAYERS_PER_ALPHA_PAGE
   );
 
-  const goFullscreen = () => document.documentElement.requestFullscreen?.();
+  const goFullscreen = () => requestElementFullscreen(document.documentElement);
 
   return (
     <>
@@ -346,7 +347,7 @@ export default function SeatingDisplay() {
             </div>
           ) : viewMode === 'alpha' ? (
             /* ALPHABETICAL PLAYER DIRECTORY (10ft TV LEGIBLE) */
-            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 lg:grid-cols-3 cmd-tv-landscape-cols-3 gap-3">
               {visibleAlphaPlayers.map((p, idx) => (
                 <div
                   key={p.id || p.entry_id || idx}
@@ -361,7 +362,7 @@ export default function SeatingDisplay() {
             </div>
           ) : viewMode === 'split' ? (
             /* SPLIT VIEW: TABLES + ALPHABETICAL DIRECTORY */
-            <div className="grid grid-cols-1 lg:grid-cols-[2fr_1fr] gap-5 h-full">
+            <div className="grid grid-cols-1 lg:grid-cols-[2fr_1fr] cmd-tv-landscape-split-2-1 gap-5 h-full">
               <div className="grid grid-cols-2 gap-4 content-start">
                 {visibleTables.map((tableNum) => {
                   const players = byTable[tableNum];
@@ -390,8 +391,8 @@ export default function SeatingDisplay() {
           ) : (
             /* TABLES GRID VIEW (10ft TV LEGIBLE, AUTO-PAGED) */
             <div className={`grid gap-4 ${
-              visibleTables.length <= 2 ? 'grid-cols-1 md:grid-cols-2' :
-              visibleTables.length <= 4 ? 'grid-cols-2' : 'grid-cols-2 lg:grid-cols-3'
+              visibleTables.length <= 2 ? 'grid-cols-1 md:grid-cols-2 cmd-tv-landscape-cols-2' :
+              visibleTables.length <= 4 ? 'grid-cols-2 cmd-tv-landscape-cols-2' : 'grid-cols-2 lg:grid-cols-3 cmd-tv-landscape-cols-3'
             }`}>
               {visibleTables.map((tableNum) => {
                 const players = byTable[tableNum];

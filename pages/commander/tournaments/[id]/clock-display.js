@@ -33,6 +33,7 @@ import { loadDisplayPrefs, saveDisplayPrefs, buildDisplayContainerStyle } from '
 import { confirmedClock } from '../../../../src/lib/commander/clockScreenStatus';
 import { announceBlindLevelChange } from '../../../../src/lib/commander/offlineBlindAudio';
 import DisplayAccessibilityBar from '../../../../src/components/commander/displays/DisplayAccessibilityBar';
+import { isFullscreenActive, requestElementFullscreen } from '../../../../src/lib/commander/tvViewportFit';
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
@@ -919,6 +920,9 @@ export default function ClockDisplay() {
 
   const toggleControls = (e) => {
     e.stopPropagation();
+    if (!previewParam && !isPublicMode && !isFullscreenActive(document, window)) {
+      requestElementFullscreen(document.documentElement);
+    }
     setShowControls(prev => !prev);
     if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current);
     controlsTimeoutRef.current = setTimeout(() => setShowControls(false), 12000);
@@ -936,7 +940,7 @@ export default function ClockDisplay() {
   };
 
   const goFullscreen = () => {
-    if (!previewParam) document.documentElement.requestFullscreen?.();
+    if (!previewParam) requestElementFullscreen(document.documentElement);
   };
 
   const publicPageUrl = publicOrigin && id
@@ -1388,7 +1392,7 @@ export default function ClockDisplay() {
         <div style={{ ...S.header, background: theme.headerBg, borderBottomColor: theme.accent }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 14 }}>
             {displayOpts.logo_url && <img src={displayOpts.logo_url} alt="Venue Logo" style={{ height: 36 }} loading="lazy" />}
-            <div style={{ ...S.headerTitle, fontSize: 42, textTransform: 'uppercase', color: theme.text }}>
+            <div style={{ ...S.headerTitle, fontSize: 38, textTransform: 'uppercase', color: theme.text }}>
               {t.name || 'Tournament'}{rehearsalScene ? ' · Preview' : ''}
             </div>
             {rotationEnabled && (
@@ -1461,7 +1465,7 @@ export default function ClockDisplay() {
 
               {/* CENTER - Clock + Blinds + Next Round + Top 3 Leaders */}
               <div style={S.centerPanel}>
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', width: '100%' }}>
+                <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', width: '100%' }}>
                   {isH4H && <div style={S.h4hBanner}>HAND FOR HAND</div>}
                   {isBreak && !isH4H && <div style={S.breakBanner}>{manualBreakSeconds != null ? 'BREAK - PLAY RESUMES IN' : 'BREAK'}</div>}
 
@@ -1549,9 +1553,9 @@ export default function ClockDisplay() {
                     <div style={S.top3Header}>CURRENT CHIP LEADERS</div>
                     {top3Leaders.map((player, i) => (
                       <div key={i} style={{ ...S.top3Row, borderBottom: i === top3Leaders.length - 1 ? 'none' : S.top3Row.borderBottom }}>
-                        <span style={{ fontSize: 32, fontWeight: 800, opacity: 0.55, minWidth: 30 }}>{i + 1}</span>
-                        <span style={{ flex: 1, fontSize: 32, fontWeight: 700 }}>{player.name || 'Player'}</span>
-                        <span style={{ fontSize: 32, fontWeight: 800, color: theme.text }}>{formatChipCount(player.chips)}</span>
+                        <span style={{ fontSize: 26, fontWeight: 800, opacity: 0.55, minWidth: 28 }}>{i + 1}</span>
+                        <span style={{ flex: 1, fontSize: 26, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{player.name || 'Player'}</span>
+                        <span style={{ fontSize: 26, fontWeight: 800, color: theme.text }}>{formatChipCount(player.chips)}</span>
                       </div>
                     ))}
                   </div>
@@ -1996,8 +2000,7 @@ export default function ClockDisplay() {
           </div>
         )}
 
-        {!isPublicMode && !rehearsalScene && <FloorStatusStrip venueId={venueId} />}
-        <div className="shrink-0 px-3 py-1 text-right text-xs text-[#9FB3C8]">Powered By Smarter.Poker</div>
+        <FloorStatusStrip venueId={!isPublicMode && !rehearsalScene ? venueId : null} showPoweredBy={true} />
       </div>
     </>
   );
@@ -2041,35 +2044,35 @@ const S = {
     flex: 1, display: 'grid', gridTemplateColumns: '175px 1fr 270px', minHeight: 0,
     overflow: 'hidden', borderBottom: '2px solid rgba(255,255,255,0.15)',
   },
-  leftPanel: { display: 'flex', flexDirection: 'column', overflow: 'hidden' },
-  rightPanel: { display: 'flex', flexDirection: 'column', overflow: 'hidden' },
+  leftPanel: { display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0 },
+  rightPanel: { display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0 },
   centerPanel: {
-    display: 'flex', flexDirection: 'column',
+    display: 'flex', flexDirection: 'column', minHeight: 0,
     position: 'relative', padding: '0', overflow: 'hidden',
   },
   statCell: {
-    flex: 1, backgroundColor: 'rgba(255,255,255,0.06)', backgroundImage: 'var(--sd-grain)', boxShadow: 'inset 0 1px 0 #ffffff26', border: '2px solid rgba(255,255,255,0.15)',
+    flex: 1, minHeight: 0, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.06)', backgroundImage: 'var(--sd-grain)', boxShadow: 'inset 0 1px 0 #ffffff26', border: '2px solid rgba(255,255,255,0.15)',
     display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-    padding: '4px 8px', textAlign: 'center',
+    padding: '3px 8px', textAlign: 'center',
   },
-  statLabel: { fontSize: 17, color: '#FFFFFF', fontWeight: 600, lineHeight: 1.2 },
-  statValue: { fontSize: 26, color: '#FFFFFF', fontWeight: 800, lineHeight: 1.3 },
+  statLabel: { fontSize: 17, color: '#FFFFFF', fontWeight: 600, lineHeight: 1.15 },
+  statValue: { fontSize: 26, color: '#FFFFFF', fontWeight: 800, lineHeight: 1.2 },
   timer: {
-    fontSize: 'min(15vw, 156px)', fontWeight: 800, fontVariantNumeric: 'tabular-nums',
+    fontSize: 'min(calc(var(--tv-stage-w, 100vw) * 0.14), calc(var(--tv-stage-h, 100vh) * 0.145), 156px)', fontWeight: 800, fontVariantNumeric: 'tabular-nums',
     lineHeight: 1, textShadow: '0 4px 20px rgba(0,0,0,0.5)', letterSpacing: -2,
-    fontFamily: "var(--font-inter), 'Segoe UI', sans-serif", padding: '8px 0', textAlign: 'center', width: '100%',
+    fontFamily: "var(--font-inter), 'Segoe UI', sans-serif", padding: '4px 0', textAlign: 'center', width: '100%',
     fontFeatureSettings: "'zero' 0",
   },
   blindsBlock: {
     background: 'rgba(0,0,0,0.25)', border: '2px solid rgba(255,255,255,0.15)',
-    width: '100%', textAlign: 'center', padding: '8px 16px',
+    width: '100%', textAlign: 'center', padding: '6px 16px', flexShrink: 0,
   },
-  blindsLabel: { fontSize: 26, fontWeight: 600, opacity: 0.88 },
-  blindsValue: { fontSize: 48, fontWeight: 800, lineHeight: 1.15 },
-  blindsAnte: { fontSize: 32, fontWeight: 700 },
+  blindsLabel: { fontSize: 24, fontWeight: 600, opacity: 0.88 },
+  blindsValue: { fontSize: 46, fontWeight: 800, lineHeight: 1.12 },
+  blindsAnte: { fontSize: 30, fontWeight: 700 },
   nextRound: {
     background: 'rgba(0,0,0,0.15)', border: '2px solid rgba(255,255,255,0.12)',
-    width: '100%', textAlign: 'center', padding: '14px 12px', fontSize: 25, lineHeight: 1.4, flexShrink: 0,
+    width: '100%', textAlign: 'center', padding: '8px 12px', fontSize: 23, lineHeight: 1.3, flexShrink: 0,
     overflow: 'hidden',
   },
   rightSection: {
@@ -2109,26 +2112,26 @@ const S = {
   sportsTickerBar: {
     flexShrink: 0, background: 'rgba(0,0,0,0.4)',
     borderTop: '2px solid rgba(255,255,255,0.15)',
-    overflow: 'hidden', whiteSpace: 'nowrap', height: 70,
+    overflow: 'hidden', whiteSpace: 'nowrap', height: 58,
     display: 'flex', alignItems: 'center',
   },
   sportsTickerTrack: {
-    display: 'inline-flex', gap: 32, whiteSpace: 'nowrap', fontSize: 32,
+    display: 'inline-flex', gap: 32, whiteSpace: 'nowrap', fontSize: 30,
   },
   sportsTickerItem: {
     display: 'inline-flex', gap: 6, alignItems: 'center',
   },
   rightSectionHeader: {
     fontSize: 20, fontWeight: 700, letterSpacing: 2, textTransform: 'uppercase',
-    textAlign: 'center', padding: '8px 8px', color: '#FFFFFF',
+    textAlign: 'center', padding: '6px 8px', color: '#FFFFFF',
     borderBottom: '1px solid rgba(255,255,255,0.1)',
     background: 'rgba(0,0,0,0.2)', flexShrink: 0,
   },
   top3Header: {
-    fontSize: 20, fontWeight: 700, letterSpacing: 2, textTransform: 'uppercase',
-    textAlign: 'center', padding: '8px 8px', color: '#FFFFFF',
+    fontSize: 19, fontWeight: 700, letterSpacing: 2, textTransform: 'uppercase',
+    textAlign: 'center', padding: '5px 8px', color: '#FFFFFF',
     borderBottom: '1px solid rgba(255,255,255,0.1)',
-    marginBottom: 6,
+    marginBottom: 4,
   },
   payoutRow: {
     display: 'flex', justifyContent: 'space-between', alignItems: 'center',
