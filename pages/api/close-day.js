@@ -24,6 +24,7 @@ import { buildCageZReport, openingBankForDay, readCageTransactions, roundMoney }
 export { buildCageZReport, openingBankForDay };
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { resolveApprovingStaff } from '../../src/lib/commander/dualCustody';
+import { sendDailyReportsAfterClose } from '../../src/lib/commander/scheduledReports';
 import { readRoomBlockers, describeRoomBlockers, ROOM_NOT_CLEAR, ROOM_STATE_UNAVAILABLE } from '../../src/lib/commander/roomClear';
 
 let _supabase = null;
@@ -738,7 +739,18 @@ async function closeDay(req, res, staff) {
       req,
     });
 
-    return res.status(200).json({ success: true, data: { close, room_open: false } });
+    // Daily scheduled owner reports (Settings > Notifications) go out once the
+    // day is closed. Bounded and never fails the close; each day is sent once
+    // (src/lib/commander/scheduledReports.js).
+    let scheduledReports = null;
+    try {
+      const sent = await sendDailyReportsAfterClose(supabase, venueId, todayDateKey);
+      scheduledReports = { sent: sent.sent || 0, skipped: sent.skipped || null };
+    } catch (reportErr) {
+      console.warn('[close-day] scheduled reports failed:', reportErr?.message || reportErr);
+    }
+
+    return res.status(200).json({ success: true, data: { close, room_open: false, scheduled_reports: scheduledReports } });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Close day error:', error);

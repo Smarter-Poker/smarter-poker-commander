@@ -294,6 +294,7 @@ jobs:
           bash scripts/ci/test-floor-sandbox.sh
           bash scripts/ci/test-venue-membership-rewards.sh
           bash scripts/ci/test-audit-chain-and-export-purge.sh
+          bash scripts/ci/test-audit-chain-ops.sh
           bash scripts/ci/test-tax-event-tin-status.sh
           bash scripts/ci/test-export-storage.sh
           bash scripts/ci/test-ctr-filings.sh
@@ -349,7 +350,7 @@ jobs:
         run: |
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
           if [ -z "$CHROME_PATH" ]; then echo "::error::no Chrome on the runner for the Cobalt dashboard check"; exit 1; fi
-          CHROME_PATH="$CHROME_PATH" npx playwright test tests/e2e/cobalt-dashboard.spec.ts tests/e2e/venue-desk-renderer.spec.ts tests/e2e/room-opening-authority.spec.ts tests/e2e/waitlist-boards.spec.ts tests/e2e/tournament-director-operations.spec.ts tests/e2e/tournament-operations-review.spec.ts tests/e2e/tournament-setup.spec.ts tests/e2e/tournament-clock-screen.spec.ts tests/e2e/tv-hub-device-control.spec.ts tests/e2e/tournament-schedule.spec.ts tests/e2e/member-directory.spec.ts tests/e2e/commander-forms.spec.ts tests/e2e/commander-metrics.spec.ts tests/e2e/reports-systems-lane-a.spec.ts tests/e2e/reports-systems-lane-b.spec.ts tests/e2e/reports-systems-lane-c.spec.ts tests/e2e/reports-systems-lane-d.spec.ts tests/e2e/reports-systems-lane-e.spec.ts tests/e2e/reports-systems-lane-f.spec.ts tests/e2e/quick-jump-dock.spec.ts tests/e2e/promotions-operations.spec.ts --project=chromium --reporter=line,html --shard=${{ matrix.shard }}/6
+          CHROME_PATH="$CHROME_PATH" npx playwright test tests/e2e/cobalt-dashboard.spec.ts tests/e2e/venue-desk-renderer.spec.ts tests/e2e/room-opening-authority.spec.ts tests/e2e/waitlist-boards.spec.ts tests/e2e/tournament-director-operations.spec.ts tests/e2e/tournament-operations-review.spec.ts tests/e2e/tournament-setup.spec.ts tests/e2e/tournament-clock-screen.spec.ts tests/e2e/tv-hub-device-control.spec.ts tests/e2e/tournament-schedule.spec.ts tests/e2e/member-directory.spec.ts tests/e2e/commander-forms.spec.ts tests/e2e/commander-metrics.spec.ts tests/e2e/reports-systems-lane-a.spec.ts tests/e2e/reports-systems-lane-b.spec.ts tests/e2e/reports-systems-lane-c.spec.ts tests/e2e/reports-systems-lane-d.spec.ts tests/e2e/reports-systems-lane-e.spec.ts tests/e2e/reports-systems-lane-f.spec.ts tests/e2e/quick-jump-dock.spec.ts tests/e2e/promotions-operations.spec.ts tests/e2e/r3-owner-reports.spec.ts --project=chromium --reporter=line,html --shard=${{ matrix.shard }}/6
       # 2026-11-28: no staff page white-screens on a bad API answer. The same
       # `next start` build (started in this shard above) opens every
       # route in the header registry with every /api answer replaced by an
@@ -399,28 +400,95 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # 2026-12-11 (Lane H): the sizes floors actually use. Each shard builds this
+  # commit, starts it on :3199 and runs its share of three specs against the
+  # fake owner session (tests/e2e/staffDeviceFixtures.ts; no secrets, no real
+  # room): every staff route at iPad portrait 768x1024 and landscape
+  # 1024x768 in Chromium AND WebKit (Safari's engine), the room TV outputs at
+  # 1920x1080, axe-core on every staff route at 390 and 1440 (serious and
+  # critical violations, focus visibility, 44px touch targets) and tablet
+  # scroll smoothness at 5x CPU. ubuntu-24.04 because Playwright has no WebKit
+  # build for ubuntu-latest (26.04), the same pin as login-bridge-probe.yml.
+  # Measured locally: about 14 single-worker minutes of tests on a loaded
+  # 2-core machine, so four shards keep each well inside the browser shards'
+  # time; timeout-minutes is 15 like every other job here.
+  device:
+    name: device (${{ matrix.shard }}/4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '20'
+      - name: Install
+        run: npm install --legacy-peer-deps
+      - name: Install Chromium and WebKit
+        run: npx playwright install --with-deps chromium webkit
+      - name: Build
+        run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://kuklfnapbkmacvwxktbh.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: dummy
+          SUPABASE_SERVICE_ROLE_KEY: dummy
+          SUPABASE_JWT_SECRET: dummy
+      - name: Start the build
+        env:
+          COMMANDER_PIN_SESSION_SECRET: local-commander-metrics-test-only
+        run: |
+          npx next start -p 3199 -H 127.0.0.1 > /tmp/next-start.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf --max-time 3 http://127.0.0.1:3199/api/health > /dev/null; then break; fi
+            sleep 1
+          done
+          if ! curl -sf --max-time 3 http://127.0.0.1:3199/api/health > /dev/null; then
+            echo "::error::next start did not answer /api/health in 30s"; cat /tmp/next-start.log; exit 1
+          fi
+      - name: Tablets, room TVs, accessibility and tablet scroll
+        env:
+          CI: '1'
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3199
+        run: npx playwright test tests/e2e/device-coverage.spec.ts tests/e2e/staff-accessibility.spec.ts tests/e2e/tablet-scroll.spec.ts --project=chromium --project=webkit --reporter=line,html --shard=${{ matrix.shard }}/4
+      - name: Keep the browser evidence when a check fails
+        if: failure()
+        run: mkdir -p test-results && cp /tmp/next-start.log test-results/next-start.log 2>/dev/null || true
+      - name: Upload browser report, traces and screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-browser-evidence-device${{ matrix.shard }}-${{ github.run_attempt }}
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
   # THE REQUIRED CHECK. Branch protection on main requires `build`; this job
   # is it. if: always() makes it run (and report) whatever happened above, so
   # a failed, cancelled or skipped job can never leave `build` skipped (a
   # skipped required check counts as passing). It is green only when every
-  # job it needs succeeded; a count other than three is "could not tell" and
-  # fails too.
+  # job it needs succeeded; a count other than four (verify, postgres,
+  # browser, device) is "could not tell" and fails too.
   build:
-    needs: [verify, postgres, browser]
+    needs: [verify, postgres, browser, device]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: verify, postgres and every browser shard passed
+      - name: verify, postgres, every browser shard and every device shard passed
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           count="$(echo "$NEEDS" | jq 'length')"
-          if [ "$count" != "3" ]; then echo "::error::expected 3 needed jobs, saw $count"; exit 2; fi
+          if [ "$count" != "4" ]; then echo "::error::expected 4 needed jobs, saw $count"; exit 2; fi
           bad="$(echo "$NEEDS" | jq -r '[to_entries[] | select(.value.result != "success") | .key] | join(", ")')"
           if [ -n "$bad" ]; then echo "::error::not green: $bad"; exit 1; fi
-          echo "verify, postgres and all browser shards succeeded"
+          echo "verify, postgres, all browser shards and all device shards succeeded"
 
   # Auto-file (or refresh) a GitHub Issue when CI fails on main — ported from
   # World Hub's Build Safety Gate. Private-repo Actions results are otherwise
