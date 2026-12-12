@@ -8,6 +8,7 @@
  * plus deterministic timestamp/idempotency conflict reconciliation.
  */
 import { commanderFetch } from './commanderFetch';
+import { offlineWriteContext } from './offlineContext';
 
 export const STORAGE_KEY = 'commander_offline_write_queue';
 export const OFFLINE_QUEUE_EVENT = 'commander-offline-queue-change';
@@ -57,13 +58,9 @@ const ADDITIVE_ACTION_SET = new Set(ADDITIVE_OFFLINE_ACTIONS);
 let activeFlushPromise = null;
 
 // Capture identity before a write starts. A late network failure can arrive
-// after the operator has already moved to another room.
-export function offlineWriteContext() {
-  try {
-    const session = JSON.parse(window.localStorage.getItem('commander_staff'));
-    return session ? JSON.stringify([String(session.venue_id), session.user_id, session.id, session.role]) : '';
-  } catch { return ''; }
-}
+// after the operator has already moved to another room. Lives in
+// offlineContext.js so resilientWrite can read it without loading this queue.
+export { offlineWriteContext };
 
 // Keep only the action category and timing in receipts. Request bodies and
 // credentials belong to the pending request and are never copied to history.
