@@ -320,6 +320,39 @@ const nextConfig = {
         headers: globalSecurityHeaders,
       },
       ...allowedCrossOriginRules,
+      // Content-hashed immutable global header atlases and prebuilt WASM/OCR
+      // assets (cached aggressively on both commander.smarter.poker and proxied
+      // smarter.poker/commander/* routes).
+      {
+        source: '/images/global-header/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+        ],
+      },
+      {
+        source: '/zxing/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+        ],
+      },
+      {
+        source: '/tesseract/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+        ],
+      },
+      {
+        source: '/images/smarterdesign/headers/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=604800' },
+        ],
+      },
+      {
+        source: '/images/commander/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=604800' },
+        ],
+      },
       {
         source: '/api/:path*',
         headers: [

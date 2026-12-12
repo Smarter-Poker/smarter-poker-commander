@@ -17,6 +17,8 @@ import {
   ExternalLink, ArrowUpDown, ShieldAlert, Check, AlertCircle, X, Link2, Usb,
 } from 'lucide-react';
 import { parseAamva, looksLikeAamva } from '@smarter-poker/commander-shared/lib/idscan/aamva.mjs';
+import { decodePdf417FromCandidates } from '@smarter-poker/commander-shared/lib/idscan/pdf417.mjs';
+import { readLicenceFace, hasFaceReader } from '@smarter-poker/commander-shared/lib/idscan/licenceFace.mjs';
 import {
   DEFAULT_BAUD_RATE,
   isWebSerialSupported,
@@ -24,6 +26,11 @@ import {
   diagnoseRawScanPayload,
   getSharedSerialScanner,
 } from '@smarter-poker/commander-shared/lib/idscan/serialScanner.mjs';
+import {
+  isWebUsbSupported,
+  decodeM280FlatbedFrame,
+  getSharedFlatbedScanner,
+} from '@smarter-poker/commander-shared/lib/idscan/m280Flatbed.mjs';
 const AddMemberModal = dynamic(() => import('../../src/components/commander/members/AddMemberModal'), { ssr: false });
 import ScanMemberModal from '../../src/components/commander/members/ScanMemberModal';
 import useDebounce from '../../src/hooks/useDebounce';
@@ -205,7 +212,13 @@ export default function MembersPage() {
     deviceLabel: '',
     baudRate: DEFAULT_BAUD_RATE,
   });
+  const [flatbedState, setFlatbedState] = useState({
+    status: 'disconnected',
+    deviceLabel: '',
+    cameraReady: false,
+  });
   const serialScannerRef = useRef(null);
+  const flatbedScannerRef = useRef(null);
   const showAddModalRef = useRef(false);
   const idLookupBusyRef = useRef(false);
 
@@ -386,26 +399,15 @@ export default function MembersPage() {
     }
   };
 
-  // Handle an AAMVA driver's license / state ID scan arriving on the Members page:
-  // open an existing member's profile if matched, or launch Add Member pre-filled.
-  const handleScannedIdRecord = useCallback(async (rawValue, diag) => {
-    if (!looksLikeAamva(rawValue)) {
-      const info = diag || diagnoseRawScanPayload(rawValue);
-      setToast({
-        type: 'error',
-        text: info.suggestion || 'Scanner Data Received But Not Recognized As An ID. Check Baud Rate Or Try Again.',
-      });
-      return false;
-    }
-    const record = parseAamva(rawValue);
-    if (!record.ok || !record.fields || !Object.keys(record.fields).length) {
+  const handleScannedIdFields = useCallback(async (fields, meta = {}) => {
+    if (!fields || !Object.keys(fields).length) {
       setToast({ type: 'error', text: 'That Scan Could Not Be Read As An ID.' });
       return false;
     }
     if (idLookupBusyRef.current) return false;
     idLookupBusyRef.current = true;
     try {
-      const lookupTerm = record.fields.last_name || record.fields.first_name || '';
+      const lookupTerm = fields.last_name || fields.first_name || '';
       if (venueId && lookupTerm) {
         try {
           const params = new URLSearchParams({
@@ -417,7 +419,7 @@ export default function MembersPage() {
           const json = await readJson(res);
           if (res.ok && json?.success) {
             const rows = asArray(apiData(json).members);
-            const match = findMatchingMemberByIdFields(rows, record.fields);
+            const match = findMatchingMemberByIdFields(rows, fields);
             if (match) {
               setShowScanModal(false);
               setToast({
@@ -436,9 +438,9 @@ export default function MembersPage() {
       setSelectedMember(null);
       setShowScanModal(false);
       setOpenAddWithScanner(false);
-      setPendingScannedId({ fields: record.fields, meta: record.meta || {}, source: 'scanner' });
+      setPendingScannedId({ fields, meta, source: 'scanner' });
       setShowAddModal(true);
-      const scannedName = `${record.fields.first_name || ''} ${record.fields.last_name || ''}`.trim();
+      const scannedName = `${fields.first_name || ''} ${fields.last_name || ''}`.trim();
       setToast({
         type: 'success',
         text: scannedName ? `New ID Scanned: ${scannedName}` : 'New ID Scanned - Review Member Details',
@@ -448,6 +450,82 @@ export default function MembersPage() {
       idLookupBusyRef.current = false;
     }
   }, [venueId, openMemberDetail]);
+
+  // Handle an AAMVA driver's license / state ID scan arriving on the Members page:
+  // open an existing member's profile if matched, or launch Add Member pre-filled.
+  const handleScannedIdRecord = useCallback(async (rawValue, diag) => {
+    if (!looksLikeAamva(rawValue)) {
+      const info = diag || diagnoseRawScanPayload(rawValue);
+      setToast({
+        type: 'error',
+        text: info.suggestion || 'Scanner Data Received But Not Recognized As An ID. Check Baud Rate Or Try Again.',
+      });
+      return false;
+    }
+    const record = parseAamva(rawValue);
+    if (!record.ok || !record.fields || !Object.keys(record.fields).length) {
+      setToast({ type: 'error', text: 'That Scan Could Not Be Read As An ID.' });
+      return false;
+    }
+    return handleScannedIdFields(record.fields, record.meta || {});
+  }, [handleScannedIdFields]);
+
+  const handleFlatbedScanOnPage = useCallback(async () => {
+    const flatbed = flatbedScannerRef.current || getSharedFlatbedScanner();
+    if (!flatbed) return;
+    const frame = await flatbed.captureRawFrame();
+    if (!frame || !frame.ok) {
+      if (frame && !frame.busy && frame.error) setToast({ type: 'error', text: frame.error });
+      return;
+    }
+    try {
+      await Promise.all([
+        import('../../src/lib/idscan/registerPdf417Fallback'),
+        import('../../src/lib/idscan/registerFaceReader'),
+      ]);
+    } catch { /* native BarcodeDetector may still succeed */ }
+    const decoded = await decodeM280FlatbedFrame(frame, {
+      decodePdf417FromCandidates,
+      parseAamva,
+      readLicenceFace,
+      hasFaceReader,
+    });
+    if (!decoded.ok) {
+      setToast({
+        type: 'error',
+        text: 'No ID Detected On Flatbed Glass - Place ID Face-Down And Try Again.',
+      });
+      return;
+    }
+    await handleScannedIdFields(decoded.fields, decoded.meta || {});
+  }, [handleScannedIdFields]);
+
+  // Shared tab-wide WebUSB M280 flatbed session (priority 1; AddMemberModal takes priority 10).
+  useEffect(() => {
+    if (!staff || !isWebUsbSupported()) return undefined;
+    const flatbed = getSharedFlatbedScanner();
+    flatbedScannerRef.current = flatbed;
+    const unsubscribe = flatbed.subscribe({
+      priority: 1,
+      onStatusChange: (next) => {
+        setFlatbedState(next);
+      },
+      onError: (msg) => {
+        if (msg && !showAddModalRef.current) {
+          setToast({ type: 'error', text: msg });
+        }
+      },
+      onCaptureButton: () => {
+        handleFlatbedScanOnPage();
+      },
+    });
+    flatbed.reconnectAuthorized().catch(() => {});
+
+    return () => {
+      unsubscribe();
+      flatbedScannerRef.current = null;
+    };
+  }, [staff, handleFlatbedScanOnPage]);
 
   // Shared tab-wide Web Serial scanner session (priority 1; AddMemberModal takes priority 10).
   useEffect(() => {
@@ -479,8 +557,12 @@ export default function MembersPage() {
     };
   }, [staff, handleScannedIdRecord]);
 
+  const anyScannerConnected = serialState.status === 'connected'
+    || flatbedState.status === 'connected'
+    || flatbedState.status === 'scanning';
+
   const handleToolbarScannerClick = useCallback(async () => {
-    if (!serialSupported || serialState.status === 'connected') {
+    if (!serialSupported || anyScannerConnected) {
       setPendingScannedId(null);
       setOpenAddWithScanner(true);
       setShowAddModal(true);
@@ -493,7 +575,7 @@ export default function MembersPage() {
       const label = result.state?.deviceLabel || 'USB ID Scanner';
       setToast({ type: 'success', text: `Connected: ${label} - Ready To Scan IDs` });
     }
-  }, [serialSupported, serialState.status]);
+  }, [serialSupported, anyScannerConnected]);
 
   // USB Barcode / QR Wedge auto-scan directly in the search input
   const handleSearchKeyDown = async (e) => {
@@ -730,21 +812,34 @@ export default function MembersPage() {
                 >
                   {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Export CSV
                 </SatinButton>
+                {(flatbedState.status === 'connected' || flatbedState.status === 'scanning') && (
+                  <SatinButton
+                    variant="primary"
+                    disabled={flatbedState.status === 'scanning'}
+                    onClick={handleFlatbedScanOnPage}
+                    className="gap-1.5 px-3 py-2 text-sm font-medium"
+                  >
+                    {flatbedState.status === 'scanning'
+                      ? <Loader2 className="w-4 h-4 animate-spin" />
+                      : <ScanLine className="w-4 h-4" />}
+                    {flatbedState.status === 'scanning' ? 'Scanning Flatbed...' : 'Scan Flatbed'}
+                  </SatinButton>
+                )}
                 <SatinButton
                   variant="secondary"
-                  pressed={serialState.status === 'connected'}
+                  pressed={anyScannerConnected}
                   disabled={serialState.status === 'connecting'}
                   onClick={handleToolbarScannerClick}
-                  aria-label={serialState.status === 'connected' ? 'ID Scanner Connected' : 'Connect USB ID Scanner'}
-                  title={serialState.status === 'connected'
-                    ? `${serialState.deviceLabel} Connected (${serialState.baudRate} Baud) - Click For Scanner Controls`
+                  aria-label={anyScannerConnected ? 'ID Scanner Connected' : 'Connect USB ID Scanner'}
+                  title={anyScannerConnected
+                    ? `${flatbedState.deviceLabel || serialState.deviceLabel} Connected (${serialState.baudRate} Baud) - Click For Scanner Controls`
                     : 'Connect A USB ID Scanner (E-Seek / COM)'}
                   className="gap-1.5 px-3 py-2 text-sm font-medium"
                 >
                   {serialState.status === 'connecting'
                     ? <Loader2 className="w-4 h-4 animate-spin" />
                     : <Usb className="w-4 h-4" />}
-                  {serialState.status === 'connected'
+                  {anyScannerConnected
                     ? 'Scanner Ready'
                     : serialState.status === 'connecting'
                       ? 'Connecting...'

@@ -3,10 +3,14 @@
 :root {
   --sd-ink: #040d18;
   --sd-surface: #0a1829;
+  --sd-surface-inset: #040d18;
   --sd-text: #f2f7ff;
   --sd-silver: #bdd0e2;
+  --sd-ink-muted: var(--sd-silver);
   --sd-ice: #f2f7ff;
   --sd-line: #445e77;
+  --sd-border: #2f4a64;
+  --sd-border-strong: #46627d;
 
   /* Solid deep navy interior with subtle top and bottom edge shading only
      (matching the approved Members reference, zero middle gradient wash). */
@@ -18,6 +22,8 @@
   /* Exact blue from the approved "Add Player" button on Waitlist Desk.
      --sd-blue replaces every unauthorized baby blue globally in Commander. */
   --sd-blue: #1054ae;
+  --sd-accent: var(--sd-blue);
+  --sd-accent-hover: #1662c6;
   --sd-cobalt: linear-gradient(180deg, #649ff5 0%, #2468c8 6%, #1155b0 12%, #1054ae 50%, #0e4da1 84%, #2970d4 95%, #1252a8 100%);
   --sd-control: linear-gradient(180deg, #3f5570 0%, #1c2e45 6%, #0d1c30 12%, #0c1b2e 50%, #0a1829 84%, #1f334c 95%, #0f1f33 100%);
   --sd-danger-key: linear-gradient(180deg, #c25564 0%, #8f2d3b 6%, #6e1824 12%, #681622 50%, #5c121d 84%, #8c2a38 95%, #661621 100%);
@@ -54,7 +60,21 @@ body.cmd-sd { background: transparent; }
   letter-spacing: .01em;
 }
 .cmd-sd :is(h2, h3) { font-weight: 700; }
-.cmd-sd :is(table, .tabular-nums, [data-amount]) { font-variant-numeric: tabular-nums; }
+.cmd-sd :is(table, time, .tabular-nums, [data-amount], [data-metric], .cmd-tv-panel) { font-variant-numeric: tabular-nums; }
+
+/* Bright-Room High-Contrast Floor/TV Mode (toggled from CommanderPowerHost).
+   Sharpens border hairlines and secondary text luminance under overhead glare
+   while preserving the solid-middle navy satin face and approved #1054AE blue. */
+html[data-sd-contrast="high"] {
+  --sd-silver: #e2edf8;
+  --sd-ink-muted: #e2edf8;
+  --sd-line: #6d90b3;
+  --sd-border: #6d90b3;
+  --sd-border-strong: #8eb2d6;
+}
+html[data-sd-contrast="high"] .cmd-sd :is(.cmd-satin-btn, .cmd-satin-chip, .cmd-satin-panel, .cmd-satin-input, .cmd-tv-panel) {
+  border-color: var(--sd-border-strong);
+}
 
 /* ── Page image header (BankrollImageHeader geometry, World Hub) ────────── */
 .cmd-sd-header-wrap {
