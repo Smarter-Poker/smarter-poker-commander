@@ -14,6 +14,7 @@ import { hasRole, CASHIER_VIEW_ROLES } from './roleGuard';
 
 export const MEMBER_ID_DOCUMENT_FIELDS = Object.freeze([
   'date_of_birth', 'id_type', 'id_number', 'id_state', 'id_expiry', 'address',
+  'id_front_storage_path', 'id_back_storage_path', 'id_images_captured_at',
 ]);
 
 export function maySeeMemberIdDocuments(staff) {
