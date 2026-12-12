@@ -108,14 +108,14 @@ for (const tablet of TABLETS) {
       await openHighHands(page);
       net.dropNextWrite = true;
       await page.getByRole('button', { name: 'Mark Paid' }).first().tap();
-      await page.getByRole('button', { name: 'Mark Paid' }).last().tap(); // confirm dialog
+      await page.getByRole('dialog').getByRole('button', { name: 'Mark Paid' }).tap();
       await expect(page.getByText(/Failed|Connection|Try Again/i).first()).toBeVisible({ timeout: SLOW_MS + 10_000 });
       expect(hands.find(h => h.id === 'hh-2')!.is_paid).toBe(false);
       expect(writes.filter(w => w.includes('"action":"pay"'))).toHaveLength(0);
       const retry = page.getByRole('button', { name: 'Mark Paid' }).first();
       await expect(retry).toBeEnabled();
       await retry.tap();
-      await page.getByRole('button', { name: 'Mark Paid' }).last().tap();
+      await page.getByRole('dialog').getByRole('button', { name: 'Mark Paid' }).tap();
       await expect(page.getByText('Payout Logged Successfully!')).toBeVisible({ timeout: SLOW_MS + 10_000 });
       expect(writes.filter(w => w.includes('"action":"pay"'))).toHaveLength(1);
     });

@@ -24,6 +24,13 @@ import {
   normalizeDualApprovalThresholds,
 } from '../../../src/lib/commander/auditChain';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
+
+// The most rows one source reads for the radar (r3 sweep 2026-12-11). Cash and
+// audit rows were one .limit(2000) request each and the time clock one of
+// 1,000; PostgREST returns at most 1,000 rows, so a month's radar judged the
+// newest 1,000 events and said nothing.
+export const RADAR_ROW_LIMIT = 20000;
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -100,6 +107,9 @@ export function detectOperationalAnomalies({
   cageDrawerDiffs = [],
   timeClockEntries = [],
   timeZone = DEFAULT_TIME_ZONE,
+  // Comp spikes are totalled per business day, the venue's rollover hour
+  // included (r3 sweep 2026-12-11; was calendar midnight).
+  rolloverHour = 0,
   thresholds = DEFAULT_DUAL_APPROVAL_THRESHOLDS,
 } = {}) {
   const safeCash = Array.isArray(cashTransactions) ? cashTransactions.filter(Boolean) : [];
@@ -195,7 +205,7 @@ export function detectOperationalAnomalies({
     const amt = Math.abs(extractNumericAmount(txn));
     if (amt <= 0) continue;
     const ts = txn.created_at || fallbackDetectedAt;
-    const shiftKey = businessDateKey(ts, timeZone) || 'current_shift';
+    const shiftKey = businessDateKey(ts, timeZone, rolloverHour) || 'current_shift';
     const cur = compShiftTotals.get(shiftKey) || { total: 0, count: 0, latest: ts };
     cur.total = roundMoney(cur.total + amt);
     cur.count += 1;
@@ -210,7 +220,7 @@ export function detectOperationalAnomalies({
     const amt = Math.abs(extractNumericAmount(log));
     if (amt <= 0) continue;
     const ts = log.created_at || fallbackDetectedAt;
-    const shiftKey = businessDateKey(ts, timeZone) || 'current_shift';
+    const shiftKey = businessDateKey(ts, timeZone, rolloverHour) || 'current_shift';
     const cur = compShiftTotals.get(shiftKey) || { total: 0, count: 0, latest: ts };
     cur.total = roundMoney(cur.total + amt);
     cur.count += 1;
@@ -505,27 +515,19 @@ export default async function handler(req, res) {
     const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
     const startIso = reportRangeStartISO(range, timeZone, new Date(), rolloverHour);
 
-    const [
-      { data: cashRows, error: cashErr },
-      { data: auditRows, error: auditErr },
-      { data: closeRows, error: closeErr },
-      { data: clockRows, error: clockErr },
-      { data: settingsRow, error: settingsErr },
-    ] = await Promise.all([
-      supabase
+    const paged = (buildQuery) => readAllPages(buildQuery, { maxRows: RADAR_ROW_LIMIT })
+      .then((r) => ({ data: r.rows, truncated: r.truncated, error: null }), (error) => ({ data: null, truncated: false, error }));
+    const [cashRes, auditRes, closeRes, clockRes, settingsRes] = await Promise.all([
+      paged(() => supabase
         .from('commander_cash_transactions')
         .select('id, type, amount, player_name, processed_by, voided_by, voided_at, void_reason, notes, created_at')
         .eq('venue_id', venueId)
-        .gte('created_at', startIso)
-        .order('created_at', { ascending: false })
-        .limit(2000),
-      supabase
+        .gte('created_at', startIso)),
+      paged(() => supabase
         .from('commander_audit_logs')
         .select('id, action, action_category, actor_name, actor_type, staff_id, user_id, target_type, target_id, target_name, changes, metadata, status, created_at')
         .eq('venue_id', venueId)
-        .gte('created_at', startIso)
-        .order('created_at', { ascending: false })
-        .limit(2000),
+        .gte('created_at', startIso)),
       supabase
         .from('commander_day_closes')
         .select('id, close_date, closed_by, closed_by_name, totals, created_at')
@@ -533,18 +535,25 @@ export default async function handler(req, res) {
         .gte('created_at', startIso)
         .order('created_at', { ascending: false })
         .limit(60),
-      supabase
+      paged(() => supabase
         .from('commander_time_clock')
         .select('id, staff_id, clock_in, clock_out, hours_worked, created_at')
         .eq('venue_id', venueId)
-        .gte('clock_in', startIso)
-        .limit(1000),
+        .gte('clock_in', startIso)),
       supabase
         .from('commander_venue_settings')
         .select('desk_customization')
         .eq('venue_id', venueId)
         .maybeSingle(),
     ]);
+    const cashRows = cashRes.data ? sortRows(cashRes.data, [['created_at', 'desc'], ['id', 'desc']]) : null;
+    const auditRows = auditRes.data ? sortRows(auditRes.data, [['created_at', 'desc'], ['id', 'desc']]) : null;
+    const { data: closeRows, error: closeErr } = closeRes;
+    const clockRows = clockRes.data;
+    const { data: settingsRow, error: settingsErr } = settingsRes;
+    const cashErr = cashRes.error;
+    const auditErr = auditRes.error;
+    const clockErr = clockRes.error;
 
     if (cashErr) {
       console.error('[reports/anomaly-radar] cash transactions query failed:', cashErr.message || cashErr);
@@ -554,14 +563,20 @@ export default async function handler(req, res) {
       console.error('[reports/anomaly-radar] audit logs query failed:', auditErr.message || auditErr);
       return res.status(500).json({ success: false, error: 'Database Error' });
     }
+    // A secondary source that cannot be read is named in the answer, so the
+    // panel says the radar is incomplete instead of scoring the room on zeros.
+    const sourcesUnavailable = [];
     if (closeErr) {
       console.error('[reports/anomaly-radar] day closes query failed:', closeErr.message || closeErr);
+      sourcesUnavailable.push('day_closes');
     }
     if (clockErr) {
       console.error('[reports/anomaly-radar] time clock query failed:', clockErr.message || clockErr);
+      sourcesUnavailable.push('time_clock');
     }
     if (settingsErr) {
       console.error('[reports/anomaly-radar] venue settings query failed:', settingsErr.message || settingsErr);
+      sourcesUnavailable.push('thresholds');
     }
 
     const custom = settingsRow?.desk_customization && typeof settingsRow.desk_customization === 'object'
@@ -585,6 +600,7 @@ export default async function handler(req, res) {
       cageDrawerDiffs,
       timeClockEntries: Array.isArray(clockRows) ? clockRows : [],
       timeZone,
+      rolloverHour,
       thresholds,
     });
 
@@ -596,6 +612,8 @@ export default async function handler(req, res) {
         timezone: timeZone,
         window_start: startIso,
         thresholds,
+        sources_unavailable: sourcesUnavailable,
+        rows_truncated: Boolean(cashRes.truncated || auditRes.truncated || clockRes.truncated),
       },
     });
   } catch (err) {

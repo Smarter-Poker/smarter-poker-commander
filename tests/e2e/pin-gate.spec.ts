@@ -13,6 +13,8 @@
  */
 import { test, expect } from '@playwright/test';
 
+test.use({ serviceWorkers: 'block', video: 'off' });
+
 test.describe('Commander PIN gate (server-side)', () => {
   test('GET /commander/admin without session is gated', async ({ page }) => {
     const res = await page.goto('/commander/admin', { waitUntil: 'domcontentloaded' });

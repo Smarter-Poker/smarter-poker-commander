@@ -347,7 +347,7 @@ export default function TableUtilization() {
 
             {summary.sessions_truncated === true && (
               <p role="status" className="cmd-panel px-4 py-3 text-xs text-[#BDD0E2]">
-                This Range Holds More Than 5,000 Seat Sessions. Figures Cover The First 5,000. Choose A Shorter Range For Exact Totals.
+                This Range Holds More Than 50,000 Sessions, Games Or Time Purchases. Figures Cover The First 50,000. Choose A Shorter Range For Exact Totals.
               </p>
             )}
 
