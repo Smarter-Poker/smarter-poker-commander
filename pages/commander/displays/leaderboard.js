@@ -7,6 +7,7 @@
  * Time-Period Selector, and crisp 10ft TV typography.
  */
 import { useState, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Trophy, Crown, Award, Loader2, DollarSign } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
@@ -24,8 +25,21 @@ import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { prizePlaceTitle, prizeTextOf } from '../../../src/lib/commander/leaderboardPrizes';
 import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
+import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
+import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { SatinChip } from '../../../src/components/commander/shared/Satin';
+
+const TvTakeoverOverlay = dynamic(
+  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
+  { ssr: false }
+);
+
+const TvEmergencyOverlay = dynamic(
+  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
+  { ssr: false }
+);
 
 // Medal inks are the light end of the room palette so they hold 4.5:1 on the TV rows.
 const MEDAL = ['#1054AE', '#DCE8F5', '#9CCBFF'];
@@ -123,6 +137,7 @@ export default function LeaderboardDisplay() {
   useWakeLock();
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'leaderboard' });
   const { staleLabel, markGood } = useTvScreen();
+  const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
 
   useEffect(() => {
     try {
@@ -491,6 +506,10 @@ export default function LeaderboardDisplay() {
 
   useCommanderSync(venueId, () => fetchData(), { entities: ['members', 'leaderboards', 'leagues'] });
   useCommanderSync(venueId, () => fetchData(), { entities: ['tournaments'] });
+  useTvRealtime(venueId, () => fetchData(), {
+    events: ['config', 'takeover', 'emergency'],
+    enabled: Boolean(venueId),
+  });
 
   const goFS = () => {
     try {
@@ -516,6 +535,7 @@ export default function LeaderboardDisplay() {
         .bar-fill { animation: barGrow 0.6s ease-out forwards; }
       `} />
 
+      <TvOrientationFrame orientation={orientation}>
       <div
         onClick={goFS}
         className="bg-black text-white font-sans select-none flex flex-col"
@@ -589,7 +609,7 @@ export default function LeaderboardDisplay() {
         </div>
 
         {/* CONTENT */}
-        <div className="flex-1 overflow-hidden min-h-0 flex">
+        <div className="cmd-tv-split-row flex-1 overflow-hidden min-h-0 flex">
           {loading ? (
             <div className="flex-1 flex items-center justify-center">
               <Loader2 className="w-12 h-12 text-[#F2F7FF] animate-spin" />
@@ -708,7 +728,7 @@ export default function LeaderboardDisplay() {
 
               {/* Right-Rail Prize Pool Payout Ladder */}
               {hasPrizeLadder && (
-                <div className="w-80 cmd-tv-panel m-3 p-6 flex flex-col flex-shrink-0">
+                <div className="cmd-tv-side-rail w-80 cmd-tv-panel m-3 p-6 flex flex-col flex-shrink-0">
                   <div className="flex items-center gap-2 mb-4">
                     <Award className="w-6 h-6 text-[#F2F7FF]" />
                     <h2 className="text-xl font-extrabold uppercase tracking-wider text-[#F2F7FF]">
@@ -742,6 +762,8 @@ export default function LeaderboardDisplay() {
         </div>
         <TvStaleNote label={staleLabel} />
         <TvDimOverlay config={deviceConfig} />
+        <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
+        <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />
 
         {/* TICKER */}
         <div className="flex-shrink-0">
@@ -758,6 +780,7 @@ export default function LeaderboardDisplay() {
           <p className="text-[#9FB3C8] text-lg tracking-wider">Powered By Smarter.Poker</p>
         </div>
       </div>
+      </TvOrientationFrame>
     </>
   );
 

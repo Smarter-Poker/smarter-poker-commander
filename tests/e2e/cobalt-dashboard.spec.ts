@@ -338,6 +338,7 @@ for (const width of [320, 375, 393, 430, 1440]) {
       // The neutral desk image is deliberately replaced after compositing.
       // Scroll its persistent card instead of the image node being replaced.
       await cardSection.scrollIntoViewIfNeeded();
+      await expect(artwork).toHaveCSS('object-fit', 'contain');
       if (card.id === 'waitlist') {
         await expect(page.locator('[data-venue-desk-artwork]')).toHaveAttribute('data-venue-desk-artwork', 'personalized');
         await expect.poll(() => artwork.evaluate((image: HTMLImageElement) =>
@@ -414,6 +415,7 @@ for (const viewport of [
       await roomTrigger(page, card.title).click();
       const dialog = roomDialog(page, card.title);
       await expect(dialog).toBeVisible();
+      await expect(dialog.locator('[data-cobalt-tools-hero] img')).toHaveCSS('object-fit', 'contain');
       await expect(dialog.locator('[data-cobalt-tool-title]')).toHaveText(card.features.map(([label]) => label));
       const icons = dialog.locator('img[data-poker-tool-art][aria-hidden="true"]');
       await expect(icons).toHaveCount(card.features.length);
@@ -424,6 +426,17 @@ for (const viewport of [
       const hero = dialog.locator('[data-cobalt-tools-hero]');
       await expect.poll(() => hero.locator('img').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
       const close = dialog.getByRole('button', { name: 'Close Tools', exact: true });
+      if (card.id === 'displays') {
+        const covered = await hero.evaluate(element => {
+          const labels = [...element.querySelectorAll(':scope > span, button, h2')].map(item => item.getBoundingClientRect());
+          return [...element.querySelectorAll('[data-wall-screen]')].filter(item => {
+            const screen = item.getBoundingClientRect();
+            return labels.some(box => box.left < screen.right && box.right > screen.left &&
+              box.top < screen.bottom && box.bottom > screen.top);
+          }).map(item => item.getAttribute('data-wall-screen'));
+        });
+        expect(covered, 'all four display screens clear of hero controls and labels').toEqual([]);
+      }
       const closeBefore = await close.boundingBox();
       const metrics = await dialog.evaluate(element => {
         const box = element.getBoundingClientRect();
@@ -2481,6 +2494,7 @@ test('the Promotions & Displays artwork shows all four screens on the card and t
   await dashboard.open();
   const card = page.locator('[data-room-card="displays"]');
   const screenTitles = ['WAITING LIST', 'TOURNAMENT 1', 'LEADERBOARDS 2', 'BBJ AND PROMOTIONS'];
+  await expect(card.locator('[data-display-wall] svg')).toHaveAttribute('preserveAspectRatio', 'xMidYMid meet');
   await expect(card.locator('[data-wall-screen]')).toHaveCount(4);
   for (const title of screenTitles) await expect(card.locator(`[data-wall-screen="${title}"]`)).toBeVisible();
   await card.getByRole('button', { name: 'Open Promotions & Displays Tools' }).click();
@@ -2641,6 +2655,12 @@ for (const width of [390, 1440]) {
       const scene = header.locator('.cmd-sd-header__scene');
       await expect.poll(() => scene.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
       await expect(scene).toHaveCSS('object-fit', 'cover');
+      await expect(header.locator('.cmd-sd-header__seal img')).toHaveCSS('object-fit', 'contain');
+      const titleInk = await header.locator('.cmd-sd-header__title').evaluate(title => {
+        const style = getComputedStyle(title);
+        return parseFloat(style.paddingRight) / parseFloat(style.fontSize);
+      });
+      expect(titleInk, 'allow the final italic glyph to extend beyond its advance').toBeGreaterThanOrEqual(.19);
       await expect(scene).toHaveCSS('mask-image', /linear-gradient\(/);
       const frame = await header.evaluate(element => {
         const host = getComputedStyle(element);
@@ -2652,6 +2672,7 @@ for (const width of [390, 1440]) {
           inset: host.boxShadow.includes('inset'),
           bezel: rim.borderImageSource,
           edge: [rim.top, rim.right, rim.bottom, rim.left],
+          helpClear: art.right <= element.querySelector('[data-page-help]')!.getBoundingClientRect().left + .5,
           artInside: art.left >= outer.left && art.right <= outer.right && art.top > outer.top && art.bottom < outer.bottom,
           overflow: element.scrollWidth > element.clientWidth,
         };
@@ -2660,6 +2681,7 @@ for (const width of [390, 1440]) {
       expect(frame.inset, path + ': no second frame').toBe(false);
       expect(frame.bezel, path).toContain('satin-bezel');
       expect(frame.edge, path).toEqual(['0px', '0px', '0px', '0px']);
+      expect(frame.helpClear, path + ': help button clears the scene').toBe(true);
       expect(frame.artInside, path + ': artwork fits inside bezel').toBe(true);
       expect(frame.overflow, path).toBe(false);
       await header.screenshot({ path: info.outputPath(path.replaceAll('/', '_') + '-' + width + '.png') });

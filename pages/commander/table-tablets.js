@@ -8,6 +8,7 @@
  * - Fullscreen popup when a table is clicked
  * Tapping a table opens a fullscreen overlay with real-time seat data.
  */
+import tableHeading from '../../src/components/commander/tables/TableSessionHeading.module.css';
 import FloorTableNumber from '../../src/components/commander/tables/FloorTableNumber';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
@@ -1824,7 +1825,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                 background: 'transparent', border: 'none', cursor: 'pointer', color: '#F2F7FF' }}
                         >
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                <Link2 size={16} color="#F2F7FF" aria-hidden="true" />
+                                <Link2 size={16} color="#1054AE" aria-hidden="true" />
                                 <span style={{ fontSize: 14, fontWeight: 700 }}>Tablet Assignment</span>
                             </div>
                             {showAssignPanel ? <ChevronUp size={16} color="#BDD0E2" aria-hidden="true" /> : <ChevronDown size={16} color="#BDD0E2" aria-hidden="true" />}
@@ -1855,7 +1856,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
 
                     {loading ? (
                         <div style={{ padding: '80px 0', textAlign: 'center' }}>
-                            <Loader2 size={32} color="#F2F7FF" style={{ animation: 'spin 1s linear infinite' }} />
+                            <Loader2 size={32} color="#1054AE" style={{ animation: 'spin 1s linear infinite' }} />
                         </div>
                     ) : tables.length === 0 ? (
                         <SatinPanel depth="raised" style={{ padding: 40, textAlign: 'center' }}>
@@ -1892,12 +1893,8 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                         background: '#1a1a2e', border: '2px solid rgba(16, 84, 174,0.5)', borderRadius: 16,
                                                         cursor: 'pointer', overflow: 'hidden', transition: 'border-color 0.2s, transform 0.2s' }}>
 
-                                                    {/* Table header - tournament amber gradient */}
-                                                    <div style={{
-                                                        padding: '6px 12px',
-                                                        background: 'var(--sd-cobalt, #1054AE)',
-                                                        color: '#fff',
-                                                        display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                                    {/* Tournament table heading */}
+                                                    <div className={`${tableHeading.heading} ${tableHeading.tablet}`} style={{ padding: '6px 12px' }}>
                                                         <div>
                                                             <div style={{ fontSize: 18, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6 }}>
                                                                 <Trophy size={22} />
@@ -1950,11 +1947,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                         cursor: 'pointer', overflow: 'hidden', transition: 'border-color 0.2s, transform 0.2s' }}>
 
                                                     {/* Table header - game info bar */}
-                                                    <div style={{
-                                                        padding: '12px 16px',
-                                                        background: 'var(--sd-cobalt, #1054AE)',
-                                                        color: '#fff',
-                                                        display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                                    <div className={`${tableHeading.heading} ${tableHeading.tablet}`} style={{ padding: '12px 16px' }}>
                                                         <div>
                                                             <div style={{ fontSize: 16, fontWeight: 800 }}>
                                                                 {formatStakes(game?.stakes || table.stakes)} {getFullGameName(game?.game_type || table.game_type)}

@@ -100,11 +100,7 @@ export default function PromotionsTab({ ctx }) {
                 type="button"
                 disabled={jackpotBusy}
                 onClick={handleCreateJackpot}
-                style={{
-                  minHeight: 42, padding: '0 16px', borderRadius: 8,
-                  background: '#1054AE', color: '#040D18', border: 'none',
-                  fontSize: 13, fontWeight: 700, cursor: 'pointer',
-                }}
+                className="cmd-btn cmd-btn-primary min-h-[44px] px-4 text-sm font-bold"
               >
                 Save Pool
               </button>
@@ -319,7 +315,7 @@ export default function PromotionsTab({ ctx }) {
 
         {loading ? (
           <div style={{ display: 'flex', justifyContent: 'center', padding: '60px 0' }}>
-            <Loader2 size={32} color="#F2F7FF" className="animate-spin" />
+            <Loader2 size={32} color="#1054AE" className="animate-spin" />
           </div>
         ) : filteredPromos.length === 0 ? (
           <div style={{

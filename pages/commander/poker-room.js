@@ -613,7 +613,7 @@ export default function PokerRoomFunctions() {
                     }`}
                   >
                     <div
-                      className={`absolute top-1 right-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
+                      className={`cmd-status-chip absolute top-1 right-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
                         isTournament
                           ? 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30'
                           : 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30'

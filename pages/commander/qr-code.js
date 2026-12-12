@@ -14,6 +14,7 @@ import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import useClubBranding from '../../src/lib/commander/useClubBranding';
+import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 
@@ -76,11 +77,6 @@ function escapeXml(value) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
-}
-
-function buildQrImageUrl(targetUrl, size = 300) {
-  if (!targetUrl) return '';
-  return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(targetUrl)}&bgcolor=ffffff&color=040D18&margin=8`;
 }
 
 export function buildEmbedUrl(venueId, { compact = false } = {}) {
@@ -151,6 +147,7 @@ export default function VenueQRCodePage() {
     return activeMode.buildUrl(venueId);
   }, [venueId, activeMode]);
 
+  const qrImage = useMemo(() => qrImageUrl(qrUrl), [qrUrl]);
   const displayName = clubName || venue?.name || 'Poker Room';
 
   const embedUrl = useMemo(
@@ -168,20 +165,14 @@ export default function VenueQRCodePage() {
     [venueId, embedCompact, displayName]
   );
 
-  // Reliable cross-origin PNG download via Blob / ObjectURL (never navigates tab away)
+  // Local PNG download via Blob / ObjectURL (never navigates tab away)
   async function handleDownload() {
     if (!qrUrl) return;
     setDownloading(true);
     const filename = `${displayName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${activeMode.fileSuffix}.png`;
     try {
-      const imgUrl = buildQrImageUrl(qrUrl, 600);
-      // fetch() of the QR service is refused by this app's CSP connect-src
-      // (QA 2026-12-07: every Download PNG fell through to an SVG whose QR is
-      // an external link). img-src allows it, and the service sends
-      // Access-Control-Allow-Origin: *, so draw it to a canvas and save that.
       const blob = await new Promise((resolve, reject) => {
         const img = new Image();
-        img.crossOrigin = 'anonymous';
         img.onload = () => {
           try {
             const canvas = document.createElement('canvas');
@@ -194,7 +185,7 @@ export default function VenueQRCodePage() {
           }
         };
         img.onerror = () => reject(new Error('QR Image Failed To Load'));
-        img.src = imgUrl;
+        img.src = qrImage;
       });
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -208,7 +199,7 @@ export default function VenueQRCodePage() {
     } catch {
       // Fallback: generate valid XML-escaped local SVG wrapper so download still succeeds offline/restricted
       try {
-        const svgMarkup = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="680" viewBox="0 0 600 680"><rect width="600" height="680" fill="#ffffff"/><text x="300" y="52" text-anchor="middle" font-family="Arial,sans-serif" font-size="26" font-weight="bold" fill="#040D18">${escapeXml(displayName)}</text><text x="300" y="88" text-anchor="middle" font-family="Arial,sans-serif" font-size="18" fill="#334155">${escapeXml(activeMode.headline)}</text><image href="${escapeXml(buildQrImageUrl(qrUrl, 480))}" x="60" y="110" width="480" height="480"/><text x="300" y="635" text-anchor="middle" font-family="monospace" font-size="14" fill="#334155">${escapeXml(qrUrl)}</text></svg>`;
+        const svgMarkup = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="680" viewBox="0 0 600 680"><rect width="600" height="680" fill="#ffffff"/><text x="300" y="52" text-anchor="middle" font-family="Arial,sans-serif" font-size="26" font-weight="bold" fill="#040D18">${escapeXml(displayName)}</text><text x="300" y="88" text-anchor="middle" font-family="Arial,sans-serif" font-size="18" fill="#334155">${escapeXml(activeMode.headline)}</text><image href="${escapeXml(qrImage)}" x="60" y="110" width="480" height="480"/><text x="300" y="635" text-anchor="middle" font-family="monospace" font-size="14" fill="#334155">${escapeXml(qrUrl)}</text></svg>`;
         const svgBlob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
         const objectUrl = URL.createObjectURL(svgBlob);
         const link = document.createElement('a');
@@ -341,7 +332,7 @@ export default function VenueQRCodePage() {
         </p>
         <div className="bg-white rounded-3xl p-8 shadow-2xl border-4 border-[#1054AE]">
           <img
-            src={buildQrImageUrl(qrUrl, 440)}
+            src={qrImage}
             alt={`${activeMode.label} QR Code`}
             className="w-80 h-80 sm:w-96 sm:h-96 block"
           />
@@ -417,14 +408,14 @@ export default function VenueQRCodePage() {
                   <button
                     key={m.id}
                     onClick={() => setModeId(m.id)}
-                    className={`min-h-[48px] px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors ${
+                    className={`min-w-0 min-h-[48px] px-1 sm:px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 transition-colors ${
                       active
                         ? 'bg-[#0C55C0] border-[#1054AE] text-white'
                         : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:bg-[#132A42]'
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{m.label}</span>
+                    <span className="leading-tight text-center">{m.label}</span>
                   </button>
                 );
               })}
@@ -447,7 +438,7 @@ export default function VenueQRCodePage() {
               <div className="bg-white rounded-2xl p-5 mb-6 inline-block border-2 border-[#1054AE]/50 shadow-lg">
                 {qrUrl ? (
                   <img
-                    src={buildQrImageUrl(qrUrl, 280)}
+                    src={qrImage}
                     alt={`${activeMode.label} QR Code`}
                     className="w-64 h-64 mx-auto block"
                   />
@@ -620,7 +611,7 @@ export default function VenueQRCodePage() {
               {activeMode.subtitle}
             </p>
             <div style={{ border: '4px solid #040D18', borderRadius: 20, padding: 20, background: '#FFFFFF', marginBottom: 24 }}>
-              {qrUrl && <img src={buildQrImageUrl(qrUrl, 480)} alt={`${activeMode.label} Poster QR`} style={{ width: 380, height: 380, display: 'block' }} />}
+              {qrUrl && <img src={qrImage} alt={`${activeMode.label} Poster QR`} style={{ width: 380, height: 380, display: 'block' }} />}
             </div>
             <p style={{ fontSize: 14, fontFamily: 'monospace', color: '#334155', margin: '0 0 12px', textAlign: 'center' }}>
               {qrUrl}

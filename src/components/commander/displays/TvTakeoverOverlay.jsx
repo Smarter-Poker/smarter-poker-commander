@@ -1,17 +1,23 @@
 /**
  * Room-Wide TV Takeover Overlay & Remote Fleet Reload Listener
- * Mounts inside full-screen room TV displays (waitlist, tables, combined, promotions).
+ * Mounts inside full-screen room TV displays.
  *
- * - Syncs via useCommanderSync (displays, settings, announcements) + 20s visibility-guarded poll.
+ * - Shares the deduplicated venue takeover poller (tvTakeoverStore) + <1s
+ *   Realtime broadcast sync (useTvRealtime) so there is only ONE poll per tab.
  * - Detects remote reload_nonce changes from initial mount and reloads cleanly.
- * - Plays soundEngine cue once per takeover ID and auto-dismisses at expires_at.
+ * - Plays soundEngine cue once per takeover ID, optionally fires per-TV
+ *   voice callouts when enabled, and auto-dismisses at expires_at.
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Trophy, Sparkles, Clock, Megaphone } from 'lucide-react';
 import { useCommanderSync } from '../../../lib/commander/useCommanderSync';
-import { commanderFetchJSON } from '../../../lib/commander/commanderFetch';
-import { apiData } from '../../../lib/commander/apiShape';
+import { useTvRealtime } from '../../../lib/commander/tvRealtime';
+import {
+  subscribeTvTakeoverStore,
+  refreshTvTakeoverStore,
+} from '../../../lib/commander/tvTakeoverStore';
 import { playUrgentFloorCall, playLevelEnd } from '../../../lib/commander/soundEngine';
+import { triggerTvAudioAlert } from '../../../lib/commander/tvAudio';
 import InlineStyle from '../shared/InlineStyle';
 
 const KIND_THEMES = {
@@ -49,27 +55,18 @@ const KIND_THEMES = {
   },
 };
 
-const POLL_INTERVAL_MS = 20000;
-
-export default function TvTakeoverOverlay({ venueId }) {
+export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
   const [takeover, setTakeover] = useState(null);
   const [remainingMs, setRemainingMs] = useState(0);
   const initialNonceRef = useRef(undefined);
   const playedIdRef = useRef(null);
+  const deviceConfigRef = useRef(deviceConfig);
+  deviceConfigRef.current = deviceConfig;
 
-  const checkTakeover = useCallback(async (signal) => {
-    if (!venueId) return;
-    try {
-      const opts = signal ? { signal } : {};
-      const json = await commanderFetchJSON(
-        `/api/commander/displays/takeover?venue_id=${encodeURIComponent(venueId)}`,
-        opts
-      );
-      if (!json?.success) return;
-
-      const d = apiData(json);
-      const nextNonce = d.reload_nonce ? String(d.reload_nonce) : null;
-
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const unsubscribe = subscribeTvTakeoverStore(venueId, (snap) => {
+      const nextNonce = snap.reloadNonce ? String(snap.reloadNonce) : null;
       if (initialNonceRef.current === undefined) {
         initialNonceRef.current = nextNonce;
       } else if (nextNonce && nextNonce !== initialNonceRef.current) {
@@ -79,7 +76,7 @@ export default function TvTakeoverOverlay({ venueId }) {
         return;
       }
 
-      const active = d.active_takeover;
+      const active = snap.activeTakeover;
       if (active && active.id && active.expires_at) {
         const expiresMs = new Date(active.expires_at).getTime();
         const left = Number.isFinite(expiresMs) ? expiresMs - Date.now() : 0;
@@ -93,6 +90,13 @@ export default function TvTakeoverOverlay({ venueId }) {
             } else {
               playUrgentFloorCall();
             }
+            if (deviceConfigRef.current) {
+              triggerTvAudioAlert(
+                active.kind === 'bbj' ? 'bbj' : active.kind === 'high_hand' ? 'high_hand' : 'announcement',
+                { headline: active.headline, amount: active.amount, message: active.subtext },
+                deviceConfigRef.current
+              );
+            }
           }
           return;
         }
@@ -100,29 +104,17 @@ export default function TvTakeoverOverlay({ venueId }) {
 
       setTakeover(null);
       setRemainingMs(0);
-    } catch (err) {
-      if (err?.name !== 'AbortError') {
-        // Non-fatal: display continues operating normally between polls
-      }
-    }
+    });
+    return () => unsubscribe();
   }, [venueId]);
 
-  useEffect(() => {
-    if (!venueId) return undefined;
-    const controller = new AbortController();
-    checkTakeover(controller.signal);
-    const poll = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      checkTakeover(controller.signal);
-    }, POLL_INTERVAL_MS);
-    return () => {
-      controller.abort();
-      clearInterval(poll);
-    };
-  }, [venueId, checkTakeover]);
-
-  useCommanderSync(venueId, () => checkTakeover(), {
+  useCommanderSync(venueId, () => refreshTvTakeoverStore(venueId), {
     entities: ['displays', 'settings', 'announcements'],
+  });
+
+  useTvRealtime(venueId, () => refreshTvTakeoverStore(venueId), {
+    events: ['takeover', 'force_reload'],
+    enabled: Boolean(venueId),
   });
 
   // Countdown tick + auto-dismiss at expires_at
@@ -145,7 +137,7 @@ export default function TvTakeoverOverlay({ venueId }) {
     };
 
     tick();
-    const timer = setInterval(tick, 100);
+    const timer = setInterval(tick, 200);
     return () => clearInterval(timer);
   }, [takeover?.id, takeover?.expires_at]);
 
@@ -209,12 +201,12 @@ export default function TvTakeoverOverlay({ venueId }) {
             </div>
 
             {/* Headline */}
-            <h1
+            <h2
               className="font-black text-[#F2F7FF] leading-tight mb-4 max-w-4xl break-words"
               style={{ fontSize: 'clamp(40px, 6vw, 84px)' }}
             >
               {takeover.headline}
-            </h1>
+            </h2>
 
             {/* Optional Amount Badge */}
             {takeover.amount && (
@@ -247,7 +239,7 @@ export default function TvTakeoverOverlay({ venueId }) {
             {/* Footer Countdown Pill */}
             <div className="mt-2 inline-flex items-center gap-2.5 px-5 py-2 rounded-full bg-[#132A42] border border-[#445E77]">
               <Clock className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
-              <span className="text-sm font-bold text-[#9FB3C8] tabular-nums">
+              <span className="text-lg font-bold text-[#DCE8F5] tabular-nums">
                 Returning To Live Board In {secondsLeft}s
               </span>
             </div>

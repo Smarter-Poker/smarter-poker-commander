@@ -9,7 +9,8 @@ describe('QR code download does not depend on connect-src', () => {
     const src = readFileSync(join(process.cwd(), 'pages/commander/qr-code.js'), 'utf8');
     const fn = src.slice(src.indexOf('async function handleDownload'), src.indexOf('Fallback: generate'));
     expect(fn).not.toMatch(/await fetch\(/);
-    expect(fn).toContain("img.crossOrigin = 'anonymous'");
+    expect(src).not.toContain('api.qrserver.com');
+    expect(fn).toContain('img.src = qrImage');
     expect(fn).toContain('canvas.toBlob');
     const cfg = readFileSync(join(process.cwd(), 'next.config.js'), 'utf8');
     expect(cfg).toMatch(/img-src[^"]*https:/);

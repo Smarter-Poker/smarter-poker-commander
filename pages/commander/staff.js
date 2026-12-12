@@ -6,6 +6,7 @@
  * XSS-safe Reprint QR Badge, and PIN-terminal claim codes.
  * NO EMOJIS - Lucide icons only.
  */
+import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -243,7 +244,7 @@ export default function CommanderStaffPage() {
     const safeName = escapeHtml(rawName);
     const safeRole = escapeHtml(rawRole);
     const safeQrText = escapeHtml(qrCode);
-    const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrCode)}`;
+    const badgeImage = qrImageUrl(qrCode);
 
     const printWindow = window.open('', '_blank', 'width=400,height=500');
     if (!printWindow) {
@@ -316,7 +317,7 @@ export default function CommanderStaffPage() {
           <div class="badge-name">${safeName}</div>
           <div class="badge-role">${safeRole}</div>
           <div class="badge-qr">
-            <img id="badge-qr-image" src="${qrImageUrl}" alt="QR Code" />
+            <img id="badge-qr-image" src="${badgeImage}" alt="QR Code" />
           </div>
           <div class="badge-code">${safeQrText}</div>
         </div>
@@ -1017,8 +1018,9 @@ function ResetPinModal({ staff, onClose, onSubmit }) {
           )}
 
           <div>
-            <label className="block text-sm font-medium text-white mb-1">New 4-Digit PIN</label>
+            <label htmlFor="staff-reset-new-pin" className="block text-sm font-medium text-white mb-1">New 4-Digit PIN</label>
             <input
+              id="staff-reset-new-pin"
               type="password"
               inputMode="numeric"
               autoComplete="new-password"
@@ -1028,13 +1030,14 @@ function ResetPinModal({ staff, onClose, onSubmit }) {
               maxLength={4}
               autoFocus
               required
-              className="w-full h-12 px-3 cmd-input text-center text-2xl tracking-[0.5em] font-mono"
+              className="w-full h-12 px-3 cmd-input text-center text-2xl tracking-[0.5em] font-mono placeholder:text-base placeholder:tracking-normal"
             />
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-white mb-1">Confirm New PIN</label>
+            <label htmlFor="staff-reset-confirm-pin" className="block text-sm font-medium text-white mb-1">Confirm New PIN</label>
             <input
+              id="staff-reset-confirm-pin"
               type="password"
               inputMode="numeric"
               autoComplete="new-password"
@@ -1043,7 +1046,7 @@ function ResetPinModal({ staff, onClose, onSubmit }) {
               placeholder="Re-Enter 4-Digit PIN"
               maxLength={4}
               required
-              className="w-full h-12 px-3 cmd-input text-center text-2xl tracking-[0.5em] font-mono"
+              className="w-full h-12 px-3 cmd-input text-center text-2xl tracking-[0.5em] font-mono placeholder:text-base placeholder:tracking-normal"
             />
           </div>
 
@@ -1428,7 +1431,7 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
                   placeholder={isEditing ? 'Leave Blank To Keep Current PIN' : 'Enter 4-Digit PIN'}
                   maxLength={4}
                   required={!isEditing}
-                  className="w-full h-12 px-3 cmd-input text-center text-2xl tracking-[0.5em] font-mono"
+                  className="w-full h-12 px-3 cmd-input text-center text-2xl tracking-[0.5em] font-mono placeholder:text-base placeholder:tracking-normal"
                 />
                 {pinCode.length > 0 && pinCode.length < 4 && (
                   <p className="text-xs text-[#BDD0E2]">

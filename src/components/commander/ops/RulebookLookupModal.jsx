@@ -186,8 +186,8 @@ export default function RulebookLookupModal({
           style={{ background: '#0A1829', borderBottom: '1px solid #1E3A5F' }}
         >
           <div
-            className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl"
-            style={{ background: '#0D192E', border: '1px solid #445E77' }}
+            className="cmd-field-shell flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl"
+            style={{ backgroundColor: '#0D192E', border: '1px solid #445E77' }}
           >
             <Search className="w-4 h-4 shrink-0" style={{ color: '#F2F7FF' }} aria-hidden="true" />
             <input
@@ -251,8 +251,8 @@ export default function RulebookLookupModal({
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3">
           {results.length === 0 ? (
             <div
-              className="rounded-xl p-10 text-center space-y-2"
-              style={{ background: '#0D192E', border: '1px solid #1E3A5F' }}
+              className="cmd-panel rounded-xl p-10 text-center space-y-2"
+              style={{ backgroundColor: '#0D192E', border: '1px solid #1E3A5F' }}
             >
               <BookOpen className="w-8 h-8 mx-auto" style={{ color: '#445E77' }} aria-hidden="true" />
               <p className="text-sm font-bold" style={{ color: '#FFFFFF' }}>
@@ -290,9 +290,9 @@ export default function RulebookLookupModal({
               return (
                 <article
                   key={rule.id}
-                  className="rounded-xl p-4 space-y-3"
+                  className="cmd-panel rounded-xl p-4 space-y-3"
                   style={{
-                    background: '#0D192E',
+                    backgroundColor: '#0D192E',
                     border: `1px solid ${isHighlighted ? '#1054AE' : '#1E3A5F'}`,
                   }}
                 >
@@ -344,9 +344,9 @@ export default function RulebookLookupModal({
 
                   {/* Floor Ruling Guidance */}
                   <div
-                    className="rounded-lg p-3 space-y-1"
+                    className="cmd-panel rounded-lg p-3 space-y-1"
                     style={{
-                      background: '#132240',
+                      backgroundColor: '#132240',
                       borderLeft: '3px solid #1054AE',
                       borderTop: '1px solid #1E3A5F',
                       borderRight: '1px solid #1E3A5F',

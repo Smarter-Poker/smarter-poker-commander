@@ -4,7 +4,7 @@
  * One-click day launcher: opens tables (with optional physical table mapping),
  * activates promotions, creates tournaments, and configures Hard Stop & Hourly Comp Rate.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -159,6 +159,21 @@ export default function DailyPresetsPage() {
   const [saving, setSaving] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
+  const editorHeading = useRef(null);
+  function focusPresetEditor() {
+    const heading = editorHeading.current;
+    if (!heading) return;
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: 'center' });
+  }
+  function openPresetEditor() {
+    if (showForm) focusPresetEditor();
+    else setShowForm(true);
+  }
+  useEffect(() => {
+    if (showForm) focusPresetEditor();
+  }, [showForm]);
+
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
   const [launchNotice, setLaunchNotice] = useState(null);
@@ -530,7 +545,7 @@ export default function DailyPresetsPage() {
     });
     setEditingId(null);
     setError(null);
-    setShowForm(true);
+    openPresetEditor();
     setSuccess('Live Floor Captured Into Preset Builder. Review And Save Below.');
     setTimeout(() => setSuccess(null), 4000);
   }
@@ -548,8 +563,7 @@ export default function DailyPresetsPage() {
     });
     setEditingId(null);
     setError(null);
-    setShowForm(true);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    openPresetEditor();
   }
 
   // ── Table row helpers ──
@@ -737,8 +751,7 @@ export default function DailyPresetsPage() {
     });
     setEditingId(preset.id);
     setError(null);
-    setShowForm(true);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    openPresetEditor();
   }
 
   function resetForm() {
@@ -802,7 +815,7 @@ export default function DailyPresetsPage() {
                     <Camera className="w-4 h-4" /> Capture Live Floor
                   </button>
                   <button
-                    onClick={() => { resetForm(); setEditingId(null); setShowForm(true); }}
+                    onClick={() => { resetForm(); setEditingId(null); openPresetEditor(); }}
                     className="flex items-center gap-1.5 px-4 py-2 bg-[#0C55C0] text-white rounded-xl text-xs font-semibold hover:bg-[#0A4AA8]"
                   >
                     <Plus className="w-4 h-4" /> New Preset
@@ -1024,7 +1037,7 @@ export default function DailyPresetsPage() {
             {showForm && canManage && (
               <div className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
                 <div className="p-4 border-b border-[#445E77] flex items-center justify-between">
-                  <h2 className="font-semibold text-white">{editingId ? 'Edit Daily Preset' : 'Create Daily Preset'}</h2>
+                  <h2 ref={editorHeading} tabIndex={-1} className="font-semibold text-white">{editingId ? 'Edit Daily Preset' : 'Create Daily Preset'}</h2>
                   <button
                     onClick={() => { setShowForm(false); setEditingId(null); }}
                     aria-label="Close Preset Form"
@@ -1425,7 +1438,7 @@ export default function DailyPresetsPage() {
                 <p className="text-sm text-[#BDD0E2] mb-4">Create Presets To Launch Your Entire Room With One Click</p>
                 {canManage && (
                   <button
-                    onClick={() => { resetForm(); setShowForm(true); }}
+                    onClick={() => { resetForm(); openPresetEditor(); }}
                     className="px-6 py-2.5 bg-[#0C55C0] text-white rounded-xl text-sm font-medium inline-flex items-center gap-2"
                   >
                     <Plus className="w-4 h-4" /> Create First Preset
@@ -1632,8 +1645,7 @@ export default function DailyPresetsPage() {
                               day_of_week: [],
                             });
                             setEditingId(null);
-                            setShowForm(true);
-                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                            openPresetEditor();
                           }}
                           className="mt-auto w-full py-2 rounded-xl text-xs font-semibold border transition-all hover:opacity-85"
                           style={{ borderColor: `${tmpl.color}66`, color: tmpl.color, background: `${tmpl.color}08` }}

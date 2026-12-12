@@ -64,12 +64,12 @@ const triggerAnnounceSeatReady = (payload, opts) => (
 );
 
 
-// Default customization (shared with displays/waitlist.js, every hex is an approved SD_SWATCHES color).
+// Default customization (shared with displays/waitlist.js, #SmarterDesign Standard swatches).
 const DEFAULT_CUSTOM = {
   headerColor: '#1054AE',
   accentColor: '#1054AE',
-  bgColor: '#000000',
-  cardBgColor: '#040D18',
+  bgColor: '#040D18',
+  cardBgColor: '#0A1829',
   textColor: '#F2F7FF',
   borderColor: '#445E77',
   logoUrl: '',

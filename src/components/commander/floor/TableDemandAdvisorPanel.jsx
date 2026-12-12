@@ -591,8 +591,8 @@ export default function TableDemandAdvisorPanel({
                   No Active Cash Games Or Waitlist Entries Yet.
                 </div>
               ) : (
-                <div style={{ overflowX: 'auto', borderRadius: 10, border: '1px solid #2A4560', background: '#040D18' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                <div className="cmd-satin-table" style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', fontSize: 12 }}>
                     <thead>
                       <tr style={{ background: '#0D192E', color: '#F2F7FF', textAlign: 'left' }}>
                         <th style={{ padding: '8px 10px', fontWeight: 700 }}>Game</th>

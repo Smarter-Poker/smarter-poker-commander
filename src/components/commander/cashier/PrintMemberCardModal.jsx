@@ -95,7 +95,7 @@ export default function PrintMemberCardModal({
 
   const qrPayload = getMemberCardQrPayload(selectedMember);
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
     if (!selectedMember) return;
     const html = buildMemberCardHtml(selectedMember, venueName || 'SMARTER.POKER');
     if (!html) {
@@ -113,9 +113,12 @@ export default function PrintMemberCardModal({
     }
     w.document.write(html);
     w.document.close();
-    setTimeout(() => {
-      try { w.print(); } catch { /* ignore */ }
-    }, 800);
+    try {
+      await w.document.querySelector('.qr img').decode();
+      w.print();
+    } catch {
+      onNotify?.({ type: 'error', text: 'Could Not Prepare Member Card For Printing' });
+    }
   };
 
   return (

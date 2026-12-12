@@ -31,8 +31,8 @@
 }
 
 .artwork, .artwork::after { position: absolute; inset: 0; display: block; }
-.artwork { z-index: -2; }
-.artwork img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 43%; }
+.artwork { z-index: -2; background: var(--sd-navy); }
+.artwork img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .artwork::after { content: ''; background: linear-gradient(180deg, #040a1366 0%, #06101c19 30%, #06101cbd 62%, #07111c 100%); }
 .heading::after { content: ''; position: absolute; right: 13%; bottom: 0; left: 13%; height: 1px; background: linear-gradient(90deg, transparent, #1054ae, transparent); }
 .categoryPill { position: absolute; top: 16px; left: 16px; display: inline-flex; align-items: center; min-height: 28px; padding: 5px 10px; border: 1px solid #46627d; border-radius: 6px; background: var(--sd-control); box-shadow: var(--sd-key-depth); color: #f2f7ff; font: 700 10px/1.2 system-ui, sans-serif; letter-spacing: .13em; text-transform: uppercase; }
@@ -126,8 +126,12 @@
   .dialog[data-tools-category="tournaments"] .tools { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
-.displayWall { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: -2; }
-.displayWall img, .displayWall svg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.displayWall { position: absolute; inset: 0; z-index: -2; }
+.displayWall img, .displayWall svg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .heading:has(.displayWall) { background: #07111c; }
 .heading:has(.displayWall)::before { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, transparent 42%, #07111ccc 72%, #07111c); }
 @media (max-width: 600px) { .displayWall { height: 56%; top: 12%; } }
+/* Keep the decorative label off the waiting-list screen on compact displays. */
+@media (max-width: 759px) {
+  .displayWall + .categoryPill { display: none; }
+}

@@ -57,7 +57,7 @@ describe('GET /api/members/card', () => {
     it(`allowed: a ${label} session still gets everything the card prints`, async () => {
       const res = await read(row);
       expect(res.body.data.member).toMatchObject({ id: 'm-1', first_name: 'Pat', last_name: 'Player', member_number: 'TEST-00001', qr_code: 'CMD-12-abc', membership_tier: 'gold' });
-      expect(res.body.data.qrCodeUrl).toContain('CMD-12-abc');
+      expect(res.body.data.qrCodeUrl).toMatch(/^data:image\/svg\+xml/);
     });
   }
 

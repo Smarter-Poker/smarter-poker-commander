@@ -1138,7 +1138,7 @@ export default function CommanderPowerHost() {
             onClick={(e) => e.stopPropagation()}
           >
             {/* Search Input Bar */}
-            <div className="flex items-center gap-3 px-4 py-3 border-b border-[#2A4560] bg-[#040D18]">
+            <div className="cmd-field-shell flex items-center gap-3 px-4 py-3 border-b border-[#2A4560] bg-[#040D18]">
               <Search className="w-5 h-5 text-[#F2F7FF] shrink-0" aria-hidden="true" />
               <input
                 ref={inputRef}
@@ -1386,7 +1386,7 @@ export default function CommanderPowerHost() {
                 setUndoToast(null);
               }
             }}
-            className="px-3 py-1.5 rounded-lg bg-[#1054AE] text-[#040D18] text-xs font-extrabold hover:bg-[#1054AE] disabled:opacity-50 shrink-0"
+            className="px-3 py-1.5 rounded-lg bg-[#1054AE] text-white text-xs font-extrabold hover:bg-[#67E8F9] disabled:opacity-50 shrink-0"
           >
             {undoBusy ? 'Undoing...' : 'Undo'}
           </button>

@@ -22,12 +22,25 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { apiData, asArray, asNumber, apiFailed, apiError, readJson } from '../../../src/lib/commander/apiShape';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
+import { SatinButton, SatinPanel } from '../../../src/components/commander/shared/Satin';
 
 const POLL_INTERVAL_MS = 20000;
 
 function formatCurrency(amount) {
   const n = asNumber(amount, 0);
   return n > 0 ? `$${n.toLocaleString()}` : '';
+}
+
+function formatCountdownMs(targetIso, nowDate) {
+  if (!targetIso || !nowDate) return '';
+  const targetMs = Date.parse(targetIso);
+  if (!Number.isFinite(targetMs)) return '';
+  const diffSec = Math.max(0, Math.floor((targetMs - nowDate.getTime()) / 1000));
+  const hrs = Math.floor(diffSec / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+  const secs = diffSec % 60;
+  if (hrs > 0) return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 function formatTournamentStatus(status) {
@@ -59,7 +72,7 @@ export default function PublicEmbedDisplayPage() {
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
   const [lastUpdated, setLastUpdated] = useState(null);
-  const [now] = useClientNow({ intervalMs: 30000 });
+  const [now] = useClientNow({ intervalMs: 1000 });
 
   const fetchFeed = useCallback(async (signal) => {
     if (!venueId) {
@@ -82,6 +95,8 @@ export default function PublicEmbedDisplayPage() {
         table_house_rules: data.table_house_rules && typeof data.table_house_rules === 'object' ? data.table_house_rules : {},
         tournaments: asArray(data.tournaments),
         promotions: asArray(data.promotions),
+        jackpots: asArray(data.jackpots),
+        high_hand: data.high_hand && typeof data.high_hand === 'object' ? data.high_hand : null,
         updated_at: data.updated_at || null,
       });
       setLastUpdated(new Date());
@@ -135,6 +150,9 @@ export default function PublicEmbedDisplayPage() {
   const cashGames = useMemo(() => asArray(feed?.cash_games), [feed]);
   const tournaments = useMemo(() => asArray(feed?.tournaments), [feed]);
   const promotions = useMemo(() => asArray(feed?.promotions), [feed]);
+  const jackpots = useMemo(() => asArray(feed?.jackpots), [feed]);
+  const highHand = feed?.high_hand || null;
+  const highHandCountdown = formatCountdownMs(highHand?.next_reset_at, now);
 
   const highHandPromos = useMemo(
     () => promotions.filter((p) => String(p.promotion_type || '').toLowerCase().includes('high_hand')),
@@ -163,7 +181,7 @@ export default function PublicEmbedDisplayPage() {
         noindex={true}
       />
 
-      <div className={`min-h-screen bg-[#0A1829] text-[#F2F7FF] ${isCompact ? 'p-3' : 'p-4 sm:p-5'}`}>
+      <div className={`min-h-screen bg-[#040D18] text-[#F2F7FF] ${isCompact ? 'p-3' : 'p-4 sm:p-5'}`}>
         <div className="max-w-4xl mx-auto space-y-3">
           {/* Room Header & Live Status */}
           <header className={`bg-[#0D192E] border border-[#1E3A5F] rounded-2xl ${isCompact ? 'px-3.5 py-2.5' : 'px-4 py-3.5'} flex flex-wrap items-center justify-between gap-3`}>
@@ -221,14 +239,15 @@ export default function PublicEmbedDisplayPage() {
                   {errorMessage}
                 </span>
               </div>
-              <button
-                type="button"
+              <SatinButton
+                variant="secondary"
+                size="sm"
                 onClick={() => fetchFeed()}
-                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#132240] border border-[#445E77] text-xs font-bold text-[#F2F7FF]"
+                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1 text-xs font-bold text-[#F2F7FF]"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 Retry
-              </button>
+              </SatinButton>
             </div>
           )}
 
@@ -264,6 +283,77 @@ export default function PublicEmbedDisplayPage() {
                   </p>
                 </div>
               </section>
+
+              {/* Progressive Jackpots & Live High Hand Countdown */}
+              {(jackpots.length > 0 || highHand) && (
+                <section
+                  aria-label="Progressive Jackpots And Live High Hand"
+                  className={`grid grid-cols-1 ${jackpots.length > 0 && highHand && !isCompact ? 'sm:grid-cols-2' : ''} gap-2.5`}
+                >
+                  {jackpots.length > 0 && (
+                    <SatinPanel depth="raised" className={`rounded-2xl ${isCompact ? 'p-3' : 'p-4'} space-y-2`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#EF4444]">
+                          <Sparkles className="w-4 h-4" aria-hidden="true" />
+                          Progressive Jackpots
+                        </span>
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#2A0A0A] border border-[#EF4444]/50 text-[#F2F7FF]">
+                          Live Pool
+                        </span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {jackpots.slice(0, isCompact ? 2 : 3).map((jp, idx) => (
+                          <div
+                            key={jp.id || idx}
+                            className="flex items-center justify-between gap-2 rounded-xl bg-[#040D18]/80 border border-[#2A4560] px-3 py-2"
+                          >
+                            <span className="text-sm font-bold text-[#F2F7FF] truncate">{jp.name}</span>
+                            <span className="text-lg font-black text-[#F2F7FF] tabular-nums shrink-0">
+                              {formatCurrency(jp.current_amount) || 'Active'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </SatinPanel>
+                  )}
+
+                  {highHand && (
+                    <SatinPanel depth="raised" className={`rounded-2xl ${isCompact ? 'p-3' : 'p-4'} flex flex-col justify-between gap-2`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#F2F7FF]">
+                          <Trophy className="w-4 h-4" aria-hidden="true" />
+                          Current High Hand
+                        </span>
+                        {highHandCountdown && (
+                          <span
+                            data-testid="embed-high-hand-countdown"
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#132A42] border border-[#1054AE]/50 text-xs font-extrabold text-[#F2F7FF] tabular-nums"
+                          >
+                            <Clock className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+                            Next Reset {highHandCountdown}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-3 rounded-xl bg-[#040D18]/80 border border-[#1054AE]/40 px-3.5 py-2.5">
+                        <div className="min-w-0">
+                          <p className={`${isCompact ? 'text-base' : 'text-lg'} font-black text-[#FFFFFF] truncate`}>
+                            {highHand.hand_label}
+                          </p>
+                          <p className="text-xs text-[#BDD0E2] mt-0.5">
+                            {highHand.table_number != null ? `Table ${highHand.table_number}` : 'Verified Qualifying Hand'}
+                            {asArray(highHand.cards).length > 0 ? ` · ${asArray(highHand.cards).join(' ')}` : ''}
+                          </p>
+                        </div>
+                        {highHand.prize_amount > 0 && (
+                          <span className="shrink-0 px-3 py-1 rounded-lg bg-[#0A1829] border border-[#1054AE]/50 text-lg font-black text-[#F2F7FF] tabular-nums">
+                            {formatCurrency(highHand.prize_amount)}
+                          </span>
+                        )}
+                      </div>
+                    </SatinPanel>
+                  )}
+                </section>
+              )}
 
               {/* High-Hand & Active Promo Banners */}
               {featuredBannerPromos.length > 0 && (

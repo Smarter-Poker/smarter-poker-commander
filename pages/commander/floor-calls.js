@@ -840,7 +840,7 @@ export default function FloorCalls() {
     return (
       <CommanderLayout title={`Floor Calls${pendingCount > 0 ? ` (${pendingCount})` : ''}`} backHref="/commander/dashboard?card=floor">
         <div style={{ minHeight: '100vh', background: '#040D18', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <Loader2 size={32} color="#F2F7FF" style={{ animation: 'spin 1s linear infinite' }} />
+          <Loader2 size={32} color="#1054AE" style={{ animation: 'spin 1s linear infinite' }} />
         </div>
       </CommanderLayout>
     );
@@ -884,7 +884,7 @@ export default function FloorCalls() {
                 display: 'flex', alignItems: 'center', gap: 6,
               }}
             >
-              <QrCode size={16} color="#F2F7FF" />
+              <QrCode size={16} color="#1054AE" />
               QR Table Concierge
               {conciergeCount > 0 && (
                 <span style={{
@@ -933,7 +933,7 @@ export default function FloorCalls() {
             </button>
             <FloorPhoneAlerts venueId={venueId} staff={staff} calls={calls} onNotice={setToast} />
             <button type="button" onClick={() => setSoundOn(!soundOn)} style={iconBtnStyle} title={soundOn ? 'Mute Alerts' : 'Unmute Alerts'} aria-label={soundOn ? 'Mute Alerts' : 'Unmute Alerts'}>
-              {soundOn ? <Volume2 size={18} color="#F2F7FF" /> : <VolumeX size={18} color="#9FB3C8" />}
+              {soundOn ? <Volume2 size={18} color="#1054AE" /> : <VolumeX size={18} color="#9FB3C8" />}
             </button>
             <button type="button" onClick={() => fetchCalls()} style={iconBtnStyle} aria-label="Refresh">
               <RefreshCw size={18} color="#BDD0E2" />
@@ -963,8 +963,8 @@ export default function FloorCalls() {
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}>
               {pendingRecovery.state === 'reconciling'
-                ? <Loader2 size={16} color="#F2F7FF" style={{ animation: 'spin 1s linear infinite' }} />
-                : <WifiOff size={16} color="#F2F7FF" />}
+                ? <Loader2 size={16} color="#1054AE" style={{ animation: 'spin 1s linear infinite' }} />
+                : <WifiOff size={16} color="#1054AE" />}
               <div>
                 <div>
                   {pendingRecovery.state === 'needs_retry'
@@ -1099,7 +1099,7 @@ export default function FloorCalls() {
         <FloorDataStatus lastGood={tab === 'history' ? historyGood : lastGood} onRetry={() => fetchCalls()} />
         {loading ? (
           <div style={{ padding: '80px 0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Loader2 size={32} color="#F2F7FF" style={{ animation: 'spin 1s linear infinite' }} />
+            <Loader2 size={32} color="#1054AE" style={{ animation: 'spin 1s linear infinite' }} />
           </div>
         ) : (tab === 'history' ? historyError : loadError) ? (
           <div style={{ padding: '16px' }}>
@@ -1113,7 +1113,7 @@ export default function FloorCalls() {
               filtered.length === 0 ? (
                 <div style={{ padding: '60px 0', textAlign: 'center' }}>
                   <div style={{ width: 64, height: 64, borderRadius: 32, background: 'rgba(16, 84, 174,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
-                    <Check size={28} color="#F2F7FF" />
+                    <Check size={28} color="#1054AE" />
                   </div>
                   <p style={{ fontSize: 18, fontWeight: 700, color: '#fff', margin: '0 0 4px' }}>{calls.length ? 'No Matching Calls' : 'All Clear'}</p>
                   <p style={{ fontSize: 13, color: '#9FB3C8', margin: 0 }}>{calls.length ? 'Change The Priority Or Reason To See More Calls.' : 'No Active Floor Calls'}</p>
@@ -1413,7 +1413,7 @@ export default function FloorCalls() {
             style={{
               position: 'fixed', bottom: 24, right: 20, width: 56, height: 56, borderRadius: 28,
               background: 'var(--sd-cobalt, #1054AE)', color: '#fff',
-              border: 'none', cursor: 'pointer', boxShadow: '0 4px 20px rgba(16, 84, 174,0.4)',
+              border: 'none', cursor: 'pointer', boxShadow: 'var(--sd-key-depth), 0 4px 20px rgba(16, 84, 174,0.4)',
               display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 30,
             }}
           >
@@ -1598,7 +1598,7 @@ function ChipFillHandoffStepper({ call, busy, onAdvance }) {
     <SatinPanel depth="inset" style={{ marginTop: 10, padding: '10px 12px', borderRadius: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
         <span style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <Coins size={14} color="#F2F7FF" aria-hidden="true" />
+          <Coins size={14} color="#1054AE" aria-hidden="true" />
           Chip Fill Handoff
           {fillStatus.amount ? ` · ${formatFillAmount(fillStatus.amount)}` : ''}
           {fillStatus.ticket_number ? ` · ${fillStatus.ticket_number}` : ''}

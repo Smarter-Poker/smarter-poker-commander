@@ -109,7 +109,7 @@ export default function MultiVenueRollupPanel() {
       )}
 
       {rollup && venues.length > 0 && (
-        <div className="overflow-x-auto">
+        <div className="cmd-satin-table overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-[#2A4560] text-[#9FB3C8]">

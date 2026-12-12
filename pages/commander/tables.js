@@ -4,6 +4,7 @@
  * Staff actions: start/close game, set status, add/delete tables, direct seat actions
  * UI: #SMARTERDESIGN navy + Club Arena Ocean Suite felt, Inter font
  */
+import tableHeading from '../../src/components/commander/tables/TableSessionHeading.module.css';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
@@ -616,13 +617,7 @@ export default function CommanderTablesPage() {
                               }}
                               onClick={() => { setSelectedTableId(isSelected ? null : table.id); }}
                             >
-                              <div style={{
-                                padding: '12px 16px',
-                                background: game.status === 'running'
-                                  ? 'var(--sd-cobalt, #1054AE)'
-                                  : 'var(--sd-cobalt, #1054AE)',
-                                color: '#fff',
-                              }}>
+                              <div className={tableHeading.heading} style={{ padding: '12px 16px' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                                   <button type="button" aria-label={`Tools For Table ${tNum}`} aria-expanded={isSelected}
                                     style={{ minHeight: 44, textAlign: 'left' }}>

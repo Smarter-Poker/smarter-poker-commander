@@ -9,6 +9,7 @@
  * - New Member: self sign-up form (player record, no membership; QA wave 2 A21)
  * - 60-second inactivity PII auto-reset back to the Welcome attract screen
  */
+import { useQrImage } from '../../src/lib/commander/useQrImage';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
@@ -1293,6 +1294,11 @@ export default function MembershipKiosk() {
     return true;
   };
 
+  const statusQrUrl = successMeta?.statusId && origin
+    ? `${origin}/commander/waitlist/status/${successMeta.statusId}${successMeta.statusToken ? `?k=${successMeta.statusToken}` : ''}`
+    : '';
+  const statusQrImg = useQrImage(statusQrUrl);
+
   if (staffMissing) return (
     <div style={{ minHeight: 'var(--commander-public-viewport, 100vh)', background: '#040D18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, color: '#F2F7FF', padding: 24, textAlign: 'center' }}>
       <SEOHead title="Commander - Kiosk" description="Club Commander Poker Room Kiosk." noindex={true} />
@@ -1311,12 +1317,7 @@ export default function MembershipKiosk() {
   );
 
   const displayVenueName = venueName || (clubName && clubName !== 'Poker Room' ? clubName : '');
-  const statusQrUrl = successMeta?.statusId && origin
-    ? `${origin}/commander/waitlist/status/${successMeta.statusId}${successMeta.statusToken ? `?k=${successMeta.statusToken}` : ''}`
-    : '';
-  const statusQrImg = statusQrUrl
-    ? `https://api.qrserver.com/v1/create-qr-code/?size=160x160&margin=4&data=${encodeURIComponent(statusQrUrl)}`
-    : '';
+
 
   return (
     <>

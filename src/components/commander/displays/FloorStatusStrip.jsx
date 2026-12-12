@@ -3,13 +3,18 @@ import { Coffee, Repeat2 } from 'lucide-react';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { useCommanderSync } from '../../../lib/commander/useCommanderSync';
+import { useTvRealtime } from '../../../lib/commander/tvRealtime';
+import { triggerTvAudioAlert } from '../../../lib/commander/tvAudio';
 
 // Room TVs read this strip from across the room, so the default is the TV size
 // (28 px text at 1920x1080, see .cmd-tv-floor-strip). size="compact" keeps the
 // original 14 px row for staff surfaces.
-export default function FloorStatusStrip({ venueId, size = 'tv' }) {
+export default function FloorStatusStrip({ venueId, size = 'tv', deviceConfig = null }) {
   const [status, setStatus] = useState(null);
   const refresh = useRef(null);
+  const seenBreaksRef = useRef(null);
+  const deviceConfigRef = useRef(deviceConfig);
+  deviceConfigRef.current = deviceConfig;
 
   useEffect(() => {
     setStatus(null);
@@ -26,8 +31,20 @@ export default function FloorStatusStrip({ venueId, size = 'tv' }) {
         const res = await commanderFetch(`/api/commander/displays/room-board?venue_id=${encodeURIComponent(venueId)}&section=floor`, { signal: request.signal });
         const json = await res.json();
         if (!request.signal.aborted) {
-          if (res.ok && json?.success) setStatus({ venueId, data: apiData(json) });
-          else keepLastGood();
+          if (res.ok && json?.success) {
+            const payload = apiData(json);
+            setStatus({ venueId, data: payload });
+            const nextBreaks = asArray(payload?.table_breaks);
+            if (seenBreaksRef.current === null) {
+              seenBreaksRef.current = new Set(nextBreaks.map(String));
+            } else {
+              const newlyBreaking = nextBreaks.find((n) => !seenBreaksRef.current.has(String(n)));
+              seenBreaksRef.current = new Set(nextBreaks.map(String));
+              if (newlyBreaking !== undefined && deviceConfigRef.current) {
+                triggerTvAudioAlert('table_break', { tableNumber: newlyBreaking }, deviceConfigRef.current);
+              }
+            }
+          } else keepLastGood();
         }
       } catch {
         if (!request.signal.aborted) keepLastGood();
@@ -39,6 +56,7 @@ export default function FloorStatusStrip({ venueId, size = 'tv' }) {
     return () => { controller?.abort(); refresh.current = null; clearInterval(timer); };
   }, [venueId]);
   useCommanderSync(venueId, () => refresh.current?.(), { entities: ['dealers', 'tables', 'games'] });
+  useTvRealtime(venueId, () => refresh.current?.(), { events: ['dealer_rotation'], enabled: Boolean(venueId && size !== 'compact') });
 
   if (!venueId || status?.venueId !== venueId) return null;
   const rotations = asArray(status.data?.dealer_rotation_tables);

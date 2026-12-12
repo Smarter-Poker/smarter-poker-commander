@@ -9,6 +9,8 @@
  * - 80mm Thermal Print Test Receipt diagnostic & Web Audio new-job chime
  * - Quick Print Suite: Cash Game Seat Slip, Member Club Card w/ QR, IRS Form W-2G Receipt
  */
+import { getMemberCardQrPayload } from '../../src/lib/commander/memberCardQr';
+import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import Head from 'next/head';
 import Link from 'next/link';
@@ -145,11 +147,11 @@ function safeImageUrl(url) {
 export function buildMemberCardReceiptHtml(data = {}) {
   const venueName = data.venue_name || data.venueName || data.venue?.name || 'Poker Room';
   const memberName = data.member_name || `${data.first_name || ''} ${data.last_name || ''}`.trim() || 'Member';
-  const memberNumber = data.member_number || data.id || '';
+  const memberNumber = data.member_number || '';
   const tier = data.membership_tier || 'Member';
-  const qrValue = data.qr_code || memberNumber || data.id || memberName;
-  const fallbackQrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrValue)}&bgcolor=ffffff&color=000000`;
-  const qrSrcEscaped = safeImageUrl(data.qrCodeUrl) || safeImageUrl(fallbackQrSrc);
+  const qrValue = getMemberCardQrPayload(data);
+  const qrSrcEscaped = qrValue ? qrImageUrl(qrValue) : safeImageUrl(data.qrCodeUrl);
+  if (!qrSrcEscaped) return null;
   const stamp = data.timestamp ? new Date(data.timestamp) : new Date();
 
   const body = `<div class="slip">
@@ -159,7 +161,7 @@ export function buildMemberCardReceiptHtml(data = {}) {
     <div class="row"><span>Member ID:</span><span class="b">${escapeHtml(memberNumber || '--')}</span></div>
     <div class="row"><span>Tier:</span><span class="b">${escapeHtml(String(tier).toUpperCase())}</span></div>
     <div class="qr-wrap">${qrSrcEscaped ? `<img src="${qrSrcEscaped}" alt="Member QR Code" />` : ''}</div>
-    <div class="c" style="font-family:monospace;font-size:11px;">${escapeHtml(qrValue)}</div>
+    <div class="c" style="font-family:monospace;font-size:11px;">${escapeHtml(qrValue || memberNumber)}</div>
     <div class="divider"></div>
     <div class="foot">Scan At Kiosk, Brush Desk, Or Table Tablet</div>
     <div class="foot">Issued ${escapeHtml(stamp.toLocaleDateString('en-US'))} · Smarter.Poker</div>
@@ -876,6 +878,10 @@ export default function PrintStation() {
           venue_name: m.venue?.name || venueName || 'Poker Room',
           qrCodeUrl: d.qrCodeUrl,
         });
+        if (!html) {
+          setToast({ type: 'error', text: 'Member Has No QR Code Or Member Number Assigned.' });
+          return;
+        }
         const ok = printHtml(html, { title: 'Member Club Card' });
         if (!ok) {
           setPopupBlocked(true);

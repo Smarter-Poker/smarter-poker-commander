@@ -102,6 +102,8 @@ body.cmd-sd { background: transparent; }
 }
 .cmd-sd-header__scene {
   position: absolute;
+  /* Extend flush to the right bezel (matching the approved Members reference,
+     where the chrome ? icon floats cleanly above the upper-right corner). */
   inset: var(--cmd-header-rim) var(--cmd-header-rim) var(--cmd-header-rim) auto;
   z-index: -1;
   /* Size to at least 38% (capped at 480px on wide screens, 57% max) so 2.16:1
@@ -138,7 +140,7 @@ body.cmd-sd { background: transparent; }
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   border-radius: 50%;
   background: #06101b;
 }
@@ -153,8 +155,12 @@ body.cmd-sd { background: transparent; }
 .cmd-sd-header .cmd-sd-header__title {
   display: block;
   width: fit-content;
+  /* Italic glyphs extend beyond their advance width. Keep the full gradient
+     paint area around them without reducing the measured line length. */
+  box-sizing: content-box;
   max-width: 100%;
-  margin: 0;
+  padding: .08em .2em .1em .04em;
+  margin: -.08em -.2em -.1em -.04em;
   color: #f3f7fc;
   background: linear-gradient(180deg, #fff 16%, #ecf3fb 48%, #aec0d2 74%, #f0f5fb 94%);
   background-clip: text;
@@ -695,8 +701,10 @@ body.cmd-sd { background: transparent; }
 .commander-public-screen {
   --commander-public-viewport: calc(100dvh - clamp(58px, 10.2vw, 168px) - env(safe-area-inset-top, 0px));
 }
-.commander-public-screen > .h-screen { height: var(--commander-public-viewport); }
-.commander-public-screen > .min-h-screen { min-height: var(--commander-public-viewport); }
+.commander-public-screen > .h-screen,
+.commander-public-screen > [data-tv-orientation] > .h-screen { height: var(--commander-public-viewport); }
+.commander-public-screen > .min-h-screen,
+.commander-public-screen > [data-tv-orientation] > .min-h-screen { min-height: var(--commander-public-viewport); }
 @media (min-width: 768px) {
   .commander-global-header-loading { font-size: 24px; }
 }

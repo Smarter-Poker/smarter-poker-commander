@@ -85,6 +85,31 @@ test('Add Member protects drafts and sends one request from a short phone viewpo
   await expect(modal).toHaveCount(0);
 });
 
+test('staff search fields retain their depth and one visible focus edge', async ({ page, baseURL }) => {
+  await startDesk(page, baseURL);
+  await page.goto('/commander/members');
+  const search = page.getByPlaceholder(/Search By Name/i).first();
+  await search.focus();
+  await expect(search).toHaveAttribute('data-sp-field-focus-owner', '');
+  await expect(search).toHaveCSS('outline-style', 'solid');
+  await expect(search).toHaveCSS('box-shadow', /inset.*0px [2-9]px/);
+
+  const dock = page.locator('[data-quick-jump-dock]');
+  await dock.hover();
+  await expect(dock).toHaveAttribute('data-quick-jump-dock', 'open');
+  await dock.getByRole('button', { name: 'Open TDA Rulebook Lookup' }).click();
+  const rules = page.getByRole('textbox', { name: 'Search TDA Rules' });
+  await rules.focus();
+  const shell = rules.locator('..');
+  await expect(shell).toHaveAttribute('data-sp-field-focus-owner', '');
+  await expect(shell).toHaveCSS('outline-style', 'solid');
+  await expect(shell).toHaveCSS('box-shadow', /inset.*0px [2-9]px/);
+  await expect(rules).toHaveCSS('outline-style', 'none');
+  await expect(rules).toHaveCSS('box-shadow', 'none');
+  await expect(page.getByRole('button', { name: /Floor And Ethics/i })).toHaveCSS('box-shadow', /inset.*0px [2-9]px/);
+  await expect(page.getByRole('article').first()).toHaveCSS('box-shadow', /inset.*0px [2-9]px/);
+});
+
 test('Create and Edit Plan guard dirty dismissals and repeated saves on a phone', async ({ page, baseURL }) => {
   const desk = await startDesk(page, baseURL);
   await page.setViewportSize({ width: 390, height: 480 });
@@ -202,4 +227,87 @@ test('registration restores the next heading below the header and keeps the veri
     const header = document.querySelector('[data-artwork="approved-global-header"], [data-cobalt-global-header]')!.getBoundingClientRect();
     return r.top >= header.bottom && r.bottom <= innerHeight && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
   })).toBe(true);
+});
+
+for (const width of [390, 1440]) {
+  test(`table session headings, jackpot save and PIN hints fit with satin relief at ${width}px`, async ({ page, baseURL }) => {
+    await startDesk(page, baseURL);
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await page.addInitScript(() => localStorage.setItem('commander_security_gate', 'off'));
+    const cash = { id: 'cash-1', table_number: 1, status: 'in_use', mode: 'cash', max_seats: 9,
+      commander_games: [{ id: 'game-1', status: 'running', game_type: 'NLH', stakes: '1/2' }] };
+    const tournament = { ...cash, id: 'table-2', table_number: 2, mode: 'tournament', commander_games: [] };
+    await page.route('**/api/commander/tables?*', route => route.fulfill({ json: { success: true, data: [cash, tournament] } }));
+    for (const [route, expected] of [['tables', 1], ['table-tablets', 2]] as const) {
+      await page.goto('/commander/' + route);
+      const headings = page.locator('[class*="TableSessionHeading_heading"]');
+      await expect(headings).toHaveCount(expected);
+      for (const heading of await headings.all()) {
+        await expect(heading).toHaveCSS('background-image', /radial-gradient.*linear-gradient/);
+        await expect(heading).toHaveCSS('box-shadow', /inset/);
+        await expect(heading).toHaveCSS('box-shadow', /rgba?\([^)]+\) 0px [2-9]px/);
+        expect(await heading.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      }
+    }
+    await page.goto('/commander/promotions');
+    await page.getByRole('button', { name: 'New Jackpot Pool' }).click();
+    const save = page.getByRole('button', { name: 'Save Pool' });
+    await expect(save).toHaveCSS('background-image', /linear-gradient/);
+    await expect(save).toHaveCSS('box-shadow', /inset/);
+    await page.route('**/api/commander/staff/venue/*', route => route.fulfill({ json: { success: true, data: {
+      staff: [{ id: 'staff-1', display_name: 'Fixture Staff', role: 'dealer', is_active: true }],
+    } } }));
+    await page.goto('/commander/staff');
+    await page.getByRole('button', { name: 'Reset PIN', exact: true }).click();
+    for (const label of ['New 4-Digit PIN', 'Confirm New PIN']) {
+      const input = page.getByLabel(label, { exact: true });
+      await expect(input).toHaveAttribute('type', 'password');
+      const fits = await input.evaluate(el => {
+        const field = el as HTMLInputElement;
+        const hint = getComputedStyle(field, '::placeholder');
+        const canvas = document.createElement('canvas').getContext('2d')!;
+        canvas.font = hint.fontSize + ' ' + hint.fontFamily;
+        const inkWidth = canvas.measureText(field.placeholder).width + (parseFloat(hint.letterSpacing) || 0) * field.placeholder.length;
+        return inkWidth < field.clientWidth - 2 * parseFloat(getComputedStyle(field).paddingLeft);
+      });
+      expect(fits).toBe(true);
+    }
+    await page.route('**/api/commander/room-presets?*', route => route.fulfill({ json: { success: true,
+      data: [{ id: 'fixture-preset', name: 'Fixture Daily Room', promotions: [], tables: [], tournaments: [] }],
+    } }));
+    await page.goto('/commander/room-presets');
+    for (const [trigger, title] of [['New Preset', 'Create Daily Preset'], ['Edit Preset', 'Edit Daily Preset']]) {
+      await page.getByRole('button', { name: trigger, exact: true }).first().click();
+      const heading = page.getByRole('heading', { name: title });
+      await expect(heading).toBeFocused();
+      await expect(heading).toBeInViewport({ ratio: 1 });
+      await page.getByRole('button', { name: 'Close Preset Form' }).click();
+    }
+  });
+}
+
+test('populated dealer cards fit the phone viewport and keep all actions accessible', async ({ page, baseURL }) => {
+  await startDesk(page, baseURL);
+  await page.route('**/api/commander/dealers?*', route => route.fulfill({
+    json: { success: true, data: { dealers: [
+      { id: 'sample-dealer', name: 'Sample Long Dealer Name', is_active: true, certified_games: ['nlh', 'plo'] },
+    ] } },
+  }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/commander/dealers');
+  const card = page.locator('.cmd-panel').filter({ has: page.getByRole('button', { name: 'Edit Sample Long Dealer Name' }) }).last();
+  await expect(card).toBeVisible();
+  for (const width of [390, 320, 768, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect.poll(() => card.evaluate(el => {
+      const grid = el.parentElement!.getBoundingClientRect();
+      const rect = el.getBoundingClientRect();
+      return document.documentElement.scrollWidth <= window.innerWidth
+        && rect.left >= grid.left - 1 && rect.right <= grid.right + 1
+        && [...el.querySelectorAll('button')].every(button => {
+          const action = button.getBoundingClientRect();
+          return action.left >= rect.left && action.right <= rect.right;
+        });
+    }), { message: 'Dealer actions fit at ' + width + 'px' }).toBe(true);
+  }
 });
