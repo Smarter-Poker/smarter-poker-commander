@@ -1,4 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
+import { estimateApprovedHeaderHeight } from '../components/commander/shared/approvedHeaderSkin';
+
+const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 /**
  * Height of the app-level global header that pages/_app.js mounts above
@@ -6,10 +9,14 @@ import { useEffect, useState } from 'react';
  * below it instead of under it (QA wave 2, 2026-12-07: the table tablet's
  * Straddle / Bomb Pots / QR Concierge / Service bar sat under the header
  * artwork, and a real tap hit the header instead of the button).
+ *
+ * Uses useLayoutEffect on the client to measure synchronously before first
+ * paint (zero layout shift / CLS), falling back to the deterministic CSS
+ * clamp(58px, 10.2vw, 168px) estimate while a dynamic header mounts.
  */
 export default function useAppHeaderOffset() {
   const [offset, setOffset] = useState(0);
-  useEffect(() => {
+  useIsoLayoutEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const selector = '[data-artwork="approved-global-header"], [data-cobalt-global-header], [data-page-image-header]';
     const measure = () => {
@@ -18,6 +25,9 @@ export default function useAppHeaderOffset() {
         const r = el.getBoundingClientRect();
         if (r.height > 0 && getComputedStyle(el).display !== 'none') bottom = Math.max(bottom, r.bottom);
       });
+      if (bottom === 0 && document.querySelector('.commander-public-screen')) {
+        bottom = estimateApprovedHeaderHeight(window.innerWidth);
+      }
       setOffset(Math.max(0, Math.round(bottom)));
     };
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;

@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "sourceRepo": "Smarter-Poker/Smarter-Poker-World-Hub",
+  "surfaceHeight": "clamp(58px, 10.2vw, 168px)",
+  "assets": {
+    "global-header-824.webp": {
+      "bytes": 16216,
+      "sha256": "8a72dd88996dc41d225336c6f586eef509299dc63d071382a11e2b8629953834"
+    },
+    "global-header-approved-source.png": {
+      "bytes": 919104,
+      "sha256": "37f2dd1cf6bf264c20402a1a928fa053bcdde4866b231e6d9c5f7d158d01df2a"
+    },
+    "global-header-desktop.png": {
+      "bytes": 302323,
+      "sha256": "7c5613a84a395abd6b9527785b46c99fb28b6264e2258bee366a04cac5500c7f"
+    },
+    "global-header-desktop.webp": {
+      "bytes": 41268,
+      "sha256": "1ac9876a7fbcf0f81b73cda8c8c5d7631f7e5ac87b27fefbeeaa9744bbfa89a5"
+    },
+    "header-default-avatar-192.62d36efb33.png": {
+      "bytes": 24806,
+      "sha256": "62d36efb3336743ab894bfcc75ab55a46368156f1d08e10464991b83dd7afb8e",
+      "hashPrefix": "62d36efb33"
+    },
+    "left-controls-atlas.47901110d3.avif": {
+      "bytes": 11362,
+      "sha256": "47901110d37ee6e652c98f17db1e607ed602806ea71976bc1840998694cd16bf",
+      "hashPrefix": "47901110d3"
+    },
+    "left-controls-atlas.5e029390d4.webp": {
+      "bytes": 31914,
+      "sha256": "5e029390d402e0ccfb173d9be15d2fe15d214cc42f3f2ea97f1e00085ff73a5b",
+      "hashPrefix": "5e029390d4"
+    },
+    "quilted-leather.370c7d78b5.webp": {
+      "bytes": 4594,
+      "sha256": "370c7d78b5135fa292d3662495151341a8ca1a99fbc3641aec337876dcc5b8af",
+      "hashPrefix": "370c7d78b5"
+    },
+    "quilted-leather.810f7aa62d.avif": {
+      "bytes": 2184,
+      "sha256": "810f7aa62d9c85dc5f06c5166b47da97e02e7a61d04ab0410ec3a8fb2c0c8356",
+      "hashPrefix": "810f7aa62d"
+    },
+    "right-icons-atlas.636628fb65.webp": {
+      "bytes": 36954,
+      "sha256": "636628fb650443017d01b1b18fea439801e4da53927bba7c9c8313708a7b9d19",
+      "hashPrefix": "636628fb65"
+    },
+    "right-icons-atlas.a496f231f1.avif": {
+      "bytes": 15350,
+      "sha256": "a496f231f1a2dcfa04d8979827501f2edccea6993e9c6d3e320c64c064e42a00",
+      "hashPrefix": "a496f231f1"
+    }
+  }
+}
