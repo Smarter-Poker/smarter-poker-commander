@@ -140,6 +140,8 @@ body.cmd-sd { background: transparent; }
 }
 .cmd-sd-header__copy { position: relative; min-width: 0; padding-right: 38px; container-type: inline-size; }
 .cmd-sd-header__parent {
+  /* Outline the letters only, so bright photography can remain intact. */
+  text-shadow: 0 1px 1px #020b18, 0 0 3px #020b18, 0 0 6px #020b18;
   margin: 0 0 3px;
   color: #b4dff4;
   font-size: clamp(.75rem, 1vw, .87rem);
@@ -169,7 +171,7 @@ body.cmd-sd { background: transparent; }
   letter-spacing: -.03em;
   overflow-wrap: anywhere;
   text-shadow: none;
-  filter: drop-shadow(0 1px 0 #7d92a8) drop-shadow(0 2px 0 #20354a) drop-shadow(1px 4px 2px #000);
+  filter: drop-shadow(0 0 1px #020b18) drop-shadow(0 1px 0 #7d92a8) drop-shadow(0 2px 0 #20354a) drop-shadow(1px 4px 2px #000);
 }
 /* Title fit (2026-12-11): a long page name steps down until it fits the copy
    column on one line, so every masthead keeps one height at 360-430px.
