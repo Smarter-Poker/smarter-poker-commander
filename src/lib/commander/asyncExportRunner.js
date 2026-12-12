@@ -20,17 +20,25 @@
  * share the exact same stage labels and role-permission rules.
  */
 import { READ_PAGE_SIZE, EXPORT_ROW_LIMIT, sortRows } from './pagedRead';
+import {
+  OPERATIONAL_EXPORT_ROLES,
+  COMPLIANCE_EXPORT_ROLES,
+  EXPORT_ROLE_POLICY,
+  assertExportPermission,
+  normalizeExportType,
+  requiredRolesForExport,
+} from './exportPermissions';
 
-export const PRIVILEGED_EXPORT_ROLES = Object.freeze(['owner', 'manager', 'gm', 'admin']);
-export const STANDARD_EXPORT_ROLES = Object.freeze(['owner', 'manager', 'gm', 'admin', 'floor', 'dualrate']);
+// Re-export single-source-of-truth role lists from exportPermissions.js (no duplicate map)
+export const PRIVILEGED_EXPORT_ROLES = COMPLIANCE_EXPORT_ROLES;
+export const STANDARD_EXPORT_ROLES = OPERATIONAL_EXPORT_ROLES;
+export const STUCK_EXPORT_MAX_AGE_MS = 15 * 60 * 1000; // 15 minutes
 
-export const SENSITIVE_EXPORT_TYPES = Object.freeze([
-  'tax_w2g',
-  'tax_events',
-  'audit_logs',
-  'cashier_ledger',
-  'cash_transactions',
-]);
+export const SENSITIVE_EXPORT_TYPES = Object.freeze(
+  Object.entries(EXPORT_ROLE_POLICY)
+    .filter(([, roles]) => !roles.includes('floor'))
+    .map(([key]) => key)
+);
 
 export const EXPORT_STAGES = Object.freeze({
   initializing: Object.freeze({ stage: 'initializing', progress: 10, label: 'Initializing Export' }),
@@ -58,44 +66,98 @@ function utf8ByteLength(text) {
   return str.length;
 }
 
-/** True when `exportType` contains sensitive financial, tax, or security-audit records. */
+/** True when `exportType` requires privileged financial/compliance roles (blocks floor). */
 export function isSensitiveExportType(exportType) {
-  const normalized = String(exportType || '').trim().toLowerCase();
-  return SENSITIVE_EXPORT_TYPES.includes(normalized);
+  const roles = requiredRolesForExport(exportType);
+  return !roles.includes('floor');
 }
 
 /**
- * Pure role-scoped export permission rule.
- * - owner / manager / gm / admin: allowed all export types (sensitive + standard)
- * - floor / dualrate: blocked from sensitive datasets; allowed non-sensitive operational datasets
- * - dealer / brush / staff / cashier / security / unknown: blocked from exports
+ * Pure role-scoped export permission rule delegating to `exportPermissions.js`
+ * as the single source of truth.
  */
 export function canRoleExportType(role, exportType) {
-  const r = String(role || '').trim().toLowerCase();
-  if (!r) return false;
-  if (PRIVILEGED_EXPORT_ROLES.includes(r)) return true;
-  if (isSensitiveExportType(exportType)) return false;
-  return STANDARD_EXPORT_ROLES.includes(r);
+  return assertExportPermission({ role }, exportType).allowed;
 }
 
 /** Structured permission verdict for API routes and UI banners. */
 export function evaluateExportPermission(staff, exportType) {
-  const role = String(staff?.role || '').trim().toLowerCase();
-  const type = String(exportType || '').trim().toLowerCase();
-  const sensitive = isSensitiveExportType(type);
-  if (canRoleExportType(role, type)) {
-    return { allowed: true, role, export_type: type, sensitive };
+  const check = assertExportPermission(staff, exportType);
+  const sensitive = isSensitiveExportType(check.exportType);
+  if (check.allowed) {
+    return { allowed: true, role: check.role, export_type: check.exportType, sensitive };
   }
   return {
     allowed: false,
     code: 'EXPORT_PERMISSION_DENIED',
-    role: role || 'unknown',
-    export_type: type,
+    role: check.role || 'unknown',
+    export_type: check.exportType,
     sensitive,
+    required_roles: check.requiredRoles,
     error: sensitive
       ? 'Manager Or Owner Role Required To Export Sensitive Financial, Tax, Or Audit Datasets'
       : 'Your Role Does Not Have Permission To Export This Dataset',
   };
+}
+
+/**
+ * Auto-reap any `processing` export jobs for `venueId` whose `started_at` is
+ * older than `maxAgeMs` (default 15 minutes), marking them `status: 'failed'`
+ * so no job remains stuck forever after a serverless timeout or crash.
+ */
+export async function reapStuckExportJobs(
+  sb,
+  venueId,
+  { now = new Date(), maxAgeMs = STUCK_EXPORT_MAX_AGE_MS } = {}
+) {
+  if (!sb || typeof sb.from !== 'function') return { reaped: 0, ids: [] };
+  const nowDate = now instanceof Date ? now : new Date(now);
+  const cutoffIso = new Date(nowDate.getTime() - maxAgeMs).toISOString();
+  const nowIso = nowDate.toISOString();
+
+  const updatePayload = {
+    status: 'failed',
+    completed_at: nowIso,
+    error_message: 'Export Job Timed Out After 15 Minutes',
+  };
+
+  let query = sb
+    .from('commander_export_jobs')
+    .update(updatePayload)
+    .eq('status', 'processing')
+    .lt('started_at', cutoffIso);
+
+  if (venueId !== undefined && venueId !== null) {
+    query = query.eq('venue_id', venueId);
+  }
+  const { data, error } = await query.select('id');
+  if (error) {
+    console.warn('[asyncExportRunner] Stuck export reaper warning:', error.message || error);
+    return { reaped: 0, ids: [], error };
+  }
+
+  // Also reap legacy/corrupt `processing` rows with NULL started_at whose created_at exceeded cutoff.
+  let nullStartQuery = sb
+    .from('commander_export_jobs')
+    .update(updatePayload)
+    .eq('status', 'processing')
+    .is('started_at', null)
+    .lt('created_at', cutoffIso);
+  if (venueId !== undefined && venueId !== null) {
+    nullStartQuery = nullStartQuery.eq('venue_id', venueId);
+  }
+  const { data: nullStartData, error: nullStartErr } = await nullStartQuery.select('id');
+  if (nullStartErr) {
+    console.warn('[asyncExportRunner] Stuck export null-start reaper warning:', nullStartErr.message || nullStartErr);
+  }
+
+  const ids = [
+    ...(Array.isArray(data) ? data : []),
+    ...(Array.isArray(nullStartData) ? nullStartData : []),
+  ]
+    .map((r) => r?.id)
+    .filter(Boolean);
+  return { reaped: ids.length, ids };
 }
 
 /** Derive the UI stage key and Title Case label from `(status, progress)`. */
@@ -105,7 +167,7 @@ export function exportStageForProgress(status, progress = 0) {
   if (st === 'completed') return { stage: 'completed', label: 'Completed', progress: 100 };
   if (st === 'failed') return { stage: 'failed', label: 'Failed', progress: pct };
   if (st === 'expired') return { stage: 'expired', label: 'Expired', progress: 100 };
-  if (st === 'pending') return { stage: 'initializing', label: 'Initializing Export', progress: pct };
+  if (st === 'pending' || st === 'queued') return { stage: 'initializing', label: 'Initializing Export', progress: pct };
   if (pct < 25) return { stage: 'initializing', label: 'Initializing Export', progress: pct };
   if (pct < 80) return { stage: 'fetching', label: 'Fetching Records', progress: pct };
   if (pct < 90) return { stage: 'formatting', label: 'Formatting File', progress: pct };

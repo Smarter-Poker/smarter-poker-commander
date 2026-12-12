@@ -5,7 +5,7 @@
  * real house revenue, custom range, and a Shift Packet export with period comparisons.
  */
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import {
@@ -37,6 +37,10 @@ const KpiDrillDownDialog = dynamic(
 );
 const GroupComparisonPanel = dynamic(
   () => import('../../../src/components/commander/reports/GroupComparisonPanel'),
+  { ssr: false }
+);
+const AnomalyRadarPanel = dynamic(
+  () => import('../../../src/components/commander/reports/AnomalyRadarPanel'),
   { ssr: false }
 );
 
@@ -197,6 +201,20 @@ export default function ReportsHubPage() {
   const [venueName, setVenueName] = useState('');
   const [dataAsOf, setDataAsOf] = useState(null);
   const [drillDown, setDrillDown] = useState(null);
+  const anomalySectionRef = useRef(null);
+
+  const rawPanelQuery = Array.isArray(router.query?.panel) ? router.query.panel[0] : router.query?.panel;
+  const rawAlertQuery = Array.isArray(router.query?.alert) ? router.query.alert[0] : router.query?.alert;
+  const anomalyPanelRequested = String(rawPanelQuery || '').trim().toLowerCase() === 'anomaly-radar';
+  const highlightedAlert = String(rawAlertQuery || '').trim();
+  const anomalyRange = ['today', 'week', 'month'].includes(dateRange) ? dateRange : 'month';
+
+  useEffect(() => {
+    if (!router.isReady || !anomalyPanelRequested) return;
+    if (anomalySectionRef.current && typeof anomalySectionRef.current.scrollIntoView === 'function') {
+      anomalySectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [router.isReady, anomalyPanelRequested, highlightedAlert]);
 
   useEffect(() => {
     try {
@@ -577,6 +595,23 @@ export default function ReportsHubPage() {
             </div>
           ) : null}
         </div>
+        )}
+
+        {/* Floor & Cage Anomaly Radar (deep-linked via ?panel=anomaly-radar&alert=...) */}
+        {(venueId || anomalyPanelRequested) && (
+          <div
+            ref={anomalySectionRef}
+            id="anomaly-radar-panel"
+            data-anomaly-radar-host="true"
+            className="px-4 pt-2 pb-1"
+          >
+            <AnomalyRadarPanel
+              venueId={venueId}
+              range={anomalyRange}
+              defaultExpanded={anomalyPanelRequested}
+              highlightAlert={highlightedAlert}
+            />
+          </div>
         )}
 
         {/* Core Financial & Operational Reports */}

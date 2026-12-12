@@ -21,6 +21,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, yearOfKey, zonedDayStart } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 
@@ -411,11 +412,10 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
-    // 2026-12-10 route audit (CMD-D): the packet (every reportable winner by
-    // name with gross, net and withholding amounts, and each player's annual
-    // win/loss totals) answered any staff session of the room. It now answers
-    // the roles the W-2G route beside it (/api/tax/w2g) already requires.
-    if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Tax Records')) return;
+    // Unified export RBAC (exportPermissions.js single source of truth):
+    // tax_packet contains full reportable winner PII, gross/net winnings, and
+    // withholding totals, so it is restricted to compliance roles (manager/gm/owner/admin).
+    if (denyExportPermission(res, staff, 'tax_packet', 'IRS W-2G Tax Packet Export')) return;
 
     const rawYear = firstQueryParam(req.query.year);
     const tournamentId = firstQueryParam(req.query.tournamentId || req.query.tournament_id);
@@ -649,6 +649,26 @@ export default async function handler(req, res) {
       : memberId
         ? `${parsedYear}-member-${String(memberId).replace(/[^a-zA-Z0-9_-]/g, '')}`
         : `${parsedYear}`;
+
+    await logExportAudit(supabase, {
+      venueId,
+      staff,
+      exportType: 'tax_packet',
+      format,
+      dateFrom: `${parsedYear}-01-01`,
+      dateTo: `${parsedYear}-12-31`,
+      rowCount: summary.w2g_events.length + summary.player_statements.length,
+      action: format === 'csv' ? 'export_tax_packet_csv' : 'export_tax_packet_json',
+      targetType: 'tax_packet',
+      targetId: safeSlug,
+      metadata: {
+        year: parsedYear,
+        tournament_id: tournamentId || null,
+        member_id: memberId || null,
+        w2g_count: summary.w2g_count,
+      },
+      req,
+    });
 
     if (format === 'csv') {
       const csvContent = buildTaxPacketCsv({

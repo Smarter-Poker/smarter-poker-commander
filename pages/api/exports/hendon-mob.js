@@ -10,10 +10,10 @@
  * - No 100-entry truncation
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardManager } from '../../../src/lib/commander/auth';
+import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { withRateLimit } from '../../../src/lib/commander/rateLimit';
-import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
 import { escapeCsvCell as escapeCSV } from '../../../src/lib/commander/reportExport';
@@ -75,17 +75,19 @@ export function resolveHendonPrizePool(tournament, entries = []) {
 }
 
 async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+
   if (req.method !== 'GET') {
     res.setHeader('Allow', ['GET']);
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   }
 
   try {
-    const staff = await guardManager(req, res);
+    if (!applyRateLimit(req, res, LIMITS.read)) return;
+
+    const staff = await guardStaff(req, res);
     if (!staff) return;
     if (denyExportPermission(res, staff, 'hendon_mob', 'Hendon Mob Export')) return;
-
-    res.setHeader('Cache-Control', 'private, no-store');
 
     const { tournament_id, format = 'csv' } = req.query;
     if (!tournament_id) {
@@ -121,17 +123,6 @@ async function handler(req, res) {
         .eq('tournament_id', tournament_id),
       { maxRows: 50000 }
     );
-
-    await logAction(AuditActions.EXPORT_DOWNLOAD, {
-      venueId: tournament.venue_id,
-      userId: staff.user_id || staff.linked_user_id || null,
-      staffId: staff.id,
-      actorType: 'staff',
-      targetType: 'tournament',
-      targetId: tournament_id,
-      metadata: { format: format === 'json' ? 'hendon_mob_json' : 'hendon_mob_csv' },
-      req,
-    });
 
     await logExportAudit(sb, {
       venueId: tournament.venue_id,

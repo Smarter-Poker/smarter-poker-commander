@@ -177,6 +177,24 @@ export default function CloseDay() {
   const [adjReason, setAdjReason] = useState('');
   const [savingAdjustment, setSavingAdjustment] = useState(false);
   const [adjustmentError, setAdjustmentError] = useState('');
+  const adjustmentFormRef = useRef(null);
+  const adjDeltaInputRef = useRef(null);
+
+  const openAdjustmentForm = useCallback((targetDate = '') => {
+    setAdjustmentError('');
+    if (targetDate) {
+      setAdjCloseDate(targetDate);
+    }
+    setShowAdjustmentPanel(true);
+    setTimeout(() => {
+      if (adjustmentFormRef.current && typeof adjustmentFormRef.current.scrollIntoView === 'function') {
+        adjustmentFormRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      if (adjDeltaInputRef.current && typeof adjDeltaInputRef.current.focus === 'function') {
+        adjDeltaInputRef.current.focus();
+      }
+    }, 50);
+  }, []);
 
   // Casino Blind Cage Count Mode state (Step 2 Cashier Closeout)
   const [blindMode, setBlindMode] = useState(false);
@@ -309,7 +327,6 @@ export default function CloseDay() {
       setCloseHistory(closes);
       setLastClose(closes[0] || null);
       if (closePayload.today_key) setTodayKey(String(closePayload.today_key));
-      setPeriodLock(closePayload.period_lock || null);
       if (closes.length > 0) {
         setAdjCloseDate((prev) => prev || closes[0].close_date || '');
       }
@@ -318,11 +335,21 @@ export default function CloseDay() {
       const cage = asObject(liveSummary.cage);
       const revenue = asObject(liveSummary.revenue);
       const readiness = asObject(liveSummary.readiness);
+      const serverThreshold = Number(
+        closePayload.variance_threshold ?? closePayload.reconciliation_preview?.variance_threshold
+      );
+      if (Number.isFinite(serverThreshold) && serverThreshold >= 0) {
+        setVarianceThreshold(serverThreshold);
+      }
       if (cage.opening_bank !== undefined && cage.opening_bank !== null) {
         setStartingBankInput((prev) => (prev === '' ? String(asNumber(cage.opening_bank, 0)) : prev));
       }
 
-      setRoomOpen(Boolean(liveSummary.room_open));
+      const nextRoomOpen = Boolean(liveSummary.room_open);
+      setRoomOpen(nextRoomOpen);
+      // Clear active periodLock banner state when the room has been reopened for live play.
+      const rawLock = closePayload.period_lock || null;
+      setPeriodLock(rawLock ? { ...rawLock, locked: Boolean(rawLock.locked && !nextRoomOpen) } : null);
       setCageStats({
         total_buy_ins: asNumber(cage.total_buy_ins, 0),
         buy_ins_only: asNumber(cage.buy_ins_only, 0),
@@ -649,6 +676,8 @@ export default function CloseDay() {
       }
       setShowReopenModal(false);
       setReopenPin('');
+      setRoomOpen(true);
+      setPeriodLock(null);
       setToast({ type: 'success', text: 'Business Day Unlocked And Room Reopened' });
       setRestoreOffer(apiData(json)?.restore_available || null);
       broadcastChange('settings');
@@ -765,7 +794,6 @@ export default function CloseDay() {
           shift_notes: notes.trim() || null,
           starting_bank: parsedStartingBank,
           counted_cash: hasActualCash ? parsedActualCash : null,
-          variance_threshold: varianceThreshold,
           variance_reason: varianceReason.trim() || null,
           actual_cash_count: hasActualCash ? parsedActualCash : null,
           cash_variance: cashVariance,
@@ -1177,7 +1205,7 @@ export default function CloseDay() {
           )}
 
           {/* Daily Lock Banner (CD-P1-4 + Item #8 Immutable Period Lock & Adjusting Entries) */}
-          {!loadError && (isDayLocked || periodLock?.locked) && step !== 4 && (
+          {!loadError && !roomOpen && (isDayLocked || periodLock?.locked) && step !== 4 && (
             <div className="bg-[#0A1829] border-2 border-[#1054AE]/50 rounded-xl p-4 space-y-3" data-period-locked="true">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-start gap-3">
@@ -1196,9 +1224,11 @@ export default function CloseDay() {
                     variant="secondary"
                     size="sm"
                     onClick={() => {
-                      setAdjustmentError('');
-                      setAdjCloseDate((prev) => prev || todayClose?.close_date || periodLock?.close_date || '');
-                      setShowAdjustmentPanel((v) => !v);
+                      if (showAdjustmentPanel) {
+                        setShowAdjustmentPanel(false);
+                      } else {
+                        openAdjustmentForm(adjCloseDate || todayClose?.close_date || periodLock?.close_date || '');
+                      }
                     }}
                     className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
                   >
@@ -1247,6 +1277,7 @@ export default function CloseDay() {
           {/* Inline Manager Adjusting Entry Form (Item #8 — Append-Only Over Locked Close) */}
           {!loadError && showAdjustmentPanel && closeHistory.length > 0 && (
             <form
+              ref={adjustmentFormRef}
               onSubmit={handleSubmitAdjustment}
               className="bg-[#0A1829] border border-[#1054AE]/50 rounded-xl p-4 space-y-3"
               data-adjusting-entry-form="true"
@@ -1295,6 +1326,7 @@ export default function CloseDay() {
                 <label className="text-xs text-[#BDD0E2] space-y-1">
                   <span className="font-semibold">Dollar Delta (+/-)</span>
                   <input
+                    ref={adjDeltaInputRef}
                     type="number"
                     step="0.01"
                     value={adjDelta}
@@ -1518,9 +1550,9 @@ export default function CloseDay() {
 
                 {(!blindMode || blindSubmitted) ? (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    <StatCard label={`Buy-Ins & Sales (${cageStats.buy_in_count || 0})`} value={formatMoney(cageStats.total_buy_ins)} color="#F2F7FF" />
+                    <StatCard label={`Buy-Ins & Sales (${cageStats.buy_in_count || 0})`} value={formatMoney(cageStats.total_buy_ins)} color="#1054AE" />
                     <StatCard label={`Cash-Outs (${cageStats.cash_out_count || 0})`} value={formatMoney(cageStats.total_cash_outs)} color="#EF4444" />
-                    <StatCard label="Net Cage Drop" value={formatMoney(cageStats.net_drop)} color="#F2F7FF" />
+                    <StatCard label="Net Cage Drop" value={formatMoney(cageStats.net_drop)} color="#1054AE" />
                     <StatCard label={`Voids (${cageStats.void_count || 0})`} value={formatMoney(cageStats.void_total)} color="#9FB3C8" />
                   </div>
                 ) : (
@@ -1606,21 +1638,6 @@ export default function CloseDay() {
                             {cashVariance > 0 ? '+' : ''}{formatMoney(cashVariance)}
                           </span>
                         </div>
-                        {cageReconciliation.requires_reason && (
-                          <div className="p-3 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/40 space-y-1.5" data-variance-reason-required="true">
-                            <label htmlFor="variance-reason-input" className="block text-xs font-bold uppercase tracking-wider text-[#EF4444]">
-                              Variance Reason Required (Exceeds {formatMoney(cageReconciliation.variance_threshold)} Threshold)
-                            </label>
-                            <textarea
-                              id="variance-reason-input"
-                              rows={2}
-                              value={varianceReason}
-                              onChange={(e) => setVarianceReason(e.target.value)}
-                              placeholder="Explain Over/Short Cash Variance Before Manager Sign-Off..."
-                              className="w-full px-3 py-2 bg-[#132A42] border border-[#EF4444]/50 rounded-lg text-xs text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#EF4444]"
-                            />
-                          </div>
-                        )}
                       </div>
                     )}
                   </div>
@@ -1762,7 +1779,7 @@ export default function CloseDay() {
 
                     <div className="grid grid-cols-3 gap-2.5">
                       <StatCard label="Expected Balance" value={formatMoney(blindResult?.expectedTotal ?? 0)} color="#F2F7FF" />
-                      <StatCard label="Physical Count" value={formatMoney(blindResult?.physicalTotal ?? 0)} color="#F2F7FF" />
+                      <StatCard label="Physical Count" value={formatMoney(blindResult?.physicalTotal ?? 0)} color="#1054AE" />
                       <StatCard
                         label={blindResult?.status === 'balanced' ? 'Balanced' : blindResult?.status === 'over' ? 'Cash Over' : 'Cash Short'}
                         value={`${(blindResult?.variance || 0) > 0 ? '+' : ''}${formatMoney(blindResult?.variance ?? 0)}`}
@@ -1823,22 +1840,39 @@ export default function CloseDay() {
                     )}
                   </div>
                 )}
+
+                {/* Mandatory Variance Reason (rendered in BOTH Standard Mode AND revealed Blind Mode) */}
+                {hasActualCash && cageReconciliation.requires_reason && (!blindMode || blindSubmitted) && (
+                  <div className="p-3 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/40 space-y-1.5" data-variance-reason-required="true">
+                    <label htmlFor="variance-reason-input" className="block text-xs font-bold uppercase tracking-wider text-[#EF4444]">
+                      Variance Reason Required (Exceeds {formatMoney(cageReconciliation.variance_threshold)} Threshold)
+                    </label>
+                    <textarea
+                      id="variance-reason-input"
+                      rows={2}
+                      value={varianceReason}
+                      onChange={(e) => setVarianceReason(e.target.value)}
+                      placeholder="Explain Over/Short Cash Variance Before Manager Sign-Off..."
+                      className="w-full px-3 py-2 bg-[#132A42] border border-[#EF4444]/50 rounded-lg text-xs text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#EF4444]"
+                    />
+                  </div>
+                )}
               </div>
 
               {/* Revenue Breakdown (PIN-safe) */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <StatCard label="Time Revenue" value={formatMoney(dayStats.time_revenue)} color="#F2F7FF" />
-                <StatCard label="Membership Revenue" value={formatMoney(dayStats.membership_revenue)} color="#F2F7FF" />
-                <StatCard label="Tournament Fees" value={formatMoney(dayStats.tournament_revenue)} color="#F2F7FF" />
+                <StatCard label="Time Revenue" value={formatMoney(dayStats.time_revenue)} color="#1054AE" />
+                <StatCard label="Membership Revenue" value={formatMoney(dayStats.membership_revenue)} color="#1054AE" />
+                <StatCard label="Tournament Fees" value={formatMoney(dayStats.tournament_revenue)} color="#1054AE" />
                 <StatCard label="Comps Awarded" value={formatMoney(dayStats.comps_awarded)} color="#EF4444" />
               </div>
 
               {/* Room Activity */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <StatCard label="Sessions Today" value={dayStats.total_sessions || 0} color="#F2F7FF" />
-                <StatCard label="Unique Players" value={dayStats.unique_players || 0} color="#F2F7FF" />
-                <StatCard label="Player Hours" value={`${dayStats.total_hours || 0}h`} color="#F2F7FF" />
-                <StatCard label="Peak Tables" value={dayStats.peak_tables || openTables.length || 0} color="#F2F7FF" />
+                <StatCard label="Sessions Today" value={dayStats.total_sessions || 0} color="#1054AE" />
+                <StatCard label="Unique Players" value={dayStats.unique_players || 0} color="#1054AE" />
+                <StatCard label="Player Hours" value={`${dayStats.total_hours || 0}h`} color="#1054AE" />
+                <StatCard label="Peak Tables" value={dayStats.peak_tables || openTables.length || 0} color="#1054AE" />
               </div>
 
               {/* Accounting & Owner Digest Bar */}
@@ -2016,8 +2050,8 @@ export default function CloseDay() {
               </div>
 
               <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 grid grid-cols-2 sm:grid-cols-3 gap-3 text-center">
-                <StatCard label="Net Cage Drop" value={formatMoney(cageStats.net_drop)} color="#F2F7FF" />
-                <StatCard label="Time + Tourney Rev" value={formatMoney(dayStats.total_revenue)} color="#F2F7FF" />
+                <StatCard label="Net Cage Drop" value={formatMoney(cageStats.net_drop)} color="#1054AE" />
+                <StatCard label="Time + Tourney Rev" value={formatMoney(dayStats.total_revenue)} color="#1054AE" />
                 <StatCard
                   label="Cash Variance"
                   value={hasActualCash ? `${cashVariance > 0 ? '+' : ''}${formatMoney(cashVariance)}` : 'Not Entered'}
@@ -2126,11 +2160,7 @@ export default function CloseDay() {
                         <SatinButton
                           variant="secondary"
                           size="sm"
-                          onClick={() => {
-                            setAdjustmentError('');
-                            setAdjCloseDate(item.close_date);
-                            setShowAdjustmentPanel(true);
-                          }}
+                          onClick={() => openAdjustmentForm(item.close_date)}
                           className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
                         >
                           Adjust
