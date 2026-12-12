@@ -12,6 +12,7 @@ import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { fieldsError } from '../../src/lib/commander/inputBounds';
+import { runInBatches } from '../../src/lib/commander/batchAsync';
 
 // 2026-12-10 (security leftovers): text and the PUT's sort_order / is_active
 // were stored exactly as sent (any length, any JSON type). Exported for tests.
@@ -224,18 +225,20 @@ export default async function handler(req, res) {
             return res.status(400).json({ success: false, error: `Order List Must Have At Most ${MAX_REORDER_ITEMS} Items` });
           }
           const now = new Date().toISOString();
-          for (let i = 0; i < items.length; i++) {
-            const item = items[i];
-            if (!item?.id) continue;
-            const orderVal = Number.isFinite(Number(item.sort_order)) ? Number(item.sort_order) : i;
+          const reorderTasks = items
+            .map((item, i) => ({ item, index: i }))
+            .filter(({ item }) => Boolean(item?.id));
+          const reorderResults = await runInBatches(reorderTasks, 10, async ({ item, index }) => {
+            const orderVal = Number.isFinite(Number(item.sort_order)) ? Number(item.sort_order) : index;
             const { error: reorderErr } = await getSupabase()
               .from('commander_game_types')
               .update({ sort_order: orderVal, updated_at: now })
               .eq('id', item.id)
               .eq('venue_id', venueId);
-            if (reorderErr) {
-              return res.status(500).json({ success: false, error: 'Failed To Reorder Game Types' });
-            }
+            return { error: reorderErr || null };
+          });
+          if (reorderResults.some((r) => r.error)) {
+            return res.status(500).json({ success: false, error: 'Failed To Reorder Game Types' });
           }
           const reorderResponse = { success: true, data: { reordered: items.length } };
           return res.status(200).json(reorderResponse);

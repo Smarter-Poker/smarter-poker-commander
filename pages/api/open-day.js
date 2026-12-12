@@ -13,6 +13,7 @@ import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, zonedTimeToDate } from '../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import { runInBatches } from '../../src/lib/commander/batchAsync';
 
 const OPEN_ROOM_ROLES = ['owner', 'manager', 'dualrate', 'floor', 'admin'];
 // 2026-12-10 (lane CMD-C): who is sent the cage bank and the jackpot pools on
@@ -193,6 +194,8 @@ async function applySelectedPreset(supabase, venueId, rawPreset, timeZone, staff
         return null;
       };
 
+      // Reserve target tables synchronously first so two configs can never claim the same table
+      const tableLaunches = [];
       for (const config of tableConfigs) {
         const pinnedNumbers = Array.isArray(config.table_numbers)
           ? config.table_numbers.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0)
@@ -206,7 +209,6 @@ async function applySelectedPreset(supabase, venueId, rawPreset, timeZone, staff
           config.short_code || config.game_type || config.game_type_name || 'nlh'
         );
         const stakesStr = config.stakes || '';
-        const tablesToOpen = [];
 
         if (pinnedNumbers.length > 0) {
           for (const num of pinnedNumbers) {
@@ -215,7 +217,7 @@ async function applySelectedPreset(supabase, venueId, rawPreset, timeZone, staff
               summary.tables_skipped += 1;
             } else {
               claimedIds.add(found.id);
-              tablesToOpen.push(found);
+              tableLaunches.push({ table: found, config, canonicalGameType, stakesStr });
             }
           }
         } else {
@@ -225,52 +227,55 @@ async function applySelectedPreset(supabase, venueId, rawPreset, timeZone, staff
               summary.tables_skipped += 1;
               break;
             }
-            tablesToOpen.push(nextAvail);
+            tableLaunches.push({ table: nextAvail, config, canonicalGameType, stakesStr });
           }
         }
+      }
 
-        for (const table of tablesToOpen) {
-          const { data: createdGame, error: gameErr } = await supabase
-            .from('commander_games')
-            .insert({
-              venue_id: venueId,
-              table_id: table.id,
-              game_type: canonicalGameType,
-              stakes: stakesStr,
-              min_buyin: config.min_buyin || 100,
-              max_buyin: config.max_buyin || 0,
-              max_players: config.max_players || 9,
-              status: 'waiting',
-              started_at: new Date().toISOString(),
-            })
-            .select('id')
-            .maybeSingle();
+      const tableOutcomes = await runInBatches(tableLaunches, 10, async ({ table, config, canonicalGameType, stakesStr }) => {
+        const { data: createdGame, error: gameErr } = await supabase
+          .from('commander_games')
+          .insert({
+            venue_id: venueId,
+            table_id: table.id,
+            game_type: canonicalGameType,
+            stakes: stakesStr,
+            min_buyin: config.min_buyin || 100,
+            max_buyin: config.max_buyin || 0,
+            max_players: config.max_players || 9,
+            status: 'waiting',
+            started_at: new Date().toISOString(),
+          })
+          .select('id')
+          .maybeSingle();
 
-          if (gameErr || !createdGame?.id) {
-            summary.tables_skipped += 1;
-            summary.warnings.push(`Failed To Open Game On Table ${table.table_number}`);
-            continue;
-          }
-
-          const { error: tblUpdateErr } = await supabase
-            .from('commander_tables')
-            .update({
-              status: 'in_use',
-              mode: 'cash',
-              current_game_id: createdGame.id,
-              game_type: canonicalGameType,
-              stakes: stakesStr,
-            })
-            .eq('id', table.id)
-            .eq('venue_id', venueId);
-
-          if (tblUpdateErr) {
-            summary.warnings.push(`Game Created But Failed To Update Table ${table.table_number}`);
-            continue;
-          }
-
-          summary.games_opened += 1;
+        if (gameErr || !createdGame?.id) {
+          return { skipped: true, opened: false, warning: `Failed To Open Game On Table ${table.table_number}` };
         }
+
+        const { error: tblUpdateErr } = await supabase
+          .from('commander_tables')
+          .update({
+            status: 'in_use',
+            mode: 'cash',
+            current_game_id: createdGame.id,
+            game_type: canonicalGameType,
+            stakes: stakesStr,
+          })
+          .eq('id', table.id)
+          .eq('venue_id', venueId);
+
+        if (tblUpdateErr) {
+          return { skipped: false, opened: false, warning: `Game Created But Failed To Update Table ${table.table_number}` };
+        }
+
+        return { skipped: false, opened: true, warning: null };
+      });
+
+      for (const outcome of tableOutcomes) {
+        if (outcome.skipped) summary.tables_skipped += 1;
+        if (outcome.opened) summary.games_opened += 1;
+        if (outcome.warning) summary.warnings.push(outcome.warning);
       }
     }
   }
@@ -298,7 +303,7 @@ async function applySelectedPreset(supabase, venueId, rawPreset, timeZone, staff
     const now = new Date();
     const todayKey = businessDateKey(now, timeZone);
 
-    for (const tmpl of tournamentTemplates) {
+    const tournamentOutcomes = await runInBatches(tournamentTemplates, 10, async (tmpl) => {
       let scheduledStart;
       if (tmpl.start_time && /^\d{1,2}:\d{2}/.test(String(tmpl.start_time))) {
         const [h, m] = String(tmpl.start_time).split(':').map(Number);
@@ -326,10 +331,14 @@ async function applySelectedPreset(supabase, venueId, rawPreset, timeZone, staff
       });
 
       if (tErr) {
-        summary.warnings.push(`Failed To Schedule Tournament ${tmpl.name || 'Event'}`);
-      } else {
-        summary.tournaments_created += 1;
+        return { created: false, warning: `Failed To Schedule Tournament ${tmpl.name || 'Event'}` };
       }
+      return { created: true, warning: null };
+    });
+
+    for (const outcome of tournamentOutcomes) {
+      if (outcome.created) summary.tournaments_created += 1;
+      if (outcome.warning) summary.warnings.push(outcome.warning);
     }
   }
 

@@ -12,12 +12,14 @@
  * caller's role and the room's plan may open every route it needs (the same
  * filter the client applied), and only when the room has not switched it off.
  */
-import { normalizeTier } from './tierConfig';
+import { canAccessRoute, normalizeTier } from './tierConfig';
+import { canRoleAccessRoute } from './roleAccess';
 import { readDeviceCredentialVersion, DEVICE_CREDENTIAL_TTL_MS } from './deviceCredential';
 import { loadVenueSettings } from './venueSettings';
 import {
-  allowedFloorFeeds, floorAlertSwitches, maxSessionHours, readFloorFeed,
+  allowedFloorFeeds, floorAlertSwitches, maxSessionHours, readFloorFeed, tableMaintenanceRows,
 } from './floorAttention';
+import { sanitizeFloorRoleOverrides } from './floorPermissions';
 import { readAllPages } from './pagedRead';
 import {
   canViewAnomalyAlerts,
@@ -83,7 +85,7 @@ async function readPairedTablets(sb, venueId, now) {
   const current = await readDeviceCredentialVersion(sb, venueId);
   if (current.error) throw current.error;
   const rows = await rowsOf(sb.from('commander_table_displays')
-    .select('device_id, device_type, last_heartbeat')
+    .select('device_id, device_type, last_heartbeat, config')
     .eq('venue_id', venueId)
     .eq('device_type', 'tablet')
     .like('device_id', `paired-${venueId}-table-%-v${current.version}-%`)
@@ -97,12 +99,27 @@ async function readPairedTablets(sb, venueId, now) {
 }
 
 function readTables(sb, venueId) {
-  return rowsOf(sb.from('commander_tables').select('id, table_number, status').eq('venue_id', venueId)
+  return rowsOf(sb.from('commander_tables').select('id, table_number, status, features').eq('venue_id', venueId)
     .order('table_number', { ascending: true }).limit(500));
 }
 
+async function readVenueDeskCustomization(sb, venueId) {
+  const { data, error } = await sb
+    .from('commander_venue_settings')
+    .select('desk_customization')
+    .eq('venue_id', venueId)
+    .maybeSingle();
+  if (error) {
+    console.warn('[floorAttentionServer] desk_customization read warning:', error.message || error);
+    return {};
+  }
+  return data?.desk_customization && typeof data.desk_customization === 'object'
+    ? data.desk_customization
+    : {};
+}
+
 // Live timed sessions older than the room's longest sitting.
-async function readClocks(sb, venueId, now) {
+async function readClocks(sb, venueId, now, getTables = null) {
   const rules = await sb.from('commander_venue_reward_rules').select('*').eq('venue_id', venueId).maybeSingle();
   if (rules.error) throw rules.error;
   const hours = maxSessionHours(rules.data?.max_session_hours);
@@ -114,7 +131,7 @@ async function readClocks(sb, venueId, now) {
       .lte('started_at', new Date(now - hours * 3600000).toISOString())
       .order('started_at', { ascending: true })
       .limit(500)),
-    readTables(sb, venueId),
+    getTables ? getTables() : readTables(sb, venueId),
   ]);
   return { sessions, tables, max_session_hours: hours };
 }
@@ -205,14 +222,21 @@ async function readSystemHeartbeatAlerts(sb, venueId, now) {
 export async function buildFloorAttention({ sb, staff, handoff = false, now = Date.now(), reads }) {
   const venueId = staff.venue_id;
   const includeExecutiveAlerts = canViewAnomalyAlerts(staff.role);
-  const [tier, settings, anomalyAlerts, systemAlerts] = await Promise.all([
+  const [tier, settings, deskCustomization, anomalyAlerts, systemAlerts] = await Promise.all([
     readVenueTier(sb, venueId).catch(() => null),
     loadVenueSettings(venueId, sb),
+    readVenueDeskCustomization(sb, venueId),
     includeExecutiveAlerts ? readAnomalyAlerts(sb, venueId, now) : Promise.resolve(null),
     includeExecutiveAlerts ? readSystemHeartbeatAlerts(sb, venueId, now) : Promise.resolve(null),
   ]);
+  const tcConfig = deskCustomization?.tc_config && typeof deskCustomization.tc_config === 'object'
+    ? deskCustomization.tc_config
+    : {};
+  const floorRolePermissions = sanitizeFloorRoleOverrides(deskCustomization);
   const switches = floorAlertSwitches(settings);
   const feeds = {};
+  const canRoleViewTables = canRoleAccessRoute(staff.role, '/commander/tables');
+  const maintenanceSwitchOn = tcConfig.floor_alert_maintenance !== false;
   const executiveExtras = includeExecutiveAlerts
     ? { anomaly_alerts: anomalyAlerts, system_alerts: systemAlerts }
     : {};
@@ -222,24 +246,49 @@ export async function buildFloorAttention({ sb, staff, handoff = false, now = Da
     for (const feed of allowedFloorFeeds(staff.role, 'club')) {
       if (!feed.switch || switches[feed.switch]) feeds[feed.key] = { unavailable: true };
     }
-    return { feeds, ...executiveExtras, generated_at: new Date(now).toISOString() };
+    return {
+      feeds,
+      ...(canRoleViewTables && maintenanceSwitchOn ? { maintenance_alerts: { unavailable: true } } : {}),
+      floor_role_permissions: floorRolePermissions,
+      ...executiveExtras,
+      generated_at: new Date(now).toISOString(),
+    };
   }
+  let tablesPromise = null;
+  const getTables = () => {
+    if (!tablesPromise) tablesPromise = readTables(sb, venueId);
+    return tablesPromise;
+  };
   const load = async (endpoint, params) => {
     switch (endpoint) {
       case 'floor-calls': return readFloorCalls(sb, venueId, params);
       case 'dealers/push-string': return viaRead(reads.pushString, staff, { venue_id: String(venueId) });
       case 'games/must-move-status': return viaRead(reads.mustMove, staff, { venue_id: String(venueId), view: 'attention' });
-      case 'displays/status': return readPairedTablets(sb, venueId, now);
-      case 'tables': return { tables: await readTables(sb, venueId) };
-      case 'floor/clocks': return readClocks(sb, venueId, now);
+      case 'displays/status': return { devices: await readPairedTablets(sb, venueId, now), tc_config: tcConfig };
+      case 'tables': return { tables: await getTables() };
+      case 'floor/clocks': return readClocks(sb, venueId, now, getTables);
       default: throw new Error('Unknown Floor Feed');
     }
   };
   const chosen = allowedFloorFeeds(staff.role, tier).filter(feed => !feed.switch || switches[feed.switch]);
-  const results = await Promise.all(chosen.map(feed => readFloorFeed(feed, load, venueId, handoff, now, switches)));
+  const includeMaintenanceAlerts = canRoleViewTables && canAccessRoute(tier, '/commander/tables') && maintenanceSwitchOn;
+  const [results, maintenanceAlerts] = await Promise.all([
+    Promise.all(chosen.map(feed => readFloorFeed(feed, load, venueId, handoff, now, switches))),
+    includeMaintenanceAlerts
+      ? getTables()
+        .then(tables => ({ rows: tableMaintenanceRows(tables, now) }))
+        .catch(() => ({ unavailable: true }))
+      : Promise.resolve(null),
+  ]);
   chosen.forEach((feed, index) => {
     const result = results[index];
     feeds[feed.key] = result.unavailable ? { unavailable: true } : { rows: result.rows };
   });
-  return { feeds, ...executiveExtras, generated_at: new Date(now).toISOString() };
+  return {
+    feeds,
+    ...(includeMaintenanceAlerts ? { maintenance_alerts: maintenanceAlerts } : {}),
+    floor_role_permissions: floorRolePermissions,
+    ...executiveExtras,
+    generated_at: new Date(now).toISOString(),
+  };
 }

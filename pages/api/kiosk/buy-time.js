@@ -15,6 +15,7 @@ import { openPinGate } from '../../../src/lib/commander/pinGuessBudget';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { recordFinancialRollbackFailure } from '../../../src/lib/commander/rollbackAudit';
 
 const MIN_PURCHASE_MINUTES = 15;
 const MAX_PURCHASE_MINUTES = 720;
@@ -172,13 +173,52 @@ export default async function handler(req, res) {
 
         if (addErr) {
           // Roll back the deducted balance if the session credit failed
-          await getSupabase().rpc('commander_adjust_member_balances', {
-            p_member_id: member.id,
-            p_comp_delta: 0,
-            p_time_delta: purchasedMinutes,
-            p_earned_delta: 0,
-            p_redeemed_delta: 0
-          });
+          let rollbackFailed = false;
+          try {
+            const { error: rollbackError } = await getSupabase().rpc('commander_adjust_member_balances', {
+              p_member_id: member.id,
+              p_comp_delta: 0,
+              p_time_delta: purchasedMinutes,
+              p_earned_delta: 0,
+              p_redeemed_delta: 0
+            });
+            if (rollbackError) {
+              rollbackFailed = true;
+              await recordFinancialRollbackFailure(getSupabase(), {
+                route: 'kiosk/buy-time',
+                action: 'kiosk_credit_transfer_rollback_failed',
+                venueId: member.venue_id,
+                staffId: _staff?.id || null,
+                actorName: _staff?.display_name || null,
+                memberId: member.id,
+                sessionId: activeSession[0].id,
+                minutes: purchasedMinutes,
+                idempotencyKey,
+                error: rollbackError,
+              });
+            }
+          } catch (rbErr) {
+            rollbackFailed = true;
+            await recordFinancialRollbackFailure(getSupabase(), {
+              route: 'kiosk/buy-time',
+              action: 'kiosk_credit_transfer_rollback_failed',
+              venueId: member.venue_id,
+              staffId: _staff?.id || null,
+              actorName: _staff?.display_name || null,
+              memberId: member.id,
+              sessionId: activeSession[0].id,
+              minutes: purchasedMinutes,
+              idempotencyKey,
+              error: rbErr,
+            });
+          }
+          if (rollbackFailed) {
+            return res.status(500).json({
+              success: false,
+              rollback_failed: true,
+              error: 'Session Credit Failed And Member Time Balance Rollback Could Not Be Confirmed. Please See The Front Desk.',
+            });
+          }
           throw addErr;
         }
 

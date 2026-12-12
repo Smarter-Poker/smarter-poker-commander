@@ -33,4 +33,6 @@ tests/e2e/tv-readability.spec.ts
 tests/e2e/tv-soak.spec.ts
 tests/e2e/field-tablet.spec.ts
 tests/e2e/reports-systems-full-a11y-and-empty.spec.ts
+tests/e2e/floor-field-resilience.spec.ts
+tests/e2e/comps-kiosk-upgrade.spec.ts
 tests/e2e/tv-upgrade-and-streaming.spec.ts

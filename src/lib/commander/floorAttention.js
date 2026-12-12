@@ -6,6 +6,10 @@ import { canAccessRoute } from './tierConfig';
 // is open, and the registry already calls them Offline after two minutes.
 export const TABLET_STALE_MS = 5 * 60 * 1000;
 
+// An unplugged paired tablet below this percentage is flagged in Needs Attention
+// so staff can plug it in before the battery dies mid-shift.
+export const TABLET_LOW_BATTERY_THRESHOLD = 15;
+
 // A dealer still on the same table this long is due a push. Dealer Rotation
 // marks the card Push Due at the same point, so both screens agree.
 export const DEALER_PUSH_DUE_MINUTES = 30;
@@ -53,10 +57,16 @@ const REASON_LABELS = {
 };
 
 // Title Case for any raw enum ('urgent_seat_change' -> 'Urgent Seat Change').
+const UPPERCASE_TOKENS = new Set(['RFID', 'USB', 'TV', 'AC', 'DC', 'LED', 'NFC', 'QR', 'PIN', 'ID', 'POS', 'HD', 'WIFI', 'NLH', 'PLO', 'PLO8', 'LHE']);
+
 export function titleCaseEnum(value, fallback = '') {
   const text = String(value ?? '').replace(/[_-]+/g, ' ').trim().replace(/\s+/g, ' ');
   if (!text) return fallback;
-  return text.split(' ').map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()).join(' ');
+  return text.split(' ').map(word => {
+    const upper = word.toUpperCase();
+    if (UPPERCASE_TOKENS.has(upper) && word === upper) return upper;
+    return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+  }).join(' ');
 }
 
 export function priorityLabel(priority) {
@@ -89,9 +99,109 @@ function minutesAgo(now, since) {
   return minutes === 1 ? '1 Min Ago' : minutes + ' Min Ago';
 }
 
-// data = { devices, tables }. Only open (in_use) tables with at least one
-// paired tablet are considered; a table is flagged when none of its paired
-// tablets has checked in within TABLET_STALE_MS (or ever).
+function parseTableNumberFromKey(value) {
+  const str = String(value ?? '').trim();
+  if (!str) return null;
+  const fromDevice = tabletNumber(str);
+  if (fromDevice) return fromDevice;
+  const match = str.match(/^(?:table[-_\s]*)?(\d+)$/i);
+  return match ? match[1] : null;
+}
+
+function parseBatteryReading(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const sources = [entry, entry.config, entry.telemetry, entry.battery];
+  let level = null;
+  let isCharging = null;
+  for (const src of sources) {
+    if (!src || typeof src !== 'object') continue;
+    if (level === null && src.battery_level !== undefined && src.battery_level !== null && src.battery_level !== '') {
+      const n = Number(src.battery_level);
+      if (Number.isFinite(n)) level = n;
+    }
+    if (isCharging === null && typeof src.is_charging === 'boolean') {
+      isCharging = src.is_charging;
+    }
+  }
+  if (level === null || isCharging !== false) return null;
+  if (level < 0 || level >= TABLET_LOW_BATTERY_THRESHOLD) return null;
+  return { level, isCharging };
+}
+
+function collectTcTabletEntries(tcConfig) {
+  if (!tcConfig || typeof tcConfig !== 'object') return [];
+  const entries = [];
+  const candidateKeys = [
+    'tablet_telemetry',
+    'tablet_health',
+    'tablet_battery',
+    'paired_tablets',
+    'table_tablets',
+    'tablets',
+  ];
+  const pushEntry = (rawKey, item) => {
+    if (!item || typeof item !== 'object') return;
+    if (
+      item.active === false
+      || item.is_active === false
+      || item.paired === false
+      || item.revoked === true
+      || ['revoked', 'unpaired', 'inactive'].includes(String(item.status || '').trim().toLowerCase())
+    ) {
+      return;
+    }
+    const tableNum = parseTableNumberFromKey(item.table_number ?? item.tableNumber ?? item.device_id ?? rawKey);
+    if (!tableNum) return;
+    entries.push({ tableNumber: tableNum, record: item });
+  };
+  for (const key of candidateKeys) {
+    const bucket = tcConfig[key];
+    if (Array.isArray(bucket)) {
+      for (const item of bucket) pushEntry(null, item);
+    } else if (bucket && typeof bucket === 'object') {
+      for (const [k, item] of Object.entries(bucket)) pushEntry(k, item);
+    }
+  }
+  return entries;
+}
+
+export function lowBatteryTabletRows(devices, tcConfig = null) {
+  const lowByTable = new Map();
+  const consider = (tableNum, record) => {
+    const reading = parseBatteryReading(record);
+    if (!reading) return;
+    const observed = Date.parse(record.updated_at || record.last_heartbeat || record.reported_at || '') || 0;
+    const prev = lowByTable.get(tableNum);
+    if (!prev || reading.level < prev.level) {
+      lowByTable.set(tableNum, { tableNumber: tableNum, level: reading.level, since: observed });
+    }
+  };
+  if (Array.isArray(devices)) {
+    for (const device of devices) {
+      const tableNum = parseTableNumberFromKey(device?.device_id || device?.table_number);
+      if (tableNum) consider(tableNum, device);
+    }
+  }
+  for (const entry of collectTcTabletEntries(tcConfig)) {
+    consider(entry.tableNumber, entry.record);
+  }
+  return [...lowByTable.values()]
+    .sort((a, b) => Number(a.tableNumber) - Number(b.tableNumber))
+    .map(item => ({
+      id: 'tablet-battery:' + item.tableNumber,
+      kind: 'tablet_low_battery',
+      href: '/commander/table-tablets?table=' + encodeURIComponent(item.tableNumber),
+      label: 'Table ' + item.tableNumber + ' Tablet Low Battery (' + Math.round(item.level) + '%)',
+      detail: 'Unplugged · Plug In Charger',
+      severity: item.level <= 5 ? 'critical' : 'high',
+      rank: 1,
+      since: item.since,
+    }));
+}
+
+// data = { devices, tables, tc_config? }. Only open (in_use) tables with at
+// least one paired tablet are considered for heartbeat staleness; low-battery
+// unplugged paired tablets (< 15% and is_charging === false) are also flagged.
 function tabletRows(feed, data, now) {
   const devices = data?.devices;
   const tables = data?.tables;
@@ -118,6 +228,72 @@ function tabletRows(feed, data, now) {
       detail: last === null ? 'Never Connected' : 'Last Seen ' + minutesAgo(now, last),
       rank: 2,
       since: last ?? 0,
+    });
+  }
+  const lowBattery = lowBatteryTabletRows(devices, data?.tc_config || data?.tablet_telemetry || null);
+  return [...rows, ...lowBattery];
+}
+
+// Tables in maintenance status with an unresolved features.maintenance_issue.
+export function tableMaintenanceRows(tables, now = Date.now()) {
+  if (!Array.isArray(tables)) throw new Error('Incomplete Floor Response');
+  const rows = [];
+  for (const table of tables) {
+    if (!table?.id || table.status !== 'maintenance') continue;
+    const features = table.features && typeof table.features === 'object' ? table.features : null;
+    if (!features || !features.maintenance_issue) continue;
+    if (features.maintenance_resolved === true || features.maintenance_resolved_at) continue;
+
+    const rawIssue = features.maintenance_issue;
+    let issueText = '';
+    let reportedAt = 0;
+    let reporter = '';
+    let severity = 'high';
+
+    if (typeof rawIssue === 'string') {
+      issueText = rawIssue.trim();
+      reportedAt = Date.parse(features.maintenance_reported_at || '') || 0;
+    } else if (rawIssue && typeof rawIssue === 'object') {
+      const issueStatus = String(rawIssue.status || '').trim().toLowerCase();
+      if (
+        rawIssue.resolved === true
+        || Boolean(rawIssue.resolved_at)
+        || ['resolved', 'closed', 'fixed', 'cleared'].includes(issueStatus)
+      ) {
+        continue;
+      }
+      issueText = String(
+        rawIssue.title
+        || rawIssue.summary
+        || rawIssue.label
+        || rawIssue.issue
+        || rawIssue.reason
+        || rawIssue.description
+        || rawIssue.category
+        || rawIssue.type
+        || ''
+      ).trim();
+      reportedAt = Date.parse(rawIssue.reported_at || rawIssue.created_at || features.maintenance_reported_at || '') || 0;
+      reporter = String(rawIssue.reported_by_name || rawIssue.reported_by || '').trim();
+      if (String(rawIssue.severity || '').trim().toLowerCase() === 'critical') severity = 'critical';
+    }
+
+    if (!issueText) continue;
+    const number = String(table.table_number ?? table.number ?? '').trim();
+    if (!number) continue;
+    const formattedIssue = titleCaseEnum(issueText, 'Maintenance Issue');
+    const ageDetail = reportedAt ? 'Reported ' + minutesAgo(now, reportedAt) : 'Table Out Of Service';
+    const detail = reporter ? reporter + ' · ' + ageDetail : ageDetail;
+
+    rows.push({
+      id: 'maintenance:' + table.id,
+      kind: 'table_maintenance',
+      href: '/commander/tables?tableId=' + encodeURIComponent(table.id),
+      label: 'Table ' + number + ' Maintenance: ' + formattedIssue,
+      detail,
+      severity,
+      rank: 2,
+      since: reportedAt,
     });
   }
   return rows;
@@ -161,6 +337,7 @@ function clockRows(feed, data, now) {
 export function floorAttentionRows(feed, data, handoff, now, switches = {}) {
   if (feed.key === 'tablets') return tabletRows(feed, data, now);
   if (feed.key === 'clocks') return clockRows(feed, data, now);
+  if (feed.key === 'maintenance') return tableMaintenanceRows(Array.isArray(data) ? data : data?.tables, now);
   const rows = feed.field ? data?.[feed.field] : data;
   if (!Array.isArray(rows)) throw new Error('Incomplete Floor Response');
   if (feed.key === 'calls') {
@@ -168,12 +345,22 @@ export function floorAttentionRows(feed, data, handoff, now, switches = {}) {
       (handoff || (call.priority === 'urgent' && call.status === 'pending'))).map(call => {
       const minutes = Math.floor((now - Date.parse(call.created_at)) / 60000);
       const age = Number.isFinite(minutes) ? ' · ' + Math.max(0, minutes) + ' Min' : '';
+      const unclaimed = call.status === 'pending' && !call.responded_by && !call.responded_by_name;
       return {
         href: feed.route + '?callId=' + encodeURIComponent(call.id),
         label: 'Table ' + call.table_number + ' · ' + priorityLabel(call.priority) + ' ' + reasonLabel(call.reason),
         detail: (call.responded_by_name || 'Unclaimed') + age,
         rank: call.priority === 'urgent' ? 0 : 2,
         since: Date.parse(call.created_at) || 0,
+        ...(unclaimed ? {
+          inlineAction: {
+            type: 'claim_call',
+            label: 'Claim Call',
+            callId: call.id,
+            tableNumber: call.table_number,
+            priority: call.priority || 'normal',
+          },
+        } : {}),
       };
     });
   }
@@ -193,15 +380,30 @@ export function floorAttentionRows(feed, data, handoff, now, switches = {}) {
         detail: (slot.dealer_name || 'Dealer') + ' · ' + minutes + ' Min On Table',
         rank: 1,
         since,
+        inlineAction: {
+          type: 'advance_push',
+          label: 'Advance Push',
+          tableNumber: slot.table_number,
+          tableId: slot.table_id,
+        },
       }];
     });
     return [...uncovered, ...dueRelief];
   }
-  return rows.filter(move => move?.must_move_game_id).map(move => ({
-    href: feed.route + '?gameId=' + encodeURIComponent(move.must_move_game_id) + '&focus=' + encodeURIComponent('move-' + move.must_move_game_id),
-    label: 'Table ' + move.from_table + ' To Table ' + move.to_table,
-    detail: 'Seat Available For ' + (move.player_name || 'Next Player'), rank: 3,
-  }));
+  return rows.filter(move => move?.must_move_game_id).map(move => {
+    const href = feed.route + '?gameId=' + encodeURIComponent(move.must_move_game_id) + '&focus=' + encodeURIComponent('move-' + move.must_move_game_id);
+    return {
+      href,
+      label: 'Table ' + move.from_table + ' To Table ' + move.to_table,
+      detail: 'Seat Available For ' + (move.player_name || 'Next Player'),
+      rank: 3,
+      inlineAction: {
+        type: 'open_transfer',
+        label: 'Open Transfer',
+        href,
+      },
+    };
+  });
 }
 
 // Read one feed through load(endpoint, URLSearchParams) -> data. Any failed
@@ -217,12 +419,16 @@ export async function readFloorFeed(feed, load, venue, handoff, now, switches = 
     }
     if (feed.key === 'tablets') {
       params.set('kind', 'paired_tablets');
-      const [devices, tablesData] = await Promise.all([
+      const [devicesData, tablesData] = await Promise.all([
         load(feed.endpoint, params),
         load(feed.tablesEndpoint, new URLSearchParams({ venue_id: venue })),
       ]);
+      const devices = Array.isArray(devicesData) ? devicesData : devicesData?.devices;
       const tables = Array.isArray(tablesData) ? tablesData : tablesData?.tables;
-      return { rows: floorAttentionRows(feed, { devices, tables }, handoff, now) };
+      const tcConfig = (!Array.isArray(devicesData) && devicesData?.tc_config)
+        || (!Array.isArray(tablesData) && tablesData?.tc_config)
+        || null;
+      return { rows: floorAttentionRows(feed, { devices, tables, tc_config: tcConfig }, handoff, now) };
     }
     return { rows: floorAttentionRows(feed, await load(feed.endpoint, params), handoff, now, switches) };
   } catch { return { unavailable: feed.label }; }

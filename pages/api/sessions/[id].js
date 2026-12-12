@@ -10,6 +10,9 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { denyUnlessRole } from '../../../src/lib/commander/roleGuard';
+
+const SESSION_FINANCIAL_OVERRIDE_ROLES = ['owner', 'manager', 'floor', 'gm', 'admin', 'dualrate'];
 
 let _supabase = null;
 function getSupabase() {
@@ -68,7 +71,7 @@ export default async function handler(req, res) {
       case 'GET':
         return handleGet(req, res, id);
       case 'PATCH':
-        return handlePatch(req, res, id);
+        return handlePatch(req, res, id, _authResult);
       default:
         return res.status(405).json({
           success: false,
@@ -118,9 +121,20 @@ async function handleGet(req, res, sessionId) {
   }
 }
 
-async function handlePatch(req, res, sessionId) {
+async function handlePatch(req, res, sessionId, staff) {
   try {
     const { action, games_played, total_buyin, comps_earned, notes } = req.body || {};
+    const hasFinancialOrOverrideFields =
+      total_buyin !== undefined ||
+      comps_earned !== undefined ||
+      games_played !== undefined ||
+      action === 'abandon';
+    if (
+      hasFinancialOrOverrideFields &&
+      denyUnlessRole(res, staff, SESSION_FINANCIAL_OVERRIDE_ROLES, 'Modifying Session Financials')
+    ) {
+      return;
+    }
     // 2026-12-10 (security leftovers): these were stored as sent (any type,
     // any size; a negative or text buy-in reached the player's history).
     const statsError = fieldsError(req.body, {

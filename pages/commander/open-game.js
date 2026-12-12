@@ -15,11 +15,12 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Check, ChevronRight, ChevronLeft, Loader2, Play, AlertTriangle,
-  Users, Link2, PhoneCall, CheckSquare, Square, RefreshCw, X,
+  Users, Link2, PhoneCall, CheckSquare, Square, RefreshCw, X, Bookmark, Clock, Trash2,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession, getVenueId } from '../../src/lib/commander/clientAuth';
@@ -89,6 +90,19 @@ export default function OpenGame() {
   // Step 3 Waitlist selection state
   const [selectedWaitlistIds, setSelectedWaitlistIds] = useState([]);
   const [showAnyStakes, setShowAnyStakes] = useState(false);
+
+  // Quick-Open Presets & Recent Games state
+  const [savedPresets, setSavedPresets] = useState([]);
+  const [recentGames, setRecentGames] = useState([]);
+  const [showSavePresetForm, setShowSavePresetForm] = useState(false);
+  const [presetName, setPresetName] = useState('');
+  const [presetMinBuyin, setPresetMinBuyin] = useState('');
+  const [presetMaxBuyin, setPresetMaxBuyin] = useState('');
+  const [presetMaxPlayers, setPresetMaxPlayers] = useState(9);
+  const [presetMustMove, setPresetMustMove] = useState(false);
+  const [savingPreset, setSavingPreset] = useState(false);
+  const [deletingPresetId, setDeletingPresetId] = useState(null);
+  const [appliedPresetMeta, setAppliedPresetMeta] = useState(null);
 
   const openingRef = useRef(false);
   const [opening, setOpening] = useState(false);
@@ -162,6 +176,29 @@ export default function OpenGame() {
   }, [fetchRoomState]);
 
   useCommanderSync(venueId, () => fetchRoomState(), { entities: ['games', 'tables', 'waitlist'] });
+
+  const fetchPresets = useCallback(async (signal) => {
+    if (!venueId) return;
+    try {
+      const opts = signal instanceof AbortSignal ? { signal } : {};
+      const res = await commanderFetch(`/api/commander/floor/presets?kind=open_game&venue_id=${venueId}`, opts);
+      if (!res.ok) return;
+      const json = await res.json().catch(() => null);
+      if (signal?.aborted || !json?.success) return;
+      const d = apiData(json);
+      setSavedPresets(asArray(d.open_game_presets));
+      setRecentGames(asArray(d.recent_games));
+    } catch {
+      // Presets are advisory helpers; never override fail-closed room reads.
+    }
+  }, [venueId]);
+
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const ctrl = new AbortController();
+    fetchPresets(ctrl.signal);
+    return () => ctrl.abort();
+  }, [venueId, fetchPresets]);
 
   // Group configured / fallback game types with live waitlist counts
   const waitlistCountByKey = useMemo(() => {
@@ -319,7 +356,7 @@ export default function OpenGame() {
   const matchedCatalogEntry = selectedGame && catalog.find(c =>
     normalizeCode(c.short_code) === normalizeCode(selectedGame.type) && normalizeStakesKey(c.stakes) === normalizeStakesKey(stakes));
   const gameSeatLimit = Math.min(10, selectedTable?.max_seats || selectedTable?.seats || 9,
-    matchedCatalogEntry?.max_players || selectedGame?.max_players || 10);
+    appliedPresetMeta?.max_players || matchedCatalogEntry?.max_players || selectedGame?.max_players || 10);
 
   // Matching waitlist players for Step 3 (normalized game_type + stakes)
   const matchingWaitlist = useMemo(() => {
@@ -338,7 +375,7 @@ export default function OpenGame() {
   const reviewGame = () => {
     const parent = matchingActiveGames.find(game => !game.is_must_move) || matchingActiveGames[0];
     setParentGameId(parent?.id || '');
-    setLinkMustMove(Boolean(parent));
+    setLinkMustMove(Boolean(parent) && (appliedPresetMeta ? Boolean(appliedPresetMeta.is_must_move || parent) : true));
     setSelectedWaitlistIds(matchingWaitlist.slice(0, gameSeatLimit).map(player => player.id).filter(Boolean));
     setStep(3);
   };
@@ -369,6 +406,7 @@ export default function OpenGame() {
   };
 
   const quickPickInterestList = (item) => {
+    setAppliedPresetMeta(null);
     setSelectedGame({
       type: item.type,
       name: item.name,
@@ -381,6 +419,115 @@ export default function OpenGame() {
     setSelectedStakes(item.stakes);
     setCustomStakes('');
     setStep(2);
+  };
+
+  const applyGamePreset = (item) => {
+    const code = normalizeCode(item.game_type || item.type);
+    const grp = gameGroups.find((g) => g.type === code) || {
+      type: code,
+      name: item.name || code,
+      color: '#1981EC',
+      stakesList: item.stakes ? [item.stakes] : [],
+    };
+    const nextMin = item.min_buyin ?? null;
+    const nextMax = item.max_buyin ?? null;
+    const nextSeats = Number.isInteger(Number(item.max_players)) ? Number(item.max_players) : 9;
+    setSelectedGame({
+      ...grp,
+      min_buyin: nextMin ?? grp.min_buyin ?? null,
+      max_buyin: nextMax ?? grp.max_buyin ?? null,
+      max_players: nextSeats,
+    });
+    const match = (grp.stakesList || []).find((st) => normalizeStakesKey(st) === normalizeStakesKey(item.stakes));
+    if (match) {
+      setSelectedStakes(match);
+      setCustomStakes('');
+    } else {
+      setSelectedStakes(null);
+      setCustomStakes(String(item.stakes || '').trim());
+    }
+    setAppliedPresetMeta({
+      min_buyin: nextMin,
+      max_buyin: nextMax,
+      max_players: nextSeats,
+      is_must_move: Boolean(item.is_must_move),
+    });
+    if (item.is_must_move) setLinkMustMove(true);
+    setShowSavePresetForm(false);
+    setStep(2);
+  };
+
+  const openSavePresetPanel = () => {
+    if (!selectedGame || !stakes) return;
+    setPresetName(`${selectedGame.type} ${stakes}`);
+    setPresetMinBuyin(matchedCatalogEntry?.min_buyin ?? selectedGame.min_buyin ?? '');
+    setPresetMaxBuyin(matchedCatalogEntry?.max_buyin ?? selectedGame.max_buyin ?? '');
+    setPresetMaxPlayers(matchedCatalogEntry?.max_players ?? selectedGame.max_players ?? 9);
+    setPresetMustMove(Boolean(linkMustMove));
+    setShowSavePresetForm(true);
+  };
+
+  const handleSavePreset = async (e) => {
+    e.preventDefault();
+    if (savingPreset || !selectedGame || !stakes || !venueId) return;
+    const cleanName = presetName.trim();
+    if (!cleanName) {
+      setToast({ type: 'error', text: 'Enter A Preset Name Before Saving' });
+      return;
+    }
+    setSavingPreset(true);
+    try {
+      const res = await commanderFetch('/api/commander/floor/presets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          kind: 'open_game',
+          name: cleanName,
+          game_type: selectedGame.type,
+          stakes,
+          min_buyin: presetMinBuyin === '' ? null : Number(presetMinBuyin),
+          max_buyin: presetMaxBuyin === '' ? null : Number(presetMaxBuyin),
+          max_players: Number(presetMaxPlayers) || 9,
+          is_must_move: Boolean(presetMustMove),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setToast({ type: 'error', text: extractError(json, 'Could Not Save Game Preset') });
+        return;
+      }
+      const d = apiData(json);
+      setSavedPresets(asArray(d.open_game_presets));
+      setShowSavePresetForm(false);
+      setToast({ type: 'success', text: `Saved Preset "${cleanName}"` });
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Save Game Preset. Please Try Again.' });
+    } finally {
+      setSavingPreset(false);
+    }
+  };
+
+  const handleDeletePreset = async (presetId, name) => {
+    if (!presetId || deletingPresetId) return;
+    setDeletingPresetId(presetId);
+    try {
+      const res = await commanderFetch(`/api/commander/floor/presets?kind=open_game&id=${encodeURIComponent(presetId)}&venue_id=${venueId}`, {
+        method: 'DELETE',
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setToast({ type: 'error', text: extractError(json, 'Could Not Delete Game Preset') });
+        return;
+      }
+      const d = apiData(json);
+      setSavedPresets(asArray(d.open_game_presets));
+      setToast({ type: 'success', text: `Removed Preset "${name}"` });
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Delete Game Preset. Please Try Again.' });
+    } finally {
+      setDeletingPresetId(null);
+    }
   };
 
   // A game and stakes whose waitlist reached the room threshold: suggest another table (staff confirm).
@@ -424,8 +571,8 @@ export default function OpenGame() {
           table_id: selectedTable.id,
           game_type: gameTypeLower,
           stakes,
-          min_buyin: matchedCatalogEntry?.min_buyin || selectedGame.min_buyin || null,
-          max_buyin: matchedCatalogEntry?.max_buyin || selectedGame.max_buyin || null,
+          min_buyin: appliedPresetMeta?.min_buyin ?? matchedCatalogEntry?.min_buyin ?? selectedGame.min_buyin ?? null,
+          max_buyin: appliedPresetMeta?.max_buyin ?? matchedCatalogEntry?.max_buyin ?? selectedGame.max_buyin ?? null,
           max_players: gameSeatLimit,
           is_must_move: Boolean(linkMustMove && parentGameId),
           parent_game_id: linkMustMove && parentGameId ? parentGameId : null,
@@ -578,6 +725,82 @@ export default function OpenGame() {
           {!loadError && step === 1 && (
             <>
               <InterestTriggerBanner onGameLaunched={() => fetchRoomState()} />
+
+              {/* Quick-Open Presets & Recent Games Bar */}
+              {(savedPresets.length > 0 || recentGames.length > 0) && (
+                <SatinPanel
+                  as="section"
+                  depth="raised"
+                  aria-label="Quick-Open Presets And Recent Games"
+                  data-quick-open-presets=""
+                  className="rounded-2xl border border-[#445E77] p-4 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Bookmark className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+                      <h2 className="text-sm font-bold text-white">Quick-Open Presets &amp; Recent Games</h2>
+                    </div>
+                    <span className="text-xs font-semibold text-[#86DAFF]">One-Tap Prefill To Table Selection</span>
+                  </div>
+
+                  {savedPresets.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-[#9FB3C8]">Saved Room Presets</p>
+                      <div className="flex flex-wrap gap-2">
+                        {savedPresets.map((preset) => (
+                          <div key={preset.id} className="inline-flex items-center gap-1">
+                            <SatinButton
+                              variant="secondary"
+                              onClick={() => applyGamePreset(preset)}
+                              style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}
+                            >
+                              <span>{preset.name}</span>
+                              <span className="text-xs font-semibold text-[#86DAFF]">
+                                {preset.game_type} {preset.stakes}
+                              </span>
+                              {(preset.min_buyin || preset.max_buyin) && (
+                                <span className="text-xs text-[#BDD0E2]">
+                                  ${preset.min_buyin ?? 0}{preset.max_buyin ? `-$${preset.max_buyin}` : '+'}
+                                </span>
+                              )}
+                            </SatinButton>
+                            <SatinButton
+                              variant="ghost"
+                              disabled={deletingPresetId === preset.id}
+                              onClick={() => handleDeletePreset(preset.id, preset.name)}
+                              aria-label={`Delete Preset ${preset.name}`}
+                              style={{ minWidth: 44, minHeight: 44, padding: 0 }}
+                            >
+                              <Trash2 className="w-4 h-4 text-[#9FB3C8]" aria-hidden="true" />
+                            </SatinButton>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {recentGames.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#9FB3C8]">
+                        <Clock className="w-3.5 h-3.5 text-[#5AA9FF]" aria-hidden="true" />
+                        Recently Opened Games
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {recentGames.map((recent) => (
+                          <SatinChip
+                            key={recent.key}
+                            onClick={() => applyGamePreset(recent)}
+                            style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700 }}
+                          >
+                            <span>{recent.game_type} {recent.stakes}</span>
+                            <span className="text-[#86DAFF]">{recent.max_players || 9}-Max</span>
+                          </SatinChip>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </SatinPanel>
+              )}
               {tableSuggestions.length > 0 && (
                 <section aria-label="Open Table Suggestions" className="bg-[#0A1829] border border-[#22D3EE]/60 rounded-2xl p-4 space-y-2">
                   <h2 className="text-sm font-bold text-[#22D3EE]">Suggested By The Waitlist</h2>
@@ -647,7 +870,7 @@ export default function OpenGame() {
                         key={game.type}
                         aria-pressed={isSelected}
                         type="button"
-                        onClick={() => { setSelectedGame(game); setSelectedStakes(game.stakesList?.length === 1 ? game.stakesList[0] : null); setCustomStakes(''); }}
+                        onClick={() => { setAppliedPresetMeta(null); setSelectedGame(game); setSelectedStakes(game.stakesList?.length === 1 ? game.stakesList[0] : null); setCustomStakes(''); }}
                         className="w-full px-4 py-3.5 rounded-xl text-left flex items-center justify-between gap-3 border-2 transition-colors bg-[#0A1829]"
                         style={isSelected
                           ? { borderColor: game.color, backgroundColor: `${game.color}18` }
@@ -711,13 +934,116 @@ export default function OpenGame() {
               )}
 
               {selectedGame && stakes && (
-                <button
-                  type="button"
-                  onClick={() => setStep(2)}
-                  className="w-full py-4 min-h-[52px] rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8]"
-                >
-                  Choose Table <ChevronRight className="w-5 h-5" />
-                </button>
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setStep(2)}
+                      className="flex-1 py-4 min-h-[52px] rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8]"
+                    >
+                      Choose Table <ChevronRight className="w-5 h-5" />
+                    </button>
+                    <SatinButton
+                      variant="secondary"
+                      onClick={openSavePresetPanel}
+                      style={{ minHeight: 52, padding: '0 16px', gap: 6, fontSize: 13, fontWeight: 700, color: '#86DAFF' }}
+                    >
+                      <Bookmark className="w-4 h-4" aria-hidden="true" /> Save As Preset
+                    </SatinButton>
+                  </div>
+
+                  {showSavePresetForm && (
+                    <SatinPanel depth="inset" className="rounded-2xl border border-[#445E77] p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-sm font-bold text-white">Save Quick-Open Preset</h3>
+                        <SatinButton
+                          variant="ghost"
+                          onClick={() => setShowSavePresetForm(false)}
+                          aria-label="Close Save Preset Form"
+                          style={{ minWidth: 44, minHeight: 44, padding: 0 }}
+                        >
+                          <X className="w-4 h-4 text-[#BDD0E2]" aria-hidden="true" />
+                        </SatinButton>
+                      </div>
+                      <form onSubmit={handleSavePreset} className="space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <label className="flex flex-col text-xs font-semibold text-[#BDD0E2] gap-1">
+                            Preset Name
+                            <input
+                              type="text"
+                              maxLength={80}
+                              required
+                              value={presetName}
+                              onChange={(e) => setPresetName(e.target.value)}
+                              placeholder="Friday Night $2/$5 NLH"
+                              className="min-h-11 rounded-xl border border-[#445E77] bg-[#040D18] px-3 text-sm text-white"
+                            />
+                          </label>
+                          <label className="flex flex-col text-xs font-semibold text-[#BDD0E2] gap-1">
+                            Max Seats
+                            <select
+                              value={presetMaxPlayers}
+                              onChange={(e) => setPresetMaxPlayers(Number(e.target.value))}
+                              className="min-h-11 rounded-xl border border-[#445E77] bg-[#040D18] px-3 text-sm text-white"
+                            >
+                              {[6, 7, 8, 9, 10].map((n) => (
+                                <option key={n} value={n}>{n} Seats</option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="flex flex-col text-xs font-semibold text-[#BDD0E2] gap-1">
+                            Min Buy-In (Optional)
+                            <input
+                              type="number"
+                              min="0"
+                              value={presetMinBuyin}
+                              onChange={(e) => setPresetMinBuyin(e.target.value)}
+                              placeholder="100"
+                              className="min-h-11 rounded-xl border border-[#445E77] bg-[#040D18] px-3 text-sm text-white"
+                            />
+                          </label>
+                          <label className="flex flex-col text-xs font-semibold text-[#BDD0E2] gap-1">
+                            Max Buy-In (Optional)
+                            <input
+                              type="number"
+                              min="0"
+                              value={presetMaxBuyin}
+                              onChange={(e) => setPresetMaxBuyin(e.target.value)}
+                              placeholder="500"
+                              className="min-h-11 rounded-xl border border-[#445E77] bg-[#040D18] px-3 text-sm text-white"
+                            />
+                          </label>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <SatinChip
+                            selected={presetMustMove}
+                            onClick={() => setPresetMustMove((v) => !v)}
+                            style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}
+                          >
+                            {presetMustMove ? 'Must-Move Default On' : 'Must-Move Default Off'}
+                          </SatinChip>
+                          <div className="flex items-center gap-2">
+                            <SatinButton
+                              variant="secondary"
+                              onClick={() => setShowSavePresetForm(false)}
+                              style={{ minHeight: 44, padding: '0 14px', fontSize: 13, fontWeight: 600 }}
+                            >
+                              Cancel
+                            </SatinButton>
+                            <SatinButton
+                              type="submit"
+                              variant="primary"
+                              disabled={savingPreset}
+                              style={{ minHeight: 44, padding: '0 18px', fontSize: 13, fontWeight: 700 }}
+                            >
+                              {savingPreset ? 'Saving...' : 'Save Preset'}
+                            </SatinButton>
+                          </div>
+                        </div>
+                      </form>
+                    </SatinPanel>
+                  )}
+                </div>
               )}
             </>
           )}
