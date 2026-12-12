@@ -16,10 +16,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, Timer, Plus, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Users, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand } from 'lucide-react';
+import { AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, ShieldOff, Timer, Plus, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Users, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand, Radio, Wifi, WifiOff, MessageSquare } from 'lucide-react';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { startNfcScan, isWebNfcSupported, parseCardPayload } from '../../../src/lib/commander/nfcReader';
-import useWakeLock from '../../../src/hooks/useWakeLock';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffSession, getVenueId } from '../../../src/lib/commander/clientAuth';
@@ -28,9 +27,21 @@ import { resilientWrite } from '../../../src/lib/commander/resilientWrite';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinDialog } from '../../../src/components/commander/shared/Satin';
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 import RoomAnnouncementBanner from '../../../src/components/commander/shared/RoomAnnouncementBanner';
+import { clearDeviceCredential, getDeviceCredential } from '../../../src/lib/commander/deviceCredentialClient';
+import {
+  useTabletBatteryTelemetry,
+  useTabletPingAlert,
+  useTabletRevocationGuard,
+  useScreenWakeLock,
+  useTabletOnlineStatus,
+  appendBatteryQueryParams,
+  buildBatteryHeaders,
+  createGuardedTabletFetch,
+} from '../../../src/lib/commander/tabletDeviceHooks';
 
 const TIER_COLORS = { standard: '#BDD0E2', gold: '#22D3EE', platinum: '#A9BDD1', vip: '#5AA9FF' };
 
@@ -86,6 +97,7 @@ export default function DealerTablet() {
   useEffect(() => { busEmit.sessionStart('commander-dealer-tableNumber'); }, []);
   const router = useRouter();
   const { tableNumber } = router.query;
+  const isPreview = router.query.preview === '1';
   const { clubName } = useClubBranding();
   const [table, setTable] = useState(null);
   const [seatedPlayers, setSeatedPlayers] = useState([]);
@@ -151,6 +163,10 @@ export default function DealerTablet() {
   const [pickupCallSeat, setPickupCallSeat] = useState(null);
   const [h4hState, setH4hState] = useState(null);
   const [h4hBusy, setH4hBusy] = useState(false);
+  const [tabletPingAt, setTabletPingAt] = useState(null);
+  const [activeDirectives, setActiveDirectives] = useState([]);
+  const [ackedDirectiveIds, setAckedDirectiveIds] = useState({});
+  const [ackingDirectiveId, setAckingDirectiveId] = useState(null);
 
   // Staff session token for write operations (x-staff-session header)
 
@@ -286,6 +302,142 @@ export default function DealerTablet() {
   const [venueId] = useState(() => getVenueId());
   const effectiveVenueId = table?.venue_id || venueId || '';
 
+  // Wave 3: Tablet battery telemetry, ping alert, revocation guard, wake lock & offline sync strip
+  const { batteryPct, isCharging } = useTabletBatteryTelemetry();
+  const batteryRef = useRef({ batteryPct: null, isCharging: null });
+  batteryRef.current = { batteryPct, isCharging };
+
+  const {
+    revokedState,
+    inspectResponse: inspectRevocation,
+    clearRevokedState,
+  } = useTabletRevocationGuard({ tableNumber, venueId: effectiveVenueId });
+  const inspectRevocationRef = useRef(inspectRevocation);
+  inspectRevocationRef.current = inspectRevocation;
+
+  const { pingActive, dismissPing } = useTabletPingAlert(isPreview ? null : tabletPingAt);
+  useScreenWakeLock(!isPreview);
+
+  const fetchTabletSync = useCallback(async (signal) => {
+    if (!router.isReady || !tableNumber) return;
+    try {
+      const vid = table?.venue_id || venueId || '';
+      const baseUrl = `/api/commander/dealer/tablet-data?table=${encodeURIComponent(tableNumber)}${vid ? `&venue_id=${encodeURIComponent(vid)}` : ''}${isPreview ? '&preview=1' : ''}`;
+      const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
+      const hasDeviceCred = !isPreview && Boolean(getDeviceCredential(vid, tableNumber));
+
+      let res;
+      if (hasDeviceCred) {
+        const url = appendBatteryQueryParams(baseUrl, batteryRef.current);
+        const batteryHeaders = buildBatteryHeaders(batteryRef.current);
+        const guardedFetch = createGuardedTabletFetch({
+          venueId: vid,
+          tableNumber,
+          onRevoked: (status, json, sentToken) => inspectRevocationRef.current(status, json, sentToken),
+        });
+        res = await guardedFetch(url, { ...fetchOpts, headers: batteryHeaders });
+      } else {
+        const url = isPreview ? baseUrl : appendBatteryQueryParams(baseUrl, batteryRef.current);
+        const batteryHeaders = isPreview ? {} : buildBatteryHeaders(batteryRef.current);
+        res = await commanderFetch(url, { ...fetchOpts, headers: batteryHeaders });
+      }
+
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        if (!isPreview && !hasDeviceCred && (res.status === 401 || res.status === 403)) {
+          inspectRevocationRef.current(res.status, json, null);
+        }
+        return;
+      }
+      const d = apiData(json);
+      clearRevokedState();
+      setTabletPingAt(d.ping_requested_at || null);
+      setActiveDirectives(asArray(d.active_directives));
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.warn('[dealer/[tableNumber]] tablet sync warning:', err?.message || err);
+      }
+    }
+  }, [router.isReady, tableNumber, table?.venue_id, venueId, isPreview, clearRevokedState]);
+
+  useEffect(() => {
+    if (!router.isReady || !tableNumber) return undefined;
+    const ctrl = new AbortController();
+    fetchTabletSync(ctrl.signal);
+    const poll = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchTabletSync(ctrl.signal);
+    }, 15000);
+    return () => {
+      ctrl.abort();
+      clearInterval(poll);
+    };
+  }, [router.isReady, tableNumber, fetchTabletSync]);
+
+  const { isOnline, justReconnected } = useTabletOnlineStatus({
+    onReconnect: () => {
+      fetchTable();
+      fetchTabletSync();
+      if (!isPreview) {
+        import('../../../src/lib/commander/offlineQueue')
+          .then((mod) => mod.flushOfflineQueue?.())
+          .catch(() => {});
+      }
+    },
+  });
+
+  const acknowledgeDirective = useCallback(async (directive) => {
+    if (isPreview || !directive?.id || ackingDirectiveId === directive.id) return;
+    const parsedTable = parseInt(tableNumber, 10);
+    if (!Number.isInteger(parsedTable) || parsedTable < 1) return;
+    const dirId = directive.id;
+    setAckingDirectiveId(dirId);
+    setAckedDirectiveIds((prev) => ({ ...prev, [dirId]: true }));
+    try {
+      const vid = table?.venue_id || venueId || '';
+      const hasDeviceCred = Boolean(getDeviceCredential(vid, tableNumber));
+      const fetcher = hasDeviceCred
+        ? createGuardedTabletFetch({
+          venueId: vid,
+          tableNumber,
+          onRevoked: (status, json, sentToken) => inspectRevocationRef.current(status, json, sentToken),
+        })
+        : commanderFetch;
+      const res = await fetcher('/api/commander/floor/directives', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'acknowledge',
+          directive_id: dirId,
+          table_number: parsedTable,
+          venue_id: vid || undefined,
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setAckedDirectiveIds((prev) => {
+          const next = { ...prev };
+          delete next[dirId];
+          return next;
+        });
+        setToast({ type: 'error', text: apiMessage(json, 'Could Not Acknowledge Directive') });
+        return;
+      }
+      setActiveDirectives((prev) => prev.filter((item) => item.id !== dirId));
+      setToast({ type: 'success', text: 'Floor Directive Acknowledged' });
+      broadcastChange('tables');
+    } catch {
+      setAckedDirectiveIds((prev) => {
+        const next = { ...prev };
+        delete next[dirId];
+        return next;
+      });
+      setToast({ type: 'error', text: 'Network Error - Try Again' });
+    } finally {
+      setAckingDirectiveId(null);
+    }
+  }, [isPreview, ackingDirectiveId, tableNumber, table?.venue_id, venueId]);
+
   const seatTimerStorageKey = tableNumber
     ? `commander_seat_timers_${effectiveVenueId || 'default'}_t${tableNumber}`
     : '';
@@ -350,6 +502,7 @@ export default function DealerTablet() {
     effectiveVenueId,
     () => {
       fetchTable();
+      fetchTabletSync();
       reloadLocalSeatTimers();
       reloadLocalHouseRules();
     },
@@ -359,11 +512,9 @@ export default function DealerTablet() {
     }
   );
 
-  // Keep screen awake - this is a dealer tablet mounted at the table
-  useWakeLock();
-
   // Escape closes the topmost dialog (QA wave 2 A18).
   useEscapeToClose([
+    [pingActive, dismissPing],
     [restoreConfirm, () => setRestoreConfirm(null)],
     [tdNotice, () => setTdNotice(null)],
     [confirmRemoveAll, () => setConfirmRemoveAll(false)],
@@ -1350,6 +1501,7 @@ export default function DealerTablet() {
 
   const maxSeats = table?.max_seats || 9;
   const seatPositions = getSeatPositions(maxSeats);
+  const visibleDirectives = activeDirectives.filter((d) => d && d.id && !ackedDirectiveIds[d.id]);
   const lowTimePlayers = displayPlayers.filter(p => p.time_remaining !== null && p.time_remaining > 0 && p.time_remaining <= 900);
   const expiredSeatTimers = Object.entries(seatTimers)
     .map(([seatKey, info]) => {
@@ -1370,6 +1522,7 @@ export default function DealerTablet() {
       <InlineStyle css={`
         @keyframes pulse-warn { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
         .time-warn { animation: pulse-warn 1.5s ease-in-out infinite; }
+        @keyframes ping-flash { 0%, 100% { border-color: #22D3EE; box-shadow: 0 0 0 0 rgba(34,211,238,0.35); } 50% { border-color: #86DAFF; box-shadow: 0 0 42px 8px rgba(34,211,238,0.75); } }
       `} />
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col">
         {/* Header */}
@@ -1413,8 +1566,75 @@ export default function DealerTablet() {
         </div>
 
 
+        {/* Persistent Offline / Reconnected Status Strip */}
+        {(!isOnline || justReconnected) && (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="dealer-connection-strip"
+            className={`px-4 py-2 border-b-2 flex items-center justify-center gap-2 text-xs font-extrabold flex-shrink-0 ${
+              !isOnline
+                ? 'bg-[#EF4444]/20 border-[#EF4444] text-[#FCA5A5]'
+                : 'bg-[#5AA9FF]/20 border-[#5AA9FF] text-[#86DAFF]'
+            }`}
+          >
+            {!isOnline ? <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" /> : <Wifi className="w-4 h-4 shrink-0" aria-hidden="true" />}
+            <span>{!isOnline ? 'Offline - Queued Actions Will Sync' : 'Reconnected - Syncing Table'}</span>
+          </div>
+        )}
+
         {/* Room announcements published to TVs, Kiosk & Dealer Tablets (QA wave 2 A23) */}
         {effectiveVenueId && <RoomAnnouncementBanner venueId={effectiveVenueId} compact />}
+
+        {/* Floor-To-Table Directives Banner */}
+        {visibleDirectives.length > 0 && (
+          <div
+            role="region"
+            aria-label="Floor Directives"
+            data-testid="dealer-directive-banner"
+            className="bg-[#0A1829] border-b-2 border-[#22D3EE] px-4 py-2.5 space-y-2 flex-shrink-0"
+          >
+            {visibleDirectives.map((dir) => {
+              const isUrgent = dir.priority === 'urgent';
+              const sentTime = dir.created_at
+                ? new Date(dir.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+                : '';
+              return (
+                <div
+                  key={dir.id}
+                  className={`rounded-xl border-2 px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap ${
+                    isUrgent
+                      ? 'bg-[#EF4444]/15 border-[#EF4444]'
+                      : 'bg-[#22D3EE]/12 border-[#22D3EE]'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap mb-0.5">
+                      <MessageSquare className={`w-4 h-4 shrink-0 ${isUrgent ? 'text-[#FCA5A5]' : 'text-[#22D3EE]'}`} aria-hidden="true" />
+                      <span className={`text-[11px] font-extrabold uppercase tracking-wider ${isUrgent ? 'text-[#FCA5A5]' : 'text-[#22D3EE]'}`}>
+                        {isUrgent ? 'Urgent Floor Directive' : 'Floor Directive'}
+                      </span>
+                      <span className="text-[11px] font-semibold text-[#BDD0E2]">
+                        {dir.sent_by_name || 'Floor Staff'}{sentTime ? ` · ${sentTime}` : ''}
+                      </span>
+                    </div>
+                    <p className="text-sm font-extrabold text-[#F2F7FF] leading-snug">{dir.message}</p>
+                  </div>
+                  <SatinButton
+                    variant={isUrgent ? 'danger' : 'primary'}
+                    size="md"
+                    disabled={isPreview || ackingDirectiveId === dir.id}
+                    onClick={() => acknowledgeDirective(dir)}
+                    style={{ minHeight: 44, minWidth: 108 }}
+                  >
+                    <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                    {ackingDirectiveId === dir.id ? 'Sending...' : 'Got It'}
+                  </SatinButton>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* Screen Lock Overlay */}
         {loadError && !table && (
@@ -2601,6 +2821,75 @@ export default function DealerTablet() {
               </div>
             </div>
           </div>
+        )}
+        {/* FLASHING PING IDENTIFY MODAL */}
+        {pingActive && !isPreview && (
+          <SatinDialog
+            id="dealer-tablet-ping"
+            open
+            onDismiss={dismissPing}
+            label={`Identify This Tablet - Table ${tableNumber}`}
+            tone="info"
+            sheetClassName="w-full max-w-md rounded-2xl border-4 border-[#22D3EE] p-7 text-center space-y-4"
+            style={{ background: '#0A1829', animation: 'ping-flash 0.9s ease-in-out infinite' }}
+          >
+            <div data-testid="dealer-ping-modal" className="space-y-4">
+              <Radio className="w-14 h-14 text-[#22D3EE] mx-auto" aria-hidden="true" />
+              <h2 className="text-2xl font-black text-[#F2F7FF]">
+                Identify This Tablet - Table {tableNumber}
+              </h2>
+              <p className="text-sm font-semibold text-[#BDD0E2]">
+                Floor Staff Pinged This Device From Table Tablets.
+              </p>
+              <SatinButton
+                variant="primary"
+                size="lg"
+                onClick={dismissPing}
+                style={{ minHeight: 52, width: '100%' }}
+              >
+                Dismiss Ping
+              </SatinButton>
+            </div>
+          </SatinDialog>
+        )}
+
+        {/* REVOKED / REASSIGNED RECOVERY SCREEN */}
+        {revokedState.revoked && !isPreview && (
+          <SatinDialog
+            id="dealer-tablet-revoked"
+            open
+            label="This Tablet Was Revoked Or Reassigned"
+            tone="danger"
+            sheetClassName="w-full max-w-md rounded-2xl border-2 border-[#EF4444] p-7 text-center space-y-4"
+            style={{ background: '#0A1829' }}
+          >
+            <div data-testid="dealer-revoked-screen" className="space-y-4">
+              <ShieldOff className="w-12 h-12 text-[#FCA5A5] mx-auto" aria-hidden="true" />
+              <h2 className="text-xl font-black text-[#F2F7FF]">
+                This Tablet Was Revoked Or Reassigned
+              </h2>
+              <p className="text-sm text-[#BDD0E2] leading-relaxed">
+                {revokedState.reason || 'This Tablet Credential Is No Longer Valid For This Table.'}
+              </p>
+              {revokedState.reassignedToTable && (
+                <div className="inline-block px-3.5 py-1.5 rounded-full bg-[#22D3EE]/15 border border-[#22D3EE] text-[#86DAFF] text-xs font-extrabold">
+                  Reassigned To Table {revokedState.reassignedToTable}
+                </div>
+              )}
+              <SatinButton
+                variant="primary"
+                size="lg"
+                onClick={() => {
+                  clearDeviceCredential(effectiveVenueId, tableNumber);
+                  clearRevokedState();
+                  router.push('/commander/table-tablets').catch(() => {});
+                }}
+                style={{ minHeight: 48, width: '100%' }}
+              >
+                Re-Pair Tablet
+              </SatinButton>
+            </div>
+          </SatinDialog>
         )}
       </div>
     

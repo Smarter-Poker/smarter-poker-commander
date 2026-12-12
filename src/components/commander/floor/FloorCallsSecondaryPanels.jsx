@@ -12,7 +12,7 @@
 import CommanderMetricCard from '../shared/CommanderMetricCard';
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
 import {
-  Bell, CheckCircle2, Clock, ArrowRight, X, Loader2, Download, Timer, BookOpen, Coins,
+  Bell, CheckCircle2, Clock, ArrowRight, X, Loader2, Download, Timer, BookOpen, Coins, UserCheck, AlertTriangle,
 } from 'lucide-react';
 import { floorCallCodeForLabel } from '../../../lib/commander/floorCallCategories';
 import { downloadCsv } from '../../../lib/commander/reportExport';
@@ -33,10 +33,28 @@ function formatMoney(amount) {
   return `$${n.toLocaleString('en-US', { minimumFractionDigits: n % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 })}`;
 }
 
-function SecondaryFillStepper({ call, busy, onAdvance }) {
+function formatCompactDuration(seconds) {
+  if (seconds === null || seconds === undefined || !Number.isFinite(Number(seconds))) return '';
+  const total = Math.max(0, Math.round(Number(seconds)));
+  if (total < 60) return `${total}s`;
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}m ${s < 10 ? '0' : ''}${s}s`;
+}
+
+function SecondaryFillStepper({
+  call,
+  busy,
+  assignBusy = false,
+  availableRunners = [],
+  onAdvance,
+  onAssignRunner,
+}) {
   const fillStatus = call?.fill_status || { stage: 'requested' };
   const activeIdx = Math.max(0, FILL_STEPS.findIndex((s) => s.key === fillStatus.stage));
   const currentStep = FILL_STEPS[activeIdx] || FILL_STEPS[0];
+  const isDelivered = fillStatus.stage === 'delivered';
+  const currentRunnerId = fillStatus.runner_id || '';
 
   return (
     <SatinPanel depth="inset" style={{ marginTop: 10, padding: '10px 12px', borderRadius: 10 }}>
@@ -53,6 +71,55 @@ function SecondaryFillStepper({ call, busy, onAdvance }) {
           </span>
         )}
       </div>
+
+      {!isDelivered && onAssignRunner && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+          <label
+            htmlFor={`assign-runner-${call.id}`}
+            style={{ fontSize: 12, fontWeight: 700, color: '#9FB3C8', display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}
+          >
+            <UserCheck size={13} color="#22D3EE" aria-hidden="true" />
+            Assign Runner
+          </label>
+          <select
+            id={`assign-runner-${call.id}`}
+            aria-label={`Assign Runner For Table ${call.table_number}`}
+            value={currentRunnerId}
+            disabled={assignBusy || busy}
+            onChange={(e) => {
+              const selectedId = e.target.value;
+              if (!selectedId) return;
+              const match = availableRunners.find((r) => String(r.id) === String(selectedId));
+              onAssignRunner(call, selectedId, match?.display_name || '');
+            }}
+            style={{
+              flex: 1,
+              minWidth: 170,
+              minHeight: 44,
+              padding: '8px 12px',
+              borderRadius: 10,
+              fontSize: 13,
+              fontWeight: 600,
+              background: '#040D18',
+              color: '#F2F7FF',
+              border: '1px solid #2A4560',
+              outline: 'none',
+            }}
+          >
+            <option value="">
+              {fillStatus.runner_name ? `Current: ${fillStatus.runner_name}` : 'Select Runner...'}
+            </option>
+            {availableRunners.map((runner) => (
+              <option key={runner.id} value={runner.id}>
+                {runner.display_name}{runner.clocked_in ? ' (On Shift)' : ''}
+              </option>
+            ))}
+          </select>
+          {assignBusy && (
+            <Loader2 size={16} color="#22D3EE" style={{ animation: 'spin 1s linear infinite', flexShrink: 0 }} aria-hidden="true" />
+          )}
+        </div>
+      )}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6, marginBottom: currentStep.nextStage ? 8 : 0 }}>
         {FILL_STEPS.map((step, idx) => {
@@ -82,7 +149,7 @@ function SecondaryFillStepper({ call, busy, onAdvance }) {
         <SatinButton
           variant="primary"
           size="sm"
-          disabled={busy}
+          disabled={busy || assignBusy}
           onClick={() => onAdvance(call, currentStep.nextStage)}
           style={{ width: '100%', minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 13, fontWeight: 700 }}
         >
@@ -100,10 +167,14 @@ export default function FloorCallsSecondaryPanels(props) {
   if (mode === 'runner') {
     const {
       runnerCalls = [],
+      runnerWorkload = [],
+      availableRunners = [],
+      runnerSlaMinutes = 5,
       staff,
       now,
       actionLoadingId,
       fillLoadingId,
+      assignLoadingId,
       priorityConfig,
       statusConfig,
       reasonCfg,
@@ -114,31 +185,95 @@ export default function FloorCallsSecondaryPanels(props) {
       onMarkDelivered,
       onCancelCall,
       onAdvanceFill,
+      onAssignRunner,
     } = props;
+
+    const slaMinutes = Number.isInteger(Number(runnerSlaMinutes)) && Number(runnerSlaMinutes) >= 1
+      ? Number(runnerSlaMinutes)
+      : 5;
+    const slaCritSec = slaMinutes * 60;
+    const slaWarnSec = Math.max(60, Math.min(SLA_WARN_SEC, Math.floor(slaCritSec * 0.6)));
+
+    const workloadStrip = Array.isArray(runnerWorkload) && runnerWorkload.length > 0 ? (
+      <SatinPanel
+        depth="inset"
+        aria-label="Runner Workload Summary"
+        style={{
+          borderRadius: 12,
+          padding: '10px 12px',
+          marginBottom: 10,
+          border: '1px solid #2A4560',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 12, fontWeight: 800, color: '#86DAFF', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+            Runner Workload Today
+          </span>
+          <span style={{ fontSize: 12, fontWeight: 600, color: '#9FB3C8' }}>
+            SLA Target: {slaMinutes} Min
+          </span>
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {runnerWorkload.map((entry) => {
+            const hasOverdue = Number(entry.overdue_count) > 0;
+            const avgText = entry.avg_delivery_seconds != null ? formatCompactDuration(entry.avg_delivery_seconds) : '';
+            return (
+              <div
+                key={entry.runner_id || entry.runner_name}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '6px 10px',
+                  borderRadius: 999,
+                  fontSize: 12,
+                  fontWeight: 700,
+                  background: hasOverdue ? 'rgba(239,68,68,0.16)' : '#0A1829',
+                  color: hasOverdue ? '#FCA5A5' : '#F2F7FF',
+                  border: `1px solid ${hasOverdue ? 'rgba(239,68,68,0.55)' : entry.active_fills > 0 ? 'rgba(34,211,238,0.5)' : '#2A4560'}`,
+                }}
+              >
+                {hasOverdue && <AlertTriangle size={13} color="#EF4444" aria-hidden="true" />}
+                <span>
+                  {entry.runner_name}: {entry.active_fills} Active
+                  {avgText ? ` · Avg ${avgText}` : ''}
+                  {entry.completed_today > 0 ? ` · ${entry.completed_today} Done` : ''}
+                  {hasOverdue ? ` · ${entry.overdue_count} Overdue` : ''}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </SatinPanel>
+    ) : null;
 
     if (runnerCalls.length === 0) {
       return (
-        <div style={{ padding: '60px 0', textAlign: 'center' }}>
-          <div style={{ width: 64, height: 64, borderRadius: 32, background: 'rgba(34,211,238,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
-            <CheckCircle2 size={28} color="#22D3EE" />
+        <div>
+          {workloadStrip}
+          <div style={{ padding: '60px 0', textAlign: 'center' }}>
+            <div style={{ width: 64, height: 64, borderRadius: 32, background: 'rgba(34,211,238,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
+              <CheckCircle2 size={28} color="#22D3EE" />
+            </div>
+            <p style={{ fontSize: 18, fontWeight: 700, color: '#fff', margin: '0 0 4px' }}>Runner Queue Clear</p>
+            <p style={{ fontSize: 13, color: '#9FB3C8', margin: 0 }}>No Pending Food, Chip Fill, Or Buy-In Orders</p>
           </div>
-          <p style={{ fontSize: 18, fontWeight: 700, color: '#fff', margin: '0 0 4px' }}>Runner Queue Clear</p>
-          <p style={{ fontSize: 13, color: '#9FB3C8', margin: 0 }}>No Pending Food, Chip Fill, Or Buy-In Orders</p>
         </div>
       );
     }
 
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {workloadStrip}
         {runnerCalls.map((call) => {
           const pCfg = priorityConfig[call.priority] || priorityConfig.normal;
           const sCfg = statusConfig[call.status] || statusConfig.pending;
           const rCfg = reasonCfg(call.reason);
           const StatusIcon = sCfg.icon;
           const ReasonIcon = rCfg.icon;
-          const waitSec = elapsedSeconds(call.created_at, now);
-          const isSlaCrit = waitSec >= SLA_CRIT_SEC;
-          const isSlaWarn = !isSlaCrit && waitSec >= SLA_WARN_SEC;
+          const waitSec = elapsedSeconds(call.fill_status?.created_at || call.created_at, now);
+          const isSlaCrit = waitSec >= slaCritSec;
+          const isSlaWarn = !isSlaCrit && waitSec >= slaWarnSec;
           const claimedByOther = call.responded_by && !(call.claimed_by_me ?? String(call.responded_by) === String(staff?.id || staff?.user_id || staff?.linked_user_id));
           const isBusy = actionLoadingId === call.id || Boolean(claimedByOther);
           const responderName = getResponderDisplay(call);
@@ -170,7 +305,7 @@ export default function FloorCallsSecondaryPanels(props) {
                         fontSize: 12, fontWeight: 700, padding: '3px 8px', borderRadius: 6,
                         background: 'rgba(239,68,68,0.2)', color: '#EF4444', border: '1px solid rgba(239,68,68,0.5)',
                       }}>
-                        SLA Over 5m
+                        SLA Over {slaMinutes}m
                       </span>
                     )}
                     {isSlaWarn && (
@@ -178,7 +313,7 @@ export default function FloorCallsSecondaryPanels(props) {
                         fontSize: 12, fontWeight: 700, padding: '3px 8px', borderRadius: 6,
                         background: 'rgba(34,211,238,0.16)', color: '#22D3EE', border: '1px solid rgba(34,211,238,0.45)',
                       }}>
-                        SLA Over 3m
+                        SLA Approaching
                       </span>
                     )}
                   </div>
@@ -220,11 +355,14 @@ export default function FloorCallsSecondaryPanels(props) {
                   )}
                 </div>
 
-                {(call.reason === 'chip_fill' || call.fill_status) && (
+                {(call.reason === 'chip_fill' || call.reason === 'buyin' || call.fill_status) && (
                   <SecondaryFillStepper
                     call={call}
                     busy={fillLoadingId === call.id}
+                    assignBusy={assignLoadingId === call.id}
+                    availableRunners={availableRunners}
                     onAdvance={onAdvanceFill}
+                    onAssignRunner={onAssignRunner}
                   />
                 )}
               </div>

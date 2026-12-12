@@ -33,6 +33,12 @@ const TablesSecondaryDrawers = dynamic(() => import('../../src/components/comman
 const TableDemandAdvisorPanel = dynamic(() => import('../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
 // Suggestions and Needs Attention deep links, after first paint (one loader for both).
 const TablesAddons = dynamic(() => import('../../src/components/commander/tables/TablesAddons'), { ssr: false });
+// Single lazy host for SeatWaitlistBridgeModal, CashTableBalanceStrip, FloorAuditPanel, FloorQuickJumpBar,
+// Pit Zone filters, offline Pit Sheet, and useFloorWriteRecovery (preserves /commander/tables First-Load budget).
+const TablesWave3OpsDeck = dynamic(
+  () => import('../../src/components/commander/tables/SeatWaitlistBridgeModal').then((m) => m.TablesWave3OpsDeck),
+  { ssr: false }
+);
 
 // Seat badges scale with the seat box; 1050px is its width on a 1280px desktop.
 const sp = seatScale(1050);
@@ -116,6 +122,11 @@ export default function CommanderTablesPage() {
   const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
   const [maintenanceTable, setMaintenanceTable] = useState(null);
   const [historyTable, setHistoryTable] = useState(null);
+  const [waitlistBridge, setWaitlistBridge] = useState(null); // { table, game, seatNumber, openSeatNumbers }
+  const [pitZones, setPitZones] = useState([]);
+  const [activeZoneId, setActiveZoneId] = useState('all');
+  const recoveryRef = useRef(null);
+  const pitSheetRef = useRef(null);
   // Games with a pending must-move (from FloorSuggestions), for the per-table Must-Move action.
   const [moveGames, setMoveGames] = useState([]);
   const [actionLoading, setActionLoading] = useState(false);
@@ -301,6 +312,24 @@ export default function CommanderTablesPage() {
 
   useCommanderSync(venueId, fetchTables, { entities: ['tables', 'games', 'dealers', 'floor_calls'] });
 
+  const handlePrintOfflinePitSheet = useCallback(async () => {
+    if (typeof pitSheetRef.current === 'function') {
+      pitSheetRef.current();
+      return;
+    }
+    try {
+      const mod = await import('../../src/lib/commander/pitSheetSnapshot');
+      const snap = mod.loadPitSheetSnapshot(venueId);
+      if (!snap) {
+        setToast({ type: 'error', text: 'No Cached Pit Sheet Snapshot Available Yet' });
+        return;
+      }
+      mod.openPrintablePitSheet(snap, { venueName: venue?.name || '', offline: true });
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Open Printable Pit Sheet' });
+    }
+  }, [venueId, venue]);
+
   const gamesByTable = useMemo(() => new Map(
     games.filter(game => game.status !== 'closed').map(game => [game.table_id, game])
   ), [games]);
@@ -344,17 +373,27 @@ export default function CommanderTablesPage() {
   // in this page's first-load bundle (2026-12-11, first-load budget headroom):
   // src/lib/commander/tableActions.js, same requests, toasts and refreshes.
   const runTableAction = async (name, ...args) => {
+    const reportInterruption = (err) => recoveryRef.current?.recordIfNetworkError?.(err, {
+      actionLabel: 'Table Action',
+      operationKey: `table-action:${name}:${selectedTable?.id || 'venue'}`,
+      meta: { name, args },
+    });
     let actions;
     try {
       actions = await import('../../src/lib/commander/tableActions');
-    } catch {
-      setToast({ type: 'error', text: 'Action Failed. Please Try Again.' });
+    } catch (err) {
+      if (!reportInterruption(err)) setToast({ type: 'error', text: 'Action Failed. Please Try Again.' });
       return false;
     }
-    return actions[name]({
-      selectedTable, venueId, commanderFetch, requestConfirm, fetchTables, broadcastChange,
-      setToast, setActionLoading, setSelectedTableId, setShowAddModal,
-    }, ...args);
+    try {
+      return await actions[name]({
+        selectedTable, venueId, commanderFetch, requestConfirm, fetchTables, broadcastChange,
+        setToast, setActionLoading, setSelectedTableId, setShowAddModal,
+      }, ...args);
+    } catch (err) {
+      if (!reportInterruption(err)) setToast({ type: 'error', text: 'Action Failed. Please Try Again.' });
+      return false;
+    }
   };
   const handleSetStatus = (status) => runTableAction('setTableStatus', status);
   const handleDeleteTable = () => runTableAction('deleteTable');
@@ -387,10 +426,15 @@ export default function CommanderTablesPage() {
     [tables]
   );
 
-  // Filter & search tables before pagination
+  // Filter & search tables before pagination (including Pit Zone filter)
   const filteredTables = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const activeZone = activeZoneId && activeZoneId !== 'all'
+      ? pitZones.find((z) => String(z.id) === String(activeZoneId)) || null
+      : null;
+    const zoneSet = activeZone ? new Set(asArray(activeZone.table_numbers).map(Number)) : null;
     return tables.filter((t) => {
+      if (zoneSet && !zoneSet.has(Number(t.table_number ?? t.number))) return false;
       const g = getGameForTable(t);
       if (testData !== 'all') {
         const tagged = (g?.test_batch ?? g?.settings?.test_batch ?? t.tournament?.test_batch) != null;
@@ -408,7 +452,7 @@ export default function CommanderTablesPage() {
       const seatNames = (sessions[t.table_number] || []).map((s) => String(s.player_name || '').toLowerCase()).join(' ');
       return tNum.includes(q) || `table ${tNum}`.includes(q) || tName.includes(q) || gLabel.includes(q) || seatNames.includes(q);
     });
-  }, [tables, filterMode, testData, searchQuery, getGameForTable, sessions]);
+  }, [tables, filterMode, testData, searchQuery, getGameForTable, sessions, activeZoneId, pitZones]);
 
   const ITEMS_PER_PAGE = 24;
   useEffect(() => {
@@ -421,7 +465,18 @@ export default function CommanderTablesPage() {
     return (
       <CommanderLayout title="Tables" backHref="/commander/dashboard?card=floor">
         {loadError ? (
-          <TablesSecondaryDrawers section="loadError" message={loadError} onRetry={() => { setLoading(true); setLoadError(null); fetchTables(); }} />
+          <div style={{ maxWidth: 880, margin: '0 auto', padding: '16px' }}>
+            <TablesSecondaryDrawers section="loadError" message={loadError} onRetry={() => { setLoading(true); setLoadError(null); fetchTables(); }} />
+            <div style={{ marginTop: 12, display: 'flex', justifyContent: 'center' }}>
+              <SatinButton
+                variant="secondary"
+                onClick={handlePrintOfflinePitSheet}
+                style={{ minHeight: 44, padding: '0 16px', fontSize: 13, fontWeight: 700, color: '#86DAFF' }}
+              >
+                Print Pit Sheet
+              </SatinButton>
+            </div>
+          </div>
         ) : (
           <div role="status" aria-label="Loading Tables" className="cmd-page flex items-center justify-center py-12">
             <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
@@ -524,6 +579,34 @@ export default function CommanderTablesPage() {
             {missingFeeds.length > 0 && <p role="status" className="mb-3 text-sm text-white">
               Could Not Refresh {missingFeeds.join(', ')}. <button type="button" className="min-h-11 px-2 underline" onClick={() => fetchTables()}>Retry</button>
             </p>}
+
+            <TablesWave3OpsDeck
+              venueId={venueId}
+              venueName={venue?.name || ''}
+              tables={tables}
+              games={games}
+              sessions={sessions}
+              dealerMap={dealerMap}
+              floorCallMap={floorCallMap}
+              activeZoneId={activeZoneId}
+              onZoneChange={(zId) => { setActiveZoneId(zId); setPage(1); }}
+              onZonesLoaded={setPitZones}
+              onRefreshTables={fetchTables}
+              onRetryAction={(st) => {
+                if (st?.meta?.name) runTableAction(st.meta.name, ...(st.meta.args || []));
+                else fetchTables();
+              }}
+              recoveryRef={recoveryRef}
+              pitSheetRef={pitSheetRef}
+              waitlistBridge={waitlistBridge}
+              onCloseWaitlistBridge={() => setWaitlistBridge(null)}
+              onActionSuccess={(msg) => {
+                setToast({ type: 'success', text: msg });
+                fetchTables();
+              }}
+              onActionError={(msg) => setToast({ type: 'error', text: msg })}
+              onToast={setToast}
+            />
 
             {showRuleTagsDrawer && venueId && (
               <TablesSecondaryDrawers
@@ -628,7 +711,26 @@ export default function CommanderTablesPage() {
                                       {tableDisplayName(tNum, table.table_name)} · {maxSeats}-Max
                                     </div>
                                   </button>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                    {!isTournamentTable && occupiedCount < maxSeats && (
+                                      <SatinButton
+                                        variant="primary"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          const openNums = seatArr.filter((s) => !s.taken && !s.held).map((s) => s.number);
+                                          const fallbackSeat = openNums[0] || 1;
+                                          setWaitlistBridge({
+                                            table,
+                                            game,
+                                            seatNumber: fallbackSeat,
+                                            openSeatNumbers: openNums.length > 0 ? openNums : [fallbackSeat],
+                                          });
+                                        }}
+                                        style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700, color: '#fff' }}
+                                      >
+                                        Fill Open Seat
+                                      </SatinButton>
+                                    )}
                                     {/* A feeder or main game with a pending move or active must-move link opens Must-Move on that game. */}
                                     {(moveGames.includes(game.id) || game.is_must_move || games.some((g) => g.parent_game_id === game.id)) && (
                                       <SatinButton

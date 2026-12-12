@@ -2670,6 +2670,30 @@
       ],
       "sourceMigration": "20261211000100_commander_floor_operations.sql"
     },
+    "commander_floor_swap_dealers": {
+      "params": [
+        "p_change",
+        "p_key",
+        "p_venue"
+      ],
+      "sourceMigration": "20261212160626_commander_floor_wave3_atomic_rpcs.sql"
+    },
+    "commander_floor_table_change_seat": {
+      "params": [
+        "p_change",
+        "p_key",
+        "p_venue"
+      ],
+      "sourceMigration": "20261212160626_commander_floor_wave3_atomic_rpcs.sql"
+    },
+    "commander_floor_undo_push": {
+      "params": [
+        "p_change",
+        "p_key",
+        "p_venue"
+      ],
+      "sourceMigration": "20261212160626_commander_floor_wave3_atomic_rpcs.sql"
+    },
     "commander_freeroll_mark_attendance": {
       "params": [
         "p_action",
@@ -3094,5 +3118,5 @@
       ]
     }
   },
-  "rpcCount": 74
+  "rpcCount": 77
 }

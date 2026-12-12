@@ -15,7 +15,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import {
   Loader2, AlertTriangle, ShieldAlert, Bell, Clock, Users, Wrench,
-  Maximize2, Minimize2, Play, Pause, ArrowLeft, Layers,
+  Maximize2, Minimize2, Play, Pause, ArrowLeft, Layers, Volume2, VolumeX, Coins, Timer,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import SEOHead from '../../../src/components/seo/SEOHead';
@@ -31,10 +31,44 @@ import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow'
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { URGENT_ALERT_RING_CSS, useUrgentAlertCue } from '../../../src/lib/commander/floorUrgentAlertCue';
 
 const DOWN_DURATION_MIN = 30;
 const WARN_DOWN_MIN = 25;
 const CYCLE_VIEWS = ['all', 'tables', 'calls', 'waitlist'];
+export const WALLBOARD_DENSITY_MODES = Object.freeze(['compact', 'standard', 'large']);
+
+export const WALLBOARD_DENSITY_CONFIG = Object.freeze({
+  compact: {
+    label: 'Compact',
+    tableGrid: 'grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-2.5',
+    cardPadding: 'p-3',
+    tableNumClass: 'text-xl',
+    stakesClass: 'text-base',
+    metaClass: 'text-xs',
+  },
+  standard: {
+    label: 'Standard',
+    tableGrid: 'grid-cols-1 md:grid-cols-2 gap-3',
+    cardPadding: 'p-4',
+    tableNumClass: 'text-2xl',
+    stakesClass: 'text-lg',
+    metaClass: 'text-sm',
+  },
+  large: {
+    label: 'Large',
+    tableGrid: 'grid-cols-1 lg:grid-cols-2 gap-4',
+    cardPadding: 'p-5',
+    tableNumClass: 'text-3xl',
+    stakesClass: 'text-xl',
+    metaClass: 'text-base',
+  },
+});
+
+export function normalizeWallboardDensity(raw) {
+  const clean = String(raw || '').trim().toLowerCase();
+  return WALLBOARD_DENSITY_MODES.includes(clean) ? clean : 'standard';
+}
 
 function titleWords(raw) {
   return String(raw || '')
@@ -193,6 +227,30 @@ export function buildWallboardModel({
   const activeSeatCapacity = activeTables.reduce((sum, t) => sum + t.max_seats, 0);
   const occupancyPct = activeSeatCapacity > 0 ? Math.round((occupiedSeats / activeSeatCapacity) * 100) : 0;
 
+  const overdueHolds = asArray(attention?.overdue_hold_alerts?.rows).map((row, idx) => ({
+    id: row.id || `overdue-hold-${idx}`,
+    table_number: row.tableNumber ?? row.table_number ?? null,
+    seat_number: row.seatNumber ?? row.seat_number ?? null,
+    player_name: row.playerName || row.player_name || 'Player',
+    hold_type: row.holdType || row.hold_type || 'seat_hold',
+    elapsed_minutes: Number(row.elapsedMinutes ?? row.elapsed_minutes) || 0,
+    label: row.label || 'Overdue Seat Hold',
+    detail: row.detail || '',
+    severity: row.severity || 'high',
+  }));
+
+  const overdueFills = asArray(attention?.overdue_fill_alerts?.rows).map((row, idx) => ({
+    id: row.id || `overdue-fill-${idx}`,
+    call_id: row.callId || row.call_id || null,
+    table_number: row.tableNumber ?? row.table_number ?? null,
+    stage: row.stage || 'requested',
+    runner_name: row.runnerName || row.runner_name || null,
+    elapsed_minutes: Number(row.elapsedMinutes ?? row.elapsed_minutes) || 0,
+    label: row.label || 'Overdue Chip Fill',
+    detail: row.detail || '',
+    severity: row.severity || 'high',
+  }));
+
   return {
     kpis: {
       active_tables: activeTables.length,
@@ -204,10 +262,14 @@ export function buildWallboardModel({
       active_calls: activeCalls.length,
       total_waiting: totalWaiting,
       maintenance_tables: maintenanceCount,
+      overdue_holds: overdueHolds.length,
+      overdue_fills: overdueFills.length,
     },
     activeTables,
     activeCalls,
     waitlistDepth,
+    overdueHolds,
+    overdueFills,
   };
 }
 
@@ -215,6 +277,7 @@ export default function FloorWallboardDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-displays-floor-wallboard'); }, []);
   const router = useRouter();
   const isPreview = router.query.preview === '1';
+  const isTvMode = router.query.tv === '1' || router.query.tv === 'true';
 
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
@@ -228,8 +291,11 @@ export default function FloorWallboardDisplay() {
   const [autoCycle, setAutoCycle] = useState(false);
   const [cycleIndex, setCycleIndex] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [density, setDensity] = useState('standard');
+  const [tvBarVisible, setTvBarVisible] = useState(false);
   const [now, setNow] = useClientNow();
   const wakeLockRef = useRef(null);
+  const tvBarTimerRef = useRef(null);
 
   const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'floor-wallboard' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
@@ -242,6 +308,43 @@ export default function FloorWallboardDisplay() {
       if (s?.venue_name) setVenueName(s.venue_name);
     } catch { /* ignore */ }
   }, [router.query.venue_id, router.query.venue]);
+
+  // Restore saved or query-requested wallboard density mode.
+  useEffect(() => {
+    if (router.query.density) {
+      setDensity(normalizeWallboardDensity(router.query.density));
+      return;
+    }
+    if (!venueId) return;
+    try {
+      const saved = localStorage.getItem(`commander_wallboard_density_${venueId}`);
+      if (saved) setDensity(normalizeWallboardDensity(saved));
+    } catch { /* ignore */ }
+  }, [router.query.density, venueId]);
+
+  const selectDensity = useCallback((nextMode) => {
+    const clean = normalizeWallboardDensity(nextMode);
+    setDensity(clean);
+    if (!venueId) return;
+    try {
+      localStorage.setItem(`commander_wallboard_density_${venueId}`, clean);
+    } catch { /* ignore */ }
+  }, [venueId]);
+
+  // Reveal floating TV control bar on pointer/touch interaction in ?tv=1 mode, then auto-hide.
+  const revealTvControls = useCallback(() => {
+    if (!isTvMode) return;
+    setTvBarVisible(true);
+    if (tvBarTimerRef.current) clearTimeout(tvBarTimerRef.current);
+    tvBarTimerRef.current = setTimeout(() => {
+      setTvBarVisible(false);
+      tvBarTimerRef.current = null;
+    }, 6000);
+  }, [isTvMode]);
+
+  useEffect(() => () => {
+    if (tvBarTimerRef.current) clearTimeout(tvBarTimerRef.current);
+  }, []);
 
   const fetchData = useCallback(async (signal) => {
     if (!venueId) {
@@ -359,10 +462,79 @@ export default function FloorWallboardDisplay() {
     [tables, attention, rotationData, rotations, waitlist, nowMs]
   );
 
+  const urgentCueIds = useMemo(() => {
+    const ids = [];
+    for (const c of model.activeCalls) {
+      if (c && c.urgency === 'Urgent') ids.push(`call:${c.id}`);
+    }
+    for (const h of model.overdueHolds) {
+      if (h && h.id) ids.push(`hold:${h.id}`);
+    }
+    for (const f of model.overdueFills) {
+      if (f && f.id) ids.push(`fill:${f.id}`);
+    }
+    return ids;
+  }, [model.activeCalls, model.overdueHolds, model.overdueFills]);
+
+  const urgentCue = useUrgentAlertCue({
+    urgentIds: urgentCueIds,
+    ready: !loading,
+    storageKey: venueId ? `commander_wallboard_sound_${venueId}` : 'commander_wallboard_sound',
+  });
+
+  const densityCfg = WALLBOARD_DENSITY_CONFIG[density] || WALLBOARD_DENSITY_CONFIG.standard;
   const activeView = autoCycle ? CYCLE_VIEWS[cycleIndex] : 'all';
   const showTables = activeView === 'all' || activeView === 'tables';
   const showCalls = activeView === 'all' || activeView === 'calls';
   const showWaitlist = activeView === 'all' || activeView === 'waitlist';
+
+  const tvControls = (
+    <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Wallboard Controls">
+      <div className="inline-flex items-center gap-1 rounded-xl border border-[#2A4560] bg-[#040D18] p-1" role="group" aria-label="Wallboard Density">
+        {WALLBOARD_DENSITY_MODES.map((mode) => (
+          <SatinChip
+            key={mode}
+            selected={density === mode}
+            onClick={() => selectDensity(mode)}
+            style={{ minHeight: 44, padding: '0 10px', fontSize: 12, fontWeight: 700 }}
+          >
+            {WALLBOARD_DENSITY_CONFIG[mode].label}
+          </SatinChip>
+        ))}
+      </div>
+      <SatinButton
+        variant="secondary"
+        pressed={urgentCue.soundEnabled}
+        onClick={urgentCue.toggleSound}
+        aria-label={urgentCue.soundEnabled ? 'Sound Alerts On' : 'Sound Alerts Muted'}
+        style={{
+          minHeight: 44, padding: '0 12px', gap: 6, fontSize: 13, fontWeight: 700,
+          color: urgentCue.soundEnabled ? '#86DAFF' : '#9FB3C8',
+        }}
+      >
+        {urgentCue.soundEnabled ? <Volume2 className="w-4 h-4" aria-hidden="true" /> : <VolumeX className="w-4 h-4" aria-hidden="true" />}
+        {urgentCue.soundEnabled ? 'Sound Alerts On' : 'Sound Alerts Muted'}
+      </SatinButton>
+      <SatinButton
+        variant="secondary"
+        pressed={autoCycle}
+        onClick={() => { setAutoCycle((v) => !v); setCycleIndex(0); }}
+        style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: autoCycle ? '#FFFFFF' : '#86DAFF' }}
+      >
+        {autoCycle ? <Pause className="w-4 h-4" aria-hidden="true" /> : <Play className="w-4 h-4" aria-hidden="true" />}
+        {autoCycle ? `Auto-Cycle: ${titleWords(activeView)}` : 'Auto-Cycle Off'}
+      </SatinButton>
+      <SatinButton
+        variant="secondary"
+        onClick={toggleFullscreen}
+        aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+        style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: '#86DAFF' }}
+      >
+        {isFullscreen ? <Minimize2 className="w-4 h-4" aria-hidden="true" /> : <Maximize2 className="w-4 h-4" aria-hidden="true" />}
+        {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+      </SatinButton>
+    </div>
+  );
 
   const content = (
     <>
@@ -374,19 +546,38 @@ export default function FloorWallboardDisplay() {
       <InlineStyle css={`
         @keyframes wb-push-due { 0%, 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0.55); } 50% { box-shadow: 0 0 24px 4px rgba(239,68,68,0.75); } }
         .wb-push-due { animation: wb-push-due 1.5s ease-in-out infinite; }
+        ${URGENT_ALERT_RING_CSS}
       `} />
 
-      <div className={`${isPreview ? 'h-[calc(100vh-56px)]' : 'min-h-screen'} bg-[#040D18] text-[#F2F7FF] font-sans select-none flex flex-col`}>
+      {urgentCue.flashing && (
+        <div
+          data-urgent-flash-ring="true"
+          aria-hidden="true"
+          className={urgentCue.reducedMotion ? 'cmd-urgent-flash-ring--reduced' : 'cmd-urgent-flash-ring'}
+        />
+      )}
+      <div aria-live="assertive" aria-atomic="true" className="sr-only">
+        {urgentCue.flashing ? urgentCue.announcement : ''}
+      </div>
+
+      <div
+        data-wallboard-density={density}
+        onMouseMove={revealTvControls}
+        onTouchStart={revealTvControls}
+        className={`${isPreview ? 'h-[calc(100vh-56px)]' : 'min-h-screen'} bg-[#040D18] text-[#F2F7FF] font-sans select-none flex flex-col`}
+      >
         {/* Top Command Header */}
         <header className="bg-[#0A1829] border-b border-[#445E77] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
           <div className="flex flex-wrap items-center gap-3">
-            <SatinButton
-              variant="secondary"
-              onClick={() => router.push('/commander/floor').catch(() => {})}
-              style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: '#86DAFF' }}
-            >
-              <ArrowLeft className="w-4 h-4" aria-hidden="true" /> Back To Floor Map
-            </SatinButton>
+            {!isTvMode && (
+              <SatinButton
+                variant="secondary"
+                onClick={() => router.push('/commander/floor').catch(() => {})}
+                style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: '#86DAFF' }}
+              >
+                <ArrowLeft className="w-4 h-4" aria-hidden="true" /> Back To Floor Map
+              </SatinButton>
+            )}
             <div>
               <h1 className="text-xl sm:text-2xl font-black tracking-wide text-white">
                 PIT BOSS COMMAND WALLBOARD
@@ -396,24 +587,7 @@ export default function FloorWallboardDisplay() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <SatinButton
-              variant="secondary"
-              pressed={autoCycle}
-              onClick={() => { setAutoCycle((v) => !v); setCycleIndex(0); }}
-              style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: autoCycle ? '#FFFFFF' : '#86DAFF' }}
-            >
-              {autoCycle ? <Pause className="w-4 h-4" aria-hidden="true" /> : <Play className="w-4 h-4" aria-hidden="true" />}
-              {autoCycle ? `Auto-Cycle: ${titleWords(activeView)}` : 'Auto-Cycle Off'}
-            </SatinButton>
-            <SatinButton
-              variant="secondary"
-              onClick={toggleFullscreen}
-              aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-              style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: '#86DAFF' }}
-            >
-              {isFullscreen ? <Minimize2 className="w-4 h-4" aria-hidden="true" /> : <Maximize2 className="w-4 h-4" aria-hidden="true" />}
-              {isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-            </SatinButton>
+            {!isTvMode && tvControls}
             <div className="pl-2 text-right">
               <p className="text-2xl sm:text-3xl font-mono font-black tabular-nums text-white leading-none">
                 {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
@@ -421,6 +595,19 @@ export default function FloorWallboardDisplay() {
             </div>
           </div>
         </header>
+
+        {/* Floating Auto-Hidden TV Control Bar when ?tv=1 */}
+        {isTvMode && (
+          <div
+            data-tv-control-bar="true"
+            onMouseEnter={revealTvControls}
+            className={`fixed bottom-4 right-4 z-50 rounded-2xl border border-[#445E77] bg-[#0A1829]/95 p-2.5 shadow-2xl backdrop-blur transition-opacity duration-200 ${
+              tvBarVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+            }`}
+          >
+            {tvControls}
+          </div>
+        )}
 
         {/* Room Summary KPIs Strip */}
         <section aria-label="Room Summary KPIs" className="bg-[#0A1829]/80 border-b border-[#2A4560] px-4 sm:px-6 py-3 grid grid-cols-2 sm:grid-cols-5 gap-3 flex-shrink-0">
@@ -462,6 +649,38 @@ export default function FloorWallboardDisplay() {
           </div>
         )}
 
+        {/* Overdue Seat Holds & Chip Fills Alert Ticker */}
+        {(model.overdueHolds.length > 0 || model.overdueFills.length > 0) && (
+          <section
+            aria-label="Overdue Seat Holds And Chip Fills"
+            className="bg-[#2A0A0A] border-b border-[#EF4444]/60 px-4 sm:px-6 py-2.5 flex flex-wrap items-center gap-2.5 flex-shrink-0"
+          >
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#EF4444] px-2.5 py-1 text-xs font-black uppercase tracking-wider text-white shrink-0">
+              <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+              Overdue Floor Alerts
+            </span>
+            {model.overdueFills.map((fill) => (
+              <span
+                key={fill.id}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#EF4444]/70 bg-[#040D18]/80 px-3 py-1 text-xs sm:text-sm font-bold text-[#FCA5A5]"
+              >
+                <Coins className="w-3.5 h-3.5 text-[#EF4444] shrink-0" aria-hidden="true" />
+                {fill.label}
+                {fill.runner_name ? ` · ${fill.runner_name}` : ''}
+              </span>
+            ))}
+            {model.overdueHolds.map((hold) => (
+              <span
+                key={hold.id}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#22D3EE]/60 bg-[#040D18]/80 px-3 py-1 text-xs sm:text-sm font-bold text-[#86DAFF]"
+              >
+                <Timer className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" aria-hidden="true" />
+                {hold.label} · {hold.player_name}
+              </span>
+            ))}
+          </section>
+        )}
+
         {/* Main 10-Foot Podium Grid */}
         <main className="flex-1 p-4 sm:p-6 grid grid-cols-1 xl:grid-cols-12 gap-4 min-h-0">
           {loading ? (
@@ -489,11 +708,11 @@ export default function FloorWallboardDisplay() {
                   {model.activeTables.length === 0 ? (
                     <p className="text-xl font-bold text-[#9FB3C8] text-center py-12">No Active Tables Running</p>
                   ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className={`grid ${densityCfg.tableGrid}`}>
                       {model.activeTables.map((t) => (
                         <div
                           key={t.id}
-                          className={`rounded-2xl border-2 p-4 flex flex-col gap-2.5 ${
+                          className={`rounded-2xl border-2 ${densityCfg.cardPadding} flex flex-col gap-2.5 ${
                             t.push_due || t.has_urgent_call
                               ? 'border-[#EF4444] bg-[#EF4444]/12 wb-push-due'
                               : t.push_warning
@@ -504,12 +723,12 @@ export default function FloorWallboardDisplay() {
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0">
                               <div className="flex items-center gap-2">
-                                <span className="text-2xl font-black text-white">T{t.table_number}</span>
-                                <span className="text-lg font-extrabold text-[#86DAFF] truncate">
+                                <span className={`${densityCfg.tableNumClass} font-black text-white`}>T{t.table_number}</span>
+                                <span className={`${densityCfg.stakesClass} font-extrabold text-[#86DAFF] truncate`}>
                                   {t.game_type} {t.stakes}
                                 </span>
                               </div>
-                              <p className="text-sm font-semibold text-[#BDD0E2] truncate">
+                              <p className={`${densityCfg.metaClass} font-semibold text-[#BDD0E2] truncate`}>
                                 Dealer: {t.dealer_name}
                               </p>
                             </div>

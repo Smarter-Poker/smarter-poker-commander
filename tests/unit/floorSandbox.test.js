@@ -118,6 +118,11 @@ describe('floor sandbox workflow (in-memory room)', () => {
     ]);
     expect(checkpoints).toEqual(['tables-after-open', 'dealer-rotation-after-push', 'must-move-after-move', 'tables-after-close']);
     expect(result.moved).toEqual({ table: 1, seat: 1 });
+    expect(result.tableChanged).toEqual({ table: 2, seat: 4 });
+    expect(room.state.directives.length).toBeGreaterThanOrEqual(1);
+    expect(room.state.directives.every((d) => d.dismissed)).toBe(true);
+    expect(room.state.auditEntries.some((e) => e.action_type === 'dealer_push_undo')).toBe(true);
+    expect(room.state.auditEntries.some((e) => e.action_type === 'dealer_swap')).toBe(true);
     expect(baselineDifferences(room.audit())).toEqual([]);
     expect(room.state.calls[0].status).toBe('resolved');
     expect(room.state.calls[0].resolved_at).toBeTruthy();

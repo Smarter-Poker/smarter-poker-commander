@@ -10,13 +10,14 @@ import { floorOperationKey, finishFloorOperation } from '../../src/lib/commander
  */
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   ArrowRightLeft, Loader2, RefreshCw, Users, Unlink, Link2,
   CheckCircle2, AlertTriangle, Crown, ArrowRight,
   Hash, List, ChevronRight, Bell, Armchair,
-  Clock, ArrowUp, ArrowDown, Plus, X, WifiOff, Send
+  Clock, ArrowUp, ArrowDown, Plus, X, Send
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
@@ -31,6 +32,20 @@ import { apiData } from '../../src/lib/commander/apiShape';
 import { planMustMoveChain, describeChainStep, chainRequestSteps, diffChainPlans } from '../../src/lib/commander/mustMoveChain';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
+import {
+  useFloorWriteRecovery,
+  FloorWriteRecoveryBanner,
+  isNetworkInterruptionError,
+} from '../../src/lib/commander/floorReconnectRecovery';
+
+const TableChangeTransferModal = dynamic(
+  () => import('../../src/components/commander/mustmove/TableChangeTransferModal'),
+  { ssr: false }
+);
+const FloorQuickJumpBar = dynamic(
+  () => import('../../src/components/commander/floor/FloorQuickJumpBar'),
+  { ssr: false }
+);
 
 const GAME_LABELS = {
   nlh: 'NLH', plo: 'PLO', plo5: 'PLO5', plo8: 'PLO8', o8: 'O8',
@@ -130,7 +145,7 @@ export default function MustMoveManager() {
   });
   const [tcSubmitting, setTcSubmitting] = useState(false);
   const [tcActionId, setTcActionId] = useState(null);
-  const [reconcileState, setReconcileState] = useState(null); // null | { status: 'interrupted' | 'reconciling' | 'confirmed' }
+  const [transferModalRequest, setTransferModalRequest] = useState(null);
 
   // Hydration-safe 1-second live timer for elapsed seated minutes & grace countdowns
   useEffect(() => {
@@ -233,6 +248,20 @@ export default function MustMoveManager() {
 
   // Cross-tab + cross-device real-time sync (wrapped callback so entity string never reaches signal)
   useCommanderSync(venueId, () => fetchData(undefined, true), { entities: ['games', 'tables'] });
+
+  // Shared write-recovery hook for interrupted moves, declines, chains, and table-change transfers
+  const writeRecovery = useFloorWriteRecovery({
+    onReconcile: async () => {
+      const fresh = await fetchData(undefined, true);
+      if (fresh) {
+        return {
+          confirmed: false,
+          message: 'Connection Restored - Review Room State Or Tap Retry Action',
+        };
+      }
+      return { confirmed: false };
+    },
+  });
 
   useEffect(() => {
     if (!message) return;
@@ -362,7 +391,7 @@ export default function MustMoveManager() {
       }
       setMessage({ type: 'success', text: apiData(json)?.message || 'Player Moved Successfully' });
       finishFloorOperation(venueId, 'move');
-      setReconcileState(null);
+      writeRecovery.clear();
       // Reset selections for this game
       setTargetSeatByGame(prev => ({ ...prev, [mustMoveGameId]: null }));
       setSelectedPlayerByGame(prev => ({ ...prev, [mustMoveGameId]: null }));
@@ -371,7 +400,20 @@ export default function MustMoveManager() {
       broadcastChange('tables');
     } catch (err) {
       console.warn(err);
-      setReconcileState({ status: 'interrupted' });
+      if (isNetworkInterruptionError(err) || err) {
+        writeRecovery.recordInterrupted({
+          actionLabel: 'Must-Move Transfer',
+          operationKey: floorOperationKey(venueId, 'move', {
+            must_move_game_id: mustMoveGameId,
+            target_game_id: targetGameId,
+            seat_id: seat?.id,
+            expected: { seated_at: seat?.seated_at ?? null, player_id: seat?.player_id ?? null, player_name: seat?.player_name ?? null },
+            target_seat_number: targetSeatNumber,
+          }),
+          message: 'Connection Interrupted - Confirming Whether Action Landed...',
+          meta: { kind: 'move', mustMoveGameId, targetGameId, seat, targetSeatNumber },
+        });
+      }
       setMessage({ type: 'error', text: 'Network Error Moving Player' });
     } finally {
       setMoveLoading(null);
@@ -402,7 +444,7 @@ export default function MustMoveManager() {
         return;
       }
       finishFloorOperation(venueId, 'decline');
-      setReconcileState(null);
+      writeRecovery.clear();
       const nextCandidate = apiData(json)?.next_candidate;
       const nextName = nextCandidate?.player_name;
       setMessage({
@@ -417,7 +459,14 @@ export default function MustMoveManager() {
       broadcastChange('tables');
     } catch (err) {
       console.warn(err);
-      setReconcileState({ status: 'interrupted' });
+      if (isNetworkInterruptionError(err) || err) {
+        writeRecovery.recordInterrupted({
+          actionLabel: 'Must-Move Decline',
+          operationKey: floorOperationKey(venueId, 'decline', { game_id: mustMoveGameId, seat_id: seatId, policy }),
+          message: 'Connection Interrupted - Confirming Whether Action Landed...',
+          meta: { kind: 'decline', mustMoveGameId, seatId, playerName, policy },
+        });
+      }
       setMessage({ type: 'error', text: 'Network Error Recording Must-Move Decline' });
     } finally {
       setMoveLoading(null);
@@ -469,7 +518,7 @@ export default function MustMoveManager() {
         return;
       }
       finishFloorOperation(venueId, 'chain');
-      setReconcileState(null);
+      writeRecovery.clear();
       setChainReview(null);
       setMessage({ type: 'success', text: apiData(json)?.message || 'Chain Moved' });
       await fetchData(undefined, true);
@@ -477,24 +526,19 @@ export default function MustMoveManager() {
       broadcastChange('tables');
     } catch (err) {
       console.warn(err);
-      setReconcileState({ status: 'interrupted' });
+      if (isNetworkInterruptionError(err) || err) {
+        writeRecovery.recordInterrupted({
+          actionLabel: 'Must-Move Chain',
+          operationKey: floorOperationKey(venueId, 'chain', { groupKey, steps: chainRequestSteps(steps) }),
+          message: 'Connection Interrupted - Confirming Whether Action Landed...',
+          meta: { kind: 'chain' },
+        });
+      }
       setMessage({ type: 'error', text: 'Network Error Moving The Chain. Review It Again To Retry.' });
     } finally {
       setChainLoading(false);
     }
   };
-
-  // Online event auto-reconcile when a transfer/decline/notify write drops mid-network
-  useEffect(() => {
-    if (typeof window === 'undefined' || !reconcileState || reconcileState.status === 'confirmed') return;
-    const handleOnline = async () => {
-      setReconcileState({ status: 'reconciling' });
-      const fresh = await fetchData(undefined, true);
-      if (fresh) setReconcileState({ status: 'confirmed' });
-    };
-    window.addEventListener('online', handleOnline);
-    return () => window.removeEventListener('online', handleOnline);
-  }, [reconcileState, fetchData]);
 
   // Notify Must-Move player with configurable grace window and optional SMS
   const notifyMustMovePlayer = async (game, seat, destinationTableNumber) => {
@@ -521,7 +565,7 @@ export default function MustMoveManager() {
         setMessage({ type: 'error', text: extractApiError(json, `Failed To Notify Player (${res.status})`) });
         return;
       }
-      setReconcileState(null);
+      writeRecovery.clear();
       const payload = apiData(json);
       if (payload?.must_move_notice) {
         setSettingsByGame((prev) => ({
@@ -541,7 +585,14 @@ export default function MustMoveManager() {
       broadcastChange('games');
     } catch (err) {
       console.warn(err);
-      setReconcileState({ status: 'interrupted' });
+      if (isNetworkInterruptionError(err) || err) {
+        writeRecovery.recordInterrupted({
+          actionLabel: 'Notify Must-Move Player',
+          operationKey: `notify-${game.id}-${seat.seat_number}`,
+          message: 'Connection Interrupted - Confirming Whether Action Landed...',
+          meta: { kind: 'notify', game, seat, destinationTableNumber },
+        });
+      }
       setMessage({ type: 'error', text: 'Network Error Notifying Player' });
     } finally {
       setNotifyLoadingGame(null);
@@ -575,7 +626,7 @@ export default function MustMoveManager() {
         setMessage({ type: 'error', text: extractApiError(json, `Failed To Reorder Priority (${res.status})`) });
         return;
       }
-      setReconcileState(null);
+      writeRecovery.clear();
       setSettingsByGame((prev) => {
         const next = { ...prev };
         orderedIds.forEach((fid, i) => {
@@ -588,7 +639,14 @@ export default function MustMoveManager() {
       broadcastChange('games');
     } catch (err) {
       console.warn(err);
-      setReconcileState({ status: 'interrupted' });
+      if (isNetworkInterruptionError(err) || err) {
+        writeRecovery.recordInterrupted({
+          actionLabel: 'Feeder Priority Reorder',
+          operationKey: `priority-${mainGameId}`,
+          message: 'Connection Interrupted - Confirming Whether Action Landed...',
+          meta: { kind: 'priority', mainGameId, currentOrderedFeeders, feederIndex, direction, groupKey },
+        });
+      }
       setMessage({ type: 'error', text: 'Network Error Updating Feeder Priority' });
     } finally {
       setPriorityLoadingKey(null);
@@ -630,12 +688,19 @@ export default function MustMoveManager() {
       if (Array.isArray(payload?.active_requests)) setTableChangeQueue(payload.active_requests);
       if (Array.isArray(payload?.recent_history)) setRecentTableChanges(payload.recent_history);
       setTcForm((prev) => ({ ...prev, player_name: '', from_table: '', to_table: '', notes: '' }));
-      setReconcileState(null);
+      writeRecovery.clear();
       setMessage({ type: 'success', text: payload?.message || 'Table-Change Request Added' });
       broadcastChange('tables');
     } catch (err) {
       console.warn(err);
-      setReconcileState({ status: 'interrupted' });
+      if (isNetworkInterruptionError(err) || err) {
+        writeRecovery.recordInterrupted({
+          actionLabel: 'Add Table-Change Request',
+          operationKey: `tc-add-${fromTable}-${playerName}`,
+          message: 'Connection Interrupted - Confirming Whether Action Landed...',
+          meta: { kind: 'tc_add' },
+        });
+      }
       setMessage({ type: 'error', text: 'Network Error Adding Table-Change Request' });
     } finally {
       setTcSubmitting(false);
@@ -659,15 +724,74 @@ export default function MustMoveManager() {
       const payload = apiData(json);
       if (Array.isArray(payload?.active_requests)) setTableChangeQueue(payload.active_requests);
       if (Array.isArray(payload?.recent_history)) setRecentTableChanges(payload.recent_history);
-      setReconcileState(null);
+      writeRecovery.clear();
       setMessage({ type: 'success', text: payload?.message || 'Table-Change Queue Updated' });
       broadcastChange('tables');
     } catch (err) {
       console.warn(err);
-      setReconcileState({ status: 'interrupted' });
+      if (isNetworkInterruptionError(err) || err) {
+        writeRecovery.recordInterrupted({
+          actionLabel: 'Table-Change Queue Update',
+          operationKey: `tc-${action}-${id}`,
+          message: 'Connection Interrupted - Confirming Whether Action Landed...',
+          meta: { kind: 'tc_patch', id, action },
+        });
+      }
       setMessage({ type: 'error', text: 'Network Error Updating Table-Change Queue' });
     } finally {
       setTcActionId(null);
+    }
+  };
+
+  const handleTableChangeTransferred = async (payload) => {
+    if (Array.isArray(payload?.active_requests)) setTableChangeQueue(payload.active_requests);
+    if (Array.isArray(payload?.recent_history)) setRecentTableChanges(payload.recent_history);
+    writeRecovery.clear();
+    setMessage({ type: 'success', text: payload?.message || 'Player Moved To New Table' });
+    await fetchData(undefined, true);
+    broadcastChange('tables');
+    broadcastChange('games');
+  };
+
+  const handleRetryInterruptedWrite = async (pending) => {
+    const meta = pending?.meta;
+    if (!meta) {
+      await writeRecovery.reconcileNow();
+      return;
+    }
+    if (meta.kind === 'move') {
+      await movePlayer(meta.mustMoveGameId, meta.targetGameId, meta.seat, meta.targetSeatNumber);
+    } else if (meta.kind === 'decline') {
+      await declineMustMove(meta.mustMoveGameId, meta.seatId, meta.playerName, meta.policy);
+    } else if (meta.kind === 'chain') {
+      await runChain();
+    } else if (meta.kind === 'notify') {
+      await notifyMustMovePlayer(meta.game, meta.seat, meta.destinationTableNumber);
+    } else if (meta.kind === 'priority') {
+      await reorderFeederPriority(meta.mainGameId, meta.currentOrderedFeeders, meta.feederIndex, meta.direction, meta.groupKey);
+    } else if (meta.kind === 'tc_patch') {
+      await updateTableChangeRequest(meta.id, meta.action);
+    } else if (meta.kind === 'table_change_transfer' && meta.body) {
+      try {
+        const res = await commanderFetch('/api/commander/floor/table-changes', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(meta.body),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json.success) {
+          setMessage({ type: 'error', text: extractApiError(json, `Seat Transfer Failed (${res.status})`) });
+          await fetchData(undefined, true);
+          return;
+        }
+        finishFloorOperation(venueId, 'table_change_transfer');
+        await handleTableChangeTransferred(apiData(json));
+      } catch (err) {
+        console.warn(err);
+        setMessage({ type: 'error', text: 'Network Error Retrying Seat Transfer' });
+      }
+    } else {
+      await writeRecovery.reconcileNow();
     }
   };
 
@@ -732,55 +856,14 @@ export default function MustMoveManager() {
         {/* Load Error Banner */}
         <FloorDataStatus lastGood={lastGood} onRetry={() => fetchData(undefined, true)} />
 
-        {/* Online Auto-Reconcile Banner */}
-        {reconcileState && (
-          <div
-            role="status"
-            style={{
-              margin: '12px 16px 0',
-              padding: '12px 16px',
-              borderRadius: 12,
-              background: reconcileState.status === 'confirmed' ? 'rgba(90,169,255,0.14)' : 'rgba(34,211,238,0.12)',
-              border: `1px solid ${reconcileState.status === 'confirmed' ? 'rgba(90,169,255,0.45)' : 'rgba(34,211,238,0.45)'}`,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12,
-              flexWrap: 'wrap',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, color: reconcileState.status === 'confirmed' ? '#86DAFF' : '#22D3EE' }}>
-              {reconcileState.status === 'confirmed' ? <CheckCircle2 size={16} /> : <WifiOff size={16} />}
-              <span>
-                {reconcileState.status === 'confirmed'
-                  ? 'Connection Restored - Must-Move State Confirmed'
-                  : 'Connection Interrupted - Confirming Whether Action Landed...'}
-              </span>
-            </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <SatinButton
-                variant="secondary"
-                size="sm"
-                onClick={async () => {
-                  setReconcileState({ status: 'reconciling' });
-                  const fresh = await fetchData(undefined, true);
-                  if (fresh) setReconcileState(null);
-                }}
-                className="min-h-[44px] px-3 text-xs font-bold"
-              >
-                Reconcile Now
-              </SatinButton>
-              {reconcileState.status === 'confirmed' && (
-                <SatinButton
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setReconcileState(null)}
-                  className="min-h-[44px] px-3 text-xs font-bold"
-                >
-                  Dismiss
-                </SatinButton>
-              )}
-            </div>
+        {/* Shared Write-Recovery Banner */}
+        {writeRecovery.state && (
+          <div style={{ padding: '12px 16px 0' }}>
+            <FloorWriteRecoveryBanner
+              state={writeRecovery.state}
+              onRetry={handleRetryInterruptedWrite}
+              onDismiss={writeRecovery.dismiss}
+            />
           </div>
         )}
 
@@ -1773,10 +1856,11 @@ export default function MustMoveManager() {
                               variant="primary"
                               size="sm"
                               disabled={tcActionId === reqItem.id}
-                              onClick={() => updateTableChangeRequest(reqItem.id, 'complete')}
+                              onClick={() => setTransferModalRequest(reqItem)}
+                              aria-label={`Move Seat Or Mark Moved For ${reqItem.player_name}`}
                               className="min-h-[44px] px-3 text-xs font-bold inline-flex items-center gap-1"
                             >
-                              <CheckCircle2 size={13} /> Mark Moved
+                              <ArrowRightLeft size={13} /> Move Seat
                             </SatinButton>
                             <SatinButton
                               variant="danger"
@@ -1811,7 +1895,7 @@ export default function MustMoveManager() {
                           }}
                         >
                           <span>
-                            <b style={{ color: '#F2F7FF' }}>{item.player_name}</b> · Table {item.from_table} → {item.to_table ? `Table ${item.to_table}` : 'Any Table'} ({item.game_type} {item.stakes})
+                            <b style={{ color: '#F2F7FF' }}>{item.player_name}</b> · Table {item.from_table} → {item.transfer_receipt?.to_table ? `Table ${item.transfer_receipt.to_table} Seat ${item.transfer_receipt.to_seat}` : (item.to_table ? `Table ${item.to_table}` : 'Any Table')} ({item.game_type} {item.stakes})
                           </span>
                           <span style={{
                             fontSize: 11, fontWeight: 700,
@@ -1867,6 +1951,17 @@ export default function MustMoveManager() {
           </div>
         )}
       </div>
+      {transferModalRequest && (
+        <TableChangeTransferModal
+          open={Boolean(transferModalRequest)}
+          venueId={venueId}
+          requestItem={transferModalRequest}
+          onClose={() => setTransferModalRequest(null)}
+          onTransferred={handleTableChangeTransferred}
+          onInterrupted={(entry) => writeRecovery.recordInterrupted(entry)}
+        />
+      )}
+      <FloorQuickJumpBar />
       <ConfirmDialog />
     </CommanderLayout>
   );

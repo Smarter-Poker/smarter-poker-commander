@@ -15,7 +15,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Check, ChevronRight, ChevronLeft, Loader2, Play, AlertTriangle,
-  Users, Link2, PhoneCall, CheckSquare, Square, RefreshCw, X, Bookmark, Clock, Trash2,
+  Users, Link2, PhoneCall, CheckSquare, Square, RefreshCw, X, Bookmark, Clock, Trash2, Search,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -28,9 +28,18 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { floorOperationKey, finishFloorOperation } from '../../src/lib/commander/floorOperationKey';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
 import { apiData, asArray, apiError } from '../../src/lib/commander/apiShape';
+import {
+  useFloorWriteRecovery,
+  FloorWriteRecoveryBanner,
+  isNetworkInterruptionError,
+} from '../../src/lib/commander/floorReconnectRecovery';
 
 const InterestTriggerBanner = dynamic(
   () => import('../../src/components/commander/games/InterestTriggerBanner'),
+  { ssr: false }
+);
+const FloorQuickJumpBar = dynamic(
+  () => import('../../src/components/commander/floor/FloorQuickJumpBar'),
   { ssr: false }
 );
 
@@ -87,9 +96,13 @@ export default function OpenGame() {
   const [linkMustMove, setLinkMustMove] = useState(false);
   const [parentGameId, setParentGameId] = useState('');
 
-  // Step 3 Waitlist selection state
+  // Step 3 Waitlist selection & Auto-Notify switch state
   const [selectedWaitlistIds, setSelectedWaitlistIds] = useState([]);
   const [showAnyStakes, setShowAnyStakes] = useState(false);
+  const [notifyOnOpen, setNotifyOnOpen] = useState(true);
+  const [notifyTopCount, setNotifyTopCount] = useState(9);
+  const [openedFromWaitlist, setOpenedFromWaitlist] = useState(false);
+  const [showQuickJump, setShowQuickJump] = useState(false);
 
   // Quick-Open Presets & Recent Games state
   const [savedPresets, setSavedPresets] = useState([]);
@@ -176,6 +189,13 @@ export default function OpenGame() {
   }, [fetchRoomState]);
 
   useCommanderSync(venueId, () => fetchRoomState(), { entities: ['games', 'tables', 'waitlist'] });
+
+  const writeRecovery = useFloorWriteRecovery({
+    onReconcile: async () => {
+      await fetchRoomState();
+      return { confirmed: false, message: 'Room Refreshed - Verify Table Status Or Tap Retry Action' };
+    },
+  });
 
   const fetchPresets = useCallback(async (signal) => {
     if (!venueId) return;
@@ -376,8 +396,37 @@ export default function OpenGame() {
     const parent = matchingActiveGames.find(game => !game.is_must_move) || matchingActiveGames[0];
     setParentGameId(parent?.id || '');
     setLinkMustMove(Boolean(parent) && (appliedPresetMeta ? Boolean(appliedPresetMeta.is_must_move || parent) : true));
-    setSelectedWaitlistIds(matchingWaitlist.slice(0, gameSeatLimit).map(player => player.id).filter(Boolean));
+    const defaultCount = Math.min(10, Math.max(1, gameSeatLimit));
+    setNotifyTopCount(defaultCount);
+    const shouldNotify = openedFromWaitlist || matchingWaitlist.length > 0;
+    setNotifyOnOpen(shouldNotify);
+    setSelectedWaitlistIds(
+      shouldNotify
+        ? matchingWaitlist.slice(0, defaultCount).map(player => player.id).filter(Boolean)
+        : []
+    );
     setStep(3);
+  };
+
+  const handleToggleNotifyOnOpen = () => {
+    setNotifyOnOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        const cap = Math.min(10, Math.max(1, Number(notifyTopCount) || gameSeatLimit));
+        setSelectedWaitlistIds(matchingWaitlist.slice(0, cap).map((p) => p.id).filter(Boolean));
+      } else {
+        setSelectedWaitlistIds([]);
+      }
+      return next;
+    });
+  };
+
+  const handleNotifyTopCountChange = (rawCount) => {
+    const nextCount = Math.min(10, Math.max(1, Number(rawCount) || 1));
+    setNotifyTopCount(nextCount);
+    if (notifyOnOpen) {
+      setSelectedWaitlistIds(matchingWaitlist.slice(0, nextCount).map((p) => p.id).filter(Boolean));
+    }
   };
 
   // A room refresh can remove a choice but must never select new people or re-enable a declined feeder link.
@@ -394,15 +443,25 @@ export default function OpenGame() {
       setLinkMustMove(false);
     }
     const eligible = new Set(matchingWaitlist.map(player => player.id));
+    const notifyCap = Math.min(10, Math.max(gameSeatLimit, notifyTopCount));
     setSelectedWaitlistIds(prev => {
-      const kept = prev.filter(id => eligible.has(id)).slice(0, gameSeatLimit);
+      const kept = prev.filter(id => eligible.has(id)).slice(0, notifyCap);
       return kept.length === prev.length ? prev : kept;
     });
-  }, [step, loadError, opening, availableTables, selectedTable, parentGameId, matchingActiveGames, matchingWaitlist, gameSeatLimit]);
+  }, [step, loadError, opening, availableTables, selectedTable, parentGameId, matchingActiveGames, matchingWaitlist, gameSeatLimit, notifyTopCount]);
 
+  const notifySelectionLimit = Math.min(10, Math.max(gameSeatLimit, notifyTopCount));
   const toggleWaitlistPlayer = (id) => {
-    setSelectedWaitlistIds(prev => prev.includes(id) ? prev.filter(selected => selected !== id) :
-      (prev.length < gameSeatLimit ? [...prev, id] : prev));
+    setSelectedWaitlistIds((prev) => {
+      if (prev.includes(id)) {
+        const next = prev.filter((selected) => selected !== id);
+        if (next.length === 0) setNotifyOnOpen(false);
+        return next;
+      }
+      if (prev.length >= notifySelectionLimit) return prev;
+      setNotifyOnOpen(true);
+      return [...prev, id];
+    });
   };
 
   const quickPickInterestList = (item) => {
@@ -501,8 +560,16 @@ export default function OpenGame() {
       setSavedPresets(asArray(d.open_game_presets));
       setShowSavePresetForm(false);
       setToast({ type: 'success', text: `Saved Preset "${cleanName}"` });
-    } catch {
-      setToast({ type: 'error', text: 'Could Not Save Game Preset. Please Try Again.' });
+    } catch (err) {
+      if (isNetworkInterruptionError(err)) {
+        writeRecovery.recordInterrupted({
+          actionLabel: `Save Preset ${cleanName}`,
+          operationKey: `preset-save:${venueId}:${cleanName}`,
+          meta: { kind: 'save_preset' },
+        });
+      } else {
+        setToast({ type: 'error', text: 'Could Not Save Game Preset. Please Try Again.' });
+      }
     } finally {
       setSavingPreset(false);
     }
@@ -535,29 +602,88 @@ export default function OpenGame() {
     .map(row => ({ ...row, item: interestLists.find(item => demandKey(item.type, item.stakes) === row.key) || null })),
   [allWaitlist, activeGames, interestLists]);
 
-  // Arriving from a Tables/Advisor suggestion (?game_type=&stakes=&must_move=1) picks that game once; staff still choose the table and confirm.
+  // Arriving from a Tables/Advisor suggestion (?game_type=&stakes=&must_move=1&from_waitlist=1) picks that game once;
+  // when a table is also pre-matched it advances straight to Confirm Review, otherwise to Table Selection.
   const suggestedLink = useRef(null);
   useEffect(() => {
-    const { game_type: linkGame, stakes: linkStakes, must_move: linkMm } = router.query || {};
+    const {
+      game_type: linkGame,
+      stakes: linkStakes,
+      must_move: linkMm,
+      from_waitlist: linkFromWaitlist,
+    } = router.query || {};
     if (typeof linkGame !== 'string' || loading || suggestedLink.current) return;
     suggestedLink.current = true;
-    if (linkMm === '1' || linkMm === 'true') setLinkMustMove(true);
-    const item = interestLists.find(i => demandKey(i.type, i.stakes) === demandKey(linkGame, linkStakes));
-    if (item) {
-      quickPickInterestList(item);
-      return;
+    const isFromWaitlist = linkFromWaitlist === '1' || linkFromWaitlist === 'true';
+    if (isFromWaitlist) {
+      setOpenedFromWaitlist(true);
+      setNotifyOnOpen(true);
     }
+    if (linkMm === '1' || linkMm === 'true') setLinkMustMove(true);
+
+    const matchedTable = requestedTableId
+      ? availableTables.find((t) => String(t.id) === requestedTableId)
+      : requestedTableNum
+        ? availableTables.find((t) => String(t.table_number ?? t.number ?? '') === requestedTableNum)
+        : null;
+
+    const item = interestLists.find((i) => demandKey(i.type, i.stakes) === demandKey(linkGame, linkStakes));
     const code = normalizeCode(linkGame);
-    const grp = gameGroups.find(g => g.type === code) || { type: code, name: code, color: '#1981EC', stakesList: linkStakes ? [String(linkStakes)] : [] };
-    setSelectedGame(grp);
-    if (typeof linkStakes === 'string' && linkStakes.trim()) {
-      const match = (grp.stakesList || []).find(st => normalizeStakesKey(st) === normalizeStakesKey(linkStakes));
-      if (match) { setSelectedStakes(match); setCustomStakes(''); }
-      else { setSelectedStakes(''); setCustomStakes(linkStakes.trim()); }
-      setStep(2);
+    const resolvedGame = item
+      ? {
+          type: item.type,
+          name: item.name,
+          color: item.color,
+          min_buyin: item.min_buyin,
+          max_buyin: item.max_buyin,
+          max_players: item.max_players,
+          stakesList: [item.stakes],
+        }
+      : (gameGroups.find((g) => g.type === code) || {
+          type: code,
+          name: code,
+          color: '#1981EC',
+          stakesList: linkStakes ? [String(linkStakes)] : [],
+        });
+
+    setAppliedPresetMeta(null);
+    setSelectedGame(resolvedGame);
+
+    let resolvedStakes = '';
+    if (item) {
+      resolvedStakes = item.stakes;
+      setSelectedStakes(item.stakes);
+      setCustomStakes('');
+    } else if (typeof linkStakes === 'string' && linkStakes.trim()) {
+      resolvedStakes = linkStakes.trim();
+      const match = (resolvedGame.stakesList || []).find((st) => normalizeStakesKey(st) === normalizeStakesKey(resolvedStakes));
+      if (match) {
+        setSelectedStakes(match);
+        setCustomStakes('');
+      } else {
+        setSelectedStakes('');
+        setCustomStakes(resolvedStakes);
+      }
+    }
+
+    if (resolvedStakes) {
+      if (matchedTable) {
+        setSelectedTable(matchedTable);
+        const cap = Math.min(10, Math.max(1, matchedTable.max_seats || matchedTable.seats || resolvedGame.max_players || 9));
+        setNotifyTopCount(cap);
+        const matchingIds = allWaitlist
+          .filter((w) => normalizeCode(w.game_type) === code && normalizeStakesKey(w.stakes) === normalizeStakesKey(resolvedStakes))
+          .slice(0, cap)
+          .map((w) => w.id)
+          .filter(Boolean);
+        setSelectedWaitlistIds(matchingIds);
+        setStep(3);
+      } else {
+        setStep(2);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router.query, loading, interestLists, gameGroups]);
+  }, [router.query, loading, interestLists, gameGroups, availableTables, allWaitlist]);
 
   const openTable = async ({ callSelectedPlayers = false } = {}) => {
     if (openingRef.current || !selectedGame || !stakes || !selectedTable || !venueId) return;
@@ -659,7 +785,15 @@ export default function OpenGame() {
       router.push(`/commander/dealer/${tNum}`);
     } catch (err) {
       console.warn(err);
-      setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' });
+      if (isNetworkInterruptionError(err)) {
+        writeRecovery.recordInterrupted({
+          actionLabel: `Open Table ${selectedTable?.table_number || selectedTable?.number || ''}`.trim(),
+          operationKey: `open:${venueId}:${selectedTable?.id || ''}:${selectedGame?.type || ''}`,
+          meta: { kind: 'open', callSelectedPlayers },
+        });
+      } else {
+        setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' });
+      }
     } finally {
       openingRef.current = false;
       setOpening(false);
@@ -681,14 +815,24 @@ export default function OpenGame() {
           status={selectedGame?.name || 'Choose A Cash Game'}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
-          <button
-            type="button"
-            onClick={() => fetchRoomState()}
-            className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]"
-            aria-label="Refresh Room Data"
-          >
-            <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
-          </button>
+          <div className="flex items-center gap-2">
+            <SatinButton
+              variant="secondary"
+              onClick={() => setShowQuickJump(true)}
+              aria-label="Quick Jump Bar"
+              style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#86DAFF' }}
+            >
+              <Search className="w-4 h-4" aria-hidden="true" /> Quick Jump
+            </SatinButton>
+            <button
+              type="button"
+              onClick={() => fetchRoomState()}
+              className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]"
+              aria-label="Refresh Room Data"
+            >
+              <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
+            </button>
+          </div>
         </PageBar>
 
         {/* Step Indicator + Back Navigation */}
@@ -718,6 +862,18 @@ export default function OpenGame() {
         </div>
 
         <div className="p-4 space-y-5" style={{ maxWidth: 880, margin: '16px auto', fontFamily: 'var(--font-inter), sans-serif' }}>
+          <FloorWriteRecoveryBanner
+            state={writeRecovery.state}
+            onRetry={(st) => {
+              writeRecovery.clear();
+              if (st?.meta?.kind === 'open') {
+                openTable({ callSelectedPlayers: Boolean(st.meta.callSelectedPlayers) });
+              } else {
+                fetchRoomState();
+              }
+            }}
+            onDismiss={writeRecovery.dismiss}
+          />
           {loadError && (
             <LoadError message={loadError} onRetry={() => fetchRoomState()} />
           )}
@@ -1064,6 +1220,14 @@ export default function OpenGame() {
                 </button>
               </div>
 
+              {openedFromWaitlist && (
+                <SatinPanel depth="inset" className="rounded-xl border border-[#5AA9FF]/60 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#86DAFF]">
+                    Opened From Waitlist: {matchingWaitlist.length} {matchingWaitlist.length === 1 ? 'Player' : 'Players'} Waiting - Pick A Table To Review &amp; Auto-Notify
+                  </span>
+                </SatinPanel>
+              )}
+
               {availableTables.length === 0 ? (
                 <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl p-5 text-center space-y-2">
                   <AlertTriangle className="w-8 h-8 text-[#22D3EE] mx-auto" />
@@ -1202,17 +1366,49 @@ export default function OpenGame() {
                 </div>
               )}
 
-              {/* Waitlist / Interest List Players with One-Tap Call Selection */}
+              {/* Waitlist / Interest List Players with Single Auto-Notify Switch & Adjustable Count */}
               <div className="bg-[#0A1829] border border-[#5AA9FF]/40 rounded-2xl p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <p className="text-sm font-bold text-[#5AA9FF]">
                       {matchingWaitlist.length} Player{matchingWaitlist.length !== 1 ? 's' : ''} Waiting For {selectedGame?.type} {showAnyStakes ? '(All Stakes)' : stakes}
                     </p>
                     <p className="text-xs text-[#BDD0E2]">
-                      Select Up To {gameSeatLimit} Players To Call When The Table Opens
+                      Auto-Notify Top Waiting Players Immediately After Opening (SMS Failures Never Block Opening)
                     </p>
                   </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <SatinButton
+                      role="switch"
+                      aria-checked={notifyOnOpen}
+                      variant={notifyOnOpen ? 'primary' : 'secondary'}
+                      onClick={handleToggleNotifyOnOpen}
+                      style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 12, fontWeight: 700 }}
+                    >
+                      <PhoneCall className="w-4 h-4" aria-hidden="true" />
+                      Notify Top {notifyTopCount} Waitlist Players On Open: {notifyOnOpen ? 'On' : 'Off'}
+                    </SatinButton>
+                    <label className="flex items-center gap-1.5 text-xs font-semibold text-[#BDD0E2]">
+                      <span>Count</span>
+                      <select
+                        aria-label="Number Of Waitlist Players To Notify"
+                        value={notifyTopCount}
+                        onChange={(e) => handleNotifyTopCountChange(Number(e.target.value))}
+                        className="min-h-11 rounded-xl border border-[#445E77] bg-[#040D18] px-2.5 text-sm text-white"
+                      >
+                        {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
+                          <option key={n} value={n}>{n}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs text-[#9FB3C8]">
+                    {notifyOnOpen
+                      ? `${selectedWaitlistIds.length} Of ${matchingWaitlist.length} Selected For Auto-Notification`
+                      : 'Auto-Notification Turned Off - Table Will Open Without Calling Players'}
+                  </span>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -1225,9 +1421,14 @@ export default function OpenGame() {
                       <button
                         type="button"
                         onClick={() => {
-                          setSelectedWaitlistIds(prev =>
-                            prev.length > 0 ? [] : matchingWaitlist.slice(0, gameSeatLimit).map(p => p.id).filter(Boolean)
-                          );
+                          setSelectedWaitlistIds(prev => {
+                            if (prev.length > 0) {
+                              setNotifyOnOpen(false);
+                              return [];
+                            }
+                            setNotifyOnOpen(true);
+                            return matchingWaitlist.slice(0, notifyTopCount).map(p => p.id).filter(Boolean);
+                          });
                         }}
                         className="px-2.5 py-1.5 rounded-lg bg-[#132A42] text-xs font-semibold text-[#BDD0E2]"
                       >
@@ -1247,7 +1448,7 @@ export default function OpenGame() {
                         <button
                           key={p.id || i}
                           type="button"
-                          disabled={!checked && selectedWaitlistIds.length >= gameSeatLimit}
+                          disabled={!checked && selectedWaitlistIds.length >= notifySelectionLimit}
                           onClick={() => p.id && toggleWaitlistPlayer(p.id)}
                           className={`w-full px-3 py-2.5 rounded-xl border flex items-center justify-between gap-2 text-left transition-colors ${
                             checked
@@ -1274,7 +1475,7 @@ export default function OpenGame() {
 
               {/* Action Buttons */}
               <div className="space-y-2.5 pt-1">
-                {selectedWaitlistIds.length > 0 && (
+                {notifyOnOpen && selectedWaitlistIds.length > 0 && (
                   <button
                     type="button"
                     onClick={() => openTable({ callSelectedPlayers: true })}
@@ -1282,7 +1483,7 @@ export default function OpenGame() {
                     className="w-full py-4 min-h-[56px] rounded-2xl bg-[#0C55C0] text-white text-lg font-bold flex items-center justify-center gap-2.5 active:bg-[#22558D] disabled:opacity-50"
                   >
                     {opening ? <Loader2 className="w-5 h-5 animate-spin" /> : <PhoneCall className="w-5 h-5" />}
-                    Open Game & Call Top {selectedWaitlistIds.length} Player{selectedWaitlistIds.length !== 1 ? 's' : ''}
+                    Open Game &amp; Call Top {selectedWaitlistIds.length} Player{selectedWaitlistIds.length !== 1 ? 's' : ''}
                   </button>
                 )}
 
@@ -1314,6 +1515,12 @@ export default function OpenGame() {
           )}
         </div>
       </div>
+
+      <FloorQuickJumpBar
+        open={showQuickJump}
+        onOpenChange={setShowQuickJump}
+        tables={allTables}
+      />
 
       {/* Fixed Toast */}
       {toast && (

@@ -209,7 +209,9 @@ async function setupFloorRoom(context: BrowserContext, baseURL: string | undefin
 
     // GET routes
     if (path === '/floor-calls') return route.fulfill({ json: { success: true, data: state.calls } });
-    if (path === '/floor/call-fill-status') return ok({ fills: {} });
+    if (path === '/floor/call-fill-status') return ok({ fills: {}, runner_workload: [], overdue_fills: [], available_runners: [], runner_sla_alert_minutes: 5 });
+    if (path === '/floor/directives') return ok({ active: [], recent: [] });
+    if (path === '/floor/audit') return ok({ venue_id: VENUE, total: 0, entries: [], action_types: [], staff_options: [] });
     if (path === '/floor-call-alerts') return ok({ enabled: false, sms_fallback_enabled: false, quiet_hours: null });
     if (path === '/dealers') return ok({ dealers: state.dealers });
     if (path === '/dealers/rotations') return ok({ rotations: state.rotations });
@@ -388,7 +390,9 @@ for (const tablet of TABLETS) {
       const advance = page.getByRole('button', { name: /Advance Entire String/i }).first();
       await expect(advance).toBeVisible({ timeout: 25_000 });
       await advance.tap();
-      const confirm = page.getByRole('button', { name: /Advance Entire String/i }).last();
+      const confirmDialog = page.getByRole('dialog');
+      await expect(confirmDialog).toBeVisible({ timeout: 10_000 });
+      const confirm = confirmDialog.getByRole('button', { name: /Advance Entire String/i });
       await expect(confirm).toBeVisible({ timeout: 10_000 });
       await confirm.tap();
       await confirm.tap({ force: true, timeout: 400 }).catch(() => {});
@@ -445,7 +449,7 @@ for (const tablet of TABLETS) {
       // Drop first submit -> zero created games
       state.net.dropNextWrite = true;
       await openBtn.tap();
-      await expect(page.getByText(/Network|Failed|Error|Could Not/i).first()).toBeVisible({ timeout: SLOW_MS + 8_000 });
+      await expect(page.getByText(/Connection Interrupted|Network|Failed|Error|Could Not/i).first()).toBeVisible({ timeout: SLOW_MS + 8_000 });
       expect(state.openedGames).toBe(0);
 
       // Retry with double-tap -> creates exactly 1 game
@@ -483,7 +487,7 @@ test.describe('Tables & Floor 44px touch-target guardrail across Phone & Tablet'
         { path: '/commander/must-move', control: /Table-Change Requests/i, label: 'Table-Change Requests' },
         { path: '/commander/floor', control: /Pit Boss Wallboard/i, label: 'Pit Boss Wallboard' },
         { path: '/commander/tables', control: /Filter Maintenance/i, label: 'Filter Maintenance' },
-        { path: '/commander/displays/floor-wallboard', control: /Back To Floor Map|Fullscreen/i, label: 'Pit Boss Wallboard Action' },
+        { path: '/commander/displays/floor-wallboard', control: /Back To Floor Map|Fullscreen|Compact|Standard/i, label: 'Pit Boss Wallboard Action' },
       ];
 
       for (const rc of routeChecks) {
@@ -495,4 +499,108 @@ test.describe('Tables & Floor 44px touch-target guardrail across Phone & Tablet'
       expect(pageErrors, `Uncaught errors on ${vp.name}`).toEqual([]);
     });
   }
+});
+
+test.describe('Tables & Floor Wave 3 controls: Quick Jump, Wallboard TV & Tablet Directives/Ping', () => {
+  test('Quick Floor Jump Bar opens with Ctrl+K on Floor Map and resolves table jump links', async ({ page, context, baseURL }) => {
+    const state = await setupFloorRoom(context, baseURL);
+    state.net.slowWrites = false;
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/commander/floor');
+    await expect(page.getByText(/Pit Boss Wallboard/i).first()).toBeVisible({ timeout: 25_000 });
+
+    await page.getByRole('button', { name: /Quick Jump Bar/i }).first().click();
+    const searchInput = page.getByRole('textbox', { name: /Quick Floor Jump Input/i }).first();
+    await expect(searchInput).toBeVisible({ timeout: 10_000 });
+    await searchInput.fill('1');
+    await expect(page.getByText(/Open Table 1 On Floor Map/i).first()).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press('Escape');
+    await expect(searchInput).toBeHidden({ timeout: 5_000 });
+    await page.keyboard.press('Control+k');
+    await expect(searchInput).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press('Escape');
+  });
+
+  test('Pit Boss Wallboard renders density switcher, sound toggle, and overdue floor alerts', async ({ page, context, baseURL }) => {
+    const state = await setupFloorRoom(context, baseURL);
+    state.net.slowWrites = false;
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/commander/displays/floor-wallboard');
+    await expect(page.getByRole('button', { name: /Compact/i }).first()).toBeVisible({ timeout: 25_000 });
+    await expect(page.getByRole('button', { name: /Sound Alerts/i }).first()).toBeVisible({ timeout: 10_000 });
+    await page.getByRole('button', { name: /Compact/i }).first().click();
+  });
+
+  test('Table Tablet renders Remote Ping identify banner, Floor Directive acknowledge, and Revoked recovery', async ({ page, context, baseURL }) => {
+    const origin = new URL(baseURL!).origin;
+    let pingTimestamp: string | null = new Date().toISOString();
+    let directives = [
+      { id: 'dir-w3-1', message: 'Hold Seat 4 - Player At Cage', priority: 'urgent', sender_name: 'Floor Lead', created_at: new Date().toISOString(), target_tables: [1], acks: {} },
+    ];
+    let revoked = false;
+    let ackCalled = false;
+
+    await context.routeWebSocket('**/*', (ws) => ws.close());
+    await context.addInitScript(({ targetOrigin, venueId }) => {
+      if (location.origin !== targetOrigin) return;
+      localStorage.setItem('commander_venue', JSON.stringify({ id: venueId, name: 'Camper Test Club' }));
+      localStorage.setItem('commander_device_token', JSON.stringify({
+        token: 'tok-wave3-live',
+        venue_id: venueId,
+        table_number: 1,
+        kind: 'tablet',
+      }));
+    }, { targetOrigin: origin, venueId: VENUE });
+
+    await context.route('**/*', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      if (url.origin !== origin || !url.pathname.startsWith('/api/')) return route.continue();
+      const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+      if (path === '/dealer/tablet-data') {
+        if (revoked) {
+          return route.fulfill({
+            status: 401,
+            json: { success: false, code: 'device_revoked', revoked: true, error: { code: 'DEVICE_CREDENTIAL_REVOKED', message: 'This Tablet Was Revoked' } },
+          });
+        }
+        return route.fulfill({
+          status: 200,
+          json: {
+            success: true,
+            data: {
+              table: { id: 't1', table_number: 1, table_name: 'Table 1', max_seats: 9, status: 'in_use', mode: 'cash' },
+              game: { id: 'g1', game_type: 'NLH', stakes: '1/3', status: 'running', max_players: 9 },
+              seats: [],
+              sessions: [],
+              ping_requested_at: pingTimestamp,
+              active_directives: directives,
+            },
+          },
+        });
+      }
+      if (path === '/floor/directives' && req.method() === 'PATCH') {
+        ackCalled = true;
+        directives = [];
+        return route.fulfill({ status: 200, json: { success: true, data: { acknowledged: true } } });
+      }
+      return route.fulfill({ status: 200, json: { success: true, data: {} } });
+    });
+
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.goto('/commander/tablet/1');
+
+    await expect(page.getByText(/Identify This Tablet/i).first()).toBeVisible({ timeout: 25_000 });
+    await page.getByRole('button', { name: /Dismiss Ping/i }).first().click();
+    pingTimestamp = null;
+
+    await expect(page.getByText(/Hold Seat 4 - Player At Cage/i).first()).toBeVisible({ timeout: 10_000 });
+    await page.getByRole('button', { name: /Got It/i }).first().click();
+    await expect.poll(() => ackCalled, { timeout: 10_000 }).toBe(true);
+
+    // Trigger revoked credential on next poll/reload
+    revoked = true;
+    await page.reload();
+    await expect(page.getByText(/Revoked Or Reassigned/i).first()).toBeVisible({ timeout: 25_000 });
+  });
 });

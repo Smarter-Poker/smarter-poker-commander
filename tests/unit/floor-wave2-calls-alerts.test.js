@@ -576,7 +576,7 @@ describe('2. Floor-to-cage chip fill tracking API & floor-calls enrichment', () 
     const db = makeDb({
       commander_floor_calls: [
         { id: CALL_1, venue_id: 42, table_number: 8, reason: 'chip_fill', priority: 'high', status: 'pending', created_at: '2026-12-12T19:55:00Z' },
-        { id: 'other-call', venue_id: 99, table_number: 2, reason: 'chip_fill', priority: 'normal', status: 'pending', created_at: '2026-12-12T19:55:00Z' },
+        { id: '99999999-9999-4999-8999-999999999999', venue_id: 99, table_number: 2, reason: 'chip_fill', priority: 'normal', status: 'pending', created_at: '2026-12-12T19:55:00Z' },
       ],
       commander_venue_settings: [{
         venue_id: 42,
@@ -596,7 +596,7 @@ describe('2. Floor-to-cage chip fill tracking API & floor-calls enrichment', () 
     mockState.staff = { id: FLOOR_ON, venue_id: 42, role: 'floor', display_name: 'Elena Floor' };
 
     // Cross-venue call refused with 403
-    const cross = mockReqRes({ method: 'POST', body: { call_id: 'other-call', stage: 'cage_counting' } });
+    const cross = mockReqRes({ method: 'POST', body: { call_id: '99999999-9999-4999-8999-999999999999', stage: 'cage_counting' } });
     await callFillStatusHandler(cross.req, cross.res);
     expect(cross.res.statusCode).toBe(403);
 
