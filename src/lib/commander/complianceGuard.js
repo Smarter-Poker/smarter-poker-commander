@@ -4,7 +4,7 @@
  * Pure, deterministic, zero-dependency compliance engine:
  *  - IRS Form W-2G: flags tournament payouts with net win >= $5,000
  *    (gross payout minus entry buy-in; also notes IRS strict > $5,000 boundary
- *    and 24% backup withholding if TIN is not furnished).
+ *    and 24% backup withholding only when the winner refused a TIN).
  *  - FinCEN Title 31, per player per business (gaming) day, cash in and cash
  *    out aggregated SEPARATELY (31 CFR 1021.313; in and out are never added
  *    together or netted):
@@ -22,7 +22,12 @@
  */
 
 import { addDaysToKey, isDateKey } from './businessDate';
-import { POKER_TOURNAMENT_NET_THRESHOLD, backupWithholdingAmount as backupWithholdingFor } from './w2gRules';
+import {
+  POKER_TOURNAMENT_NET_THRESHOLD,
+  backupWithholdingAmount as backupWithholdingFor,
+  backupWithholdingRequired as tinRequiresBackupWithholding,
+  normalizeTinStatus,
+} from './w2gRules';
 
 export const W2G_NET_WIN_THRESHOLD = POKER_TOURNAMENT_NET_THRESHOLD;
 export const TITLE31_MTL_THRESHOLD = 3000;
@@ -38,6 +43,15 @@ function roundCents(n) {
 
 /**
  * Evaluate a single tournament payout against W-2G thresholds.
+ *
+ * 2026-12-11 (r3 sweep): backup withholding follows the winner's recorded
+ * taxpayer-ID answer, the same rule as w2gRules.backupWithholdingRequired:
+ * only `tinStatus: 'refused'` withholds. An unrecorded answer withholds
+ * nothing (`backup_withholding_usd: 0`, `tin_status: 'unrecorded'`) and the
+ * amount the cage would take if the winner refuses is reported separately as
+ * `backup_withholding_if_refused_usd`. It used to default to "no TIN on
+ * file", so every W-2G row in the regulatory packet stated 24% withheld even
+ * when the winner had furnished a TIN.
  */
 export function evaluateW2GTournamentPayout({
   grossPayout = 0,
@@ -46,7 +60,7 @@ export function evaluateW2GTournamentPayout({
   playerId = null,
   entryId = null,
   position = null,
-  hasTinOnFile = false,
+  tinStatus = null,
 } = {}) {
   const gross = Math.max(0, roundCents(grossPayout));
   const wager = Math.max(0, roundCents(buyIn));
@@ -54,10 +68,10 @@ export function evaluateW2GTournamentPayout({
 
   const w2gRequired = netWin >= W2G_NET_WIN_THRESHOLD;
   const irsStrictAbove5000 = netWin > W2G_NET_WIN_THRESHOLD;
-  const backupWithholdingRequired = w2gRequired && !hasTinOnFile;
-  const backupWithholdingAmount = backupWithholdingRequired
-    ? backupWithholdingFor('tournament_win', gross, netWin)
-    : 0;
+  const recordedTin = normalizeTinStatus(tinStatus);
+  const withholdingIfRefused = w2gRequired ? backupWithholdingFor('tournament_win', gross, netWin) : 0;
+  const backupWithholdingRequired = w2gRequired && tinRequiresBackupWithholding(recordedTin);
+  const backupWithholdingAmount = backupWithholdingRequired ? withholdingIfRefused : 0;
 
   return {
     entry_id: entryId,
@@ -72,8 +86,10 @@ export function evaluateW2GTournamentPayout({
     irs_strict_gt_5000: irsStrictAbove5000,
     filing_code: w2gRequired ? 'W2G_REQUIRED' : 'BELOW_THRESHOLD',
     tin_required: w2gRequired,
+    tin_status: recordedTin || 'unrecorded',
     backup_withholding_rate: backupWithholdingRequired ? BACKUP_WITHHOLDING_RATE : 0,
     backup_withholding_usd: backupWithholdingAmount,
+    backup_withholding_if_refused_usd: withholdingIfRefused,
     action_required: w2gRequired
       ? 'Collect Photo ID & TIN / SSN At Cage Window Before Releasing Payout; Issue Form W-2G.'
       : null,
@@ -93,7 +109,7 @@ export function evaluateTournamentPayoutCompliance(payoutRows = [], defaultBuyIn
       playerId: row?.player_id || null,
       entryId: row?.entry_id || row?.id || null,
       position: row?.finish_position ?? row?.position ?? null,
-      hasTinOnFile: Boolean(row?.has_tin_on_file),
+      tinStatus: row?.tin_status ?? null,
     })
   );
 

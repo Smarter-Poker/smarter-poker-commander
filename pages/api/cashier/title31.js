@@ -9,6 +9,8 @@
  *   - MTL: a side at or above $3,000
  *   - Watch: a side at or above $2,000
  * 2026-12-11: CTR was ">= $10,000" on in + out combined; corrected.
+ * 2026-12-11 (r3 sweep): aggregated by complianceGuard.evaluateTitle31DailyCash,
+ * the same function as GET /reports/title31 and the regulatory packet.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
@@ -21,7 +23,7 @@ import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZ
 import { readSnapshotRows } from '../../../src/lib/commander/cageReport';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
-import { TITLE31_MTL_THRESHOLD, TITLE31_CTR_THRESHOLD } from '../../../src/lib/commander/complianceGuard';
+import { TITLE31_MTL_THRESHOLD, TITLE31_CTR_THRESHOLD, evaluateTitle31DailyCash } from '../../../src/lib/commander/complianceGuard';
 
 const WATCH_THRESHOLD = 2000;
 const MTL_THRESHOLD = TITLE31_MTL_THRESHOLD;
@@ -43,21 +45,14 @@ function roundMoney(value) {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
-function classifyCashTxType(tx) {
-  if (!tx) return 'buy_in';
-  if (tx.type === 'chip_fill' || tx.type === 'table_credit') return tx.type;
-  const notes = String(tx.notes || '');
-  if (notes.startsWith('[CHIP FILL]')) return 'chip_fill';
-  if (notes.startsWith('[TABLE CREDIT]')) return 'table_credit';
-  return tx.type || 'buy_in';
-}
-
-function classifyTitle31Tier(cashIn, cashOut) {
-  const inAmt = roundMoney(cashIn);
-  const outAmt = roundMoney(cashOut);
-  if (inAmt > CTR_THRESHOLD || outAmt > CTR_THRESHOLD) return 'ctr';
-  if (inAmt >= MTL_THRESHOLD || outAmt >= MTL_THRESHOLD) return 'mtl';
-  if (inAmt >= WATCH_THRESHOLD || outAmt >= WATCH_THRESHOLD) return 'watch';
+/**
+ * The cage's tier for one player's day: the shared Title 31 flags
+ * (complianceGuard.classifyTitle31Flags) plus the cage-only Watch tier.
+ */
+export function cageTitle31Tier(flags, cashIn, cashOut) {
+  if (flags.ctr) return 'ctr';
+  if (flags.mtl) return 'mtl';
+  if (roundMoney(cashIn) >= WATCH_THRESHOLD || roundMoney(cashOut) >= WATCH_THRESHOLD) return 'watch';
   return 'standard';
 }
 
@@ -112,66 +107,30 @@ export default async function handler(req, res) {
       .lt('created_at', bounds.end)
       .order('created_at', { ascending: false }));
 
-    const byPlayer = new Map();
-
-    for (const tx of Array.isArray(txRows) ? txRows : []) {
-      if (!tx || tx.voided_at) continue;
-      const effectiveType = classifyCashTxType(tx);
-      if (effectiveType === 'void' || effectiveType === 'chip_fill' || effectiveType === 'table_credit') {
-        continue;
-      }
-
-      const method = String(tx.payment_method || 'cash').toLowerCase();
-      if (method !== 'cash') continue;
-
-      const amt = roundMoney(parseFloat(tx.amount) || 0);
-      if (amt <= 0) continue;
-
-      const isCashIn = ['buy_in', 'add_on', 'time_purchase', 'membership'].includes(effectiveType);
-      const isCashOut = effectiveType === 'cash_out';
-      if (!isCashIn && !isCashOut) continue;
-
-      const displayName = String(tx.player_name || 'Walk-Up').trim() || 'Walk-Up';
-      const playerKey = tx.player_id
-        ? `id:${String(tx.player_id)}`
-        : `name:${displayName.toLowerCase()}`;
-
-      if (!byPlayer.has(playerKey)) {
-        byPlayer.set(playerKey, {
-          player_key: playerKey,
-          player_id: tx.player_id || null,
-          player_name: displayName,
-          cash_in: 0,
-          cash_out: 0,
-          total_cash: 0,
-          transaction_count: 0,
-          last_transaction_at: tx.created_at || null,
-        });
-      }
-
-      const entry = byPlayer.get(playerKey);
-      if (isCashIn) {
-        entry.cash_in = roundMoney(entry.cash_in + amt);
-      } else if (isCashOut) {
-        entry.cash_out = roundMoney(entry.cash_out + amt);
-      }
-      entry.total_cash = roundMoney(entry.cash_in + entry.cash_out);
-      entry.transaction_count += 1;
-      if (tx.created_at && (!entry.last_transaction_at || tx.created_at > entry.last_transaction_at)) {
-        entry.last_transaction_at = tx.created_at;
-      }
-    }
-
-    const players = Array.from(byPlayer.values())
-      .map((entry) => ({
-        ...entry,
-        tier: classifyTitle31Tier(entry.cash_in, entry.cash_out),
+    // One aggregation for every Title 31 screen (r3 sweep 2026-12-11): the
+    // cage used its own copy, which disagreed with Close Day and Daily
+    // Summary on what is cash out (it dropped 'payout') and never raised a
+    // structuring review.
+    const day = evaluateTitle31DailyCash(txRows);
+    const players = day.players
+      .map((p) => ({
+        player_key: p.player_key,
+        player_id: null,
+        player_name: p.player_name,
+        cash_in: p.cash_in_usd,
+        cash_out: p.cash_out_usd,
+        total_cash: roundMoney(p.cash_in_usd + p.cash_out_usd),
+        transaction_count: p.transaction_count,
+        last_transaction_at: p.last_transaction_at,
+        structuring_review: p.structuring_review,
+        tier: cageTitle31Tier(p, p.cash_in_usd, p.cash_out_usd),
       }))
       .sort((a, b) => b.total_cash - a.total_cash);
 
     const ctr_count = players.filter((p) => p.tier === 'ctr').length;
     const mtl_count = players.filter((p) => p.tier === 'mtl').length;
     const watch_count = players.filter((p) => p.tier === 'watch').length;
+    const structuring_count = day.structuring_alert_count;
 
     return res.status(200).json({
       success: true,
@@ -184,6 +143,7 @@ export default async function handler(req, res) {
         ctr_count,
         mtl_count,
         watch_count,
+        structuring_count,
         players,
       },
     });

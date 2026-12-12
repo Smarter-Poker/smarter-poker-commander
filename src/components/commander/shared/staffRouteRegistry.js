@@ -87,6 +87,7 @@ export function routeForPageFile(file) {
  */
 export const SATIN_DIALOG_IDS = {
   'confirm-action': 'src/components/commander/shared/ConfirmSheet.jsx',
+  'accounting-account-map': 'src/components/commander/exports/AccountingConnections.jsx',
 };
 
 /**

@@ -1,0 +1,13 @@
+# Browser specs the required CI shards deliberately do NOT run, each with the reason.
+# Format: <path> | <where it runs instead, or why it cannot run against a local fixture build>
+# tests/unit/browserSpecList.law.test.js fails if a spec is in neither this file nor
+# browser-specs.txt, or if a line here has no reason.
+tests/e2e/login-bridge.spec.ts | its own CI step (signed-out grep) plus .github/workflows/login-bridge-probe.yml against production
+tests/e2e/business-date.spec.ts | live production probe in .github/workflows/login-bridge-probe.yml (needs the probe account secrets)
+tests/e2e/staff-headers.spec.ts | live signed-in staff census in .github/workflows/login-bridge-probe.yml (needs the probe account secrets)
+tests/e2e/player-pages.spec.ts | live World Hub player pages in .github/workflows/login-bridge-probe.yml (reads the Hub repo, needs probe secrets)
+tests/e2e/floor-sandbox.spec.ts | production sandbox venue run in .github/workflows/floor-sandbox-probe.yml (needs SANDBOX_VENUE_ID)
+tests/e2e/commander-full-lifecycle.spec.ts | needs the live backend (/api/health is "degraded" on a fixture build); runs signed out, GET only, against production in .github/workflows/login-bridge-probe.yml
+tests/e2e/device-coverage.spec.ts | its own job "Tablets, room TVs, accessibility and tablet scroll" in .github/workflows/ci.yml
+tests/e2e/staff-accessibility.spec.ts | its own job "Tablets, room TVs, accessibility and tablet scroll" in .github/workflows/ci.yml
+tests/e2e/tablet-scroll.spec.ts | its own job "Tablets, room TVs, accessibility and tablet scroll" in .github/workflows/ci.yml

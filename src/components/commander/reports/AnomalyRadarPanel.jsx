@@ -85,6 +85,17 @@ function resolveRiskVisuals(level) {
   }
 }
 
+const RADAR_SOURCE_LABELS = { day_closes: 'Cage Closes', time_clock: 'Time Clock', thresholds: 'Approval Thresholds' };
+
+/** "Incomplete: Time Clock Unavailable" style note, or '' when every source was read. */
+export function radarIncompleteNote(radar) {
+  const missing = asArray(radar?.sources_unavailable).map((k) => RADAR_SOURCE_LABELS[k] || 'A Source');
+  const parts = [];
+  if (missing.length) parts.push(`Incomplete: ${missing.join(', ')} Unavailable`);
+  if (radar?.rows_truncated === true) parts.push('Range Too Large To Read In Full');
+  return parts.join('. ');
+}
+
 export default function AnomalyRadarPanel({
   venueId = null,
   range = 'week',
@@ -156,6 +167,9 @@ export default function AnomalyRadarPanel({
   }, [allAnomalies, severityFilter]);
 
   const evaluated = asObject(radar?.evaluated_counts);
+  // r3 sweep 2026-12-11: a source the route could not read is named, never
+  // scored as zero.
+  const incompleteNote = radarIncompleteNote(radar);
 
   return (
     <section
@@ -205,7 +219,7 @@ export default function AnomalyRadarPanel({
                 ? 'Scanning Floor & Cage Telemetry...'
                 : errorMsg
                   ? errorMsg
-                  : `${allAnomalies.length} Active Alert${allAnomalies.length === 1 ? '' : 's'} Across ${asNumber(evaluated.cash_transactions, 0)} Cage & ${asNumber(evaluated.audit_logs, 0)} Audit Events`}
+                  : `${allAnomalies.length} Active Alert${allAnomalies.length === 1 ? '' : 's'} Across ${asNumber(evaluated.cash_transactions, 0)} Cage & ${asNumber(evaluated.audit_logs, 0)} Audit Events${incompleteNote ? `. ${incompleteNote}` : ''}`}
             </p>
           </div>
         </button>
