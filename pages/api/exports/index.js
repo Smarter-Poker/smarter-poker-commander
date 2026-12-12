@@ -15,8 +15,9 @@
 import { PLAYER_STATS_COLUMNS } from '../../../src/lib/commander/rewardPointsRetirement';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { withRateLimit } from '../../../src/lib/commander/rateLimit';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
-import { guardManager } from '../../../src/lib/commander/auth';
+import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
@@ -27,8 +28,13 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { readAllPages, EXPORT_ROW_LIMIT } from '../../../src/lib/commander/pagedRead';
 import { uploadExportFile, purgeExpiredExportObjects } from '../../../src/lib/commander/exportStorage';
 import {
+  assertExportPermission,
+  denyExportPermission,
+} from '../../../src/lib/commander/exportPermissions';
+import {
   evaluateExportPermission,
   exportStageForProgress,
+  reapStuckExportJobs,
   runChunkedExport,
   trackPageQuery,
   writeExportAuditRecord,
@@ -96,32 +102,39 @@ export function exportDateBounds(dateFrom, dateTo, timeZone, rolloverHour = 0) {
 export const VALID_EXPORT_TYPES = Object.freeze(Object.keys(EXPORT_ORDER_COLUMNS));
 const VALID_FORMATS = ['csv', 'json'];
 
-function decorateExportRow(row) {
+export function decorateExportRow(row) {
   if (!row) return row;
   // Neither the old base64 payload nor the Storage object path leaves the server.
   const { file_url: _omitted, storage_path: _storagePath, ...safe } = row;
   const stageInfo = exportStageForProgress(safe.status, safe.progress);
+  const rowsProcessed = Number.isFinite(Number(safe.row_count)) ? Number(safe.row_count) : 0;
   return {
     ...safe,
     progress: stageInfo.progress,
+    progress_pct: stageInfo.progress,
+    row_count: rowsProcessed,
+    rows_processed: rowsProcessed,
     stage: stageInfo.stage,
     stage_label: stageInfo.label,
     download_url: safe.status === 'completed' ? `/api/commander/exports/${safe.id}/download` : null,
   };
 }
 
-// Auth: MANAGER (PIN terminal manager, linked manager, or owner session)
+// Auth: STAFF + role-scoped export policy (`exportPermissions.js` single source of truth)
 async function handler(req, res) {
-  const staff = await guardManager(req, res);
-  if (!staff) return;
-
   res.setHeader('Cache-Control', 'private, no-store');
 
   if (req.method === 'GET') {
+    if (!applyRateLimit(req, res, LIMITS.read)) return;
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
     return listExports(req, res, staff);
   }
 
   if (req.method === 'POST') {
+    if (!applyRateLimit(req, res, LIMITS.write)) return;
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
     return createExport(req, res, staff);
   }
 
@@ -151,6 +164,7 @@ async function listExports(req, res, staff) {
         return res.status(404).json({ success: false, error: 'Export Job Not Found' });
       }
       if (denyCrossVenue(res, staff, job, 'Export Job')) return;
+      if (denyExportPermission(res, staff, job.export_type, 'Export Job')) return;
       const safeJob = decorateExportRow(job);
       return res.status(200).json({
         success: true,
@@ -160,8 +174,16 @@ async function listExports(req, res, staff) {
       });
     }
 
+    // Listing export jobs requires at least operational export permission (blocks dealer/brush/cashier/security).
+    if (denyExportPermission(res, staff, 'waitlist', 'Export Jobs')) return;
+
     const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 25, 1), 100);
     const targetVenueId = venue_id || staff.venue_id;
+
+    // Best-effort reap any stuck processing jobs older than 15 minutes before listing.
+    try {
+      await reapStuckExportJobs(getSupabase(), targetVenueId);
+    } catch { /* non-fatal */ }
 
     let query = getSupabase()
       .from('commander_export_jobs')
@@ -177,7 +199,9 @@ async function listExports(req, res, staff) {
     const { data, error } = await query;
     if (error) throw error;
 
-    const exportsList = (Array.isArray(data) ? data : []).map(decorateExportRow);
+    const exportsList = (Array.isArray(data) ? data : [])
+      .filter((row) => assertExportPermission(staff, row.export_type).allowed)
+      .map(decorateExportRow);
     // The venue's business today, so the page's date presets count from the
     // same day the export window uses (r3 sweep 2026-12-11).
     const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), targetVenueId);
@@ -230,6 +254,7 @@ async function createExport(req, res, staff) {
       date_to,
       filters = {},
       format = 'csv',
+      async: runAsync = false,
     } = req.body || {};
 
     if (!venue_id || !export_type) {
@@ -261,11 +286,7 @@ async function createExport(req, res, staff) {
         errorMessage: perm.error,
         req,
       });
-      return res.status(403).json({
-        success: false,
-        code: perm.code,
-        error: perm.error,
-      });
+      if (denyExportPermission(res, staff, export_type, 'Dataset Export')) return;
     }
 
     const normalizedFormat = String(format || 'csv').toLowerCase();
@@ -325,6 +346,30 @@ async function createExport(req, res, staff) {
       req,
     });
 
+    // Non-blocking async mode: return 202 Accepted immediately so the client
+    // drives chunked execution via POST /api/commander/exports/[id]/step while
+    // animating live progressbar state. Persisted DB status remains 'pending'
+    // (per Postgres CHECK constraint); API response reports status: 'queued'.
+    if (runAsync === true) {
+      const queuedJob = {
+        ...decorateExportRow(exportJob),
+        status: 'queued',
+        db_status: 'pending',
+        progress: 0,
+        progress_pct: 0,
+        row_count: 0,
+        rows_processed: 0,
+        step_url: `/api/commander/exports/${exportJob.id}/step`,
+      };
+      return res.status(202).json({
+        success: true,
+        data: { export: queuedJob, job: queuedJob },
+        export: queuedJob,
+        job: queuedJob,
+        message: 'Export Job Queued',
+      });
+    }
+
     await processExport(exportJob.id, staff, req);
 
     // Best effort: remove this room's expired export files now as well as on
@@ -366,7 +411,7 @@ async function createExport(req, res, staff) {
   }
 }
 
-function buildExportSourceQueryFactory(sb, job, fromTs, toTs) {
+export function buildExportSourceQueryFactory(sb, job, fromTs, toTs) {
   return () => {
     let query;
     switch (job.export_type) {
@@ -477,7 +522,7 @@ function buildExportSourceQueryFactory(sb, job, fromTs, toTs) {
   };
 }
 
-async function processExport(exportId, staff = null, req = null) {
+export async function processExport(exportId, staff = null, req = null) {
   const sb = getSupabase();
   let cachedBounds = null;
   const resolveBounds = async (job) => {

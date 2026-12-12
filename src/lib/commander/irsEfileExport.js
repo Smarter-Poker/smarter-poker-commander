@@ -19,6 +19,22 @@ export const W2G_DELIVERY_METHODS = Object.freeze(['printed', 'handed', 'emailed
 export const IRS_FIRE_RECORD_LENGTH = 750;
 
 const DELIVERY_TAG_RE = /\s*\[W2G-DELIVERY:\s*([^\]]+)\]/i;
+const PLAYER_TAG_RE = /\s*\[Player:\s*([^\]]+)\]/gi;
+
+/** Extract raw `[W2G-DELIVERY: ...]` tag from a notes string (or empty string). */
+export function extractW2gDeliveryTag(notes) {
+  const m = String(notes || '').match(/\[W2G-DELIVERY:\s*[^\]]+\]/i);
+  return m ? m[0].trim() : '';
+}
+
+/** Strip internal `[Player: ...]` and `[W2G-DELIVERY: ...]` tags for clean user-facing notes editing. */
+export function stripW2gInternalTags(notes) {
+  return String(notes || '')
+    .replace(PLAYER_TAG_RE, '')
+    .replace(DELIVERY_TAG_RE, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
 
 function roundMoney(v) {
   const n = Number(v);
@@ -55,8 +71,8 @@ function resolveNetAmount(evt) {
 }
 
 function resolveWithholdingAmount(evt) {
-  if (!evt?.withholding_required) return 0;
-  return Math.max(0, roundMoney(evt.withholding_amount));
+  if (evt?.withholding_required === false) return 0;
+  return Math.max(0, roundMoney(evt?.withholding_amount));
 }
 
 /**
@@ -254,7 +270,7 @@ export function buildIrsFireW2gText(events = [], venue = {}, options = {}) {
   const taxYear = String(
     Number.isFinite(Number(options.year))
       ? Number(options.year)
-      : (Number.isFinite(firstEventYear) ? firstEventYear : 2026)
+      : (Number.isFinite(firstEventYear) ? firstEventYear : new Date().getFullYear())
   ).slice(0, 4).padStart(4, '0');
 
   const payerName = cleanFireText(venue?.name || venue?.payer_name || 'VENUE').toUpperCase();
@@ -303,7 +319,7 @@ export function buildIrsFireW2gText(events = [], venue = {}, options = {}) {
     nameControl(payerName),                // 21-24 Payer Name Control
     ' ',                                   // 25 Last Filing Indicator
     'W ',                                  // 26-27 Type of Return (W = Form W-2G)
-    padRight('14', 16),                    // 28-43 Amount Codes (1=Gross/Net Winnings, 4=Fed Withheld)
+    padRight('12', 16),                    // 28-43 Amount Codes per IRS Pub 1220 (1=Box 1 Reportable Winnings, 2=Box 4 Fed Tax Withheld)
     ' '.repeat(8),                         // 44-51 Blanks
     ' ',                                   // 52 Foreign Entity Indicator
     padRight(payerName, 40),               // 53-92 First Payer Name Line
@@ -345,9 +361,9 @@ export function buildIrsFireW2gText(events = [], venue = {}, options = {}) {
       ' '.repeat(4),                       // 41-44 Payer Office Code
       ' '.repeat(10),                      // 45-54 Blanks
       centsField(net, 12),                 // 55-66 Payment Amount 1 (Box 1 Reportable Winnings)
-      centsField(0, 12),                   // 67-78 Payment Amount 2
+      centsField(withheld, 12),            // 67-78 Payment Amount 2 (Box 4 Federal Income Tax Withheld per IRS Pub 1220)
       centsField(0, 12),                   // 79-90 Payment Amount 3
-      centsField(withheld, 12),            // 91-102 Payment Amount 4 (Box 4 Federal Tax Withheld)
+      centsField(0, 12),                   // 91-102 Payment Amount 4
       '0'.repeat(12 * 12),                 // 103-246 Payment Amounts 5-16
       ' ',                                 // 247 Foreign Country Indicator
       padRight(winnerName, 40),            // 248-287 First Payee Name Line
@@ -375,10 +391,10 @@ export function buildIrsFireW2gText(events = [], venue = {}, options = {}) {
     'C',                                   // 1
     padZero(list.length, 8),               // 2-9 Number of Payees
     ' '.repeat(6),                         // 10-15 Blanks
-    centsField(totalNet, 18),              // 16-33 Control Total 1
-    centsField(0, 18),                     // 34-51 Control Total 2
+    centsField(totalNet, 18),              // 16-33 Control Total 1 (Box 1 Reportable Winnings)
+    centsField(totalWithholding, 18),      // 34-51 Control Total 2 (Box 4 Federal Income Tax Withheld per IRS Pub 1220)
     centsField(0, 18),                     // 52-69 Control Total 3
-    centsField(totalWithholding, 18),      // 70-87 Control Total 4
+    centsField(0, 18),                     // 70-87 Control Total 4
     '0'.repeat(12 * 18),                   // 88-303 Control Totals 5-16
     ' '.repeat(196),                       // 304-499 Blanks
     padZero(seq++, 8),                     // 500-507 Record Sequence Number
@@ -403,6 +419,8 @@ export function buildIrsFireW2gText(events = [], venue = {}, options = {}) {
 export default {
   W2G_DELIVERY_METHODS,
   IRS_FIRE_RECORD_LENGTH,
+  extractW2gDeliveryTag,
+  stripW2gInternalTags,
   parseW2gDeliveryReceipt,
   stampW2gDeliveryNotes,
   buildIrsIrisW2gCsv,

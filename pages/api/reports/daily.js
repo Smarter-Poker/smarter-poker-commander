@@ -14,6 +14,7 @@ import { tournamentMoney, TOURNAMENT_ENTRY_MONEY_COLUMNS } from '../../../src/li
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { isCompAwardReversal } from '../../../src/lib/commander/compVoids';
+import { readVenueAdjustmentsDelta } from '../../../src/lib/commander/accountingPeriodLock';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -70,7 +71,7 @@ export default async function handler(req, res) {
     // so a busy day's sessions, waitlist and comps undercounted silently.
     const paged = (buildQuery) => readAllPages(buildQuery)
       .then((r) => ({ data: r.rows, error: null }), (error) => ({ data: null, error }));
-    const [gamesRes, playerSessionsRes, tableSessionsRes, tournamentsRes, waitlistRes, compsRes] = await Promise.all([
+    const [gamesRes, playerSessionsRes, tableSessionsRes, tournamentsRes, waitlistRes, compsRes, adjustmentsSummary] = await Promise.all([
       paged(() => getSupabase()
         .from('commander_games')
         .select('id, game_type, stakes, status, table_id, current_players, max_players, started_at, closed_at, created_at')
@@ -109,6 +110,7 @@ export default async function handler(req, res) {
         .eq('venue_id', venueId)
         .gte('created_at', startOfDay)
         .lte('created_at', endOfDay)),
+      readVenueAdjustmentsDelta(getSupabase(), venueId, reportDate, reportDate),
     ]);
 
     if (gamesRes.error) throw gamesRes.error;
@@ -233,6 +235,10 @@ export default async function handler(req, res) {
     const compsNet = roundMoney(Math.max(0, compsIssued - compsVoided));
 
     const tournamentFeesEstimate = tm.fees;
+    const adjustmentsNetDelta = adjustmentsSummary?.adjustments_net_delta || 0;
+    const adjustedTournamentFees = roundMoney(
+      tournamentFeesEstimate + (Number(adjustmentsSummary?.by_category?.tournament_fee_adjustment) || 0)
+    );
 
     const report = {
       date: reportDate,
@@ -247,12 +253,16 @@ export default async function handler(req, res) {
         tournaments_run: tm.events_run,
         tournaments_scheduled: tm.events,
         tournament_fees: tournamentFeesEstimate,
+        adjusted_tournament_fees: adjustedTournamentFees,
+        adjustments_net_delta: adjustmentsNetDelta,
+        adjustments_count: adjustmentsSummary?.adjustments_count || 0,
         waitlist_joins: waitlistEntries.length,
         waitlist_seated: waitlistEntries.filter((w) => w.status === 'seated').length,
         comps_issued: compsIssued,
         comps_voided: compsVoided,
         comps_net: compsNet,
       },
+      manager_adjustments: adjustmentsSummary,
       gamesByStakes: Object.entries(gamesByStakes).map(([stakes, g]) => ({
         stakes,
         tables_run: Math.max(g.tables.size, g.count),

@@ -35,7 +35,7 @@ export function createMemoryDb(seed = {}) {
   const matches = (row, filters) => filters.every(([kind, col, val]) => {
     const cell = typeof col === 'string' && col.startsWith('metadata->>') ? row.metadata?.[col.slice(11)] : row[col];
     // PostgREST accepts a JSON-encoded filter for equality on a jsonb column.
-    if (kind === 'eq' && ['metadata', 'settings'].includes(col) && cell && typeof cell === 'object' && typeof val === 'string') {
+    if (kind === 'eq' && ['metadata', 'settings', 'totals'].includes(col) && cell && typeof cell === 'object' && typeof val === 'string') {
       try { return isDeepStrictEqual(cell, JSON.parse(val)); } catch { return false; }
     }
     if (kind === 'eq') return cell !== null && cell !== undefined && String(cell) === String(val);
@@ -53,6 +53,9 @@ export function createMemoryDb(seed = {}) {
         const v = rest.join('.');
         if (op === 'eq') return String(row[c]) === v;
         if (op === 'gt') return row[c] != null && row[c] > v;
+        if (op === 'gte') return row[c] != null && row[c] >= v;
+        if (op === 'lt') return row[c] != null && row[c] < v;
+        if (op === 'lte') return row[c] != null && row[c] <= v;
         if (op === 'is' && v === 'null') return row[c] === null || row[c] === undefined;
         return false;
       });

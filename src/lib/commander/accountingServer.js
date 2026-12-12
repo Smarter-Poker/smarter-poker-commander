@@ -14,6 +14,8 @@ import { requireServiceRoleKey } from './serviceRoleKey';
 import { fetchVenueBusinessContext } from './venueTimeZone';
 import { addDaysToKey, businessDateKey, isDateKey } from './businessDate';
 import { computeDayMoneySummary } from './dayMoneySummary';
+import { summarizeDayCloseAdjustments } from './accountingPeriodLock';
+import { roundMoney } from './cageReport';
 import { buildAccountingJournalLines, journalSummaryFromDayMoney, journalTotalsCents, DEFAULT_ACCOUNTS } from './accountingExport';
 import { decryptToken, encryptToken } from './accountingTokens';
 import { createAccountingProviders, PROVIDER_IDS } from './accountingProviders';
@@ -153,10 +155,36 @@ export async function buildDayJournal(supabase, venueId, dateKey, { venueName, f
   const money = await computeDayMoneySummary(supabase, venueId, dateKey, { timeZone: day.timeZone, rolloverHour: day.rolloverHour });
   const name = venueName || await readVenueName(supabase, venueId);
   const cashVariance = Number(day.close?.totals?.cash_variance) || 0;
-  const summary = journalSummaryFromDayMoney(money, { dateKey, venueName: name, cashVariance });
+  const managerAdjustments = money.manager_adjustments || summarizeDayCloseAdjustments(day.close ? [day.close] : []);
+  const adjustmentsNetDelta = managerAdjustments.adjustments_net_delta || 0;
+  const baseSummary = journalSummaryFromDayMoney(money, {
+    dateKey,
+    venueName: name,
+    cashVariance,
+    adjustmentsNetDelta,
+  });
+  const baseRevenue = roundMoney(
+    (Number(baseSummary.time_revenue) || 0)
+    + (Number(baseSummary.membership_revenue) || 0)
+    + (Number(baseSummary.tournament_fees) || 0)
+  );
+  const summary = {
+    ...baseSummary,
+    adjustments_net_delta: adjustmentsNetDelta,
+    adjusted_total_revenue: roundMoney(baseRevenue + adjustmentsNetDelta),
+  };
   const lines = buildAccountingJournalLines(summary, { date: dateKey, venueName: name });
   const { debitCents, creditCents } = journalTotalsCents(lines);
-  return { lines, summary, debitCents, creditCents, venueName: name, facts: day };
+  return {
+    lines,
+    summary,
+    adjustments_net_delta: adjustmentsNetDelta,
+    manager_adjustments: managerAdjustments,
+    debitCents,
+    creditCents,
+    venueName: name,
+    facts: day,
+  };
 }
 
 /** DEFAULT_ACCOUNTS keys used by these lines that the map does not cover. */

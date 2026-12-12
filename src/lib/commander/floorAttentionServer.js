@@ -26,7 +26,7 @@ import {
   extractHighSeverityAnomalies,
   formatMissedHeartbeatAttentionRows,
 } from './anomalyAlerts';
-import { evaluateCronHeartbeats } from './systemHealthOps';
+import { evaluateCronHeartbeats, MONITORED_CRON_JOBS } from './systemHealthOps';
 
 const ANOMALY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const ANOMALY_MAX_ROWS = 5000;
@@ -179,7 +179,7 @@ async function readAnomalyAlerts(sb, venueId, now) {
         .from('commander_table_sessions')
         .select('id, table_number, seat_number, player_name, status, started_at, ended_at, ended_by, total_charge, amount_paid, updated_at')
         .eq('venue_id', venueId)
-        .gte('started_at', sinceIso)),
+        .or(`started_at.gte.${sinceIso},ended_at.gte.${sinceIso},updated_at.gte.${sinceIso}`)),
     ]);
     const rows = extractHighSeverityAnomalies({ cashTx, auditLogs, compLogs, timeSessions, now });
     return { rows };
@@ -196,6 +196,7 @@ async function readSystemHeartbeatAlerts(sb, venueId, now) {
       rowsOf(sb
         .from('cron_execution_log')
         .select('id, job_name, status, started_at, completed_at, duration_ms, error')
+        .in('job_name', MONITORED_CRON_JOBS)
         .order('started_at', { ascending: false })
         .limit(100)),
       Number.isInteger(numericVenueId) && numericVenueId > 0

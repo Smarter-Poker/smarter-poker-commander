@@ -22,11 +22,19 @@ import { logAudit } from '../../../src/lib/commander/audit';
 import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
 import {
   W2G_DELIVERY_METHODS,
+  extractW2gDeliveryTag,
+  stripW2gInternalTags,
   parseW2gDeliveryReceipt,
   stampW2gDeliveryNotes,
   buildIrsIrisW2gCsv,
   buildIrsFireW2gText,
 } from '../../../src/lib/commander/irsEfileExport';
+
+const W2G_WRITE_ROLES = Object.freeze(['owner', 'manager', 'admin', 'gm']);
+
+function hasW2gWriteRole(staff) {
+  return W2G_WRITE_ROLES.includes(String(staff?.role || '').trim().toLowerCase());
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -333,7 +341,7 @@ async function listTaxEvents(req, res, staff) {
  * before its first reportable win lost the name and address on reload.
  */
 async function savePayerDetails(req, res, staff) {
-  if (!['owner', 'manager'].includes(staff.role)) {
+  if (!hasW2gWriteRole(staff)) {
     return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Manager Role Required' } });
   }
   const { venue_id, payer_name, payer_ein, payer_address } = req.body || {};
@@ -374,7 +382,7 @@ async function savePayerDetails(req, res, staff) {
 }
 
 async function createManualTaxEvent(req, res, staff) {
-  if (!['owner', 'manager'].includes(staff.role)) {
+  if (!hasW2gWriteRole(staff)) {
     return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Manager Role Required' } });
   }
 
@@ -471,7 +479,7 @@ async function generateW2G(req, res, staff) {
     return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Tax Event ID Is Required' } });
   }
 
-  if (!['owner', 'manager'].includes(staff.role)) {
+  if (!hasW2gWriteRole(staff)) {
     return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Manager Role Required' } });
   }
 
@@ -623,7 +631,7 @@ async function recordW2gDelivery(req, res, staff) {
   if (!tax_event_id) {
     return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Tax Event ID Is Required' } });
   }
-  if (!['owner', 'manager', 'admin', 'gm'].includes(String(staff.role || '').toLowerCase())) {
+  if (!hasW2gWriteRole(staff)) {
     return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Manager Role Required' } });
   }
   const normalizedMethod = String(delivery_method || '').trim().toLowerCase();
@@ -645,6 +653,16 @@ async function recordW2gDelivery(req, res, staff) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tax Event Not Found' } });
     }
     if (denyCrossVenue(res, staff, existing, 'Tax Event')) return;
+
+    if (!existing.w2g_generated) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'W2G_NOT_GENERATED',
+          message: 'Generate Form W-2G Before Recording Player Delivery Receipt',
+        },
+      });
+    }
 
     const nowIso = new Date().toISOString();
     const deliveredById = staff.id != null ? String(staff.id) : null;
@@ -728,7 +746,7 @@ async function updateTaxEvent(req, res, staff) {
     return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Tax Event ID Is Required' } });
   }
 
-  if (!['owner', 'manager', 'admin', 'gm'].includes(String(staff.role || '').toLowerCase())) {
+  if (!hasW2gWriteRole(staff)) {
     return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Manager Role Required' } });
   }
 
@@ -756,13 +774,16 @@ async function updateTaxEvent(req, res, staff) {
 
     const updates = {};
     if (notes !== undefined) {
-      const incoming = String(notes ?? '').trim();
+      // Preserve BOTH [Player: ...] and [W2G-DELIVERY: ...] tags so editing compliance
+      // notes never clobbers player identity or delivery receipt metadata.
+      const cleanIncoming = stripW2gInternalTags(notes);
       const existingPlayerTag = !existing.player_id ? extractNotePlayerName(existing.notes) : '';
-      if (existingPlayerTag && !/\[Player:\s*[^\]]+\]/i.test(incoming)) {
-        updates.notes = incoming ? `[Player: ${existingPlayerTag}] ${incoming}` : `[Player: ${existingPlayerTag}]`;
-      } else {
-        updates.notes = incoming || null;
-      }
+      const existingDeliveryTag = extractW2gDeliveryTag(existing.notes);
+      const segments = [];
+      if (existingPlayerTag) segments.push(`[Player: ${existingPlayerTag}]`);
+      if (cleanIncoming) segments.push(cleanIncoming);
+      if (existingDeliveryTag) segments.push(existingDeliveryTag);
+      updates.notes = segments.length > 0 ? segments.join(' ') : null;
     }
     const normalizedDelivery = delivery_method !== undefined && delivery_method !== null && delivery_method !== ''
       ? String(delivery_method).trim().toLowerCase()

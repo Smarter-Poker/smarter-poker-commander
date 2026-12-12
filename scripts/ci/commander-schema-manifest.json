@@ -2988,6 +2988,20 @@
         "p_caller_user_id"
       ]
     },
+    "log_audit_event": {
+      "params": [
+        "p_venue_id",
+        "p_user_id",
+        "p_staff_id",
+        "p_actor_type",
+        "p_action",
+        "p_action_category",
+        "p_target_type",
+        "p_target_id",
+        "p_changes",
+        "p_metadata"
+      ]
+    },
     "manage_home_group_member": {
       "params": [
         "p_group_id",
@@ -3040,5 +3054,5 @@
       ]
     }
   },
-  "rpcCount": 72
+  "rpcCount": 73
 }

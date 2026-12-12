@@ -432,16 +432,17 @@ export default function ExportsHub() {
           date_from: useFrom || undefined,
           date_to: useTo || undefined,
           format: useFmt || 'csv',
+          async: true,
         }),
       });
       const json = await readJson(res);
-      const createdJob = apiData(json).export || json?.export;
+      let createdJob = apiData(json).export || apiData(json).job || json?.export || json?.job;
 
       if (!res.ok || json?.success === false || createdJob?.status === 'failed') {
         const text = createdJob?.status === 'failed'
           ? (createdJob.error_message || 'Export Processing Failed')
           : extractErrorMsg(json, `Export Failed (${res.status})`);
-        if (res.status === 403 || json?.code === 'EXPORT_PERMISSION_DENIED') {
+        if (res.status === 403 || json?.code === 'EXPORT_PERMISSION_DENIED' || json?.error?.code === 'EXPORT_FORBIDDEN') {
           setPermissionDenied({ exportType, label, message: text });
           if (!overrides) closeOptions();
           return;
@@ -462,6 +463,39 @@ export default function ExportsHub() {
       }
 
       if (!overrides) closeOptions();
+
+      // If queued/processing asynchronously (202 Accepted), insert into Recent Exports
+      // immediately so the live role="progressbar" renders and drive /step chunks to completion.
+      if (createdJob?.id && createdJob.status !== 'completed' && createdJob.status !== 'failed') {
+        const initialRow = { ...createdJob, status: createdJob.status === 'queued' ? 'pending' : createdJob.status };
+        setExportsList((prev) => [initialRow, ...prev.filter((row) => row.id !== initialRow.id)]);
+
+        const MAX_STEPS = 20;
+        for (let stepIdx = 0; stepIdx < MAX_STEPS; stepIdx += 1) {
+          const stepRes = await commanderFetch(`/api/commander/exports/${encodeURIComponent(createdJob.id)}/step`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({}),
+          });
+          const stepJson = await readJson(stepRes);
+          const nextJob = apiData(stepJson).job || apiData(stepJson).export || stepJson?.job || stepJson?.export;
+          if (nextJob?.id) {
+            createdJob = nextJob;
+            setExportsList((prev) => prev.map((row) => (row.id === nextJob.id ? { ...row, ...nextJob } : row)));
+          }
+          if (!stepRes.ok || stepJson?.success === false || nextJob?.status === 'failed') {
+            const failMsg = nextJob?.error_message || extractErrorMsg(stepJson, 'Export Processing Failed');
+            setMessage({ type: 'error', text: failMsg });
+            await fetchData();
+            broadcastChange('exports');
+            return;
+          }
+          if (stepJson?.done || nextJob?.status === 'completed' || nextJob?.status === 'expired') {
+            break;
+          }
+        }
+      }
+
       if (createdJob?.row_count === 0) {
         setMessage({ type: 'error', text: `No ${label} Rows Found For That Range. Nothing To Download.` });
       } else if (createdJob?.id && createdJob.status === 'completed') {

@@ -248,6 +248,12 @@ describe('Item #6 — CTR Deadline Escalation & FinCEN Batch Export', () => {
       ];
       const insertedAudit = [];
       boundary.client = createSchemaAwareSupabaseMock({
+        rpcHandlers: {
+          log_audit_event: (args) => {
+            insertedAudit.push(args);
+            return { data: `audit-${insertedAudit.length}`, error: null };
+          },
+        },
         fixtures: {
           commander_ctr_filings: rows,
           poker_venues: [{ id: 77, name: 'Club JAQK', address: '1 Main St', city: 'Austin', state: 'TX', zip: '78701' }],
@@ -742,13 +748,16 @@ describe('Item #10 — Role-Scoped Export Permissions & Download Audit Log', () 
   });
 
   it('logExportAudit inserts a schema-valid chained audit record without leaking staff.id into user_id', async () => {
-    const inserted = [];
+    const rpcAudits = [];
     const sb = createSchemaAwareSupabaseMock({
-      fixtures: {
-        commander_audit_logs: (ctx) => {
-          if (ctx.op === 'insert') inserted.push(ctx.payload);
-          return { data: [ctx.payload], error: null };
+      rpcHandlers: {
+        log_audit_event: (args) => {
+          rpcAudits.push(args);
+          return { data: 'audit-rpc-1', error: null };
         },
+      },
+      fixtures: {
+        commander_audit_logs: (ctx) => ({ data: [ctx.payload], error: null }),
       },
     });
     const out = await logExportAudit(sb, {
@@ -762,17 +771,17 @@ describe('Item #10 — Role-Scoped Export Permissions & Download Audit Log', () 
       action: 'export_daily_report',
     });
     expect(out.ok).toBe(true);
-    expect(inserted).toHaveLength(1);
-    expect(inserted[0]).toMatchObject({
-      venue_id: 77,
-      staff_id: 'pin-staff-1',
-      user_id: null,
-      actor_type: 'staff',
-      action: 'export_daily_report',
-      action_category: 'export',
-      status: 'success',
+    expect(out.via).toBe('rpc');
+    expect(rpcAudits).toHaveLength(1);
+    expect(rpcAudits[0]).toMatchObject({
+      p_venue_id: 77,
+      p_staff_id: 'pin-staff-1',
+      p_user_id: null,
+      p_actor_type: 'staff',
+      p_action: 'export_daily_report',
+      p_action_category: 'export',
     });
-    expect(inserted[0].metadata).toMatchObject({
+    expect(rpcAudits[0].p_metadata).toMatchObject({
       export_type: 'daily_summary',
       format: 'csv',
       row_count: 42,
@@ -894,22 +903,26 @@ describe('Item #11 — IRS IRIS CSV, FIRE Fixed-Width W-2G Export & Delivery Rec
     expect(lines[0].slice(1, 5)).toBe('2026');
     expect(lines[0].slice(6, 15)).toBe('123456789');
     expect(lines[0].slice(295, 303)).toBe('00000002');
-    // A record: Type of Return 'W ', Amount Codes '14'
+    // A record: Type of Return 'W ', IRS Pub 1220 valid W-2G Amount Codes '12'
+    // (1 = Box 1 Reportable Winnings, 2 = Box 4 Federal Income Tax Withheld)
     expect(lines[1].slice(25, 27)).toBe('W ');
-    expect(lines[1].slice(27, 29)).toBe('14');
-    // B1 record: $11,500.00 = 000001150000 cents, $0 withheld, Date Won 20260704, Wager Code '5'
+    expect(lines[1].slice(27, 29)).toBe('12');
+    // B1 record: $11,500.00 = 000001150000 cents (Amount 1 pos 55-66), $0 withheld (Amount 2 pos 67-78), Amount 4 zeroed, Date Won 20260704, Wager Code '5'
     expect(lines[2].slice(54, 66)).toBe('000001150000');
+    expect(lines[2].slice(66, 78)).toBe('000000000000');
     expect(lines[2].slice(90, 102)).toBe('000000000000');
     expect(lines[2].slice(546, 547)).toBe('5');
     expect(lines[2].slice(547, 555)).toBe('20260704');
-    // B2 record: $10,000.00 = 000001000000 cents, $2,400.00 withheld = 000000240000 cents, Wager Code '8'
+    // B2 record: $10,000.00 = 000001000000 cents (Amount 1), $2,400.00 withheld = 000000240000 cents (Amount 2 pos 67-78), Amount 4 zeroed, Wager Code '8'
     expect(lines[3].slice(54, 66)).toBe('000001000000');
-    expect(lines[3].slice(90, 102)).toBe('000000240000');
+    expect(lines[3].slice(66, 78)).toBe('000000240000');
+    expect(lines[3].slice(90, 102)).toBe('000000000000');
     expect(lines[3].slice(546, 547)).toBe('8');
-    // C record: 2 payees, total net $21,500.00 (2150000 cents), total withheld $2,400.00 (240000 cents)
+    // C record: 2 payees, Control Total 1 = $21,500.00 (pos 16-33), Control Total 2 = $2,400.00 (pos 34-51), Control Total 4 zeroed
     expect(lines[4].slice(1, 9)).toBe('00000002');
     expect(lines[4].slice(15, 33)).toBe('000000000002150000');
-    expect(lines[4].slice(69, 87)).toBe('000000000000240000');
+    expect(lines[4].slice(33, 51)).toBe('000000000000240000');
+    expect(lines[4].slice(69, 87)).toBe('000000000000000000');
     // F record: 1 A-record, 2 total payees
     expect(lines[5].slice(1, 9)).toBe('00000001');
     expect(lines[5].slice(49, 57)).toBe('00000002');
@@ -939,6 +952,12 @@ describe('Item #11 — IRS IRIS CSV, FIRE Fixed-Width W-2G Export & Delivery Rec
     ];
     const exportAudits = [];
     boundary.client = createSchemaAwareSupabaseMock({
+      rpcHandlers: {
+        log_audit_event: (args) => {
+          exportAudits.push(args);
+          return { data: `audit-w2g-${exportAudits.length}`, error: null };
+        },
+      },
       fixtures: {
         commander_tax_events: (ctx) => {
           if (ctx.op === 'update') {

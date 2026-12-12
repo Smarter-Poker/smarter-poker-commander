@@ -14,6 +14,8 @@ import { computePeriodMetrics, pctDelta, mergeIntervalsMs } from '../../../src/l
 
 export { mergeIntervalsMs };
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { readVenueAdjustmentsDelta } from '../../../src/lib/commander/accountingPeriodLock';
+import { roundMoney } from '../../../src/lib/commander/cageReport';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -105,15 +107,30 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Invalid Date Range' });
     }
 
-    const [current, prev] = await Promise.all([
+    const [current, prev, currentAdjustments, prevAdjustments] = await Promise.all([
       computePeriodMetrics(getSupabase(), venueId, currentWindow.start, currentWindow.end),
       computePeriodMetrics(getSupabase(), venueId, prevWindow.start, prevWindow.end),
+      readVenueAdjustmentsDelta(getSupabase(), venueId, keys.startKey, keys.endKey),
+      readVenueAdjustmentsDelta(getSupabase(), venueId, prevWindow.start_key, prevWindow.end_key),
     ]);
+
+    const currentAdjDelta = currentAdjustments?.adjustments_net_delta || 0;
+    const prevAdjDelta = prevAdjustments?.adjustments_net_delta || 0;
+    const adjustedRevenue = roundMoney((Number(current.revenue) || 0) + currentAdjDelta);
+    const prevAdjustedRevenue = roundMoney((Number(prev.revenue) || 0) + prevAdjDelta);
 
     return res.status(200).json({
       success: true,
       data: {
         ...current,
+        adjustments_net_delta: currentAdjDelta,
+        adjusted_revenue: adjustedRevenue,
+        manager_adjustments: currentAdjustments,
+        revenue_breakdown: {
+          ...(current.revenue_breakdown || {}),
+          adjustments_net_delta: currentAdjDelta,
+          adjusted_total_revenue: adjustedRevenue,
+        },
         // The whole previous equal period (same number of business days just
         // before), so the Shift Packet CSV and Print compare every figure.
         prev_period: {
@@ -124,7 +141,13 @@ export default async function handler(req, res) {
           seat_hours: prev.seat_hours,
           tournaments_run: prev.tournaments_run,
           revenue: prev.revenue,
-          revenue_breakdown: prev.revenue_breakdown,
+          adjustments_net_delta: prevAdjDelta,
+          adjusted_revenue: prevAdjustedRevenue,
+          revenue_breakdown: {
+            ...(prev.revenue_breakdown || {}),
+            adjustments_net_delta: prevAdjDelta,
+            adjusted_total_revenue: prevAdjustedRevenue,
+          },
           date_range: { start: prevWindow.start, end: prevWindow.end, start_key: prevWindow.start_key, end_key: prevWindow.end_key },
         },
         period_days: prevWindow.days,
@@ -133,6 +156,7 @@ export default async function handler(req, res) {
           table_hours_pct: pctDelta(current.table_hours, prev.table_hours),
           tournaments_pct: pctDelta(current.tournaments_run, prev.tournaments_run),
           revenue_pct: pctDelta(current.revenue, prev.revenue),
+          adjusted_revenue_pct: pctDelta(adjustedRevenue, prevAdjustedRevenue),
         },
         date_range: {
           start: currentWindow.start,

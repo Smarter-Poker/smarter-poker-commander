@@ -52,6 +52,11 @@ function chain(table) {
     limit: (...a) => { calls.push(['limit', ...a]); return c; },
     range: (from, to) => {
       calls.push(['range', from, to]);
+      if (table === 'commander_ctr_filings') {
+        return Promise.resolve(state.filingsError
+          ? { data: null, error: state.filingsError }
+          : { data: state.filings.slice(from, to + 1), error: null });
+      }
       return Promise.resolve(state.ledgerError
         ? { data: null, error: state.ledgerError }
         : { data: state.ledger.slice(from, to + 1), error: null });
@@ -75,15 +80,16 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
   }),
 }));
 
-vi.mock('../../src/lib/commander/auth', () => ({
-  guardManager: vi.fn(async (_req, res) => {
+vi.mock('../../src/lib/commander/auth', () => {
+  const mockGuard = vi.fn(async (_req, res) => {
     if (!state.staff) {
       res.status(403).json({ success: false, error: { code: 'MANAGER_REQUIRED', message: 'Manager Access Required' } });
       return null;
     }
     return state.staff;
-  }),
-}));
+  });
+  return { guardManager: mockGuard, guardStaff: mockGuard };
+});
 
 vi.mock('../../src/lib/commander/staffAudit', () => ({ recordStaffAction: vi.fn(async () => {}) }));
 vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: vi.fn(() => true), LIMITS: { read: {}, write: {} } }));
