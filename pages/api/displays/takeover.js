@@ -27,6 +27,7 @@ import {
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
 import { isTvDevice, standardFor } from '../../../src/lib/commander/tvSchedule';
+import { runInBatches } from '../../../src/lib/commander/batchAsync';
 
 const VALID_KINDS = ['high_hand', 'bbj', 'break', 'announcement'];
 const MIN_DURATION_SECONDS = 5;
@@ -483,8 +484,8 @@ export default async function handler(req, res) {
         return res.status(500).json({ success: false, error: 'Takeover Cleared, But The TV List Could Not Be Read' });
       }
 
-      const results = [];
-      for (const dev of (rows || []).filter(isTvDevice)) {
+      const tvDevices = (rows || []).filter(isTvDevice);
+      const results = await runInBatches(tvDevices, 10, async (dev) => {
         const std = standardFor(dev);
         const cfg = dev.config && typeof dev.config === 'object' && !Array.isArray(dev.config) ? { ...dev.config } : null;
         if (cfg) delete cfg.schedule_hold_at;
@@ -502,18 +503,18 @@ export default async function handler(req, res) {
             .eq('venue_id', venue_id)
             .select('device_id')
             .maybeSingle();
-          results.push({
+          return {
             device_id: dev.device_id,
             device_name: dev.device_name || dev.device_id,
             ok: !upErr && Boolean(updated),
             standard: std.display_mode,
             error: upErr || !updated ? 'Could Not Be Reset' : null,
-          });
+          };
         } catch (devErr) {
           console.warn('TV reset device error:', devErr?.message || devErr);
-          results.push({ device_id: dev.device_id, device_name: dev.device_name || dev.device_id, ok: false, standard: std.display_mode, error: 'Could Not Be Reset' });
+          return { device_id: dev.device_id, device_name: dev.device_name || dev.device_id, ok: false, standard: std.display_mode, error: 'Could Not Be Reset' };
         }
-      }
+      });
 
       const failed = results.filter((r) => !r.ok).length;
       try {

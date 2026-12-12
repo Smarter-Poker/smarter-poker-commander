@@ -5,6 +5,8 @@
  *      that do NOT extract `error` (or `err`).
  *   2. `Promise.all([...])` destructurings like `const [{ data: a }, { data: b }] = await Promise.all([...])`
  *      where a destructured element for a Supabase query omits `error`.
+ *   3. Unassigned fire-and-forget `await <supabase>.rpc(...)` (or `void <supabase>.rpc(...)`)
+ *      calls where `{ error }` is neither captured nor returned.
  *
  * Used by `tests/unit/noSwallowedSupabaseError.law.test.js` to enforce a strict
  * ratchet (`scripts/ci/swallowed-supabase-error-ratchet.json`): historical debt
@@ -28,6 +30,144 @@ function walkApiFiles(dir, out = []) {
   return out;
 }
 
+/**
+ * Strip JS comments while preserving exact line count so reported line numbers
+ * always match the original source file.
+ */
+function stripCommentsPreserveLines(src) {
+  let out = '';
+  let i = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inTemplate = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  while (i < src.length) {
+    const ch = src[i];
+    const next = src[i + 1];
+
+    if (inLineComment) {
+      if (ch === '\n') {
+        inLineComment = false;
+        out += '\n';
+      } else {
+        out += ' ';
+      }
+      i += 1;
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        out += '  ';
+        i += 2;
+      } else {
+        out += ch === '\n' ? '\n' : ' ';
+        i += 1;
+      }
+      continue;
+    }
+    if (inSingle) {
+      out += ch;
+      if (ch === '\\' && next !== undefined) {
+        out += next;
+        i += 2;
+        continue;
+      }
+      if (ch === "'") inSingle = false;
+      i += 1;
+      continue;
+    }
+    if (inDouble) {
+      out += ch;
+      if (ch === '\\' && next !== undefined) {
+        out += next;
+        i += 2;
+        continue;
+      }
+      if (ch === '"') inDouble = false;
+      i += 1;
+      continue;
+    }
+    if (inTemplate) {
+      out += ch;
+      if (ch === '\\' && next !== undefined) {
+        out += next;
+        i += 2;
+        continue;
+      }
+      if (ch === '`') inTemplate = false;
+      i += 1;
+      continue;
+    }
+
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      out += '  ';
+      i += 2;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      out += '  ';
+      i += 2;
+      continue;
+    }
+    if (ch === "'") inSingle = true;
+    else if (ch === '"') inDouble = true;
+    else if (ch === '`') inTemplate = true;
+
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+export function scanSwallowedSupabaseErrorsInSource(src) {
+  const rawLines = String(src || '').split('\n');
+  const codeLines = stripCommentsPreserveLines(String(src || '')).split('\n');
+  const hits = [];
+
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const line = rawLines[i];
+    const codeLine = codeLines[i] || '';
+
+    // Pattern 1: single-await `const { data ... } = await ...from/rpc(...)` without `error`
+    if (/(?:const|let)\s*\{\s*(?:data|count)(?:\s*:\s*\w+)?(?:\s*,\s*(?:data|count)(?:\s*:\s*\w+)?)?\s*\}\s*=\s*await\b/.test(codeLine)) {
+      const ctx = codeLines.slice(i, i + 6).join(' ');
+      if ((/\.from\(|\.rpc\(/.test(ctx)) && !/\berror\b/.test(codeLine)) {
+        hits.push({ line: i + 1, kind: 'single', snippet: line.trim().slice(0, 90) });
+      }
+    }
+
+    // Pattern 2: `Promise.all` tuple destructuring `const [{ data: x }, ...]` without `error`
+    if (/(?:const|let)\s*\[[^\]]*\{\s*data\b/.test(codeLine) && /Promise\.all\b/.test(codeLines.slice(i, i + 3).join(' '))) {
+      const ctx = codeLines.slice(i, i + 20).join(' ');
+      if (/\.from\(|\.rpc\(/.test(ctx)) {
+        for (const elem of codeLine.matchAll(/\{([^}]+)\}/g)) {
+          if (/\bdata\b/.test(elem[1]) && !/\berror\b/.test(elem[1])) {
+            hits.push({ line: i + 1, kind: 'promise_all', snippet: elem[0].trim() });
+          }
+        }
+      }
+    }
+
+    // Pattern 3: unassigned fire-and-forget `await <supabase>.rpc(...)` or `void <supabase>.rpc(...)`
+    // where the returned `{ error }` is completely discarded.
+    const bareRpcStart = codeLine.match(/(?:^|[;{}:]|\bif\s*\([^)]*\)|\belse)\s*((?:void\s+)?await|void)\b(.*)$/);
+    if (bareRpcStart) {
+      const tail = [bareRpcStart[2] || '', ...codeLines.slice(i + 1, i + 4)].join(' ');
+      const stmt = tail.split(';')[0];
+      if (/^\s*[A-Za-z_$][\w$.()]*(?:\s*\.\s*rpc\s*\()/.test(stmt)) {
+        hits.push({ line: i + 1, kind: 'unassigned_rpc', snippet: line.trim().slice(0, 90) });
+      }
+    }
+  }
+
+  return hits;
+}
+
 export function scanSwallowedSupabaseErrors(rootDir = ROOT) {
   const apiDir = join(rootDir, 'pages', 'api');
   const files = walkApiFiles(apiDir).sort();
@@ -36,32 +176,7 @@ export function scanSwallowedSupabaseErrors(rootDir = ROOT) {
 
   for (const file of files) {
     const rel = relative(rootDir, file);
-    const lines = readFileSync(file, 'utf8').split('\n');
-    const hits = [];
-
-    for (let i = 0; i < lines.length; i += 1) {
-      const line = lines[i];
-
-      // Pattern 1: single-await `const { data ... } = await ...from/rpc(...)` without `error`
-      if (/(?:const|let)\s*\{\s*(?:data|count)(?:\s*:\s*\w+)?(?:\s*,\s*(?:data|count)(?:\s*:\s*\w+)?)?\s*\}\s*=\s*await\b/.test(line)) {
-        const ctx = lines.slice(i, i + 6).join(' ');
-        if ((/\.from\(|\.rpc\(/.test(ctx)) && !/\berror\b/.test(line)) {
-          hits.push({ line: i + 1, kind: 'single', snippet: line.trim().slice(0, 90) });
-        }
-      }
-
-      // Pattern 2: `Promise.all` tuple destructuring `const [{ data: x }, ...]` without `error`
-      if (/(?:const|let)\s*\[[^\]]*\{\s*data\b/.test(line) && /Promise\.all\b/.test(lines.slice(i, i + 3).join(' '))) {
-        const ctx = lines.slice(i, i + 20).join(' ');
-        if (/\.from\(|\.rpc\(/.test(ctx)) {
-          for (const elem of line.matchAll(/\{([^}]+)\}/g)) {
-            if (/\bdata\b/.test(elem[1]) && !/\berror\b/.test(elem[1])) {
-              hits.push({ line: i + 1, kind: 'promise_all', snippet: elem[0].trim() });
-            }
-          }
-        }
-      }
-    }
+    const hits = scanSwallowedSupabaseErrorsInSource(readFileSync(file, 'utf8'));
 
     if (hits.length > 0) {
       byFile[rel] = hits;

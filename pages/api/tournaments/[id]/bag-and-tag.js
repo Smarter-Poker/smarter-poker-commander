@@ -38,6 +38,7 @@ import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeat
 import { frozenDayClockState } from '../../../../src/lib/commander/dayClock';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { runInBatches } from '../../../../src/lib/commander/batchAsync';
 
 let _supabase = null;
 function getSupabase() {
@@ -203,13 +204,13 @@ export default async function handler(req, res) {
       });
     }
 
-    // ── Bag each player ──
+    // ── Bag each player in bounded concurrent batches ──
     const baggedAt = new Date().toISOString();
     const chipCounts = normalizeChipCounts(tournament.day_end_chip_counts);
     const bagged = [];
     const errors = [];
 
-    for (const e of toBag) {
+    const bagOutcomes = await runInBatches(toBag, 10, async (e) => {
       const chips = Number(e.current_chips) || 0;
       const { error: uErr } = await getSupabase()
         .from('commander_tournament_entries')
@@ -248,25 +249,37 @@ export default async function handler(req, res) {
           playerName: e.player_name,
           action: 'Bag And Tag'
         });
-        errors.push({ ...row, message: row.error });
-        continue;
+        return { ok: false, errorRow: { ...row, message: row.error } };
       }
 
-      chipCounts[String(e.id)] = {
-        player_name: e.player_name || null,
-        chips,
-        day: currentDay,
-        table_number: e.table_number ?? null,
-        seat_number: e.seat_number ?? null,
-        bagged_at: baggedAt
+      return {
+        ok: true,
+        entryKey: String(e.id),
+        chipCountEntry: {
+          player_name: e.player_name || null,
+          chips,
+          day: currentDay,
+          table_number: e.table_number ?? null,
+          seat_number: e.seat_number ?? null,
+          bagged_at: baggedAt
+        },
+        baggedEntry: {
+          entry_id: e.id,
+          player_name: e.player_name,
+          table_number: e.table_number,
+          seat_number: e.seat_number,
+          chips
+        }
       };
-      bagged.push({
-        entry_id: e.id,
-        player_name: e.player_name,
-        table_number: e.table_number,
-        seat_number: e.seat_number,
-        chips
-      });
+    });
+
+    for (const outcome of bagOutcomes) {
+      if (outcome.ok) {
+        chipCounts[outcome.entryKey] = outcome.chipCountEntry;
+        bagged.push(outcome.baggedEntry);
+      } else {
+        errors.push(outcome.errorRow);
+      }
     }
 
     if (bagged.length === 0) {
