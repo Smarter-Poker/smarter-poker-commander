@@ -18,6 +18,7 @@ import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { logAction } from '../../../src/lib/commander/audit';
+import { isWebPushConfigured, sendWebPushToPlayer } from '../../../src/lib/commander/webPushSender';
 import {
   buildExpiryIdempotencyKey,
   buildWarningWindowKey,
@@ -303,22 +304,45 @@ async function handleSendWarnings(req, res, supabase, venueId, staff) {
   const rowsToInsert = [];
   let skippedAlreadyWarned = 0;
   let totalWarnedAmount = 0;
+  let pushDeliveredCount = 0;
+  const webPushReady = isWebPushConfigured();
 
   for (const m of targets) {
     if (alreadyWarnedMemberIds.has(String(m.id))) {
       skippedAlreadyWarned += 1;
       continue;
     }
-    const channel = m.user_id ? 'push' : (m.email ? 'email' : 'in_app');
     const daysLeft = m.days_until_expiry ?? warningDays;
+    const msgText = `Your $${m.comp_balance.toFixed(2)} Comp Balance Will Expire In ${daysLeft} Day${daysLeft === 1 ? '' : 's'} Due To Inactivity. Visit The Club To Keep Or Redeem Your Comps.`;
+    let webPushSent = 0;
+    if (webPushReady && m.user_id) {
+      try {
+        const wp = await sendWebPushToPlayer(supabase, {
+          venueId: Number(venueId),
+          playerId: m.user_id,
+          payload: {
+            title: 'Comp Balance Expiring Soon',
+            body: msgText,
+            tag: `comp-expiry-${venueId}-${m.id}-${windowKey}`,
+            data: { type: 'comp_expiry_warning', member_id: m.id },
+          },
+        });
+        webPushSent = Number(wp?.sent) || 0;
+        if (webPushSent > 0) pushDeliveredCount += 1;
+      } catch (wpErr) {
+        console.warn('[comps/expiry] web push warning failed:', wpErr?.message || wpErr);
+      }
+    }
+    // Always record the durable in-app notification row honestly (channel: 'in_app');
+    // actual web push delivery count is tracked in metadata.web_push_sent.
     rowsToInsert.push({
       venue_id: Number(venueId),
       player_id: m.user_id || null,
       notification_type: 'custom',
-      channel,
+      channel: 'in_app',
       status: 'sent',
       title: 'Comp Balance Expiring Soon',
-      message: `Your $${m.comp_balance.toFixed(2)} Comp Balance Will Expire In ${daysLeft} Day${daysLeft === 1 ? '' : 's'} Due To Inactivity. Visit The Club To Keep Or Redeem Your Comps.`,
+      message: msgText,
       sent_at: nowIso,
       created_at: nowIso,
       metadata: {
@@ -330,6 +354,7 @@ async function handleSendWarnings(req, res, supabase, venueId, staff) {
         comp_balance: m.comp_balance,
         days_until_expiry: daysLeft,
         warning_window_key: windowKey,
+        web_push_sent: webPushSent,
         triggered_by_staff_id: staff.id || null,
       },
     });
@@ -356,6 +381,7 @@ async function handleSendWarnings(req, res, supabase, venueId, staff) {
     targetName: 'Comp Expiry Warnings',
     metadata: {
       warned_count: rowsToInsert.length,
+      push_delivered_count: pushDeliveredCount,
       skipped_already_warned: skippedAlreadyWarned,
       total_warned_amount: totalWarnedAmount,
       warning_days: warningDays,
@@ -368,6 +394,7 @@ async function handleSendWarnings(req, res, supabase, venueId, staff) {
     success: true,
     data: {
       warned_count: rowsToInsert.length,
+      push_delivered_count: pushDeliveredCount,
       skipped_already_warned: skippedAlreadyWarned,
       total_eligible_warnings: targets.length,
       total_warned_amount: totalWarnedAmount,
