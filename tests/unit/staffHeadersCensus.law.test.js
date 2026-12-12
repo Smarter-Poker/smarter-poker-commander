@@ -56,7 +56,9 @@ describe('staff header census', () => {
 
   it('the spec verifies 85/85 staff routes (66 unlocked headers + 19 PIN/admin-gated) with zero page or Application errors', () => {
     const spec = read('tests/e2e/staff-headers.spec.ts');
-    expect(spec).toMatch(/import \{ PAGE_HEADERS \} from '\.\.\/\.\.\/src\/components\/commander\/shared\/pageHeaders\.js'/);
+    // The census iterates the route registry (2026-12-11), which is PAGE_HEADERS plus
+    // the headless staff pages; staffRouteRegistry.law.test.js pins the rest.
+    expect(spec).toMatch(/import \{ CENSUS_ROUTES, HEADLESS_STAFF_ROUTES \} from '\.\.\/\.\.\/src\/components\/commander\/shared\/staffRouteRegistry\.js'/);
     expect(spec).toMatch(/locator\('\[data-page-image-header\]'\)/);
     expect(spec).toMatch(/locator\('\[data-page-help\]'\)[^;]*toHaveCount\(1/);
     expect(spec).toMatch(/export const SENSITIVE_ROUTES = \\\[/);
@@ -71,9 +73,7 @@ describe('staff header census', () => {
     expect(spec).toMatch(/page\.on\('pageerror'/);
     expect(spec).toMatch(/Application error/);
     // Minimum coverage pinned to all 85 staff routes.
-    const minMatch = spec.match(/const MIN_VISITED = (\d+)/);
-    expect(minMatch).toBeTruthy();
-    expect(Number(minMatch[1])).toBeGreaterThanOrEqual(85);
+    expect(spec).toMatch(/const MIN_VISITED = CENSUS_ROUTES\.length;/);
     expect(spec).toMatch(/toBeGreaterThanOrEqual\(Math\.max\(MIN_VISITED,\s*totalTarget\)\)/);
     expect(spec).toMatch(/\[staff-headers\] visited \$\{visited\} of \$\{totalTarget\} staff routes/);
     // SENSITIVE_ROUTES really is where the spec looks for it, and CommanderLayout still renders the PIN gate selector.

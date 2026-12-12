@@ -25,6 +25,13 @@ function when(iso, timeZone) {
   }
 }
 
+// 'YYYY-MM-DD' -> 'Dec 11' (a calendar date, no time zone shift).
+export function shortDay(key) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(key || ''));
+  if (!m) return '';
+  return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
 const panel = {
   background: 'var(--sd-navy)',
   boxShadow: 'var(--sd-panel-depth)',
@@ -78,6 +85,8 @@ export default function PromotionsLedgerTab({ venueId, today }) {
   const rows = useMemo(() => (data?.rows || []).filter((r) => eventFilter === 'all' || r.event === eventFilter), [data, eventFilter]);
   const shownTotal = rows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
   const r = data?.report;
+  const itemizedSince = r?.progressive_itemized_since || '';
+  const dropsNotItemized = Boolean(itemizedSince) && from && from < itemizedSince;
 
   const exportCsv = () => {
     if (!rows.length) return;
@@ -91,7 +100,8 @@ export default function PromotionsLedgerTab({ venueId, today }) {
           rows: r ? [
             ['Jackpot Money Held Now', r.jackpot_held.toFixed(2)],
             ['Jackpot Paid Out', r.jackpot_paid_out.toFixed(2)],
-            ['Jackpot Pool Drops', r.jackpot_drops.toFixed(2)],
+            ['Jackpot Drops', r.jackpot_drops.toFixed(2)],
+            ['Jackpot Adjustments', (r.jackpot_adjustments || 0).toFixed(2)],
             ['High Hand Prizes Paid', r.high_hand_paid.toFixed(2)],
             [`Awards Paid (${r.awards_paid_count})`, r.awards_paid_amount.toFixed(2)],
             [`Awards Voided (${r.awards_voided_count})`, r.awards_voided_amount.toFixed(2)],
@@ -106,6 +116,7 @@ export default function PromotionsLedgerTab({ venueId, today }) {
   const tiles = r ? [
     ['Jackpot Money Held', r.jackpot_held, 'Now, All Live Pools'],
     ['Jackpot Paid Out', r.jackpot_paid_out, 'Bad Beat And Pool Payouts'],
+    ['Jackpot Drops', r.jackpot_drops, r.jackpot_adjustments ? `${money(r.jackpot_adjustments)} Adjusted` : 'Added To The Pools'],
     ['High Hand Prizes Paid', r.high_hand_paid, 'From The Cage'],
     ['Awards Paid', r.awards_paid_amount, `${r.awards_paid_count} ${r.awards_paid_count === 1 ? 'Award' : 'Awards'}`],
     ['Awards Voided', r.awards_voided_amount, `${r.awards_voided_count} ${r.awards_voided_count === 1 ? 'Award' : 'Awards'}`],
@@ -165,8 +176,13 @@ export default function PromotionsLedgerTab({ venueId, today }) {
             ))}
           </div>
           <p style={{ margin: '10px 0 0', fontSize: 11, color: 'var(--sd-silver)' }}>
-            Money Paid Is Read From The Cage Payout Rows. A Drop Added On A Jackpot Card Changes The Pool But Writes No Row, So It Is Counted In The Amount Held, Not Listed.
+            Money Paid Is Read From The Cage Payout Rows. Every Drop, Payout, Adjustment And Close On A Jackpot Card Is Listed Below With The Jackpot&apos;s Name.
           </p>
+          {dropsNotItemized && (
+            <p data-testid="drops-not-itemized" style={{ margin: '6px 0 0', fontSize: 12, color: '#FCA5A5' }}>
+              {`Drops Before ${shortDay(itemizedSince)} Are Not Itemized. Earlier Jackpot Card Drops Wrote No Row; They Are Only In The Amount Held.`}
+            </p>
+          )}
         </section>
       )}
 
@@ -196,7 +212,12 @@ export default function PromotionsLedgerTab({ venueId, today }) {
                   <tr key={`${row.ref}-${row.event}-${i}`} style={{ borderTop: '1px solid #2A4560', color: /Voided/.test(row.event) ? '#FCA5A5' : undefined }}>
                     <td style={{ padding: '6px 8px', whiteSpace: 'nowrap' }}>{when(row.at, data?.time_zone)}</td>
                     <td style={{ padding: '6px 8px' }}>{row.event}</td>
-                    <td style={{ padding: '6px 8px' }}>{row.source}</td>
+                    <td style={{ padding: '6px 8px' }}>
+                      {row.source}
+                      {row.kind === 'progressive' && row.note ? (
+                        <div style={{ fontSize: 11, color: 'var(--sd-silver)' }}>{row.note}</div>
+                      ) : null}
+                    </td>
                     <td style={{ padding: '6px 8px' }}>{row.player}</td>
                     <td className="tabular-nums" style={{ padding: '6px 8px', textAlign: 'right' }}>{money(row.amount)}</td>
                     <td style={{ padding: '6px 8px' }}>{row.by}</td>

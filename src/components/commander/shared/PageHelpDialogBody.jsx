@@ -1,4 +1,8 @@
-/** Loaded only while help is open; the parent retains the dialog lifecycle. */
+import { SatinButton } from './Satin';
+
+/** Loaded only while help is open; the parent retains the dialog lifecycle.
+ *  Its keys are satin primitives, so the raised edge and lower shadow do not
+ *  depend on a page sweep reaching the help sheet's portal. */
 export default function PageHelpDialogBody({ titleId, step, index, tour, last, close, setIndex, labels, caption }) {
   return (
     <>
@@ -6,14 +10,15 @@ export default function PageHelpDialogBody({ titleId, step, index, tour, last, c
         <span className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#86DAFF]">
           {caption}
         </span>
-        <button
-          type="button"
-          className="min-h-[32px] rounded-lg px-3 text-xs font-semibold text-[#BDD0E2] hover:text-white active:bg-[#132A42]"
+        <SatinButton
+          variant="ghost"
+          size="sm"
+          className="text-xs text-[#BDD0E2] hover:text-white"
           aria-label={labels.close}
           onClick={close}
         >
           Close
-        </button>
+        </SatinButton>
       </div>
       <h2 id={titleId} className="mt-2 text-lg font-extrabold leading-tight text-[#F2F7FF]">
         {step.title}
@@ -29,38 +34,42 @@ export default function PageHelpDialogBody({ titleId, step, index, tour, last, c
       </div>
       <div className="mt-3.5 grid grid-cols-2 gap-2.5">
         {index > 0 ? (
-          <button
-            type="button"
-            className="min-h-[44px] rounded-xl bg-[#132A42] text-sm font-semibold text-[#F2F7FF] active:bg-[#1B3753]"
+          <SatinButton
+            variant="secondary"
+            size="lg"
+            className="text-sm"
             onClick={() => setIndex((i) => Math.max(0, i - 1))}
           >
             {labels.back}
-          </button>
+          </SatinButton>
         ) : (
-          <button
-            type="button"
-            className="min-h-[44px] rounded-xl bg-[#132A42] text-sm font-semibold text-[#F2F7FF] active:bg-[#1B3753]"
+          <SatinButton
+            variant="secondary"
+            size="lg"
+            className="text-sm"
             onClick={close}
           >
             {labels.dismiss}
-          </button>
+          </SatinButton>
         )}
         {last ? (
-          <button
-            type="button"
-            className="min-h-[44px] rounded-xl bg-[#0C55C0] text-sm font-semibold text-white active:bg-[#0A4AA8]"
+          <SatinButton
+            variant="primary"
+            size="lg"
+            className="text-sm"
             onClick={close}
           >
             {labels.done}
-          </button>
+          </SatinButton>
         ) : (
-          <button
-            type="button"
-            className="min-h-[44px] rounded-xl bg-[#0C55C0] text-sm font-semibold text-white active:bg-[#0A4AA8]"
+          <SatinButton
+            variant="primary"
+            size="lg"
+            className="text-sm"
             onClick={() => setIndex((i) => Math.min(tour.length - 1, i + 1))}
           >
             {index === 0 ? labels.start : labels.next}
-          </button>
+          </SatinButton>
         )}
       </div>
     </>

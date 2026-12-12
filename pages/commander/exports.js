@@ -14,6 +14,7 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import AccountingConnections from '../../src/components/commander/exports/AccountingConnections';
 import { busEmit } from '../../src/engine/EventBus';
 import { broadcastChange, useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { getStaffData } from '../../src/lib/commander/clientAuth';
@@ -22,6 +23,7 @@ import { apiData, apiError, apiFailed, asArray, asObject, asNumber, readJson } f
 import { addDaysToKey, businessDateKey, formatDateKey } from '../../src/lib/commander/businessDate';
 import {
   buildAccountingJournalLines,
+  journalSummaryFromDayMoney,
   buildQuickBooksJournalCsv,
   buildXeroJournalCsv,
   triggerTextDownload,
@@ -89,7 +91,7 @@ const EXPORT_STEPS = [
   },
   {
     title: 'Accounting And Room Snapshot',
-    body: 'Download Today\'s Balanced Journal For QuickBooks Online Or Xero, Or A JSON Snapshot Of The Room.',
+    body: 'Download Today\'s Balanced Journal For QuickBooks Online Or Xero, Post A Closed Day Straight To A Connected QuickBooks Online Or Xero, Or Download A JSON Snapshot Of The Room.',
     target: '[data-tour="exp-accounting"]',
   },
   {
@@ -456,27 +458,16 @@ export default function ExportsHub() {
       if (apiFailed(null, closeJson) || !payload.summary || typeof payload.summary !== 'object') {
         throw new Error('Could Not Build The Journal. Today\'s Close Day Figures Are Unavailable.');
       }
-      const liveSummary = asObject(payload.summary);
-      const cage = asObject(liveSummary.cage);
-      const revenue = asObject(liveSummary.revenue);
       const latestClose = asArray(payload.closes)[0] || null;
       const latestTotals = asObject(latestClose?.totals);
       const dateKey = payload.today_key || businessDateKey(new Date());
 
-      const summaryObj = {
-        date: dateKey,
-        venue_name: venueName,
-        time_revenue: asNumber(revenue.time_revenue ?? cage.total_time_sales, 0),
-        membership_revenue: asNumber(revenue.membership_revenue ?? cage.total_memberships, 0),
-        tournament_fees: asNumber(revenue.tournament_fees, 0),
-        comps_redeemed: asNumber(revenue.comps_awarded, 0),
-        cage_variance: latestClose?.close_date === dateKey ? asNumber(latestTotals.cash_variance, 0) : 0,
-        // Chip buy-ins only: time and membership sales are booked as revenue above.
-        total_cash_in: cage.buy_ins_only !== undefined && cage.buy_ins_only !== null
-          ? asNumber(cage.buy_ins_only, 0)
-          : Math.max(0, asNumber(cage.total_buy_ins, 0) - asNumber(revenue.time_revenue ?? cage.total_time_sales, 0) - asNumber(revenue.membership_revenue ?? cage.total_memberships, 0)),
-        total_cash_out: asNumber(cage.total_cash_outs, 0),
-      };
+      // One mapping shared with the server's QuickBooks / Xero post route.
+      const summaryObj = journalSummaryFromDayMoney(asObject(payload.summary), {
+        dateKey,
+        venueName,
+        cashVariance: latestClose?.close_date === dateKey ? asNumber(latestTotals.cash_variance, 0) : 0,
+      });
 
       const dateWords = formatDateKey(dateKey, { month: 'short', day: 'numeric', year: 'numeric' });
       if (buildAccountingJournalLines(summaryObj, { venueName }).length === 0) {
@@ -847,6 +838,8 @@ export default function ExportsHub() {
                   </span>
                 </button>
               </div>
+              <h3 className={styles.fieldLabel}>Post Straight To Your Books</h3>
+              <AccountingConnections venueId={venueId} onMessage={setMessage} />
             </section>
 
             {/* 4. Hendon Mob (newest first, search across all) */}
