@@ -12,7 +12,7 @@
  * - Waitlist joins & calls
  * - Cashier transactions (time purchases, buy-ins, cash-outs, voids)
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -328,6 +328,7 @@ export default function ActivityFeed() {
   const [tableFilter, setTableFilter] = useState('all');
   const [paused, setPaused] = useState(false);
   const [now] = useClientNow({ intervalMs: 30000 });
+  const eventsSeqRef = useRef(0);
 
   useEffect(() => {
     const s = getStaffData();
@@ -339,18 +340,25 @@ export default function ActivityFeed() {
     setVenueId(s.venue_id);
   }, [router]);
 
-  const fetchEvents = useCallback(async () => {
+  const fetchEvents = useCallback(async (signal = undefined) => {
     if (!venueId) return;
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
+    const seq = ++eventsSeqRef.current;
+    const isCurrent = () => !validSignal?.aborted && seq === eventsSeqRef.current;
+    const fetchOpts = validSignal ? { signal: validSignal } : {};
+    const swallowNonAbort = (err) => {
+      if (err?.name === 'AbortError') throw err;
+      return null;
+    };
     try {
       const responses = await Promise.all([
-        commanderFetch(`/api/commander/activity?venue_id=${venueId}&limit=100&include_room=1`).catch(() => null),
-        commanderFetch(`/api/commander/incidents?venue_id=${venueId}&status=all&limit=30`).catch(() => null),
-        // Check-ins come with the activity response (room_events).
-        Promise.resolve(null),
-        commanderFetch(`/api/commander/time-billing/sessions?venue_id=${venueId}&limit=30`).catch(() => null),
-        commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`).catch(() => null),
-        commanderFetch(`/api/commander/cashier?venue_id=${venueId}&date=today&limit=40`).catch(() => null),
+        commanderFetch(`/api/commander/activity?venue_id=${venueId}&limit=100&include_room=1`, fetchOpts).catch(swallowNonAbort),
+        commanderFetch(`/api/commander/incidents?venue_id=${venueId}&status=all&limit=30`, fetchOpts).catch(swallowNonAbort),
+        commanderFetch(`/api/commander/time-billing/sessions?venue_id=${venueId}&limit=30`, fetchOpts).catch(swallowNonAbort),
+        commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, fetchOpts).catch(swallowNonAbort),
+        commanderFetch(`/api/commander/cashier?venue_id=${venueId}&date=today&limit=40`, fetchOpts).catch(swallowNonAbort),
       ]);
+      if (!isCurrent()) return;
 
       // The activity log is the feed itself. When it is refused (403) or fails,
       // say so; painting the other sources alone looked like a quiet room.
@@ -362,13 +370,14 @@ export default function ActivityFeed() {
           : (status ? `Could Not Load Activity Feed (${status})` : 'Could Not Load Activity Feed'));
         return;
       }
-      const [activityJson, incidentsJson, membersJson, sessionsJson, waitlistJson, cashierJson] = await Promise.all(
+      const [activityJson, incidentsJson, sessionsJson, waitlistJson, cashierJson] = await Promise.all(
         responses.map(async (res) => {
           if (!res?.ok) return null;
           const json = await readJson(res);
           return apiFailed(res, json) ? null : json;
         })
       );
+      if (!isCurrent()) return;
       if (!activityJson) {
         setLoadError('Could Not Read Activity Feed');
         return;
@@ -387,7 +396,7 @@ export default function ActivityFeed() {
       const merged = normalizeActivitySources({
         activityJson,
         incidentsJson,
-        membersJson,
+        membersJson: null,
         sessionsJson,
         waitlistJson,
         cashierJson,
@@ -395,10 +404,11 @@ export default function ActivityFeed() {
       setEvents(merged);
       setDataAsOf(new Date().toISOString());
     } catch (err) {
+      if (err?.name === 'AbortError' || !isCurrent()) return;
       console.warn(err);
       setLoadError('Could Not Load Activity Feed');
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [venueId]);
 
@@ -409,7 +419,10 @@ export default function ActivityFeed() {
   );
 
   useEffect(() => {
-    if (venueId && !paused) fetchEvents();
+    if (!venueId || paused) return undefined;
+    const controller = new AbortController();
+    fetchEvents(controller.signal);
+    return () => controller.abort();
   }, [venueId, fetchEvents, paused]);
 
   const availableTables = useMemo(() => {

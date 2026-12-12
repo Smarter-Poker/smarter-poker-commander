@@ -36,7 +36,7 @@ const VenueRewardRules = dynamic(
   () => import('../../src/components/commander/members/VenueRewards').then((m) => m.VenueRewardRules),
   { ssr: false }
 );
-import { apiData, apiFailed, apiError, asArray, isPlainObject } from '../../src/lib/commander/apiShape';
+import { apiData, apiFailed, apiError, asArray, isPlainObject, readJson } from '../../src/lib/commander/apiShape';
 import s from '../../src/components/commander/settings/SettingsPage.module.css';
 import { FLOOR_ALERT_SWITCHES, floorAlertSwitches } from '../../src/lib/commander/floorAttention';
 import {
@@ -473,7 +473,8 @@ export default function CommanderSettingsPage() {
     if (!venueId) return;
     try {
       const res = await commanderFetch('/api/commander/settings', signal ? { signal } : {});
-      const json = await res.json().catch(() => null);
+      const json = await readJson(res);
+      if (signal?.aborted) return;
       if (apiFailed(res, json) || !isPlainObject(json?.data)) {
         setLoadError(apiError(res, json, 'Venue Settings'));
         return;

@@ -7,7 +7,7 @@
  * - Full tournament configuration (freeroll-safe $0 buy-in/fee, scheduled start, multi-day, clock preset, shot clock, rebuys/add-on)
  * - Save As Venue Template / Load / Delete Venue Templates
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -22,7 +22,7 @@ import { busEmit } from '../../../../src/engine/EventBus';
 import { getStaffSession } from '../../../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../../src/lib/commander/commanderFetch';
 import PageHelp from '../../../../src/components/commander/shared/PageHelp';
-import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
+import { apiData, asArray, asObject, readJson } from '../../../../src/lib/commander/apiShape';
 
 import useVenueTimeZone from '../../../../src/hooks/useVenueTimeZone';
 import { tournamentStartLabel } from '../../../../src/lib/commander/tournamentSchedule';
@@ -385,6 +385,9 @@ export default function TournamentSettings() {
   const [templateName, setTemplateName] = useState('');
   const [templateBusy, setTemplateBusy] = useState(false);
   const [templateNotice, setTemplateNotice] = useState(null);
+  const savingRef = useRef(false);
+  const templateBusyRef = useRef(false);
+  const deletingTplRef = useRef(false);
 
   const [ackedWarnings, setAckedWarnings] = useState('');
   const [toast, setToast] = useState(null);
@@ -427,7 +430,8 @@ export default function TournamentSettings() {
     setLoadError(null);
     try {
       const res = await commanderFetch(`/api/commander/tournaments/${id}`, signal ? { signal } : {});
-      const json = await res.json().catch(() => null);
+      const json = await readJson(res);
+      if (signal?.aborted) return;
       if (!res.ok || !json?.success) {
         const msg = typeof json?.error === 'string'
           ? json.error
@@ -522,7 +526,7 @@ export default function TournamentSettings() {
         setLoadError('Connection Error Loading Tournament Settings.');
       }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [id, router.isReady]);
 
@@ -675,7 +679,7 @@ export default function TournamentSettings() {
   const payoutSumOk = isPayoutSumValid(customPayouts, tournamentType);
 
   const saveAsTemplate = async () => {
-    if (!tournament?.venue_id) return;
+    if (!tournament?.venue_id || templateBusy || templateBusyRef.current) return;
     const resolvedName = templateName.trim() || `${(name || 'Tournament').trim()} Template`;
     const templateCheck = validateBlindStructure(levels);
     const templateErrors = templateCheck.errors.filter(e => e.severity === 'error');
@@ -693,6 +697,7 @@ export default function TournamentSettings() {
       setToast({ type: 'error', text: msg });
       return;
     }
+    templateBusyRef.current = true;
     setTemplateBusy(true);
     setTemplateNotice(null);
     const payoutPayload = customPayouts.map((p, i) => ({ place: p.place || i + 1, pct: Number(p.pct) || 0 }));
@@ -747,18 +752,21 @@ export default function TournamentSettings() {
       setTemplateNotice({ type: 'error', text: errMsg });
       setToast({ type: 'error', text: errMsg });
     } finally {
+      templateBusyRef.current = false;
       setTemplateBusy(false);
     }
   };
 
   const deleteSavedTemplate = (tpl) => {
-    if (!tpl?.id) return;
+    if (!tpl?.id || deletingTplRef.current) return;
     requestConfirm(
       `Delete "${tpl.name}" From Saved Venue Templates? Existing Tournaments Will Not Be Affected.`,
       async () => {
+        if (deletingTplRef.current) return;
+        deletingTplRef.current = true;
         try {
           const res = await commanderFetch(`/api/commander/tournaments/templates/${tpl.id}`, { method: 'DELETE' });
-          const json = await res.json().catch(() => null);
+          const json = await readJson(res);
           if (!res.ok || !json?.success) {
             const msg = typeof json?.error === 'string'
               ? json.error
@@ -771,6 +779,8 @@ export default function TournamentSettings() {
         } catch (err) {
           console.warn(err);
           setToast({ type: 'error', text: 'Failed To Delete Template.' });
+        } finally {
+          deletingTplRef.current = false;
         }
       },
       { confirmLabel: 'Delete Template', variant: 'danger' }
@@ -844,6 +854,7 @@ export default function TournamentSettings() {
 
   // ===== SAVE =====
   const saveSettings = async () => {
+    if (saving || savingRef.current) return;
     if (structureErrorList.length > 0) {
       setActiveTab('structure');
       setToast({
@@ -865,6 +876,7 @@ export default function TournamentSettings() {
       });
       return;
     }
+    savingRef.current = true;
     setSaving(true);
     const payoutPayload = customPayouts.map((p, i) => ({ place: p.place || i + 1, pct: Number(p.pct) || 0 }));
     try {
@@ -924,6 +936,7 @@ export default function TournamentSettings() {
       console.warn(err);
       setToast({ type: 'error', text: 'Save Failed. Please Check Your Connection And Try Again.' });
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
