@@ -10,6 +10,8 @@
     "components/commander/home-games/RsvpForm.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
     "components/commander/home-games/RSVPManager.jsx": "a187897ca99fbba0de23efadc0a56dd5d8dcf6a2",
     "components/commander/leaderboards/LeaderboardDisplay.jsx": "5fb70d29bc66275bbe82da23efecd163b6e74ba9",
+    "components/commander/members/AddMemberModal.jsx": "c46cfc940570009e368c208fe1161db10c25a391",
+    "components/commander/members/IdCaptureModal.jsx": "c46cfc940570009e368c208fe1161db10c25a391",
     "components/commander/members/MemberCard.jsx": "1ca8075f4329cab234bca6607aea6e9f7fc348f6",
     "components/commander/members/MemberDetailPanel.jsx": "798e99f4fe639a5b75170f7c96f119ba3d054481",
     "components/commander/modals/AddBuyinModal.jsx": "53ef479614de9a6ff78d075e2a396e3dc0572120",
@@ -32,6 +34,8 @@
     "lib/commander/sdBlue.js": "798e99f4fe639a5b75170f7c96f119ba3d054481",
     "lib/commander/tierConfig.js": "c303d080f514760dc4468885b6c666ea3457ea26",
     "lib/commander/tournamentAutoBreak.js": "37e6fde872a4ce7b66f7461cb741335c32b1f663",
-    "lib/home-games/rpcBridge.js": "37e6fde872a4ce7b66f7461cb741335c32b1f663"
+    "lib/home-games/rpcBridge.js": "37e6fde872a4ce7b66f7461cb741335c32b1f663",
+    "lib/idscan/aamva.mjs": "c46cfc940570009e368c208fe1161db10c25a391",
+    "lib/idscan/serialScanner.mjs": "c46cfc940570009e368c208fe1161db10c25a391"
   }
 }

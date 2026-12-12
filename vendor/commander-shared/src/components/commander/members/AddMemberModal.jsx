@@ -11,12 +11,38 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import {
     X, Camera, User, CreditCard, MapPin, Phone, Mail, Calendar,
     FileText, Shield, ChevronRight, ChevronLeft, Check, AlertCircle, Loader2,
-    ScanLine, Keyboard, ShieldCheck
+    ScanLine, Keyboard, ShieldCheck, Usb, Unplug
 } from 'lucide-react';
 import { useFormExitGuard, useFormViewport } from '../../../hooks/useFormExitGuard';
 import IdCaptureModal from './IdCaptureModal';
 import { parseAamva, looksLikeAamva, ageOn, isExpired } from '../../../lib/idscan/aamva.mjs';
+import {
+    SUPPORTED_BAUD_RATES,
+    DEFAULT_BAUD_RATE,
+    isWebSerialSupported,
+    normalizeBaudRate,
+    createSerialScanner,
+} from '../../../lib/idscan/serialScanner.mjs';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+
+const SCANNER_BAUD_PREF_KEY = 'commander_id_scanner_baud';
+
+function readSavedBaudRate() {
+    try {
+        if (typeof window === 'undefined' || !window.localStorage) return DEFAULT_BAUD_RATE;
+        return normalizeBaudRate(window.localStorage.getItem(SCANNER_BAUD_PREF_KEY), DEFAULT_BAUD_RATE);
+    } catch (_err) {
+        return DEFAULT_BAUD_RATE;
+    }
+}
+
+function saveBaudRate(rate) {
+    try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+            window.localStorage.setItem(SCANNER_BAUD_PREF_KEY, String(rate));
+        }
+    } catch (_err) { /* ignore storage restrictions */ }
+}
 
 function isPlainObject(v) {
     return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -65,10 +91,10 @@ const FIELD_DEFAULTS = {
 
 const TIERS = [
     { value: 'standard', label: 'No Plan', desc: 'Sell A Plan At The Cashier', color: '#BDD0E2' },
-    { value: 'daily', label: 'Daily', desc: 'Single-Day Access Pass', color: '#3B82F6' },
-    { value: 'weekly', label: 'Weekly', desc: '7-Day Membership', color: '#22D3EE' },
-    { value: 'monthly', label: 'Monthly', desc: '30-Day Membership', color: '#86DAFF' },
-    { value: 'yearly', label: 'Yearly', desc: 'Full Year Membership', color: '#5AA9FF' },
+    { value: 'daily', label: 'Daily', desc: 'Single-Day Access Pass', color: '#F2F7FF' },
+    { value: 'weekly', label: 'Weekly', desc: '7-Day Membership', color: '#F2F7FF' },
+    { value: 'monthly', label: 'Monthly', desc: '30-Day Membership', color: '#F2F7FF' },
+    { value: 'yearly', label: 'Yearly', desc: 'Full Year Membership', color: '#F2F7FF' },
 ];
 
 const EMPTY_FORM = {
@@ -99,9 +125,19 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
     const [idSource, setIdSource] = useState(null);   // 'camera' | 'scanner'
     const [idNotice, setIdNotice] = useState(null);
     const [wedgeOpen, setWedgeOpen] = useState(false);
+    const [serialSupported, setSerialSupported] = useState(false);
+    const [serialState, setSerialState] = useState({
+        status: 'disconnected',
+        deviceLabel: '',
+        baudRate: DEFAULT_BAUD_RATE,
+    });
+    const [serialBaudRate, setSerialBaudRate] = useState(DEFAULT_BAUD_RATE);
+    const [serialError, setSerialError] = useState('');
     const videoRef = useRef(null);
     const streamRef = useRef(null);
     const wedgeRef = useRef(null);
+    const wedgeTimerRef = useRef(null);
+    const serialRef = useRef(null);
 
     const [form, setForm] = useState(EMPTY_FORM);
     const saving = useRef(false);
@@ -201,29 +237,115 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
         });
     }, []);
 
-    /**
-     * Keyboard-wedge ID scanners behave like a very fast typist and finish with
-     * a return. The payload is parsed as soon as it looks like an AAMVA record,
-     * then the field is cleared: the raw barcode string is the entire
-     * machine-readable record and there is no reason to leave it sitting in the
-     * DOM once its fields have been taken.
-     */
-    const handleWedgeInput = useCallback((value) => {
-        if (!looksLikeAamva(value)) return false;
-        const record = parseAamva(value);
+    const processScannerPayload = useCallback((rawValue) => {
+        if (!looksLikeAamva(rawValue)) return false;
+        const record = parseAamva(rawValue);
         if (!record.ok) {
             setIdNotice({ tone: 'warn', text: 'That Scan Could Not Be Read As An ID.' });
             return false;
         }
         applyIdFields(record.fields, record.meta, 'scanner');
-        if (wedgeRef.current) wedgeRef.current.value = '';
-        setWedgeOpen(false);
         return true;
     }, [applyIdFields]);
+
+    /**
+     * Keyboard-wedge ID scanners behave like a very fast typist and finish with
+     * a return. Wait for a brief idle pause (180ms) after the last keystroke so
+     * slower readers finish typing the entire record before parsing, then clear
+     * the field immediately so raw ID text never lingers in the DOM.
+     */
+    const handleWedgeInput = useCallback((value) => {
+        if (wedgeTimerRef.current) {
+            clearTimeout(wedgeTimerRef.current);
+            wedgeTimerRef.current = null;
+        }
+        if (!value || value.length < 18) return false;
+        const tryParse = (candidate) => {
+            if (!looksLikeAamva(candidate)) return false;
+            const ok = processScannerPayload(candidate);
+            if (ok) {
+                if (wedgeRef.current) wedgeRef.current.value = '';
+                setWedgeOpen(false);
+            }
+            return ok;
+        };
+        // Complete records sent in one paste or ending with a newline + enough fields parse right away;
+        // otherwise wait 180ms for the rest of the wedge burst to land.
+        wedgeTimerRef.current = setTimeout(() => {
+            wedgeTimerRef.current = null;
+            const current = wedgeRef.current ? wedgeRef.current.value : value;
+            if (!current) return;
+            tryParse(current);
+        }, 180);
+        return false;
+    }, [processScannerPayload]);
 
     useEffect(() => {
         if (wedgeOpen && wedgeRef.current) wedgeRef.current.focus();
     }, [wedgeOpen]);
+
+    // Web Serial lifecycle: detect browser support, restore saved baud rate,
+    // and auto-reconnect any previously paired USB scanner while Step 1 is open.
+    useEffect(() => {
+        const supported = isWebSerialSupported();
+        setSerialSupported(supported);
+        const savedBaud = readSavedBaudRate();
+        setSerialBaudRate(savedBaud);
+        if (!isOpen || !supported) return undefined;
+
+        const scanner = createSerialScanner({
+            onPayload: (payload) => {
+                if (!looksLikeAamva(payload)) {
+                    setIdNotice({
+                        tone: 'warn',
+                        text: 'Scanner Data Received But Not Recognized As An ID. Check Baud Rate Or Try Again.',
+                    });
+                    return;
+                }
+                processScannerPayload(payload);
+            },
+            onStatusChange: (next) => {
+                setSerialState(next);
+                if (next.status === 'connected') setSerialError('');
+            },
+            onError: (msg) => {
+                setSerialError(msg);
+            },
+        });
+        serialRef.current = scanner;
+        scanner.reconnectAuthorized({ baudRate: savedBaud }).catch(() => {});
+
+        return () => {
+            if (wedgeTimerRef.current) {
+                clearTimeout(wedgeTimerRef.current);
+                wedgeTimerRef.current = null;
+            }
+            serialRef.current = null;
+            scanner.dispose().catch(() => {});
+        };
+    }, [isOpen, processScannerPayload]);
+
+    const handleConnectUsbScanner = useCallback(async () => {
+        setSerialError('');
+        setIdNotice(null);
+        if (!serialRef.current) return;
+        await serialRef.current.connect({ baudRate: serialBaudRate });
+    }, [serialBaudRate]);
+
+    const handleDisconnectUsbScanner = useCallback(async () => {
+        setSerialError('');
+        if (!serialRef.current) return;
+        await serialRef.current.disconnect();
+    }, []);
+
+    const handleBaudRateChange = useCallback(async (nextValue) => {
+        const rate = normalizeBaudRate(nextValue, DEFAULT_BAUD_RATE);
+        setSerialBaudRate(rate);
+        saveBaudRate(rate);
+        if (serialRef.current) {
+            await serialRef.current.changeBaudRate(rate);
+        }
+    }, []);
 
     const validateStep = (s) => {
         if (s === 1) {
@@ -309,10 +431,18 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
     const resetAndClose = () => {
         requestId.current = null;
         stopCamera();
+        if (wedgeTimerRef.current) {
+            clearTimeout(wedgeTimerRef.current);
+            wedgeTimerRef.current = null;
+        }
+        if (serialRef.current) {
+            serialRef.current.disconnect().catch(() => {});
+        }
         setShowIdCapture(false);
         setWedgeOpen(false);
         setIdNotice(null);
         setIdSource(null);
+        setSerialError('');
         if (wedgeRef.current) wedgeRef.current.value = '';
         setStep(1);
         setForm(EMPTY_FORM);
@@ -344,7 +474,7 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                 <div className="sticky top-0 bg-[#0A1829] border-b border-[#445E77] p-4 flex items-center justify-between z-10">
                     <div className="flex items-center gap-3">
                         <div className="w-10 h-10 bg-[#0C55C0]/10 rounded-full flex items-center justify-center">
-                            <User className="w-5 h-5 text-[#86DAFF]" />
+                            <User className="w-5 h-5 text-[#F2F7FF]" />
                         </div>
                         <div>
                             <h2 className="text-lg font-bold text-[#F2F7FF]">New Club Member</h2>
@@ -386,50 +516,142 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                                 <div className="grid grid-cols-2 gap-3">
                                     <button
                                         onClick={() => { setIdNotice(null); setShowIdCapture(true); }}
-                                        className="py-5 px-3 border-2 border-dashed border-[#445E77] rounded-lg flex flex-col items-center gap-2 hover:border-[#1981EC] transition-colors"
+                                        className="py-5 px-3 border-2 border-dashed border-[#445E77] rounded-lg flex flex-col items-center gap-2 hover:border-[#1054AE] transition-colors"
                                     >
-                                        <ScanLine className="w-7 h-7 text-[#86DAFF]" />
+                                        <ScanLine className="w-7 h-7 text-[#F2F7FF]" />
                                         <span className="text-sm font-medium text-[#F2F7FF]">Scan ID</span>
                                         <span className="text-xs text-[#9FB3C8] text-center">Camera - Front And Back</span>
                                     </button>
                                     <button
-                                        onClick={() => { setIdNotice(null); setWedgeOpen(true); }}
-                                        className="py-5 px-3 border-2 border-dashed border-[#445E77] rounded-lg flex flex-col items-center gap-2 hover:border-[#1981EC] transition-colors"
+                                        onClick={() => { setIdNotice(null); setWedgeOpen((open) => !open); }}
+                                        className="py-5 px-3 border-2 border-dashed border-[#445E77] rounded-lg flex flex-col items-center gap-2 hover:border-[#1054AE] transition-colors"
                                     >
                                         <Keyboard className="w-7 h-7 text-[#BDD0E2]" />
                                         <span className="text-sm font-medium text-[#F2F7FF]">ID Scanner</span>
-                                        <span className="text-xs text-[#9FB3C8] text-center">Hardware Reader</span>
+                                        <span className="text-xs text-[#9FB3C8] text-center">
+                                            {serialState.status === 'connected'
+                                                ? 'USB Scanner Connected'
+                                                : 'USB Or Keyboard Reader'}
+                                        </span>
                                     </button>
                                 </div>
 
-                                {/* Keyboard-wedge target. Cleared the moment it parses. */}
+                                {serialState.status === 'connected' && !wedgeOpen && (
+                                    <div className="p-2.5 rounded-lg bg-[#0C55C0]/10 border border-[#1054AE]/40 flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2 min-w-0">
+                                            <Usb className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                                            <p className="text-xs text-[#F2F7FF] truncate">
+                                                {serialState.deviceLabel} Ready ({serialState.baudRate} Baud) — Insert Or Swipe ID Now
+                                            </p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => setWedgeOpen(true)}
+                                            className="text-xs text-[#F2F7FF] flex-shrink-0"
+                                        >
+                                            Settings
+                                        </button>
+                                    </div>
+                                )}
+
+                                {/* Hardware scanner drawer: USB Serial (Web Serial) + Keyboard-Wedge */}
                                 {wedgeOpen && (
-                                    <div className="space-y-2">
-                                        <p className="text-xs text-[#BDD0E2]">
-                                            Swipe Or Scan The ID Now. The Reader Types Into The Box Below.
-                                        </p>
-                                        <textarea
-                                            ref={wedgeRef}
-                                            rows={2}
-                                            onChange={(e) => handleWedgeInput(e.target.value)}
-                                            onBlur={() => { if (wedgeRef.current) wedgeRef.current.value = ''; }}
-                                            className="w-full px-3 py-2.5 bg-[#132A42] border border-[#1981EC] rounded-lg text-[#F2F7FF] text-xs font-mono focus:outline-none resize-none"
-                                            placeholder="Waiting For The ID Scanner..."
-                                            aria-label="ID Scanner Input"
-                                        />
-                                        <button onClick={() => { if (wedgeRef.current) wedgeRef.current.value = ''; setWedgeOpen(false); }}
-                                            className="text-xs text-[#BDD0E2]">Cancel</button>
+                                    <div className="space-y-3 pt-1">
+                                        {serialSupported ? (
+                                            <div className="p-3 rounded-lg bg-[#0A1829] border border-[#445E77] space-y-2.5">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <div className="flex items-center gap-2 min-w-0">
+                                                        <Usb className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                                                        <span className="text-xs font-semibold text-[#F2F7FF] truncate">
+                                                            {serialState.status === 'connected'
+                                                                ? `Connected: ${serialState.deviceLabel}`
+                                                                : 'USB Serial ID Scanner (E-Seek / COM)'}
+                                                        </span>
+                                                    </div>
+                                                    {serialState.status === 'connected' ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={handleDisconnectUsbScanner}
+                                                            className="px-2.5 py-1.5 bg-[#132A42] border border-[#445E77] rounded-lg text-xs text-[#BDD0E2] flex items-center gap-1.5 flex-shrink-0"
+                                                        >
+                                                            <Unplug className="w-3.5 h-3.5" /> Disconnect
+                                                        </button>
+                                                    ) : (
+                                                        <button
+                                                            type="button"
+                                                            disabled={serialState.status === 'connecting'}
+                                                            onClick={handleConnectUsbScanner}
+                                                            className="px-3 py-1.5 bg-[#0C55C0] text-[#F2F7FF] rounded-lg text-xs font-medium flex items-center gap-1.5 flex-shrink-0 disabled:opacity-60"
+                                                        >
+                                                            {serialState.status === 'connecting'
+                                                                ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                                : <Usb className="w-3.5 h-3.5" />}
+                                                            {serialState.status === 'connecting' ? 'Connecting...' : 'Connect USB Scanner'}
+                                                        </button>
+                                                    )}
+                                                </div>
+
+                                                <div className="flex items-center justify-between gap-2 text-xs text-[#9FB3C8]">
+                                                    <span>
+                                                        {serialState.status === 'connected'
+                                                            ? 'Insert The ID Into The Barcode Slot Or Swipe The MagStripe.'
+                                                            : 'Plug In Your USB Scanner And Click Connect To Select It.'}
+                                                    </span>
+                                                    <label className="flex items-center gap-1.5 flex-shrink-0">
+                                                        <span className="text-[11px] text-[#9FB3C8]">Baud</span>
+                                                        <select
+                                                            aria-label="USB Scanner Baud Rate"
+                                                            value={serialBaudRate}
+                                                            onChange={(e) => handleBaudRateChange(e.target.value)}
+                                                            className="px-2 py-1 bg-[#132A42] border border-[#445E77] rounded text-xs text-[#F2F7FF] focus:outline-none"
+                                                        >
+                                                            {SUPPORTED_BAUD_RATES.map((rate) => (
+                                                                <option key={rate} value={rate}>
+                                                                    {rate}{rate === DEFAULT_BAUD_RATE ? ' (E-Seek)' : ''}
+                                                                </option>
+                                                            ))}
+                                                        </select>
+                                                    </label>
+                                                </div>
+
+                                                {serialError && (
+                                                    <p className="text-xs text-[#EF4444]" role="alert">{serialError}</p>
+                                                )}
+                                            </div>
+                                        ) : (
+                                            <p className="text-xs text-[#9FB3C8]">
+                                                Direct USB Serial Scanners (Such As E-Seek M280) Require Chrome Or Edge On Mac Or Windows.
+                                                On iPad Or Safari, Use Camera Scan Above Or A Bluetooth Keyboard-Wedge Scanner Below.
+                                            </p>
+                                        )}
+
+                                        <div className="space-y-1.5">
+                                            <p className="text-xs text-[#BDD0E2]">
+                                                Keyboard-Wedge Reader (USB/Bluetooth HID): Click The Box Below And Scan The ID.
+                                            </p>
+                                            <textarea
+                                                ref={wedgeRef}
+                                                rows={2}
+                                                onChange={(e) => handleWedgeInput(e.target.value)}
+                                                onBlur={() => { if (wedgeRef.current) wedgeRef.current.value = ''; }}
+                                                className="w-full px-3 py-2.5 bg-[#132A42] border border-[#1054AE] rounded-lg text-[#F2F7FF] text-xs font-mono focus:outline-none resize-none"
+                                                placeholder="Waiting For The ID Scanner..."
+                                                aria-label="ID Scanner Input"
+                                            />
+                                            <button type="button" onClick={() => { if (wedgeRef.current) wedgeRef.current.value = ''; setWedgeOpen(false); }}
+                                                className="text-xs text-[#BDD0E2]">Hide Scanner Controls</button>
+                                        </div>
                                     </div>
                                 )}
 
                                 {idNotice && (
                                     <div className={`p-2.5 rounded-lg flex items-start gap-2 border ${idNotice.tone === 'ok'
-                                        ? 'bg-[#0C55C0]/10 border-[#86DAFF]/30'
-                                        : 'bg-[#22D3EE]/10 border-[#22D3EE]/30'}`}>
+                                        ? 'bg-[#0C55C0]/10 border-[#1054AE]/30'
+                                        : 'bg-[#1054AE]/10 border-[#1054AE]/30'}`}>
                                         {idNotice.tone === 'ok'
-                                            ? <ShieldCheck className="w-4 h-4 text-[#86DAFF] flex-shrink-0 mt-0.5" />
-                                            : <AlertCircle className="w-4 h-4 text-[#22D3EE] flex-shrink-0 mt-0.5" />}
-                                        <p className={`text-xs ${idNotice.tone === 'ok' ? 'text-[#86DAFF]' : 'text-[#22D3EE]'}`}>
+                                            ? <ShieldCheck className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" />
+                                            : <AlertCircle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0 mt-0.5" />}
+                                        <p className={`text-xs ${idNotice.tone === 'ok' ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                                             {idNotice.text}
                                             {idSource && idNotice.tone === 'ok' && (
                                                 <span className="text-[#9FB3C8]">
@@ -458,7 +680,7 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                                     ) : form.photo_url ? (
                                         <div className="text-center space-y-2">
                                             <img src={form.photo_url} alt="Member" className="w-32 h-32 object-cover rounded-full mx-auto" />
-                                            <button onClick={() => updateForm('photo_url', '')} className="text-xs text-[#86DAFF]">Remove Photo</button>
+                                            <button onClick={() => updateForm('photo_url', '')} className="text-xs text-[#F2F7FF]">Remove Photo</button>
                                         </div>
                                     ) : (
                                         <button onClick={startCamera} className="w-full py-3 flex items-center justify-center gap-2 text-sm text-[#BDD0E2] hover:text-[#F2F7FF]">
@@ -475,13 +697,13 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                                 <div>
                                     <label className="block text-xs text-[#BDD0E2] mb-1">First Name *</label>
                                     <input type="text" value={form.first_name} onChange={e => updateForm('first_name', e.target.value)}
-                                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none"
+                                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
                                         placeholder="John" />
                                 </div>
                                 <div>
                                     <label className="block text-xs text-[#BDD0E2] mb-1">Last Name *</label>
                                     <input type="text" value={form.last_name} onChange={e => updateForm('last_name', e.target.value)}
-                                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none"
+                                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
                                         placeholder="Smith" />
                                 </div>
                             </div>
@@ -492,7 +714,7 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                                     <Calendar className="w-3 h-3" /> Date Of Birth
                                 </label>
                                 <input type="date" value={form.date_of_birth} onChange={e => updateForm('date_of_birth', e.target.value)}
-                                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none" />
+                                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none" />
                             </div>
 
                             {/* ID Info */}
@@ -502,14 +724,14 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                                         <CreditCard className="w-3 h-3" /> ID Type
                                     </label>
                                     <select value={form.id_type} onChange={e => updateForm('id_type', e.target.value)}
-                                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none">
+                                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none">
                                         {ID_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
                                     </select>
                                 </div>
                                 <div>
                                     <label className="block text-xs text-[#BDD0E2] mb-1">ID Number</label>
                                     <input type="text" value={form.id_number} onChange={e => updateForm('id_number', e.target.value)}
-                                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none"
+                                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
                                         placeholder="DL12345678" />
                                 </div>
                             </div>
@@ -518,7 +740,7 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                                 <div>
                                     <label className="block text-xs text-[#BDD0E2] mb-1">Issuing State</label>
                                     <select value={form.id_state} onChange={e => updateForm('id_state', e.target.value)}
-                                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none">
+                                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none">
                                         <option value="">Select...</option>
                                         {US_STATES.map(s => <option key={s} value={s}>{s}</option>)}
                                     </select>
@@ -526,7 +748,7 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                                 <div>
                                     <label className="block text-xs text-[#BDD0E2] mb-1">ID Expiry</label>
                                     <input type="date" value={form.id_expiry} onChange={e => updateForm('id_expiry', e.target.value)}
-                                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none" />
+                                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none" />
                                 </div>
                             </div>
                         </>
@@ -542,7 +764,7 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                                     <Mail className="w-3 h-3" /> Email
                                 </label>
                                 <input type="email" value={form.email} onChange={e => updateForm('email', e.target.value)}
-                                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none"
+                                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
                                     placeholder="john@example.com" />
                             </div>
 
@@ -551,7 +773,7 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                                     <Phone className="w-3 h-3" /> Phone
                                 </label>
                                 <input type="tel" value={form.phone} onChange={e => updateForm('phone', e.target.value)}
-                                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none"
+                                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
                                     placeholder="(555) 123-4567" />
                             </div>
 
@@ -562,7 +784,7 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                             <div>
                                 <label className="block text-xs text-[#BDD0E2] mb-1">Street</label>
                                 <input type="text" value={form.address_street} onChange={e => updateForm('address_street', e.target.value)}
-                                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none"
+                                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
                                     placeholder="123 Main St" />
                             </div>
 
@@ -570,13 +792,13 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                                 <div className="col-span-2">
                                     <label className="block text-xs text-[#BDD0E2] mb-1">City</label>
                                     <input type="text" value={form.address_city} onChange={e => updateForm('address_city', e.target.value)}
-                                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none"
+                                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
                                         placeholder="City" />
                                 </div>
                                 <div>
                                     <label className="block text-xs text-[#BDD0E2] mb-1">State</label>
                                     <select value={form.address_state} onChange={e => updateForm('address_state', e.target.value)}
-                                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none">
+                                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none">
                                         <option value="">--</option>
                                         {US_STATES.map(s => <option key={s} value={s}>{s}</option>)}
                                     </select>
@@ -584,7 +806,7 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                                 <div>
                                     <label className="block text-xs text-[#BDD0E2] mb-1">ZIP</label>
                                     <input type="text" value={form.address_zip} onChange={e => updateForm('address_zip', e.target.value)}
-                                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none"
+                                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
                                         placeholder="40202" maxLength={10} />
                                 </div>
                             </div>
@@ -594,7 +816,7 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                                     <FileText className="w-3 h-3" /> Notes
                                 </label>
                                 <textarea value={form.notes} onChange={e => updateForm('notes', e.target.value)}
-                                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none resize-none"
+                                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none resize-none"
                                     rows={2} placeholder="Optional Notes About This Member..." />
                             </div>
                         </>
@@ -611,12 +833,12 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                                 {TIERS.map(tier => (
                                     <button key={tier.value} onClick={() => updateForm('membership_tier', tier.value)}
                                         className={`w-full p-4 rounded-xl border-2 text-left transition-all ${form.membership_tier === tier.value
-                                            ? 'border-[#1981EC] bg-[#0C55C0]/5'
+                                            ? 'border-[#1054AE] bg-[#0C55C0]/5'
                                             : 'border-[#445E77] bg-[#040D18] hover:border-[#5A7590]'
                                             }`}>
                                         <div className="flex items-center justify-between">
                                             <div className="flex items-center gap-3">
-                                                <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${form.membership_tier === tier.value ? 'border-[#1981EC] bg-[#0C55C0]' : 'border-[#9FB3C8]'
+                                                <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${form.membership_tier === tier.value ? 'border-[#1054AE] bg-[#0C55C0]' : 'border-[#9FB3C8]'
                                                     }`}>
                                                     {form.membership_tier === tier.value && <Check className="w-3 h-3 text-white" />}
                                                 </div>
