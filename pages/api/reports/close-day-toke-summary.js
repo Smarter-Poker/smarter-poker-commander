@@ -15,6 +15,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -110,17 +111,17 @@ export default async function handler(req, res) {
     const rawDate = typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
       ? req.query.date
       : businessDateKey(new Date(), venueTz, rolloverHour);
-    const { data: rotations, error } = await supabase
-      .from('commander_dealer_rotations')
-      .select('id, dealer_id, dealer_name, table_number, duration_minutes, hands_dealt, tips_reported, rotation_date, started_at')
-      .eq('venue_id', venueId)
-      .eq('rotation_date', rawDate)
-      .order('started_at', { ascending: true })
-      .limit(500);
+    const { rows: rawRotations } = await readAllPages(
+      () => supabase
+        .from('commander_dealer_rotations')
+        .select('id, dealer_id, dealer_name, table_number, duration_minutes, hands_dealt, tips_reported, rotation_date, started_at')
+        .eq('venue_id', venueId)
+        .eq('rotation_date', rawDate),
+      { maxRows: 50000 }
+    );
+    const rotations = sortRows(rawRotations, [['started_at', 'asc']]);
 
-    if (error) throw error;
-
-    const summary = computeCloseDayTokeSummary(rotations || []);
+    const summary = computeCloseDayTokeSummary(rotations);
 
     return res.status(200).json({
       success: true,

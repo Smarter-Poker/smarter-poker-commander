@@ -16,7 +16,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, addDaysToKey, businessDayRange } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
-import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import { readAllPages, readAllOffsetPages } from '../../../src/lib/commander/pagedRead';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -194,23 +194,29 @@ export default async function handler(req, res) {
             .gte('created_at', startIso),
           { maxRows: 50000 }
         ).then(({ rows }) => ({ data: rows, error: null }), (error) => ({ data: null, error })),
-        supabase
-          .from('commander_tables')
-          .select('id, table_number, max_seats, status')
-          .eq('venue_id', venueId)
-          .limit(200),
-        supabase
-          .from('commander_games')
-          .select('id, table_id, game_type, stakes, current_players, max_players, status, created_at, started_at, closed_at')
-          .eq('venue_id', venueId)
-          .gte('created_at', startIso)
-          .limit(1000),
-        supabase
-          .from('commander_table_seats')
-          .select('table_number, seat_number, status')
-          .eq('venue_id', venueId)
-          .in('status', ['occupied', 'seated', 'active'])
-          .limit(1000),
+        readAllPages(
+          () => supabase
+            .from('commander_tables')
+            .select('id, table_number, max_seats, status')
+            .eq('venue_id', venueId),
+          { maxRows: 50000 }
+        ).then(({ rows }) => ({ data: rows, error: null }), (error) => ({ data: null, error })),
+        readAllPages(
+          () => supabase
+            .from('commander_games')
+            .select('id, table_id, game_type, stakes, current_players, max_players, status, created_at, started_at, closed_at')
+            .eq('venue_id', venueId)
+            .gte('created_at', startIso),
+          { maxRows: 50000 }
+        ).then(({ rows }) => ({ data: rows, error: null }), (error) => ({ data: null, error })),
+        readAllOffsetPages(
+          () => supabase
+            .from('commander_table_seats')
+            .select('table_number, seat_number, status')
+            .eq('venue_id', venueId)
+            .in('status', ['occupied', 'seated', 'active']),
+          { orderColumns: [['table_number', true], ['seat_number', true]], maxRows: 50000 }
+        ).then(({ rows }) => ({ data: rows, error: null }), (error) => ({ data: null, error })),
       ])
     );
 

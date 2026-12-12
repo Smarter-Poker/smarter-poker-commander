@@ -7,9 +7,32 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
 /** Live means now: nothing older than a day is shown to players as live. */
 const LIVE_FRESH_MS = 24 * 60 * 60 * 1000;
+
+const PUBLIC_GAME_COLUMNS = `
+  id, venue_id, table_id, game_type, stakes, min_buyin, max_buyin,
+  max_players, current_players, status, is_must_move, must_move_to,
+  parent_game_id, started_at, closed_at, created_at,
+  poker_venues!inner (
+    id,
+    name,
+    city,
+    state,
+    is_active
+  ),
+  commander_tables!commander_games_table_id_fkey (
+    id,
+    table_number,
+    table_name
+  )
+`;
+
+function escapeIlike(value) {
+  return String(value || '').replace(/[\\%_]/g, '\\$&');
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -43,21 +66,7 @@ export default async function handler(req, res) {
 
       let query = getSupabase()
         .from('commander_games')
-        .select(`
-          *,
-          poker_venues!inner (
-            id,
-            name,
-            city,
-            state,
-            is_active
-          ),
-          commander_tables!commander_games_table_id_fkey (
-            id,
-            table_number,
-            table_name
-          )
-        `)
+        .select(PUBLIC_GAME_COLUMNS)
         .in('status', ['waiting', 'running'])
         // Public feed (the main site's Live Games Now): listed rooms only, and only
         // games opened in the last day. 2026-12-07: a hidden internal test room
@@ -72,10 +81,9 @@ export default async function handler(req, res) {
         query = query.eq('venue_id', venue_id);
       }
 
-      // Filter by game type
+      // Filter by game type (escape ILIKE wildcards so user input cannot turn equality into a wildcard scan)
       if (game_type) {
-        // 2026-07-25 audit fix: commander_games.game_type is lowercase now - ilike (no wildcards) = case-insensitive equality
-        query = query.ilike('game_type', game_type);
+        query = query.ilike('game_type', escapeIlike(game_type));
       }
 
       const { data, error } = await query;
@@ -93,30 +101,40 @@ export default async function handler(req, res) {
         ? (data || []).filter(g => normalizeStakes(g.stakes) === normStakesFilter)
         : (data || []);
 
-      // Get waitlist counts per game using normalized stakes ("$1/$3" == "1/3")
-      const games = await Promise.all(matchedGames.map(async (game) => {
-        const { data: wlRows, error: wlErr } = await getSupabase()
-          .from('commander_waitlist')
-          .select('id, stakes')
-          .eq('venue_id', game.venue_id)
-          .ilike('game_type', game.game_type || '')
-          .in('status', ['waiting', 'called'])
-          .gte('created_at', new Date(Date.now() - LIVE_FRESH_MS).toISOString());
-
-        if (wlErr) {
+      // Batch waitlist counts in one paged query across all matched venues
+      // (eliminates unauthenticated N+1 query amplification).
+      const waitlistCounts = new Map();
+      const uniqueVenueIds = [...new Set(matchedGames.map((g) => g.venue_id).filter((v) => v != null))];
+      if (uniqueVenueIds.length > 0) {
+        try {
+          const { rows: wlRows } = await readAllPages(
+            () => getSupabase()
+              .from('commander_waitlist')
+              .select('id, venue_id, game_type, stakes')
+              .in('venue_id', uniqueVenueIds)
+              .in('status', ['waiting', 'called'])
+              .gte('created_at', new Date(Date.now() - LIVE_FRESH_MS).toISOString()),
+            { maxRows: 50000 }
+          );
+          for (const w of wlRows) {
+            const key = `${w.venue_id}::${String(w.game_type || '').toLowerCase()}::${normalizeStakes(w.stakes)}`;
+            waitlistCounts.set(key, (waitlistCounts.get(key) || 0) + 1);
+          }
+        } catch (wlErr) {
           console.warn('Commander live games waitlist count warning:', wlErr?.message || wlErr);
         }
-        const targetStakes = normalizeStakes(game.stakes);
-        const count = (wlRows || []).filter(w => normalizeStakes(w.stakes) === targetStakes).length;
+      }
 
-        // 2026-12-10 route audit (CMD-F): this route is public and sent
-        // every column of the game, the staff row id of its dealer included.
+      const games = matchedGames.map((game) => {
+        const key = `${game.venue_id}::${String(game.game_type || '').toLowerCase()}::${normalizeStakes(game.stakes)}`;
+        const count = waitlistCounts.get(key) || 0;
+        // Defense in depth: never return internal dealer_staff_id even if mock/driver supplies it.
         const { dealer_staff_id: _dealerStaffId, ...publicGame } = game;
         return {
           ...publicGame,
           waitlist_count: count
         };
-      }));
+      });
 
       return res.status(200).json({
         success: true,

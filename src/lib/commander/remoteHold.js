@@ -53,11 +53,15 @@ export function isRemoteHoldOverdue(entry, holdMinutes, nowMs = Date.now()) {
 }
 
 export async function loadRemoteHoldMinutes(supabase, venueId) {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('commander_venue_settings')
     .select('desk_customization')
     .eq('venue_id', venueId)
     .maybeSingle();
+  if (error) {
+    console.warn('[remoteHold] Venue settings lookup failed:', error.message || error);
+    return remoteHoldMinutes(null);
+  }
   return remoteHoldMinutes(data);
 }
 
@@ -92,7 +96,11 @@ export async function expireRemoteHolds(supabase, venueId, nowMs = Date.now()) {
         .is('checked_in_at', null)
         .eq('venue_id', venueId)
         .eq('hold_expires_at', r.hold_expires_at);
-      const { data: done } = await (r.notes == null ? write.is('notes', null) : write.eq('notes', r.notes)).select('id');
+      const { data: done, error: expireErr } = await (r.notes == null ? write.is('notes', null) : write.eq('notes', r.notes)).select('id');
+      if (expireErr) {
+        console.warn('[remoteHold] Expire remote hold update failed:', expireErr.message || expireErr);
+        continue;
+      }
       if (done && done.length) expiredIds.push(r.id);
     }
     return { expiredIds, holdMinutes };

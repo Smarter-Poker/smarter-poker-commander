@@ -83,15 +83,20 @@ describe('PUT /api/members/[id] paid fields', () => {
     expect(member().time_balance_minutes).toBe(60);
   });
 
-  it('allowed: a cashier sells a membership (tier, status, end date)', async () => {
-    const res = await put(CASHIER, { membership_tier: 'monthly', membership_status: 'active', membership_expires: '2027-01-31T00:00:00.000Z' });
+  it('allowed: a cashier extends a membership end date; changing membership_tier requires a manager', async () => {
+    const res = await put(CASHIER, { membership_status: 'active', membership_expires: '2027-01-31T00:00:00.000Z' });
     expect(res.statusCode).toBe(200);
     expect(member().membership_expires).toBe('2027-01-31T00:00:00.000Z');
+    const tierRes = await put(CASHIER, { membership_tier: 'monthly' });
+    expect(tierRes.statusCode).toBe(403);
   });
 
-  it('unchanged: any staff member still edits profile fields', async () => {
-    const res = await put(DEALER, { notes: 'Prefers seat 5' });
-    expect(res.statusCode).toBe(200);
+  it('restricted: a dealer session cannot edit member profile fields without an authorized override', async () => {
+    const denied = await put(DEALER, { notes: 'Prefers seat 5' });
+    expect(denied.statusCode).toBe(403);
+    expect(member().notes).toBeNull();
+    const ok = await put(CASHIER, { notes: 'Prefers seat 5' });
+    expect(ok.statusCode).toBe(200);
     expect(member().notes).toBe('Prefers seat 5');
   });
 });

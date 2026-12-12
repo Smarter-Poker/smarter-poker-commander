@@ -16,6 +16,7 @@ import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSche
 import {
   buildSelfExclusionNoteTag,
   stripSelfExclusionNoteTag,
+  parseSelfExclusionNoteTag,
   evaluateMemberExclusionRecord,
 } from '../../../src/lib/commander/selfExclusionGuard';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
@@ -26,6 +27,13 @@ const VALID_EXCLUSION_TYPES = new Set(['cooling_off', 'self_exclusion', 'permane
 // Same rule as responsible-gaming/exclusion.js (MIN_SELF_COOLING_DAYS).
 const MIN_SELF_COOLING_DAYS = 7;
 const PLAYER_REQUESTED_TYPES = new Set(['self', 'self_exclusion', 'cooling_off', 'permanent', 'temporary']);
+const PLATFORM_SUPER_ADMIN_ROLES = ['super_admin', 'platform_admin'];
+
+function isPlatformSuperAdmin(staff) {
+  return Boolean(
+    staff && typeof staff === 'object' && PLATFORM_SUPER_ADMIN_ROLES.includes(String(staff.role || '').toLowerCase())
+  );
+}
 
 /** May this route lift this open exclusion row? */
 export function exclusionMayBeClearedHere(row, nowMs = Date.now()) {
@@ -78,7 +86,7 @@ export default async function handler(req, res) {
     // LIFT a self-exclusion. The Responsible Gaming page (owner, manager) is
     // where exclusions are read and lifted; PATCH /api/responsible-gaming/
     // exclusion already lifts for managers only.
-    if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Self-Exclusion Records')) return;
+    if (!isPlatformSuperAdmin(staff) && denyUnlessRole(res, staff, MANAGER_ROLES, 'Self-Exclusion Records')) return;
 
     const rawVenueId =
       req.method === 'GET' ? (req.query?.venue_id ?? staff.venue_id) : (req.body?.venue_id ?? staff.venue_id);
@@ -179,6 +187,18 @@ export default async function handler(req, res) {
           : 7;
     const reason = String(body.reason || '').trim().slice(0, 240);
     const scope = String(body.scope || 'venue').trim().toLowerCase() === 'network' ? 'network' : 'venue';
+    const isSuperAdmin = isPlatformSuperAdmin(staff);
+
+    // 2026-12-12 (R6-2): port cross-tenant protection from responsible-gaming/exclusion.js.
+    // Network-wide exclusions affect every poker room on the platform and require super-admin authority.
+    if (action === 'set' && scope === 'network' && !isSuperAdmin) {
+      timer.flush();
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'Network-Wide Exclusions Require Platform Super-Admin Authority' },
+      });
+    }
+
     const nowIso = new Date().toISOString();
     const expiresAt =
       action === 'set' && durationDays
@@ -187,13 +207,71 @@ export default async function handler(req, res) {
 
     let exclusionRecord = null;
     let memberRecord = null;
+    let prefetchedMember = null;
+
+    // Verify member/player belongs to this venue BEFORE mutating any table on `set`
+    // (non-super-admins may never create exclusions targeting arbitrary foreign UUIDs).
+    if (memberId) {
+      const { data: member, error: mErr } = await supabase
+        .from('commander_members')
+        .select('id, venue_id, user_id, first_name, last_name, membership_status, membership_active, notes, updated_at, created_at')
+        .eq('id', memberId)
+        .eq('venue_id', venueId)
+        .maybeSingle();
+
+      if (mErr) {
+        console.error('[compliance/self-exclusion] Member fetch error:', mErr.message);
+        timer.flush();
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Load Member Record' },
+        });
+      }
+      if (!member) {
+        timer.flush();
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'Member Not Found For This Venue' },
+        });
+      }
+      prefetchedMember = member;
+    }
+
+    if (action === 'set' && playerId && !isSuperAdmin) {
+      // Confirm playerId corresponds to a real member of THIS venue (by member id or linked user_id).
+      const matchesPrefetched = prefetchedMember
+        && (String(prefetchedMember.id) === playerId || (prefetchedMember.user_id && String(prefetchedMember.user_id) === playerId));
+      if (!matchesPrefetched) {
+        const { data: venueMembers, error: verifyErr } = await supabase
+          .from('commander_members')
+          .select('id, venue_id, user_id')
+          .eq('venue_id', venueId)
+          .or(`id.eq.${playerId},user_id.eq.${playerId}`)
+          .limit(1);
+        if (verifyErr) {
+          console.error('[compliance/self-exclusion] Venue membership verify error:', verifyErr.message);
+          timer.flush();
+          return res.status(500).json({
+            success: false,
+            error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Venue Member' },
+          });
+        }
+        if (!Array.isArray(venueMembers) || venueMembers.length === 0) {
+          timer.flush();
+          return res.status(404).json({
+            success: false,
+            error: { code: 'MEMBER_NOT_FOUND', message: 'Member Not Found At This Venue' },
+          });
+        }
+      }
+    }
 
     if (playerId) {
       if (action === 'set') {
         const { data: inserted, error: insErr } = await supabase
           .from('commander_self_exclusions')
           .insert({
-            venue_id: venueId,
+            venue_id: scope === 'network' ? null : venueId,
             player_id: playerId,
             exclusion_type: exclusionType,
             exclusion_status: 'active',
@@ -246,7 +324,7 @@ export default async function handler(req, res) {
           }
           liftableIds.push(row.id);
         }
-        if (coolingBlocked && liftableIds.length === 0) {
+        if (coolingBlocked) {
           timer.flush();
           return res.status(400).json({
             success: false,
@@ -280,28 +358,86 @@ export default async function handler(req, res) {
       }
     }
 
-    if (memberId) {
-      const { data: member, error: mErr } = await supabase
-        .from('commander_members')
-        .select('id, venue_id, first_name, last_name, membership_status, membership_active, notes')
-        .eq('id', memberId)
-        .eq('venue_id', venueId)
-        .maybeSingle();
+    if (memberId && prefetchedMember) {
+      const member = prefetchedMember;
+      const currentStatus = String(member.membership_status || '').toLowerCase();
 
-      if (mErr) {
-        console.error('[compliance/self-exclusion] Member fetch error:', mErr.message);
-        timer.flush();
-        return res.status(500).json({
-          success: false,
-          error: { code: 'DATABASE_ERROR', message: 'Failed To Load Member Record' },
-        });
-      }
-      if (!member) {
-        timer.flush();
-        return res.status(404).json({
-          success: false,
-          error: { code: 'NOT_FOUND', message: 'Member Not Found For This Venue' },
-        });
+      // 2026-12-12 (R6-2): `action: 'clear'` with only `member_id` MUST enforce
+      // the same 7-day MIN_SELF_COOLING_DAYS cooling-off window (and check any
+      // linked commander_self_exclusions rows) as the `player_id` path.
+      if (action === 'clear') {
+        const nowMs = Date.now();
+        const linkedIds = [...new Set([member.id, member.user_id].filter(Boolean).map(String))];
+        if (linkedIds.length > 0) {
+          const { data: linkedRows, error: linkedErr } = await supabase
+            .from('commander_self_exclusions')
+            .select('id, player_id, exclusion_type, created_at, expires_at')
+            .in('player_id', linkedIds)
+            .eq('venue_id', venueId)
+            .is('lifted_at', null);
+          if (linkedErr) {
+            console.error('[compliance/self-exclusion] Linked exclusion lookup error:', linkedErr.message);
+            timer.flush();
+            return res.status(500).json({
+              success: false,
+              error: { code: 'DATABASE_ERROR', message: 'Failed To Clear Self-Exclusion' },
+            });
+          }
+          const liftableLinkedIds = [];
+          let linkedCoolingBlocked = false;
+          for (const row of linkedRows || []) {
+            if (!exclusionMayBeClearedHere(row, nowMs)) {
+              if (String(row.exclusion_type) !== 'venue_ban') linkedCoolingBlocked = true;
+              continue;
+            }
+            liftableLinkedIds.push(row.id);
+          }
+          if (linkedCoolingBlocked) {
+            timer.flush();
+            return res.status(400).json({
+              success: false,
+              error: { code: 'COOLING_PERIOD', message: 'Self-Exclusion Is Still In Its Cooling-Off Period' },
+            });
+          }
+          if (liftableLinkedIds.length > 0) {
+            const { data: liftedLinked, error: liftLinkedErr } = await supabase
+              .from('commander_self_exclusions')
+              .update({
+                lifted_at: nowIso,
+                lifted_by: staff.user_id || null,
+                exclusion_status: 'lifted',
+              })
+              .eq('venue_id', venueId)
+              .in('id', liftableLinkedIds)
+              .is('lifted_at', null)
+              .select('id, player_id, exclusion_status, lifted_at');
+            if (liftLinkedErr) {
+              console.error('[compliance/self-exclusion] Lift linked exclusion error:', liftLinkedErr.message);
+              timer.flush();
+              return res.status(500).json({
+                success: false,
+                error: { code: 'DATABASE_ERROR', message: 'Failed To Clear Self-Exclusion' },
+              });
+            }
+            if (!exclusionRecord) exclusionRecord = liftedLinked || [];
+          }
+        }
+
+        const parsedTag = parseSelfExclusionNoteTag(member.notes);
+        if (currentStatus === 'self_excluded' || parsedTag) {
+          const syntheticRow = {
+            exclusion_type: parsedTag?.exclusion_type || 'self_exclusion',
+            expires_at: parsedTag?.expires_at || null,
+            created_at: member.updated_at || member.created_at || nowIso,
+          };
+          if (!exclusionMayBeClearedHere(syntheticRow, nowMs)) {
+            timer.flush();
+            return res.status(400).json({
+              success: false,
+              error: { code: 'COOLING_PERIOD', message: 'Self-Exclusion Is Still In Its Cooling-Off Period' },
+            });
+          }
+        }
       }
 
       const cleanBaseNotes = stripSelfExclusionNoteTag(member.notes);
@@ -316,7 +452,6 @@ export default async function handler(req, res) {
       // the ban. Only a member this route excluded goes back to active, and
       // a ban or suspension keeps its status (the exclusion tag is still
       // recorded in the notes).
-      const currentStatus = String(member.membership_status || '').toLowerCase();
       const holdsOtherRestriction = currentStatus === 'banned' || currentStatus === 'suspended';
       const nextStatus = action === 'set'
         ? (holdsOtherRestriction ? member.membership_status : 'self_excluded')

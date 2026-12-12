@@ -20,7 +20,7 @@ import { extractTableRuleTags } from '../../../src/lib/commander/tableRuleTags';
 import { redactPlayerNameForSocial } from '../../../src/lib/commander/socialAutoPost';
 import { comparableHandScore, stripPaidTag } from '../../../src/lib/commander/handScore';
 import { businessDayStartISO } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { buildDisplayFloorStatus } from '../../../src/lib/commander/displayFloorStatus';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -169,6 +169,7 @@ export default async function handler(req, res) {
       for (const result of [tables, games, rotations]) if (result.error) throw result.error;
       return res.status(200).json({ success: true, data: buildDisplayFloorStatus(tables.data, games.data, rotations.data) });
     }
+    const { timeZone: venueTz, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
     const [jackpotsRes, tablesRes, gamesRes, highHandsRes] = await Promise.all([
       supabase
         .from('commander_progressive_jackpots')
@@ -193,7 +194,7 @@ export default async function handler(req, res) {
         .select('id, player_name, hand_rank, notes, prize_amount, table_number, created_at, status, verified_at')
         .eq('venue_id', venueId)
         .not('verified_at', 'is', null)
-        .gte('created_at', businessDayStartISO(new Date(), await fetchVenueTimeZone(supabase, venueId)))
+        .gte('created_at', businessDayStartISO(new Date(), venueTz, rolloverHour))
         .order('created_at', { ascending: false })
         .limit(50),
     ]);

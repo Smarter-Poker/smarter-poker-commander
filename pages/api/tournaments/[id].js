@@ -19,7 +19,11 @@ import { structureRejection, normalizeStructure } from '../../../src/lib/command
 // rule tightened on create would simply not apply on update.
 import { validateTournamentPayload } from '../../../src/lib/commander/tournamentPayload';
 import { denyNonDirector } from '../../../src/lib/commander/tournamentRoles';
+import { hasRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { isPreStart, refundTournamentMoney } from '../../../src/lib/commander/tournamentRefunds';
+
+const ACTIVE_TOURNAMENT_STATUSES = ['running', 'paused', 'final_table'];
+const CANCEL_PRE_START_ROLES = [...MANAGER_ROLES, 'dualrate'];
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -195,6 +199,7 @@ async function updateTournament(req, res, id, staff) {
     if (!staff || staff === true) {
       return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Staff Authentication Required' } });
     }
+    if (denyNonDirector(res, staff)) return;
 
     // Get tournament to verify it exists (settings is needed below so a
     // client-sent settings blob cannot clobber the live clock state)
@@ -247,9 +252,6 @@ async function updateTournament(req, res, id, staff) {
     // Guard privileged lifecycle & financial overrides on PUT/PATCH so generic
     // updates cannot bypass DELETE's role/completed-event checks or let low-privilege
     // staff rewrite final payouts or actual prize pools.
-    const MANAGER_ROLES = ['owner', 'manager'];
-    const CANCEL_PRE_START_ROLES = ['owner', 'manager', 'dualrate'];
-    const ACTIVE_STATUSES = ['running', 'paused', 'final_table'];
     const isCancelling = req.body.status === 'cancelled';
 
     if (isCancelling) {
@@ -259,13 +261,14 @@ async function updateTournament(req, res, id, staff) {
           error: { code: 'VALIDATION_ERROR', message: 'Cannot Cancel A Completed Tournament' }
         });
       }
-      const requiredRoles = ACTIVE_STATUSES.includes(existing.status) ? MANAGER_ROLES : CANCEL_PRE_START_ROLES;
-      if (!requiredRoles.includes(staff.role)) {
+      const isActiveEvent = ACTIVE_TOURNAMENT_STATUSES.includes(existing.status);
+      const requiredRoles = isActiveEvent ? MANAGER_ROLES : CANCEL_PRE_START_ROLES;
+      if (!hasRole(staff, requiredRoles)) {
         return res.status(403).json({
           success: false,
           error: {
             code: 'FORBIDDEN',
-            message: ACTIVE_STATUSES.includes(existing.status)
+            message: isActiveEvent
               ? 'Only Owners And Managers Can Cancel An Active Tournament'
               : 'Only Owners, Managers, And Dual Rate Staff Can Cancel Tournaments'
           }
@@ -274,7 +277,7 @@ async function updateTournament(req, res, id, staff) {
     }
 
     if (existing.status === 'completed' && req.body.status !== undefined && req.body.status !== 'completed') {
-      if (!MANAGER_ROLES.includes(staff.role)) {
+      if (!hasRole(staff, MANAGER_ROLES)) {
         return res.status(403).json({
           success: false,
           error: { code: 'FORBIDDEN', message: 'Only Owners And Managers Can Change A Completed Tournament Status' }
@@ -283,7 +286,7 @@ async function updateTournament(req, res, id, staff) {
     }
 
     if ((req.body.final_payouts !== undefined || req.body.actual_prizepool !== undefined) &&
-        !MANAGER_ROLES.includes(staff.role)) {
+        !hasRole(staff, MANAGER_ROLES)) {
       return res.status(403).json({
         success: false,
         error: { code: 'FORBIDDEN', message: 'Only Owners And Managers Can Override Final Payouts Or Actual Prize Pool' }
@@ -423,8 +426,8 @@ async function cancelTournament(req, res, id, staff) {
       return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Staff Authentication Required' } });
     }
 
-    // Only owners/managers/dualrate can cancel
-    if (!['owner', 'manager', 'dualrate'].includes(staff.role)) {
+    // Only owners/managers/admins/dualrate can cancel pre-start; active events require manager role
+    if (!hasRole(staff, CANCEL_PRE_START_ROLES)) {
       return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Only Owners, Managers, And Dual Rate Staff Can Cancel Tournaments' } });
     }
 
@@ -444,6 +447,13 @@ async function cancelTournament(req, res, id, staff) {
 
     if (existing.status === 'completed') {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Cannot Cancel A Completed Tournament' } });
+    }
+
+    if (ACTIVE_TOURNAMENT_STATUSES.includes(existing.status) && !hasRole(staff, MANAGER_ROLES)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'Only Owners And Managers Can Cancel An Active Tournament' }
+      });
     }
 
     const { data: tournament, error } = await getSupabase()
