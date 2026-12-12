@@ -23,6 +23,7 @@ import { getStaffSession } from '../../../src/lib/commander/clientAuth';
 import TestDataFilter from '../../../src/components/commander/shared/TestDataFilter';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
+import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, apiFailed, readJson } from '../../../src/lib/commander/apiShape';
 import { businessDateKey } from '../../../src/lib/commander/businessDate';
@@ -428,33 +429,33 @@ export default function CommanderTournamentsPage() {
         <div data-page-bar="" style={{ background: '#0A1829', borderBottom: '1px solid #2A4560', padding: '6px 16px', gap: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
           <p role="status" style={{ fontSize: 13, fontWeight: 600, color: '#BDD0E2', margin: 0, minWidth: 0 }}>{venue?.name || 'Club Commander'}</p>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <button
+            <SatinButton variant="secondary"
               onClick={() => fetchTournaments(true)}
               disabled={refreshing}
-              style={{ width: 38, height: 38, borderRadius: 10, background: '#2A4560', border: 'none', color: '#BDD0E2', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              style={{ padding: 0, minHeight: 38, width: 38, height: 38, color: '#BDD0E2' }}
               title="Refresh"
               aria-label="Refresh Tournaments"
             >
               <RefreshCw size={16} style={{ animation: refreshing ? 'spin 1s linear infinite' : 'none' }} />
-            </button>
-            <button
+            </SatinButton>
+            <SatinButton variant="secondary"
               onClick={() => router.push('/commander/tournament-settings')}
-              style={{ padding: '8px 14px', borderRadius: 10, background: '#132A42', border: '1px solid #2A4560', color: '#86DAFF', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+              style={{ padding: '8px 14px', color: '#86DAFF', fontSize: 13, fontWeight: 700, gap: 6 }}
             >
               <Sparkles size={15} /> From Template
-            </button>
-            <button
+            </SatinButton>
+            <SatinButton variant="secondary"
               onClick={() => setCopyDayOpen(true)}
-              style={{ padding: '8px 14px', borderRadius: 10, background: '#132A42', border: '1px solid #2A4560', color: '#86DAFF', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+              style={{ padding: '8px 14px', color: '#86DAFF', fontSize: 13, fontWeight: 700, gap: 6 }}
             >
               <Calendar size={15} /> Copy A Day
-            </button>
-            <button
+            </SatinButton>
+            <SatinButton variant="primary"
               onClick={() => setShowCreate(true)}
-              style={{ padding: '8px 18px', borderRadius: 10, background: '#1981EC', border: 'none', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+              style={{ padding: '8px 18px', color: '#fff', fontSize: 13, fontWeight: 700, gap: 6 }}
             >
               <Plus size={15} /> Create
-            </button>
+            </SatinButton>
             <PageHelp
               title="Tournaments"
               summary="Every Tournament At Your Venue: Live, Upcoming And Finished. Create Builds A New One, From Template Launches Saved Venue Structures With Multi-Flight Linking, And Tapping A Tournament Opens Its Director Console."
@@ -527,38 +528,37 @@ export default function CommanderTournamentsPage() {
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, overflowX: 'auto', paddingBottom: 2 }}>
               <Filter size={14} style={{ color: '#93A9C0', flexShrink: 0 }} />
               {FILTER_OPTIONS.map(opt => (
-                <button
+                <SatinChip
                   key={opt.value}
+                  selected={filter === opt.value}
                   onClick={() => { setFilter(opt.value); setPage(1); }}
                   style={{
-                    padding: '6px 14px', borderRadius: 20, border: 'none', cursor: 'pointer',
+                    padding: '6px 14px',
                     fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', flexShrink: 0,
-                    background: filter === opt.value ? '#1981EC' : '#2A4560',
                     color: filter === opt.value ? '#fff' : '#BDD0E2',
-                    transition: 'background 0.15s'
                   }}
                 >
                   {opt.label}
-                </button>
+                </SatinChip>
               ))}
             </div>
 
             {/* Format Filter Chips */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, overflowX: 'auto', paddingBottom: 2 }}>
               {FORMAT_FILTERS.map(opt => (
-                <button
+                <SatinButton
                   key={opt.value}
+                  size="sm"
+                  pressed={formatFilter === opt.value}
                   onClick={() => { setFormatFilter(opt.value); setPage(1); }}
                   style={{
-                    padding: '5px 12px', borderRadius: 8,
-                    border: `1px solid ${formatFilter === opt.value ? '#22D3EE' : '#2A4560'}`,
-                    cursor: 'pointer', fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', flexShrink: 0,
-                    background: formatFilter === opt.value ? 'rgba(34,211,238,0.14)' : '#0A1829',
-                    color: formatFilter === opt.value ? '#22D3EE' : '#9FB3C8',
+                    padding: '5px 12px',
+                    fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', flexShrink: 0,
+                    color: formatFilter === opt.value ? '#fff' : '#9FB3C8',
                   }}
                 >
                   {opt.label}
-                </button>
+                </SatinButton>
               ))}
             </div>
           </div>
@@ -584,25 +584,25 @@ export default function CommanderTournamentsPage() {
               </p>
               <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
                 {(searchQuery.trim() || formatFilter !== 'all') && (
-                  <button
+                  <SatinButton variant="secondary"
                     onClick={() => { setSearchQuery(''); setFormatFilter('all'); setFilter('all'); setPage(1); }}
-                    style={{ padding: '10px 20px', borderRadius: 10, background: '#2A4560', border: 'none', color: '#F2F7FF', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}
+                    style={{ padding: '10px 20px', color: '#F2F7FF', fontSize: 14, fontWeight: 700 }}
                   >
                     Clear Filters
-                  </button>
+                  </SatinButton>
                 )}
                 {filter === 'current_future' && !searchQuery.trim() && formatFilter === 'all' && completedTournaments.length > 0 && (
-                  <button onClick={() => { setFilter('completed'); setPage(1); }}
-                    style={{ padding: '10px 20px', borderRadius: 10, color: '#F2F7FF', background: '#132A42', cursor: 'pointer' }}>
+                  <SatinButton variant="secondary" onClick={() => { setFilter('completed'); setPage(1); }}
+                    style={{ padding: '10px 20px', color: '#F2F7FF' }}>
                     View Completed
-                  </button>
+                  </SatinButton>
                 )}
-                <button
+                <SatinButton variant="primary"
                   onClick={() => setShowCreate(true)}
-                  style={{ padding: '10px 24px', borderRadius: 10, background: '#1981EC', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                  style={{ padding: '10px 24px', color: '#fff', fontSize: 14, fontWeight: 700, gap: 6 }}
                 >
                   <Plus size={15} /> Create Tournament
-                </button>
+                </SatinButton>
               </div>
             </div>
           ) : (
@@ -842,13 +842,13 @@ export default function CommanderTournamentsPage() {
                 </div>
                 <h2 style={{ fontSize: 16, fontWeight: 800, color: '#F2F7FF', margin: 0 }}>Clone Tournament</h2>
               </div>
-              <button
+              <SatinButton variant="secondary"
                 onClick={() => !cloning && setCloneModal(null)}
                 aria-label="Close Clone Modal"
-                style={{ width: 34, height: 34, borderRadius: 9, background: '#2A4560', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                style={{ padding: 0, minHeight: 34, width: 34, height: 34 }}
               >
                 <X size={16} style={{ color: '#BDD0E2' }} />
-              </button>
+              </SatinButton>
             </div>
             <p style={{ fontSize: 12, color: '#9FB3C8', margin: '0 0 16px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               Copies The Full Setup Of {cloneModal.name || 'This Tournament'}
@@ -915,15 +915,15 @@ export default function CommanderTournamentsPage() {
             </div>
 
             <div style={{ display: 'flex', gap: 10 }}>
-              <button onClick={() => setCloneModal(null)} disabled={cloning}
-                style={{ flex: 1, padding: '12px 0', borderRadius: 10, background: '#2A4560', border: 'none', color: '#F2F7FF', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>
+              <SatinButton variant="secondary" onClick={() => setCloneModal(null)} disabled={cloning}
+                style={{ flex: 1, padding: '12px 0', color: '#F2F7FF', fontSize: 14, fontWeight: 700 }}>
                 Cancel
-              </button>
-              <button onClick={submitClone} disabled={cloning || !cloneStart}
-                style={{ flex: 1, padding: '12px 0', borderRadius: 10, background: '#1981EC', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', opacity: cloning || !cloneStart ? 0.6 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+              </SatinButton>
+              <SatinButton variant="primary" onClick={submitClone} disabled={cloning || !cloneStart}
+                style={{ flex: 1, padding: '12px 0', color: '#fff', fontSize: 14, fontWeight: 700, opacity: cloning || !cloneStart ? 0.6 : 1, gap: 6 }}>
                 {cloning ? <Loader2 size={15} style={{ animation: 'spin 1s linear infinite' }} /> : <Copy size={15} />}
                 {cloning ? 'Cloning...' : cloneCount > 1 ? `Create ${cloneCount} Events` : 'Clone'}
-              </button>
+              </SatinButton>
             </div>
           </div>
         </div>

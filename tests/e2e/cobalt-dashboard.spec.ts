@@ -1508,9 +1508,12 @@ test('floor staff review scoped cash, bulk, rotation and move requests before co
   await page.getByRole('button', { name: 'Advance Entire String', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('Ash Goes To Table 2');
   await expect(page.getByRole('dialog')).toContainText('Sam Goes To Break');
+  // The shared confirmation is a SatinDialog (2026-12-11): the sheet owns the
+  // dialog role and the satin depth; its scrim stays flat.
   const confirmation = page.getByRole('dialog');
-  await expect(confirmation.locator(':scope > div').first()).toHaveCSS('box-shadow', /inset.*0px 5px 9px/);
-  await expect(confirmation).toHaveCSS('box-shadow', 'none');
+  await expect(confirmation).toHaveCSS('box-shadow', /inset.*0px 5px 9px/);
+  await expect(confirmation.locator('xpath=..')).toHaveCSS('box-shadow', 'none');
+  await expect(confirmation.getByRole('button', { name: 'Advance Entire String' })).toHaveCSS('box-shadow', /inset.*0px 4px 6px/);
   expect(writes).toHaveLength(2);
   await page.getByRole('dialog').getByRole('button', { name: 'Advance Entire String' }).click();
   await expect.poll(() => writes[2]).toMatchObject({ incoming_dealer_id: 'incoming', slots: expect.any(Array), request_id: expect.any(String) });

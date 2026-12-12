@@ -157,6 +157,7 @@ function pickAllowedColumns(input, allowedColumns, excluded = new Set()) {
  * @param {object} [opts]
  * @param {string} [opts.select] - Explicit column allowlist (defaults to table columns)
  * @param {Record<string, unknown>} [opts.filters] - Additional equality filters
+ * @param {Record<string, unknown[]>} [opts.in] - Additional membership filters
  * @param {Record<string, unknown>} [opts.gte] - Additional >= filters
  * @param {{ column: string, ascending?: boolean } | string} [opts.orderBy]
  * @param {number} [opts.limit]
@@ -189,6 +190,16 @@ export async function readDedicatedRows(supabase, tableKey, venueId, opts = {}) 
         } else if (val !== null && typeof query.eq === 'function') {
           query = query.eq(col, val);
         }
+      }
+    }
+
+    // Membership filters, e.g. { pool_key: ['primary_bbj', ...] }: the reserve
+    // pool readers keep progressive jackpot rows (progressive:<id>) out of
+    // their row limit (2026-12-11).
+    if (opts.in && typeof opts.in === 'object' && typeof query.in === 'function') {
+      for (const [col, vals] of Object.entries(opts.in)) {
+        if (!allowedSet.has(col) || !Array.isArray(vals)) continue;
+        query = query.in(col, vals);
       }
     }
 

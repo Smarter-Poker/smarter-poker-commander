@@ -4,7 +4,7 @@
  * Create & manage venue promotions, Progressive Bad Beat Jackpot (BBJ),
  * interactive Awards approval/payout workflow, High Hands, Promo Codes & Analytics.
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { supabase } from '../../src/lib/supabase';
@@ -258,7 +258,7 @@ const PROMO_STEPS = [
   },
   {
     title: 'Ledger And Daily Report',
-    body: 'The Ledger Tab Lists Every Award, Cage Payout, Void And Jackpot Pool Entry For The Business Days You Choose, With Who, When, Amount And Source, Totals And Export CSV. The Daily Report Shows Jackpot Money Held Against Paid Out, High Hand Prizes Paid And Awards Paid And Voided.',
+    body: 'The Ledger Tab Lists Every Award, Cage Payout, Void And Jackpot Pool Entry For The Business Days You Choose, With Who, When, Amount And Source, Totals And Export CSV. The Daily Report Shows Jackpot Money Held Against Paid Out, Jackpot Drops, High Hand Prizes Paid And Awards Paid And Voided. Every Drop, Payout, Amount Edit And Close On A Jackpot Card Is Listed With The Jackpot\'s Name; Drops Made Before These Rows Began Are Not Itemized, And The Report Says From Which Day.',
   },
   {
     title: 'Drawing Records And Results',
@@ -270,7 +270,7 @@ const PROMO_STEPS = [
   },
   {
     title: 'Progressive BBJ And Awards',
-    body: 'Manage Your Bad Beat Jackpot Pool, Add Daily Drops, And Approve Or Pay Out Promotion Awards.',
+    body: 'Manage Your Bad Beat Jackpot Pool, Add Daily Drops, And Approve Or Pay Out Promotion Awards. Each Drop, Payout, Amount Edit And Close Writes One Ledger Row. A Drop Is Added Only Onto The Amount On Screen, So A Double Tap Adds It Once; If The Pool Changed, Nothing Is Added And The Card Refreshes. If The Money Saved But Its Ledger Row Did Not, The Page Says So In Red.',
   },
 ];
 
@@ -334,6 +334,8 @@ export default function PromotionsPage() {
     table_pct: '25',
   });
   const [jackpotBusy, setJackpotBusy] = useState(false);
+  // A second tap before the busy state renders must not send a second drop.
+  const dropInFlight = useRef(false);
 
   // Splash Pot Quick-Trigger Modal (PR-P1-3)
   const [splashPromo, setSplashPromo] = useState(null);
@@ -909,6 +911,20 @@ export default function PromotionsPage() {
   }
 
   // ── Progressive Bad Beat Jackpot Handlers (PR-P1-1) ──
+  // A jackpot money change that saved while its ledger row did not is said
+  // out loud, never shown as a plain success (2026-12-11).
+  function jackpotResultToast(json, successText) {
+    if (json?.ledger_warning) {
+      setToast({ type: 'error', text: json.ledger_warning });
+    } else {
+      setToast({ type: 'success', text: successText });
+    }
+  }
+
+  function applyJackpotRow(row) {
+    if (row && row.id) setJackpots((prev) => prev.map((j) => (j.id === row.id ? { ...j, ...row } : j)));
+  }
+
   async function handleCreateJackpot() {
     if (!newJackpotForm.name.trim()) return;
     setJackpotBusy(true);
@@ -930,7 +946,7 @@ export default function PromotionsPage() {
         setToast({ type: 'error', text: extractError(json, `Failed To Create Jackpot (${res.status})`) });
         return;
       }
-      setToast({ type: 'success', text: 'Progressive Jackpot Created!' });
+      jackpotResultToast(json, 'Progressive Jackpot Created!');
       setShowCreateJackpot(false);
       setNewJackpotForm({ name: 'Bad Beat Jackpot', current_amount: '10000', seed_amount: '5000' });
       fetchJackpots();
@@ -948,6 +964,8 @@ export default function PromotionsPage() {
       setToast({ type: 'error', text: 'Enter A Valid Drop Amount' });
       return;
     }
+    if (dropInFlight.current) return;
+    dropInFlight.current = true;
     setJackpotBusy(true);
     try {
       const res = await commanderFetch('/api/commander/promotions', {
@@ -959,19 +977,27 @@ export default function PromotionsPage() {
           venue_id: venueId,
           jackpot_id: jp.id,
           drop_amount: dropAmount,
+          // Added only onto the amount on screen, so a resent drop is refused.
+          expected_amount: Number(jp.current_amount || 0),
         }),
       });
       const json = await readJson(res);
       if (!res.ok) {
         setToast({ type: 'error', text: extractError(json, `Drop Failed (${res.status})`) });
+        if (json?.code === 'JACKPOT_AMOUNT_CHANGED') {
+          applyJackpotRow(json.jackpot);
+          fetchJackpots();
+        }
         return;
       }
-      setToast({ type: 'success', text: json?.message || `Added $${dropAmount.toLocaleString()} Drop` });
+      jackpotResultToast(json, json?.message || `Added $${dropAmount.toLocaleString()} Drop`);
+      applyJackpotRow(json?.jackpot);
       setDropInputs(prev => ({ ...prev, [jp.id]: '' }));
       fetchJackpots();
     } catch (err) {
       setToast({ type: 'error', text: err?.message || 'Drop Failed' });
     } finally {
+      dropInFlight.current = false;
       setJackpotBusy(false);
     }
   }
@@ -1002,7 +1028,7 @@ export default function PromotionsPage() {
         setToast({ type: 'error', text: extractError(json, `Close Pool Failed (${res.status})`) });
         return;
       }
-      setToast({ type: 'success', text: 'Jackpot Pool Closed' });
+      jackpotResultToast(json, 'Jackpot Pool Closed');
       fetchJackpots();
       broadcastChange('settings');
     } catch (err) {
@@ -1045,7 +1071,7 @@ export default function PromotionsPage() {
         setToast({ type: 'error', text: extractError(json, `Jackpot Payout Failed (${res.status})`) });
         return;
       }
-      setToast({ type: 'success', text: json?.message || 'Jackpot Paid Out And Reset!' });
+      jackpotResultToast(json, json?.message || 'Jackpot Paid Out And Reset!');
       busEmit.celebration('confetti');
       setPayoutJackpot(null);
       fetchJackpots();
