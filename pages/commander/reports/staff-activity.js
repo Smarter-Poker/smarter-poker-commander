@@ -768,7 +768,12 @@ export default function StaffActivity() {
                   </div>
 
                   <div className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden">
-                    <div className="overflow-x-auto">
+                    <div
+                      className="overflow-x-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-[#22D3EE]"
+                      tabIndex={0}
+                      role="region"
+                      aria-label="Staff Shift Summary"
+                    >
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
                           <tr className="bg-[#132A42] text-[#BDD0E2] uppercase">
@@ -886,7 +891,12 @@ export default function StaffActivity() {
                   </div>
 
                   <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl overflow-hidden">
-                    <div className="overflow-x-auto">
+                    <div
+                      className="overflow-x-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-[#22D3EE]"
+                      tabIndex={0}
+                      role="region"
+                      aria-label="Staff SLA Scorecards"
+                    >
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
                           <tr className="bg-[#132240] text-[#A9BDD1]">
