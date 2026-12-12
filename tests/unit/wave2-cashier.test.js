@@ -183,7 +183,8 @@ describe('C-P0-1: Print New Card QR payload never encodes raw UUID', () => {
       name: 'Phil <script>alert(1)</script> Ivey',
       membership_tier: 'yearly',
     });
-    expect(html).toContain('data=CMD-101-XYZ');
+    expect(html).toContain('data:image/svg+xml');
+    expect(html).not.toContain('api.qrserver.com');
     expect(html).not.toContain(uuid);
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
     expect(html).not.toContain('<script>alert(1)</script>');

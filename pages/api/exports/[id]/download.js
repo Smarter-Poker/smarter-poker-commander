@@ -13,15 +13,16 @@
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { guardManager } from '../../../../src/lib/commander/auth';
+import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
-import { logAction, AuditActions } from '../../../../src/lib/commander/audit';
+import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { withRateLimit } from '../../../../src/lib/commander/rateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { businessDateKey } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { downloadExportFile, isExportObjectPathForVenue } from '../../../../src/lib/commander/exportStorage';
+import { denyExportPermission, logExportAudit } from '../../../../src/lib/commander/exportPermissions';
 
 let _supabase = null;
 function getSupabase() {
@@ -43,16 +44,18 @@ export function decodeExportPayload(fileUrl) {
 }
 
 async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+
   try {
     if (req.method !== 'GET') {
       res.setHeader('Allow', ['GET']);
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const staff = await guardManager(req, res);
-    if (!staff) return;
+    if (!applyRateLimit(req, res, LIMITS.read)) return;
 
-    res.setHeader('Cache-Control', 'private, no-store');
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
 
     const { id } = req.query;
     if (!id) {
@@ -72,6 +75,7 @@ async function handler(req, res) {
     }
 
     if (denyCrossVenue(res, staff, job, 'Export Job')) return;
+    if (denyExportPermission(res, staff, job.export_type, 'Export Download')) return;
 
     if (job.expires_at) {
       const expiresMs = new Date(job.expires_at).getTime();
@@ -106,14 +110,15 @@ async function handler(req, res) {
     const safeType = String(job.export_type || 'export').replace(/[^a-z0-9_-]/gi, '_');
     const filename = `${safeType}_${dateSlug}.${ext}`;
 
-    await logAction(AuditActions.EXPORT_DOWNLOAD, {
+    await logExportAudit(sb, {
       venueId: job.venue_id,
-      userId: staff.user_id || staff.linked_user_id || null,
-      staffId: staff.id,
-      actorType: 'staff',
+      staff,
+      exportType: job.export_type,
+      format: ext,
+      rowCount: Number(job.row_count) || 0,
+      action: 'export_download',
       targetType: 'export',
-      targetId: job.id,
-      metadata: { export_type: job.export_type, format: ext },
+      targetId: String(job.id),
       req,
     });
 

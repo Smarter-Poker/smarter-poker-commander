@@ -19,6 +19,13 @@ export const PURGE_EXPORTS_JOB_NAME = '/commander/db/purge-expired-exports';
 export const STORAGE_PURGE_JOB_NAME = '/commander/internal/purge-expired-export-files';
 export const AUDIT_CHAIN_NIGHTLY_JOB_NAME = 'commander-audit-chain-nightly';
 
+// Monitored cron_execution_log jobs queried explicitly with .in('job_name', ...)
+// so high-frequency crons can never push compliance jobs out of the query window.
+export const MONITORED_CRON_JOBS = Object.freeze([
+  PURGE_EXPORTS_JOB_NAME,
+  STORAGE_PURGE_JOB_NAME,
+]);
+
 export const PURGE_WARN_MINUTES = 90;
 export const PURGE_CRITICAL_MINUTES = 150;
 export const AUDIT_ANCHOR_WARN_HOURS = 26;
@@ -744,7 +751,8 @@ export function summarizeExportStorage(jobs = [], now = Date.now()) {
     const sizeBytes = Math.max(0, Number(job.file_size) || 0);
     const hasArtifact = Boolean(job.storage_path)
       || Boolean(job.file_url)
-      || (st === 'completed' && job.storage_path === undefined && job.file_url === undefined && sizeBytes > 0);
+      || Boolean(job.has_file_url)
+      || (st === 'completed' && job.storage_path === undefined && job.file_url === undefined && job.has_file_url === undefined && sizeBytes > 0);
 
     if (st === 'failed') {
       failedJobs += 1;

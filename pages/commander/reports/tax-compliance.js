@@ -15,7 +15,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
   FileText, AlertTriangle, CheckCircle2, Loader2, Printer, ChevronDown, ChevronUp, Download,
-  Plus, RefreshCw, Search, ShieldCheck, Save, X,
+  Plus, RefreshCw, Search, ShieldCheck, Save, X, Copy,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
@@ -30,6 +30,7 @@ import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } f
 import { yearOfKey } from '../../../src/lib/commander/businessDate';
 import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
 import { buildW2GPrintHtml, downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
+import { stripW2gInternalTags } from '../../../src/lib/commander/irsEfileExport';
 
 const EVENT_TYPE_OPTIONS = [
   { value: 'tournament_win', label: 'Tournament Win' },
@@ -101,6 +102,8 @@ export default function TaxCompliance() {
   const [exportingAuditPackFormat, setExportingAuditPackFormat] = useState(null);
   const [exportingEfileFormat, setExportingEfileFormat] = useState(null);
   const [downloadingWitness, setDownloadingWitness] = useState(false);
+  const [witnessSummary, setWitnessSummary] = useState(null);
+  const [witnessLoading, setWitnessLoading] = useState(false);
   const [deliveryMethodDraft, setDeliveryMethodDraft] = useState({});
   const [auditPackReceipt, setAuditPackReceipt] = useState(null);
 
@@ -112,7 +115,7 @@ export default function TaxCompliance() {
 
   const currentYear = useMemo(() => {
     const y = yearOfKey(today);
-    return Number.isFinite(y) ? y : 2026;
+    return Number.isFinite(y) ? y : new Date().getFullYear();
   }, [today]);
 
   const yearOptions = useMemo(
@@ -187,7 +190,7 @@ export default function TaxCompliance() {
       setPayerEin((prev) => prev || venueInfo.payer_ein || localEin || '');
 
       const drafts = {};
-      list.forEach((evt) => { drafts[evt.id] = evt.notes || ''; });
+      list.forEach((evt) => { drafts[evt.id] = stripW2gInternalTags(evt.notes || ''); });
       setNotesDraft(drafts);
       setLoadError('');
     } catch (err) {
@@ -203,6 +206,51 @@ export default function TaxCompliance() {
     fetchEvents(controller.signal);
     return () => controller.abort();
   }, [fetchEvents]);
+
+  const fetchChainWitness = useCallback(async (signal) => {
+    if (!staffChecked || !staff?.venue_id || !year) return;
+    setWitnessLoading(true);
+    try {
+      const params = new URLSearchParams({
+        venue_id: String(staff.venue_id),
+        startDate: `${year}-01-01`,
+        endDate: `${year}-12-31`,
+      });
+      const res = await commanderFetch(`/api/commander/reports/audit-witness?${params.toString()}`, { signal });
+      if (signal?.aborted) return;
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setWitnessSummary(null);
+        return;
+      }
+      const payload = apiData(json);
+      const witness = asObject(payload.witness);
+      const verification = asObject(payload.verification);
+      const anchorCount = asNumber(witness.anchor_count, 0);
+      const chainStatus = witness.status === 'broken' || (anchorCount > 0 && (!witness.all_verified || verification.valid === false))
+        ? 'broken'
+        : (anchorCount > 0 && witness.all_verified && verification.valid !== false ? 'verified' : 'unanchored');
+      setWitnessSummary({
+        status: chainStatus,
+        anchor_count: anchorCount,
+        signed: Boolean(witness.signed),
+        merkle_root: typeof witness.merkle_root === 'string' ? witness.merkle_root : '',
+        start_date: `${year}-01-01`,
+        end_date: `${year}-12-31`,
+      });
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      setWitnessSummary(null);
+    } finally {
+      if (!signal?.aborted) setWitnessLoading(false);
+    }
+  }, [staffChecked, staff, year]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchChainWitness(controller.signal);
+    return () => controller.abort();
+  }, [fetchChainWitness]);
 
   useCommanderSync(staff?.venue_id || '', () => fetchEvents(), {
     entities: ['tables', 'waitlist', 'cashier', 'tournaments'],
@@ -388,11 +436,16 @@ export default function TaxCompliance() {
 
   const handleDownloadChainWitness = async () => {
     if (!staff?.venue_id || downloadingWitness) return;
+    const targetYear = year || currentYear;
     setDownloadingWitness(true);
     try {
-      const res = await commanderFetch(
-        `/api/commander/reports/audit-witness?venue_id=${encodeURIComponent(staff.venue_id)}&download=1`
-      );
+      const params = new URLSearchParams({
+        venue_id: String(staff.venue_id),
+        startDate: `${targetYear}-01-01`,
+        endDate: `${targetYear}-12-31`,
+        download: '1',
+      });
+      const res = await commanderFetch(`/api/commander/reports/audit-witness?${params.toString()}`);
       if (!res.ok) {
         const errJson = await readJson(res);
         setToast({ type: 'error', msg: extractErrorMessage(errJson, 'Audit Chain Witness Unavailable') });
@@ -404,11 +457,25 @@ export default function TaxCompliance() {
         return;
       }
       const payload = apiData(json);
+      const witness = asObject(payload.witness);
+      const verification = asObject(payload.verification);
+      const anchorCount = asNumber(witness.anchor_count, 0);
+      const chainStatus = witness.status === 'broken' || (anchorCount > 0 && (!witness.all_verified || verification.valid === false))
+        ? 'broken'
+        : (anchorCount > 0 && witness.all_verified && verification.valid !== false ? 'verified' : 'unanchored');
+      setWitnessSummary({
+        status: chainStatus,
+        anchor_count: anchorCount,
+        signed: Boolean(witness.signed),
+        merkle_root: typeof witness.merkle_root === 'string' ? witness.merkle_root : '',
+        start_date: `${targetYear}-01-01`,
+        end_date: `${targetYear}-12-31`,
+      });
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `audit-chain-witness-${year || currentYear}.json`;
+      link.download = `audit-chain-witness-${targetYear}.json`;
       link.style.display = 'none';
       document.body.appendChild(link);
       link.click();
@@ -419,6 +486,19 @@ export default function TaxCompliance() {
       setToast({ type: 'error', msg: 'Could Not Download Audit Chain Witness' });
     } finally {
       setDownloadingWitness(false);
+    }
+  };
+
+  const handleCopyMerkleRoot = async () => {
+    const root = witnessSummary?.merkle_root || '';
+    if (!root) return;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(root);
+        setToast({ type: 'success', msg: 'Merkle Root Copied To Clipboard' });
+      }
+    } catch {
+      setToast({ type: 'error', msg: 'Could Not Copy Merkle Root' });
     }
   };
 
@@ -1064,6 +1144,74 @@ export default function TaxCompliance() {
               </div>
             </div>
 
+            {/* Daily Chain Witness Verification Card */}
+            <div
+              data-chain-witness-card="true"
+              className="p-3.5 rounded-lg bg-[#040D18] border border-[#445E77] flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#FFFFFF]">
+                    Daily Chain Witness Verification
+                  </span>
+                  {witnessLoading ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#132A42] text-[#BDD0E2] text-xs font-semibold">
+                      <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" /> Checking
+                    </span>
+                  ) : witnessSummary ? (
+                    <span
+                      data-witness-status={witnessSummary.status}
+                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                        witnessSummary.status === 'verified'
+                          ? 'bg-[#5AA9FF]/20 text-[#5AA9FF]'
+                          : witnessSummary.status === 'broken'
+                            ? 'bg-[#EF4444]/20 text-[#FCA5A5]'
+                            : 'bg-[#22D3EE]/20 text-[#22D3EE]'
+                      }`}
+                    >
+                      {witnessSummary.status === 'verified'
+                        ? 'Verified'
+                        : witnessSummary.status === 'broken'
+                          ? 'Broken'
+                          : 'Unanchored'}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#132A42] text-[#BDD0E2] text-xs font-semibold">
+                      Unanchored
+                    </span>
+                  )}
+                  <span className="text-xs px-2 py-0.5 rounded-full bg-[#132A42] text-[#86DAFF] font-semibold">
+                    {witnessSummary?.signed ? 'Signed' : 'Unsigned'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#BDD0E2]">
+                  <span>
+                    Anchors: <strong className="text-[#FFFFFF]">{witnessSummary ? witnessSummary.anchor_count : 0}</strong>
+                  </span>
+                  <span className="font-mono">
+                    Merkle Root:{' '}
+                    <strong className="text-[#22D3EE]">
+                      {witnessSummary?.merkle_root
+                        ? `${witnessSummary.merkle_root.slice(0, 16)}...`
+                        : 'None'}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+              {witnessSummary?.merkle_root && (
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleCopyMerkleRoot}
+                  aria-label="Copy Merkle Root"
+                  className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Copy className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
+                  Copy Merkle Root
+                </SatinButton>
+              )}
+            </div>
+
             {auditPackReceipt && (
               <div
                 role="status"
@@ -1353,7 +1501,8 @@ export default function TaxCompliance() {
                             <SatinButton
                               variant="secondary"
                               size="sm"
-                              disabled={updatingId === evt.id}
+                              disabled={updatingId === evt.id || !evt.w2g_generated}
+                              title={!evt.w2g_generated ? 'Generate Form W-2G First' : undefined}
                               onClick={() => handleRecordDelivery(evt.id)}
                               className="min-h-[44px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
                             >

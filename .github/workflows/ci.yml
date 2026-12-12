@@ -316,6 +316,8 @@ jobs:
           bash scripts/ci/test-export-storage.sh
           bash scripts/ci/test-ctr-filings.sh
           bash scripts/ci/test-tournament-operations.sh
+          bash scripts/ci/test-r5-rg-rls-and-indexes.sh
+          bash scripts/ci/test-cashier-settlement.sh
           node scripts/ci/test-tournament-schedule.mjs
           node scripts/qualification/card-time-receipts.mjs
 

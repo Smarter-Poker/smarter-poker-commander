@@ -5,6 +5,7 @@
   body.cmd-sd:has([data-staff-workspace]) :is([role="dialog"], dialog[open]) {
     --sd-field-depth: inset 0 1px 0 #a5c9e5a8, inset 1px 3px 5px #01060de6,
       inset -1px -1px 2px #031124, 0 1px 0 #547695, 0 2px 1px #020913, 0 3px 5px #000a;
+    --sp-focus-surface-shadow: var(--sd-field-depth);
   }
 
   /* Camera and scanner actions use the same continuous rim as other keys.
@@ -58,6 +59,29 @@
   )),
   .cmd-sd[data-staff-workspace] [data-power-host] kbd {
     box-shadow: var(--sd-row-depth);
+  }
+  body.cmd-sd:has([data-staff-workspace]) :is([role="dialog"], dialog[open]) button.rounded-full[class*="px-"][class*="py-"],
+  .cmd-sd[data-staff-workspace] button.rounded-full[class*="px-"][class*="py-"]:not(:where(
+    [data-cobalt-global-header] *, [data-artwork="approved-global-header"] *,
+    [aria-label="Mobile Commander Navigation"] *, .cmd-sd-header *
+  )) {
+    box-shadow: var(--sd-key-depth);
+  }
+  .cmd-sd[data-staff-workspace] .cmd-status-chip,
+  body.cmd-sd:has([data-staff-workspace]) :is([role="dialog"], dialog[open]) kbd {
+    box-shadow: var(--sd-row-depth);
+  }
+  .cmd-sd[data-staff-workspace] label.cursor-pointer[class*="rounded"].border[class*="bg-"],
+  body.cmd-sd:has([data-staff-workspace]) :is([role="dialog"], dialog[open]) label.cursor-pointer[class*="rounded"].border[class*="bg-"] {
+    box-shadow: var(--sd-key-depth);
+  }
+  body.cmd-sd:has([data-staff-workspace]) .cmd-field-shell {
+    box-shadow: var(--sd-field-depth);
+  }
+  body.cmd-sd:has([data-staff-workspace]) .cmd-field-shell > input[type="text"] {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
   }
   .cmd-sd[data-staff-workspace] .cmd-attention-row {
     margin-block: 3px;

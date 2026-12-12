@@ -6,11 +6,155 @@
  */
 import { isDateKey } from './businessDate';
 import { roundMoney } from './cageReport';
+import { readAllPages } from './pagedRead';
 
 export const DEFAULT_VARIANCE_THRESHOLD_USD = 25;
+export const MAX_VARIANCE_THRESHOLD_USD = 100_000;
 export const MIN_ADJUSTMENT_REASON_LENGTH = 10;
 export const MAX_ADJUSTMENT_REASON_LENGTH = 1000;
 export const MAX_ADJUSTMENT_DELTA_USD = 1_000_000;
+
+/**
+ * Authoritatively derive the Close Day cash variance threshold from venue
+ * settings on the server (NEVER from req.body). Falls back to $25.
+ */
+export function resolveServerVarianceThreshold(venueSettingsRow) {
+  const desk = venueSettingsRow && typeof venueSettingsRow === 'object'
+    ? (venueSettingsRow.desk_customization && typeof venueSettingsRow.desk_customization === 'object'
+      ? venueSettingsRow.desk_customization
+      : {})
+    : {};
+  const candidates = [
+    desk?.close_day?.variance_threshold,
+    desk?.tc_config?.close_day_variance_threshold,
+    desk?.variance_threshold,
+  ];
+  for (const raw of candidates) {
+    if (raw === undefined || raw === null || raw === '') continue;
+    const n = Number(raw);
+    if (Number.isFinite(n) && n >= 0 && n <= MAX_VARIANCE_THRESHOLD_USD) {
+      return roundMoney(n);
+    }
+  }
+  return DEFAULT_VARIANCE_THRESHOLD_USD;
+}
+
+/**
+ * True only when the venue explicitly configured uncounted closes in settings.
+ * Default is false: counted_cash is required whenever expected closing cash > 0.
+ */
+export function isUncountedCloseAllowed(venueSettingsRow) {
+  const desk = venueSettingsRow && typeof venueSettingsRow === 'object'
+    ? (venueSettingsRow.desk_customization && typeof venueSettingsRow.desk_customization === 'object'
+      ? venueSettingsRow.desk_customization
+      : {})
+    : {};
+  return Boolean(
+    desk?.close_day?.allow_uncounted_close === true
+    || desk?.tc_config?.allow_uncounted_close === true
+  );
+}
+
+/**
+ * Summarize immutable Manager Adjusting Entries stored in `commander_day_closes.totals`.
+ * Pure helper shared across dayMoneySummary, Daily/Revenue/Summary reports, and Accounting.
+ */
+export function summarizeDayCloseAdjustments(closeRows = []) {
+  const entries = [];
+  const byDate = {};
+  const byCategory = {};
+  let totalDelta = 0;
+
+  for (const row of Array.isArray(closeRows) ? closeRows : []) {
+    if (!row || typeof row !== 'object') continue;
+    const closeDate = typeof row.close_date === 'string' ? row.close_date : null;
+    const totals = row.totals && typeof row.totals === 'object' ? row.totals : {};
+    const hasAdjustmentsArray = Array.isArray(totals.adjustments);
+    const list = hasAdjustmentsArray ? totals.adjustments : [];
+
+    if (list.length > 0) {
+      for (const adj of list) {
+        if (!adj || typeof adj !== 'object') continue;
+        const delta = Number(adj.amount_delta);
+        if (!Number.isFinite(delta) || delta === 0) continue;
+        const rounded = roundMoney(delta);
+        const category = typeof adj.category === 'string' && adj.category.trim()
+          ? adj.category.trim().toLowerCase()
+          : 'other';
+        const normalized = {
+          id: adj.id || null,
+          close_date: adj.close_date || closeDate,
+          category,
+          amount_delta: rounded,
+          reason: typeof adj.reason === 'string' ? adj.reason : '',
+          recorded_by: adj.recorded_by || null,
+          recorded_by_name: adj.recorded_by_name || null,
+          recorded_by_role: adj.recorded_by_role || null,
+          recorded_at: adj.recorded_at || null,
+        };
+        entries.push(normalized);
+        totalDelta = roundMoney(totalDelta + rounded);
+        byCategory[category] = roundMoney((byCategory[category] || 0) + rounded);
+        if (normalized.close_date) {
+          if (!byDate[normalized.close_date]) {
+            byDate[normalized.close_date] = { net_delta: 0, count: 0, entries: [] };
+          }
+          byDate[normalized.close_date].net_delta = roundMoney(byDate[normalized.close_date].net_delta + rounded);
+          byDate[normalized.close_date].count += 1;
+          byDate[normalized.close_date].entries.push(normalized);
+        }
+      }
+    } else if (!hasAdjustmentsArray && Number.isFinite(Number(totals.adjustments_net_delta)) && roundMoney(totals.adjustments_net_delta) !== 0) {
+      const rounded = roundMoney(totals.adjustments_net_delta);
+      totalDelta = roundMoney(totalDelta + rounded);
+      byCategory.other = roundMoney((byCategory.other || 0) + rounded);
+      if (closeDate) {
+        if (!byDate[closeDate]) byDate[closeDate] = { net_delta: 0, count: 0, entries: [] };
+        byDate[closeDate].net_delta = roundMoney(byDate[closeDate].net_delta + rounded);
+        byDate[closeDate].count += 1;
+      }
+    }
+  }
+
+  return {
+    adjustments_net_delta: roundMoney(totalDelta),
+    adjustments_count: entries.length,
+    entries,
+    by_date: byDate,
+    by_category: byCategory,
+  };
+}
+
+/**
+ * Read all Manager Adjusting Entries for a venue across an inclusive business-date range
+ * `[startDateKey, endDateKey]` using paginated reads (`readAllPages`). Fails closed on DB error.
+ */
+export async function readVenueAdjustmentsDelta(supabase, venueId, startDateKey, endDateKey = startDateKey) {
+  const numericVenueId = Number(venueId);
+  const startKey = String(startDateKey || '').trim();
+  const endKey = String(endDateKey || startDateKey || '').trim();
+  if (!Number.isInteger(numericVenueId) || numericVenueId <= 0 || !isDateKey(startKey) || !isDateKey(endKey)) {
+    return summarizeDayCloseAdjustments([]);
+  }
+  if (startKey === endKey) {
+    const { data, error } = await supabase
+      .from('commander_day_closes')
+      .select('id, close_date, totals')
+      .eq('venue_id', numericVenueId)
+      .eq('close_date', startKey)
+      .maybeSingle();
+    if (error) throw error;
+    return summarizeDayCloseAdjustments(data ? [data] : []);
+  }
+  const { rows } = await readAllPages(() => supabase
+    .from('commander_day_closes')
+    .select('id, close_date, totals')
+    .eq('venue_id', numericVenueId)
+    .gte('close_date', startKey)
+    .lte('close_date', endKey)
+    .order('close_date', { ascending: true }));
+  return summarizeDayCloseAdjustments(rows);
+}
 
 export const ADJUSTMENT_CATEGORIES = Object.freeze([
   'cash_count_correction',
@@ -213,10 +357,15 @@ export function validateAdjustingEntry(input = {}) {
 
 export default {
   DEFAULT_VARIANCE_THRESHOLD_USD,
+  MAX_VARIANCE_THRESHOLD_USD,
   MIN_ADJUSTMENT_REASON_LENGTH,
   MAX_ADJUSTMENT_REASON_LENGTH,
   MAX_ADJUSTMENT_DELTA_USD,
   ADJUSTMENT_CATEGORIES,
+  resolveServerVarianceThreshold,
+  isUncountedCloseAllowed,
+  summarizeDayCloseAdjustments,
+  readVenueAdjustmentsDelta,
   computeCageReconciliation,
   assertBusinessDateUnlocked,
   isBusinessDateLocked,

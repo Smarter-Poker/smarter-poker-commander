@@ -23,7 +23,7 @@
  */
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardManager } from '../../../src/lib/commander/auth';
+import { guardStaff } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
@@ -102,7 +102,7 @@ export default async function handler(req, res) {
 
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
-    const staff = await guardManager(req, res);
+    const staff = await guardStaff(req, res);
     if (!staff) return;
     if (denyExportPermission(res, staff, 'regulatory_packet', 'Regulatory Compliance Packet Export')) return;
 
@@ -261,14 +261,30 @@ export default async function handler(req, res) {
     const incidents = incidentRes.data || [];
     const erasureTombstones = summarizeErasureTombstones(auditRows);
     const signingSecret = resolveWitnessSigningSecret();
-    const chainWitness = signingSecret
-      ? buildAuditChainWitness({ venueId, anchors: anchorRes.data || [], signingSecret })
-      : {
-          ...computeAnchorChainDigest(venueId, anchorRes.data || []),
-          signed: false,
-          signature: null,
-          signature_status: 'signing_secret_unconfigured',
-        };
+    let chainWitness;
+    if (anchorRes.error) {
+      chainWitness = {
+        venue_id: venueId,
+        status: 'error',
+        anchor_count: 0,
+        all_verified: false,
+        signed: false,
+        signature: null,
+        signature_status: 'anchor_read_error',
+        error: 'Failed To Load Daily Audit Chain Anchors',
+        verification_warning: 'Daily Audit Chain Witness Could Not Be Verified Because Anchor Records Could Not Be Read.',
+      };
+    } else if (signingSecret) {
+      chainWitness = buildAuditChainWitness({ venueId, anchors: anchorRes.data || [], signingSecret });
+    } else {
+      chainWitness = {
+        ...computeAnchorChainDigest(venueId, anchorRes.data || []),
+        signed: false,
+        signature: null,
+        signature_status: 'signing_secret_unconfigured',
+        verification_warning: 'Audit Chain Witness Is Unsigned Because The Server Signing Secret Is Not Configured.',
+      };
+    }
 
     const complianceThresholds = buildComplianceSummary({
       venueId,

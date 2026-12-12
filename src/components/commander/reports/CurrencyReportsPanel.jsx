@@ -144,13 +144,14 @@ function FilingRow({ filing, venueId, onFiled }) {
           </p>
         </div>
         {!editing && (
-          <button
-            type="button"
+          <SatinButton
+            variant="primary"
+            size="sm"
             onClick={() => setEditing(true)}
-            className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold flex-shrink-0 hover:bg-[#0A4AA8]"
+            className="min-h-[44px] px-3 py-1.5 text-xs font-semibold flex-shrink-0"
           >
             Record Filing
-          </button>
+          </SatinButton>
         )}
       </div>
       {editing && (
@@ -179,21 +180,23 @@ function FilingRow({ filing, venueId, onFiled }) {
           </div>
           {error && <p role="alert" className="text-xs font-semibold text-[#EF4444]">{error}</p>}
           <div className="flex gap-2">
-            <button
-              type="button"
+            <SatinButton
+              variant="primary"
+              size="sm"
               onClick={save}
               disabled={saving || !bsaId.trim()}
-              className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold hover:bg-[#0A4AA8] disabled:opacity-50 flex items-center gap-1.5"
+              className="min-h-[44px] px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5"
             >
               {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />} Save Filing
-            </button>
-            <button
-              type="button"
+            </SatinButton>
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={() => { setEditing(false); setError(''); }}
-              className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] hover:bg-[#1B3753]"
+              className="min-h-[44px] px-3 py-1.5 text-xs font-semibold"
             >
               Cancel
-            </button>
+            </SatinButton>
           </div>
         </div>
       )}
@@ -332,7 +335,43 @@ export default function CurrencyReportsPanel({ venueId, date = 'today', variant 
           </div>
         </div>
         {!loading && filings.length > 0 && (
-          <div className="space-y-1.5 pl-2" aria-label="CTR Filings Not Yet Recorded">
+          <div className="space-y-2 pl-2" aria-label="CTR Filings Not Yet Recorded">
+            <div className="flex flex-wrap items-center gap-2">
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                disabled={Boolean(exportingFormat)}
+                onClick={() => handleFincenExport('fincen-csv')}
+              >
+                {exportingFormat === 'fincen-csv' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                FinCEN CSV
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                disabled={Boolean(exportingFormat)}
+                onClick={() => handleFincenExport('fincen-xml')}
+              >
+                {exportingFormat === 'fincen-xml' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                FinCEN XML
+              </SatinButton>
+              {hasEscalations && (
+                <SatinButton
+                  variant="danger"
+                  size="sm"
+                  className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                  disabled={escalating}
+                  onClick={handleEscalateOverdue}
+                >
+                  {escalating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <AlertTriangle className="w-3.5 h-3.5" />}
+                  Log Escalation Alerts
+                </SatinButton>
+              )}
+            </div>
+            {actionNotice && <p role="status" className="text-xs font-semibold text-[#5AA9FF]">{actionNotice}</p>}
+            {actionError && <p role="alert" className="text-xs font-semibold text-[#EF4444]">{actionError}</p>}
             {filings.slice(0, 10).map((f) => (
               <FilingRow key={f.id} filing={f} venueId={venueId} onFiled={refresh} />
             ))}

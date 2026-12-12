@@ -101,6 +101,7 @@ export function buildAccountingJournalLines(summary = {}, opts = {}) {
   const tournamentCents = toCents(src.tournament_fees ?? src.tournament_revenue ?? 0);
   const compsCents = toCents(src.comps_redeemed ?? src.comps_awarded ?? 0);
   const varianceCents = toCents(src.cage_variance ?? src.cash_variance ?? 0);
+  const adjustmentsCents = toCents(src.adjustments_net_delta ?? src.manager_adjustments_delta ?? 0);
   const cashInCents = toCents(src.total_cash_in ?? src.total_buy_ins ?? src.cash_in ?? 0);
   const cashOutCents = toCents(src.total_cash_out ?? src.total_cash_outs ?? 0);
   const promoDropsCents = toCents(src.jackpot_drops ?? src.promotions?.jackpot_drops_total ?? 0);
@@ -171,7 +172,17 @@ export function buildAccountingJournalLines(summary = {}, opts = {}) {
     pushLine(lines, accounts.cageCashVault, 0, absVar, `Cage Cash Short Adjustment - ${dateKey}`);
   }
 
-  // 5. Promotional Jackpot Drops & Promotion / High-Hand / Jackpot Payouts
+  // 5. Post-Close Manager Adjusting Entries (booked across existing GL accounts so every existing mapping remains valid)
+  if (adjustmentsCents > 0) {
+    pushLine(lines, accounts.cashClearing, adjustmentsCents, 0, `Manager Adjusting Entries Net Credit - ${dateKey}`);
+    pushLine(lines, accounts.cashOverShort, 0, adjustmentsCents, `Manager Adjusting Entries - ${dateKey}`);
+  } else if (adjustmentsCents < 0) {
+    const absAdj = Math.abs(adjustmentsCents);
+    pushLine(lines, accounts.cashOverShort, absAdj, 0, `Manager Adjusting Entries - ${dateKey}`);
+    pushLine(lines, accounts.cashClearing, 0, absAdj, `Manager Adjusting Entries Net Debit - ${dateKey}`);
+  }
+
+  // 6. Promotional Jackpot Drops & Promotion / High-Hand / Jackpot Payouts
   if (promoDropsCents > 0) {
     pushLine(lines, accounts.cageCashVault, promoDropsCents, 0, `Daily Jackpot Drops Collected - ${dateKey}`);
     pushLine(lines, accounts.promoFundLiability, 0, promoDropsCents, `Promotional Jackpot Fund Liability - ${dateKey}`);
@@ -206,7 +217,7 @@ function plainObject(value) {
  *   cashVariance: the recorded Close Day variance for that same date (0 when
  *   the day has not been closed).
  */
-export function journalSummaryFromDayMoney(money, { dateKey, venueName = 'Poker Room', cashVariance = 0 } = {}) {
+export function journalSummaryFromDayMoney(money, { dateKey, venueName = 'Poker Room', cashVariance = 0, adjustmentsNetDelta } = {}) {
   const src = plainObject(money);
   const cage = plainObject(src.cage);
   const revenue = plainObject(src.revenue);
@@ -215,6 +226,9 @@ export function journalSummaryFromDayMoney(money, { dateKey, venueName = 'Poker 
   const membershipRevenue = num(revenue.membership_revenue ?? cage.total_memberships);
   const jackpotDrops = num(promotions.jackpot_drops_total);
   const promoPayouts = num(promotions.total_promo_payouts ?? cage.total_promo_payouts);
+  const adjDelta = adjustmentsNetDelta !== undefined
+    ? num(adjustmentsNetDelta)
+    : num(src.adjustments_net_delta ?? revenue.adjustments_net_delta ?? 0);
   const out = {
     date: dateKey,
     venue_name: venueName,
@@ -223,6 +237,7 @@ export function journalSummaryFromDayMoney(money, { dateKey, venueName = 'Poker 
     tournament_fees: num(revenue.tournament_fees),
     comps_redeemed: num(revenue.comps_awarded),
     cage_variance: num(cashVariance),
+    ...(adjDelta !== 0 ? { adjustments_net_delta: adjDelta } : {}),
     // Chip buy-ins only: time and membership sales are booked as revenue above.
     total_cash_in: cage.buy_ins_only !== undefined && cage.buy_ins_only !== null
       ? num(cage.buy_ins_only)

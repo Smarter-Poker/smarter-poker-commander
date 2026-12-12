@@ -15,6 +15,9 @@ import { tournamentMoney, TOURNAMENT_MONEY_COLUMNS, TOURNAMENT_ENTRY_MONEY_COLUM
 import { isCompAwardReversal } from './compVoids';
 import { fromCents, toVenueIdInt } from './dedicatedLedgerAdapter';
 import { computePromoFundSolvency } from './promotionsLedger';
+import { readVenueAdjustmentsDelta, summarizeDayCloseAdjustments } from './accountingPeriodLock';
+
+export { readVenueAdjustmentsDelta, summarizeDayCloseAdjustments };
 
 const MISSING_TABLE_CODES = new Set(['42P01', 'PGRST205']);
 
@@ -201,7 +204,7 @@ export async function computeDayMoneySummary(
   { timeZone, rolloverHour, includePromotions = false } = {}
 ) {
   const range = businessDayRange(dateKey, timeZone, rolloverHour);
-  const [cashRows, tourneysTodayRes, compsRes, settingsRes] = await Promise.all([
+  const [cashRows, tourneysTodayRes, compsRes, settingsRes, adjustmentsSummary] = await Promise.all([
     readCageTransactions(supabase, venueId, range),
     supabase
       .from('commander_tournaments')
@@ -225,6 +228,7 @@ export async function computeDayMoneySummary(
       .select('room_open, desk_customization')
       .eq('venue_id', venueId)
       .maybeSingle(),
+    readVenueAdjustmentsDelta(supabase, venueId, dateKey, dateKey),
   ]);
 
   for (const [label, qRes] of [
@@ -280,6 +284,10 @@ export async function computeDayMoneySummary(
     )
   );
 
+  const totalRevenue = roundMoney(cage.total_time_sales + cage.total_memberships + tournamentFees);
+  const adjustmentsNetDelta = adjustmentsSummary?.adjustments_net_delta || 0;
+  const adjustedTotalRevenue = roundMoney(totalRevenue + adjustmentsNetDelta);
+
   const baseSummary = {
     room_open: settingsRes.data?.room_open ?? false,
     cage,
@@ -291,8 +299,20 @@ export async function computeDayMoneySummary(
       tournament_entries: tournamentEntries,
       tournaments_run: tournamentsRun,
       comps_awarded: compsAwarded,
-      total_revenue: roundMoney(cage.total_time_sales + cage.total_memberships + tournamentFees),
+      total_revenue: totalRevenue,
+      ...(adjustmentsNetDelta !== 0 || (adjustmentsSummary?.adjustments_count || 0) > 0
+        ? {
+            adjustments_net_delta: adjustmentsNetDelta,
+            adjusted_total_revenue: adjustedTotalRevenue,
+          }
+        : {}),
     },
+    ...(adjustmentsNetDelta !== 0 || (adjustmentsSummary?.adjustments_count || 0) > 0
+      ? {
+          adjustments_net_delta: adjustmentsNetDelta,
+          manager_adjustments: adjustmentsSummary,
+        }
+      : {}),
   };
 
   if (includePromotions) {
@@ -308,4 +328,4 @@ export async function computeDayMoneySummary(
   return baseSummary;
 }
 
-export default { computeDayMoneySummary, computeDayPromotionsTieOut };
+export default { computeDayMoneySummary, computeDayPromotionsTieOut, readVenueAdjustmentsDelta, summarizeDayCloseAdjustments };

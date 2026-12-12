@@ -13,6 +13,7 @@ import { businessDateKey, businessDayRange, isDateKey, reportRangeStartISO } fro
 import { tournamentMoney, TOURNAMENT_ENTRY_MONEY_COLUMNS } from '../../../src/lib/commander/tournamentMoney';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { isCompAwardReversal } from '../../../src/lib/commander/compVoids';
+import { readVenueAdjustmentsDelta } from '../../../src/lib/commander/accountingPeriodLock';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readSnapshotRows } from '../../../src/lib/commander/cageReport';
 
@@ -67,19 +68,22 @@ export function getDateRange(range, customStart, customEnd, timeZone, rolloverHo
  * Days of the chart that carry money. A free tournament used to add a row of
  * $0.00 for its day, so a 30-day report read "1 Days" over an empty bar.
  */
-export function buildDailyChart({ timeByDay = {}, membershipByDay = {}, tourneyFeesByDay = {}, compByDay = {} } = {}) {
+export function buildDailyChart({ timeByDay = {}, membershipByDay = {}, tourneyFeesByDay = {}, compByDay = {}, adjustmentsByDay = {} } = {}) {
   const allDays = new Set([
     ...Object.keys(timeByDay),
     ...Object.keys(membershipByDay),
     ...Object.keys(tourneyFeesByDay),
     ...Object.keys(compByDay),
+    ...Object.keys(adjustmentsByDay),
   ]);
   return [...allDays].sort().map((day) => {
     const tr = timeByDay[day] || 0;
     const mr = membershipByDay[day] || 0;
     const tf = tourneyFeesByDay[day] || 0;
     const cc = compByDay[day] || 0;
+    const adj = adjustmentsByDay[day] || 0;
     const total = roundMoney(tr + mr + tf);
+    const adjustedTotal = roundMoney(total + adj);
     return {
       date: day,
       time_revenue: tr,
@@ -88,8 +92,11 @@ export function buildDailyChart({ timeByDay = {}, membershipByDay = {}, tourneyF
       comps_cost: cc,
       total_revenue: total,
       net_revenue: roundMoney(total - cc),
+      adjustments_net_delta: adj,
+      adjusted_total_revenue: adjustedTotal,
+      adjusted_net_revenue: roundMoney(adjustedTotal - cc),
     };
-  }).filter((d) => d.total_revenue !== 0 || d.comps_cost !== 0);
+  }).filter((d) => d.total_revenue !== 0 || d.comps_cost !== 0 || d.adjustments_net_delta !== 0);
 }
 
 export default async function handler(req, res) {
@@ -119,12 +126,14 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Invalid Date Range' });
     }
     const { start, end } = dateRange;
+    const startDateKey = businessDateKey(new Date(start), timeZone, rolloverHour);
+    const endDateKey = businessDateKey(new Date(Math.max(new Date(start).getTime(), new Date(end).getTime() - 1)), timeZone, rolloverHour);
 
     // 1. Cashier revenue transactions: time_purchase + membership (exclude voided)
     // Cash, sessions and comps are read page by page to the last row. Each was
     // capped at 5,000 rows, so a busy room's 90-day report silently
     // under-reported revenue once it crossed the cap.
-    const [cashRows, sessionRows, tournamentsRes, compRows] = await Promise.all([
+    const [cashRows, sessionRows, tournamentsRes, compRows, adjustmentsSummary] = await Promise.all([
       readSnapshotRows(() => getSupabase()
         .from('commander_cash_transactions')
         .select('id, type, amount, payment_method, created_at, voided_at')
@@ -154,6 +163,7 @@ export default async function handler(req, res) {
         .eq('venue_id', venueId)
         .gte('created_at', start)
         .lt('created_at', end)),
+      readVenueAdjustmentsDelta(getSupabase(), venueId, startDateKey, endDateKey),
     ]);
 
     if (tournamentsRes.error) throw tournamentsRes.error;
@@ -284,10 +294,16 @@ export default async function handler(req, res) {
       if (day) compByDay[day] = roundMoney(Math.max(0, (compByDay[day] || 0) - Math.abs(parseFloat(c.amount) || 0)));
     });
 
-    // 4. Venue-timezone daily revenue chart
-    const dailyData = buildDailyChart({ timeByDay, membershipByDay, tourneyFeesByDay, compByDay });
+    // 4. Venue-timezone daily revenue chart (incorporating manager adjusting entries per business date)
+    const adjustmentsByDay = {};
+    for (const [dayKey, info] of Object.entries(adjustmentsSummary?.by_date || {})) {
+      if (info && info.net_delta) adjustmentsByDay[dayKey] = info.net_delta;
+    }
+    const dailyData = buildDailyChart({ timeByDay, membershipByDay, tourneyFeesByDay, compByDay, adjustmentsByDay });
 
     const totalRevenue = roundMoney(timeRevenue + membershipRevenue + tournamentFees);
+    const adjustmentsNetDelta = adjustmentsSummary?.adjustments_net_delta || 0;
+    const adjustedTotalRevenue = roundMoney(totalRevenue + adjustmentsNetDelta);
 
     return res.status(200).json({
       success: true,
@@ -295,6 +311,9 @@ export default async function handler(req, res) {
         range: { start, end, label: range, timezone: timeZone },
         totals: {
           total_revenue: totalRevenue,
+          adjustments_net_delta: adjustmentsNetDelta,
+          adjustments_count: adjustmentsSummary?.adjustments_count || 0,
+          adjusted_total_revenue: adjustedTotalRevenue,
           time_revenue: timeRevenue,
           membership_revenue: membershipRevenue,
           tournament_fees: tournamentFees,
@@ -303,7 +322,9 @@ export default async function handler(req, res) {
           comps_voided: compsVoided,
           comps_net: compsNet,
           net_after_comps: roundMoney(totalRevenue - compsNet),
+          adjusted_net_after_comps: roundMoney(adjustedTotalRevenue - compsNet),
         },
+        manager_adjustments: adjustmentsSummary,
         payment_split: paymentSplit,
         memberships: {
           count: membershipPayments.length,

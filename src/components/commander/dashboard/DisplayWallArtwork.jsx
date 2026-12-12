@@ -9,7 +9,7 @@ export default function DisplayWallArtwork({ assetPrefix, className }) {
   return (
     <div className={className} aria-hidden="true" data-display-wall="">
       <img src={`${assetPrefix}/images/commander/cobalt-edge/displays-960.webp`} width="960" height="400" alt="" loading="lazy" decoding="async" draggable={false} />
-      <svg viewBox="0 0 960 400" preserveAspectRatio="xMidYMid slice" focusable="false">
+      <svg viewBox="0 0 960 400" preserveAspectRatio="xMidYMid meet" focusable="false">
       {screens.map(({ x, title, secondLine, clock, lines, values }) => (
         <g key={title} transform={`translate(${x},83)`} data-wall-screen={secondLine ? `${title} ${secondLine}` : title} fontFamily="system-ui, sans-serif">
           <rect width="174" height="104" rx="2" fill="#061b30" fillOpacity=".90" />
