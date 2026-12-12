@@ -1,16 +1,13 @@
 /**
- * Room-Wide TV Takeover & Fleet Reload API
- * GET  /api/commander/displays/takeover?venue_id=...
- * POST /api/commander/displays/takeover
+ * Room-Wide TV Takeover, Sticky Emergency Notice & Fleet Reload API
+ * GET    /api/commander/displays/takeover?venue_id=...
+ * POST   /api/commander/displays/takeover (trigger, clear, reload_all, reset_all_tvs, or priority: 'emergency')
+ * DELETE /api/commander/displays/takeover?venue_id=...&emergency=1
  *
- * Persists active room-wide TV takeover banner, remote fleet reload nonce,
- * and sponsor slides inside commander_venue_settings.desk_customization.tc_config.
- * Logs every takeover trigger, clear, and remote reload to commander_activity_log.
- *
- * 2026-12-11 (lane 2): action 'reset_all_tvs' (owner and manager, like every
- * POST here) clears the active takeover, returns every paired TV to its saved
- * standard screen (config.standard, else the pairing default playlist) and
- * sends the reload signal so the TVs move at once. Per-device results.
+ * Persists active room-wide TV takeover banner, sticky 24h emergency notice,
+ * remote fleet reload nonce, and display slides inside
+ * commander_venue_settings.desk_customization + commander_display_takeovers.
+ * Logs every trigger, clear, and remote reload to commander_activity_log.
  */
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -32,6 +29,7 @@ const VALID_KINDS = ['high_hand', 'bbj', 'break', 'announcement'];
 const MIN_DURATION_SECONDS = 5;
 const MAX_DURATION_SECONDS = 120;
 const DEFAULT_DURATION_SECONDS = 15;
+const EMERGENCY_TTL_SECONDS = 24 * 60 * 60;
 
 const KIND_LABELS = {
   high_hand: 'High Hand Winner',
@@ -56,7 +54,13 @@ const PRIORITY_TO_KIND = {
 
 function resolveActiveTakeover(dedicatedRead, rawTakeover, prevReloadNonce) {
   if (dedicatedRead?.available && dedicatedRead.rows.length > 0) {
-    const latest = dedicatedRead.rows[0];
+    const nonEmergencyRows = dedicatedRead.rows.filter(
+      (r) => String(r?.priority || '').toLowerCase() !== 'emergency'
+    );
+    if (nonEmergencyRows.length === 0) {
+      return getUnexpiredTakeover(rawTakeover);
+    }
+    const latest = nonEmergencyRows[0];
     const expiresMs = latest?.expires_at ? new Date(latest.expires_at).getTime() : NaN;
     if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
       if (rawTakeover?.id && String(rawTakeover.id) === String(latest.id)) {
@@ -92,6 +96,69 @@ function resolveActiveTakeover(dedicatedRead, rawTakeover, prevReloadNonce) {
   }
 
   return getUnexpiredTakeover(rawTakeover);
+}
+
+function getUnexpiredEmergency(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (!raw.id || !raw.expires_at) return null;
+  const expiresMs = new Date(raw.expires_at).getTime();
+  if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) return null;
+  const headline = typeof raw.headline === 'string'
+    ? raw.headline
+    : (typeof raw.title === 'string' ? raw.title : '');
+  const message = typeof raw.message === 'string'
+    ? raw.message
+    : (typeof raw.subtext === 'string' ? raw.subtext : '');
+  return {
+    id: String(raw.id),
+    priority: 'emergency',
+    kind: 'emergency',
+    sticky: true,
+    headline,
+    title: headline,
+    message,
+    subtext: message,
+    venue_name: typeof raw.venue_name === 'string' ? raw.venue_name : '',
+    duration_seconds: Number(raw.duration_seconds) || EMERGENCY_TTL_SECONDS,
+    expires_at: raw.expires_at,
+    triggered_at: raw.triggered_at || raw.created_at || null,
+    created_by: typeof raw.created_by === 'string' ? raw.created_by : '',
+  };
+}
+
+function resolveActiveEmergency(dedicatedRead, rawEmergency) {
+  if (dedicatedRead?.available && dedicatedRead.rows.length > 0) {
+    const emergencyRow = dedicatedRead.rows.find(
+      (r) => String(r?.priority || '').toLowerCase() === 'emergency'
+    );
+    if (emergencyRow) {
+      const expiresMs = emergencyRow.expires_at ? new Date(emergencyRow.expires_at).getTime() : NaN;
+      if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
+        if (rawEmergency?.id && String(rawEmergency.id) === String(emergencyRow.id)) {
+          return null;
+        }
+        return getUnexpiredEmergency(rawEmergency);
+      }
+      const sameMirror =
+        rawEmergency && String(rawEmergency.id) === String(emergencyRow.id) ? rawEmergency : null;
+      return {
+        id: String(emergencyRow.id),
+        priority: 'emergency',
+        kind: 'emergency',
+        sticky: true,
+        headline: emergencyRow.title || sameMirror?.headline || '',
+        title: emergencyRow.title || sameMirror?.headline || '',
+        message: sameMirror?.message || emergencyRow.message || '',
+        subtext: sameMirror?.subtext || emergencyRow.message || '',
+        venue_name: sameMirror?.venue_name || '',
+        duration_seconds: EMERGENCY_TTL_SECONDS,
+        expires_at: emergencyRow.expires_at,
+        triggered_at: emergencyRow.created_at || sameMirror?.triggered_at || null,
+        created_by: emergencyRow.created_by || sameMirror?.created_by || '',
+      };
+    }
+  }
+  return getUnexpiredEmergency(rawEmergency);
 }
 
 let _supabase = null;
@@ -131,17 +198,17 @@ function sanitizeAmount(raw) {
   return String(raw).trim().slice(0, 40);
 }
 
-// Auth: GET -> guardStaff, POST -> guardManager
+// Auth: GET -> guardStaff, POST/DELETE -> guardManager
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
   try {
-    if (req.method === 'POST') {
+    if (req.method === 'POST' || req.method === 'DELETE') {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     } else if (req.method === 'GET') {
       if (!applyRateLimit(req, res, LIMITS.read)) return;
     } else {
-      res.setHeader('Allow', ['GET', 'POST']);
+      res.setHeader('Allow', ['GET', 'POST', 'DELETE']);
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
@@ -150,7 +217,9 @@ export default async function handler(req, res) {
     if (!staff) return;
 
     const venue_id =
-      (req.method === 'GET' ? req.query?.venue_id : req.body?.venue_id) || staff.venue_id;
+      (req.method === 'GET'
+        ? req.query?.venue_id
+        : (req.body?.venue_id || req.query?.venue_id)) || staff.venue_id;
     if (!venue_id) {
       return res.status(400).json({ success: false, error: 'Venue ID Required' });
     }
@@ -182,31 +251,238 @@ export default async function handler(req, res) {
       currentTcConfig.tv_takeover && typeof currentTcConfig.tv_takeover === 'object'
         ? currentTcConfig.tv_takeover
         : null;
+    const rawEmergency =
+      currentTcConfig.tv_emergency && typeof currentTcConfig.tv_emergency === 'object'
+        ? currentTcConfig.tv_emergency
+        : null;
     const prevReloadNonce = rawTakeover?.reload_nonce ? String(rawTakeover.reload_nonce) : null;
     const sponsorSlides = Array.isArray(currentTcConfig.sponsor_slides)
       ? currentTcConfig.sponsor_slides
       : [];
+    const displaySlides = Array.isArray(currentDesk.display_slides)
+      ? currentDesk.display_slides
+      : sponsorSlides;
 
     if (req.method === 'GET') {
       const dedicatedRead = await readDedicatedRows(supabase, 'display_takeovers', venue_id, {
-        limit: 1,
+        limit: 10,
       });
+      const activeTakeover = resolveActiveTakeover(dedicatedRead, rawTakeover, prevReloadNonce);
+      const activeEmergency = resolveActiveEmergency(dedicatedRead, rawEmergency);
       return res.status(200).json({
         success: true,
         data: {
-          active_takeover: resolveActiveTakeover(dedicatedRead, rawTakeover, prevReloadNonce),
+          active_takeover: activeTakeover,
+          active_emergency: activeEmergency,
+          emergency_notice: activeEmergency,
           reload_nonce: prevReloadNonce,
           sponsor_slides: sponsorSlides,
+          display_slides: displaySlides,
         },
       });
     }
 
-    // POST — trigger, clear, or reload_all
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const { action } = body;
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const actor = staff.display_name || staff.name || staff.email || 'Manager';
+
+    const clearEmergencyNotice = async () => {
+      const emergencyIds = new Set();
+      if (rawEmergency?.id) emergencyIds.add(String(rawEmergency.id));
+      const emergencyRows = await readDedicatedRows(supabase, 'display_takeovers', venue_id, {
+        filters: { priority: 'emergency' },
+        limit: 5,
+      });
+      if (emergencyRows.available) {
+        for (const r of emergencyRows.rows) {
+          if (r?.id) emergencyIds.add(String(r.id));
+        }
+      }
+      for (const eid of emergencyIds) {
+        await updateDedicatedRow(supabase, 'display_takeovers', eid, venue_id, {
+          expires_at: nowIso,
+        });
+      }
+      const { error: clearErr } = await setDeskKey(supabase, {
+        venueId: venue_id,
+        path: ['tc_config', 'tv_emergency'],
+        value: null,
+        updatedBy: staff.id || null,
+      });
+      if (clearErr) {
+        console.warn('TV emergency clear upsert error:', clearErr);
+        return res.status(500).json({ success: false, error: 'Failed To Clear Emergency Notice' });
+      }
+      try {
+        const { error: logInsertErr } = await supabase.from('commander_activity_log').insert({
+          venue_id,
+          event_type: 'tv_emergency_clear',
+          message: 'Emergency Room Notice Cleared',
+          detail: 'Sticky Emergency Room Notice Dismissed Across All TVs',
+          actor_id: staff.id || null,
+          actor_name: actor,
+          metadata: { cleared_at: nowIso },
+        });
+        if (logInsertErr) {
+          console.warn('TV emergency clear activity log warning:', logInsertErr?.message || logInsertErr);
+        }
+      } catch (logErr) {
+        console.warn('TV emergency clear activity log warning:', logErr?.message || logErr);
+      }
+      return res.status(200).json({
+        success: true,
+        data: {
+          active_emergency: null,
+          emergency_notice: null,
+          active_takeover: getUnexpiredTakeover(rawTakeover),
+          reload_nonce: prevReloadNonce,
+        },
+      });
+    };
+
+    if (req.method === 'DELETE') {
+      const wantsEmergency =
+        String(req.query?.emergency || '').toLowerCase() === '1' ||
+        String(req.query?.emergency || '').toLowerCase() === 'true' ||
+        body.emergency === true;
+      if (wantsEmergency) {
+        return clearEmergencyNotice();
+      }
+      let takeoverIdToExpire = rawTakeover?.id || null;
+      if (!takeoverIdToExpire) {
+        const latestSql = await readDedicatedRows(supabase, 'display_takeovers', venue_id, { limit: 5 });
+        if (latestSql.available) {
+          const nonEmergency = latestSql.rows.find((r) => String(r?.priority || '').toLowerCase() !== 'emergency');
+          takeoverIdToExpire = nonEmergency?.id || null;
+        }
+      }
+      if (takeoverIdToExpire) {
+        await updateDedicatedRow(supabase, 'display_takeovers', takeoverIdToExpire, venue_id, {
+          expires_at: nowIso,
+        });
+      }
+      const clearedTakeover = {
+        id: null, kind: null, headline: '', subtext: '', amount: '',
+        duration_seconds: 0, expires_at: null, triggered_at: null, reload_nonce: prevReloadNonce,
+      };
+      const { error: upsertErr } = await setDeskKey(supabase, {
+        venueId: venue_id,
+        path: ['tc_config', 'tv_takeover'],
+        value: clearedTakeover,
+        updatedBy: staff.id || null,
+      });
+      if (upsertErr) {
+        console.warn('TV takeover delete clear error:', upsertErr);
+        return res.status(500).json({ success: false, error: 'Failed To Clear TV Takeover' });
+      }
+      return res.status(200).json({
+        success: true,
+        data: {
+          active_takeover: null,
+          active_emergency: getUnexpiredEmergency(rawEmergency),
+          emergency_notice: getUnexpiredEmergency(rawEmergency),
+          reload_nonce: prevReloadNonce,
+        },
+      });
+    }
+
+    // POST - trigger, emergency, clear, clear_emergency, reload_all, or reset_all_tvs
+    const { action, priority } = body;
+
+    if (action === 'clear_emergency') {
+      return clearEmergencyNotice();
+    }
+
+    if (String(priority || '').toLowerCase() === 'emergency' || action === 'emergency') {
+      const cleanHeadline = typeof (body.headline ?? body.title) === 'string'
+        ? String(body.headline ?? body.title).trim().slice(0, 120)
+        : '';
+      if (!cleanHeadline) {
+        return res.status(400).json({
+          success: false,
+          error: 'Emergency Notice Title Is Required',
+        });
+      }
+      const cleanMessage = typeof (body.message ?? body.subtext) === 'string'
+        ? String(body.message ?? body.subtext).trim().slice(0, 400)
+        : '';
+      const cleanVenueName = typeof body.venue_name === 'string'
+        ? body.venue_name.trim().slice(0, 80)
+        : (staff.venue_name ? String(staff.venue_name).trim().slice(0, 80) : '');
+      const expiresAt = new Date(nowMs + EMERGENCY_TTL_SECONDS * 1000).toISOString();
+
+      const emergencyNotice = {
+        id: crypto.randomUUID(),
+        priority: 'emergency',
+        kind: 'emergency',
+        sticky: true,
+        headline: cleanHeadline,
+        title: cleanHeadline,
+        message: cleanMessage,
+        subtext: cleanMessage,
+        venue_name: cleanVenueName,
+        duration_seconds: EMERGENCY_TTL_SECONDS,
+        expires_at: expiresAt,
+        triggered_at: nowIso,
+        created_by: actor,
+      };
+
+      await insertDedicatedRow(supabase, 'display_takeovers', {
+        id: emergencyNotice.id,
+        venue_id: toVenueIdInt(venue_id),
+        title: cleanHeadline,
+        message: cleanMessage || cleanHeadline,
+        priority: 'emergency',
+        expires_at: expiresAt,
+        created_by: actor,
+        created_at: nowIso,
+      });
+
+      const { error: saveErr } = await setDeskKey(supabase, {
+        venueId: venue_id,
+        path: ['tc_config', 'tv_emergency'],
+        value: emergencyNotice,
+        updatedBy: staff.id || null,
+      });
+      if (saveErr) {
+        console.warn('TV emergency trigger upsert error:', saveErr);
+        return res.status(500).json({ success: false, error: 'Failed To Broadcast Emergency Notice' });
+      }
+
+      try {
+        const { error: logInsertErr } = await supabase.from('commander_activity_log').insert({
+          venue_id,
+          event_type: 'tv_emergency_trigger',
+          message: `Emergency Room Notice Broadcast: ${cleanHeadline}`,
+          detail: cleanMessage || 'Sticky 24h Safety Notice Across All TVs',
+          actor_id: staff.id || null,
+          actor_name: actor,
+          metadata: {
+            emergency_id: emergencyNotice.id,
+            priority: 'emergency',
+            headline: cleanHeadline,
+            message: cleanMessage,
+            expires_at: expiresAt,
+          },
+        });
+        if (logInsertErr) {
+          console.warn('TV emergency activity log warning:', logInsertErr?.message || logInsertErr);
+        }
+      } catch (logErr) {
+        console.warn('TV emergency activity log warning:', logErr?.message || logErr);
+      }
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          active_emergency: emergencyNotice,
+          emergency_notice: emergencyNotice,
+          active_takeover: getUnexpiredTakeover(rawTakeover),
+          reload_nonce: prevReloadNonce,
+        },
+      });
+    }
 
     if (action === 'trigger') {
       const { kind, headline, subtext, amount, duration_seconds } = body;
@@ -325,9 +601,10 @@ export default async function handler(req, res) {
       // Expire active takeover in dedicated SQL table when installed
       let takeoverIdToExpire = rawTakeover?.id || null;
       if (!takeoverIdToExpire) {
-        const latestSql = await readDedicatedRows(supabase, 'display_takeovers', venue_id, { limit: 1 });
+        const latestSql = await readDedicatedRows(supabase, 'display_takeovers', venue_id, { limit: 5 });
         if (latestSql.available && latestSql.rows.length > 0) {
-          takeoverIdToExpire = latestSql.rows[0]?.id || null;
+          const nonEmergency = latestSql.rows.find((r) => String(r?.priority || '').toLowerCase() !== 'emergency');
+          takeoverIdToExpire = nonEmergency?.id || null;
         }
       }
       if (takeoverIdToExpire) {
@@ -448,9 +725,10 @@ export default async function handler(req, res) {
     if (action === 'reset_all_tvs') {
       let takeoverIdToExpire = rawTakeover?.id || null;
       if (!takeoverIdToExpire) {
-        const latestSql = await readDedicatedRows(supabase, 'display_takeovers', venue_id, { limit: 1 });
+        const latestSql = await readDedicatedRows(supabase, 'display_takeovers', venue_id, { limit: 5 });
         if (latestSql.available && latestSql.rows.length > 0) {
-          takeoverIdToExpire = latestSql.rows[0]?.id || null;
+          const nonEmergency = latestSql.rows.find((r) => String(r?.priority || '').toLowerCase() !== 'emergency');
+          takeoverIdToExpire = nonEmergency?.id || null;
         }
       }
       if (takeoverIdToExpire) {

@@ -5,12 +5,14 @@
  * Table Captain 1:1+ TV Device Pairing, Live Heartbeat Monitor & Remote Rotation Manager
  */
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Monitor, Tv, ExternalLink, Copy, CheckCircle2, Clock, Users, Trophy,
   Megaphone, Loader2, Timer, Wifi, WifiOff, Plus, Trash2, RefreshCw,
-  LayoutGrid, Sparkles, Sliders, Radio, XCircle, RotateCw
+  LayoutGrid, Sparkles, Sliders, Radio, XCircle, RotateCw, ShieldAlert,
+  Volume2, VolumeX, Smartphone
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
@@ -31,6 +33,17 @@ import { isTvDevice, standardFor } from '../../../src/lib/commander/tvSchedule';
 import useVenueTimeZone from '../../../src/hooks/useVenueTimeZone';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
+import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
+import { tvVersionStatus, isTvVersionOutdated } from '../../../src/lib/commander/displayPrefs';
+import { COMMANDER_HEALTH_PATH, extractVerifiedHealthVersion } from '../../../src/lib/commander/versionSkew';
+import { broadcastTvSignal } from '../../../src/lib/commander/tvRealtime';
+import WaitlistThemeSwatchPreview from '../../../src/components/commander/displays/WaitlistThemeSwatchPreview';
+import PublicEmbedSnippetCard from '../../../src/components/commander/displays/PublicEmbedSnippetCard';
+
+const TvSlidesManager = dynamic(
+  () => import('../../../src/components/commander/displays/TvSlidesManager'),
+  { ssr: false }
+);
 
 const DISPLAY_STEPS = [
   {
@@ -101,10 +114,15 @@ export default function DisplayManagement() {
   const [toast, setToast] = useState(null);
   const [selectedTournamentId, setSelectedTournamentId] = useState('');
 
-  // Room-wide TV takeover & remote fleet reload state
+  // Room-wide TV takeover, sticky emergency notice & remote fleet reload state
   const [activeTakeover, setActiveTakeover] = useState(null);
+  const [activeEmergency, setActiveEmergency] = useState(null);
   const [takeoverBusy, setTakeoverBusy] = useState(null);
   const [showCustomAlert, setShowCustomAlert] = useState(false);
+  const [showEmergencyForm, setShowEmergencyForm] = useState(false);
+  const [emergencyDraft, setEmergencyDraft] = useState({ headline: '', message: '' });
+  const [serverVersion, setServerVersion] = useState('');
+  const [reloadingOutdated, setReloadingOutdated] = useState(false);
   const [customAlert, setCustomAlert] = useState({
     headline: '',
     amount: '',
@@ -140,6 +158,19 @@ export default function DisplayManagement() {
       setVenueId(null);
     }
     try { setStaffRole(String(getStaffData()?.role || '').toLowerCase() || null); } catch { setStaffRole(null); }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(COMMANDER_HEALTH_PATH, { cache: 'no-store', signal: controller.signal })
+      .then(async (res) => {
+        if (!res?.ok || controller.signal.aborted) return;
+        const body = await res.json().catch(() => null);
+        const v = extractVerifiedHealthVersion(res, body) || '';
+        if (v) setServerVersion(v);
+      })
+      .catch(() => {});
+    return () => controller.abort();
   }, []);
 
   useEffect(() => {
@@ -182,6 +213,7 @@ export default function DisplayManagement() {
       if (takeoverJson?.success) {
         const td = apiData(takeoverJson);
         setActiveTakeover(td.active_takeover || null);
+        setActiveEmergency(td.active_emergency || td.emergency_notice || null);
       }
 
       if (tournJson?.success) {
@@ -242,12 +274,12 @@ export default function DisplayManagement() {
     return '';
   };
 
-  const copyUrl = async (url) => {
+  const copyUrl = async (url, successText = 'Clean TV URL Copied To Clipboard') => {
     try {
       if (navigator?.clipboard?.writeText) {
         await navigator.clipboard.writeText(url);
         setCopied(url);
-        setToast({ type: 'success', text: 'Clean TV URL Copied To Clipboard' });
+        setToast({ type: 'success', text: successText });
         setTimeout(() => setCopied(null), 2000);
         return;
       }
@@ -285,6 +317,7 @@ export default function DisplayManagement() {
         const td = apiData(json);
         setActiveTakeover(td.active_takeover || null);
         broadcastChange('displays');
+        broadcastTvSignal(venueId, 'takeover', { kind, headline });
         setToast({ type: 'success', text: `Room-Wide Takeover Sent: ${headline}` });
         return true;
       }
@@ -330,6 +363,7 @@ export default function DisplayManagement() {
       } else {
         setActiveTakeover(null);
         broadcastChange('displays');
+        broadcastTvSignal(venueId, 'takeover', { cleared: true });
         setToast({ type: 'success', text: 'Active TV Takeover Cleared' });
       }
     } catch {
@@ -353,12 +387,122 @@ export default function DisplayManagement() {
         setToast({ type: 'error', text: extractError(json, 'Failed To Reload Displays') });
       } else {
         broadcastChange('displays');
+        broadcastTvSignal(venueId, 'force_reload', { all: true });
         setToast({ type: 'success', text: 'Remote Reload Signal Sent To All Displays' });
       }
     } catch {
       setToast({ type: 'error', text: 'Network Error Sending Remote Reload' });
     } finally {
       setTakeoverBusy(null);
+    }
+  };
+
+  const handleBroadcastEmergency = async (e) => {
+    e.preventDefault();
+    if (!venueId || takeoverBusy) return;
+    const cleanTitle = emergencyDraft.headline.trim();
+    const cleanMessage = emergencyDraft.message.trim();
+    if (!cleanTitle) {
+      setToast({ type: 'error', text: 'Enter A Title For The Emergency Room Notice' });
+      return;
+    }
+    const ok = await requestConfirm({
+      title: 'Broadcast Emergency Room Notice',
+      message: `Override Every Room TV Immediately With "${cleanTitle}"? This Sticky Safety Notice Covers Dimmed Screens And Normal Takeovers Until Staff Tap Clear Emergency Notice.`,
+      confirmLabel: 'Broadcast Emergency Notice',
+      destructive: true,
+    });
+    if (!ok) return;
+    setTakeoverBusy('emergency');
+    try {
+      const res = await commanderFetch('/api/commander/displays/takeover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          priority: 'emergency',
+          headline: cleanTitle,
+          subtext: cleanMessage,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Failed To Broadcast Emergency Notice') });
+      } else {
+        const td = apiData(json);
+        setActiveEmergency(td.active_emergency || td.emergency_notice || null);
+        setShowEmergencyForm(false);
+        setEmergencyDraft({ headline: '', message: '' });
+        broadcastChange('displays');
+        broadcastTvSignal(venueId, 'emergency', { active: true });
+        setToast({ type: 'success', text: `Emergency Room Notice Active: ${cleanTitle}` });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Broadcasting Emergency Notice' });
+    } finally {
+      setTakeoverBusy(null);
+    }
+  };
+
+  const handleClearEmergency = async () => {
+    if (!venueId || takeoverBusy) return;
+    setTakeoverBusy('clear_emergency');
+    try {
+      const res = await commanderFetch(
+        `/api/commander/displays/takeover?venue_id=${encodeURIComponent(venueId)}&emergency=1`,
+        { method: 'DELETE' }
+      );
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Failed To Clear Emergency Notice') });
+      } else {
+        setActiveEmergency(null);
+        broadcastChange('displays');
+        broadcastTvSignal(venueId, 'emergency', { cleared: true });
+        setToast({ type: 'success', text: 'Emergency Room Notice Cleared' });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Clearing Emergency Notice' });
+    } finally {
+      setTakeoverBusy(null);
+    }
+  };
+
+  const handleForceReloadTv = async (dev) => {
+    await handleUpdateDeviceConfig(
+      dev.device_id,
+      { force_reload: true },
+      `Force Reload Sent To ${dev.device_name || dev.device_id}`
+    );
+    broadcastTvSignal(venueId, 'force_reload', { device_id: dev.device_id });
+  };
+
+  const handleReloadOutdatedTvs = async () => {
+    const outdated = tvList.filter((d) => isTvVersionOutdated(d.config?.telemetry?.app_version, serverVersion));
+    if (outdated.length === 0 || reloadingOutdated) return;
+    setReloadingOutdated(true);
+    try {
+      let okCount = 0;
+      for (const dev of outdated) {
+        const res = await commanderFetch(`/api/commander/displays/${encodeURIComponent(dev.device_id)}/config`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ force_reload: true }),
+        });
+        const json = await res.json().catch(() => null);
+        if (res.ok && json?.success) okCount += 1;
+      }
+      broadcastChange('displays');
+      broadcastTvSignal(venueId, 'force_reload', { outdated: true });
+      setToast({
+        type: okCount === outdated.length ? 'success' : 'error',
+        text: `Reload Signal Sent To ${okCount} Of ${outdated.length} Outdated ${outdated.length === 1 ? 'TV' : 'TVs'}`,
+      });
+      await fetchData();
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Reloading Outdated TVs' });
+    } finally {
+      setReloadingOutdated(false);
     }
   };
 
@@ -420,6 +564,8 @@ export default function DisplayManagement() {
         setToast({ type: 'error', text: extractError(json, 'Failed To Update TV Assignment') });
       } else {
         setToast({ type: 'success', text: successText });
+        broadcastChange('displays');
+        broadcastTvSignal(venueId, updates.force_reload ? 'force_reload' : 'config', { device_id: deviceId });
         await fetchData();
       }
     } catch {
@@ -476,6 +622,7 @@ export default function DisplayManagement() {
         setSendState(prev => ({ ...prev, [key]: { status: 'sent', deviceName } }));
         setToast({ type: 'success', text: `${title} Sent To ${deviceName}` });
         broadcastChange('displays');
+        broadcastTvSignal(venueId, 'config', { device_id: deviceId, screen });
         fetchData();
       }
     } catch {
@@ -584,6 +731,7 @@ export default function DisplayManagement() {
   const onlineCount = devices.filter(d => d.is_online).length;
   const offlineCount = devices.length - onlineCount;
   const tvList = devices.filter(isTvDevice);
+  const outdatedTvCount = tvList.filter(d => isTvVersionOutdated(d.config?.telemetry?.app_version, serverVersion)).length;
   const canResetTvs = !staffRole || MANAGER_ROLES.includes(staffRole);
   const formatSeen = (iso) => {
     const t = iso ? new Date(iso) : null;
@@ -652,7 +800,38 @@ export default function DisplayManagement() {
         {/* Room-Wide TV Takeover & Fleet Control */}
         <div className="px-4 pb-4">
           <details className="cmd-hub-group bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3">
-            <summary className="cursor-pointer font-bold text-[#F2F7FF]">Room-Wide TV Controls {activeTakeover?.id && <span className="text-[#86DAFF]">· Takeover Active</span>}</summary>
+            <summary className="cursor-pointer font-bold text-[#F2F7FF]">Room-Wide TV Controls {activeEmergency?.id && <span className="text-[#EF4444]">· Emergency Notice Active</span>} {activeTakeover?.id && <span className="text-[#86DAFF]">· Takeover Active</span>}</summary>
+            {activeEmergency?.id && (
+              <div
+                role="alert"
+                data-testid="active-emergency-banner"
+                className="rounded-xl border-2 border-[#EF4444] bg-[#2A0A0A] p-3.5 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <ShieldAlert className="w-5 h-5 text-[#EF4444] shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <p className="text-sm font-black text-[#FFFFFF]">
+                      Emergency Notice Live: {activeEmergency.headline || activeEmergency.title}
+                    </p>
+                    {(activeEmergency.message || activeEmergency.subtext) && (
+                      <p className="text-xs text-[#F2F7FF] mt-0.5">
+                        {activeEmergency.message || activeEmergency.subtext}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <SatinButton
+                  variant="danger"
+                  size="sm"
+                  disabled={Boolean(takeoverBusy)}
+                  onClick={handleClearEmergency}
+                  className="min-h-[44px] px-4 text-xs font-bold flex items-center gap-1.5"
+                >
+                  <XCircle className="w-4 h-4" aria-hidden="true" />
+                  {takeoverBusy === 'clear_emergency' ? 'Clearing...' : 'Clear Emergency Notice'}
+                </SatinButton>
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-lg bg-[#132A42] border border-[#22D3EE]/40 flex items-center justify-center shrink-0">
@@ -841,6 +1020,80 @@ export default function DisplayManagement() {
 
             <div className="pt-2 border-t border-[#445E77]/40 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-[#9FB3C8] max-w-md">
+                  Sticky High-Contrast Safety Override Shown Above All Dimmed Screens And Takeovers Until Cleared.
+                </p>
+                <SatinButton
+                  variant="danger"
+                  size="sm"
+                  disabled={Boolean(takeoverBusy) || !venueId}
+                  onClick={() => setShowEmergencyForm(v => !v)}
+                  className="min-h-[44px] px-3.5 text-xs font-bold flex items-center gap-1.5"
+                >
+                  <ShieldAlert className="w-4 h-4" aria-hidden="true" />
+                  Emergency Room Notice
+                </SatinButton>
+              </div>
+              {showEmergencyForm && (
+                <form
+                  onSubmit={handleBroadcastEmergency}
+                  aria-label="Emergency Room Notice Form"
+                  className="bg-[#2A0A0A]/80 rounded-xl border border-[#EF4444]/60 p-3 space-y-2.5"
+                >
+                  <div>
+                    <label htmlFor="emergency-notice-title" className="block text-xs font-semibold text-[#F2F7FF] mb-1">
+                      Emergency Notice Title
+                    </label>
+                    <input
+                      id="emergency-notice-title"
+                      type="text"
+                      maxLength={120}
+                      value={emergencyDraft.headline}
+                      onChange={e => setEmergencyDraft(p => ({ ...p, headline: e.target.value }))}
+                      placeholder="Severe Weather Shelter Advisory"
+                      className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#EF4444]/50 text-xs text-[#FFFFFF]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="emergency-notice-message" className="block text-xs font-semibold text-[#F2F7FF] mb-1">
+                      Instructions For Players &amp; Staff
+                    </label>
+                    <input
+                      id="emergency-notice-message"
+                      type="text"
+                      maxLength={400}
+                      value={emergencyDraft.message}
+                      onChange={e => setEmergencyDraft(p => ({ ...p, message: e.target.value }))}
+                      placeholder="Please Pause Action And Follow Floor Staff To Designated Safe Areas."
+                      className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#EF4444]/50 text-xs text-[#FFFFFF]"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setShowEmergencyForm(false)}
+                      className="min-h-[44px] px-3.5 text-xs font-semibold"
+                    >
+                      Cancel
+                    </SatinButton>
+                    <SatinButton
+                      type="submit"
+                      variant="danger"
+                      size="sm"
+                      disabled={Boolean(takeoverBusy)}
+                      className="min-h-[44px] px-4 text-xs font-bold flex items-center gap-1.5"
+                    >
+                      <ShieldAlert className="w-4 h-4" aria-hidden="true" />
+                      {takeoverBusy === 'emergency' ? 'Broadcasting...' : 'Broadcast Emergency Notice'}
+                    </SatinButton>
+                  </div>
+                </form>
+              )}
+            </div>
+
+            <div className="pt-2 border-t border-[#445E77]/40 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-[#9FB3C8] max-w-md">Clears Any Takeover And Returns Every Paired TV To Its Standard Screen. Owners And Managers.</p>
                 <button
                   type="button"
@@ -886,7 +1139,18 @@ export default function DisplayManagement() {
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                disabled={outdatedTvCount === 0 || reloadingOutdated || !venueId}
+                title={outdatedTvCount === 0 ? 'All Paired TVs Are Running The Current Build' : `Reload ${outdatedTvCount} Outdated TVs`}
+                onClick={handleReloadOutdatedTvs}
+                className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <RotateCw className={`w-3.5 h-3.5 ${reloadingOutdated ? 'animate-spin' : ''}`} aria-hidden="true" />
+                Reload Outdated TVs{outdatedTvCount > 0 ? ` (${outdatedTvCount})` : ''}
+              </SatinButton>
               <button
                 onClick={() => fetchData()}
                 className="px-2.5 py-1.5 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
@@ -1019,6 +1283,11 @@ export default function DisplayManagement() {
                 const screens = asArray(dev.rotation_screens);
                 const mode = dev.display_mode || 'rotation';
                 const devicePath = isTv && buildScreenUrl(mode === 'rotation' ? (screens[0] || 'waitlist') : mode, dev.device_id, venueId, dev.clock_tournament_id);
+                const telemetry = dev.config?.telemetry && typeof dev.config.telemetry === 'object' ? dev.config.telemetry : null;
+                const verState = tvVersionStatus(telemetry?.app_version, serverVersion);
+                const tvOrient = String(dev.config?.orientation || telemetry?.orientation || 'landscape').toLowerCase() === 'portrait' ? 'portrait' : 'landscape';
+                const audioChimesOn = dev.config?.audio_chimes === true;
+                const voiceCalloutsOn = dev.config?.voice_callouts === true;
                 return (
                   <div key={dev.device_id} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1028,17 +1297,54 @@ export default function DisplayManagement() {
                           aria-label={dev.is_online ? 'Online' : 'Offline'}
                         />
                         <div className="min-w-0">
-                          <p className="text-sm font-bold text-white truncate">{dev.device_name || dev.device_id}</p>
-                          <p className="text-xs text-[#BDD0E2] flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-bold text-white truncate">{dev.device_name || dev.device_id}</p>
+                            {isTv && verState === 'current' && (
+                              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/45 text-[#5AA9FF]">
+                                Current
+                              </span>
+                            )}
+                            {isTv && verState === 'outdated' && (
+                              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#EF4444]">
+                                Update Available
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-[#BDD0E2] flex flex-wrap items-center gap-1.5">
                             {dev.is_online
                               ? <><Wifi className="w-3.5 h-3.5 text-[#5AA9FF]" /> Online</>
                               : <><WifiOff className="w-3.5 h-3.5 text-[#EF4444]" /> <span className="text-[#EF4444] font-semibold">{formatSeen(dev.last_heartbeat) ? `Offline Since ${formatSeen(dev.last_heartbeat)}` : 'Offline: Never Connected'}</span></>}
                             <span>&middot;</span>
                             <span className="font-mono">{dev.device_id}</span>
+                            {telemetry?.viewport && (
+                              <>
+                                <span>&middot;</span>
+                                <span className="font-mono text-[#86DAFF]">{telemetry.viewport}</span>
+                              </>
+                            )}
+                            {(dev.reported_screen || dev.display_mode) && (
+                              <>
+                                <span>&middot;</span>
+                                <span className="text-[#9FB3C8]">Route: {modeLabel(dev.reported_screen || dev.display_mode)}</span>
+                              </>
+                            )}
                           </p>
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
+                        {isTv && (
+                          <SatinButton
+                            variant="secondary"
+                            size="sm"
+                            disabled={isBusy}
+                            onClick={() => handleForceReloadTv(dev)}
+                            aria-label={`Force Reload ${dev.device_name || dev.device_id}`}
+                            className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+                          >
+                            <RotateCw className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
+                            Force Reload
+                          </SatinButton>
+                        )}
                         {devicePath && <button type="button" className="px-3 py-2 rounded-lg border border-[#445E77] text-xs font-semibold text-[#F2F7FF]" onClick={() => copyUrl(getBaseUrl() + devicePath)} aria-label={`Copy Device Link For ${dev.device_name || dev.device_id}`}>Copy Device Link</button>}
                         <select
                           aria-label={`Assign Display Mode For ${dev.device_name || dev.device_id}`}
@@ -1115,6 +1421,57 @@ export default function DisplayManagement() {
                       );
                     })()}
 
+                    {isTv && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#445E77]/40">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs text-[#BDD0E2] inline-flex items-center gap-1">
+                            <Smartphone className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
+                            Orientation:
+                          </span>
+                          <SatinChip
+                            selected={tvOrient === 'landscape'}
+                            disabled={isBusy}
+                            onClick={() => handleUpdateDeviceConfig(dev.device_id, { orientation: 'landscape' }, `${dev.device_name || 'TV'} Set To Landscape 16:9`)}
+                            aria-label={`Set ${dev.device_name || dev.device_id} To Landscape 16:9`}
+                            className="min-h-[44px] px-3 text-xs font-semibold"
+                          >
+                            Landscape 16:9
+                          </SatinChip>
+                          <SatinChip
+                            selected={tvOrient === 'portrait'}
+                            disabled={isBusy}
+                            onClick={() => handleUpdateDeviceConfig(dev.device_id, { orientation: 'portrait' }, `${dev.device_name || 'TV'} Set To Portrait 9:16`)}
+                            aria-label={`Set ${dev.device_name || dev.device_id} To Portrait 9:16`}
+                            className="min-h-[44px] px-3 text-xs font-semibold"
+                          >
+                            Portrait 9:16
+                          </SatinChip>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <SatinChip
+                            selected={audioChimesOn}
+                            disabled={isBusy}
+                            onClick={() => handleUpdateDeviceConfig(dev.device_id, { audio_chimes: !audioChimesOn }, `${dev.device_name || 'TV'} Audio Chimes ${!audioChimesOn ? 'Enabled' : 'Disabled'}`)}
+                            aria-label={`Toggle Audio Chimes For ${dev.device_name || dev.device_id}`}
+                            className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                          >
+                            {audioChimesOn ? <Volume2 className="w-3.5 h-3.5" aria-hidden="true" /> : <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />}
+                            Audio Chimes
+                          </SatinChip>
+                          <SatinChip
+                            selected={voiceCalloutsOn}
+                            disabled={isBusy}
+                            onClick={() => handleUpdateDeviceConfig(dev.device_id, { voice_callouts: !voiceCalloutsOn }, `${dev.device_name || 'TV'} Voice Callouts ${!voiceCalloutsOn ? 'Enabled' : 'Disabled'}`)}
+                            aria-label={`Toggle Voice Callouts For ${dev.device_name || dev.device_id}`}
+                            className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                          >
+                            {voiceCalloutsOn ? <Volume2 className="w-3.5 h-3.5" aria-hidden="true" /> : <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />}
+                            Voice Callouts
+                          </SatinChip>
+                        </div>
+                      </div>
+                    )}
+
                     {isTv && <TvScheduleEditor device={dev} timeZone={timeZone} disabled={isBusy} onSave={patchDeviceQuiet} />}
                   </div>
                 );
@@ -1140,6 +1497,7 @@ export default function DisplayManagement() {
             onOpen={openDisplay}
             color="#1981EC"
           />
+          <WaitlistThemeSwatchPreview venueId={venueId} />
         </div>
 
         </>}
@@ -1502,6 +1860,12 @@ export default function DisplayManagement() {
             />
           </div>
         </div>
+
+        {/* Custom Venue Flyer, F&B Special & Sponsor Ad Slides */}
+        <TvSlidesManager venueId={venueId} onToast={setToast} />
+
+        {/* Public Website Embed Widget & Promo Links */}
+        <PublicEmbedSnippetCard venueId={venueId} origin={getBaseUrl()} copied={copied} onCopy={copyUrl} />
         </>}
       </div>
       <ConfirmDialog />

@@ -235,3 +235,40 @@
   background: rgba(0, 0, 0, .85);
   pointer-events: none;
 }
+
+/* Sticky Emergency Room Notice: sits above both dim veil (88) and timed takeovers (90). */
+.cmd-tv-emergency {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+}
+
+/* Portrait (9:16 vertical) Wall TV layout mode (e.g. 1080x1920):
+   Switches multi-column landscape boards to vertical stacked multi-row panels
+   with >= 18px typography and zero horizontal overflow. */
+.cmd-tv-portrait {
+  width: 100%;
+  max-width: 100vw;
+  overflow-x: hidden;
+}
+.cmd-tv-portrait .cmd-tv-grid {
+  grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-rows: none !important;
+  grid-auto-rows: minmax(0, 1fr);
+}
+.cmd-tv-portrait .cmd-tv-split-row {
+  flex-direction: column !important;
+}
+.cmd-tv-portrait .cmd-tv-side-rail {
+  width: auto !important;
+  max-width: 100% !important;
+  margin-left: 0.75rem !important;
+}
+.cmd-tv-portrait .cmd-tv-header-stack {
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  gap: 12px !important;
+}
+.cmd-tv-portrait .cmd-tv-dealer-grid {
+  grid-template-columns: minmax(0, 1fr) !important;
+}

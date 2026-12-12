@@ -17,6 +17,7 @@ import { isSameVenue } from '../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 import { DISPLAY_SCREENS } from '../../../src/lib/commander/displayRegistration';
+import { sanitizeTvTelemetry } from '../../../src/lib/commander/displayPrefs';
 
 let _supabase = null;
 function getSupabase() {
@@ -100,7 +101,7 @@ export default async function handler(req, res) {
               if (!DISPLAY_SCREENS.includes(body.screen)) return res.status(400).json({ success: false, error: 'Invalid Display Screen' });
               const eventId = body.tournament_id ?? null;
               if (eventId !== null) {
-                  if (!['clock', 'combined'].includes(body.screen) || typeof eventId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(eventId)) {
+                  if (!['clock', 'combined', 'stream_overlay'].includes(body.screen) || typeof eventId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(eventId)) {
                       return res.status(400).json({ success: false, error: 'Invalid Clock Event' });
                   }
                   const { data: event, error } = await getSupabase().from('commander_tournaments')
@@ -113,6 +114,37 @@ export default async function handler(req, res) {
               observation.reported_at = now;
           }
 
+          const telemetry = sanitizeTvTelemetry({
+              app_version: body.app_version,
+              viewport: body.viewport,
+              orientation: body.orientation,
+              screen: body.screen,
+          }, now);
+
+          let configPatch = {};
+          if (telemetry) {
+              const { data: currentRow, error: readErr } = await getSupabase()
+                  .from('commander_table_displays')
+                  .select('config')
+                  .eq('device_id', deviceId)
+                  .eq('venue_id', venue_id)
+                  .maybeSingle();
+              if (readErr) {
+                  console.warn('Heartbeat config read error:', readErr.message);
+                  return res.status(500).json({ success: false, error: 'Failed To Record Heartbeat' });
+              }
+              if (!currentRow) {
+                  return res.status(404).json({ success: false, error: 'Device Not Registered' });
+              }
+              const baseCfg = currentRow.config && typeof currentRow.config === 'object' && !Array.isArray(currentRow.config)
+                  ? currentRow.config
+                  : {};
+              const nextCfg = { ...baseCfg, telemetry };
+              if (JSON.stringify(nextCfg).length <= 4000) {
+                  configPatch = { config: nextCfg };
+              }
+          }
+
           // 2026-07-25 audit fix: UPDATE only - never create rows from an
           // unauthenticated heartbeat. Unregistered devices get a 404.
           const { data: updated, error } = await getSupabase()
@@ -121,6 +153,7 @@ export default async function handler(req, res) {
                   is_online: true,
                   last_heartbeat: now,
                   ...observation,
+                  ...configPatch,
               })
               .eq('device_id', deviceId)
               .eq('venue_id', venue_id)

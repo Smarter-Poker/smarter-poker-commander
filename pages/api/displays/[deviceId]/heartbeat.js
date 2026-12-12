@@ -16,6 +16,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
 import { isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { sanitizeTvTelemetry } from '../../../../src/lib/commander/displayPrefs';
 
 let _supabase = null;
 function getSupabase() {
@@ -43,7 +44,8 @@ export default async function handler(req, res) {
     }
 
     const { deviceId } = req.query;
-    const { venue_id } = (req.body && typeof req.body === 'object') ? req.body : {};
+    const body = (req.body && typeof req.body === 'object') ? req.body : {};
+    const { venue_id } = body;
 
     // 2026-07-28 audit fix: bound and validate every input.
     if (!deviceId || typeof deviceId !== 'string' || deviceId.length > 128) {
@@ -86,11 +88,49 @@ export default async function handler(req, res) {
       // Update heartbeat. UPDATE only - never creates rows - and scoped to the
       // caller's venue so a device_id cannot be used against another club's row.
       const now = new Date().toISOString();
+      const telemetry = sanitizeTvTelemetry({
+        app_version: body.app_version,
+        viewport: body.viewport,
+        orientation: body.orientation,
+        screen: body.screen,
+      }, now);
+
+      let configPatch = {};
+      if (telemetry) {
+        const { data: currentRow, error: readErr } = await getSupabase()
+          .from('commander_table_displays')
+          .select('config')
+          .eq('device_id', deviceId)
+          .eq('venue_id', venueId)
+          .maybeSingle();
+        if (readErr) {
+          console.warn('Device heartbeat config read error:', readErr.message || readErr);
+          return res.status(500).json({
+            success: false,
+            error: { code: 'SERVER_ERROR', message: 'Heartbeat Failed' }
+          });
+        }
+        if (!currentRow) {
+          return res.status(404).json({
+            success: false,
+            error: { code: 'NOT_FOUND', message: 'Display Not Registered' }
+          });
+        }
+        const baseCfg = currentRow.config && typeof currentRow.config === 'object' && !Array.isArray(currentRow.config)
+          ? currentRow.config
+          : {};
+        const nextCfg = { ...baseCfg, telemetry };
+        if (JSON.stringify(nextCfg).length <= 4000) {
+          configPatch = { config: nextCfg };
+        }
+      }
+
       const { data: display, error } = await getSupabase()
         .from('commander_table_displays')
         .update({
           is_online: true,
-          last_heartbeat: now
+          last_heartbeat: now,
+          ...configPatch,
         })
         .eq('device_id', deviceId)
         .eq('venue_id', venueId)
