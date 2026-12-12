@@ -36,6 +36,7 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
+import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -220,6 +221,7 @@ export default function StaffSchedule() {
   // Copy Previous Week modal state
   const [showCopyConfirm, setShowCopyConfirm] = useState(false);
   const [copyingWeek, setCopyingWeek] = useState(false);
+  const copyingWeekRef = useRef(false);
 
   // Coverage targets state (persisted per venue in localStorage)
   const [coverageTargets, setCoverageTargets] = useState(DEFAULT_COVERAGE_TARGETS);
@@ -228,6 +230,7 @@ export default function StaffSchedule() {
   // Broadcast modal state
   const [showBroadcastModal, setShowBroadcastModal] = useState(false);
   const [broadcasting, setBroadcasting] = useState(false);
+  const broadcastingRef = useRef(false);
   const [broadcastResult, setBroadcastResult] = useState(null);
 
   // Single authoritative toast state & timer (SC-P0-7)
@@ -411,8 +414,9 @@ export default function StaffSchedule() {
 
   // Copy Previous Week (SC-P1-1)
   const handleCopyPreviousWeek = async () => {
-    if (!weekStart || !venueId) return;
+    if (!weekStart || !venueId || copyingWeekRef.current) return;
     const prevWeekStart = addDaysToKey(weekStart, -7);
+    copyingWeekRef.current = true;
     setCopyingWeek(true);
     try {
       const res = await commanderFetch('/api/commander/schedule/shifts', {
@@ -442,12 +446,15 @@ export default function StaffSchedule() {
     } catch {
       showToast('Network Error. Please Try Again.', 'error');
     } finally {
+      copyingWeekRef.current = false;
       setCopyingWeek(false);
     }
   };
 
   // Broadcast schedule
   const broadcastSchedule = async (channel) => {
+    if (broadcastingRef.current) return;
+    broadcastingRef.current = true;
     setBroadcasting(true);
     setBroadcastResult(null);
     try {
@@ -467,6 +474,7 @@ export default function StaffSchedule() {
     } catch {
       showToast('Network Error. Please Try Again.', 'error');
     } finally {
+      broadcastingRef.current = false;
       setBroadcasting(false);
     }
   };
@@ -1041,43 +1049,53 @@ export default function StaffSchedule() {
         )}
 
         {/* Copy Previous Week Confirm Modal */}
-        {showCopyConfirm && (
-          <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={() => setShowCopyConfirm(false)}>
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="copy-week-title"
-              className="cmd-panel w-full max-w-md p-5 space-y-4"
-              onClick={(e) => e.stopPropagation()}
+        <SatinDialog
+          id="schedule-copy-week"
+          open={showCopyConfirm}
+          labelledBy="copy-week-title"
+          maxWidth="max-w-md"
+          className="p-5 space-y-4"
+          onDismiss={() => { if (!copyingWeek) setShowCopyConfirm(false); }}
+          disableEscape={copyingWeek}
+        >
+          <div className="flex items-center justify-between">
+            <h2 id="copy-week-title" className="text-lg font-bold text-white flex items-center gap-2">
+              <Copy className="w-5 h-5 text-[#F2F7FF]" />
+              Copy Previous Week
+            </h2>
+            <SatinButton
+              tone="neutral"
+              icon
+              onClick={() => setShowCopyConfirm(false)}
+              disabled={copyingWeek}
+              aria-label="Close Dialog"
+              className="p-2 text-[#BDD0E2] hover:text-white"
             >
-              <div className="flex items-center justify-between">
-                <h2 id="copy-week-title" className="text-lg font-bold text-white flex items-center gap-2">
-                  <Copy className="w-5 h-5 text-[#F2F7FF]" />
-                  Copy Previous Week
-                </h2>
-                <button type="button" onClick={() => setShowCopyConfirm(false)} aria-label="Close Dialog" className="p-2 text-[#BDD0E2] hover:text-white">
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-              <p className="text-sm text-[#BDD0E2]">
-                Copy All Scheduled Shifts From <strong className="text-white">{prevWeekLabel}</strong> Into <strong className="text-white">{weekLabel}</strong>? Duplicate Shifts Already On This Week Will Be Skipped Automatically.
-              </p>
-              <div className="flex gap-3">
-                <button type="button" onClick={() => setShowCopyConfirm(false)} className="flex-1 h-11 cmd-btn cmd-btn-secondary">
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={copyingWeek}
-                  onClick={handleCopyPreviousWeek}
-                  className="flex-1 h-11 cmd-btn cmd-btn-primary disabled:opacity-50"
-                >
-                  {copyingWeek ? 'Copying...' : 'Copy Shifts'}
-                </button>
-              </div>
-            </div>
+              <X className="w-5 h-5" />
+            </SatinButton>
           </div>
-        )}
+          <p className="text-sm text-[#BDD0E2]">
+            Copy All Scheduled Shifts From <strong className="text-white">{prevWeekLabel}</strong> Into <strong className="text-white">{weekLabel}</strong>? Duplicate Shifts Already On This Week Will Be Skipped Automatically.
+          </p>
+          <div className="flex gap-3">
+            <SatinButton
+              tone="neutral"
+              onClick={() => setShowCopyConfirm(false)}
+              disabled={copyingWeek}
+              className="flex-1 h-11"
+            >
+              Cancel
+            </SatinButton>
+            <SatinButton
+              tone="primary"
+              disabled={copyingWeek}
+              onClick={handleCopyPreviousWeek}
+              className="flex-1 h-11 disabled:opacity-50"
+            >
+              {copyingWeek ? 'Copying...' : 'Copy Shifts'}
+            </SatinButton>
+          </div>
+        </SatinDialog>
 
         {/* Broadcast Modal with Contact Readiness Preview */}
         {showBroadcastModal && (
@@ -1138,14 +1156,9 @@ function ShiftModal({
   const [endTime, setEndTime] = useState(shift?.end_time ? shift.end_time.slice(0, 5) : '22:00');
   const [notes, setNotes] = useState(shift?.notes || '');
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [formError, setFormError] = useState('');
-
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
 
   const selectedStaff = allStaff.find((s) => String(s.id) === String(staffId));
   const hours = shiftHours(startTime, endTime);
@@ -1164,6 +1177,7 @@ function ShiftModal({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (savingRef.current) return;
     setFormError('');
     if (!staffId || !date || !startTime || !endTime) return;
     if (overlappingShift) {
@@ -1172,34 +1186,45 @@ function ShiftModal({
       );
       return;
     }
+    savingRef.current = true;
     setSaving(true);
-    const payload = {
-      staff_id: staffId,
-      staff_name: selectedStaff?.display_name || shift?.staff_name || '',
-      staff_role: selectedStaff?.role || shift?.staff_role || 'staff',
-      shift_date: date,
-      start_time: startTime,
-      end_time: endTime,
-      notes: notes.trim() || null,
-    };
-    const res = isEditing ? await onUpdate(shift.id, payload) : await onCreate(payload);
-    if (res && !res.success) {
-      setFormError(res.error || 'Failed To Save Shift');
+    try {
+      const payload = {
+        staff_id: staffId,
+        staff_name: selectedStaff?.display_name || shift?.staff_name || '',
+        staff_role: selectedStaff?.role || shift?.staff_role || 'staff',
+        shift_date: date,
+        start_time: startTime,
+        end_time: endTime,
+        notes: notes.trim() || null,
+      };
+      const res = isEditing ? await onUpdate(shift.id, payload) : await onCreate(payload);
+      if (res && !res.success) {
+        setFormError(res.error || 'Failed To Save Shift');
+      }
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
-    setSaving(false);
   };
 
   const handleConfirmDelete = async () => {
+    if (savingRef.current) return;
     if (!confirmDelete) {
       setConfirmDelete(true);
       return;
     }
+    savingRef.current = true;
     setSaving(true);
-    const res = await onDelete(shift.id);
-    if (res && !res.success) {
-      setFormError(res.error || 'Failed To Delete Shift');
+    try {
+      const res = await onDelete(shift.id);
+      if (res && !res.success) {
+        setFormError(res.error || 'Failed To Delete Shift');
+      }
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
-    setSaving(false);
   };
 
   const presets = [
@@ -1211,184 +1236,194 @@ function ShiftModal({
   ];
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="shift-modal-title"
-        className="cmd-panel w-full max-w-md max-h-[90vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
-          <h2 id="shift-modal-title" className="text-lg font-bold text-white flex items-center gap-2">
-            {isEditing ? <Edit2 className="w-5 h-5 text-[#F2F7FF]" /> : <Plus className="w-5 h-5 text-[#F2F7FF]" />}
-            {isEditing ? 'Edit Shift' : 'Add Shift'}
-          </h2>
-          <button type="button" onClick={onClose} aria-label="Close Shift Dialog" className="p-2 text-[#BDD0E2] hover:text-white">
-            <X className="w-5 h-5" />
-          </button>
+    <SatinDialog
+      id="schedule-shift-form"
+      open
+      labelledBy="shift-modal-title"
+      maxWidth="max-w-md"
+      className="max-h-[90vh] overflow-y-auto"
+      onDismiss={() => { if (!saving) onClose(); }}
+      disableEscape={saving}
+    >
+      <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
+        <h2 id="shift-modal-title" className="text-lg font-bold text-white flex items-center gap-2">
+          {isEditing ? <Edit2 className="w-5 h-5 text-[#F2F7FF]" /> : <Plus className="w-5 h-5 text-[#F2F7FF]" />}
+          {isEditing ? 'Edit Shift' : 'Add Shift'}
+        </h2>
+        <SatinButton
+          tone="neutral"
+          icon
+          onClick={onClose}
+          disabled={saving}
+          aria-label="Close Shift Dialog"
+          className="p-2 text-[#BDD0E2] hover:text-white"
+        >
+          <X className="w-5 h-5" />
+        </SatinButton>
+      </div>
+
+      <form onSubmit={handleSubmit} className="p-4 space-y-4">
+        {formError && (
+          <div role="alert" className="p-3 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/40 text-xs text-[#FCA5A5]">
+            {formError}
+          </div>
+        )}
+
+        {overlappingShift && !formError && (
+          <div role="alert" className="p-3 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/40 text-xs text-[#FCA5A5] flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" />
+            <span>
+              Conflicts With Existing Shift ({formatTime12(overlappingShift.start_time)} - {formatTime12(overlappingShift.end_time)})
+            </span>
+          </div>
+        )}
+
+        {/* Employee Picker */}
+        <div>
+          <label htmlFor="shift-employee-select" className="block text-sm font-semibold text-white mb-1">Employee</label>
+          <select
+            id="shift-employee-select"
+            value={staffId}
+            onChange={(e) => setStaffId(e.target.value)}
+            className="cmd-input w-full h-11 px-3 text-sm"
+            required
+          >
+            <option value="">Select Employee...</option>
+            {allStaff.map((s) => (
+              <option key={s.id} value={s.id}>
+                {titleCase(s.display_name || 'Staff')} - {formatRoleLabel(s.role)}
+              </option>
+            ))}
+          </select>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-4 space-y-4">
-          {formError && (
-            <div role="alert" className="p-3 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/40 text-xs text-[#FCA5A5]">
-              {formError}
-            </div>
-          )}
-
-          {overlappingShift && !formError && (
-            <div role="alert" className="p-3 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/40 text-xs text-[#FCA5A5] flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" />
-              <span>
-                Conflicts With Existing Shift ({formatTime12(overlappingShift.start_time)} - {formatTime12(overlappingShift.end_time)})
-              </span>
-            </div>
-          )}
-
-          {/* Employee Picker */}
-          <div>
-            <label className="block text-sm font-semibold text-white mb-1">Employee</label>
-            <select
-              value={staffId}
-              onChange={(e) => setStaffId(e.target.value)}
-              className="cmd-input w-full h-11 px-3 text-sm"
-              required
-            >
-              <option value="">Select Employee...</option>
-              {allStaff.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {titleCase(s.display_name || 'Staff')} - {formatRoleLabel(s.role)}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Date Picker */}
-          <div>
-            <label className="block text-sm font-semibold text-white mb-1">Day</label>
-            <div className="grid grid-cols-7 gap-1">
-              {weekDays.map((day) => (
-                <button
+        {/* Date Picker */}
+        <div>
+          <span className="block text-sm font-semibold text-white mb-1">Day</span>
+          <div className="grid grid-cols-7 gap-1">
+            {weekDays.map((day) => {
+              const selected = date === day.date;
+              return (
+                <SatinButton
                   key={day.date}
-                  type="button"
+                  tone={selected ? 'primary' : 'neutral'}
+                  aria-pressed={selected}
                   onClick={() => setDate(day.date)}
-                  className={`py-2 rounded-lg text-xs font-semibold text-center border transition-colors ${
-                    date === day.date
-                      ? 'bg-[#0C55C0] border-[#1054AE] text-white'
+                  className={`py-2 px-1 rounded-lg text-xs font-semibold text-center flex-col gap-0 ${
+                    selected
+                      ? 'text-white'
                       : day.isToday
-                        ? 'bg-[#0C55C0]/15 border-[#1054AE]/40 text-[#F2F7FF]'
-                        : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                        ? 'text-[#F2F7FF]'
+                        : 'text-[#BDD0E2]'
                   }`}
                 >
                   <div>{day.label}</div>
                   <div className="text-sm font-extrabold">{day.dayNum}</div>
-                </button>
-              ))}
-            </div>
+                </SatinButton>
+              );
+            })}
           </div>
+        </div>
 
-          {/* Quick Presets */}
+        {/* Quick Presets */}
+        <div>
+          <span className="block text-sm font-semibold text-white mb-1">Quick Presets</span>
+          <div className="flex flex-wrap gap-1.5">
+            {presets.map((p) => {
+              const active = startTime === p.start && endTime === p.end;
+              return (
+                <SatinChip
+                  key={p.label}
+                  active={active}
+                  onClick={() => { setStartTime(p.start); setEndTime(p.end); setFormError(''); }}
+                  className="px-3 py-1.5 text-xs font-semibold"
+                >
+                  {p.label}
+                </SatinChip>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Time Pickers */}
+        <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-sm font-semibold text-white mb-1">Quick Presets</label>
-            <div className="flex flex-wrap gap-1.5">
-              {presets.map((p) => {
-                const active = startTime === p.start && endTime === p.end;
-                return (
-                  <button
-                    key={p.label}
-                    type="button"
-                    onClick={() => { setStartTime(p.start); setEndTime(p.end); setFormError(''); }}
-                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
-                      active
-                        ? 'bg-[#0C55C0] border-[#1054AE] text-white'
-                        : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:text-white'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Time Pickers */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Start Time</label>
-              <input
-                type="time"
-                value={startTime}
-                onChange={(e) => { setStartTime(e.target.value); setFormError(''); }}
-                className="cmd-input w-full h-11 px-3 text-sm"
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">End Time</label>
-              <input
-                type="time"
-                value={endTime}
-                onChange={(e) => { setEndTime(e.target.value); setFormError(''); }}
-                className="cmd-input w-full h-11 px-3 text-sm"
-                required
-              />
-            </div>
-          </div>
-
-          {hours > 0 && (
-            <p className="text-xs text-[#F2F7FF] text-center flex items-center justify-center gap-1.5 font-semibold">
-              <Clock className="w-3.5 h-3.5" />
-              <span>{hours} Hours</span>
-            </p>
-          )}
-
-          {/* Notes */}
-          <div>
-            <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Notes (Optional)</label>
+            <label htmlFor="shift-start-time" className="block text-xs font-semibold text-[#BDD0E2] mb-1">Start Time</label>
             <input
-              type="text"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="e.g., Training Shift, Cover For Main Game..."
-              className="cmd-input w-full h-10 px-3 text-sm"
+              id="shift-start-time"
+              type="time"
+              value={startTime}
+              onChange={(e) => { setStartTime(e.target.value); setFormError(''); }}
+              className="cmd-input w-full h-11 px-3 text-sm"
+              required
             />
           </div>
-
-          {/* Delete Shift (Edit mode only, with confirmation step) */}
-          {isEditing && (
-            <div className="pt-2 border-t border-[#445E77]">
-              <button
-                type="button"
-                disabled={saving}
-                onClick={handleConfirmDelete}
-                className={`w-full h-10 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
-                  confirmDelete
-                    ? 'bg-[#EF4444] text-white'
-                    : 'bg-[#EF4444]/10 border border-[#EF4444]/40 text-[#FCA5A5] hover:bg-[#EF4444]/20'
-                }`}
-              >
-                <Trash2 className="w-4 h-4" />
-                <span>{confirmDelete ? 'Tap Again To Confirm Delete Shift' : 'Delete Shift'}</span>
-              </button>
-            </div>
-          )}
-
-          {/* Submit */}
-          <div className="flex gap-3 pt-1">
-            <button type="button" onClick={onClose} className="flex-1 h-11 cmd-btn cmd-btn-secondary">
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving || !staffId || !date || Boolean(overlappingShift)}
-              className="flex-1 h-11 cmd-btn cmd-btn-primary disabled:opacity-50"
-            >
-              {saving ? 'Saving...' : isEditing ? 'Save Shift' : 'Add Shift'}
-            </button>
+          <div>
+            <label htmlFor="shift-end-time" className="block text-xs font-semibold text-[#BDD0E2] mb-1">End Time</label>
+            <input
+              id="shift-end-time"
+              type="time"
+              value={endTime}
+              onChange={(e) => { setEndTime(e.target.value); setFormError(''); }}
+              className="cmd-input w-full h-11 px-3 text-sm"
+              required
+            />
           </div>
-        </form>
-      </div>
-    </div>
+        </div>
+
+        {hours > 0 && (
+          <p className="text-xs text-[#F2F7FF] text-center flex items-center justify-center gap-1.5 font-semibold">
+            <Clock className="w-3.5 h-3.5" />
+            <span>{hours} Hours</span>
+          </p>
+        )}
+
+        {/* Notes */}
+        <div>
+          <label htmlFor="shift-notes" className="block text-xs font-semibold text-[#BDD0E2] mb-1">Notes (Optional)</label>
+          <input
+            id="shift-notes"
+            type="text"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="e.g., Training Shift, Cover For Main Game..."
+            className="cmd-input w-full h-10 px-3 text-sm"
+          />
+        </div>
+
+        {/* Delete Shift (Edit mode only, with confirmation step) */}
+        {isEditing && (
+          <div className="pt-2 border-t border-[#445E77]">
+            <SatinButton
+              tone="danger"
+              disabled={saving}
+              onClick={handleConfirmDelete}
+              className={`w-full h-10 text-xs font-semibold flex items-center justify-center gap-1.5 ${
+                confirmDelete ? 'ring-2 ring-[#EF4444]' : ''
+              }`}
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>{confirmDelete ? 'Tap Again To Confirm Delete Shift' : 'Delete Shift'}</span>
+            </SatinButton>
+          </div>
+        )}
+
+        {/* Submit */}
+        <div className="flex gap-3 pt-1">
+          <SatinButton tone="neutral" onClick={onClose} disabled={saving} className="flex-1 h-11">
+            Cancel
+          </SatinButton>
+          <SatinButton
+            type="submit"
+            tone="primary"
+            disabled={saving || !staffId || !date || Boolean(overlappingShift)}
+            className="flex-1 h-11 disabled:opacity-50"
+          >
+            {saving ? 'Saving...' : isEditing ? 'Save Shift' : 'Add Shift'}
+          </SatinButton>
+        </div>
+      </form>
+    </SatinDialog>
   );
 }
 
@@ -1406,103 +1441,103 @@ function BroadcastModal({
   onSend,
   onClose,
 }) {
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   const missingPhone = Math.max(0, (contactReadiness?.total || 0) - (contactReadiness?.withPhone || 0));
   const missingEmail = Math.max(0, (contactReadiness?.total || 0) - (contactReadiness?.withEmail || 0));
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="broadcast-modal-title"
-        className="cmd-panel w-full max-w-sm"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
-          <h2 id="broadcast-modal-title" className="text-lg font-bold text-white flex items-center gap-2">
-            <Send className="w-5 h-5 text-[#F2F7FF]" />
-            Send Schedule
-          </h2>
-          <button type="button" onClick={onClose} aria-label="Close Broadcast Dialog" className="p-2 text-[#BDD0E2] hover:text-white">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <div className="p-4 space-y-4">
-          <div className="bg-[#040D18] rounded-xl p-3 text-center border border-[#445E77]">
-            <p className="text-xs text-[#BDD0E2]">{weekLabel}</p>
-            <p className="text-2xl font-extrabold text-white mt-0.5">{totalShifts} Shifts</p>
-            <p className="text-xs text-[#BDD0E2]">For {staffCount} Scheduled Staff</p>
-          </div>
-
-          {/* Contact Readiness Preview (SC-P1-3) */}
-          <div className="bg-[#0A1829] rounded-xl p-3 border border-[#445E77] space-y-1.5 text-xs">
-            <p className="font-bold text-[#F2F7FF] uppercase">Contact Readiness</p>
-            <div className="flex items-center justify-between">
-              <span className="text-[#BDD0E2]">SMS Phone On File:</span>
-              <span className={missingPhone > 0 ? 'text-[#F2F7FF] font-semibold' : 'text-[#F2F7FF] font-semibold'}>
-                {contactReadiness?.withPhone || 0} / {contactReadiness?.total || 0}
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-[#BDD0E2]">Email On File:</span>
-              <span className={missingEmail > 0 ? 'text-[#F2F7FF] font-semibold' : 'text-[#F2F7FF] font-semibold'}>
-                {contactReadiness?.withEmail || 0} / {contactReadiness?.total || 0}
-              </span>
-            </div>
-          </div>
-
-          {result ? (
-            <div className="bg-[#1054AE]/15 border border-[#1054AE]/40 rounded-xl p-4 text-center space-y-1">
-              <CheckCircle2 className="w-8 h-8 text-[#F2F7FF] mx-auto" />
-              <p className="text-sm font-bold text-[#F2F7FF]">Schedule Sent</p>
-              <p className="text-xs text-[#BDD0E2]">
-                {result.notified_staff ?? result.sent ?? 0} Staff Notified | {result.skipped || 0} Skipped | {result.failed || 0} Failed
-              </p>
-              {(result.sent_sms > 0 || result.sent_email > 0) && (
-                <p className="text-xs text-[#9FB3C8]">
-                  SMS: {result.sent_sms || 0} | Email: {result.sent_email || 0}
-                </p>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <button
-                type="button"
-                onClick={() => onSend('sms')}
-                disabled={broadcasting || totalShifts === 0}
-                className="w-full h-11 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:brightness-110 disabled:opacity-50"
-              >
-                {broadcasting ? <Loader2 className="w-4 h-4 animate-spin" /> : <MessageSquare className="w-4 h-4" />}
-                <span>{broadcasting ? 'Sending...' : 'Send Via SMS'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onSend('email')}
-                disabled={broadcasting || totalShifts === 0}
-                className="w-full h-11 rounded-xl bg-[#132A42] border border-[#5A7590] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#1B3753] disabled:opacity-50"
-              >
-                <Mail className="w-4 h-4" />
-                <span>Send Via Email</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onSend('both')}
-                disabled={broadcasting || totalShifts === 0}
-                className="w-full h-10 rounded-xl bg-transparent border border-[#445E77] text-[#BDD0E2] text-xs font-semibold flex items-center justify-center gap-2 hover:text-white disabled:opacity-50"
-              >
-                <span>Send Both (SMS + Email)</span>
-              </button>
-            </div>
-          )}
-        </div>
+    <SatinDialog
+      id="schedule-broadcast"
+      open
+      labelledBy="broadcast-modal-title"
+      maxWidth="max-w-sm"
+      onDismiss={() => { if (!broadcasting) onClose(); }}
+      disableEscape={broadcasting}
+    >
+      <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
+        <h2 id="broadcast-modal-title" className="text-lg font-bold text-white flex items-center gap-2">
+          <Send className="w-5 h-5 text-[#F2F7FF]" />
+          Send Schedule
+        </h2>
+        <SatinButton
+          tone="neutral"
+          icon
+          onClick={onClose}
+          disabled={broadcasting}
+          aria-label="Close Broadcast Dialog"
+          className="p-2 text-[#BDD0E2] hover:text-white"
+        >
+          <X className="w-5 h-5" />
+        </SatinButton>
       </div>
-    </div>
+
+      <div className="p-4 space-y-4">
+        <div className="bg-[#040D18] rounded-xl p-3 text-center border border-[#445E77]">
+          <p className="text-xs text-[#BDD0E2]">{weekLabel}</p>
+          <p className="text-2xl font-extrabold text-white mt-0.5">{totalShifts} Shifts</p>
+          <p className="text-xs text-[#BDD0E2]">For {staffCount} Scheduled Staff</p>
+        </div>
+
+        {/* Contact Readiness Preview (SC-P1-3) */}
+        <div className="bg-[#0A1829] rounded-xl p-3 border border-[#445E77] space-y-1.5 text-xs">
+          <p className="font-bold text-[#F2F7FF] uppercase">Contact Readiness</p>
+          <div className="flex items-center justify-between">
+            <span className="text-[#BDD0E2]">SMS Phone On File:</span>
+            <span className={missingPhone > 0 ? 'text-[#F2F7FF] font-semibold' : 'text-[#F2F7FF] font-semibold'}>
+              {contactReadiness?.withPhone || 0} / {contactReadiness?.total || 0}
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-[#BDD0E2]">Email On File:</span>
+            <span className={missingEmail > 0 ? 'text-[#F2F7FF] font-semibold' : 'text-[#F2F7FF] font-semibold'}>
+              {contactReadiness?.withEmail || 0} / {contactReadiness?.total || 0}
+            </span>
+          </div>
+        </div>
+
+        {result ? (
+          <div className="bg-[#1054AE]/15 border border-[#1054AE]/40 rounded-xl p-4 text-center space-y-1">
+            <CheckCircle2 className="w-8 h-8 text-[#F2F7FF] mx-auto" />
+            <p className="text-sm font-bold text-[#F2F7FF]">Schedule Sent</p>
+            <p className="text-xs text-[#BDD0E2]">
+              {result.notified_staff ?? result.sent ?? 0} Staff Notified | {result.skipped || 0} Skipped | {result.failed || 0} Failed
+            </p>
+            {(result.sent_sms > 0 || result.sent_email > 0) && (
+              <p className="text-xs text-[#9FB3C8]">
+                SMS: {result.sent_sms || 0} | Email: {result.sent_email || 0}
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <SatinButton
+              tone="primary"
+              onClick={() => onSend('sms')}
+              disabled={broadcasting || totalShifts === 0}
+              className="w-full h-11 text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              {broadcasting ? <Loader2 className="w-4 h-4 animate-spin" /> : <MessageSquare className="w-4 h-4" />}
+              <span>{broadcasting ? 'Sending...' : 'Send Via SMS'}</span>
+            </SatinButton>
+            <SatinButton
+              tone="neutral"
+              onClick={() => onSend('email')}
+              disabled={broadcasting || totalShifts === 0}
+              className="w-full h-11 text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              <Mail className="w-4 h-4" />
+              <span>Send Via Email</span>
+            </SatinButton>
+            <SatinButton
+              tone="neutral"
+              onClick={() => onSend('both')}
+              disabled={broadcasting || totalShifts === 0}
+              className="w-full h-10 text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              <span>Send Both (SMS + Email)</span>
+            </SatinButton>
+          </div>
+        )}
+      </div>
+    </SatinDialog>
   );
 }

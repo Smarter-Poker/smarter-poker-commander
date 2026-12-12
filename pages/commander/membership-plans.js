@@ -25,6 +25,7 @@ import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinDialog } from '../../src/components/commander/shared/Satin';
 import SdSwatchPicker from '../../src/components/commander/shared/SdSwatchPicker';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
@@ -197,15 +198,6 @@ export default function MembershipPlansPage() {
   function dismissCreate() {
     if (!formSaving.current && canLeave()) setShowCreateModal(false);
   }
-
-  useEffect(() => {
-    if (!showCreateModal) return;
-    function onKey(event) {
-      if (event.key === 'Escape' && !event.defaultPrevented) dismissCreate();
-    }
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  });
 
   useEffect(() => {
     const toLogin = () => {
@@ -888,26 +880,34 @@ export default function MembershipPlansPage() {
 
       {/* Add Custom Plan Modal */}
       {showCreateModal && (
-        <div ref={overlay} className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/70" onClick={dismissCreate} />
-          <div role="dialog" aria-modal="true" aria-label="Add Custom Membership Plan" className="relative bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-lg max-h-full overflow-y-auto shadow-2xl">
-            <div className="sticky top-0 bg-[#0A1829] border-b border-[#445E77] px-5 py-4 flex items-center justify-between z-10">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-[#F2F7FF]" />
-                <h3 className="text-base font-bold text-[#F2F7FF]">Add Custom Membership Plan</h3>
-              </div>
-              <button
-                type="button"
-                disabled={creating} onClick={dismissCreate}
-                className="p-1.5 hover:bg-[#132A42] rounded-lg text-[#BDD0E2]"
-                aria-label="Close Custom Plan Modal"
-              >
-                <X className="w-5 h-5" />
-              </button>
+        <SatinDialog
+          id="membership-create-plan"
+          open
+          scrimRef={overlay}
+          onDismiss={dismissCreate}
+          disableEscape={creating}
+          labelledBy="membership-create-plan-title"
+          sheetClassName="w-full max-w-lg max-h-full overflow-y-auto p-0"
+        >
+          <div className="sticky top-0 bg-[#0A1829] border-b border-[#445E77] px-5 py-4 flex items-center justify-between z-10">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-[#F2F7FF]" />
+              <h3 id="membership-create-plan-title" className="text-base font-bold text-[#F2F7FF]">Add Custom Membership Plan</h3>
             </div>
+            <SatinButton
+              variant="ghost"
+              size="sm"
+              disabled={creating}
+              onClick={dismissCreate}
+              className="min-h-[36px] min-w-[36px] p-1.5"
+              aria-label="Close Custom Plan Modal"
+            >
+              <X className="w-5 h-5" />
+            </SatinButton>
+          </div>
 
-            <form onSubmit={handleCreatePlan} className="p-5">
-              <fieldset disabled={creating} className="space-y-4">
+          <form onSubmit={handleCreatePlan} className="p-5">
+            <fieldset disabled={creating} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="mp-field">
                   <span>Tier Key (Weekend, Founders)</span>
@@ -1047,204 +1047,208 @@ export default function MembershipPlansPage() {
               {actionError && <p className="mp-plan__error" role="alert">{actionError}</p>}
 
               <div className="sticky bottom-0 flex justify-end gap-2 bg-[#0A1829] py-2">
-                <button
-                  type="button"
-                  disabled={creating} onClick={dismissCreate}
-                  className="sd-button"
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={creating}
+                  onClick={dismissCreate}
                 >
                   Cancel
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton
                   type="submit"
+                  variant="primary"
+                  size="sm"
                   disabled={creating}
-                  className="sd-button sd-primary"
                 >
                   {creating ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} {creating ? 'Saving…' : 'Create Plan'}
-                </button>
+                </SatinButton>
               </div>
-              </fieldset>
-            </form>
-          </div>
-        </div>
+            </fieldset>
+          </form>
+        </SatinDialog>
       )}
 
       {/* Auto-Renew & Self-Renewal QR Modal */}
       {showAutoRenewModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/70" onClick={() => setShowAutoRenewModal(false)} />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Auto-Renew And Self-Renewal QR"
-            className="relative bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-2xl"
-          >
-            <div className="sticky top-0 bg-[#0A1829] border-b border-[#445E77] px-5 py-4 flex items-center justify-between z-10">
-              <div className="flex items-center gap-2">
-                <QrCode className="w-5 h-5 text-[#F2F7FF]" />
-                <h3 className="text-base font-bold text-[#F2F7FF]">Auto-Renew & Self-Renewal QR</h3>
+        <SatinDialog
+          id="membership-auto-renew"
+          open
+          onDismiss={() => { if (!togglingAutoRenewId) setShowAutoRenewModal(false); }}
+          disableEscape={Boolean(togglingAutoRenewId)}
+          labelledBy="membership-auto-renew-title"
+          sheetClassName="w-full max-w-lg max-h-[90vh] overflow-y-auto p-0"
+        >
+          <div className="sticky top-0 bg-[#0A1829] border-b border-[#445E77] px-5 py-4 flex items-center justify-between z-10">
+            <div className="flex items-center gap-2">
+              <QrCode className="w-5 h-5 text-[#F2F7FF]" />
+              <h3 id="membership-auto-renew-title" className="text-base font-bold text-[#F2F7FF]">Auto-Renew & Self-Renewal QR</h3>
+            </div>
+            <SatinButton
+              variant="ghost"
+              size="sm"
+              disabled={Boolean(togglingAutoRenewId)}
+              onClick={() => setShowAutoRenewModal(false)}
+              className="min-h-[36px] min-w-[36px] p-1.5"
+              aria-label="Close Auto-Renew Modal"
+            >
+              <X className="w-5 h-5" />
+            </SatinButton>
+          </div>
+
+          <div className="p-5 space-y-4">
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="p-2.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
+                <div className="text-lg font-bold text-[#F2F7FF]">{autoRenewEnabledCount}</div>
+                <div className="text-xs text-[#9FB3C8]">Auto-Renew Plans</div>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowAutoRenewModal(false)}
-                className="p-1.5 hover:bg-[#132240] rounded-lg text-[#A9BDD1]"
-                aria-label="Close Auto-Renew Modal"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="p-2.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
+                <div className="text-lg font-bold text-[#F2F7FF]">{Number(autoRenewSummary.covered_members || 0)}</div>
+                <div className="text-xs text-[#9FB3C8]">Covered Members</div>
+              </div>
+              <div className="p-2.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
+                <div className="text-lg font-bold text-[#F2F7FF]">{Number(autoRenewSummary.active_members || totalActiveSubscribers)}</div>
+                <div className="text-xs text-[#9FB3C8]">Active Members</div>
+              </div>
             </div>
 
-            <div className="p-5 space-y-4">
-              <div className="grid grid-cols-3 gap-2 text-center">
-                <div className="p-2.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
-                  <div className="text-lg font-bold text-[#F2F7FF]">{autoRenewEnabledCount}</div>
-                  <div className="text-xs text-[#9FB3C8]">Auto-Renew Plans</div>
-                </div>
-                <div className="p-2.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
-                  <div className="text-lg font-bold text-[#F2F7FF]">{Number(autoRenewSummary.covered_members || 0)}</div>
-                  <div className="text-xs text-[#9FB3C8]">Covered Members</div>
-                </div>
-                <div className="p-2.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
-                  <div className="text-lg font-bold text-[#F2F7FF]">{Number(autoRenewSummary.active_members || totalActiveSubscribers)}</div>
-                  <div className="text-xs text-[#9FB3C8]">Active Members</div>
-                </div>
-              </div>
-
-              {plans.length > 0 && (
-                <label className="mp-field">
-                  <span>Select Membership Plan</span>
-                  <select
-                    value={selectedQrPlan?.id || ''}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setQrPlanId(nextId);
-                      const nextCfg = asObject(autoRenewConfigs[String(nextId)]);
-                      setQrGraceDays(String(nextCfg.grace_period_days ?? 7));
-                      setQrReminderDays(String(nextCfg.reminder_days_before ?? 5));
-                    }}
-                  >
-                    {plans.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name || p.tier} ({INTERVAL_LABELS[detectPlanInterval(p)]})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-
-              {selectedQrPlan && (
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="mp-field">
-                    <span>Grace Period (Days)</span>
-                    <input
-                      type="number"
-                      min="0"
-                      max="60"
-                      step="1"
-                      value={qrGraceDays}
-                      onChange={(e) => setQrGraceDays(e.target.value)}
-                    />
-                  </label>
-                  <label className="mp-field">
-                    <span>Reminder Notice (Days Before)</span>
-                    <input
-                      type="number"
-                      min="0"
-                      max="30"
-                      step="1"
-                      value={qrReminderDays}
-                      onChange={(e) => setQrReminderDays(e.target.value)}
-                    />
-                  </label>
-                </div>
-              )}
-
-              {/* First-Party Self-Renewal QR Card */}
-              <div className="p-4 rounded-xl bg-[#0D192E] border border-[#445E77] flex flex-col sm:flex-row items-center gap-4">
-                <div className="p-2.5 bg-white rounded-xl shrink-0">
-                  <svg
-                    width="132"
-                    height="132"
-                    viewBox={`0 0 ${qrMatrix.size} ${qrMatrix.size}`}
-                    role="img"
-                    aria-label="Member Self-Renewal QR Code"
-                  >
-                    <rect width={qrMatrix.size} height={qrMatrix.size} fill="#FFFFFF" />
-                    {qrMatrix.cells.map((cell) => (
-                      <rect
-                        key={`${cell.r}-${cell.c}`}
-                        x={cell.c}
-                        y={cell.r}
-                        width="1"
-                        height="1"
-                        fill="#0A1829"
-                      />
-                    ))}
-                  </svg>
-                </div>
-                <div className="flex-1 min-w-0 space-y-2 text-center sm:text-left">
-                  <p className="text-sm font-bold text-[#F2F7FF]">
-                    Member Self-Renewal Kiosk QR
-                  </p>
-                  <p className="text-xs text-[#A9BDD1]">
-                    Players Scan This Code At Front Desk Or Kiosk To Renew Membership And Confirm Auto-Renew Enrollment.
-                  </p>
-                  <code className="block text-xs text-[#F2F7FF] bg-[#0A1829] border border-[#1E3A5F] rounded-lg px-2.5 py-1.5 break-all">
-                    {activeRenewalPath}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyRenewalLink(activeRenewalPath)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132240] hover:bg-[#1E3A5F] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
-                  >
-                    {copiedPortal ? <Check className="w-3.5 h-3.5 text-[#F2F7FF]" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copiedPortal ? 'Portal Link Copied' : 'Copy Self-Renewal Link'}
-                  </button>
-                </div>
-              </div>
-
-              {actionError && <p className="mp-plan__error" role="alert">{actionError}</p>}
-
-              <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-[#1E3A5F]">
-                <button
-                  type="button"
-                  onClick={() => setShowAutoRenewModal(false)}
-                  className="sd-button"
+            {plans.length > 0 && (
+              <label className="mp-field">
+                <span>Select Membership Plan</span>
+                <select
+                  value={selectedQrPlan?.id || ''}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setQrPlanId(nextId);
+                    const nextCfg = asObject(autoRenewConfigs[String(nextId)]);
+                    setQrGraceDays(String(nextCfg.grace_period_days ?? 7));
+                    setQrReminderDays(String(nextCfg.reminder_days_before ?? 5));
+                  }}
                 >
-                  Close
-                </button>
-                {selectedQrPlan && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={togglingAutoRenewId === String(selectedQrPlan.id)}
-                      onClick={() => handleSaveAutoRenew(selectedQrPlan, false, {
-                        grace_period_days: qrGraceDays,
-                        reminder_days_before: qrReminderDays,
-                      })}
-                      className="sd-button"
-                    >
-                      Disable Auto-Renew
-                    </button>
-                    <button
-                      type="button"
-                      disabled={togglingAutoRenewId === String(selectedQrPlan.id)}
-                      onClick={() => handleSaveAutoRenew(selectedQrPlan, true, {
-                        grace_period_days: qrGraceDays,
-                        reminder_days_before: qrReminderDays,
-                      })}
-                      className="sd-button sd-primary"
-                    >
-                      {togglingAutoRenewId === String(selectedQrPlan.id)
-                        ? <Loader2 size={14} className="animate-spin" />
-                        : <RefreshCw size={14} />}
-                      Save & Enable Auto-Renew
-                    </button>
-                  </>
-                )}
+                  {plans.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name || p.tier} ({INTERVAL_LABELS[detectPlanInterval(p)]})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            {selectedQrPlan && (
+              <div className="grid grid-cols-2 gap-3">
+                <label className="mp-field">
+                  <span>Grace Period (Days)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="60"
+                    step="1"
+                    value={qrGraceDays}
+                    onChange={(e) => setQrGraceDays(e.target.value)}
+                  />
+                </label>
+                <label className="mp-field">
+                  <span>Reminder Notice (Days Before)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="30"
+                    step="1"
+                    value={qrReminderDays}
+                    onChange={(e) => setQrReminderDays(e.target.value)}
+                  />
+                </label>
               </div>
+            )}
+
+            {/* First-Party Self-Renewal QR Card */}
+            <div className="p-4 rounded-xl bg-[#0D192E] border border-[#445E77] flex flex-col sm:flex-row items-center gap-4">
+              <div className="p-2.5 bg-white rounded-xl shrink-0">
+                <svg
+                  width="132"
+                  height="132"
+                  viewBox={`0 0 ${qrMatrix.size} ${qrMatrix.size}`}
+                  role="img"
+                  aria-label="Member Self-Renewal QR Code"
+                >
+                  <rect width={qrMatrix.size} height={qrMatrix.size} fill="#FFFFFF" />
+                  {qrMatrix.cells.map((cell) => (
+                    <rect
+                      key={`${cell.r}-${cell.c}`}
+                      x={cell.c}
+                      y={cell.r}
+                      width="1"
+                      height="1"
+                      fill="#0A1829"
+                    />
+                  ))}
+                </svg>
+              </div>
+              <div className="flex-1 min-w-0 space-y-2 text-center sm:text-left">
+                <p className="text-sm font-bold text-[#F2F7FF]">
+                  Member Self-Renewal Kiosk QR
+                </p>
+                <p className="text-xs text-[#A9BDD1]">
+                  Players Scan This Code At Front Desk Or Kiosk To Renew Membership And Confirm Auto-Renew Enrollment.
+                </p>
+                <code className="block text-xs text-[#F2F7FF] bg-[#0A1829] border border-[#1E3A5F] rounded-lg px-2.5 py-1.5 break-all">
+                  {activeRenewalPath}
+                </code>
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => handleCopyRenewalLink(activeRenewalPath)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold"
+                >
+                  {copiedPortal ? <Check className="w-3.5 h-3.5 text-[#F2F7FF]" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedPortal ? 'Portal Link Copied' : 'Copy Self-Renewal Link'}
+                </SatinButton>
+              </div>
+            </div>
+
+            {actionError && <p className="mp-plan__error" role="alert">{actionError}</p>}
+
+            <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-[#1E3A5F]">
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                disabled={Boolean(togglingAutoRenewId)}
+                onClick={() => setShowAutoRenewModal(false)}
+              >
+                Close
+              </SatinButton>
+              {selectedQrPlan && (
+                <>
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={togglingAutoRenewId === String(selectedQrPlan.id)}
+                    onClick={() => handleSaveAutoRenew(selectedQrPlan, false, {
+                      grace_period_days: qrGraceDays,
+                      reminder_days_before: qrReminderDays,
+                    })}
+                  >
+                    Disable Auto-Renew
+                  </SatinButton>
+                  <SatinButton
+                    variant="primary"
+                    size="sm"
+                    disabled={togglingAutoRenewId === String(selectedQrPlan.id)}
+                    onClick={() => handleSaveAutoRenew(selectedQrPlan, true, {
+                      grace_period_days: qrGraceDays,
+                      reminder_days_before: qrReminderDays,
+                    })}
+                  >
+                    {togglingAutoRenewId === String(selectedQrPlan.id)
+                      ? <Loader2 size={14} className="animate-spin" />
+                      : <RefreshCw size={14} />}
+                    Save & Enable Auto-Renew
+                  </SatinButton>
+                </>
+              )}
             </div>
           </div>
-        </div>
+        </SatinDialog>
       )}
 
       <ConfirmDialog />

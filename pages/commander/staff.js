@@ -42,7 +42,7 @@ import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
-import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 import { DEFAULT_PERMISSIONS } from '../../src/lib/commander/roleAccess';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../src/lib/commander/apiShape';
 
@@ -330,7 +330,10 @@ export default function CommanderStaffPage() {
     // once the QR has loaded" hook is attached from here rather than written
     // into the markup as onload="...".
     const qrImage = printWindow.document.getElementById('badge-qr-image');
-    const printOnce = () => printWindow.print();
+    const printOnce = () => {
+      if (qrImage) qrImage.removeEventListener('load', printOnce);
+      printWindow.print();
+    };
     if (qrImage && !qrImage.complete) {
       qrImage.addEventListener('load', printOnce, { once: true });
     } else {
@@ -955,14 +958,9 @@ function ResetPinModal({ staff, onClose, onSubmit }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   async function handleSubmit(e) {
     e.preventDefault();
+    if (submitting) return;
     setError('');
     if (!/^\d{4}$/.test(newPin)) {
       setError('PIN Must Be Exactly 4 Digits');
@@ -973,94 +971,98 @@ function ResetPinModal({ staff, onClose, onSubmit }) {
       return;
     }
     setSubmitting(true);
-    const result = await onSubmit(newPin);
-    if (result && !result.success) {
-      setError(result.error || 'Failed To Reset PIN');
+    try {
+      const result = await onSubmit(newPin);
+      if (result && !result.success) {
+        setError(result.error || 'Failed To Reset PIN');
+      }
+    } finally {
+      setSubmitting(false);
     }
-    setSubmitting(false);
   }
 
   const staffName = staff.profiles?.display_name || staff.display_name || 'Staff Member';
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="reset-pin-title"
-        className="cmd-panel cmd-corner-lights w-full max-w-sm"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
-          <h2 id="reset-pin-title" className="text-lg font-semibold text-white flex items-center gap-2">
-            <KeyRound className="w-5 h-5 text-[#F2F7FF]" />
-            Reset Staff PIN
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Reset PIN Dialog"
-            className="p-2 hover:bg-[#132A42] rounded-lg transition-colors"
-          >
-            <X className="w-5 h-5 text-[#BDD0E2]" />
-          </button>
+    <SatinDialog
+      id="staff-reset-pin"
+      open
+      onDismiss={() => { if (!submitting) onClose(); }}
+      disableEscape={submitting}
+      labelledBy="reset-pin-title"
+      sheetClassName="cmd-corner-lights w-full max-w-sm p-0"
+    >
+      <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
+        <h2 id="reset-pin-title" className="text-lg font-semibold text-white flex items-center gap-2">
+          <KeyRound className="w-5 h-5 text-[#F2F7FF]" />
+          Reset Staff PIN
+        </h2>
+        <SatinButton
+          variant="ghost"
+          size="sm"
+          disabled={submitting}
+          onClick={onClose}
+          aria-label="Close Reset PIN Dialog"
+          className="min-h-[36px] min-w-[36px] p-2"
+        >
+          <X className="w-5 h-5 text-[#BDD0E2]" />
+        </SatinButton>
+      </div>
+
+      <form onSubmit={handleSubmit} className="p-4 space-y-4">
+        <p className="text-sm text-[#BDD0E2]">
+          Set A New 4-Digit PIN For <strong className="text-white">{staffName}</strong>. Existing PINs Are Encrypted And Cannot Be Viewed.
+        </p>
+
+        {error && (
+          <div role="alert" className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg text-sm text-[#FCA5A5]">
+            {error}
+          </div>
+        )}
+
+        <div>
+          <label htmlFor="staff-reset-new-pin" className="block text-sm font-medium text-white mb-1">New 4-Digit PIN</label>
+          <input
+            id="staff-reset-new-pin"
+            type="password"
+            inputMode="numeric"
+            autoComplete="new-password"
+            value={newPin}
+            onChange={(e) => { setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4)); setError(''); }}
+            placeholder="Enter 4-Digit PIN"
+            maxLength={4}
+            autoFocus
+            required
+            className="w-full h-12 px-3 cmd-input text-center text-2xl tracking-[0.5em] font-mono placeholder:text-base placeholder:tracking-normal"
+          />
         </div>
 
-        <form onSubmit={handleSubmit} className="p-4 space-y-4">
-          <p className="text-sm text-[#BDD0E2]">
-            Set A New 4-Digit PIN For <strong className="text-white">{staffName}</strong>. Existing PINs Are Encrypted And Cannot Be Viewed.
-          </p>
+        <div>
+          <label htmlFor="staff-reset-confirm-pin" className="block text-sm font-medium text-white mb-1">Confirm New PIN</label>
+          <input
+            id="staff-reset-confirm-pin"
+            type="password"
+            inputMode="numeric"
+            autoComplete="new-password"
+            value={confirmPin}
+            onChange={(e) => { setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 4)); setError(''); }}
+            placeholder="Re-Enter 4-Digit PIN"
+            maxLength={4}
+            required
+            className="w-full h-12 px-3 cmd-input text-center text-2xl tracking-[0.5em] font-mono placeholder:text-base placeholder:tracking-normal"
+          />
+        </div>
 
-          {error && (
-            <div role="alert" className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg text-sm text-[#FCA5A5]">
-              {error}
-            </div>
-          )}
-
-          <div>
-            <label htmlFor="staff-reset-new-pin" className="block text-sm font-medium text-white mb-1">New 4-Digit PIN</label>
-            <input
-              id="staff-reset-new-pin"
-              type="password"
-              inputMode="numeric"
-              autoComplete="new-password"
-              value={newPin}
-              onChange={(e) => { setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4)); setError(''); }}
-              placeholder="Enter 4-Digit PIN"
-              maxLength={4}
-              autoFocus
-              required
-              className="w-full h-12 px-3 cmd-input text-center text-2xl tracking-[0.5em] font-mono placeholder:text-base placeholder:tracking-normal"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="staff-reset-confirm-pin" className="block text-sm font-medium text-white mb-1">Confirm New PIN</label>
-            <input
-              id="staff-reset-confirm-pin"
-              type="password"
-              inputMode="numeric"
-              autoComplete="new-password"
-              value={confirmPin}
-              onChange={(e) => { setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 4)); setError(''); }}
-              placeholder="Re-Enter 4-Digit PIN"
-              maxLength={4}
-              required
-              className="w-full h-12 px-3 cmd-input text-center text-2xl tracking-[0.5em] font-mono placeholder:text-base placeholder:tracking-normal"
-            />
-          </div>
-
-          <div className="flex gap-3 pt-2">
-            <button type="button" onClick={onClose} className="flex-1 h-12 cmd-btn cmd-btn-secondary">
-              Cancel
-            </button>
-            <button type="submit" disabled={submitting} className="flex-1 h-12 cmd-btn cmd-btn-primary disabled:opacity-50">
-              {submitting ? 'Updating...' : 'Save New PIN'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        <div className="flex gap-3 pt-2">
+          <SatinButton variant="secondary" disabled={submitting} onClick={onClose} className="flex-1 h-12">
+            Cancel
+          </SatinButton>
+          <SatinButton type="submit" variant="primary" disabled={submitting} className="flex-1 h-12">
+            {submitting ? 'Updating...' : 'Save New PIN'}
+          </SatinButton>
+        </div>
+      </form>
+    </SatinDialog>
   );
 }
 
@@ -1092,12 +1094,6 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   const handleRoleSelect = (newRole) => {
     setRole(newRole);
     setPermissions({ ...(DEFAULT_PERMISSIONS[newRole] || {}) });
@@ -1117,6 +1113,7 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
 
   async function handleSubmit(e) {
     e.preventDefault();
+    if (submitting) return;
     setError('');
     if (!displayName.trim()) {
       setError('Employee Name Is Required');
@@ -1135,49 +1132,54 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
     }
 
     setSubmitting(true);
-    const payload = buildStaffPatchPayload({
-      displayName,
-      email,
-      phone,
-      role,
-      pinCode: showPinReset ? pinCode : '',
-      isActive,
-      idType,
-      idNumber,
-      idState,
-      idExpiry,
-      dateOfBirth,
-      permissions,
-    });
-    const result = await onSubmit(payload);
-    if (result && !result.success) {
-      setError(result.error || 'Failed To Save Staff Member');
+    try {
+      const payload = buildStaffPatchPayload({
+        displayName,
+        email,
+        phone,
+        role,
+        pinCode: showPinReset ? pinCode : '',
+        isActive,
+        idType,
+        idNumber,
+        idState,
+        idExpiry,
+        dateOfBirth,
+        permissions,
+      });
+      const result = await onSubmit(payload);
+      if (result && !result.success) {
+        setError(result.error || 'Failed To Save Staff Member');
+      }
+    } finally {
+      setSubmitting(false);
     }
-    setSubmitting(false);
   }
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="staff-modal-title"
-        className="cmd-panel cmd-corner-lights w-full max-w-md max-h-[90vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
-          <h2 id="staff-modal-title" className="text-lg font-semibold text-white">
-            {isEditing ? 'Edit Staff' : 'Add Employee'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Dialog"
-            className="p-2 hover:bg-[#132A42] rounded-lg transition-colors"
-          >
-            <X className="w-5 h-5 text-[#BDD0E2]" />
-          </button>
-        </div>
+    <SatinDialog
+      id="staff-edit-member"
+      open
+      onDismiss={() => { if (!submitting) onClose(); }}
+      disableEscape={submitting}
+      labelledBy="staff-modal-title"
+      sheetClassName="cmd-corner-lights w-full max-w-md max-h-[90vh] overflow-y-auto p-0"
+    >
+      <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
+        <h2 id="staff-modal-title" className="text-lg font-semibold text-white">
+          {isEditing ? 'Edit Staff' : 'Add Employee'}
+        </h2>
+        <SatinButton
+          variant="ghost"
+          size="sm"
+          disabled={submitting}
+          onClick={onClose}
+          aria-label="Close Dialog"
+          className="min-h-[36px] min-w-[36px] p-2"
+        >
+          <X className="w-5 h-5 text-[#BDD0E2]" />
+        </SatinButton>
+      </div>
 
         <form onSubmit={handleSubmit} className="p-4 space-y-4">
           {error && (
@@ -1474,23 +1476,24 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
 
           {/* Submit */}
           <div className="flex gap-3 pt-2">
-            <button
-              type="button"
+            <SatinButton
+              variant="secondary"
+              disabled={submitting}
               onClick={onClose}
-              className="flex-1 h-12 cmd-btn cmd-btn-secondary"
+              className="flex-1 h-12"
             >
               Cancel
-            </button>
-            <button
+            </SatinButton>
+            <SatinButton
               type="submit"
+              variant="primary"
               disabled={submitting}
-              className="flex-1 h-12 cmd-btn cmd-btn-primary disabled:opacity-50"
+              className="flex-1 h-12"
             >
               {submitting ? 'Saving...' : isEditing ? 'Save Changes' : 'Add Staff'}
-            </button>
+            </SatinButton>
           </div>
         </form>
-      </div>
-    </div>
+    </SatinDialog>
   );
 }
