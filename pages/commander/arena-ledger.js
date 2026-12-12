@@ -15,6 +15,7 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
@@ -345,23 +346,25 @@ export default function ArenaLedgerPage() {
           status={loading ? 'Loading Ledger...' : `${visibleEntries.length} Records`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
-          <button
-            type="button"
+          <SatinButton
+            variant="primary"
+            size="md"
             onClick={handleExportCsv}
             disabled={visibleEntries.length === 0}
-            className="min-h-[44px] px-3.5 rounded-xl bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-sm font-semibold inline-flex items-center gap-1.5 disabled:opacity-40"
+            className="min-h-[44px] px-3.5 text-sm font-semibold inline-flex items-center gap-1.5"
           >
             <Download className="w-4 h-4" />
             Export CSV
-          </button>
-          <button
-            type="button"
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={() => fetchLedger({ silent: false })}
-            className="w-11 h-11 rounded-xl bg-[#132A42] border border-[#445E77] flex items-center justify-center active:bg-[#1B3753]"
+            className="w-11 h-11 min-w-[44px] min-h-[44px] p-0 flex items-center justify-center"
             aria-label="Refresh Ledger"
           >
             <RefreshCw className={`w-5 h-5 text-[#BDD0E2] ${(loading || refreshing) ? 'animate-spin' : ''}`} />
-          </button>
+          </SatinButton>
         </PageBar>
 
         <div className="max-w-7xl mx-auto px-4 py-4 space-y-4">
@@ -437,36 +440,28 @@ export default function ArenaLedgerPage() {
                       const active = category === tab.id;
                       const count = summary.category_counts[tab.id] ?? 0;
                       return (
-                        <button
+                        <SatinChip
                           key={tab.id}
-                          type="button"
+                          selected={active}
                           onClick={() => setCategory(tab.id)}
-                          className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold border transition-colors ${
-                            active
-                              ? 'bg-[#0C55C0] border-[#1981EC] text-white'
-                              : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:bg-[#1B3753]'
-                          }`}
+                          className="min-h-[40px] px-3.5 text-xs font-semibold"
                         >
                           {tab.label} ({count})
-                        </button>
+                        </SatinChip>
                       );
                     })}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
                     {DATE_PRESETS.map((preset) => (
-                      <button
+                      <SatinChip
                         key={preset.id}
-                        type="button"
+                        selected={datePreset === preset.id}
                         onClick={() => applyDatePreset(preset)}
-                        className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold border ${
-                          datePreset === preset.id
-                            ? 'bg-[#1981EC]/20 border-[#1981EC] text-[#86DAFF]'
-                            : 'bg-[#0F2236] border-[#445E77] text-[#BDD0E2] hover:bg-[#132A42]'
-                        }`}
+                        className="min-h-[38px] px-3 text-xs font-semibold"
                       >
                         {preset.label}
-                      </button>
+                      </SatinChip>
                     ))}
                   </div>
                 </div>

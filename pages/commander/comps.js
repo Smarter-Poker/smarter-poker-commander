@@ -51,6 +51,7 @@ import useDebounce from '../../src/hooks/useDebounce';
 import { getStaffSession, getVenueId } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/apiShape';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import { playSuccess } from '../../src/lib/commander/soundEngine';
@@ -1224,21 +1225,22 @@ export default function CompSystem() {
                     <p className="text-sm text-[#EF4444] text-center">{pinError}</p>
                   )}
                   <div className="flex gap-3">
-                    <button
+                    <SatinButton
+                      variant="secondary"
                       onClick={() => { setPinContext(null); setPinCode(''); setPinError(''); }}
-                      className="flex-1 py-3 rounded-xl bg-[#132A42] text-white font-medium active:bg-[#1B3753]"
+                      className="flex-1 py-3 font-medium justify-center"
                     >
                       Cancel
-                    </button>
-                    <button
+                    </SatinButton>
+                    <SatinButton
+                      variant={pinModalMeta.accent === '#EF4444' ? 'danger' : 'primary'}
                       onClick={handlePinAuthorize}
                       disabled={verifying || pinCode.length !== 4}
-                      style={{ backgroundColor: pinModalMeta.accent }}
-                      className="flex-1 py-3 rounded-xl text-white font-medium flex items-center justify-center gap-2 disabled:opacity-50"
+                      className="flex-1 py-3 font-medium flex items-center justify-center gap-2"
                     >
                       {verifying ? <Loader2 className="w-4 h-4 animate-spin" /> : <Shield className="w-4 h-4" />}
                       {verifying ? 'Verifying...' : pinModalMeta.cta}
-                    </button>
+                    </SatinButton>
                   </div>
                 </div>
               </div>
@@ -1390,20 +1392,22 @@ export default function CompSystem() {
                     </label>
                   </div>
                   <div className="flex gap-2 pt-2">
-                    <button
+                    <SatinButton
+                      variant="secondary"
                       onClick={() => { setRateModalOpen(false); setRateForm(EMPTY_RATE_FORM); }}
-                      className="flex-1 py-2.5 rounded-xl bg-[#132A42] text-white text-sm font-medium"
+                      className="flex-1 py-2.5 text-sm font-medium justify-center"
                     >
                       Cancel
-                    </button>
-                    <button
+                    </SatinButton>
+                    <SatinButton
+                      variant="primary"
                       onClick={() => openPinModal('rate_save', { ...rateForm })}
                       disabled={rateSaving || !rateForm.name.trim() || rateForm.comp_value === '' || Number(rateForm.comp_value) < 0}
-                      className="flex-1 py-2.5 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold disabled:opacity-50 flex items-center justify-center gap-1.5"
+                      className="flex-1 py-2.5 text-sm font-semibold flex items-center justify-center gap-1.5"
                     >
                       <Shield className="w-4 h-4" />
                       Save With PIN
-                    </button>
+                    </SatinButton>
                   </div>
                 </div>
               </div>
@@ -1495,12 +1499,14 @@ export default function CompSystem() {
                             {m.member_number && <p className="text-xs text-[#93A9C0]">{m.member_number}</p>}
                           </div>
                           <span className="text-base font-bold text-[#5AA9FF] font-mono">${asNumber(m.comp_balance, 0).toFixed(2)}</span>
-                          <button
+                          <SatinButton
+                            variant="primary"
+                            size="sm"
                             onClick={() => { setSelectedMember(m); setTab('redeem'); resetRedeemFlow(); }}
-                            className="px-2.5 py-1 rounded-lg bg-[#0C55C0] text-white text-xs font-medium"
+                            className="px-2.5 py-1 text-xs font-medium"
                           >
                             Redeem
-                          </button>
+                          </SatinButton>
                         </div>
                       ))}
                     </div>
@@ -1538,19 +1544,21 @@ export default function CompSystem() {
                     )}
                     <p className="text-xs text-[#5AA9FF] mt-1">PIN Verified And Documented · Authorized By: {lastAwardData.authorizedBy}</p>
                     <div className="flex justify-center gap-3 mt-5">
-                      <button
+                      <SatinButton
+                        variant="secondary"
                         onClick={() => printCompReceipt(lastAwardData)}
-                        className="px-4 py-2.5 rounded-xl bg-[#132A42] text-white text-sm font-medium flex items-center gap-1.5"
+                        className="px-4 py-2.5 text-sm font-medium flex items-center gap-1.5"
                       >
                         <Printer className="w-4 h-4" />
                         Print Receipt Again
-                      </button>
-                      <button
+                      </SatinButton>
+                      <SatinButton
+                        variant="primary"
                         onClick={() => resetIssueFlow()}
-                        className="px-4 py-2.5 rounded-xl bg-[#0C55C0] text-white text-sm font-medium"
+                        className="px-4 py-2.5 text-sm font-medium"
                       >
                         Issue Another Comp
-                      </button>
+                      </SatinButton>
                     </div>
                   </div>
                 ) : !selectedMember ? (
@@ -1573,10 +1581,11 @@ export default function CompSystem() {
                           {COMP_CATEGORIES.map(cat => {
                             const Icon = cat.icon;
                             return (
-                              <button
+                              <SatinButton
                                 key={cat.key}
+                                variant="card"
                                 onClick={() => setSelectedCategory(cat.key)}
-                                className="p-4 bg-[#0A1829] border border-[#445E77] rounded-xl text-left flex flex-col gap-2 active:border-[#1981EC] hover:border-[#5A7590] transition-colors"
+                                className="p-4 text-left flex flex-col gap-2 items-start"
                               >
                                 <div className="w-10 h-10 rounded-lg flex items-center justify-center" style={{ backgroundColor: cat.color + '20' }}>
                                   <Icon className="w-5 h-5" style={{ color: cat.color }} />
@@ -1585,7 +1594,7 @@ export default function CompSystem() {
                                   <p className="text-sm font-medium text-white">{cat.label}</p>
                                   <p className="text-[13px] text-[#93A9C0]">{cat.desc}</p>
                                 </div>
-                              </button>
+                              </SatinButton>
                             );
                           })}
                         </div>
@@ -1600,22 +1609,25 @@ export default function CompSystem() {
                                 ? 'Step 3: Free Time'
                                 : 'Step 3: Amount'}
                           </p>
-                          <button
+                          <SatinButton
+                            variant="secondary"
+                            size="sm"
                             onClick={() => { setSelectedCategory(null); setCompAmount(''); setMembershipCost(''); setTimeMinutes(''); }}
-                            className="ml-auto text-xs px-2 py-1 rounded-lg flex items-center gap-1 bg-[#132A42]"
+                            className="ml-auto text-xs px-2 py-1 flex items-center gap-1"
                             style={{ color: COMP_CATEGORIES.find(c => c.key === selectedCategory)?.color }}
                           >
                             {COMP_CATEGORIES.find(c => c.key === selectedCategory)?.label}
                             <X className="w-3 h-3 ml-1 text-[#93A9C0]" />
-                          </button>
+                          </SatinButton>
                         </div>
 
                         {selectedCategory === 'free_membership' ? (
                           <>
                             <div className="grid grid-cols-3 gap-2">
                               {MEMBERSHIP_DURATIONS.map(dur => (
-                                <button
+                                <SatinChip
                                   key={dur.key}
+                                  selected={compAmount === dur.key}
                                   onClick={() => {
                                     setCompAmount(dur.key);
                                     let cost = 0;
@@ -1628,10 +1640,10 @@ export default function CompSystem() {
                                     }
                                     setMembershipCost(cost > 0 ? cost.toFixed(2) : '0.00');
                                   }}
-                                  className={`py-3 rounded-xl text-sm font-semibold ${compAmount === dur.key ? 'bg-[#5AA9FF] text-white' : 'bg-[#132A42] text-[#F2F7FF]'}`}
+                                  className="py-3 text-sm font-semibold justify-center"
                                 >
                                   {dur.label}
-                                </button>
+                                </SatinChip>
                               ))}
                             </div>
                             {compAmount && (
@@ -1646,17 +1658,18 @@ export default function CompSystem() {
                           <>
                             <div className="grid grid-cols-3 gap-2">
                               {TIME_QUICKPICKS.map(tp => (
-                                <button
+                                <SatinChip
                                   key={tp.key}
+                                  selected={timeMinutes === String(tp.minutes)}
                                   onClick={() => {
                                     setTimeMinutes(String(tp.minutes));
                                     const dollarVal = (tp.minutes / 60) * timeBillingRate;
                                     setCompAmount(dollarVal.toFixed(2));
                                   }}
-                                  className={`py-3 rounded-xl text-sm font-semibold ${timeMinutes === String(tp.minutes) ? 'bg-[#3B82F6] text-white' : 'bg-[#132A42] text-[#F2F7FF]'}`}
+                                  className="py-3 text-sm font-semibold justify-center"
                                 >
                                   {tp.label}
-                                </button>
+                                </SatinChip>
                               ))}
                             </div>
                             {timeMinutes && (
@@ -1673,13 +1686,14 @@ export default function CompSystem() {
                           <>
                             <div className="grid grid-cols-4 gap-2">
                               {QUICK_AMOUNTS.map(amt => (
-                                <button
+                                <SatinChip
                                   key={amt}
+                                  selected={compAmount === String(amt)}
                                   onClick={() => setCompAmount(String(amt))}
-                                  className={`py-2.5 rounded-xl text-sm font-semibold ${compAmount === String(amt) ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#F2F7FF]'}`}
+                                  className="py-2.5 text-sm font-semibold justify-center"
                                 >
                                   ${amt}
-                                </button>
+                                </SatinChip>
                               ))}
                             </div>
                             <input
@@ -1718,10 +1732,12 @@ export default function CompSystem() {
                           />
                         </div>
 
-                        <button
+                        <SatinButton
+                          variant="primary"
+                          size="lg"
                           onClick={() => openPinModal('award')}
                           disabled={issueDisabled}
-                          className="w-full py-4 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#22558D] disabled:opacity-50"
+                          className="w-full py-4 text-base font-semibold flex items-center justify-center gap-2"
                         >
                           {awarding ? <Loader2 className="w-5 h-5 animate-spin" /> : <Shield className="w-5 h-5" />}
                           {selectedCategory === 'free_membership'
@@ -1729,7 +1745,7 @@ export default function CompSystem() {
                             : selectedCategory === 'free_time'
                               ? `Issue ${formatDurationMinutes(timeMinutes)} ($${compAmount || '0.00'}) - Requires PIN`
                               : `Issue $${compAmount || '0'} - Requires PIN`}
-                        </button>
+                        </SatinButton>
                       </>
                     )}
                   </>
@@ -1772,19 +1788,21 @@ export default function CompSystem() {
                       Remaining Comp Balance: ${asNumber(redeemedVoucher.new_balance, 0).toFixed(2)}
                     </p>
                     <div className="flex justify-center gap-3 pt-2">
-                      <button
+                      <SatinButton
+                        variant="secondary"
                         onClick={() => printRedemptionVoucher(redeemedVoucher)}
-                        className="px-4 py-2.5 rounded-xl bg-[#132A42] text-white text-sm font-medium flex items-center gap-1.5"
+                        className="px-4 py-2.5 text-sm font-medium flex items-center gap-1.5"
                       >
                         <Printer className="w-4 h-4" />
                         Print Voucher Again
-                      </button>
-                      <button
+                      </SatinButton>
+                      <SatinButton
+                        variant="primary"
                         onClick={() => resetRedeemFlow()}
-                        className="px-4 py-2.5 rounded-xl bg-[#0C55C0] text-white text-sm font-medium"
+                        className="px-4 py-2.5 text-sm font-medium"
                       >
                         New Redemption
-                      </button>
+                      </SatinButton>
                     </div>
                   </div>
                 ) : !selectedMember ? (
@@ -1812,19 +1830,19 @@ export default function CompSystem() {
                         const Icon = cat.icon;
                         const selected = redeemCategory === cat.key;
                         return (
-                          <button
+                          <SatinButton
                             key={cat.key}
+                            variant="card"
+                            pressed={selected}
                             onClick={() => setRedeemCategory(cat.key)}
-                            className={`p-3.5 rounded-xl text-left border transition-colors ${
-                              selected ? 'bg-[#132A42] border-[#1981EC]' : 'bg-[#0A1829] border-[#445E77]'
-                            }`}
+                            className="p-3.5 text-left flex flex-col items-start"
                           >
                             <div className="w-9 h-9 rounded-lg flex items-center justify-center mb-2" style={{ backgroundColor: cat.color + '20' }}>
                               <Icon className="w-5 h-5" style={{ color: cat.color }} />
                             </div>
                             <p className="text-sm font-medium text-white">{cat.label}</p>
                             <p className="text-xs text-[#93A9C0] mt-0.5">{cat.desc}</p>
-                          </button>
+                          </SatinButton>
                         );
                       })}
                     </div>
@@ -1845,16 +1863,15 @@ export default function CompSystem() {
 
                         <div className="grid grid-cols-4 gap-2">
                           {QUICK_AMOUNTS.map(amt => (
-                            <button
+                            <SatinChip
                               key={amt}
+                              selected={redeemAmount === String(amt)}
                               disabled={amt > memberCompBalance}
                               onClick={() => setRedeemAmount(String(amt))}
-                              className={`py-2 rounded-lg text-sm font-semibold disabled:opacity-35 ${
-                                redeemAmount === String(amt) ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#F2F7FF]'
-                              }`}
+                              className="py-2 text-sm font-semibold justify-center"
                             >
                               ${amt}
-                            </button>
+                            </SatinChip>
                           ))}
                         </div>
 
@@ -1903,14 +1920,16 @@ export default function CompSystem() {
                           />
                         </div>
 
-                        <button
+                        <SatinButton
+                          variant="primary"
+                          size="lg"
                           onClick={() => openPinModal('redeem')}
                           disabled={redeemDisabled}
-                          className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+                          className="w-full py-3.5 text-base font-semibold flex items-center justify-center gap-2"
                         >
                           {redeeming ? <Loader2 className="w-5 h-5 animate-spin" /> : <Receipt className="w-5 h-5" />}
                           Redeem ${Number.isFinite(parsedRedeemAmt) && parsedRedeemAmt > 0 ? parsedRedeemAmt.toFixed(2) : '0.00'} & Print Voucher
-                        </button>
+                        </SatinButton>
                       </div>
                     )}
                   </>
@@ -1947,34 +1966,37 @@ export default function CompSystem() {
                       onChange={e => setLogDateTo(e.target.value)}
                       className="flex-1 px-2.5 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-xs"
                     />
-                    <button
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
                       onClick={exportLogCsv}
                       disabled={compLog.length === 0}
-                      className="px-2.5 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#86DAFF] text-xs font-medium disabled:opacity-40 flex items-center gap-1"
+                      className="px-2.5 py-2 text-[#86DAFF] text-xs font-medium flex items-center gap-1"
                       title="Export CSV"
                     >
                       <Download className="w-3.5 h-3.5" />
                       CSV
-                    </button>
+                    </SatinButton>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                  <button
+                  <SatinChip
+                    selected={logFilter === 'all'}
                     onClick={() => setLogFilter('all')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap ${logFilter === 'all' ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}
+                    className="px-3 py-1.5 text-xs font-medium whitespace-nowrap"
                   >
                     All
-                  </button>
+                  </SatinChip>
                   {COMP_CATEGORIES.map(cat => (
-                    <button
+                    <SatinChip
                       key={cat.key}
+                      selected={logFilter === cat.key}
                       onClick={() => setLogFilter(cat.key)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap ${logFilter === cat.key ? 'text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}
-                      style={logFilter === cat.key ? { backgroundColor: cat.color } : {}}
+                      className="px-3 py-1.5 text-xs font-medium whitespace-nowrap"
                     >
                       {cat.label}
-                    </button>
+                    </SatinChip>
                   ))}
                 </div>
 
@@ -2047,15 +2069,15 @@ export default function CompSystem() {
                                 : ''}
                             </p>
                             {!isVoided && !isVoidEntry && (
-                              <button
+                              <SatinButton
+                                variant={minutesAgo <= 15 ? 'danger' : 'secondary'}
+                                size="sm"
                                 onClick={() => openPinModal('void', { logEntry: t, actionLabel: voidLabel })}
                                 disabled={voidingId !== null}
-                                className={`mt-1 text-xs px-2 py-0.5 rounded font-medium disabled:opacity-50 ${
-                                  minutesAgo <= 15 ? 'bg-[#EF4444]/10 text-[#EF4444]' : 'bg-[#22D3EE]/10 text-[#22D3EE]'
-                                }`}
+                                className={`mt-1 text-xs px-2 py-0.5 font-medium ${minutesAgo <= 15 ? '' : 'text-[#22D3EE]'}`}
                               >
                                 {voidingId === t.id ? 'Working...' : voidLabel}
-                              </button>
+                              </SatinButton>
                             )}
                           </div>
                         </div>
@@ -2066,12 +2088,13 @@ export default function CompSystem() {
 
                 {!loading && compLog.length > 0 && compLog.length < logTotal && (
                   logLimit < LOG_MAX_ROWS ? (
-                    <button
+                    <SatinButton
+                      variant="secondary"
                       onClick={() => setLogLimit(n => Math.min(n + LOG_PAGE_SIZE, LOG_MAX_ROWS))}
-                      className="w-full py-2.5 rounded-xl bg-[#132A42] border border-[#5A7590] text-[#86DAFF] text-sm font-medium"
+                      className="w-full py-2.5 text-[#86DAFF] text-sm font-medium justify-center"
                     >
                       Show More ({logTotal - compLog.length} Not Shown)
-                    </button>
+                    </SatinButton>
                   ) : (
                     <p className="text-xs text-center text-[#93A9C0]">
                       Showing The Newest {LOG_MAX_ROWS}. Narrow The Dates Or Search To See Older Entries.
@@ -2098,25 +2121,29 @@ export default function CompSystem() {
                     <span className="text-2xl font-bold text-[#5AA9FF] font-mono">
                       ${autoCompRate.toFixed(2)}/hr
                     </span>
-                    <button
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
                       onClick={() => router.push('/commander/settings')}
-                      className="px-3 py-2 rounded-xl bg-[#132A42] text-white text-xs font-medium"
+                      className="px-3 py-2 text-xs font-medium"
                     >
                       Venue Settings
-                    </button>
+                    </SatinButton>
                   </div>
                 </div>
 
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Per-Game & Tier Comp Rates</p>
-                    <button
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
                       onClick={() => { setRateForm(EMPTY_RATE_FORM); setRateModalOpen(true); }}
-                      className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold flex items-center gap-1"
+                      className="px-3 py-1.5 text-xs font-semibold flex items-center gap-1"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       New Comp Rate
-                    </button>
+                    </SatinButton>
                   </div>
 
                   {ratesLoading ? (
@@ -2171,13 +2198,17 @@ export default function CompSystem() {
                             <span className="text-base font-bold text-[#86DAFF] font-mono mr-2">
                               ${asNumber(r.comp_value, 0).toFixed(2)}/{r.unit_label || 'hr'}
                             </span>
-                            <button
+                            <SatinButton
+                              variant="secondary"
+                              size="sm"
                               onClick={() => openPinModal('rate_toggle', r)}
-                              className="px-2.5 py-1.5 rounded-lg bg-[#132A42] text-xs text-[#BDD0E2] font-medium"
+                              className="px-2.5 py-1.5 text-xs font-medium"
                             >
                               {r.is_active === false ? 'Enable' : 'Disable'}
-                            </button>
-                            <button
+                            </SatinButton>
+                            <SatinButton
+                              variant="secondary"
+                              size="sm"
                               onClick={() => {
                                 setRateForm({
                                   id: r.id,
@@ -2198,17 +2229,19 @@ export default function CompSystem() {
                                 setRateModalOpen(true);
                               }}
                               aria-label="Edit Comp Rate"
-                              className="p-2 rounded-lg bg-[#132A42] text-[#86DAFF]"
+                              className="p-2 text-[#86DAFF]"
                             >
                               <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            <button
+                            </SatinButton>
+                            <SatinButton
+                              variant="danger"
+                              size="sm"
                               onClick={() => openPinModal('rate_delete', r)}
                               aria-label="Delete Comp Rate"
-                              className="p-2 rounded-lg bg-[#EF4444]/10 text-[#EF4444]"
+                              className="p-2"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            </SatinButton>
                           </div>
                         </div>
                       ))}
@@ -2300,10 +2333,11 @@ function MemberSearchPanel({ searchQuery, setSearchQuery, searching, searchResul
       {searchResults.length > 0 && (
         <div className="space-y-1.5">
           {searchResults.map(m => (
-            <button
+            <SatinButton
               key={m.id}
+              variant="card"
               onClick={() => onSelect(m)}
-              className="w-full px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-xl text-left flex items-center gap-3 active:bg-[#132A42]"
+              className="w-full px-4 py-3 text-left flex items-center gap-3"
             >
               <div className={`w-10 h-10 rounded-full flex items-center justify-center ${m._is_staff ? 'bg-[#22D3EE]/20' : 'bg-[#0C55C0]/20'}`}>
                 <Users className={`w-5 h-5 ${m._is_staff ? 'text-[#22D3EE]' : 'text-[#86DAFF]'}`} />
@@ -2316,7 +2350,7 @@ function MemberSearchPanel({ searchQuery, setSearchQuery, searching, searchResul
                 <p className="text-xs text-[#BDD0E2] truncate">{m.phone || m.email || m.member_number || ''}</p>
               </div>
               <span className="text-sm font-bold text-[#5AA9FF] font-mono">${asNumber(m.comp_balance, 0).toFixed(2)}</span>
-            </button>
+            </SatinButton>
           ))}
         </div>
       )}
@@ -2346,9 +2380,9 @@ function SelectedMemberBanner({ member, onClear }) {
           )}
         </p>
       </div>
-      <button onClick={onClear} className="text-xs text-[#BDD0E2] px-2.5 py-1.5 rounded-lg bg-[#132A42]">
+      <SatinButton variant="secondary" size="sm" onClick={onClear} className="text-xs px-2.5 py-1.5">
         Change
-      </button>
+      </SatinButton>
     </div>
   );
 }
