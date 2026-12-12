@@ -432,7 +432,7 @@ export default function CommanderTournamentsPage() {
             <SatinButton variant="secondary"
               onClick={() => fetchTournaments(true)}
               disabled={refreshing}
-              style={{ padding: 0, minHeight: 38, width: 38, height: 38, color: '#BDD0E2' }}
+              style={{ padding: 0, minHeight: 44, minWidth: 44, width: 44, height: 44, color: '#BDD0E2' }}
               title="Refresh"
               aria-label="Refresh Tournaments"
             >
