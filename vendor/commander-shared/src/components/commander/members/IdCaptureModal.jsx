@@ -661,7 +661,7 @@ export default function IdCaptureModal({ isOpen, onClose, onComplete }) {
      * changed nothing. Escaping the context is the fix.
      */
     const tree = (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center" style={{ zIndex: 100000 }}>
             <div className="absolute inset-0 bg-black/70" onClick={handleClose} />
 
             <div className="relative bg-[#0A1829] rounded-xl w-full max-w-lg max-h-[92vh] overflow-y-auto border border-[#445E77] shadow-2xl">

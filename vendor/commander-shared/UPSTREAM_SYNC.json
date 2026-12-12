@@ -20,8 +20,8 @@
     "components/commander/home-games/RsvpForm.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/home-games/RSVPManager.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/leaderboards/LeaderboardDisplay.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
-    "components/commander/members/AddMemberModal.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
-    "components/commander/members/IdCaptureModal.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
+    "components/commander/members/AddMemberModal.jsx": "c46cfc940570009e368c208fe1161db10c25a391",
+    "components/commander/members/IdCaptureModal.jsx": "c46cfc940570009e368c208fe1161db10c25a391",
     "components/commander/members/MemberCard.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/members/MemberDetailPanel.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/members/ScanMemberModal.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
@@ -68,6 +68,8 @@
     "lib/commander/sdBlue.js": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "lib/commander/tierConfig.js": "c303d080f514760dc4468885b6c666ea3457ea26",
     "lib/commander/tournamentAutoBreak.js": "37e6fde872a4ce7b66f7461cb741335c32b1f663",
-    "lib/home-games/rpcBridge.js": "37e6fde872a4ce7b66f7461cb741335c32b1f663"
+    "lib/home-games/rpcBridge.js": "37e6fde872a4ce7b66f7461cb741335c32b1f663",
+    "lib/idscan/aamva.mjs": "c46cfc940570009e368c208fe1161db10c25a391",
+    "lib/idscan/serialScanner.mjs": "c46cfc940570009e368c208fe1161db10c25a391"
   }
 }

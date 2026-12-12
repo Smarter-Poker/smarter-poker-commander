@@ -11,12 +11,38 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import {
     X, Camera, User, CreditCard, MapPin, Phone, Mail, Calendar,
     FileText, Shield, ChevronRight, ChevronLeft, Check, AlertCircle, Loader2,
-    ScanLine, Keyboard, ShieldCheck
+    ScanLine, Keyboard, ShieldCheck, Usb, Unplug
 } from 'lucide-react';
 import { useFormExitGuard, useFormViewport } from '../../../hooks/useFormExitGuard';
 import IdCaptureModal from './IdCaptureModal';
 import { parseAamva, looksLikeAamva, ageOn, isExpired } from '../../../lib/idscan/aamva.mjs';
+import {
+    SUPPORTED_BAUD_RATES,
+    DEFAULT_BAUD_RATE,
+    isWebSerialSupported,
+    normalizeBaudRate,
+    createSerialScanner,
+} from '../../../lib/idscan/serialScanner.mjs';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+
+const SCANNER_BAUD_PREF_KEY = 'commander_id_scanner_baud';
+
+function readSavedBaudRate() {
+    try {
+        if (typeof window === 'undefined' || !window.localStorage) return DEFAULT_BAUD_RATE;
+        return normalizeBaudRate(window.localStorage.getItem(SCANNER_BAUD_PREF_KEY), DEFAULT_BAUD_RATE);
+    } catch (_err) {
+        return DEFAULT_BAUD_RATE;
+    }
+}
+
+function saveBaudRate(rate) {
+    try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+            window.localStorage.setItem(SCANNER_BAUD_PREF_KEY, String(rate));
+        }
+    } catch (_err) { /* ignore storage restrictions */ }
+}
 
 function isPlainObject(v) {
     return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -99,9 +125,19 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
     const [idSource, setIdSource] = useState(null);   // 'camera' | 'scanner'
     const [idNotice, setIdNotice] = useState(null);
     const [wedgeOpen, setWedgeOpen] = useState(false);
+    const [serialSupported, setSerialSupported] = useState(false);
+    const [serialState, setSerialState] = useState({
+        status: 'disconnected',
+        deviceLabel: '',
+        baudRate: DEFAULT_BAUD_RATE,
+    });
+    const [serialBaudRate, setSerialBaudRate] = useState(DEFAULT_BAUD_RATE);
+    const [serialError, setSerialError] = useState('');
     const videoRef = useRef(null);
     const streamRef = useRef(null);
     const wedgeRef = useRef(null);
+    const wedgeTimerRef = useRef(null);
+    const serialRef = useRef(null);
 
     const [form, setForm] = useState(EMPTY_FORM);
     const saving = useRef(false);
@@ -201,29 +237,115 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
         });
     }, []);
 
-    /**
-     * Keyboard-wedge ID scanners behave like a very fast typist and finish with
-     * a return. The payload is parsed as soon as it looks like an AAMVA record,
-     * then the field is cleared: the raw barcode string is the entire
-     * machine-readable record and there is no reason to leave it sitting in the
-     * DOM once its fields have been taken.
-     */
-    const handleWedgeInput = useCallback((value) => {
-        if (!looksLikeAamva(value)) return false;
-        const record = parseAamva(value);
+    const processScannerPayload = useCallback((rawValue) => {
+        if (!looksLikeAamva(rawValue)) return false;
+        const record = parseAamva(rawValue);
         if (!record.ok) {
             setIdNotice({ tone: 'warn', text: 'That Scan Could Not Be Read As An ID.' });
             return false;
         }
         applyIdFields(record.fields, record.meta, 'scanner');
-        if (wedgeRef.current) wedgeRef.current.value = '';
-        setWedgeOpen(false);
         return true;
     }, [applyIdFields]);
+
+    /**
+     * Keyboard-wedge ID scanners behave like a very fast typist and finish with
+     * a return. Wait for a brief idle pause (180ms) after the last keystroke so
+     * slower readers finish typing the entire record before parsing, then clear
+     * the field immediately so raw ID text never lingers in the DOM.
+     */
+    const handleWedgeInput = useCallback((value) => {
+        if (wedgeTimerRef.current) {
+            clearTimeout(wedgeTimerRef.current);
+            wedgeTimerRef.current = null;
+        }
+        if (!value || value.length < 18) return false;
+        const tryParse = (candidate) => {
+            if (!looksLikeAamva(candidate)) return false;
+            const ok = processScannerPayload(candidate);
+            if (ok) {
+                if (wedgeRef.current) wedgeRef.current.value = '';
+                setWedgeOpen(false);
+            }
+            return ok;
+        };
+        // Complete records sent in one paste or ending with a newline + enough fields parse right away;
+        // otherwise wait 180ms for the rest of the wedge burst to land.
+        wedgeTimerRef.current = setTimeout(() => {
+            wedgeTimerRef.current = null;
+            const current = wedgeRef.current ? wedgeRef.current.value : value;
+            if (!current) return;
+            tryParse(current);
+        }, 180);
+        return false;
+    }, [processScannerPayload]);
 
     useEffect(() => {
         if (wedgeOpen && wedgeRef.current) wedgeRef.current.focus();
     }, [wedgeOpen]);
+
+    // Web Serial lifecycle: detect browser support, restore saved baud rate,
+    // and auto-reconnect any previously paired USB scanner while Step 1 is open.
+    useEffect(() => {
+        const supported = isWebSerialSupported();
+        setSerialSupported(supported);
+        const savedBaud = readSavedBaudRate();
+        setSerialBaudRate(savedBaud);
+        if (!isOpen || !supported) return undefined;
+
+        const scanner = createSerialScanner({
+            onPayload: (payload) => {
+                if (!looksLikeAamva(payload)) {
+                    setIdNotice({
+                        tone: 'warn',
+                        text: 'Scanner Data Received But Not Recognized As An ID. Check Baud Rate Or Try Again.',
+                    });
+                    return;
+                }
+                processScannerPayload(payload);
+            },
+            onStatusChange: (next) => {
+                setSerialState(next);
+                if (next.status === 'connected') setSerialError('');
+            },
+            onError: (msg) => {
+                setSerialError(msg);
+            },
+        });
+        serialRef.current = scanner;
+        scanner.reconnectAuthorized({ baudRate: savedBaud }).catch(() => {});
+
+        return () => {
+            if (wedgeTimerRef.current) {
+                clearTimeout(wedgeTimerRef.current);
+                wedgeTimerRef.current = null;
+            }
+            serialRef.current = null;
+            scanner.dispose().catch(() => {});
+        };
+    }, [isOpen, processScannerPayload]);
+
+    const handleConnectUsbScanner = useCallback(async () => {
+        setSerialError('');
+        setIdNotice(null);
+        if (!serialRef.current) return;
+        await serialRef.current.connect({ baudRate: serialBaudRate });
+    }, [serialBaudRate]);
+
+    const handleDisconnectUsbScanner = useCallback(async () => {
+        setSerialError('');
+        if (!serialRef.current) return;
+        await serialRef.current.disconnect();
+    }, []);
+
+    const handleBaudRateChange = useCallback(async (nextValue) => {
+        const rate = normalizeBaudRate(nextValue, DEFAULT_BAUD_RATE);
+        setSerialBaudRate(rate);
+        saveBaudRate(rate);
+        if (serialRef.current) {
+            await serialRef.current.changeBaudRate(rate);
+        }
+    }, []);
 
     const validateStep = (s) => {
         if (s === 1) {
@@ -309,10 +431,18 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
     const resetAndClose = () => {
         requestId.current = null;
         stopCamera();
+        if (wedgeTimerRef.current) {
+            clearTimeout(wedgeTimerRef.current);
+            wedgeTimerRef.current = null;
+        }
+        if (serialRef.current) {
+            serialRef.current.disconnect().catch(() => {});
+        }
         setShowIdCapture(false);
         setWedgeOpen(false);
         setIdNotice(null);
         setIdSource(null);
+        setSerialError('');
         if (wedgeRef.current) wedgeRef.current.value = '';
         setStep(1);
         setForm(EMPTY_FORM);
@@ -393,32 +523,124 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                                         <span className="text-xs text-[#9FB3C8] text-center">Camera - Front And Back</span>
                                     </button>
                                     <button
-                                        onClick={() => { setIdNotice(null); setWedgeOpen(true); }}
+                                        onClick={() => { setIdNotice(null); setWedgeOpen((open) => !open); }}
                                         className="py-5 px-3 border-2 border-dashed border-[#445E77] rounded-lg flex flex-col items-center gap-2 hover:border-[#1054AE] transition-colors"
                                     >
                                         <Keyboard className="w-7 h-7 text-[#BDD0E2]" />
                                         <span className="text-sm font-medium text-[#F2F7FF]">ID Scanner</span>
-                                        <span className="text-xs text-[#9FB3C8] text-center">Hardware Reader</span>
+                                        <span className="text-xs text-[#9FB3C8] text-center">
+                                            {serialState.status === 'connected'
+                                                ? 'USB Scanner Connected'
+                                                : 'USB Or Keyboard Reader'}
+                                        </span>
                                     </button>
                                 </div>
 
-                                {/* Keyboard-wedge target. Cleared the moment it parses. */}
+                                {serialState.status === 'connected' && !wedgeOpen && (
+                                    <div className="p-2.5 rounded-lg bg-[#0C55C0]/10 border border-[#1054AE]/40 flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2 min-w-0">
+                                            <Usb className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                                            <p className="text-xs text-[#F2F7FF] truncate">
+                                                {serialState.deviceLabel} Ready ({serialState.baudRate} Baud) — Insert Or Swipe ID Now
+                                            </p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => setWedgeOpen(true)}
+                                            className="text-xs text-[#F2F7FF] flex-shrink-0"
+                                        >
+                                            Settings
+                                        </button>
+                                    </div>
+                                )}
+
+                                {/* Hardware scanner drawer: USB Serial (Web Serial) + Keyboard-Wedge */}
                                 {wedgeOpen && (
-                                    <div className="space-y-2">
-                                        <p className="text-xs text-[#BDD0E2]">
-                                            Swipe Or Scan The ID Now. The Reader Types Into The Box Below.
-                                        </p>
-                                        <textarea
-                                            ref={wedgeRef}
-                                            rows={2}
-                                            onChange={(e) => handleWedgeInput(e.target.value)}
-                                            onBlur={() => { if (wedgeRef.current) wedgeRef.current.value = ''; }}
-                                            className="w-full px-3 py-2.5 bg-[#132A42] border border-[#1054AE] rounded-lg text-[#F2F7FF] text-xs font-mono focus:outline-none resize-none"
-                                            placeholder="Waiting For The ID Scanner..."
-                                            aria-label="ID Scanner Input"
-                                        />
-                                        <button onClick={() => { if (wedgeRef.current) wedgeRef.current.value = ''; setWedgeOpen(false); }}
-                                            className="text-xs text-[#BDD0E2]">Cancel</button>
+                                    <div className="space-y-3 pt-1">
+                                        {serialSupported ? (
+                                            <div className="p-3 rounded-lg bg-[#0A1829] border border-[#445E77] space-y-2.5">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <div className="flex items-center gap-2 min-w-0">
+                                                        <Usb className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                                                        <span className="text-xs font-semibold text-[#F2F7FF] truncate">
+                                                            {serialState.status === 'connected'
+                                                                ? `Connected: ${serialState.deviceLabel}`
+                                                                : 'USB Serial ID Scanner (E-Seek / COM)'}
+                                                        </span>
+                                                    </div>
+                                                    {serialState.status === 'connected' ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={handleDisconnectUsbScanner}
+                                                            className="px-2.5 py-1.5 bg-[#132A42] border border-[#445E77] rounded-lg text-xs text-[#BDD0E2] flex items-center gap-1.5 flex-shrink-0"
+                                                        >
+                                                            <Unplug className="w-3.5 h-3.5" /> Disconnect
+                                                        </button>
+                                                    ) : (
+                                                        <button
+                                                            type="button"
+                                                            disabled={serialState.status === 'connecting'}
+                                                            onClick={handleConnectUsbScanner}
+                                                            className="px-3 py-1.5 bg-[#0C55C0] text-[#F2F7FF] rounded-lg text-xs font-medium flex items-center gap-1.5 flex-shrink-0 disabled:opacity-60"
+                                                        >
+                                                            {serialState.status === 'connecting'
+                                                                ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                                : <Usb className="w-3.5 h-3.5" />}
+                                                            {serialState.status === 'connecting' ? 'Connecting...' : 'Connect USB Scanner'}
+                                                        </button>
+                                                    )}
+                                                </div>
+
+                                                <div className="flex items-center justify-between gap-2 text-xs text-[#9FB3C8]">
+                                                    <span>
+                                                        {serialState.status === 'connected'
+                                                            ? 'Insert The ID Into The Barcode Slot Or Swipe The MagStripe.'
+                                                            : 'Plug In Your USB Scanner And Click Connect To Select It.'}
+                                                    </span>
+                                                    <label className="flex items-center gap-1.5 flex-shrink-0">
+                                                        <span className="text-[11px] text-[#9FB3C8]">Baud</span>
+                                                        <select
+                                                            aria-label="USB Scanner Baud Rate"
+                                                            value={serialBaudRate}
+                                                            onChange={(e) => handleBaudRateChange(e.target.value)}
+                                                            className="px-2 py-1 bg-[#132A42] border border-[#445E77] rounded text-xs text-[#F2F7FF] focus:outline-none"
+                                                        >
+                                                            {SUPPORTED_BAUD_RATES.map((rate) => (
+                                                                <option key={rate} value={rate}>
+                                                                    {rate}{rate === DEFAULT_BAUD_RATE ? ' (E-Seek)' : ''}
+                                                                </option>
+                                                            ))}
+                                                        </select>
+                                                    </label>
+                                                </div>
+
+                                                {serialError && (
+                                                    <p className="text-xs text-[#EF4444]" role="alert">{serialError}</p>
+                                                )}
+                                            </div>
+                                        ) : (
+                                            <p className="text-xs text-[#9FB3C8]">
+                                                Direct USB Serial Scanners (Such As E-Seek M280) Require Chrome Or Edge On Mac Or Windows.
+                                                On iPad Or Safari, Use Camera Scan Above Or A Bluetooth Keyboard-Wedge Scanner Below.
+                                            </p>
+                                        )}
+
+                                        <div className="space-y-1.5">
+                                            <p className="text-xs text-[#BDD0E2]">
+                                                Keyboard-Wedge Reader (USB/Bluetooth HID): Click The Box Below And Scan The ID.
+                                            </p>
+                                            <textarea
+                                                ref={wedgeRef}
+                                                rows={2}
+                                                onChange={(e) => handleWedgeInput(e.target.value)}
+                                                onBlur={() => { if (wedgeRef.current) wedgeRef.current.value = ''; }}
+                                                className="w-full px-3 py-2.5 bg-[#132A42] border border-[#1054AE] rounded-lg text-[#F2F7FF] text-xs font-mono focus:outline-none resize-none"
+                                                placeholder="Waiting For The ID Scanner..."
+                                                aria-label="ID Scanner Input"
+                                            />
+                                            <button type="button" onClick={() => { if (wedgeRef.current) wedgeRef.current.value = ''; setWedgeOpen(false); }}
+                                                className="text-xs text-[#BDD0E2]">Hide Scanner Controls</button>
+                                        </div>
                                     </div>
                                 )}
 

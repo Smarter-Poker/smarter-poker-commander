@@ -1,11 +1,12 @@
 /**
  * AAMVA DL/ID PARSER
  *
- * Turns the raw PDF417 payload on the back of a North American driver's
- * licence or state ID into the fields the member form needs. This is the piece
- * that makes a tablet do what a hardware ID scanner does, and it serves BOTH
- * input paths: a camera capture decoded in the browser, and a keyboard-wedge
- * scanner that types the same payload into a focused field.
+ * Turns the raw PDF417 barcode OR AAMVA magnetic-stripe payload on the back of
+ * a North American driver's licence or state ID into the fields the member form
+ * needs. Serves ALL input paths:
+ *   - tablet/phone camera capture decoded in the browser
+ *   - keyboard-wedge ID scanner typing into a focused field
+ *   - USB Serial ID scanner connected directly via Web Serial (E-Seek M280/M260/M250, etc.)
  *
  * Pure and dependency-free so it can be unit tested against real-world payload
  * shapes without a browser or a camera.
@@ -16,10 +17,16 @@
  *   then the subfiles, each <type:2> followed by LF-separated elements,
  *   terminated by CR. An element is a 3-character code plus its value.
  *
+ * MAGNETIC STRIPE (AAMVA DL/ID Track 1 / Track 2 / Track 3)
+ *   Track 1: %<ST:2><CITY:<=13>^<LAST>$<FIRST>$<MIDDLE>^<STREET>[^...]?
+ *   Track 2: ;<IIN:6><ID#:<=13>=<YYMM expiry><YYYYMMDD dob>[<overflow>]?
+ *   Track 3: %<ver:2><postal:11>... (optional)
+ *
  * Real scanners and real licences violate this constantly: missing header,
- * CRLF instead of LF, a stray prefix from the wedge, offsets that are wrong by
- * the length of the header. So the header path is tried first and a tolerant
- * line scan backs it up, and the two are merged.
+ * CRLF instead of LF, serial STX/ETX framing bytes, a stray prefix from the
+ * wedge, offsets that are wrong by the length of the header. So the header
+ * path is tried first and a tolerant line scan backs it up, and the two are
+ * merged.
  */
 
 // Element codes worth naming. Everything else is still captured, just unmapped.
@@ -51,19 +58,45 @@ export const ELEMENTS = {
 
 const SUBFILE_TYPES = /^(DL|ID|EN|DD|Z[A-Z])/;
 
+// Valid US states, DC, US territories, and Canadian provinces/territories for
+// distinguishing AAMVA Track 1 ("%CA...") from payment cards ("%B4111...").
+const AAMVA_JURISDICTIONS = new Set([
+    'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA',
+    'KS', 'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ',
+    'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC', 'SD', 'TN', 'TX', 'UT', 'VT',
+    'VA', 'WA', 'WV', 'WI', 'WY', 'DC', 'PR', 'VI', 'GU', 'AS', 'MP',
+    'AB', 'BC', 'MB', 'NB', 'NL', 'NS', 'NT', 'NU', 'ON', 'PE', 'QC', 'SK', 'YT',
+]);
+
+/** Strip serial protocol control bytes (STX/ETX/EOT/ACK/NAK/NUL) while preserving CR/LF/FS/GS/RS. */
+function stripSerialControlChars(raw) {
+    if (typeof raw !== 'string') return '';
+    return raw.replace(/[\x00-\x08\x0B\x0C\x0E-\x1B\x1F\x7F]/g, '');
+}
+
 /** Everything a scanner might prepend, plus the compliance indicator itself. */
 function trimToPayload(raw) {
     if (typeof raw !== 'string') return '';
-    const at = raw.indexOf('@');
+    const clean = stripSerialControlChars(raw);
+    const ansi = clean.indexOf('ANSI ');
+    if (ansi >= 0) {
+        // Look back up to 16 chars before "ANSI " for the "@" compliance indicator,
+        // even when a serial reader prepended a longer status/header prefix.
+        const searchFrom = Math.max(0, ansi - 16);
+        const at = clean.indexOf('@', searchFrom);
+        if (at >= 0 && at < ansi) return clean.slice(at);
+        return clean.slice(ansi);
+    }
+    const at = clean.indexOf('@');
     // A wedge sometimes drops the leading @; only trim when it is plausibly the
     // real start of the record, not a stray character inside an address.
-    if (at >= 0 && at < 16) return raw.slice(at);
-    return raw;
+    if (at >= 0 && at < 16) return clean.slice(at);
+    return clean;
 }
 
 function splitLines(payload) {
     return payload
-        .split(/[\r\n]+/)
+        .split(/[\r\n\x1e\x1d\x1c]+/)
         .map((line) => line.trim())
         .filter(Boolean);
 }
@@ -201,8 +234,165 @@ function truncated(flag) {
     return flag === 'T';
 }
 
+function lastDayOfMonth(year, month) {
+    const d = new Date(year, month, 0);
+    return String(d.getDate()).padStart(2, '0');
+}
+
+function parseMagstripeExpiry(yymm, dobIso) {
+    if (!yymm || !/^\d{4}$/.test(yymm)) return null;
+    const yy = parseInt(yymm.slice(0, 2), 10);
+    const mm = parseInt(yymm.slice(2, 4), 10);
+    const year = 2000 + yy;
+    // AAMVA Track 2 special month codes:
+    //   99 = non-expiring; 77 = expires on holder's birthday; 88 = birthday + 1 day.
+    if (mm === 99) return null;
+    if ((mm === 77 || mm === 88) && dobIso && /^\d{4}-\d{2}-\d{2}$/.test(dobIso)) {
+        const dobMonth = parseInt(dobIso.slice(5, 7), 10);
+        const dobDay = parseInt(dobIso.slice(8, 10), 10);
+        const base = new Date(Date.UTC(year, dobMonth - 1, dobDay + (mm === 88 ? 1 : 0)));
+        if (!Number.isNaN(base.getTime())) {
+            const y = base.getUTCFullYear();
+            const m = String(base.getUTCMonth() + 1).padStart(2, '0');
+            const d = String(base.getUTCDate()).padStart(2, '0');
+            return `${y}-${m}-${d}`;
+        }
+    }
+    if (mm < 1 || mm > 12) return null;
+    return `${year}-${String(mm).padStart(2, '0')}-${lastDayOfMonth(year, mm)}`;
+}
+
 /**
- * Parse a raw barcode payload into the shape the member form consumes.
+ * Detect an AAMVA magnetic-stripe swipe (Track 1 "%STCITY^LAST$FIRST^ADDR?"
+ * and/or Track 2 ";636.../604...=YYMMYYYYMMDD?"). Payment cards ("%B4111..."
+ * or ";4111...") are deliberately rejected.
+ */
+export function looksLikeAamvaMagstripe(value) {
+    if (!value || typeof value !== 'string' || value.length < 18) return false;
+    const clean = stripSerialControlChars(value);
+
+    const hasAamvaTrack2 = /;(636|604)\d{3}[0-9A-Za-z]{1,20}=\d{12}/.test(clean);
+    if (hasAamvaTrack2) return true;
+
+    const t1 = clean.match(/%([A-Z]{2})([^?%]{6,80})\?/);
+    if (t1 && AAMVA_JURISDICTIONS.has(t1[1]) && t1[2].includes('^')) {
+        const caretCount = (t1[2].match(/\^/g) || []).length;
+        if (caretCount >= 2 || /\$|,/.test(t1[2])) return true;
+    }
+    return false;
+}
+
+/**
+ * Parse an AAMVA DL/ID magnetic stripe (Tracks 1, 2, and optional Track 3)
+ * into the same field shape `parseAamva` returns for PDF417 barcodes.
+ */
+export function parseAamvaMagstripe(raw) {
+    const empty = { ok: false, fields: {}, meta: {}, raw: {} };
+    if (!looksLikeAamvaMagstripe(raw)) {
+        return { ...empty, reason: 'not-aamva-magstripe' };
+    }
+    const clean = stripSerialControlChars(raw);
+
+    let state = '';
+    let city = '';
+    let last = '';
+    let first = '';
+    let middle = '';
+    let street = '';
+    let iin = null;
+    let idNumber = '';
+    let dob = null;
+    let expiry = null;
+    let zip = '';
+    let sex = null;
+
+    // Track 1: %<ST:2><City:<=13>^<Last>$<First>$<Middle>^<Address>[^...]?
+    const t1Match = clean.match(/%([A-Z]{2})([^?%]{6,90})\?/);
+    if (t1Match && AAMVA_JURISDICTIONS.has(t1Match[1])) {
+        state = t1Match[1];
+        const body = t1Match[2];
+        const parts = body.split('^');
+        if (parts.length >= 2) {
+            let cityPart = parts[0];
+            let namePart = parts[1];
+            let addrPart = parts[2] || '';
+            // Per AAMVA spec, when city is 13 chars the "^" delimiter after city is omitted.
+            if (cityPart.length > 13 && (cityPart.includes('$') || cityPart.includes(','))) {
+                addrPart = parts[1] || '';
+                namePart = cityPart.slice(13);
+                cityPart = cityPart.slice(0, 13);
+            }
+            city = cityPart.trim();
+            const parsedName = splitLegacyName(namePart);
+            last = parsedName.last || '';
+            first = parsedName.first || '';
+            middle = parsedName.middle || '';
+            street = addrPart.replace(/\$/g, ' ').trim();
+        }
+    }
+
+    // Track 2: ;<IIN:6><DL#:<=13>=<YYMM><YYYYMMDD>[<overflow>]?
+    const t2Match = clean.match(/;((?:636|604)\d{3})([0-9A-Za-z]{1,20})=(\d{4})(\d{8})([0-9A-Za-z=]*)\?/);
+    if (t2Match) {
+        iin = t2Match[1];
+        idNumber = t2Match[2].replace(/=+$/, '');
+        const overflow = (t2Match[5] || '').replace(/=+$/, '');
+        if (idNumber.length === 13 && overflow && /^[0-9A-Za-z]{1,8}$/.test(overflow)) {
+            idNumber += overflow;
+        }
+        dob = parseAamvaDate(t2Match[4], iin.startsWith('604') ? 'CAN' : 'USA');
+        expiry = parseMagstripeExpiry(t2Match[3], dob);
+    }
+
+    // Track 3 (optional): starts after Track 2 with "%", "#", or "+" + 2-char version + postal code.
+    const afterT2 = t2Match ? clean.slice(t2Match.index + t2Match[0].length) : '';
+    const t3Match = afterT2.match(/[%#+][0-9A-Za-z]{2}([0-9A-Za-z\s-]{5,11})/);
+    if (t3Match) {
+        const candidateZip = t3Match[1].trim();
+        if (/^\d{5}(?:\d{4})?$/.test(candidateZip.replace(/[\s-]/g, ''))) {
+            zip = formatZip(candidateZip.replace(/-/g, ''));
+        }
+    }
+
+    if (!last && !first && !idNumber) {
+        return { ...empty, reason: 'not-aamva-magstripe' };
+    }
+
+    const fields = {
+        first_name: titleCaseName(first),
+        last_name: titleCaseName(last),
+        middle_name: titleCaseName(middle),
+        date_of_birth: dob,
+        id_number: idNumber,
+        id_state: state,
+        id_expiry: expiry,
+        id_type: 'drivers_license',
+        address_street: titleCaseName(street),
+        address_city: titleCaseName(city),
+        address_state: state,
+        address_zip: zip,
+    };
+
+    for (const key of Object.keys(fields)) {
+        if (fields[key] === '' || fields[key] === null || fields[key] === undefined) delete fields[key];
+    }
+
+    const meta = {
+        aamvaVersion: null,
+        iin,
+        country: iin && iin.startsWith('604') ? 'CAN' : (state ? 'USA' : null),
+        issueDate: null,
+        sex,
+        truncatedNames: [],
+        documentDiscriminator: null,
+        format: 'magstripe',
+    };
+
+    return { ok: true, fields, meta, raw: { track1: Boolean(t1Match), track2: Boolean(t2Match) } };
+}
+
+/**
+ * Parse a raw barcode or magnetic-stripe payload into the shape the member form consumes.
  *
  * @returns {{ok:boolean, reason?:string, fields:object, meta:object, raw:object}}
  *          `fields` uses the AddMemberModal field names so it can be applied
@@ -210,7 +400,7 @@ function truncated(flag) {
  */
 export function parseAamva(raw) {
     const empty = { ok: false, fields: {}, meta: {}, raw: {} };
-    if (!raw || typeof raw !== 'string' || raw.length < 20) {
+    if (!raw || typeof raw !== 'string' || raw.length < 18) {
         return { ...empty, reason: 'empty' };
     }
 
@@ -220,6 +410,9 @@ export function parseAamva(raw) {
 
     const hasAnyName = el.DCS || el.DAB || el.DAC || el.DCT || el.DAA;
     if (!hasAnyName && !el.DAQ) {
+        if (looksLikeAamvaMagstripe(raw)) {
+            return parseAamvaMagstripe(raw);
+        }
         return { ...empty, reason: 'not-aamva' };
     }
 
@@ -281,18 +474,19 @@ export function parseAamva(raw) {
 }
 
 /**
- * Is this string plausibly an AAMVA payload rather than, say, a member QR code
- * or somebody typing into the wrong box? Used to decide whether a keyboard
- * wedge burst should be treated as a scan.
+ * Is this string plausibly an AAMVA payload (PDF417 or magnetic stripe) rather
+ * than a member QR code, payment card, or somebody typing into the wrong box?
  */
 export function looksLikeAamva(value) {
-    if (!value || typeof value !== 'string' || value.length < 20) return false;
-    if (value.includes('ANSI ')) return true;
+    if (!value || typeof value !== 'string' || value.length < 18) return false;
+    const clean = stripSerialControlChars(value);
+    if (clean.includes('ANSI ')) return true;
     // A wedge can mangle the header; two or more known element codes at the
     // start of separator-delimited lines is enough.
-    const el = parseElements(value);
+    const el = parseElements(clean);
     const known = ['DAQ', 'DCS', 'DAC', 'DBB', 'DBA', 'DAJ', 'DAG', 'DAI'];
-    return known.filter((k) => k in el).length >= 2;
+    if (known.filter((k) => k in el).length >= 2) return true;
+    return looksLikeAamvaMagstripe(clean);
 }
 
 /**
