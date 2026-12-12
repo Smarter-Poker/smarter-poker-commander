@@ -100,6 +100,19 @@ paths = [
   '''(?:^|/)server/src/engine/[^/]+\.data\.ts$''',
 ]
 
+# Sample environment files (*.env.sample, *.env.example, .env.example) name a
+# host's variables with sample values. The generic entropy rule does not judge
+# them; every provider rule (AWS, GitHub, Stripe, Slack, OpenAI, Anthropic,
+# Supabase service keys, private keys...) still applies to them, and so does
+# Club Arena's scripts/ci/live-credential-scan.mjs. A real value found in one is
+# rotated, not allowlisted (header above).
+[[allowlists]]
+description = "generic-api-key: sample environment files"
+targetRules = ["generic-api-key"]
+paths = [
+  '''(?:^|/)[^/]*\.env(?:\.[^/]*)?\.(?:sample|example)$''',
+]
+
 # 4. sourcegraph-access-token also matches any bare 40-hex string near the
 #    word, which is a git commit SHA. Modern Sourcegraph tokens carry the sgp_
 #    prefix and are still caught.
