@@ -21,7 +21,7 @@ import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCo
 import {
   Check, Clock, Loader2, RefreshCw, Bell, Plus, X, Volume2, VolumeX,
   Users, Shield, Wrench, DollarSign, Gavel, Coffee, HelpCircle, ArrowRight,
-  CheckCircle2, Utensils, ArrowLeftRight, Undo2, AlertTriangle, BookOpen, Coins, QrCode, WifiOff
+  CheckCircle2, Utensils, ArrowLeftRight, Undo2, AlertTriangle, BookOpen, Coins, QrCode, UserCheck
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import FloorPhoneAlerts from '../../src/components/commander/floor/FloorPhoneAlerts';
@@ -39,6 +39,15 @@ import useClientNow from '../../src/hooks/useClientNow';
 import { cleanFloorCallCategories, floorCallCodeForLabel, DEFAULT_FLOOR_CALL_CATEGORIES } from '../../src/lib/commander/floorCallCategories';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
+import {
+  FloorWriteRecoveryBanner,
+  isNetworkInterruptionError,
+  useFloorWriteRecovery,
+} from '../../src/lib/commander/floorReconnectRecovery';
+import {
+  URGENT_ALERT_RING_CSS,
+  useUrgentAlertCue,
+} from '../../src/lib/commander/floorUrgentAlertCue';
 
 const FloorCallsSecondaryPanels = dynamic(
   () => import('../../src/components/commander/floor/FloorCallsSecondaryPanels'),
@@ -166,6 +175,15 @@ export function reconcilePendingFloorAction(pending, { activeCalls = [], resolve
     return { verdict: 'missing', call: match };
   }
 
+  if (pending.actionType === 'assign_runner') {
+    const match = allCalls.find((c) => c && String(c.id) === String(pending.callId));
+    if (!match) return { verdict: 'missing' };
+    if (pending.runnerId && String(match.fill_status?.runner_id || '') === String(pending.runnerId)) {
+      return { verdict: 'landed', call: match };
+    }
+    return { verdict: 'missing', call: match };
+  }
+
   return { verdict: 'missing' };
 }
 
@@ -244,7 +262,6 @@ export default function FloorCalls() {
   const [now, setNow] = useClientNow({ asNumber: true });
   const [reasonFilter, setReasonFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
-  const [soundOn, setSoundOn] = useState(true);
   const [showNewCall, setShowNewCall] = useState(false);
   const [resolveModal, setResolveModal] = useState(null);
   const [resolveNote, setResolveNote] = useState('');
@@ -255,16 +272,15 @@ export default function FloorCalls() {
   const [submitting, setSubmitting] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState(null);
   const [fillLoadingId, setFillLoadingId] = useState(null);
-  const [pendingRecovery, setPendingRecovery] = useState(null);
-  const pendingRecoveryRef = useRef(null);
+  const [assignLoadingId, setAssignLoadingId] = useState(null);
+  const [runnerWorkload, setRunnerWorkload] = useState([]);
+  const [availableRunners, setAvailableRunners] = useState([]);
+  const [overdueFills, setOverdueFills] = useState([]);
+  const [runnerSlaMinutes, setRunnerSlaMinutes] = useState(5);
   const [urgentFlashBanner, setUrgentFlashBanner] = useState(null);
   const prevPendingIdsRef = useRef(new Set());
   const hasHydratedRef = useRef(false);
   const audioRef = useRef(null);
-
-  useEffect(() => {
-    pendingRecoveryRef.current = pendingRecovery;
-  }, [pendingRecovery]);
 
   // New call form state
   const [newTable, setNewTable] = useState('');
@@ -365,13 +381,15 @@ export default function FloorCalls() {
         commanderFetch(`/api/commander/floor-calls?status=pending,acknowledged,en_route&venue_id=${venueId}`, sigOpt),
         commanderFetch(`/api/commander/floor-calls?status=resolved,cancelled&venue_id=${venueId}&limit=50`, sigOpt),
         commanderFetch(`/api/commander/tables?venue_id=${venueId}`, sigOpt),
+        commanderFetch(`/api/commander/floor/call-fill-status?venue_id=${venueId}`, sigOpt),
       ]);
 
-      const [activeResp, resolvedResp, tablesResp] = responses.map(r => r.status === 'fulfilled' ? r.value : null);
-      const [activeJson, resolvedJson, tablesJson] = await Promise.all([
+      const [activeResp, resolvedResp, tablesResp, fillStatusResp] = responses.map(r => r.status === 'fulfilled' ? r.value : null);
+      const [activeJson, resolvedJson, tablesJson, fillStatusJson] = await Promise.all([
         readJson(activeResp),
         readJson(resolvedResp),
         readJson(tablesResp),
+        readJson(fillStatusResp),
       ]);
 
       // A handoff link may point outside the queue's most recent 50 rows.
@@ -415,6 +433,15 @@ export default function FloorCalls() {
         const tList = asArray(tData.tables).length > 0 ? asArray(tData.tables) : asArray(tablesJson?.data);
         setTables(tList);
       }
+      if (fillStatusResp && !apiFailed(fillStatusResp, fillStatusJson)) {
+        const fsData = apiData(fillStatusJson);
+        if (Array.isArray(fsData.runner_workload)) setRunnerWorkload(fsData.runner_workload);
+        if (Array.isArray(fsData.available_runners)) setAvailableRunners(fsData.available_runners);
+        if (Array.isArray(fsData.overdue_fills)) setOverdueFills(fsData.overdue_fills);
+        if (Number.isInteger(Number(fsData.runner_sla_alert_minutes)) && Number(fsData.runner_sla_alert_minutes) >= 1) {
+          setRunnerSlaMinutes(Number(fsData.runner_sla_alert_minutes));
+        }
+      }
       return nextActive !== null ? { ok: true, activeCalls: nextActive, resolvedCalls: nextResolved || [] } : { ok: false };
     } catch (err) {
       if (err?.name === 'AbortError') return null;
@@ -442,7 +469,24 @@ export default function FloorCalls() {
     };
   }, [venueId, fetchCalls, setNow]);
 
-  // Sound + visual alert when new pending or urgent calls arrive
+  const urgentCueIds = useMemo(() => {
+    const ids = [];
+    for (const c of calls) {
+      if (c && c.status === 'pending' && c.priority === 'urgent') ids.push(`call:${c.id}`);
+    }
+    for (const f of overdueFills) {
+      if (f && f.call_id) ids.push(`fill:${f.call_id}`);
+    }
+    return ids;
+  }, [calls, overdueFills]);
+
+  const urgentCue = useUrgentAlertCue({
+    urgentIds: urgentCueIds,
+    ready: !loading,
+    storageKey: venueId ? `commander_floor_calls_sound_${venueId}` : 'commander_floor_calls_sound',
+  });
+
+  // Sound + visual banner when new pending or urgent calls arrive
   useEffect(() => {
     const pendingList = calls.filter(c => c.status === 'pending');
     const currentIds = new Set(pendingList.map(c => c.id));
@@ -451,7 +495,7 @@ export default function FloorCalls() {
       const newlyArrived = pendingList.filter(c => !prevPendingIdsRef.current.has(c.id));
       if (newlyArrived.length > 0) {
         const urgentNew = newlyArrived.find(c => c.priority === 'urgent');
-        if (soundOn) {
+        if (urgentCue.soundEnabled) {
           playAlert(Boolean(urgentNew));
           busEmit.screenShake(urgentNew ? 'high' : 'medium');
         }
@@ -465,13 +509,35 @@ export default function FloorCalls() {
     }
 
     prevPendingIdsRef.current = currentIds;
-  }, [calls, soundOn, loading, playAlert]);
+  }, [calls, urgentCue.soundEnabled, loading, playAlert]);
 
   useEffect(() => {
     if (!urgentFlashBanner) return;
     const t = setTimeout(() => setUrgentFlashBanner(null), 8000);
     return () => clearTimeout(t);
   }, [urgentFlashBanner]);
+
+  const handleWriteReconcile = useCallback(async (pending) => {
+    const meta = pending?.meta;
+    if (!meta) return { confirmed: false };
+    const fresh = await fetchCalls();
+    if (!fresh || !fresh.ok) {
+      return { confirmed: false, message: 'Connection Interrupted - Confirming Whether Action Landed...' };
+    }
+    const check = reconcilePendingFloorAction(meta, fresh);
+    if (check.verdict === 'landed') {
+      broadcastChange('floor_calls');
+      setToast({ type: 'success', text: `Connection Restored: ${pending.actionLabel} Confirmed` });
+      return { confirmed: true, message: `Connection Restored: ${pending.actionLabel} Confirmed` };
+    }
+    if (check.verdict === 'superseded') {
+      setToast({ type: 'error', text: 'Connection Restored: Another Operator Already Updated This Call' });
+      return { confirmed: true, message: 'Connection Restored: Another Operator Already Updated This Call' };
+    }
+    return { confirmed: false, message: 'Connection Restored - Action Did Not Land Yet' };
+  }, [fetchCalls]);
+
+  const writeRecovery = useFloorWriteRecovery({ onReconcile: handleWriteReconcile });
 
   /* ─── Actions ──────────────────────────────────────────────── */
 
@@ -497,17 +563,19 @@ export default function FloorCalls() {
         },
         body: JSON.stringify({ id, status, resolution, undo_token: undoToken }),
       });
-      if (res.status === 503 || res.status === 504) {
-        setPendingRecovery({
-          idempotencyKey,
-          actionType: 'update',
-          label: actionDesc,
-          callId: id,
-          targetStatus: status,
-          resolution,
-          undoToken,
-          state: 'interrupted',
-          createdAt: Date.now(),
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        writeRecovery.recordInterrupted({
+          actionLabel: actionDesc,
+          operationKey: idempotencyKey,
+          message: 'Connection Interrupted - Confirming Whether Action Landed...',
+          meta: {
+            actionType: 'update',
+            callId: id,
+            targetStatus: status,
+            resolution,
+            undoToken,
+            createdAt: Date.now(),
+          },
         });
         return false;
       }
@@ -518,9 +586,7 @@ export default function FloorCalls() {
         setToast({ type: 'error', text: msg });
         return false;
       }
-      if (pendingRecoveryRef.current?.idempotencyKey === idempotencyKey) {
-        setPendingRecovery(null);
-      }
+      writeRecovery.clear();
       await fetchCalls();
       broadcastChange('floor_calls');
       const labels = {
@@ -535,17 +601,19 @@ export default function FloorCalls() {
       return json;
     } catch (err) {
       console.warn(err);
-      if (isOfflineNetworkError(err) || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
-        setPendingRecovery({
-          idempotencyKey,
-          actionType: 'update',
-          label: actionDesc,
-          callId: id,
-          targetStatus: status,
-          resolution,
-          undoToken,
-          state: 'interrupted',
-          createdAt: Date.now(),
+      if (isOfflineNetworkError(err) || isNetworkInterruptionError(err)) {
+        writeRecovery.recordInterrupted({
+          actionLabel: actionDesc,
+          operationKey: idempotencyKey,
+          message: 'Connection Interrupted - Confirming Whether Action Landed...',
+          meta: {
+            actionType: 'update',
+            callId: id,
+            targetStatus: status,
+            resolution,
+            undoToken,
+            createdAt: Date.now(),
+          },
         });
       } else {
         setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' });
@@ -554,7 +622,7 @@ export default function FloorCalls() {
     } finally {
       setActionLoadingId(null);
     }
-  }, [actionLoadingId, calls, fetchCalls]);
+  }, [actionLoadingId, calls, fetchCalls, writeRecovery]);
 
   const advanceFillStage = useCallback(async (call, nextStage, idempotencyKeyOverride) => {
     if (!call?.id || !nextStage || fillLoadingId) return false;
@@ -574,16 +642,18 @@ export default function FloorCalls() {
           stage: nextStage,
         }),
       });
-      if (res.status === 503 || res.status === 504) {
-        setPendingRecovery({
-          idempotencyKey,
-          actionType: 'fill_status',
-          label: actionDesc,
-          callId: call.id,
-          tableNumber: call.table_number,
-          targetFillStage: nextStage,
-          state: 'interrupted',
-          createdAt: Date.now(),
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        writeRecovery.recordInterrupted({
+          actionLabel: actionDesc,
+          operationKey: idempotencyKey,
+          message: 'Connection Interrupted - Confirming Whether Action Landed...',
+          meta: {
+            actionType: 'fill_status',
+            callId: call.id,
+            tableNumber: call.table_number,
+            targetFillStage: nextStage,
+            createdAt: Date.now(),
+          },
         });
         return false;
       }
@@ -593,9 +663,7 @@ export default function FloorCalls() {
         setToast({ type: 'error', text: extractErrorMsg(json, 'Failed To Update Chip Fill Handoff') });
         return false;
       }
-      if (pendingRecoveryRef.current?.idempotencyKey === idempotencyKey) {
-        setPendingRecovery(null);
-      }
+      writeRecovery.clear();
       await fetchCalls();
       broadcastChange('floor_calls');
       broadcastChange('cashier');
@@ -603,16 +671,18 @@ export default function FloorCalls() {
       return true;
     } catch (err) {
       console.warn(err);
-      if (isOfflineNetworkError(err) || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
-        setPendingRecovery({
-          idempotencyKey,
-          actionType: 'fill_status',
-          label: actionDesc,
-          callId: call.id,
-          tableNumber: call.table_number,
-          targetFillStage: nextStage,
-          state: 'interrupted',
-          createdAt: Date.now(),
+      if (isOfflineNetworkError(err) || isNetworkInterruptionError(err)) {
+        writeRecovery.recordInterrupted({
+          actionLabel: actionDesc,
+          operationKey: idempotencyKey,
+          message: 'Connection Interrupted - Confirming Whether Action Landed...',
+          meta: {
+            actionType: 'fill_status',
+            callId: call.id,
+            tableNumber: call.table_number,
+            targetFillStage: nextStage,
+            createdAt: Date.now(),
+          },
         });
       } else {
         setToast({ type: 'error', text: 'Failed To Update Chip Fill Handoff' });
@@ -621,7 +691,79 @@ export default function FloorCalls() {
     } finally {
       setFillLoadingId(null);
     }
-  }, [fillLoadingId, fetchCalls]);
+  }, [fillLoadingId, fetchCalls, writeRecovery]);
+
+  const assignRunner = useCallback(async (call, runnerId, runnerName = '', idempotencyKeyOverride = null) => {
+    if (!call?.id || !runnerId || assignLoadingId) return false;
+    setAssignLoadingId(call.id);
+    const idempotencyKey = idempotencyKeyOverride || createIdempotencyKey('floor-fill-runner');
+    const actionDesc = `Assign Runner Table ${call.table_number}`;
+    try {
+      const res = await commanderFetch('/api/commander/floor/call-fill-status', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Idempotency-Key': idempotencyKey,
+        },
+        body: JSON.stringify({
+          action: 'assign_runner',
+          call_id: call.id,
+          runner_id: runnerId,
+          runner_name: runnerName,
+        }),
+      });
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        writeRecovery.recordInterrupted({
+          actionLabel: actionDesc,
+          operationKey: idempotencyKey,
+          message: 'Connection Interrupted - Confirming Whether Action Landed...',
+          meta: {
+            actionType: 'assign_runner',
+            callId: call.id,
+            tableNumber: call.table_number,
+            runnerId,
+            runnerName,
+            createdAt: Date.now(),
+          },
+        });
+        return false;
+      }
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) {
+        if (res.status === 409) await fetchCalls();
+        setToast({ type: 'error', text: extractErrorMsg(json, 'Failed To Assign Chip Runner') });
+        return false;
+      }
+      writeRecovery.clear();
+      await fetchCalls();
+      broadcastChange('floor_calls');
+      const assignedName = apiData(json).fill_status?.runner_name || runnerName || 'Runner';
+      setToast({ type: 'success', text: `Table ${call.table_number} Assigned To ${assignedName}` });
+      return true;
+    } catch (err) {
+      console.warn(err);
+      if (isOfflineNetworkError(err) || isNetworkInterruptionError(err)) {
+        writeRecovery.recordInterrupted({
+          actionLabel: actionDesc,
+          operationKey: idempotencyKey,
+          message: 'Connection Interrupted - Confirming Whether Action Landed...',
+          meta: {
+            actionType: 'assign_runner',
+            callId: call.id,
+            tableNumber: call.table_number,
+            runnerId,
+            runnerName,
+            createdAt: Date.now(),
+          },
+        });
+      } else {
+        setToast({ type: 'error', text: 'Failed To Assign Chip Runner' });
+      }
+      return false;
+    } finally {
+      setAssignLoadingId(null);
+    }
+  }, [assignLoadingId, fetchCalls, writeRecovery]);
 
   const createCall = useCallback(async (overridePayload = null, idempotencyKeyOverride = null) => {
     const rawTable = overridePayload ? overridePayload.table_number : newTable;
@@ -658,25 +800,25 @@ export default function FloorCalls() {
         }
       );
       if (!wr.ok) {
-        if (wr.status === 0 || wr.status === 503 || wr.status === 504) {
-          setPendingRecovery({
-            idempotencyKey,
-            actionType: 'create',
-            label: `Create Floor Call For Table ${parsedTable}`,
-            tableNumber: parsedTable,
-            reason: rawReason,
-            payload: body,
-            state: 'interrupted',
-            createdAt: Date.now(),
+        if (wr.status === 0 || wr.status === 502 || wr.status === 503 || wr.status === 504) {
+          writeRecovery.recordInterrupted({
+            actionLabel: `Create Floor Call For Table ${parsedTable}`,
+            operationKey: idempotencyKey,
+            message: 'Connection Interrupted - Confirming Whether Action Landed...',
+            meta: {
+              actionType: 'create',
+              tableNumber: parsedTable,
+              reason: rawReason,
+              payload: body,
+              createdAt: Date.now(),
+            },
           });
           return;
         }
         setToast({ type: 'error', text: wr.error || 'Failed To Create Floor Call' });
         return;
       }
-      if (pendingRecoveryRef.current?.idempotencyKey === idempotencyKey) {
-        setPendingRecovery(null);
-      }
+      writeRecovery.clear();
       setShowNewCall(false);
       setNewTable('');
       setNewReason(floorCallCodeForLabel(roomCategories[0]));
@@ -697,16 +839,18 @@ export default function FloorCalls() {
       });
     } catch (err) {
       console.warn(err);
-      if (isOfflineNetworkError(err) || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
-        setPendingRecovery({
-          idempotencyKey,
-          actionType: 'create',
-          label: `Create Floor Call For Table ${parsedTable}`,
-          tableNumber: parsedTable,
-          reason: rawReason,
-          payload: body,
-          state: 'interrupted',
-          createdAt: Date.now(),
+      if (isOfflineNetworkError(err) || isNetworkInterruptionError(err)) {
+        writeRecovery.recordInterrupted({
+          actionLabel: `Create Floor Call For Table ${parsedTable}`,
+          operationKey: idempotencyKey,
+          message: 'Connection Interrupted - Confirming Whether Action Landed...',
+          meta: {
+            actionType: 'create',
+            tableNumber: parsedTable,
+            reason: rawReason,
+            payload: body,
+            createdAt: Date.now(),
+          },
         });
       } else {
         setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' });
@@ -714,53 +858,31 @@ export default function FloorCalls() {
     } finally {
       setSubmitting(false);
     }
-  }, [newTable, newReason, newPriority, newDesc, submitting, venueId, staff, roomCategories, fetchCalls]);
+  }, [newTable, newReason, newPriority, newDesc, submitting, venueId, staff, roomCategories, fetchCalls, writeRecovery]);
 
-  const reconcileRecovery = useCallback(async ({ replayIfMissing = false } = {}) => {
-    const pending = pendingRecoveryRef.current;
-    if (!pending) return;
-    setPendingRecovery((prev) => (prev ? { ...prev, state: 'reconciling' } : null));
-    const fresh = await fetchCalls();
-    if (!fresh || !fresh.ok) {
-      setPendingRecovery((prev) => (prev ? { ...prev, state: 'interrupted' } : null));
-      return;
+  const handleRetryWriteRecovery = useCallback(async (pending) => {
+    const meta = pending?.meta;
+    if (!meta) return;
+    if (meta.actionType === 'update') {
+      await updateCall(meta.callId, meta.targetStatus, meta.resolution, meta.undoToken, pending.operationKey);
+    } else if (meta.actionType === 'create' && meta.payload) {
+      await createCall(meta.payload, pending.operationKey);
+    } else if (meta.actionType === 'fill_status') {
+      await advanceFillStage({ id: meta.callId, table_number: meta.tableNumber }, meta.targetFillStage, pending.operationKey);
+    } else if (meta.actionType === 'assign_runner') {
+      await assignRunner({ id: meta.callId, table_number: meta.tableNumber }, meta.runnerId, meta.runnerName, pending.operationKey);
     }
-    const check = reconcilePendingFloorAction(pending, fresh);
-    if (check.verdict === 'landed') {
-      setPendingRecovery(null);
-      broadcastChange('floor_calls');
-      setToast({ type: 'success', text: `Connection Restored: ${pending.label} Confirmed` });
-      return;
-    }
-    if (check.verdict === 'superseded') {
-      setPendingRecovery(null);
-      setToast({ type: 'error', text: 'Connection Restored: Another Operator Already Updated This Call' });
-      return;
-    }
-    if (!replayIfMissing) {
-      setPendingRecovery((prev) => (prev ? { ...prev, state: 'needs_retry' } : null));
-      return;
-    }
-    if (pending.actionType === 'update') {
-      await updateCall(pending.callId, pending.targetStatus, pending.resolution, pending.undoToken, pending.idempotencyKey);
-    } else if (pending.actionType === 'create' && pending.payload) {
-      await createCall(pending.payload, pending.idempotencyKey);
-    } else if (pending.actionType === 'fill_status') {
-      await advanceFillStage({ id: pending.callId, table_number: pending.tableNumber }, pending.targetFillStage, pending.idempotencyKey);
-    }
-  }, [fetchCalls, updateCall, createCall, advanceFillStage]);
+  }, [updateCall, createCall, advanceFillStage, assignRunner]);
 
-  // Auto-reconcile when browser connection returns after a mid-action network drop
+  // Refresh the live queue immediately whenever browser connectivity returns.
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const onOnline = () => {
-      if (pendingRecoveryRef.current) {
-        reconcileRecovery({ replayIfMissing: false });
-      }
+      fetchCalls();
     };
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
-  }, [reconcileRecovery]);
+  }, [fetchCalls]);
 
   const handleResolve = async () => {
     if (!resolveModal || submitting) return;
@@ -801,11 +923,23 @@ export default function FloorCalls() {
 
   const followedCall = useRef(null);
   useEffect(() => {
+    if (!router.isReady) return;
+    const requestedTab = String(router.query.tab || '').trim().toLowerCase();
+    if (requestedTab === 'runner' || requestedTab === 'active' || requestedTab === 'history') {
+      setTab(requestedTab);
+    }
+  }, [router.isReady, router.query.tab]);
+
+  useEffect(() => {
     const id = router.query.callId;
     if (!router.isReady || !id || !venueId || loading) return;
     const key = `${venueId}:${id}`;
     if (followedCall.current === key) return;
-    const targetTab = calls.some(c => String(c.id) === id) ? 'active'
+    const requestedTab = String(router.query.tab || '').trim().toLowerCase();
+    const inActive = calls.some(c => String(c.id) === id);
+    const inRunner = calls.some(c => String(c.id) === id && (RUNNER_REASONS.has(c.reason) || Boolean(c.fill_status)));
+    const targetTab = (requestedTab === 'runner' && inRunner) ? 'runner'
+      : inActive ? 'active'
       : resolved.some(c => String(c.id) === id) ? 'history' : null;
     if (!targetTab) {
       if (loadError || historyError) return;
@@ -816,9 +950,9 @@ export default function FloorCalls() {
     if (tab !== targetTab) { setTab(targetTab); return; }
     const target = document.getElementById(`floor-call-${id}`);
     if (target) { target.focus(); followedCall.current = key; }
-  }, [router.isReady, router.query.callId, venueId, calls, resolved, tab, loading, loadError, historyError]);
+  }, [router.isReady, router.query.callId, router.query.tab, venueId, calls, resolved, tab, loading, loadError, historyError]);
 
-  const runnerCalls = calls.filter(c => RUNNER_REASONS.has(c.reason));
+  const runnerCalls = calls.filter(c => RUNNER_REASONS.has(c.reason) || Boolean(c.fill_status));
 
   const pendingCount = calls.filter(c => c.status === 'pending').length;
   const urgentCount = calls.filter(c => c.priority === 'urgent' && c.status === 'pending').length;
@@ -932,9 +1066,20 @@ export default function FloorCalls() {
               <Plus size={16} /> New Call
             </button>
             <FloorPhoneAlerts venueId={venueId} staff={staff} calls={calls} onNotice={setToast} />
-            <button type="button" onClick={() => setSoundOn(!soundOn)} style={iconBtnStyle} title={soundOn ? 'Mute Alerts' : 'Unmute Alerts'} aria-label={soundOn ? 'Mute Alerts' : 'Unmute Alerts'}>
-              {soundOn ? <Volume2 size={18} color="#5AA9FF" /> : <VolumeX size={18} color="#9FB3C8" />}
-            </button>
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              pressed={urgentCue.soundEnabled}
+              onClick={urgentCue.toggleSound}
+              aria-label={urgentCue.soundEnabled ? 'Sound Alerts On' : 'Sound Alerts Muted'}
+              style={{
+                minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700,
+                color: urgentCue.soundEnabled ? '#86DAFF' : '#9FB3C8',
+              }}
+            >
+              {urgentCue.soundEnabled ? <Volume2 size={16} color="#5AA9FF" aria-hidden="true" /> : <VolumeX size={16} color="#9FB3C8" aria-hidden="true" />}
+              {urgentCue.soundEnabled ? 'Sound Alerts On' : 'Sound Alerts Muted'}
+            </SatinButton>
             <button type="button" onClick={() => fetchCalls()} style={iconBtnStyle} aria-label="Refresh">
               <RefreshCw size={18} color="#BDD0E2" />
             </button>
@@ -945,56 +1090,40 @@ export default function FloorCalls() {
           </div>
         </div>
 
-        {/* ── Mid-Action Reconnect Recovery Banner ─────── */}
-        {pendingRecovery && (
+        {/* ── Loud-Room Screen-Edge Urgent Flash Ring & Live Region ── */}
+        {urgentCue.flashing && (
           <div
-            role="status"
-            aria-live="polite"
-            style={{
-              background: 'rgba(12,85,192,0.22)',
-              borderBottom: '1px solid rgba(56,189,248,0.55)',
-              padding: '10px 16px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              flexWrap: 'wrap',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}>
-              {pendingRecovery.state === 'reconciling'
-                ? <Loader2 size={16} color="#86DAFF" style={{ animation: 'spin 1s linear infinite' }} />
-                : <WifiOff size={16} color="#22D3EE" />}
-              <div>
-                <div>
-                  {pendingRecovery.state === 'needs_retry'
-                    ? 'Connection Restored - Action Did Not Land Yet'
-                    : 'Connection Interrupted - Confirming Whether Action Landed...'}
-                </div>
-                <div style={{ fontSize: 12, fontWeight: 500, color: '#BDD0E2' }}>
-                  {pendingRecovery.label}
-                </div>
-              </div>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <SatinButton
-                variant="primary"
-                size="sm"
-                disabled={pendingRecovery.state === 'reconciling'}
-                onClick={() => reconcileRecovery({ replayIfMissing: true })}
-                style={{ minHeight: 44, padding: '0 14px', fontSize: 13, fontWeight: 700 }}
-              >
-                {pendingRecovery.state === 'needs_retry' ? 'Retry Action' : 'Retry'}
-              </SatinButton>
-              <SatinButton
-                variant="ghost"
-                size="sm"
-                onClick={() => setPendingRecovery(null)}
-                style={{ minHeight: 44, padding: '0 12px', fontSize: 13, fontWeight: 600 }}
-              >
-                Dismiss
-              </SatinButton>
-            </div>
+            data-urgent-flash-ring="true"
+            aria-hidden="true"
+            className={urgentCue.reducedMotion ? 'cmd-urgent-flash-ring--reduced' : 'cmd-urgent-flash-ring'}
+          />
+        )}
+        <div
+          aria-live="assertive"
+          aria-atomic="true"
+          style={{
+            position: 'absolute',
+            width: 1,
+            height: 1,
+            padding: 0,
+            margin: -1,
+            overflow: 'hidden',
+            clip: 'rect(0, 0, 0, 0)',
+            whiteSpace: 'nowrap',
+            border: 0,
+          }}
+        >
+          {urgentCue.flashing ? urgentCue.announcement : ''}
+        </div>
+
+        {/* ── Mid-Action Reconnect Recovery Banner ─────── */}
+        {writeRecovery.state && (
+          <div style={{ padding: '10px 16px 0' }}>
+            <FloorWriteRecoveryBanner
+              state={writeRecovery.state}
+              onRetry={handleRetryWriteRecovery}
+              onDismiss={writeRecovery.dismiss}
+            />
           </div>
         )}
 
@@ -1213,11 +1342,14 @@ export default function FloorCalls() {
                           </div>
 
                           {/* 4-Step Floor-To-Cage Chip Fill Handoff Stepper */}
-                          {(call.reason === 'chip_fill' || call.fill_status) && (
+                          {(call.reason === 'chip_fill' || call.reason === 'buyin' || call.fill_status) && (
                             <ChipFillHandoffStepper
                               call={call}
                               busy={fillLoadingId === call.id}
+                              assignBusy={assignLoadingId === call.id}
+                              availableRunners={availableRunners}
                               onAdvance={advanceFillStage}
+                              onAssignRunner={assignRunner}
                             />
                           )}
                         </div>
@@ -1341,10 +1473,14 @@ export default function FloorCalls() {
               <FloorCallsSecondaryPanels
                 mode="runner"
                 runnerCalls={runnerCalls}
+                runnerWorkload={runnerWorkload}
+                availableRunners={availableRunners}
+                runnerSlaMinutes={runnerSlaMinutes}
                 staff={staff}
                 now={now}
                 actionLoadingId={actionLoadingId}
                 fillLoadingId={fillLoadingId}
+                assignLoadingId={assignLoadingId}
                 priorityConfig={PRIORITY_CONFIG}
                 statusConfig={STATUS_CONFIG}
                 reasonCfg={reasonCfg}
@@ -1355,6 +1491,7 @@ export default function FloorCalls() {
                 onMarkDelivered={handleMarkDelivered}
                 onCancelCall={handleCancelCall}
                 onAdvanceFill={advanceFillStage}
+                onAssignRunner={assignRunner}
               />
             )}
 
@@ -1550,6 +1687,7 @@ export default function FloorCalls() {
           50% { border-color: rgba(239,68,68,0.9); box-shadow: 0 0 20px 0 rgba(239,68,68,0.18); }
         }
         @keyframes pulse-text { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+        ${URGENT_ALERT_RING_CSS}
       `} />
 
       {/* TOAST */}
@@ -1589,10 +1727,18 @@ function formatFillAmount(amount) {
   return `$${n.toLocaleString('en-US', { minimumFractionDigits: n % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 })}`;
 }
 
-function ChipFillHandoffStepper({ call, busy, onAdvance }) {
+function ChipFillHandoffStepper({
+  call,
+  busy,
+  assignBusy = false,
+  availableRunners = [],
+  onAdvance,
+  onAssignRunner,
+}) {
   const fillStatus = call?.fill_status || { stage: 'requested' };
   const activeIdx = Math.max(0, FILL_HANDOFF_STEPS.findIndex((s) => s.key === fillStatus.stage));
   const currentStep = FILL_HANDOFF_STEPS[activeIdx] || FILL_HANDOFF_STEPS[0];
+  const isDelivered = fillStatus.stage === 'delivered';
 
   return (
     <SatinPanel depth="inset" style={{ marginTop: 10, padding: '10px 12px', borderRadius: 10 }}>
@@ -1609,6 +1755,55 @@ function ChipFillHandoffStepper({ call, busy, onAdvance }) {
           </span>
         )}
       </div>
+
+      {!isDelivered && onAssignRunner && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+          <label
+            htmlFor={`active-assign-runner-${call.id}`}
+            style={{ fontSize: 12, fontWeight: 700, color: '#9FB3C8', display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}
+          >
+            <UserCheck size={13} color="#22D3EE" aria-hidden="true" />
+            Assign Runner
+          </label>
+          <select
+            id={`active-assign-runner-${call.id}`}
+            aria-label={`Assign Runner For Table ${call.table_number}`}
+            value={fillStatus.runner_id || ''}
+            disabled={assignBusy || busy}
+            onChange={(e) => {
+              const selectedId = e.target.value;
+              if (!selectedId) return;
+              const match = availableRunners.find((r) => String(r.id) === String(selectedId));
+              onAssignRunner(call, selectedId, match?.display_name || '');
+            }}
+            style={{
+              flex: 1,
+              minWidth: 160,
+              minHeight: 44,
+              padding: '8px 12px',
+              borderRadius: 10,
+              fontSize: 13,
+              fontWeight: 600,
+              background: '#040D18',
+              color: '#F2F7FF',
+              border: '1px solid #2A4560',
+              outline: 'none',
+            }}
+          >
+            <option value="">
+              {fillStatus.runner_name ? `Current: ${fillStatus.runner_name}` : 'Select Runner...'}
+            </option>
+            {availableRunners.map((runner) => (
+              <option key={runner.id} value={runner.id}>
+                {runner.display_name}{runner.clocked_in ? ' (On Shift)' : ''}
+              </option>
+            ))}
+          </select>
+          {assignBusy && (
+            <Loader2 size={16} color="#22D3EE" style={{ animation: 'spin 1s linear infinite', flexShrink: 0 }} aria-hidden="true" />
+          )}
+        </div>
+      )}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6, marginBottom: currentStep.nextStage ? 8 : 0 }}>
         {FILL_HANDOFF_STEPS.map((step, idx) => {
@@ -1638,7 +1833,7 @@ function ChipFillHandoffStepper({ call, busy, onAdvance }) {
         <SatinButton
           variant="primary"
           size="sm"
-          disabled={busy}
+          disabled={busy || assignBusy}
           onClick={() => onAdvance(call, currentStep.nextStage)}
           style={{ width: '100%', minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 13, fontWeight: 700 }}
         >

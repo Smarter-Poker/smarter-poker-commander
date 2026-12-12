@@ -10,7 +10,8 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
-import { Lock, Unlock, Users, Armchair, ScanLine, Camera, Loader2, Delete, AlertTriangle, Sparkles } from 'lucide-react';
+import { Lock, Unlock, Users, Armchair, ScanLine, Camera, Loader2, Delete, AlertTriangle, Sparkles, Monitor } from 'lucide-react';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
@@ -125,6 +126,7 @@ export default function TablesDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-displays-tables'); }, []);
   const router = useRouter();
   const isPreview = router.query.preview === '1';
+  const isTvMode = router.query.tv === '1' || router.query.tv === 'true';
   const isOverlay = router.query.overlay === '1' || router.query.overlay === 'true';
   const overlayConfig = useMemo(() => ({
     tableNumber: router.query.table ? Number(router.query.table) : null,
@@ -1481,6 +1483,22 @@ export default function TablesDisplay() {
             </div>
           </div>
           <div className="flex items-center gap-4">
+            {!isTvMode && (
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const href = venueId
+                    ? `/commander/displays/floor-wallboard?venue_id=${encodeURIComponent(venueId)}`
+                    : '/commander/displays/floor-wallboard';
+                  router.push(href).catch(() => {});
+                }}
+                style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: '#86DAFF' }}
+              >
+                <Monitor className="w-4 h-4" aria-hidden="true" /> Pit Boss Wallboard
+              </SatinButton>
+            )}
             <p className="text-lg text-[#DCE8F5]">Tap A Table To Lock Display</p>
             <p className="text-3xl font-mono font-bold tabular-nums">
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}

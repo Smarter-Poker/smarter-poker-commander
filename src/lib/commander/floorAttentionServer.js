@@ -17,7 +17,14 @@ import { canRoleAccessRoute } from './roleAccess';
 import { readDeviceCredentialVersion, DEVICE_CREDENTIAL_TTL_MS } from './deviceCredential';
 import { loadVenueSettings } from './venueSettings';
 import {
-  allowedFloorFeeds, floorAlertSwitches, maxSessionHours, readFloorFeed, tableMaintenanceRows,
+  allowedFloorFeeds,
+  floorAlertSwitches,
+  floorAlertThresholds,
+  maxSessionHours,
+  overdueChipFillRows,
+  overdueSeatHoldRows,
+  readFloorFeed,
+  tableMaintenanceRows,
 } from './floorAttention';
 import { sanitizeFloorRoleOverrides } from './floorPermissions';
 import { readAllPages } from './pagedRead';
@@ -136,6 +143,46 @@ async function readClocks(sb, venueId, now, getTables = null) {
   return { sessions, tables, max_session_hours: hours };
 }
 
+// Overdue seat holds & meal breaks across commander_seats, commander_table_seats,
+// and commander_table_sessions, strictly scoped to this venue.
+async function readOverdueSeatHolds(sb, venueId, now, thresholds, getTables = null) {
+  try {
+    const [tables, games, sessions, tableSeats] = await Promise.all([
+      getTables ? getTables() : readTables(sb, venueId),
+      rowsOf(sb.from('commander_games')
+        .select('id, table_id, status')
+        .eq('venue_id', venueId)
+        .in('status', ['running', 'breaking'])
+        .limit(500)),
+      rowsOf(sb.from('commander_table_sessions')
+        .select('id, table_number, seat_number, player_name, status, paused_at, started_at')
+        .eq('venue_id', venueId)
+        .in('status', ['paused', 'meal_break'])
+        .limit(500)),
+      rowsOf(sb.from('commander_table_seats')
+        .select('table_number, seat_number, status, player_name, away_status, away_since, seated_at')
+        .eq('venue_id', venueId)
+        .eq('status', 'occupied')
+        .in('away_status', ['paused', 'meal_break'])
+        .limit(500)),
+    ]);
+
+    const gameIds = games.map(g => g?.id).filter(Boolean);
+    const seats = gameIds.length > 0
+      ? await rowsOf(sb.from('commander_seats')
+        .select('id, game_id, seat_number, status, player_id, player_name, away_since, seated_at, session_id')
+        .in('game_id', gameIds)
+        .in('status', ['away', 'reserved'])
+        .limit(500))
+      : [];
+
+    const rows = overdueSeatHoldRows({ seats, tableSeats, sessions, games, tables }, now, thresholds);
+    return { rows };
+  } catch {
+    return { unavailable: true };
+  }
+}
+
 function captureRes() {
   const res = {
     statusCode: 200, body: null, headersSent: false,
@@ -234,8 +281,10 @@ export async function buildFloorAttention({ sb, staff, handoff = false, now = Da
     : {};
   const floorRolePermissions = sanitizeFloorRoleOverrides(deskCustomization);
   const switches = floorAlertSwitches(settings);
+  const thresholds = floorAlertThresholds({ ...settings, ...tcConfig });
   const feeds = {};
   const canRoleViewTables = canRoleAccessRoute(staff.role, '/commander/tables');
+  const canRoleViewCalls = canRoleAccessRoute(staff.role, '/commander/floor-calls');
   const maintenanceSwitchOn = tcConfig.floor_alert_maintenance !== false;
   const executiveExtras = includeExecutiveAlerts
     ? { anomaly_alerts: anomalyAlerts, system_alerts: systemAlerts }
@@ -249,6 +298,9 @@ export async function buildFloorAttention({ sb, staff, handoff = false, now = Da
     return {
       feeds,
       ...(canRoleViewTables && maintenanceSwitchOn ? { maintenance_alerts: { unavailable: true } } : {}),
+      ...(canRoleViewTables && thresholds.floor_alert_overdue_holds_enabled ? { overdue_hold_alerts: { unavailable: true } } : {}),
+      ...(canRoleViewCalls && thresholds.floor_alert_runner_sla_enabled ? { overdue_fill_alerts: { unavailable: true } } : {}),
+      alert_thresholds: thresholds,
       floor_role_permissions: floorRolePermissions,
       ...executiveExtras,
       generated_at: new Date(now).toISOString(),
@@ -272,14 +324,23 @@ export async function buildFloorAttention({ sb, staff, handoff = false, now = Da
   };
   const chosen = allowedFloorFeeds(staff.role, tier).filter(feed => !feed.switch || switches[feed.switch]);
   const includeMaintenanceAlerts = canRoleViewTables && canAccessRoute(tier, '/commander/tables') && maintenanceSwitchOn;
-  const [results, maintenanceAlerts] = await Promise.all([
+  const includeOverdueHolds = canRoleViewTables && canAccessRoute(tier, '/commander/tables') && thresholds.floor_alert_overdue_holds_enabled;
+  const includeOverdueFills = canRoleViewCalls && canAccessRoute(tier, '/commander/floor-calls') && thresholds.floor_alert_runner_sla_enabled;
+  const rawFillMap = deskCustomization?.floor_call_fills || deskCustomization?.floor_call_fill_statuses || {};
+  const [results, maintenanceAlerts, overdueHoldAlerts] = await Promise.all([
     Promise.all(chosen.map(feed => readFloorFeed(feed, load, venueId, handoff, now, switches))),
     includeMaintenanceAlerts
       ? getTables()
         .then(tables => ({ rows: tableMaintenanceRows(tables, now) }))
         .catch(() => ({ unavailable: true }))
       : Promise.resolve(null),
+    includeOverdueHolds
+      ? readOverdueSeatHolds(sb, venueId, now, thresholds, getTables)
+      : Promise.resolve(null),
   ]);
+  const overdueFillAlerts = includeOverdueFills
+    ? { rows: overdueChipFillRows({ fills: rawFillMap }, now, thresholds) }
+    : null;
   chosen.forEach((feed, index) => {
     const result = results[index];
     feeds[feed.key] = result.unavailable ? { unavailable: true } : { rows: result.rows };
@@ -287,6 +348,9 @@ export async function buildFloorAttention({ sb, staff, handoff = false, now = Da
   return {
     feeds,
     ...(includeMaintenanceAlerts ? { maintenance_alerts: maintenanceAlerts } : {}),
+    ...(includeOverdueHolds ? { overdue_hold_alerts: overdueHoldAlerts } : {}),
+    ...(includeOverdueFills ? { overdue_fill_alerts: overdueFillAlerts } : {}),
+    alert_thresholds: thresholds,
     floor_role_permissions: floorRolePermissions,
     ...executiveExtras,
     generated_at: new Date(now).toISOString(),

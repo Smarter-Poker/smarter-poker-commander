@@ -63,7 +63,7 @@ export const SETTINGS_TABS = [
   { id: 'alerts', label: 'Notifications', title: 'Notifications', sub: 'Seat-Call Texts, App Alerts, Owner Email Reports And Message Wording',
     keys: ['owner_report_emails_text', 'scheduled_reports', 'sms_cooldown_minutes', 'sms_seat_call_template', 'sms_timeout_template'], profile: [] },
   { id: 'floor', label: 'Waitlist & Floor', title: 'Waitlist & Floor', sub: 'Waitlist Rules, Public Screens, Kiosk Lock, Floor Call Categories And Needs Attention Alerts',
-    keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'kiosk_exit_pin', 'floor_call_types', 'floor_role_permissions'], profile: [] },
+    keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'kiosk_exit_pin', 'floor_call_types', 'floor_role_permissions', 'seat_hold_alert_minutes', 'meal_break_alert_minutes', 'runner_sla_alert_minutes'], profile: [] },
   { id: 'billing', label: 'Time Billing', title: 'Time Billing & Comps', sub: 'Hourly Rates, Comp Earn Rate, Per-Game Overrides And Bulk Time Packages',
     keys: ['venue_type', 'time_billing_rate', 'auto_comp_rate', 'game_rate_overrides', 'bulk_time_packages'], profile: [] },
   { id: 'security', label: 'Security & Approvals', title: 'Security & Approvals', sub: 'Your Two-Factor Sign In, PIN Gate For Sensitive Pages And Dollar Limits That Need A Second Sign-Off',
@@ -253,6 +253,11 @@ const DEFAULT_SETTINGS = {
   dual_approval_thresholds: DEFAULT_DUAL_APPROVAL_THRESHOLDS,
   // Needs Attention alert switches (each saves instantly; ON unless saved off)
   ...floorAlertSwitches(null),
+  floor_alert_overdue_holds_enabled: true,
+  seat_hold_alert_minutes: 15,
+  meal_break_alert_minutes: 45,
+  floor_alert_runner_sla_enabled: true,
+  runner_sla_alert_minutes: 5,
   urgent_call_phone_alerts: true,
   urgent_call_sms_fallback: false,
   urgent_call_owner_delegation: true,
@@ -427,6 +432,11 @@ export default function CommanderSettingsPage() {
       game_rate_overrides: hydrateOverrides(d.game_rate_overrides),
       dual_approval_thresholds: hydrateDualApprovalThresholds(d.dual_approval_thresholds),
       ...floorAlertSwitches(d),
+      floor_alert_overdue_holds_enabled: d.floor_alert_overdue_holds_enabled !== false,
+      seat_hold_alert_minutes: storedOrDefault(d, 'seat_hold_alert_minutes'),
+      meal_break_alert_minutes: storedOrDefault(d, 'meal_break_alert_minutes'),
+      floor_alert_runner_sla_enabled: d.floor_alert_runner_sla_enabled !== false,
+      runner_sla_alert_minutes: storedOrDefault(d, 'runner_sla_alert_minutes'),
       urgent_call_phone_alerts: d.urgent_call_phone_alerts !== false,
       urgent_call_sms_fallback: d.urgent_call_sms_fallback === true,
       urgent_call_owner_delegation: d.urgent_call_owner_delegation !== false,
@@ -649,6 +659,9 @@ export default function CommanderSettingsPage() {
         kiosk_exit_pin: settings.kiosk_exit_pin,
         floor_call_types: settings.floor_call_types,
         floor_role_permissions: hydrateFloorRolePermissions(settings.floor_role_permissions),
+        seat_hold_alert_minutes: settings.seat_hold_alert_minutes,
+        meal_break_alert_minutes: settings.meal_break_alert_minutes,
+        runner_sla_alert_minutes: settings.runner_sla_alert_minutes,
         game_rate_overrides: settings.game_rate_overrides,
         dual_approval_thresholds: hydrateDualApprovalThresholds(settings.dual_approval_thresholds),
         venue_profile: venueProfile,
@@ -1813,6 +1826,47 @@ export default function CommanderSettingsPage() {
                   enabled={settings.urgent_call_owner_delegation !== false}
                   onChange={() => handleToggle('urgent_call_owner_delegation')}
                   disabled={controlsDisabled || saving || toggleSaving}
+                />
+                <SettingToggle
+                  label="Overdue Seat Hold & Meal Break Alerts"
+                  description="Flag Away Seats And Meal Breaks In Needs Attention And Pit Boss Wallboard Past Their Limit"
+                  enabled={settings.floor_alert_overdue_holds_enabled !== false}
+                  onChange={() => handleToggle('floor_alert_overdue_holds_enabled')}
+                  disabled={controlsDisabled || saving || toggleSaving}
+                />
+                <SettingNumber
+                  label="Seat Hold Alert Threshold (Minutes)"
+                  description="Minutes Before An Away Or Held Seat Triggers An Overdue Alert (5 To 120)"
+                  value={settings.seat_hold_alert_minutes}
+                  onChange={(v) => handleChange('seat_hold_alert_minutes', v)}
+                  min={5}
+                  max={120}
+                  disabled={controlsDisabled || settings.floor_alert_overdue_holds_enabled === false}
+                />
+                <SettingNumber
+                  label="Meal Break Alert Threshold (Minutes)"
+                  description="Minutes Before A Meal Break Triggers An Overdue Alert (10 To 180)"
+                  value={settings.meal_break_alert_minutes}
+                  onChange={(v) => handleChange('meal_break_alert_minutes', v)}
+                  min={10}
+                  max={180}
+                  disabled={controlsDisabled || settings.floor_alert_overdue_holds_enabled === false}
+                />
+                <SettingToggle
+                  label="Chip Runner SLA Overdue Alerts"
+                  description="Flag Active Chip Fills Past The Runner SLA Target In Needs Attention And Runner Queue"
+                  enabled={settings.floor_alert_runner_sla_enabled !== false}
+                  onChange={() => handleToggle('floor_alert_runner_sla_enabled')}
+                  disabled={controlsDisabled || saving || toggleSaving}
+                />
+                <SettingNumber
+                  label="Runner SLA Alert Threshold (Minutes)"
+                  description="Minutes Before An Undelivered Chip Fill Triggers An Overdue SLA Alert (1 To 30)"
+                  value={settings.runner_sla_alert_minutes}
+                  onChange={(v) => handleChange('runner_sla_alert_minutes', v)}
+                  min={1}
+                  max={30}
+                  disabled={controlsDisabled || settings.floor_alert_runner_sla_enabled === false}
                 />
               </div>
             </section>
