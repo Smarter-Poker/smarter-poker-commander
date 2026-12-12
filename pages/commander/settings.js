@@ -17,6 +17,8 @@ import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import PlanBillingPanel from '../../src/components/commander/settings/PlanBillingPanel';
+import ScheduledReportsPanel from '../../src/components/commander/settings/ScheduledReportsPanel';
+import { normalizeScheduledReports } from '../../src/lib/commander/scheduledReportsConfig';
 import StaffTwoFactorPanel from '../../src/components/commander/security/StaffTwoFactorPanel';
 import { VenueRewardRules } from '../../src/components/commander/members/VenueRewards';
 import { apiData, apiFailed, apiError, asArray, isPlainObject } from '../../src/lib/commander/apiShape';
@@ -34,7 +36,7 @@ export const SETTINGS_TABS = [
   { id: 'schedule', label: 'Hours & Business Day', title: 'Hours & Business Day', sub: 'Time Zone, Overnight Reporting Cutoff And The End-Of-Night Hard Stop',
     keys: ['business_day_rollover_hour', 'hard_stop_time'], profile: ['timezone'] },
   { id: 'alerts', label: 'Notifications', title: 'Notifications', sub: 'Seat-Call Texts, App Alerts, Owner Email Reports And Message Wording',
-    keys: ['owner_report_emails_text', 'sms_cooldown_minutes', 'sms_seat_call_template', 'sms_timeout_template'], profile: [] },
+    keys: ['owner_report_emails_text', 'scheduled_reports', 'sms_cooldown_minutes', 'sms_seat_call_template', 'sms_timeout_template'], profile: [] },
   { id: 'floor', label: 'Waitlist & Floor', title: 'Waitlist & Floor', sub: 'Waitlist Rules, Public Screens, Kiosk Lock, Floor Call Categories And Needs Attention Alerts',
     keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'kiosk_exit_pin', 'floor_call_types'], profile: [] },
   { id: 'billing', label: 'Time Billing', title: 'Time Billing & Comps', sub: 'Hourly Rates, Comp Earn Rate, Per-Game Overrides And Bulk Time Packages',
@@ -155,6 +157,7 @@ const DEFAULT_SETTINGS = {
   push_notifications_enabled: true,
   owner_email_reports_enabled: true,
   owner_report_emails_text: '',
+  scheduled_reports: { reports: [], cadence: 'weekly' },
   max_waitlist_size: 50,
   call_timeout_minutes: 5,
   show_player_names_on_display: false,
@@ -329,6 +332,7 @@ export default function CommanderSettingsPage() {
       push_notifications_enabled: d.push_notifications_enabled ?? DEFAULT_SETTINGS.push_notifications_enabled,
       owner_email_reports_enabled: d.owner_email_reports_enabled !== false,
       owner_report_emails_text: Array.isArray(d.owner_report_emails) ? d.owner_report_emails.join(', ') : '',
+      scheduled_reports: normalizeScheduledReports(d.scheduled_reports),
       email_configured: d.email_configured === true,
       max_waitlist_size: storedOrDefault(d, 'max_waitlist_size'),
       call_timeout_minutes: storedOrDefault(d, 'call_timeout_minutes'),
@@ -551,6 +555,7 @@ export default function CommanderSettingsPage() {
         push_notifications_enabled: settings.push_notifications_enabled,
         owner_email_reports_enabled: settings.owner_email_reports_enabled !== false,
         owner_report_emails: String(settings.owner_report_emails_text || '').split(/[,;\s]+/).filter(Boolean),
+        scheduled_reports: normalizeScheduledReports(settings.scheduled_reports),
         max_waitlist_size: settings.max_waitlist_size,
         call_timeout_minutes: settings.call_timeout_minutes,
         default_wait_time_per_player: settings.default_wait_time_per_player,
@@ -1435,6 +1440,14 @@ export default function CommanderSettingsPage() {
                     <p role="status" className={`mt-2 text-xs ${weeklyResult.ok ? 'text-[#86DAFF]' : 'text-[#F87171]'}`}>{weeklyResult.text}</p>
                   )}
                 </div>
+                <ScheduledReportsPanel
+                  value={settings.scheduled_reports}
+                  savedValue={savedSnapshot.settings.scheduled_reports}
+                  onChange={(v) => handleChange('scheduled_reports', v)}
+                  disabled={controlsDisabled}
+                  reportsOn={settings.owner_email_reports_enabled !== false}
+                  emailConfigured={Boolean(settings.email_configured)}
+                />
                 <SettingNumber
                   label="SMS Cooldown (Minutes)"
                   description="Minimum Minutes Between Duplicate Alerts To The Same Player"

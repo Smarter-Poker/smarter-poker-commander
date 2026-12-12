@@ -84,20 +84,39 @@ const GUIDE_SECTIONS = [
     icon: Table,
     content: [
       {
-        title: 'Opening Games & Managing Seats',
+        title: 'Needs Attention: Where To Go First',
         steps: [
-          'Open Floor At /commander/floor Or Tables At /commander/tables And Click "Open Game"',
-          'Select Physical Table, Game Type, Stakes, And Buy-In Range',
-          'Tap Any Empty Seat To Seat A Player, Or Tap An Occupied Seat To Transfer, Lock, Or Cash Out',
-          'Link Must-Move Feeder Games Via /commander/must-move So Players Automatically Queue For Main Games',
+          'Open The Tables & Floor Card On The Dashboard: Needs Attention Lists Only What Needs A Person Now',
+          'Urgent Unclaimed Calls, Tables With No Dealer, Dealers Due A Push (30 Minutes Down), Must-Move Seats, Tablets That Stopped Checking In And Clocks Left Running',
+          'Tap A Row To Land On The Exact Table, Call Or Seat With The Control That Clears It Already Selected',
+          'If A Line Says Unavailable, That Feed Could Not Be Read: Tap Retry. Unavailable Never Means Zero',
+        ],
+        tip: 'A Screen That Cannot Refresh Keeps Its Last Data And Shows "Not Updated Since" With The Time. Tap Retry Before Acting On Old Numbers.',
+      },
+      {
+        title: 'Opening Games, Seats And The Floor Map',
+        steps: [
+          'Open Cash Game Walks You Through Game, Stakes And Table. An Unavailable Table Shows Its Reason Beside It',
+          'When A Game And Stakes Has A Long Waiting List, Tables And Open Cash Game Suggest Opening Another Table',
+          'On The Floor Map Each Seat State Has Its Own Shape And Letter: S Seated, O Open, H Held, B Break, ! Expired Or Alert, ? Unconfirmed',
+          'Use Find Table And Fit Room Instead Of Scrolling. Tables Only Move When Edit Layout Is On',
+          'Every Table Has Links To Its Assignment, Map Location, Dealer Rotation, Tablet And Table History',
         ],
       },
       {
-        title: 'Dealer Push & Table Tablets',
+        title: 'Must-Move Games',
+        steps: [
+          'Tables Shows Manage Must-Move On A Feeder Or Main Game With A Pending Move',
+          'Review Whole Chain Lists Every Player Move In Order Before Anyone Moves',
+          'If A Seat Or Player Changed While You Were Reviewing, Nothing Moves: The Page Shows What Changed And Rebuilds The Preview',
+        ],
+      },
+      {
+        title: 'Dealer Rotation And Table Tablets',
         steps: [
           'Clock In At Shift Start On Time Clock At /commander/time-clock',
-          'Check Active Dealer Push Order Under Dealers At /commander/dealers',
-          'Use Table Tablets At /commander/table-tablets To Manage Live Seat Time Clocks And Floor Calls',
+          'Advance Entire String Pushes Every Dealer Up One Table In The Room\'s Order. If It Is Blocked, The Reason And A Button To Fix It Appear Underneath',
+          'Table Tablets Shows Each Table\'s Paired Tablet, Whether It Is Online And When It Last Checked In. "Never Connected" Means It Has Not Checked In Yet',
         ],
       },
     ],
@@ -115,7 +134,8 @@ const GUIDE_SECTIONS = [
           'Open Time Billing At /commander/time-billing Or Cashier At /commander/cashier',
           'Add Prepaid Hours Or Sell Discounted Bulk Time Packages Configured In Settings',
           'Auto-Comps Accrue Automatically Based On Active Seated Play Time',
-          'Complete Shift Handoff At /commander/shift-handoff And Close Day At /commander/close-day At Shift End',
+          'Complete Shift Handoff At /commander/shift-handoff: Open Floor Work Lists Unresolved Calls, Dealers Due Relief And Pending Moves, Each Linked To The Action That Clears It',
+          'Close Day At /commander/close-day Shows Still Open Before Close: Required Items Must Be Cleared, Review Items Are For Your Attention',
         ],
       },
     ],
@@ -132,6 +152,8 @@ const GUIDE_SECTIONS = [
         steps: [
           'Automatic Seat Alerts Fire When You Click "Call" On Waitlist Desk',
           'Monitor Incoming Table Floor Calls (Chip Runner, Brush, Cage, Security) At /commander/floor-calls',
+          'Tap Get Phone Alerts On Floor Calls To Be Paged When An Urgent Call Sits Unclaimed For 1 Minute While You Are Clocked In',
+          'Claim A Call Before Walking To The Table So Nobody Else Is Sent. A Resolved Call Can Be Undone From The Same Screen For A Short Time',
           'If A Player Did Not Receive An SMS, Verify Their Phone Number Format And Opt-In Status',
         ],
       },

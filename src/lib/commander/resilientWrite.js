@@ -13,7 +13,28 @@
  *     failing hard or faking server persistence.
  */
 import { commanderFetch } from './commanderFetch';
-import { enqueueIdbMutation, offlineWriteContext, resolveOfflineActionUrl } from './offlineQueue';
+import { offlineWriteContext } from './offlineContext';
+
+// The IndexedDB queue is needed only when a write fails for lack of network,
+// so it is not part of the first load of the desk and cashier screens
+// (2026-12-11). It is warmed as soon as the page is idle, so it is already in
+// memory by the time a connection drops; if it still cannot be loaded, the
+// write reports that it could not be queued instead of pretending it was.
+let offlineQueueModule = null;
+export function loadOfflineQueue() {
+  if (!offlineQueueModule) {
+    offlineQueueModule = import('./offlineEnqueue').catch((err) => {
+      offlineQueueModule = null;
+      throw err;
+    });
+  }
+  return offlineQueueModule;
+}
+if (typeof window !== 'undefined') {
+  const warm = () => { loadOfflineQueue().catch(() => {}); };
+  if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(warm, { timeout: 4000 });
+  else setTimeout(warm, 1500);
+}
 
 const MUTATION_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
 
@@ -127,7 +148,15 @@ export async function resilientWrite(url, init = {}, meta = {}) {
   };
 
   const enqueueNow = async () => {
-    const resolved = resolveOfflineActionUrl(meta.actionType, url);
+    let queue = null;
+    if (allowOfflineQueue) {
+      try {
+        queue = await loadOfflineQueue();
+      } catch {
+        queue = null;
+      }
+    }
+    const resolved = queue ? queue.resolveOfflineActionUrl(meta.actionType, url) : null;
     if (!allowOfflineQueue || !resolved) {
       return {
         ok: false,
@@ -138,7 +167,7 @@ export async function resilientWrite(url, init = {}, meta = {}) {
         error: 'Network Offline — Action Cannot Be Queued',
       };
     }
-    const mutation = await enqueueIdbMutation({
+    const mutation = await queue.enqueueIdbMutation({
       url: resolved,
       staff_context: staffContext,
       method,
