@@ -246,7 +246,9 @@ export default function ChipFillRunnerDrawer({
         return;
       }
       const d = apiData(json);
-      setTickets(asArray(d.tickets));
+      const nextTickets = asArray(d.tickets);
+      setTickets(nextTickets);
+      const createdTicket = d.ticket || nextTickets[0] || null;
       setShowCreateForm(false);
       setTableNumber('');
       setSeatNumber('');
@@ -255,6 +257,9 @@ export default function ChipFillRunnerDrawer({
       broadcastChange('cashier');
       broadcastChange('floor_calls');
       notify('success', `${getTypeLabel(ticketType)} Requested For Table ${parsedTable}`);
+      if (createdTicket) {
+        handlePrintSlip(createdTicket).catch(() => {});
+      }
     } catch (err) {
       console.warn('[ChipFillRunnerDrawer] Create error:', err);
       notify('error', 'Network Error Creating Fill Ticket');
@@ -313,7 +318,8 @@ export default function ChipFillRunnerDrawer({
     const result = await connectThermalPrinter();
     if (result.connected) {
       setPrinterConnected(true);
-      notify('success', 'Thermal Printer Connected');
+      const pName = result.printer?.name || 'Thermal Printer';
+      notify('success', `${pName} Connected`);
     } else {
       notify('error', result.error || 'Could Not Connect Thermal Printer');
     }

@@ -13,7 +13,7 @@ import {
   getTxDisplayMeta,
   resolveTxType,
   formatCurrency,
-  printThermalReceipt,
+  autoPrintThermalReceipt,
   displayTxNotes,
 } from './cashierUtils';
 
@@ -66,8 +66,8 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
   const timestamp = new Date(merged.created_at || merged.timestamp || Date.now()).toLocaleString();
   const receiptRef = merged.id ? String(merged.id).slice(0, 8).toUpperCase() : null;
 
-  const handlePrint = () => {
-    const ok = printThermalReceipt(merged, { venueName });
+  const handlePrint = async () => {
+    const ok = await autoPrintThermalReceipt(merged, { venueName });
     if (!ok && onPrintBlocked) {
       onPrintBlocked();
     }
