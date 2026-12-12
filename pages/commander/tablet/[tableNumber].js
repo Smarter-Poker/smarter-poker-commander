@@ -17,18 +17,14 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
-import { Lock, Trophy, Users, UtensilsCrossed, CheckCircle2, Loader2, Printer, Bell, AlertTriangle, Hand, QrCode, Radio, ShieldOff, Wifi, WifiOff, MessageSquare, X } from 'lucide-react';
+import { Lock, Trophy, Users, UtensilsCrossed, CheckCircle2, Loader2, Printer, Bell, AlertTriangle, Hand, QrCode, Wifi, WifiOff } from 'lucide-react';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getVenueId, getStaffSession, getToken } from '../../../src/lib/commander/clientAuth';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
-import LoadError from '../../../src/components/commander/shared/LoadError';
-import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import useClientNow from '../../../src/hooks/useClientNow';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
-import { floorOperationKey, finishFloorOperation } from '../../../src/lib/commander/floorOperationKey';
-import { resilientWrite } from '../../../src/lib/commander/resilientWrite';
 import useAppHeaderOffset from '../../../src/hooks/useAppHeaderOffset';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 import { clearDeviceCredential, deviceCredentialFetch, getDeviceCredential, pairDevice } from '../../../src/lib/commander/deviceCredentialClient';
@@ -55,6 +51,36 @@ const TabletActionModals = dynamic(
     () => import('../../../src/components/commander/tablets/TabletActionModals'),
     { ssr: false }
 );
+const TabletWave3Overlays = dynamic(
+    () => import('../../../src/components/commander/tablets/TabletWave3Overlays'),
+    { ssr: false }
+);
+const LoadError = dynamic(
+    () => import('../../../src/components/commander/shared/LoadError'),
+    { ssr: false }
+);
+
+// Warm offline-capable write helpers once idle so first load stays under budget
+// while keeping offline service/pickup writes ready before any Wi-Fi drop.
+let tabletWriteHelpersPromise = null;
+function loadTabletWriteHelpers() {
+    if (!tabletWriteHelpersPromise) {
+        tabletWriteHelpersPromise = Promise.all([
+            import('../../../src/lib/commander/resilientWrite'),
+            import('../../../src/lib/commander/floorOperationKey'),
+        ])
+            .then(([rw, fk]) => ({
+                resilientWrite: rw.resilientWrite,
+                floorOperationKey: fk.floorOperationKey,
+                finishFloorOperation: fk.finishFloorOperation,
+            }))
+            .catch((err) => {
+                tabletWriteHelpersPromise = null;
+                throw err;
+            });
+    }
+    return tabletWriteHelpersPromise;
+}
 
 const sp = seatScale(1100);
 
@@ -163,7 +189,15 @@ export default function TabletDisplay() {
     // Start below the app header so its artwork never covers the tablet's controls.
     const headerOffset = useAppHeaderOffset();
     const screenStyle = { ...fullScreenStyle, top: headerOffset };
-    useEffect(() => { busEmit.sessionStart('commander-tablet-tableNumber'); }, []);
+    useEffect(() => {
+        busEmit.sessionStart('commander-tablet-tableNumber');
+        const warm = () => { loadTabletWriteHelpers().catch(() => {}); };
+        if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+            window.requestIdleCallback(warm, { timeout: 2500 });
+        } else if (typeof window !== 'undefined') {
+            setTimeout(warm, 800);
+        }
+    }, []);
     const router = useRouter();
     const { tableNumber } = router.query;
     const preview = router.query.preview === '1';
@@ -710,6 +744,7 @@ export default function TabletDisplay() {
         serviceSubmitting.current = true;
         setServiceBusy(true);
         try {
+            const { resilientWrite, floorOperationKey, finishFloorOperation } = await loadTabletWriteHelpers();
             const floorCall = serviceType === 'floor';
             const label = floorCall ? 'Floor Call' : serviceType === 'chips' ? 'Chip Runner' : serviceType === 'drink' ? 'Drink Service' : 'Food Service';
             const action = `tablet-${tableNumber}-service`;
@@ -848,6 +883,7 @@ export default function TabletDisplay() {
         const action = `tablet-${tableNumber}-pickup-${seatNum}`;
         setPickupCallSeat(seatNum);
         try {
+            const { floorOperationKey } = await loadTabletWriteHelpers();
             const res = await deviceCredentialFetch(venueId, tableNumber)('/api/commander/services/request', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': floorOperationKey(venueId, action, [seatNum, timerInfo?.expiresAt]) },
@@ -1105,67 +1141,14 @@ export default function TabletDisplay() {
                         </div>
                     )}
                     {visibleDirectives.length > 0 && (
-                        <div
-                            role="region"
-                            aria-label="Floor Directives"
-                            data-testid="tablet-directive-banner"
-                            style={{
-                                padding: '10px 16px',
-                                background: 'rgba(10,24,41,0.98)',
-                                borderBottom: '2px solid #22D3EE',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: 8,
-                            }}
-                        >
-                            {visibleDirectives.map((dir) => {
-                                const isUrgent = dir.priority === 'urgent';
-                                const sentTime = dir.created_at
-                                    ? new Date(dir.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-                                    : '';
-                                return (
-                                    <div
-                                        key={dir.id}
-                                        style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'space-between',
-                                            gap: 12,
-                                            flexWrap: 'wrap',
-                                            padding: '10px 14px',
-                                            borderRadius: 12,
-                                            background: isUrgent ? 'rgba(239,68,68,0.18)' : 'rgba(34,211,238,0.14)',
-                                            border: `2px solid ${isUrgent ? '#EF4444' : '#22D3EE'}`,
-                                        }}
-                                    >
-                                        <div style={{ minWidth: 0, flex: 1 }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
-                                                <MessageSquare size={15} color={isUrgent ? '#FCA5A5' : '#22D3EE'} aria-hidden="true" />
-                                                <span style={{ fontSize: 11, fontWeight: 900, textTransform: 'uppercase', letterSpacing: 1, color: isUrgent ? '#FCA5A5' : '#22D3EE' }}>
-                                                    {isUrgent ? 'Urgent Floor Directive' : 'Floor Directive'}
-                                                </span>
-                                                <span style={{ fontSize: 11, fontWeight: 600, color: '#BDD0E2' }}>
-                                                    {dir.sent_by_name || 'Floor Staff'}{sentTime ? ` · ${sentTime}` : ''}
-                                                </span>
-                                            </div>
-                                            <div style={{ fontSize: 16, fontWeight: 800, color: '#F2F7FF', lineHeight: 1.3 }}>
-                                                {dir.message}
-                                            </div>
-                                        </div>
-                                        <SatinButton
-                                            variant={isUrgent ? 'danger' : 'primary'}
-                                            size="md"
-                                            disabled={preview || ackingDirectiveId === dir.id}
-                                            onClick={() => acknowledgeDirective(dir)}
-                                            style={{ minHeight: 44, minWidth: 112, flexShrink: 0 }}
-                                        >
-                                            <CheckCircle2 size={16} aria-hidden="true" />
-                                            {ackingDirectiveId === dir.id ? 'Sending...' : 'Got It'}
-                                        </SatinButton>
-                                    </div>
-                                );
-                            })}
-                        </div>
+                        <TabletWave3Overlays
+                            mode="banner"
+                            tableNum={tableNum}
+                            preview={preview}
+                            visibleDirectives={visibleDirectives}
+                            ackingDirectiveId={ackingDirectiveId}
+                            onAcknowledgeDirective={acknowledgeDirective}
+                        />
                     )}
                     <TabletFloorToolsBar
                         venueId={venue || table?.venue_id || getVenueId()}
@@ -1762,119 +1745,27 @@ export default function TabletDisplay() {
                     </div>
                 )}
 
-                {/* ── Flashing Ping Identify Modal ────────────────── */}
-                {pingActive && !preview && (
-                    <div
-                        role="alertdialog"
-                        aria-modal="true"
-                        aria-label={`Identify This Tablet - Table ${tableNum}`}
-                        data-testid="tablet-ping-modal"
-                        style={{
-                            position: 'fixed', inset: 0, zIndex: 48,
-                            background: 'rgba(4,13,24,0.9)',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            padding: 24,
+                {/* ── Lazy Wave 3 Status Modals (Ping Identify + Revoked Recovery) ── */}
+                {!preview && (pingActive || revokedState.revoked) && (
+                    <TabletWave3Overlays
+                        mode="modals"
+                        tableNum={tableNum}
+                        preview={preview}
+                        pingActive={pingActive}
+                        onDismissPing={dismissPing}
+                        revokedState={revokedState}
+                        onRePairTablet={() => {
+                            clearDeviceCredential(venueId, tableNumber);
+                            clearRevokedState();
+                            router.push('/commander/table-tablets').catch(() => {});
                         }}
-                    >
-                        <div
-                            style={{
-                                width: '100%', maxWidth: 520,
-                                borderRadius: 22, padding: 32,
-                                background: '#0A1829',
-                                border: '4px solid #22D3EE',
-                                textAlign: 'center',
-                                display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16,
-                                animation: 'ping-flash 0.9s ease-in-out infinite',
-                            }}
-                        >
-                            <Radio size={56} color="#22D3EE" aria-hidden="true" />
-                            <h2 style={{ margin: 0, fontSize: 30, fontWeight: 900, color: '#F2F7FF' }}>
-                                Identify This Tablet - Table {tableNum}
-                            </h2>
-                            <p style={{ margin: 0, fontSize: 15, fontWeight: 600, color: '#BDD0E2' }}>
-                                Floor Staff Pinged This Device From Table Tablets.
-                            </p>
-                            <SatinButton
-                                variant="primary"
-                                size="lg"
-                                onClick={dismissPing}
-                                style={{ minHeight: 52, minWidth: 220, marginTop: 8 }}
-                            >
-                                Dismiss Ping
-                            </SatinButton>
-                        </div>
-                    </div>
-                )}
-
-                {/* ── Revoked / Reassigned Recovery Screen ─────────── */}
-                {revokedState.revoked && !preview && (
-                    <div
-                        role="alertdialog"
-                        aria-modal="true"
-                        aria-label="This Tablet Was Revoked Or Reassigned"
-                        data-testid="tablet-revoked-screen"
-                        style={{
-                            position: 'fixed', inset: 0, zIndex: 50,
-                            background: 'rgba(4,13,24,0.97)',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            padding: 24,
+                        onOpenPairPin={() => {
+                            setPinValue('');
+                            setPinError('');
+                            setPinPurpose('pair');
+                            setPinOpen(true);
                         }}
-                    >
-                        <div
-                            style={{
-                                width: '100%', maxWidth: 480,
-                                borderRadius: 20, padding: 32,
-                                background: '#0A1829',
-                                border: '2px solid #EF4444',
-                                textAlign: 'center',
-                                display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14,
-                            }}
-                        >
-                            <ShieldOff size={52} color="#FCA5A5" aria-hidden="true" />
-                            <h2 style={{ margin: 0, fontSize: 24, fontWeight: 900, color: '#F2F7FF' }}>
-                                This Tablet Was Revoked Or Reassigned
-                            </h2>
-                            <p style={{ margin: 0, fontSize: 14, color: '#BDD0E2', lineHeight: 1.5 }}>
-                                {revokedState.reason || 'This Tablet Credential Is No Longer Valid For This Table.'}
-                            </p>
-                            {revokedState.reassignedToTable && (
-                                <div style={{
-                                    padding: '6px 14px', borderRadius: 999,
-                                    background: 'rgba(34,211,238,0.16)', border: '1px solid #22D3EE',
-                                    color: '#86DAFF', fontSize: 13, fontWeight: 800,
-                                }}>
-                                    Reassigned To Table {revokedState.reassignedToTable}
-                                </div>
-                            )}
-                            <div style={{ display: 'flex', gap: 10, width: '100%', marginTop: 10, flexWrap: 'wrap' }}>
-                                <SatinButton
-                                    variant="primary"
-                                    size="lg"
-                                    onClick={() => {
-                                        clearDeviceCredential(venueId, tableNumber);
-                                        clearRevokedState();
-                                        router.push('/commander/table-tablets').catch(() => {});
-                                    }}
-                                    style={{ flex: 1, minHeight: 48 }}
-                                >
-                                    Re-Pair Tablet
-                                </SatinButton>
-                                <SatinButton
-                                    variant="secondary"
-                                    size="lg"
-                                    onClick={() => {
-                                        setPinValue('');
-                                        setPinError('');
-                                        setPinPurpose('pair');
-                                        setPinOpen(true);
-                                    }}
-                                    style={{ flex: 1, minHeight: 48 }}
-                                >
-                                    Enter Staff PIN
-                                </SatinButton>
-                            </div>
-                        </div>
-                    </div>
+                    />
                 )}
 
                 {/* ── Lazy Interactive Modals (Seat Timer, Service Request, PIN Switch) ── */}

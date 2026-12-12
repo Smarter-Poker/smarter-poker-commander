@@ -673,14 +673,21 @@ describe('4. UI Components & Standalone Tablet Pages Wiring', () => {
       expect(src, rel).toContain('useTabletPingAlert');
       expect(src, rel).toContain('useTabletRevocationGuard');
       expect(src, rel).toContain('useScreenWakeLock');
+      expect(src, rel).toContain('/api/commander/floor/directives');
+      expect(src, rel).toContain('Offline - Queued Actions Will Sync');
+      expect(src, rel).toContain('Reconnected - Syncing Table');
+    }
+
+    const tabletSrc = readFileSync(join(ROOT, 'pages/commander/tablet/[tableNumber].js'), 'utf8');
+    expect(tabletSrc).toMatch(/TabletWave3Overlays\s*=\s*dynamic\([\s\S]*?tablets\/TabletWave3Overlays['"][\s\S]*?ssr:\s*false/);
+
+    for (const rel of ['src/components/commander/tablets/TabletWave3Overlays.jsx', 'pages/commander/dealer/[tableNumber].js']) {
+      const src = readFileSync(join(ROOT, rel), 'utf8');
       expect(src, rel).toContain('Identify This Tablet - Table');
       expect(src, rel).toContain('Dismiss Ping');
       expect(src, rel).toContain('This Tablet Was Revoked Or Reassigned');
       expect(src, rel).toContain('Re-Pair Tablet');
       expect(src, rel).toContain('Got It');
-      expect(src, rel).toContain('/api/commander/floor/directives');
-      expect(src, rel).toContain('Offline - Queued Actions Will Sync');
-      expect(src, rel).toContain('Reconnected - Syncing Table');
     }
 
     // Zero em dashes in all new/updated files we created
@@ -688,6 +695,7 @@ describe('4. UI Components & Standalone Tablet Pages Wiring', () => {
       'src/lib/commander/tabletDeviceHooks.js',
       'pages/api/floor/directives.js',
       'src/components/commander/tablets/TableDirectiveModal.jsx',
+      'src/components/commander/tablets/TabletWave3Overlays.jsx',
       'tests/unit/floor-wave3-tablets-directives.test.js',
     ];
     for (const rel of ownedNew) {

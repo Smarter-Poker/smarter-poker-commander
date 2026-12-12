@@ -390,7 +390,9 @@ for (const tablet of TABLETS) {
       const advance = page.getByRole('button', { name: /Advance Entire String/i }).first();
       await expect(advance).toBeVisible({ timeout: 25_000 });
       await advance.tap();
-      const confirm = page.getByRole('button', { name: /Advance Entire String/i }).last();
+      const confirmDialog = page.getByRole('dialog');
+      await expect(confirmDialog).toBeVisible({ timeout: 10_000 });
+      const confirm = confirmDialog.getByRole('button', { name: /Advance Entire String/i });
       await expect(confirm).toBeVisible({ timeout: 10_000 });
       await confirm.tap();
       await confirm.tap({ force: true, timeout: 400 }).catch(() => {});
