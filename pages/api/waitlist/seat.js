@@ -14,6 +14,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isSamePlayer, findSeatedElsewhere } from '../../../src/lib/commander/playerIdentity';
 import { seatTakenError, seatWaitlistAtomic } from '../../../src/lib/commander/seatWaitlistAtomic';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { resolveMemberUserId, ensureActivePlayerSession } from '../../../src/lib/commander/resolveMemberUserId';
 
 let _supabase = null;
 function getSupabase() {
@@ -46,7 +47,7 @@ export default async function handler(req, res) {
 
     try {
       const staff = _g;
-      const { waitlist_id, table_number, table_id, seat_number, buyin_amount } = req.body || {};
+      const { waitlist_id, table_number, table_id, seat_number, buyin_amount, member_id } = req.body || {};
       const removeIds = req.body?.remove_other_ids;
       if (removeIds !== undefined && (!Array.isArray(removeIds) ||
         removeIds.some(id => typeof id !== 'string' || !id.trim()))) {
@@ -279,11 +280,46 @@ export default async function handler(req, res) {
         }
       }
 
+      // Resolve linked commander_members.user_id if waitlist entry has no player_id yet
+      if (!entry.player_id) {
+        const resolvedMember = await resolveMemberUserId(getSupabase(), {
+          venueId: entry.venue_id,
+          memberId: member_id || null,
+          playerName: entry.player_name || null,
+          playerPhone: entry.player_phone || null,
+        });
+        if (resolvedMember.playerId) {
+          const { error: linkBackfillErr } = await getSupabase()
+            .from('commander_waitlist')
+            .update({ player_id: resolvedMember.playerId })
+            .eq('id', entry.id)
+            .eq('venue_id', entry.venue_id);
+          if (linkBackfillErr) {
+            console.warn('[waitlist/seat] player_id backfill warning:', linkBackfillErr.message || linkBackfillErr);
+          } else {
+            entry.player_id = resolvedMember.playerId;
+          }
+        }
+      }
+
       const receipt = await seatWaitlistAtomic(getSupabase(), res, {
         entry, gameId, tableId: targetTable.id, tableNumber: resolvedTableNumber, seatNumber: seatNum, buyin: buyin_amount, moving: alreadySeated,
       });
       if (!receipt) return;
       const { current_players: currentPlayers, seated_at: now } = receipt;
+
+      // Ensure linked player has an active commander_player_sessions row for seated alerts & XP
+      if (entry.player_id) {
+        await ensureActivePlayerSession(getSupabase(), {
+          venueId: entry.venue_id,
+          playerId: entry.player_id,
+          playerName: entry.player_name || null,
+          nowIso: now,
+          incrementGames: true,
+          xpDelta: 25,
+          diamondsDelta: 1,
+        });
+      }
 
       // 11. Cross-game multi-list auto-clear: remove the seated player's other
       // active waitlist rows at this venue. Same identity rule as the one-seat

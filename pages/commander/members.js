@@ -14,9 +14,9 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Users, UserPlus, ScanLine, Search, Filter, ChevronDown, User,
   Clock, Loader2, DollarSign, CreditCard, Upload, Download,
-  ExternalLink, ArrowUpDown, ShieldAlert, Check, AlertCircle, X,
+  ExternalLink, ArrowUpDown, ShieldAlert, Check, AlertCircle, X, Link2,
 } from 'lucide-react';
-import AddMemberModal from '../../src/components/commander/members/AddMemberModal';
+const AddMemberModal = dynamic(() => import('../../src/components/commander/members/AddMemberModal'), { ssr: false });
 import ScanMemberModal from '../../src/components/commander/members/ScanMemberModal';
 import useDebounce from '../../src/hooks/useDebounce';
 import Pagination from '../../src/components/commander/shared/Pagination';
@@ -74,6 +74,12 @@ const QUICK_CHIPS = [
   { id: 'has_comps', label: 'Has Comps' },
 ];
 
+const LINKED_CHIPS = [
+  { id: 'all', label: 'All' },
+  { id: 'linked', label: 'Linked' },
+  { id: 'unlinked', label: 'Unlinked' },
+];
+
 function extractErrText(json, fallback) {
   if (!json) return fallback;
   if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
@@ -114,6 +120,7 @@ export default function MembersPage() {
   const [searchInput, setSearchInput] = useState('');
   const [testData, setTestData] = useState('all');
   const [quickFilter, setQuickFilter] = useState('all');
+  const [linkedFilter, setLinkedFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('');
   const [tierFilter, setTierFilter] = useState('');
   const [sortBy, setSortBy] = useState('created_at');
@@ -158,6 +165,7 @@ export default function MembersPage() {
           setSearch(view.searchInput);
           setSearchInput(view.searchInput);
           setQuickFilter(view.quickFilter);
+          setLinkedFilter(view.linkedFilter || 'all');
           setStatusFilter(view.statusFilter);
           setTierFilter(view.tierFilter);
           setTestData(view.testData);
@@ -181,13 +189,13 @@ export default function MembersPage() {
     const remember = () => {
       previousDirectoryView = {
         key: entryKey.current, staffId: staff.id || staff.user_id, venueId: staff.venue_id,
-        searchInput, quickFilter, statusFilter, tierFilter, testData,
+        searchInput, quickFilter, linkedFilter, statusFilter, tierFilter, testData,
         sortBy, sortDir, showFilters, page, scrollY: window.scrollY,
       };
     };
     router.events.on('routeChangeStart', remember);
     return () => router.events.off('routeChangeStart', remember);
-  }, [router.events, staff, searchInput, quickFilter, statusFilter, tierFilter, testData, sortBy, sortDir, showFilters, page]);
+  }, [router.events, staff, searchInput, quickFilter, linkedFilter, statusFilter, tierFilter, testData, sortBy, sortDir, showFilters, page]);
 
   const buildMembersParams = useCallback((override = {}) => {
     const params = new URLSearchParams({
@@ -212,9 +220,10 @@ export default function MembersPage() {
     // Explicit dropdown overrides
     if (statusFilter) params.set('status', statusFilter);
     if (tierFilter) params.set('tier', tierFilter);
+    if (linkedFilter === 'linked' || linkedFilter === 'unlinked') params.set('linked', linkedFilter);
 
     return params;
-  }, [venueId, page, sortBy, sortDir, search, testData, quickFilter, statusFilter, tierFilter]);
+  }, [venueId, page, sortBy, sortDir, search, testData, quickFilter, linkedFilter, statusFilter, tierFilter]);
 
   const membersKey = venueId ? `/api/commander/members?${buildMembersParams().toString()}` : null;
 
@@ -596,6 +605,31 @@ export default function MembersPage() {
                 })}
               </div>
 
+              {/* Account Link Filter Chips */}
+              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Account Link Filters">
+                <span className="text-xs font-semibold text-[#9FB3C8] flex items-center gap-1 mr-1">
+                  <Link2 className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
+                  Player Account:
+                </span>
+                {LINKED_CHIPS.map((chip) => {
+                  const active = linkedFilter === chip.id;
+                  return (
+                    <SatinChip
+                      key={`link-${chip.id}`}
+                      onClick={() => {
+                        setPage(1);
+                        setLinkedFilter(chip.id);
+                      }}
+                      selected={active}
+                      className="rounded-full px-3 py-1.5 text-xs font-semibold min-h-[44px]"
+                    >
+                      {active && <Check aria-hidden="true" className="inline-block w-3 h-3 mr-1" />}
+                      {chip.label}
+                    </SatinChip>
+                  );
+                })}
+              </div>
+
               {/* Advanced Filter Dropdowns */}
               {showFilters && (
                 <div className="flex flex-wrap items-center gap-3">
@@ -625,10 +659,10 @@ export default function MembersPage() {
                     <option value="yearly">Yearly</option>
                     <option value="vip">Legacy VIP Access</option>
                   </select>
-                  {(statusFilter || tierFilter || quickFilter !== 'all') && (
+                  {(statusFilter || tierFilter || quickFilter !== 'all' || linkedFilter !== 'all') && (
                     <SatinButton
                       variant="ghost"
-                      onClick={() => { setStatusFilter(''); setTierFilter(''); setQuickFilter('all'); setPage(1); }}
+                      onClick={() => { setStatusFilter(''); setTierFilter(''); setQuickFilter('all'); setLinkedFilter('all'); setPage(1); }}
                       className="px-3 py-2 text-sm font-medium"
                     >
                       Clear Filters
@@ -651,14 +685,14 @@ export default function MembersPage() {
                 <div className="text-center py-16 bg-[#0A1829] rounded-xl border border-[#445E77]">
                   <Users className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
                   <h3 className="text-lg font-medium text-[#F2F7FF] mb-1">
-                    {search || quickFilter !== 'all' || statusFilter || tierFilter ? 'No Members Found' : 'No Members Yet'}
+                    {search || quickFilter !== 'all' || linkedFilter !== 'all' || statusFilter || tierFilter ? 'No Members Found' : 'No Members Yet'}
                   </h3>
                   <p className="text-sm text-[#BDD0E2] mb-4">
-                    {search || quickFilter !== 'all' || statusFilter || tierFilter
+                    {search || quickFilter !== 'all' || linkedFilter !== 'all' || statusFilter || tierFilter
                       ? 'Try A Different Search Term Or Clear Your Filters'
                       : 'Add Your First Club Member To Get Started'}
                   </p>
-                  {!search && quickFilter === 'all' && !statusFilter && !tierFilter && (
+                  {!search && quickFilter === 'all' && linkedFilter === 'all' && !statusFilter && !tierFilter && (
                     <SatinButton
                       variant="primary"
                       onClick={() => setShowAddModal(true)}
@@ -730,7 +764,19 @@ export default function MembersPage() {
                                       <span>{m.first_name} {m.last_name}</span>
                                       {isBannedOrSuspended && <ShieldAlert className="w-3.5 h-3.5 text-[#EF4444]" />}
                                     </div>
-                                    <div className="text-xs font-mono text-[#86DAFF]">{m.member_number}</div>
+                                    <div className="text-xs font-mono text-[#86DAFF] flex items-center gap-1.5 mt-0.5">
+                                      <span>{m.member_number}</span>
+                                      <span
+                                        data-testid="member-link-badge"
+                                        className={`font-sans text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                                          m.user_id
+                                            ? 'bg-[#1981EC]/20 text-[#86DAFF] border border-[#5AA9FF]/40'
+                                            : 'bg-[#132A42] text-[#9FB3C8] border border-[#445E77]'
+                                        }`}
+                                      >
+                                        {m.user_id ? 'Linked' : 'Unlinked'}
+                                      </span>
+                                    </div>
                                   </div>
                                 </div>
                               </td>
@@ -870,6 +916,16 @@ export default function MembersPage() {
                                   >
                                     {formatStatusLabel(m.membership_status)}
                                   </span>
+                                  <span
+                                    data-testid="member-link-badge"
+                                    className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${
+                                      m.user_id
+                                        ? 'bg-[#1981EC]/20 text-[#86DAFF] border border-[#5AA9FF]/40'
+                                        : 'bg-[#132A42] text-[#9FB3C8] border border-[#445E77]'
+                                    }`}
+                                  >
+                                    {m.user_id ? 'Linked' : 'Unlinked'}
+                                  </span>
                                 </div>
                               </div>
                             </button>
@@ -933,12 +989,14 @@ export default function MembersPage() {
         )}
 
         {/* Modals */}
-        <AddMemberModal
-          isOpen={showAddModal}
-          onClose={() => setShowAddModal(false)}
-          onSubmit={handleMemberCreated}
-          venueId={venueId}
-        />
+        {showAddModal && (
+          <AddMemberModal
+            isOpen={showAddModal}
+            onClose={() => setShowAddModal(false)}
+            onSubmit={handleMemberCreated}
+            venueId={venueId}
+          />
+        )}
         <ScanMemberModal
           isOpen={showScanModal}
           onClose={() => setShowScanModal(false)}

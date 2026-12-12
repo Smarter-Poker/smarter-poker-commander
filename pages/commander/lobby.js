@@ -14,6 +14,7 @@
  * Auto-refreshes, wake lock, fullscreen on tap, auto-paginates when > 6 games run.
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import { Trophy, Users, QrCode, AlertTriangle, Loader2, Sparkles } from 'lucide-react';
@@ -507,23 +508,34 @@ export default function LobbyDisplay() {
               )}
             </div>
 
-            {/* Scan-To-Join QR Card */}
-            {joinQrSrc && (
-              <div className="p-4 flex items-center gap-3 bg-[#040D18]/80">
-                <div className="bg-white p-1.5 rounded-lg flex-shrink-0">
-                  <img src={joinQrSrc} alt="Scan To Join Waitlist QR Code" className="w-20 h-20 block" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-[#86DAFF] mb-1">
-                    <QrCode className="w-4 h-4 flex-shrink-0" />
-                    <span className="text-xs font-bold uppercase tracking-wider">{t(lang, 'scanToJoin', 'Scan To Join')}</span>
+            {/* Scan-To-Join QR Card & Player Rewards Link */}
+            <div className="p-4 space-y-3 bg-[#040D18]/80">
+              {joinQrSrc && (
+                <div className="flex items-center gap-3">
+                  <div className="bg-white p-1.5 rounded-lg flex-shrink-0">
+                    <img src={joinQrSrc} alt="Scan To Join Waitlist QR Code" className="w-20 h-20 block" />
                   </div>
-                  <p className="text-xs text-[#BDD0E2] leading-snug">
-                    {t(lang, 'scanToJoinHint', 'Scan With Your Phone Camera To Check In Or Join The Waitlist')}
-                  </p>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-[#86DAFF] mb-1">
+                      <QrCode className="w-4 h-4 flex-shrink-0" />
+                      <span className="text-xs font-bold uppercase tracking-wider">{t(lang, 'scanToJoin', 'Scan To Join')}</span>
+                    </div>
+                    <p className="text-xs text-[#BDD0E2] leading-snug">
+                      {t(lang, 'scanToJoinHint', 'Scan With Your Phone Camera To Check In Or Join The Waitlist')}
+                    </p>
+                  </div>
                 </div>
+              )}
+              <div onClick={(e) => e.stopPropagation()}>
+                <Link
+                  href="/commander/my-promos"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-[#445E77] text-xs font-semibold text-[#86DAFF] hover:border-[#86DAFF] flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>My Promos &amp; Comps</span>
+                </Link>
               </div>
-            )}
+            </div>
           </div>
         </div>
 

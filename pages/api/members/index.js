@@ -37,6 +37,8 @@ function getSupabase() {
 }
 
 const VALID_STATUSES = ['active', 'suspended', 'expired', 'banned'];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LINKED_PROFILE_SELECT = 'id, username, display_name, full_name, avatar_url';
 
 /**
  * Coerce empty/whitespace strings to null for Postgres DATE / TIMESTAMP columns.
@@ -95,6 +97,7 @@ async function handleList(req, res, staff) {
     has_time,
     has_comps,
     vip,
+    linked,
     sort = 'created_at',
     dir = 'desc',
     page = 1,
@@ -167,6 +170,13 @@ async function handleList(req, res, staff) {
     query = query.gt('comp_balance', 0);
   }
 
+  const linkedFilter = String(linked || '').trim().toLowerCase();
+  if (linkedFilter === 'linked') {
+    query = query.not('user_id', 'is', null);
+  } else if (linkedFilter === 'unlinked') {
+    query = query.is('user_id', null);
+  }
+
   if (search) {
     // Sanitize and escape LIKE wildcards to prevent PostgREST filter injection
     const s = escapeIlike(String(search).trim().replace(/[,().]/g, ' ').trim());
@@ -222,6 +232,7 @@ async function handleCreate(req, res, staff) {
     time_balance_minutes,
     comp_balance,
     notes,
+    user_id: rawUserId,
   } = req.body || {};
 
   if (!venue_id || !first_name || !last_name) {
@@ -268,6 +279,14 @@ async function handleCreate(req, res, staff) {
   }
   const trimmedMemberNum = rawMemberNumber ? String(rawMemberNumber).trim() : '';
 
+  let targetUserId = null;
+  if (rawUserId !== undefined && rawUserId !== null && String(rawUserId).trim() !== '') {
+    if (typeof rawUserId !== 'string' || !UUID_RE.test(rawUserId.trim())) {
+      return res.status(400).json({ success: false, error: 'Invalid Player Account ID' });
+    }
+    targetUserId = rawUserId.trim();
+  }
+
   let operationId;
   try {
     operationId = createRequestId(req, venue_id, staff, 'commander_members');
@@ -298,9 +317,51 @@ async function handleCreate(req, res, staff) {
       expected.membership_expires = memExpiryResult.value;
     }
 
+    if (targetUserId) {
+      expected.user_id = targetUserId;
+    }
+
     if (trimmedMemberNum) expected.member_number = trimmedMemberNum;
     const replay = () => replayCreate(getSupabase(), 'commander_members', operationId, venue_id, expected, 'member', res);
     if (operationId && await replay()) return;
+
+    let linkedProfile = null;
+    if (targetUserId) {
+      const { data: profData, error: profErr } = await getSupabase()
+        .from('profiles')
+        .select(LINKED_PROFILE_SELECT)
+        .eq('id', targetUserId)
+        .maybeSingle();
+
+      if (profErr) {
+        console.warn('[members/index] profile verify error:', profErr.message || profErr);
+        return res.status(500).json({ success: false, error: 'Could Not Verify Player Account' });
+      }
+      if (!profData) {
+        return res.status(404).json({ success: false, error: 'Player Account Not Found' });
+      }
+
+      const { data: dupLinks, error: dupErr } = await getSupabase()
+        .from('commander_members')
+        .select('id')
+        .eq('venue_id', venue_id)
+        .eq('user_id', targetUserId)
+        .limit(1);
+
+      if (dupErr) {
+        console.warn('[members/index] duplicate link check error:', dupErr.message || dupErr);
+        return res.status(500).json({ success: false, error: 'Could Not Verify Player Account Link' });
+      }
+      if (Array.isArray(dupLinks) && dupLinks.length > 0) {
+        if (operationId && dupLinks[0].id === operationId && await replay()) return;
+        return res.status(409).json({
+          success: false,
+          code: 'ALREADY_LINKED',
+          error: 'That Player Account Is Already Linked To Another Member In This Room',
+        });
+      }
+      linkedProfile = profData;
+    }
     // Duplicate detection with escaped LIKE wildcards: member_number (if supplied), name, or email in same venue
     if (trimmedMemberNum) {
       const { data: numMatches, error: numErr } = await getSupabase()
@@ -410,11 +471,24 @@ async function handleCreate(req, res, staff) {
       error = resInsert.error;
       if (!error || String(error.code) !== '23505') break;
       if (operationId && await replay()) return;
+      const errText = `${error.message || ''} ${error.details || ''} ${error.constraint || ''}`.toLowerCase();
+      if (targetUserId && errText.includes('user_id')) break;
     }
 
     if (error) {
       if (String(error.code) === '23505') {
+        const errText = `${error.message || ''} ${error.details || ''} ${error.constraint || ''}`.toLowerCase();
+        if (targetUserId && errText.includes('user_id')) {
+          return res.status(409).json({
+            success: false,
+            code: 'ALREADY_LINKED',
+            error: 'That Player Account Is Already Linked To Another Member In This Room',
+          });
+        }
         return res.status(409).json({ success: false, error: 'Member Number Already Exists' });
+      }
+      if (String(error.code) === '23503') {
+        return res.status(404).json({ success: false, error: 'Player Account Not Found' });
       }
       console.warn('Member create error:', error);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
@@ -422,7 +496,13 @@ async function handleCreate(req, res, staff) {
 
     if (!member) return res.status(500).json({ success: false, error: 'Failed To Create Member' });
 
-    return res.status(201).json({ success: true, data: { member } });
+    return res.status(201).json({
+      success: true,
+      data: {
+        member,
+        ...(linkedProfile ? { linked_profile: linkedProfile } : {}),
+      },
+    });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Member create exception:', err);
