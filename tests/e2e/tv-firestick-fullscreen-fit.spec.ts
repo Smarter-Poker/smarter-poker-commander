@@ -139,6 +139,8 @@ test('Tournament Clock fits 100% inside Fire TV 960x540 and 960x484 (with Silk b
 
   await expect(page.getByText('4PM BOUNTY HUNT NLH')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('timer', { name: 'Tournament Countdown' })).toBeVisible();
+  await expect(page.locator('[data-artwork="approved-global-header"]')).toHaveCount(0);
+  await expect(page.locator('[data-tv-stage-viewport="active"]')).toHaveCount(1);
 
   const checkAllClockSectionsInsideViewport = async (vw: number, vh: number, label: string) => {
     await page.waitForTimeout(250);
@@ -317,6 +319,7 @@ test('Dealer Rotation is locked to the very bottom of Waiting List and Tournamen
       ['clock-display', `/commander/tournaments/${TOURNAMENT_ID}/clock-display?venue_id=${TV_VENUE_ID}`],
     ] as const) {
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+      await expect(page.locator('[data-artwork="approved-global-header"]'), `${name} @ ${vw}x${vh}: zero global header`).toHaveCount(0);
       const bar = page.locator('[data-tv-bottom-bar="1"]');
       await expect(bar, `${name} @ ${vw}x${vh}: bottom bar visible`).toBeVisible({ timeout: 30_000 });
       const dealerStrip = bar.getByRole('complementary', { name: 'Dealer Rotation And Table Breaks' });
@@ -363,5 +366,121 @@ test('Dealer Rotation is locked to the very bottom of Waiting List and Tournamen
         await page.screenshot({ path: join(process.env.FIRETV_SHOTS, `${name}-bottom-bar-960x540.png`) });
       }
     }
+  }
+});
+
+test('Never-sleep dual-layer keep-awake engine activates on live TV displays with HTTP 200 media and stays off in preview mode', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({
+    userAgent: FIRE_TV_SILK_UA,
+    viewport: { width: 960, height: 540 },
+    serviceWorkers: 'block',
+  });
+  try {
+    await installTournamentClockRoom(context, baseURL);
+
+    // Verify both tiny keep-awake media files serve cleanly with 200 OK.
+    const mp4Res = await context.request.get(`${baseURL}/media/tv-keepawake.mp4`);
+    expect(mp4Res.status(), 'MP4 keep-awake asset HTTP 200').toBe(200);
+    expect(mp4Res.headers()['content-type'] || '').toContain('video/mp4');
+    const webmRes = await context.request.get(`${baseURL}/media/tv-keepawake.webm`);
+    expect(webmRes.status(), 'WebM keep-awake asset HTTP 200').toBe(200);
+    expect(webmRes.headers()['content-type'] || '').toContain('video/webm');
+
+    // Instrument navigator.wakeLock so we verify real acquisition + auto-reacquisition on release.
+    await context.addInitScript(() => {
+      const sentinels: Array<{ release: () => Promise<void>; _fireRelease: () => void }> = [];
+      (window as unknown as Record<string, unknown>).__wakeRequests = 0;
+      (window as unknown as Record<string, unknown>).__releaseWakeSentinel = () => {
+        sentinels[sentinels.length - 1]?._fireRelease();
+      };
+      Object.defineProperty(navigator, 'wakeLock', {
+        configurable: true,
+        value: {
+          request: async (type: string) => {
+            if (type !== 'screen') throw new Error('Expected screen wake lock');
+            (window as unknown as Record<string, number>).__wakeRequests += 1;
+            const listeners: Array<() => void> = [];
+            const sentinel = {
+              released: false,
+              addEventListener: (evt: string, fn: () => void) => {
+                if (evt === 'release') listeners.push(fn);
+              },
+              removeEventListener: (evt: string, fn: () => void) => {
+                const idx = listeners.indexOf(fn);
+                if (evt === 'release' && idx >= 0) listeners.splice(idx, 1);
+              },
+              release: async () => {
+                sentinel.released = true;
+              },
+              _fireRelease: () => {
+                sentinel.released = true;
+                for (const fn of [...listeners]) fn();
+              },
+            };
+            sentinels.push(sentinel);
+            return sentinel;
+          },
+        },
+      });
+    });
+
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.goto(`${baseURL}/commander/tournaments/${TOURNAMENT_ID}/clock-display?venue_id=${TV_VENUE_ID}`, {
+      waitUntil: 'domcontentloaded',
+      timeout: 60_000,
+    });
+    await expect(page.getByText('4PM BOUNTY HUNT NLH')).toBeVisible({ timeout: 30_000 });
+
+    const video = page.locator('video[data-tv-keep-awake-video="1"]');
+    await expect(video).toHaveCount(1);
+
+    await page.waitForFunction(
+      () => document.documentElement.dataset.tvWakeLock === 'screen+video',
+      null,
+      { timeout: 15_000 }
+    );
+
+    const videoProps = await page.evaluate(() => {
+      const v = document.querySelector('video[data-tv-keep-awake-video="1"]') as HTMLVideoElement | null;
+      return {
+        muted: v?.muted,
+        loop: v?.loop,
+        playsInline: v?.playsInline,
+        ariaHidden: v?.getAttribute('aria-hidden'),
+        paused: v?.paused,
+        wakeLock: document.documentElement.dataset.tvWakeLock,
+        wakeRequests: (window as unknown as Record<string, number>).__wakeRequests,
+      };
+    });
+    expect(videoProps.muted).toBe(true);
+    expect(videoProps.loop).toBe(true);
+    expect(videoProps.playsInline).toBe(true);
+    expect(videoProps.ariaHidden).toBe('true');
+    expect(videoProps.paused).toBe(false);
+    expect(videoProps.wakeLock).toBe('screen+video');
+    expect(videoProps.wakeRequests).toBeGreaterThanOrEqual(1);
+
+    // Simulate OS dropping the screen wake lock -> verify automatic re-acquisition while visible.
+    const beforeRelease = videoProps.wakeRequests;
+    await page.evaluate(() => (window as unknown as { __releaseWakeSentinel: () => void }).__releaseWakeSentinel());
+    await page.waitForFunction(
+      (prev) => (window as unknown as Record<string, number>).__wakeRequests > prev && document.documentElement.dataset.tvWakeLock === 'screen+video',
+      beforeRelease,
+      { timeout: 10_000 }
+    );
+
+    // Preview mode must NOT mount keep-awake video or hold wake locks inside staff preview iframes.
+    await page.goto(`${baseURL}${screenUrl('/commander/displays/waitlist')}&preview=1`, {
+      waitUntil: 'domcontentloaded',
+      timeout: 60_000,
+    });
+    await page.waitForTimeout(400);
+    await expect(page.locator('video[data-tv-keep-awake-video="1"]')).toHaveCount(0);
+    expect(errors, 'zero page errors during keep-awake lifecycle').toEqual([]);
+  } finally {
+    await context.close();
   }
 });

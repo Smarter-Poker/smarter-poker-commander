@@ -2,7 +2,7 @@
  * Unit & Source Contract Laws for Real-Time TV Display Viewport Fit & Fire TV Fullscreen
  */
 import { describe, it, expect, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   TV_LANDSCAPE_REF,
@@ -18,6 +18,12 @@ import {
   isFullscreenTriggerKey,
   shouldSkipGestureFullscreenTarget,
 } from '../../src/lib/commander/tvViewportFit';
+import {
+  KEEP_AWAKE_VIDEO_MP4_PATH,
+  KEEP_AWAKE_VIDEO_WEBM_PATH,
+  resolveKeepAwakeMediaUrls,
+  createTvKeepAwake,
+} from '../../src/lib/commander/tvKeepAwake';
 
 const ROOT = join(__dirname, '../..');
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -234,5 +240,188 @@ describe('TV fullscreen & viewport fit source contracts', () => {
     expect(floorStrip).toContain('data-tv-powered-by="1"');
     expect(floorStrip).toContain('Powered By Smarter.Poker');
     expect(TV_LANDSCAPE_REF).toEqual({ width: 1920, height: 1080 });
+  });
+
+  it('ships tiny H.264 + WebM keep-awake assets and strictly event-driven wake-lock wiring', () => {
+    const mp4Size = statSync(join(ROOT, 'public', KEEP_AWAKE_VIDEO_MP4_PATH)).size;
+    const webmSize = statSync(join(ROOT, 'public', KEEP_AWAKE_VIDEO_WEBM_PATH)).size;
+    expect(mp4Size).toBeGreaterThan(200);
+    expect(mp4Size).toBeLessThan(5000);
+    expect(webmSize).toBeGreaterThan(200);
+    expect(webmSize).toBeLessThan(5000);
+
+    const keepAwakeSrc = read('src/lib/commander/tvKeepAwake.js');
+    expect(keepAwakeSrc).not.toMatch(/\bsetInterval\b/);
+    expect(keepAwakeSrc).not.toMatch(/\bsetTimeout\b/);
+
+    const ctrlSrc = read('src/components/commander/displays/TvViewportFitController.jsx');
+    expect(ctrlSrc).toContain('createTvKeepAwake');
+    expect(ctrlSrc).toContain('data-tv-keep-awake-video="1"');
+    expect(ctrlSrc).not.toMatch(/\bsetInterval\b/);
+  });
+});
+
+function createFakeEmitter() {
+  const listeners = new Map();
+  return {
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    emit(type, evt = {}) {
+      for (const fn of [...(listeners.get(type) || [])]) fn(evt);
+    },
+    listenerCount(type) {
+      return listeners.get(type)?.size || 0;
+    },
+  };
+}
+
+describe('createTvKeepAwake — dual-layer Fire TV never-sleep engine', () => {
+  it('resolves relative and production assetPrefix keep-awake media URLs cleanly', () => {
+    expect(resolveKeepAwakeMediaUrls('')).toEqual({
+      mp4: '/media/tv-keepawake.mp4',
+      webm: '/media/tv-keepawake.webm',
+    });
+    expect(resolveKeepAwakeMediaUrls('https://commander.smarter.poker/')).toEqual({
+      mp4: 'https://commander.smarter.poker/media/tv-keepawake.mp4',
+      webm: 'https://commander.smarter.poker/media/tv-keepawake.webm',
+    });
+  });
+
+  it('acquires both Screen Wake Lock and looping silent video, re-acquires bounded on release, and cleans up on destroy', async () => {
+    const doc = Object.assign(createFakeEmitter(), {
+      visibilityState: 'visible',
+      documentElement: { dataset: {} },
+    });
+    const win = createFakeEmitter();
+    const sentinels = [];
+    const requestWakeLock = vi.fn().mockImplementation(async () => {
+      const s = Object.assign(createFakeEmitter(), {
+        released: false,
+        release: vi.fn().mockImplementation(async () => {
+          s.released = true;
+        }),
+      });
+      sentinels.push(s);
+      return s;
+    });
+    const videoEl = Object.assign(createFakeEmitter(), {
+      muted: false,
+      defaultMuted: false,
+      loop: false,
+      playsInline: false,
+      disableRemotePlayback: false,
+      paused: true,
+      ended: false,
+      currentTime: 0,
+      play: vi.fn().mockImplementation(async () => {
+        videoEl.paused = false;
+        videoEl.emit('playing');
+      }),
+      pause: vi.fn().mockImplementation(() => {
+        videoEl.paused = true;
+      }),
+    });
+
+    const modes = [];
+    const engine = createTvKeepAwake({
+      doc,
+      win,
+      nav: { wakeLock: { request: requestWakeLock } },
+      videoEl,
+      onStateChange: (s) => modes.push(s.mode),
+    });
+
+    engine.start();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(requestWakeLock).toHaveBeenCalledTimes(1);
+    expect(requestWakeLock).toHaveBeenCalledWith('screen');
+    expect(videoEl.muted).toBe(true);
+    expect(videoEl.loop).toBe(true);
+    expect(videoEl.playsInline).toBe(true);
+    expect(videoEl.disableRemotePlayback).toBe(true);
+    expect(engine.getState()).toEqual({ screenLock: true, videoActive: true, mode: 'screen+video' });
+    expect(doc.documentElement.dataset.tvWakeLock).toBe('screen+video');
+
+    // First sentinel release while visible triggers bounded automatic re-acquire.
+    sentinels[0].emit('release');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(requestWakeLock).toHaveBeenCalledTimes(2);
+    expect(engine.getState().screenLock).toBe(true);
+
+    // Second immediate release does NOT spin endlessly until a recovery event arrives.
+    sentinels[1].emit('release');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(requestWakeLock).toHaveBeenCalledTimes(2);
+    expect(engine.getState().mode).toBe('video');
+
+    // Focus/visibility recovery resets budget and re-acquires cleanly.
+    win.emit('focus');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(requestWakeLock).toHaveBeenCalledTimes(3);
+    expect(engine.getState().mode).toBe('screen+video');
+
+    // Destroy releases active sentinel, pauses video, removes all listeners, and clears dataset.
+    engine.destroy();
+    expect(sentinels[2].release).toHaveBeenCalledTimes(1);
+    expect(videoEl.pause).toHaveBeenCalledTimes(1);
+    expect(doc.documentElement.dataset.tvWakeLock).toBeUndefined();
+    expect(doc.listenerCount('visibilitychange')).toBe(0);
+    expect(doc.listenerCount('click')).toBe(0);
+    expect(win.listenerCount('focus')).toBe(0);
+    expect(videoEl.listenerCount('pause')).toBe(0);
+    expect(modes).toContain('screen+video');
+  });
+
+  it('falls back cleanly to video-only when navigator.wakeLock is missing and upgrades on gesture when autoplay is blocked', async () => {
+    const doc = Object.assign(createFakeEmitter(), {
+      visibilityState: 'visible',
+      documentElement: { dataset: {} },
+    });
+    const win = createFakeEmitter();
+    let allowPlay = false;
+    const videoEl = Object.assign(createFakeEmitter(), {
+      paused: true,
+      ended: false,
+      play: vi.fn().mockImplementation(async () => {
+        if (!allowPlay) throw new Error('NotAllowedError');
+        videoEl.paused = false;
+      }),
+      pause: vi.fn(),
+    });
+
+    const engine = createTvKeepAwake({ doc, win, nav: {}, videoEl });
+    engine.start();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(engine.getState().mode).toBe('pending');
+    expect(doc.documentElement.dataset.tvWakeLock).toBe('pending');
+
+    // User presses OK on Fire TV remote -> autoplay unlocks -> mode becomes 'video'.
+    allowPlay = true;
+    doc.emit('keydown');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(engine.getState()).toEqual({ screenLock: false, videoActive: true, mode: 'video' });
+    expect(doc.documentElement.dataset.tvWakeLock).toBe('video');
+
+    // Unexpected pause while visible resumes once automatically.
+    videoEl.paused = true;
+    videoEl.emit('pause');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(videoEl.play).toHaveBeenCalledTimes(3);
+    expect(engine.getState().videoActive).toBe(true);
+
+    engine.destroy();
   });
 });

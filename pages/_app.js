@@ -13,7 +13,7 @@ import '../styles/commander-device-materials.css';
 import '../styles/commander-satin-primitives.css';
 import '../styles/commander-print.css';
 import { installSingleFieldFocus } from '../src/lib/singleFieldFocus.mjs';
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Rajdhani } from 'next/font/google';
@@ -77,23 +77,9 @@ const TvViewportFitController = dynamic(
   { ssr: false }
 );
 
-const TV_VIEWPORT_ROUTES = new Set([
-  '/commander/displays/waitlist',
-  '/commander/displays/combined',
-  '/commander/displays/promotions',
-  '/commander/displays/tables',
-  '/commander/displays/dealers',
-  '/commander/displays/leaderboard',
-  '/commander/displays/announcements',
-  '/commander/displays/floor-wallboard',
-  '/commander/displays/cashier-customer',
-  '/commander/tournaments/[id]/clock-display',
-  '/commander/tournaments/[id]/seating-display',
-  '/commander/tournaments/[id]/structure-display',
-  '/commander/lobby',
-]);
 export function isTvViewportRoute(pathname, query = {}) {
-  if (!pathname || !TV_VIEWPORT_ROUTES.has(pathname)) return false;
+  if (!isDisplayOrTvRoute(pathname) || OUTPUT_ONLY_ROUTES.has(pathname)) return false;
+  if (pathname.endsWith('/[tableNumber]')) return false;
   if (pathname === '/commander/displays/announcements' && String(query?.manage || '') === '1') {
     return false;
   }
@@ -192,15 +178,12 @@ export function shouldShowPublicHeader(pathname) {
 export default function CommanderApp({ Component, pageProps }) {
   useEffect(() => installSingleFieldFocus(document), []);
   const router = useRouter();
-  const tvViewportRef = useRef(null);
-  const tvCanvasRef = useRef(null);
   const isPublicScreen = isPublicScreenRoute(router.pathname);
   const needsAppHeader = COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT.has(router.pathname)
-    && !isPublicScreen;
+    && !isPublicScreenRoute(router.pathname);
   const showPublicHeader = shouldShowPublicHeader(router.pathname, router.query);
   const usePublicStage = isPublicScreen && !OUTPUT_ONLY_ROUTES.has(router.pathname);
   const useTvViewportStage = isTvViewportRoute(router.pathname, router.query);
-  const isTvPreview = router.query?.preview === '1' || router.query?.preview === 'true';
   const staffWorkspace = router.pathname === '/commander/waitlist/desk' || (
     router.pathname.startsWith('/commander/') && !needsAppHeader && !isPublicScreen
   );
@@ -255,20 +238,12 @@ export default function CommanderApp({ Component, pageProps }) {
           {showPublicHeader && <GlobalHeader publicScreen />}
           {useTvViewportStage ? (
             <>
-              <div
-                ref={tvViewportRef}
-                data-tv-stage-viewport={showPublicHeader ? 'below-header' : 'active'}
-              >
-                <div ref={tvCanvasRef} data-tv-stage-canvas="native">
+              <div data-tv-stage-viewport={showPublicHeader ? 'below-header' : 'active'}>
+                <div data-tv-stage-canvas="native">
                   <Component {...pageProps} />
                 </div>
               </div>
-              <TvViewportFitController
-                viewportRef={tvViewportRef}
-                canvasRef={tvCanvasRef}
-                isPreview={isTvPreview}
-                queryOrientation={router.query?.orientation}
-              />
+              <TvViewportFitController query={router.query} />
             </>
           ) : (
             <Component {...pageProps} />

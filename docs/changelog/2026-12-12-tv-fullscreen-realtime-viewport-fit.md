@@ -27,7 +27,12 @@ fullscreen prompt.
 4. **Locked Bottom Dealer Rotation + Powered By Frame (`FloorStatusStrip.jsx`, `waitlist.js`, `clock-display.js`, `commander-device-materials.css`)**:
    - Locked `FloorStatusStrip` (`showPoweredBy={true}`) to the absolute bottom of both Waiting List and Tournament Clock with nothing rendered underneath it.
    - Merged `"Powered By Smarter.Poker"` (`18px`, high-contrast `#BDD0E2` on `#0A1829`) into the exact same bottom row and frame, aligned all the way to the right (`ml-auto`), replacing the separate bottom footer row under `clock-display.js` and moving the Waitlist announcement/QR footer above the Dealer Rotation bar.
+5. **Dual-Layer Fire TV Never-Sleep Keep-Awake Engine (`src/lib/commander/tvKeepAwake.js`, `TvViewportFitController.jsx`, `public/media/tv-keepawake.mp4`, `public/media/tv-keepawake.webm`)**:
+   - Event-driven (zero polling intervals) dual-layer wake lock mounted automatically across all 13 live TV display routes (`!isPreview`):
+     - Layer 1: W3C Screen Wake Lock API (`navigator.wakeLock.request('screen')`) with bounded re-acquisition on sentinel `release`, `visibilitychange`, `focus`, `pageshow`, `fullscreenchange`, and user gestures.
+     - Layer 2: Silent looping micro 16x16 H.264 MP4 (1.5 KB) + VP8 WebM (561 B) `<video>` element holding Fire OS / Amazon Silk's media playback wake-lock so wall TVs never dim, start screensaver, or drop into sleep mode.
+   - Documented one-time Fire OS device-level sleep/screensaver/ADB/Fully Kiosk settings in `pages/commander/displays/index.js` and `docs/runbooks/first-room-device-checklist.md`.
 
 ## Verification
-- `tests/unit/tvViewportFit.law.test.js` (viewport math, Fire TV UA detection, fullscreen API/fallback, route predicates, source contracts).
-- `tests/e2e/tv-firestick-fullscreen-fit.spec.ts` (registered in `scripts/ci/browser-specs.txt`), proving zero scroll and 100% visibility of every Tournament Clock section at `960x484`, `960x540`, `1280x720`, and `1920x1080` live resize, Fire TV Silk remote `Enter` fullscreen activation, and 10 TV displays at `960x540`.
+- `tests/unit/tvViewportFit.law.test.js` (viewport math, Fire TV UA detection, fullscreen API/fallback, route predicates, dual-layer `createTvKeepAwake` unit suite, keep-awake media asset checks, source contracts).
+- `tests/e2e/tv-firestick-fullscreen-fit.spec.ts` (registered in `scripts/ci/browser-specs.txt`), proving zero global header, zero scroll, 100% visibility of every Tournament Clock section at `960x484`, `960x540`, `1280x720`, and `1920x1080` live resize, Fire TV Silk remote `Enter` fullscreen activation, active dual-layer keep-awake video/wake-lock state + HTTP 200 media assets, locked bottom Dealer Rotation + Powered By frame, and 10 TV displays at `960x540`.

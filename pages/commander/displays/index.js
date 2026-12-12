@@ -73,7 +73,7 @@ const DISPLAY_STEPS = [
   },
   {
     title: 'Open The Display',
-    body: 'Open The Display URL On Your TV Stick Or Browser, Then Press OK On The Fire TV Remote (Or Click Anywhere) To Enter Fullscreen And Hide The Browser Bar. Every Display Auto-Scales In Real Time To Fit 100% Of The Screen With Zero Scrolling. For Zero-Click Auto-Boot Fullscreen On Dedicated Fire TV Sticks, Launch The Display URL In Fully Kiosk Browser.',
+    body: 'Open The Display URL On Your TV Stick Or Browser, Then Press OK On The Fire TV Remote (Or Click Anywhere) To Enter Fullscreen And Hide The Browser Bar. Every Display Auto-Scales In Real Time To Fit 100% Of The Screen With Zero Scrolling And Holds Both Screen And Media Wake Locks To Prevent Sleep. On Each Fire TV Stick, Also Turn Off Fire OS Screensaver And Ambient Experience (Or Use Fully Kiosk Browser With Keep Screen On) So Fire OS Never Sleeps.',
   },
   {
     title: 'Hands Free',

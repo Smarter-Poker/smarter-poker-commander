@@ -16,18 +16,26 @@
  *  3. Auto-focused high-contrast Fire TV / Silk fullscreen prompt button that
  *     disappears immediately once fullscreen engages (or auto-hides after 12s
  *     so unattended wall TVs stay completely clean).
+ *  4. Dual-layer TV keep-awake engine (Screen Wake Lock API with bounded
+ *     auto-reacquisition + silent looping 16x16 H.264/WebM media wake-lock) so
+ *     Fire TV Sticks never dim or drop into screensaver/sleep while live.
  */
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { Maximize2 } from 'lucide-react';
 import {
   computeTvViewportFit,
   isFullscreenActive,
   isFullscreenTriggerKey,
+  isPreviewQuery,
   isTvBrowserUserAgent,
   requestElementFullscreen,
   shouldSkipGestureFullscreenTarget,
   supportsFullscreenApi,
 } from '../../../lib/commander/tvViewportFit';
+import {
+  createTvKeepAwake,
+  resolveKeepAwakeMediaUrls,
+} from '../../../lib/commander/tvKeepAwake';
 
 const PROMPT_AUTO_HIDE_MS = 12000;
 const BLOCKED_NOTICE_HIDE_MS = 8000;
@@ -62,19 +70,20 @@ function readOrientation(canvasEl, queryOrientation) {
   return String(attr || '').trim().toLowerCase() === 'portrait' ? 'portrait' : 'landscape';
 }
 
-export default function TvViewportFitController({
-  viewportRef,
-  canvasRef,
-  isPreview = false,
-  queryOrientation = '',
-}) {
+export default function TvViewportFitController({ query = {} }) {
+  const isPreview = isPreviewQuery(query);
+  const rawOrientation = Array.isArray(query?.orientation) ? query.orientation[0] : query?.orientation;
+  const queryOrientation = String(rawOrientation || '');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showPrompt, setShowPrompt] = useState(false);
   const [blockedHint, setBlockedHint] = useState(false);
   const promptBtnRef = useRef(null);
+  const keepAwakeVideoRef = useRef(null);
+  const keepAwakeRef = useRef(null);
   const hideTimerRef = useRef(null);
   const blockedCheckRef = useRef(null);
   const printingRef = useRef(false);
+  const keepAwakeUrls = useMemo(() => resolveKeepAwakeMediaUrls(), []);
 
   const clearPromptTimers = useCallback(() => {
     if (hideTimerRef.current) {
@@ -98,8 +107,8 @@ export default function TvViewportFitController({
 
   const applyViewportFit = useCallback(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
-    const viewportEl = viewportRef?.current;
-    const canvasEl = canvasRef?.current;
+    const viewportEl = document.querySelector('[data-tv-stage-viewport]');
+    const canvasEl = document.querySelector('[data-tv-stage-canvas]');
     if (!viewportEl || !canvasEl) return;
 
     if (printingRef.current) {
@@ -153,7 +162,7 @@ export default function TvViewportFitController({
       canvasEl.style.transform = '';
       canvasEl.style.transformOrigin = '';
     }
-  }, [viewportRef, canvasRef, queryOrientation]);
+  }, [queryOrientation]);
 
   const enterFullscreen = useCallback(async ({ userInitiated = false } = {}) => {
     if (typeof document === 'undefined' || typeof window === 'undefined') return false;
@@ -191,8 +200,8 @@ export default function TvViewportFitController({
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return undefined;
     const html = document.documentElement;
-    const viewportEl = viewportRef?.current;
-    const canvasEl = canvasRef?.current;
+    const viewportEl = document.querySelector('[data-tv-stage-viewport]');
+    const canvasEl = document.querySelector('[data-tv-stage-canvas]');
 
     html.dataset.tvDisplayActive = '1';
 
@@ -254,7 +263,7 @@ export default function TvViewportFitController({
       delete html.dataset.tvDisplayActive;
       delete html.dataset.tvFullscreenState;
       if (canvasEl) {
-        delete canvasEl.dataset.tvStageCanvas;
+        canvasEl.dataset.tvStageCanvas = 'native';
         delete canvasEl.dataset.tvStageOrientation;
         delete canvasEl.dataset.tvStageScale;
         canvasEl.style.width = '';
@@ -266,7 +275,7 @@ export default function TvViewportFitController({
         canvasEl.style.removeProperty('--commander-public-viewport');
       }
     };
-  }, [viewportRef, canvasRef, applyViewportFit]);
+  }, [applyViewportFit]);
 
   // 2. Fullscreen sync, mount auto-attempt, and Fire TV remote / gesture triggers.
   useEffect(() => {
@@ -299,7 +308,7 @@ export default function TvViewportFitController({
 
     const canRequest = supportsFullscreenApi(document.documentElement);
     const isTvUa = isTvBrowserUserAgent(window.navigator?.userAgent || '');
-    const { width, height } = readLiveViewportSize(viewportRef?.current);
+    const { width, height } = readLiveViewportSize(document.querySelector('[data-tv-stage-viewport]'));
     const isCompactTvViewport = width > height && width > 0 && width <= 1280 && height < 680;
 
     // Browsers reject gestureless fullscreen calls on cold load (and automated
@@ -334,7 +343,25 @@ export default function TvViewportFitController({
       document.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('click', onClick, true);
     };
-  }, [isPreview, viewportRef, applyViewportFit, enterFullscreen, clearPromptTimers, schedulePromptAutoHide]);
+  }, [isPreview, applyViewportFit, enterFullscreen, clearPromptTimers, schedulePromptAutoHide]);
+
+  // 3. Dual-layer never-sleep wake lock (Screen Wake Lock + silent looping video)
+  //    on live wall TVs so Fire TV Sticks stay awake indefinitely.
+  useEffect(() => {
+    if (isPreview || typeof window === 'undefined' || typeof document === 'undefined') return undefined;
+    const engine = createTvKeepAwake({
+      doc: document,
+      win: window,
+      nav: window.navigator,
+      videoEl: keepAwakeVideoRef.current,
+    });
+    keepAwakeRef.current = engine;
+    engine.start();
+    return () => {
+      engine.destroy();
+      if (keepAwakeRef.current === engine) keepAwakeRef.current = null;
+    };
+  }, [isPreview]);
 
   // Auto-focus the fullscreen trigger pill on Fire TV so a single remote OK press activates fullscreen.
   useEffect(() => {
@@ -347,57 +374,90 @@ export default function TvViewportFitController({
     }
   }, [showPrompt, isFullscreen]);
 
-  if (isPreview || isFullscreen || !showPrompt) return null;
+  if (isPreview) return null;
 
   return (
-    <div
-      className="no-print"
-      data-tv-fullscreen-prompt="1"
-      style={{
-        position: 'fixed',
-        top: 12,
-        right: 14,
-        zIndex: 95,
-        display: 'flex',
-        alignItems: 'center',
-        gap: 8,
-        maxWidth: 'calc(100vw - 28px)',
-      }}
-    >
-      <button
-        ref={promptBtnRef}
-        type="button"
-        className="cmd-satin-btn"
-        data-tv-fullscreen-trigger="1"
-        onClick={(e) => {
-          e.stopPropagation();
-          enterFullscreen({ userInitiated: true });
-        }}
+    <>
+      <video
+        ref={keepAwakeVideoRef}
+        className="no-print"
+        data-tv-keep-awake-video="1"
+        muted
+        loop
+        playsInline
+        autoPlay
+        preload="auto"
+        disableRemotePlayback
+        aria-hidden="true"
+        tabIndex={-1}
         style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: 10,
-          minHeight: 48,
-          padding: '10px 18px',
-          borderRadius: 12,
-          border: '2px solid #F2F7FF',
-          background: 'linear-gradient(180deg, #0C55C0 0%, #0B4391 100%)',
-          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.28), 0 8px 24px rgba(0,0,0,0.65)',
-          color: '#FFFFFF',
-          fontSize: 18,
-          fontWeight: 800,
-          letterSpacing: 0.3,
-          cursor: 'pointer',
-          lineHeight: 1.2,
+          position: 'fixed',
+          left: 0,
+          bottom: 0,
+          width: 1,
+          height: 1,
+          opacity: 0.001,
+          pointerEvents: 'none',
+          zIndex: -1,
+          overflow: 'hidden',
         }}
       >
-        <Maximize2 size={20} aria-hidden="true" />
-        <span>
-          {blockedHint
-            ? 'Browser Blocked Fullscreen: Use Silk Fullscreen Or Fully Kiosk'
-            : 'Press OK For Fullscreen'}
-        </span>
-      </button>
-    </div>
+        <source src={keepAwakeUrls.mp4} type="video/mp4" />
+        <source src={keepAwakeUrls.webm} type="video/webm" />
+      </video>
+
+      {!isFullscreen && showPrompt && (
+        <div
+          className="no-print"
+          data-tv-fullscreen-prompt="1"
+          style={{
+            position: 'fixed',
+            top: 12,
+            right: 14,
+            zIndex: 95,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            maxWidth: 'calc(100vw - 28px)',
+          }}
+        >
+          <button
+            ref={promptBtnRef}
+            type="button"
+            className="cmd-satin-btn"
+            data-variant="primary"
+            data-tv-fullscreen-trigger="1"
+            onClick={(e) => {
+              e.stopPropagation();
+              keepAwakeRef.current?.nudge();
+              enterFullscreen({ userInitiated: true });
+            }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 10,
+              minHeight: 48,
+              padding: '10px 18px',
+              borderRadius: 12,
+              border: '2px solid #F2F7FF',
+              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.28), 0 8px 24px rgba(0,0,0,0.65)',
+              color: '#FFFFFF',
+              fontSize: 18,
+              fontWeight: 800,
+              letterSpacing: 0.3,
+              cursor: 'pointer',
+              lineHeight: 1.2,
+            }}
+          >
+            <Maximize2 size={20} aria-hidden="true" />
+            <span>
+              {blockedHint
+                ? 'Browser Blocked Fullscreen: Use Silk Fullscreen Or Fully Kiosk'
+                : 'Press OK For Fullscreen'}
+            </span>
+          </button>
+        </div>
+      )}
+    </>
   );
 }
