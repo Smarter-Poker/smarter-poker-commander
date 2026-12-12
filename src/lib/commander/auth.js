@@ -679,13 +679,18 @@ export async function verifyStaffSession(req) {
     // no row for still falls back to their real row (no escalation: a
     // forged role cannot be signed, and an unmatched signed role only
     // matters for owners, which the subscription check below verifies).
-    const { data: staffRows } = await getAdminClient()
+    const { data: staffRows, error: staffRowsError } = await getAdminClient()
       .from('commander_staff')
       .select('id, venue_id, role, is_active, linked_user_id, user_id, display_name, permissions')
       .or(userMatchFilter(sessionData.user_id))
       .eq('venue_id', sessionData.venue_id)
       .eq('is_active', true)
       .limit(10);
+
+    if (staffRowsError) {
+      console.error('[commander/auth] Staff lookup error:', staffRowsError.message || staffRowsError);
+      return { error: { status: 503, code: 'SESSION_CHECK_UNAVAILABLE', message: 'Could Not Verify Your Session - Try Again' } };
+    }
 
     const staff = (staffRows || []).find(s => s.role === sessionData.role)
       || (staffRows || [])[0]
@@ -694,13 +699,18 @@ export async function verifyStaffSession(req) {
     if (staff) return { staff };
 
     if (sessionData.role === 'owner') {
-      const { data: sub } = await getAdminClient()
+      const { data: sub, error: subError } = await getAdminClient()
         .from('commander_subscriptions')
         .select('id, venue_id, owner_id, status')
         .eq('owner_id', sessionData.user_id)
         .eq('venue_id', sessionData.venue_id)
         .in('status', ['active', 'trialing'])
         .maybeSingle();
+
+      if (subError) {
+        console.error('[commander/auth] Owner subscription lookup error:', subError.message || subError);
+        return { error: { status: 503, code: 'SESSION_CHECK_UNAVAILABLE', message: 'Could Not Verify Your Session - Try Again' } };
+      }
 
       if (sub) {
         return {

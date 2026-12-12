@@ -24,10 +24,63 @@ import {
 } from '../../../src/lib/commander/dedicatedLedgerAdapter';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } from '../../../src/lib/commander/deskCustomizationWrite';
+import { refuseIfDayClosed } from '../../../src/lib/commander/closedDayGuard';
 
 const VALID_ACTIONS = ['deposit', 'withdraw', 'close'];
 const MIN_BOX_AMOUNT = 0.01;
 const MAX_BOX_AMOUNT = 500000;
+const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_.:-]{4,200}$/;
+
+function readPlayerBoxIdempotencyKey(req) {
+  const raw =
+    req?.headers?.['x-idempotency-key'] ??
+    req?.headers?.['idempotency-key'] ??
+    req?.headers?.['X-Idempotency-Key'] ??
+    req?.body?.idempotency_key;
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (value === undefined || value === null || value === '') {
+    return { key: null, invalid: false };
+  }
+  if (typeof value !== 'string') {
+    return { key: null, invalid: true };
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return { key: null, invalid: false };
+  if (!IDEMPOTENCY_KEY_PATTERN.test(trimmed)) {
+    return { key: null, invalid: true };
+  }
+  return { key: trimmed, invalid: false };
+}
+
+function findIdempotentBoxEntry(boxes, idempotencyKey) {
+  if (!idempotencyKey || !Array.isArray(boxes)) return null;
+  for (const box of boxes) {
+    const history = Array.isArray(box?.history) ? box.history : [];
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      const entry = history[i];
+      if (entry && entry.idempotency_key === idempotencyKey) {
+        return { box, entry };
+      }
+    }
+  }
+  return null;
+}
+
+function matchesIdempotentRequest(hit, { action, parsedAmount, box_id, cleanBoxNumber }) {
+  if (!hit?.entry || !hit?.box) return false;
+  if (String(hit.entry.action || '') !== String(action || '')) return false;
+  if (action === 'deposit' || action === 'withdraw') {
+    if (roundMoney(hit.entry.amount) !== roundMoney(parsedAmount)) return false;
+  }
+  if (box_id && String(hit.box.id) !== String(box_id)) return false;
+  if (
+    cleanBoxNumber &&
+    String(hit.box.box_number || '').trim().toLowerCase() !== cleanBoxNumber.toLowerCase()
+  ) {
+    return false;
+  }
+  return true;
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -82,16 +135,24 @@ function mergeDedicatedPlayerBoxes(dedicatedRows, jsonbBoxes) {
     if (numKey) matchedNumbers.add(numKey);
     if (mirror?.id) matchedIds.add(String(mirror.id));
 
+    const rowUpdatedMs = row.updated_at ? Date.parse(row.updated_at) : NaN;
+    const mirrorUpdatedMs = mirror?.updated_at ? Date.parse(mirror.updated_at) : NaN;
+    const mirrorIsNewer =
+      Number.isFinite(mirrorUpdatedMs) &&
+      (!Number.isFinite(rowUpdatedMs) || mirrorUpdatedMs > rowUpdatedMs);
+
     return {
       ...(mirror || {}),
       id: idStr,
-      box_number: String(row.box_number || mirror?.box_number || ''),
-      player_name: row.holder_name || mirror?.player_name || '',
-      member_id: row.member_id || mirror?.member_id || null,
-      balance: roundMoney(fromCents(row.deposit_balance_cents)),
-      status: row.status || mirror?.status || 'active',
+      box_number: String((mirrorIsNewer ? mirror?.box_number : row.box_number) || row.box_number || mirror?.box_number || ''),
+      player_name: (mirrorIsNewer ? mirror?.player_name : row.holder_name) || row.holder_name || mirror?.player_name || '',
+      member_id: mirrorIsNewer ? (mirror?.member_id ?? row.member_id ?? null) : (row.member_id || mirror?.member_id || null),
+      balance: mirrorIsNewer
+        ? roundMoney(Number(mirror?.balance) || 0)
+        : roundMoney(fromCents(row.deposit_balance_cents)),
+      status: (mirrorIsNewer ? mirror?.status : row.status) || row.status || mirror?.status || 'active',
       opened_at: row.opened_at || mirror?.opened_at || null,
-      updated_at: row.updated_at || mirror?.updated_at || null,
+      updated_at: (mirrorIsNewer ? mirror?.updated_at : row.updated_at) || row.updated_at || mirror?.updated_at || null,
       history: Array.isArray(mirror?.history) ? [...mirror.history] : [],
     };
   });
@@ -196,6 +257,11 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Invalid Vault Action' });
     }
 
+    const { key: idempotencyKey, invalid: invalidIdempotencyKey } = readPlayerBoxIdempotencyKey(req);
+    if (invalidIdempotencyKey) {
+      return res.status(400).json({ success: false, error: 'Invalid Idempotency Key Format' });
+    }
+
     const cleanBoxNumber = box_number !== undefined && box_number !== null
       ? String(box_number).trim().slice(0, 32)
       : '';
@@ -217,6 +283,36 @@ export default async function handler(req, res) {
       parsedAmount = roundMoney(parsedAmount);
     }
 
+    // Idempotency replay check BEFORE closed-day check or any DB mutation:
+    // a retry with the same idempotency_key returns the committed receipt cleanly
+    // without double-debiting or double-crediting the player's vault box.
+    if (idempotencyKey) {
+      const existingReplay = findIdempotentBoxEntry(currentBoxes, idempotencyKey);
+      if (existingReplay) {
+        if (!matchesIdempotentRequest(existingReplay, { action, parsedAmount, box_id, cleanBoxNumber })) {
+          return res.status(409).json({
+            success: false,
+            code: 'IDEMPOTENCY_KEY_CONFLICT',
+            error: 'Idempotency Key Was Already Used For A Different Vault Transaction',
+          });
+        }
+        return res.status(200).json({
+          success: true,
+          replayed: true,
+          data: {
+            box: existingReplay.box,
+            boxes: currentBoxes,
+            total_vault_balance: computeTotalVaultBalance(currentBoxes),
+            replayed: true,
+            idempotency_key: idempotencyKey,
+            receipt: existingReplay.entry,
+          },
+        });
+      }
+    }
+
+    if (await refuseIfDayClosed(supabase, res, venue_id)) return;
+
     // Locate existing box by id or case-insensitive box_number
     const matchIndex = currentBoxes.findIndex((b) => {
       if (box_id && String(b.id) === String(box_id)) return true;
@@ -230,19 +326,21 @@ export default async function handler(req, res) {
     const nowIso = new Date().toISOString();
     const nextBoxes = [...currentBoxes];
     let updatedBox = null;
+    let newEntry = null;
     let loggedAmount = parsedAmount;
 
     if (action === 'deposit') {
       if (matchIndex >= 0) {
         const existing = nextBoxes[matchIndex];
         const nextBalance = roundMoney((Number(existing.balance) || 0) + parsedAmount);
-        const entry = {
+        newEntry = {
           at: nowIso,
           action: 'deposit',
           amount: parsedAmount,
           actor,
           note: cleanNote,
           chips_breakdown: cleanBreakdown,
+          ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
         };
         updatedBox = {
           ...existing,
@@ -253,7 +351,7 @@ export default async function handler(req, res) {
           chips_breakdown: cleanBreakdown || existing.chips_breakdown || null,
           updated_at: nowIso,
           updated_by: actor,
-          history: [...(Array.isArray(existing.history) ? existing.history : []), entry],
+          history: [...(Array.isArray(existing.history) ? existing.history : []), newEntry],
         };
         nextBoxes[matchIndex] = updatedBox;
       } else {
@@ -263,13 +361,14 @@ export default async function handler(req, res) {
             error: 'Box Number And Player Name Are Required',
           });
         }
-        const entry = {
+        newEntry = {
           at: nowIso,
           action: 'deposit',
           amount: parsedAmount,
           actor,
           note: cleanNote,
           chips_breakdown: cleanBreakdown,
+          ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
         };
         updatedBox = {
           id: crypto.randomUUID(),
@@ -278,10 +377,11 @@ export default async function handler(req, res) {
           member_id: member_id || null,
           balance: parsedAmount,
           status: 'active',
+          opened_at: nowIso,
           chips_breakdown: cleanBreakdown,
           updated_at: nowIso,
           updated_by: actor,
-          history: [entry],
+          history: [newEntry],
         };
         nextBoxes.push(updatedBox);
       }
@@ -295,13 +395,14 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'Insufficient Box Balance' });
       }
       const nextBalance = roundMoney(currentBalance - parsedAmount);
-      const entry = {
+      newEntry = {
         at: nowIso,
         action: 'withdraw',
         amount: parsedAmount,
         actor,
         note: cleanNote,
         chips_breakdown: cleanBreakdown,
+        ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
       };
       updatedBox = {
         ...existing,
@@ -309,7 +410,7 @@ export default async function handler(req, res) {
         chips_breakdown: cleanBreakdown || existing.chips_breakdown || null,
         updated_at: nowIso,
         updated_by: actor,
-        history: [...(Array.isArray(existing.history) ? existing.history : []), entry],
+        history: [...(Array.isArray(existing.history) ? existing.history : []), newEntry],
       };
       nextBoxes[matchIndex] = updatedBox;
     } else if (action === 'close') {
@@ -319,13 +420,14 @@ export default async function handler(req, res) {
       const existing = nextBoxes[matchIndex];
       const releaseAmount = roundMoney(Number(existing.balance) || 0);
       loggedAmount = releaseAmount;
-      const entry = {
+      newEntry = {
         at: nowIso,
         action: 'close',
         amount: releaseAmount,
         actor,
         note: cleanNote || 'Box Closed',
         chips_breakdown: cleanBreakdown,
+        ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
       };
       updatedBox = {
         ...existing,
@@ -334,12 +436,65 @@ export default async function handler(req, res) {
         closed_at: nowIso,
         updated_at: nowIso,
         updated_by: actor,
-        history: [...(Array.isArray(existing.history) ? existing.history : []), entry],
+        history: [...(Array.isArray(existing.history) ? existing.history : []), newEntry],
       };
       nextBoxes[matchIndex] = updatedBox;
     }
 
-    // Dual-write to dedicated indexed SQL table when installed (fallback-safe)
+    // 2026-12-10 (lane CMD-RPC) + R6-1 CAS-first fix: acquire the optimistic row
+    // lock on commander_venue_settings FIRST before touching the dedicated
+    // commander_player_boxes table. A losing 409 request must NEVER mutate
+    // commander_player_boxes (which would cause split-brain balance corruption).
+    const deskSave = await patchDeskKeyIfUnchanged(supabase, {
+      venueId: venue_id,
+      readRow: settingsRow || null,
+      path: ['tc_config', 'player_boxes'],
+      value: nextBoxes,
+      updatedBy: staff.id || null,
+    });
+    if (deskSave.conflict) {
+      if (idempotencyKey) {
+        const { data: latestRow, error: latestErr } = await supabase
+          .from('commander_venue_settings')
+          .select(DESK_VERSION_COLUMNS)
+          .eq('venue_id', venue_id)
+          .maybeSingle();
+        if (latestErr) {
+          console.warn('Player boxes conflict replay lookup error:', latestErr.message || latestErr);
+        } else if (latestRow) {
+          const latestBoxes = Array.isArray(latestRow?.desk_customization?.tc_config?.player_boxes)
+            ? latestRow.desk_customization.tc_config.player_boxes
+            : [];
+          const replayHit = findIdempotentBoxEntry(latestBoxes, idempotencyKey);
+          if (replayHit && matchesIdempotentRequest(replayHit, { action, parsedAmount, box_id, cleanBoxNumber })) {
+            return res.status(200).json({
+              success: true,
+              replayed: true,
+              data: {
+                box: replayHit.box,
+                boxes: latestBoxes,
+                total_vault_balance: computeTotalVaultBalance(latestBoxes),
+                replayed: true,
+                idempotency_key: idempotencyKey,
+                receipt: replayHit.entry,
+              },
+            });
+          }
+        }
+      }
+      return res.status(409).json(DESK_CONFLICT_BODY);
+    }
+    const upsertErr = deskSave.error || null;
+
+    if (upsertErr) {
+      console.warn('Player boxes upsert error:', upsertErr);
+      return res.status(500).json({ success: false, error: 'Failed To Save Player Chip Vault' });
+    }
+
+    // Dual-write to dedicated indexed SQL table ONLY AFTER the CAS lock succeeded.
+    // Check and report any dedicated-table write error honestly without corrupting
+    // the already-committed primary ledger.
+    let dedicatedSyncWarning = null;
     const dedicatedBoxPayload = {
       id: toUuidOrNull(updatedBox.id) || crypto.randomUUID(),
       venue_id: toVenueIdInt(venue_id),
@@ -366,33 +521,29 @@ export default async function handler(req, res) {
           updated_at: nowIso,
         }
       );
-      if (updRes.available && !updRes.matched) {
-        await insertDedicatedRow(supabase, 'player_boxes', dedicatedBoxPayload, {
+      if (updRes.error) {
+        dedicatedSyncWarning = 'Dedicated Player Box Mirror Sync Failed';
+        console.error('[Player Boxes] Dedicated update sync error:', updRes.error?.message || updRes.error);
+        try { reportApiError(updRes.error, req); } catch { /* ignore */ }
+      } else if (updRes.available && !updRes.matched) {
+        const insRes = await insertDedicatedRow(supabase, 'player_boxes', dedicatedBoxPayload, {
           onConflict: 'venue_id,box_number',
         });
+        if (insRes.error) {
+          dedicatedSyncWarning = 'Dedicated Player Box Mirror Sync Failed';
+          console.error('[Player Boxes] Dedicated upsert sync error:', insRes.error?.message || insRes.error);
+          try { reportApiError(insRes.error, req); } catch { /* ignore */ }
+        }
       }
     } else {
-      await insertDedicatedRow(supabase, 'player_boxes', dedicatedBoxPayload, {
+      const insRes = await insertDedicatedRow(supabase, 'player_boxes', dedicatedBoxPayload, {
         onConflict: 'venue_id,box_number',
       });
-    }
-
-    // 2026-12-10 (lane CMD-RPC): one key, patched under the row lock onto the
-    // version read (the new value was computed from it; 409 when another save
-    // landed in between). The rest of desk_customization is not rewritten.
-    const deskSave = await patchDeskKeyIfUnchanged(supabase, {
-      venueId: venue_id,
-      readRow: settingsRow || null,
-      path: ['tc_config', 'player_boxes'],
-      value: nextBoxes,
-      updatedBy: staff.id || null,
-    });
-    if (deskSave.conflict) return res.status(409).json(DESK_CONFLICT_BODY);
-    const upsertErr = deskSave.error || null;
-
-    if (upsertErr) {
-      console.warn('Player boxes upsert error:', upsertErr);
-      return res.status(500).json({ success: false, error: 'Failed To Save Player Chip Vault' });
+      if (insRes.error) {
+        dedicatedSyncWarning = 'Dedicated Player Box Mirror Sync Failed';
+        console.error('[Player Boxes] Dedicated insert sync error:', insRes.error?.message || insRes.error);
+        try { reportApiError(insRes.error, req); } catch { /* ignore */ }
+      }
     }
 
     // Best-effort activity audit log
@@ -412,6 +563,7 @@ export default async function handler(req, res) {
           action,
           amount: loggedAmount,
           balance_after: updatedBox.balance,
+          ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
         },
       });
       if (logInsertErr) {
@@ -427,6 +579,10 @@ export default async function handler(req, res) {
         box: updatedBox,
         boxes: nextBoxes,
         total_vault_balance: computeTotalVaultBalance(nextBoxes),
+        ...(idempotencyKey ? { idempotency_key: idempotencyKey, receipt: newEntry } : {}),
+        ...(dedicatedSyncWarning
+          ? { sync_warning: dedicatedSyncWarning, warnings: [dedicatedSyncWarning] }
+          : {}),
       },
     });
   } catch (err) {
