@@ -17,9 +17,6 @@
     overflow-y: auto;
     overscroll-behavior: contain;
   }
-  .cmd-sd {
-    --sd-danger-key: var(--sd-grain), linear-gradient(175deg, #b47a82, #743746 8%, #542330 32%, #321520 75%, #52232f);
-  }
   .cmd-sd .cmd-device-key {
     background: var(--sd-control);
     border: 1px solid #546e85;
