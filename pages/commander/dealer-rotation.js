@@ -910,7 +910,7 @@ export default function DealerRotation() {
                           onClick={() => returnFromBreak(d.id)}
                           disabled={actionLoading === d.id}
                           style={{
-                            flex: 1, height: 38, borderRadius: 8, fontSize: 12, fontWeight: 700,
+                            flex: 1, minHeight: 44, borderRadius: 8, fontSize: 12, fontWeight: 700,
                             background: 'rgba(90, 169, 255,0.16)', color: '#5AA9FF', border: '1px solid rgba(90, 169, 255,0.4)',
                             cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4,
                           }}
@@ -922,7 +922,7 @@ export default function DealerRotation() {
                           onClick={() => clockOffDealer(d)}
                           disabled={actionLoading === d.id}
                           style={{
-                            height: 38, padding: '0 10px', borderRadius: 8, fontSize: 12, fontWeight: 600,
+                            minHeight: 44, padding: '0 12px', borderRadius: 8, fontSize: 12, fontWeight: 600,
                             background: '#040D18', color: '#9FB3C8', border: '1px solid #2A4560',
                             cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4,
                           }}
@@ -1001,7 +1001,7 @@ export default function DealerRotation() {
                               }}
                               disabled={actionLoading === d.id}
                               style={{
-                                flex: 1, height: 38, borderRadius: 8, fontSize: 12, fontWeight: 700,
+                                flex: 1, minHeight: 44, borderRadius: 8, fontSize: 12, fontWeight: 700,
                                 background: 'rgba(25,129,236,0.16)', color: '#86DAFF', border: '1px solid rgba(25,129,236,0.4)',
                                 cursor: 'pointer',
                               }}
@@ -1016,7 +1016,7 @@ export default function DealerRotation() {
                             onClick={() => sendOnBreak(d.id)}
                             disabled={actionLoading === d.id}
                             style={{
-                              height: 38, padding: '0 10px', borderRadius: 8, fontSize: 12, fontWeight: 600,
+                              minHeight: 44, padding: '0 12px', borderRadius: 8, fontSize: 12, fontWeight: 600,
                               background: '#040D18', color: '#22D3EE', border: '1px solid #2A4560', cursor: 'pointer',
                             }}
                           >
@@ -1027,7 +1027,7 @@ export default function DealerRotation() {
                             onClick={() => clockOffDealer(d)}
                             disabled={actionLoading === d.id}
                             style={{
-                              height: 38, padding: '0 10px', borderRadius: 8, fontSize: 12, fontWeight: 600,
+                              minHeight: 44, padding: '0 12px', borderRadius: 8, fontSize: 12, fontWeight: 600,
                               background: '#040D18', color: '#9FB3C8', border: '1px solid #2A4560', cursor: 'pointer',
                             }}
                           >
@@ -1047,7 +1047,7 @@ export default function DealerRotation() {
                     type="button"
                     onClick={() => setShowOffDuty(!showOffDuty)}
                     style={{
-                      width: '100%', padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 700,
+                      width: '100%', minHeight: 44, padding: '8px 12px', borderRadius: 8, fontSize: 12, fontWeight: 700,
                       background: '#0A1829', border: '1px solid #2A4560', color: '#9FB3C8',
                       cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                     }}
@@ -1065,7 +1065,7 @@ export default function DealerRotation() {
                             onClick={() => returnFromBreak(d.id)}
                             disabled={actionLoading === d.id}
                             style={{
-                              height: 34, padding: '0 10px', borderRadius: 8, fontSize: 12, fontWeight: 700,
+                              minHeight: 44, padding: '0 12px', borderRadius: 8, fontSize: 12, fontWeight: 700,
                               background: 'rgba(90, 169, 255,0.16)', color: '#5AA9FF', border: '1px solid rgba(90, 169, 255,0.4)',
                               cursor: 'pointer',
                             }}

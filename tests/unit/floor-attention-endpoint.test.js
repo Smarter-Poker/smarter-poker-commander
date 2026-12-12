@@ -106,7 +106,7 @@ describe('one combined Needs Attention read', () => {
       expect.objectContaining({ label: 'Table 1 Dealer Push Due', href: '/commander/dealer-rotation?tableId=t1&focus=push', detail: 'Ana · 45 Min On Table' }),
     ]));
     expect(feeds.moves.rows).toEqual([expect.objectContaining({
-      label: 'Table 7 to Table 5', href: '/commander/must-move?gameId=g-feed&focus=move-g-feed', detail: 'Seat Available For Ben',
+      label: 'Table 7 To Table 5', href: '/commander/must-move?gameId=g-feed&focus=move-g-feed', detail: 'Seat Available For Ben',
     })]);
     expect(feeds.tablets.rows).toEqual([expect.objectContaining({
       label: 'Table 5 Tablet Not Checking In', href: '/commander/table-tablets?tableId=t5&panel=tablets', detail: 'Last Seen 12 Min Ago',

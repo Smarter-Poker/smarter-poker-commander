@@ -120,8 +120,22 @@ describe('floor sandbox workflow (in-memory room)', () => {
     expect(result.moved).toEqual({ table: 1, seat: 1 });
     expect(baselineDifferences(room.audit())).toEqual([]);
     expect(room.state.calls[0].status).toBe('resolved');
+    expect(room.state.calls[0].resolved_at).toBeTruthy();
     expect(room.state.seats.every((x) => !x.buyin_amount)).toBe(true);
     expect(room.state.writes).toContain('POST /api/commander/games/must-move-status');
+  });
+
+  it('restoreBaseline recovers a floor call claimed by another staff member and a stuck reserved table', async () => {
+    const room = createSandboxRoom({ venueId: VENUE });
+    const [t1] = room.state.tables;
+    t1.status = 'reserved';
+    const created = (await room.api('POST', '/api/commander/floor-calls', { venue_id: VENUE, table_number: 1, reason: 'floor_assistance' })).body.data;
+    room.state.calls.find((c) => c.id === created.id).status = 'acknowledged';
+    room.state.calls.find((c) => c.id === created.id).responded_by = 'other-staff-id';
+    expect(baselineDifferences(room.audit())).toEqual(expect.arrayContaining(['tables_not_available', 'open_floor_calls']));
+    expect(await restoreBaseline(room.api, VENUE)).toEqual([]);
+    expect(room.state.calls[0].status).toBe('cancelled');
+    expect(t1.status).toBe('available');
   });
 
   it('refuses before writing anything: unflagged venue, wrong id, real activity, real member', async () => {

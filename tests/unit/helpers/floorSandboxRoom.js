@@ -129,6 +129,52 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
 
   const routes = [
     ['GET', /^\/api\/commander\/floor\/sandbox-status$/, () => ok(200, audit())],
+    ['GET', /^\/api\/commander\/floor\/attention$/, () => ({
+      status: 200,
+      body: {
+        success: true,
+        feeds: {
+          calls: { rows: s.calls.filter((c) => ACTIVE_CALL.includes(c.status)) },
+          dealers: { rows: s.rotations.filter((r) => !r.ended_at) },
+          moves: { rows: [] },
+          tablets: { rows: [] },
+          clocks: { rows: [] },
+        },
+        generated_at: new Date().toISOString(),
+      },
+    })],
+    ['GET', /^\/api\/commander\/floor\/closeout-checklist$/, () => {
+      const a = audit();
+      const blocking = (a.open_games > 0 ? 1 : 0) + (a.tables_not_available > 0 ? 1 : 0) + (a.active_waitlist > 0 ? 1 : 0);
+      return ok(200, { blocking_count: blocking, clear: blocking === 0, unavailable: [], items: [] });
+    }],
+    ['GET', /^\/api\/commander\/tables\/timeline$/, (_b, _m, q) => {
+      const t = table(q.get('table_id'));
+      if (!t) return fail(404, 'Table Not Found');
+      const events = [];
+      for (const c of s.calls.filter((x) => x.table_number === t.table_number)) {
+        events.push({ kind: 'call_created', at: c.created_at || new Date().toISOString() });
+        if (c.resolved_at) events.push({ kind: 'call_resolved', at: c.resolved_at });
+      }
+      return ok(200, { events, unavailable: [] });
+    }],
+    ['GET', /^\/api\/commander\/reports\/floor-shift$/, () => {
+      const resolved = s.calls.filter((c) => c.status === 'resolved' && c.resolved_at);
+      return ok(200, {
+        floor_calls: {
+          total: s.calls.length,
+          open: s.calls.filter((c) => ACTIVE_CALL.includes(c.status)).length,
+          resolve: resolved.length ? { recorded: true, measured: resolved.length, median_sec: 1, p90_sec: 1 } : { recorded: false },
+        },
+        unavailable: [],
+      });
+    }],
+    ['POST', /^\/api\/commander\/table-assignments$/, (b) => {
+      const t = table(b.table_id);
+      if (!t) return fail(404, 'Table Not Found In This Room.');
+      Object.assign(t, { status: 'available', mode: 'inactive', current_game_id: null, tournament_id: null });
+      return ok(200, t);
+    }],
     ['GET', /^\/api\/commander\/games\/venue\/(\d+)$/, () => ok(200, { games: s.games.filter((g) => g.status !== 'closed'), tables: s.tables })],
     ['POST', /^\/api\/commander\/games\/must-move-status$/, (b) => {
       const src = game(b.must_move_game_id); const dst = game(b.target_game_id);
@@ -178,15 +224,31 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
       return ok(200, s.calls.filter((c) => statuses.includes(c.status) && (!q.get('id') || c.id === q.get('id'))));
     }],
     ['POST', /^\/api\/commander\/floor-calls$/, (b) => {
-      const call = { id: randomUUID(), venue_id: venueId, table_number: b.table_number, reason: b.reason, description: b.description, status: 'pending', responded_by: null };
+      const call = { id: randomUUID(), venue_id: venueId, table_number: b.table_number, reason: b.reason, description: b.description, status: 'pending', responded_by: null, created_at: new Date().toISOString(), responded_at: null, resolved_at: null };
       s.calls.push(call);
       return ok(201, call);
     }],
     ['PUT', /^\/api\/commander\/floor-calls$/, (b) => {
       const call = s.calls.find((c) => c.id === b.id);
       if (!call) return fail(404, 'Floor Call Not Found');
+      if (b.status !== 'pending' && call.responded_by && call.responded_by !== 'probe') {
+        return fail(409, 'Another Operator Has Claimed This Call');
+      }
       call.status = b.status;
-      if (b.status === 'acknowledged' || (b.status === 'resolved' && !call.responded_by)) call.responded_by = 'probe';
+      if (b.status === 'pending') {
+        call.responded_by = null;
+        call.responded_at = null;
+        call.resolved_at = null;
+      } else if (b.status === 'acknowledged') {
+        call.responded_by = 'probe';
+        call.responded_at = call.responded_at || new Date().toISOString();
+      } else if (b.status === 'resolved') {
+        if (!call.responded_by) {
+          call.responded_by = 'probe';
+          call.responded_at = call.responded_at || new Date().toISOString();
+        }
+        call.resolved_at = new Date().toISOString();
+      }
       return ok(200, call);
     }],
     ['GET', /^\/api\/commander\/waitlist$/, () => ok(200, s.waitlist.filter((w) => ['waiting', 'called'].includes(w.status)))],

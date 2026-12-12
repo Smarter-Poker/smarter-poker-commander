@@ -4,8 +4,8 @@
  *
  * Pure functions over rows the routes already read; no database access here,
  * so the math is tested without a client. Every figure comes from a stored
- * record: a figure the room does not record (a floor call's resolve time) is
- * reported as not recorded, never estimated.
+ * record: when a historical call has no resolved_at timestamp, time to
+ * resolve is reported as not recorded rather than estimated.
  */
 import {
   addDaysToKey, businessDateKey, businessDayRange, diffDaysKeys, isDateKey, zonedParts, zonedTimeToDate,
@@ -65,17 +65,23 @@ export function resolveReportWindow({ date, startTime, endTime, timeZone, rollov
     const h = Number(m[1]); const mi = Number(m[2]);
     return h <= 23 && mi <= 59 ? { h, mi } : null;
   };
-  const s = parse(startTime);
-  const e = parse(endTime);
+  const rawStart = startTime !== null && startTime !== undefined ? String(startTime).trim() : '';
+  const rawEnd = endTime !== null && endTime !== undefined ? String(endTime).trim() : '';
+  const s = rawStart ? parse(rawStart) : null;
+  const e = rawEnd ? parse(rawEnd) : null;
+  if ((rawStart && !s) || (rawEnd && !e)) return null;
   if (!s && !e) return { key, start: day.start, end: day.end, shift: null };
+  if (s && e && s.h === e.h && s.mi === e.mi) return null;
   // A wall time before the rollover hour belongs to the next calendar day.
-  const instant = (t) => {
-    const calendar = t.h < rolloverHour ? addDaysToKey(key, 1) : key;
-    return zonedTimeToDate(calendar, timeZone, t.h, t.mi).getTime();
-  };
+  const calendarFor = (t) => (t.h < rolloverHour ? addDaysToKey(key, 1) : key);
+  const instant = (t, calendar = calendarFor(t)) => zonedTimeToDate(calendar, timeZone, t.h, t.mi).getTime();
   let startMs = s ? instant(s) : dayStart;
   let endMs = e ? instant(e) : dayEnd;
-  if (endMs <= startMs) endMs += 24 * 60 * 60 * 1000;
+  if (e && endMs <= startMs) {
+    // Advance one calendar day in the venue timezone (not fixed +24h) so
+    // DST fall-back (25h) and spring-forward (23h) shifts hit the exact wall time.
+    endMs = instant(e, addDaysToKey(calendarFor(e), 1));
+  }
   startMs = Math.max(dayStart, startMs);
   endMs = Math.min(dayEnd, endMs);
   if (endMs <= startMs) return null;
@@ -83,7 +89,7 @@ export function resolveReportWindow({ date, startTime, endTime, timeZone, rollov
     key,
     start: new Date(startMs).toISOString(),
     end: new Date(endMs).toISOString(),
-    shift: { start_time: s ? startTime : null, end_time: e ? endTime : null },
+    shift: { start_time: s ? rawStart : null, end_time: e ? rawEnd : null },
   };
 }
 
@@ -105,9 +111,9 @@ export function resolveDayRange({ from, to, timeZone, rolloverHour = 0, now = ne
 /* ------------------------------------------------------------------ */
 
 /**
- * Counts and time to claim. responded_at is the first claim (acknowledge, en
- * route, or a direct resolve). commander_floor_calls stores no resolve time,
- * so time to resolve is reported as not recorded.
+ * Counts and time to claim and resolve. responded_at is the first claim
+ * (acknowledge, en route, or direct resolve); resolved_at is stamped by the
+ * floor-call trigger when the call becomes resolved.
  */
 export function floorCallStats(calls) {
   const list = Array.isArray(calls) ? calls : [];
@@ -151,8 +157,9 @@ export function floorCallStats(calls) {
  * no more than the push interval plus PUSH_GRACE_MINUTES. The first dealer of
  * a table in the window is not a push. Tables are matched by number, then id.
  */
-export function dealerPushStats(rotations, intervalMinutes = 30, graceMinutes = PUSH_GRACE_MINUTES) {
+export function dealerPushStats(rotations, intervalMinutes = 30, graceMinutes = PUSH_GRACE_MINUTES, { windowStart = null } = {}) {
   const limitMin = Number(intervalMinutes) + Number(graceMinutes);
+  const minAt = toMs(windowStart);
   const byTable = new Map();
   for (const r of Array.isArray(rotations) ? rotations : []) {
     const at = toMs(r?.started_at);
@@ -169,6 +176,7 @@ export function dealerPushStats(rotations, intervalMinutes = 30, graceMinutes = 
   for (const list of byTable.values()) {
     list.sort((a, b) => a.at - b.at);
     for (let i = 1; i < list.length; i += 1) {
+      if (Number.isFinite(minAt) && list[i].at < minAt) continue;
       const gapMin = (list[i].at - list[i - 1].at) / 60000;
       if (gapMin <= limitMin) onTime += 1;
       else late.push({
@@ -205,14 +213,15 @@ export function dealerPushStats(rotations, intervalMinutes = 30, graceMinutes = 
  */
 export function mustMoveFillStats(transfers, sessions, windowMinutes = MUST_MOVE_FILL_WINDOW_MINUTES) {
   const endsByTable = new Map();
+  let seq = 0;
   for (const s of Array.isArray(sessions) ? sessions : []) {
     const ended = toMs(s?.ended_at);
     if (!Number.isFinite(ended) || s?.table_number === null || s?.table_number === undefined) continue;
     const k = String(s.table_number);
     if (!endsByTable.has(k)) endsByTable.set(k, []);
-    endsByTable.get(k).push(ended);
+    endsByTable.get(k).push({ ended, marker: s.id ? `id:${s.id}` : `${k}:${ended}:${seq += 1}` });
   }
-  for (const list of endsByTable.values()) list.sort((a, b) => a - b);
+  for (const list of endsByTable.values()) list.sort((a, b) => a.ended - b.ended);
   const used = new Set();
   const rows = [];
   const fills = [];
@@ -227,10 +236,9 @@ export function mustMoveFillStats(transfers, sessions, windowMinutes = MUST_MOVE
     if (toTable !== null) {
       const ends = endsByTable.get(String(toTable)) || [];
       for (let i = ends.length - 1; i >= 0; i -= 1) {
-        const endMs = ends[i];
+        const { ended: endMs, marker } = ends[i];
         if (endMs > t.at) continue;
-        const marker = `${toTable}:${endMs}`;
-        if (used.has(marker)) break;
+        if (used.has(marker)) continue;
         if ((t.at - endMs) / 60000 <= windowMinutes) {
           used.add(marker);
           fillSec = (t.at - endMs) / 1000;
@@ -365,7 +373,7 @@ export function buildCloseoutChecklist(sources, nowMs = Date.now()) {
     key: 'waitlist', label: 'Waitlist Not Cleared', blocking: true, unavailable: fail('waitlist'),
     count: waitlist.length,
     detail: waitlist.length === 0 ? 'No Player Waiting Or Called' : `${plural(waitlist.length, 'Player', 'Players')} Waiting Or Called`,
-    action: { label: 'Open Waitlist', href: '/commander/waitlist' },
+    action: { label: 'Open Waitlist', href: '/commander/waitlist/desk' },
   });
 
   const calls = Array.isArray(src.floorCalls) ? src.floorCalls : [];
@@ -376,7 +384,7 @@ export function buildCloseoutChecklist(sources, nowMs = Date.now()) {
     action: { label: 'Resolve Calls', href: '/commander/floor-calls' },
     entries: calls.slice(0, 20).map((c) => ({
       label: `Table ${c.table_number ?? '-'}: ${String(c.reason || 'other').replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase())}`,
-      href: '/commander/floor-calls',
+      href: c.id ? `/commander/floor-calls?callId=${encodeURIComponent(c.id)}` : '/commander/floor-calls',
     })),
   });
 
@@ -470,6 +478,7 @@ export function buildTableTimeline({
       : `Still Open (${titleWords(c.status || 'pending')})`;
     push(c.created_at, 'call_created', `Floor Call: ${reason}`, outcome, c.called_by || null);
     if (c.responded_at) push(c.responded_at, 'call_claimed', `Floor Call Claimed: ${reason}`, null, who(c.responded_by));
+    if (c.resolved_at) push(c.resolved_at, 'call_resolved', `Floor Call Resolved: ${reason}`, null, who(c.responded_by));
   }
   for (const x of sessions) {
     const seat = x.seat_number !== null && x.seat_number !== undefined ? `Seat ${x.seat_number}` : 'Seat';
@@ -479,10 +488,11 @@ export function buildTableTimeline({
   for (const t of transfers) {
     const m = t.metadata && typeof t.metadata === 'object' ? t.metadata : {};
     const player = m.player_name || 'Player';
+    const actor = t.actor_name || who(t.actor_id);
     if (String(m.to_table) === String(n)) {
-      push(t.created_at, 'transfer_in', `Must-Move In: ${player}`, `From Table ${m.from_table ?? '-'}${m.to_seat ? `, To Seat ${m.to_seat}` : ''}`, t.actor_name || null);
+      push(t.created_at, 'transfer_in', `Must-Move In: ${player}`, `From Table ${m.from_table ?? '-'}${m.to_seat ? `, To Seat ${m.to_seat}` : ''}`, actor);
     } else if (String(m.from_table) === String(n)) {
-      push(t.created_at, 'transfer_out', `Must-Move Out: ${player}`, `To Table ${m.to_table ?? '-'}`, t.actor_name || null);
+      push(t.created_at, 'transfer_out', `Must-Move Out: ${player}`, `To Table ${m.to_table ?? '-'}`, actor);
     }
   }
   for (const a of audits) {
@@ -490,7 +500,7 @@ export function buildTableTimeline({
     if (!features || typeof features !== 'object' || !('held_seats' in features)) continue;
     push(a.created_at, 'hold_changed', 'Seat Holds Changed', holdSummary(features.held_seats), a.actor_name || null);
   }
-  const order = { game_opened: 0, dealer_in: 1, session_started: 2, transfer_in: 3, call_created: 4, call_claimed: 5, hold_changed: 6, transfer_out: 7, session_ended: 8, dealer_out: 9, game_closed: 10 };
+  const order = { game_opened: 0, dealer_in: 1, session_started: 2, transfer_in: 3, call_created: 4, call_claimed: 5, call_resolved: 6, hold_changed: 7, transfer_out: 8, session_ended: 9, dealer_out: 10, game_closed: 11 };
   events.sort((a, b) => (toMs(a.at) - toMs(b.at)) || ((order[a.kind] ?? 50) - (order[b.kind] ?? 50)));
   return events;
 }

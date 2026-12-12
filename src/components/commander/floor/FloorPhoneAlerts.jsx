@@ -14,7 +14,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BellRing, BellOff, Loader2 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData } from '../../../lib/commander/apiShape';
-import { subscribeToCommanderPush, isWebPushSupported } from '../../../lib/commander/webPushClient';
+import { subscribeToCommanderPush, isWebPushSupported, isCommanderServiceWorkerHost } from '../../../lib/commander/webPushClient';
 import { nextStage } from '../../../lib/commander/floorCallAlertTiming';
 
 const MANAGER_ROLES = ['owner', 'manager', 'admin'];
@@ -46,11 +46,15 @@ export default function FloorPhoneAlerts({ venueId, staff, calls, onNotice }) {
 
   useEffect(() => {
     if (!venueId) return;
-    const supported = isWebPushSupported() && Boolean((process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '').trim());
-    if (!supported) { setPhone('unavailable'); return; }
+    if (!(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '').trim()) { setPhone('unavailable'); return; }
+    if (!isCommanderServiceWorkerHost()) { setPhone('wrong-host'); return; }
+    if (!isWebPushSupported()) { setPhone('install-needed'); return; }
     try {
       if (window.localStorage.getItem(storageKey(venueId, staff)) === '1' && Notification.permission === 'granted') setPhone('on');
-    } catch { /* private mode: show the button */ }
+      else setPhone('off');
+    } catch {
+      setPhone('off');
+    }
   }, [venueId, staff]);
 
   useEffect(() => {
@@ -69,6 +73,14 @@ export default function FloorPhoneAlerts({ venueId, staff, calls, onNotice }) {
   }, [venueId]);
 
   const getPhoneAlerts = useCallback(async () => {
+    if (phone === 'wrong-host') {
+      onNotice?.({ type: 'error', text: 'Open Commander Directly At Commander.Smarter.Poker To Turn On Phone Alerts.' });
+      return;
+    }
+    if (phone === 'install-needed') {
+      onNotice?.({ type: 'error', text: 'Phone Alerts Need Commander Added To Your Home Screen And Opened From There.' });
+      return;
+    }
     setPhone('working');
     const result = await subscribeToCommanderPush({ venueId, scope: 'floor_staff', fetchImpl: commanderFetch });
     if (result.mode === 'web_push') {
@@ -84,7 +96,7 @@ export default function FloorPhoneAlerts({ venueId, staff, calls, onNotice }) {
         ? 'Notifications Are Blocked. Allow Notifications For This Site, Then Try Again.'
         : 'Phone Alerts Need Commander Added To Your Home Screen And Opened From There.',
     });
-  }, [venueId, staff, onNotice]);
+  }, [phone, venueId, staff, onNotice]);
 
   const toggleRoom = useCallback(async () => {
     setSavingRoom(true);

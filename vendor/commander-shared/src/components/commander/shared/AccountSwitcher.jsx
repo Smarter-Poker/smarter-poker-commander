@@ -98,7 +98,7 @@ export default function AccountSwitcher({ itemClass = 'cmd-menu-item' }) {
           disabled={switchingAccount || (String(account.venue_id) === String(staff.venue_id) && account.venue_name === staff.venue_name)}
           onClick={() => switchAccount(account)}
         >
-          {account.venue_name}{String(account.venue_id) === String(staff.venue_id) ? ' (current)' : ''}
+          {account.venue_name}{String(account.venue_id) === String(staff.venue_id) ? ' (Current)' : ''}
         </button>
       ))}
       {switchNotice && <div className={itemClass} role="status">{switchNotice}</div>}

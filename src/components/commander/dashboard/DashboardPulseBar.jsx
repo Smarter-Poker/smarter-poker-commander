@@ -146,36 +146,38 @@ export default function DashboardPulseBar({
         ? asNumber(cashierSummary.net_drop, null)
         : null;
 
-      const openIncidents = incidentsJson ? asArray(apiData(incidentsJson).incidents).length : 0;
+      const openIncidents = incidentsJson ? asArray(apiData(incidentsJson).incidents).length : null;
       const pendingHandoffs = handoffsJson
         ? asArray(apiData(handoffsJson).handoffs).filter((h) => h.status === 'pending').length
-        : 0;
+        : null;
 
       const settingsData = settingsJson ? apiData(settingsJson) : null;
       const roomOpen = settingsData && settingsData.room_open !== undefined
         ? settingsData.room_open !== false
         : null;
 
-      setPulse({
-        roomOpen,
-        openTables,
-        seatedPlayers,
-        waitlistDepth,
-        activeFloorCalls,
-        activeTournaments,
-        dailyCageNet,
-        openIncidents,
-        pendingHandoffs,
+      setPulse((prev) => {
+        const next = {
+          roomOpen: roomOpen !== null ? roomOpen : (prev?.roomOpen ?? null),
+          openTables: openTables !== null ? openTables : (prev?.openTables ?? null),
+          seatedPlayers: seatedPlayers !== null ? seatedPlayers : (prev?.seatedPlayers ?? null),
+          waitlistDepth: waitlistDepth !== null ? waitlistDepth : (prev?.waitlistDepth ?? null),
+          activeFloorCalls: activeFloorCalls !== null ? activeFloorCalls : (prev?.activeFloorCalls ?? null),
+          activeTournaments: activeTournaments !== null ? activeTournaments : (prev?.activeTournaments ?? null),
+          dailyCageNet: dailyCageNet !== null ? dailyCageNet : (prev?.dailyCageNet ?? null),
+          openIncidents: openIncidents !== null ? openIncidents : (prev?.openIncidents ?? 0),
+          pendingHandoffs: pendingHandoffs !== null ? pendingHandoffs : (prev?.pendingHandoffs ?? 0),
+        };
+        if (typeof onPulseUpdate === 'function') {
+          onPulseUpdate({
+            '/commander/floor-calls': next.activeFloorCalls || 0,
+            '/commander/incidents': next.openIncidents || 0,
+            '/commander/shift-handoff': next.pendingHandoffs || 0,
+            '/commander/waitlist/desk': next.waitlistDepth || 0,
+          });
+        }
+        return next;
       });
-
-      if (typeof onPulseUpdate === 'function') {
-        onPulseUpdate({
-          '/commander/floor-calls': activeFloorCalls || 0,
-          '/commander/incidents': openIncidents || 0,
-          '/commander/shift-handoff': pendingHandoffs || 0,
-          '/commander/waitlist/desk': waitlistDepth || 0,
-        });
-      }
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
