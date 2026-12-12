@@ -30,6 +30,7 @@ import { registerPlayerForTournament } from './register';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -69,6 +70,7 @@ export default async function handler(req, res) {
     const staff = await guardStaff(req, res);
     if (!staff) return;
     res.setHeader('Cache-Control', 'private, no-store');
+    if (denyNonDirector(res, staff)) return;
 
     const { id: tournamentId } = req.query;
 

@@ -514,10 +514,17 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           // path. Atomic jsonb_set on settings.clock_state so a concurrent
           // settings write from another tablet is never clobbered.
           if (guardErr) {
-            await getSupabase().rpc('commander_clock_write', {
+            const { error: clockWriteErr } = await getSupabase().rpc('commander_clock_write', {
               p_tournament_id: tournamentId,
               p_clock_state: clockState
             });
+            if (clockWriteErr) {
+              console.error('[clock.js] Clock backfill RPC fallback failed:', {
+                tournamentId,
+                code: clockWriteErr.code,
+                message: clockWriteErr.message || clockWriteErr,
+              });
+            }
           }
         } catch (backfillErr) {
           console.warn('[clock.js] Clock backfill skipped:', backfillErr?.message || backfillErr);

@@ -104,10 +104,16 @@ export default async function handler(req, res) {
 
           // Upper bound matches chips.js MAX_CHIPS. Without it, Number('1e20')
           // passes isNaN and < 0, survives Math.floor, and the integer column
-          // raises 22003 - a 500 for what is a validation error.
-          const parsedChips = Number(chips);
-          if (chips === undefined || chips === null || !Number.isFinite(parsedChips) ||
-              parsedChips < 0 || parsedChips > MAX_CHIPS) {
+          // raises 22003 - a 500 for what is a validation error. Also reject
+          // blank strings, booleans, and objects that Number() coerces to 0/1.
+          const isInvalidChipType =
+            chips === undefined ||
+            chips === null ||
+            typeof chips === 'boolean' ||
+            typeof chips === 'object' ||
+            (typeof chips === 'string' && chips.trim() === '');
+          const parsedChips = isInvalidChipType ? NaN : Number(chips);
+          if (!Number.isFinite(parsedChips) || parsedChips < 0 || parsedChips > MAX_CHIPS) {
               return res.status(400).json({
                   success: false,
                   error: { code: 'VALIDATION_ERROR', message: `Valid Chip Count Required (A Whole Number From 0 To ${MAX_CHIPS.toLocaleString()})` }
@@ -165,7 +171,7 @@ export default async function handler(req, res) {
 
           // Update chip count
           const previousChips = entry.current_chips || 0;
-          const newChips = Math.floor(Number(chips));
+          const newChips = Math.floor(parsedChips);
 
           const { error: updateErr } = await getSupabase()
               .from('commander_tournament_entries')

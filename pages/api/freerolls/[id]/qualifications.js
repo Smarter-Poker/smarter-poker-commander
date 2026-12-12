@@ -13,6 +13,9 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../../src/lib/commander/roleGuard';
+
+const FREEROLL_QUAL_WRITE_ROLES = [...SUPERVISOR_ROLES, 'gm'];
 
 let _supabase = null;
 function getSupabase() {
@@ -35,6 +38,10 @@ export default async function handler(req, res) {
 
       const guard = await guardWriteStaff(req, res);
       if (!guard) return;
+
+      if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+          if (denyUnlessRole(res, guard, FREEROLL_QUAL_WRITE_ROLES, 'Managing Freeroll Qualifications')) return;
+      }
 
       const freerollId = req.query.id;
       if (!freerollId) {

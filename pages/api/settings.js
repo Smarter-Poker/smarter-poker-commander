@@ -437,7 +437,8 @@ function hydrateExtendedSettings(row) {
     delete ext.kiosk_exit_pin;
   }
   if (base.desk_customization && typeof base.desk_customization === 'object') {
-    base.desk_customization = { ...custom, tc_config: ext };
+    const { report_presets: _omitReportPresets, ...cleanCustom } = custom;
+    base.desk_customization = { ...cleanCustom, tc_config: ext };
   }
 
   return {
@@ -504,14 +505,22 @@ export function settingsForRole(data, staff) {
   const myId = String(staff?.id || staff?.user_id || staff?.linked_user_id || '');
   const allQuiet = data?.staff_quiet_hours && typeof data.staff_quiet_hours === 'object' ? data.staff_quiet_hours : {};
   const myQuietHours = (myId && allQuiet[myId]) ? allQuiet[myId] : null;
-  if (hasRole(staff, MANAGER_ROLES)) return { ...data, my_quiet_hours: myQuietHours };
+  if (hasRole(staff, MANAGER_ROLES)) {
+    const out = { ...data, my_quiet_hours: myQuietHours };
+    if (out.desk_customization && typeof out.desk_customization === 'object') {
+      const { report_presets: _rp, ...desk } = out.desk_customization;
+      out.desk_customization = desk;
+    }
+    return out;
+  }
   const out = { ...data, my_quiet_hours: myQuietHours };
   for (const k of MANAGER_ONLY_SETTINGS_KEYS) delete out[k];
   out.staff_quiet_hours = myQuietHours ? { [myId]: myQuietHours } : {};
   if (out.desk_customization && typeof out.desk_customization === 'object') {
     // tc_config holds the vault state, chip fills, drop reconciliations and
-    // player markers. Desk colours and the interest list stay.
-    const { tc_config: _tc, tax_payer: _tax, floor_alerts: rawFa, ...desk } = out.desk_customization;
+    // player markers. report_presets is owned exclusively by /api/reports/presets.
+    // Desk colours and the interest list stay.
+    const { tc_config: _tc, tax_payer: _tax, floor_alerts: rawFa, report_presets: _rp, ...desk } = out.desk_customization;
     if (rawFa && typeof rawFa === 'object') {
       desk.floor_alerts = {
         sms_fallback_enabled: rawFa.sms_fallback_enabled === true,
@@ -759,8 +768,14 @@ export default async function handler(req, res) {
             filtered.desk_customization && typeof filtered.desk_customization === 'object'
               ? normalizeSdColors(filtered.desk_customization, DESK_COLOR_KEYS)
               : {};
-          // Preserve nested tc_config, tax_payer, and floor_alerts unless explicitly merged
-          const { tc_config: _omitTc, tax_payer: _omitTax, floor_alerts: _omitFa, ...incomingDeskColors } = incomingDeskRaw;
+          // Preserve nested tc_config, tax_payer, floor_alerts, and report_presets unless explicitly merged
+          const {
+            tc_config: _omitTc,
+            tax_payer: _omitTax,
+            floor_alerts: _omitFa,
+            report_presets: _omitRp,
+            ...incomingDeskColors
+          } = incomingDeskRaw;
 
           const nextTcConfig = {
             ...(currentDesk.tc_config && typeof currentDesk.tc_config === 'object'
