@@ -48,7 +48,7 @@ const TONE_STYLE = {
   warn: {
     bg: 'rgba(34, 211, 238, 0.14)',
     border: 'rgba(34, 211, 238, 0.55)',
-    color: '#FCD34D',
+    color: '#22D3EE',
     label: 'Attention Needed',
   },
   error: {
