@@ -12,6 +12,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
+import { runInBatches } from '../../../../src/lib/commander/batchAsync';
 
 let _supabase = null;
 function getSupabase() {
@@ -172,7 +173,7 @@ export default async function handler(req, res) {
         }
       }
 
-      for (const { entry, newSeat } of plan) {
+      const planOutcomes = await runInBatches(plan, 10, async ({ entry, newSeat }) => {
         const { error: uErr } = await getSupabase()
           .from('commander_tournament_entries')
           .update({
@@ -199,15 +200,20 @@ export default async function handler(req, res) {
         // players still take their chairs and the failures are listed so the
         // floor can place those players by hand.
         if (uErr) {
-          moveErrors.push(rowConflict(uErr, {
-            entryId: entry.id,
-            playerName: entry.player_name,
-            tableNumber: targetTable,
-            seatNumber: newSeat,
-            action: 'Final Table Seating'
-          }));
-        } else {
-          moves.push({
+          return {
+            ok: false,
+            errorRow: rowConflict(uErr, {
+              entryId: entry.id,
+              playerName: entry.player_name,
+              tableNumber: targetTable,
+              seatNumber: newSeat,
+              action: 'Final Table Seating'
+            })
+          };
+        }
+        return {
+          ok: true,
+          move: {
             entry_id: entry.id,
             player_name: entry.player_name,
             from_table: entry.table_number,
@@ -215,8 +221,13 @@ export default async function handler(req, res) {
             to_table: targetTable,
             to_seat: newSeat,
             chips: entry.current_chips
-          });
-        }
+          }
+        };
+      });
+
+      for (const outcome of planOutcomes) {
+        if (outcome.ok) moves.push(outcome.move);
+        else moveErrors.push(outcome.errorRow);
       }
 
       // Update tournament status + clock state atomically via the

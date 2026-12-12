@@ -29,6 +29,7 @@ import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '.
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { awardTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
 
 
 
@@ -687,6 +688,24 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       }
     }
 
+    // --- Tournament Comp Rate Award (Idempotent Per Entry) ---
+    let compAwarded = 0;
+    if (entry?.id) {
+      try {
+        const compRes = await awardTournamentEntryComp(getSupabase(), {
+          tournament,
+          entry,
+          memberId: venueMemberId,
+          playerId: player_id,
+          processedBy: staff?.id || null,
+          authorizedBy: staff?.display_name || 'Auto-Comp',
+        });
+        if (compRes && compRes.awarded > 0) compAwarded = compRes.awarded;
+      } catch (compErr) {
+        console.warn('[register.js] Tournament comp award skipped:', compErr?.message || compErr);
+      }
+    }
+
     // --- Push Notification: Registration Confirmation ---
     if (player_id && isOneSignalConfigured()) {
       const startTime = tournament.scheduled_start
@@ -759,6 +778,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         entry,
         is_alternate: registerAsAlternate || undefined,
         seat_assignment: seatAssignment || undefined,
+        comp_awarded: compAwarded > 0 ? compAwarded : undefined,
         // Present only on a true re-entry. The original entry is untouched and
         // its finish position is echoed back so the floor can see the link.
         is_reentry: priorEntry ? true : undefined,

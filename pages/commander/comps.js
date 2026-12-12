@@ -41,6 +41,8 @@ import {
   Printer,
   Download,
   Receipt,
+  Bell,
+  AlertTriangle,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
@@ -56,7 +58,15 @@ import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/ap
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import { playSuccess } from '../../src/lib/commander/soundEngine';
 import { cashTimeMinutes, compLogSign, unitLabelForRateType } from '../../src/lib/commander/compRules';
-import { describeRate, gameLabel } from '../../src/lib/commander/compRateRules';
+import {
+  describeRate,
+  formatHappyHourWindows,
+  gameLabel,
+  normalizeHappyHourWindows,
+} from '../../src/lib/commander/compRateRules';
+import { canDo } from '../../src/lib/commander/promotionRoles';
+import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
+import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
 
 const COMP_ROLES = ['owner', 'manager', 'dualrate'];
 
@@ -110,6 +120,23 @@ const RATE_TYPE_OPTIONS = [
 // buyin, session, tournament and manual, so saving them always failed
 // (found 2026-12-11). A saved rate of another type still shows its stored label.
 
+const HAPPY_HOUR_DAY_OPTIONS = [
+  { day: 0, label: 'Sun' },
+  { day: 1, label: 'Mon' },
+  { day: 2, label: 'Tue' },
+  { day: 3, label: 'Wed' },
+  { day: 4, label: 'Thu' },
+  { day: 5, label: 'Fri' },
+  { day: 6, label: 'Sat' },
+];
+
+const EXPIRY_DAY_PRESETS = [
+  { days: 0, label: 'Never Expire' },
+  { days: 90, label: '90 Days' },
+  { days: 180, label: '180 Days' },
+  { days: 365, label: '365 Days' },
+];
+
 const EMPTY_RATE_FORM = {
   id: null,
   name: '',
@@ -123,6 +150,11 @@ const EMPTY_RATE_FORM = {
   weekend_multiplier: '1',
   happy_hour_multiplier: '1',
   vip_multiplier: '1',
+  happy_hour_enabled: false,
+  happy_hour_days: [1, 2, 3, 4, 5],
+  happy_hour_start: '14:00',
+  happy_hour_end: '18:00',
+  extra_settings: {},
   is_active: true,
   is_default: false,
 };
@@ -189,15 +221,19 @@ const COMPS_HELP_STEPS = [
   },
   {
     title: 'Multipliers',
-    body: 'One Multiplier Applies, Never Several: The Largest Of The Weekday Or Weekend Multiplier (By The Room\'s Local Day The Session Started; Saturday And Sunday Are The Weekend) And, For A Legacy VIP Access Member, The VIP Multiplier. The Happy Hour Multiplier Is Saved But Not Applied, Because The Room Does Not Store Happy Hour Times.',
+    body: 'One Multiplier Applies, Never Several: The Largest Of The Weekday Or Weekend Multiplier (By The Room\'s Local Day The Session Started; Saturday And Sunday Are The Weekend), The VIP Multiplier (For Legacy VIP Or Earned VIP Members), And The Happy Hour Multiplier When The Session Overlaps A Configured Happy Hour Schedule Window In The Venue Timezone.',
   },
   {
     title: 'Tournament Rates',
-    body: 'Tournament Rates Are Saved But Not Paid Automatically Yet. Award Tournament Comps With Issue Comp.',
+    body: 'Active Tournament Comp Rates Pay Automatically Once Per Entry When A Club Member Registers For A Tournament, Using A Deterministic Idempotency Key So Re-Calls Never Double-Award.',
+  },
+  {
+    title: 'Comp Liability And Inactivity Expiry',
+    body: 'Dashboard Shows Total Unredeemed Comp Liability, Balances Expiring Within The Warning Window, And Balances Eligible For Expiry. Owners And Managers Can Set Inactivity Expiry Days, Send Deduplicated Expiry Warnings, Or Expire Inactive Balances Explicitly With Confirmation.',
   },
   {
     title: 'Why A Comp Was Paid',
-    body: 'Every Automatic Award Names The Rate, Hours, Value And Multiplier In The Comp Log And On The Member\'s Comp History, For Example: Hourly Rate: NLH 1/2 · 3.5 Hr × $1.00 × 1.5 Weekend.',
+    body: 'Every Automatic Award Names The Rate, Hours Or Entry, Value And Multiplier In The Comp Log And On The Member\'s Comp History, For Example: Hourly Rate: NLH 1/2 · 2 Hr × $1.50 × 2 Happy Hour.',
   },
 ];
 
@@ -279,15 +315,31 @@ export default function CompSystem() {
   const [rateForm, setRateForm] = useState(EMPTY_RATE_FORM);
   const [rateSaving, setRateSaving] = useState(false);
 
+  // ─── Comp Liability Aging & Expiry Policy state ───
+  const [staffRole, setStaffRole] = useState('');
+  const [expiryReport, setExpiryReport] = useState(null);
+  const [expiryLoading, setExpiryLoading] = useState(false);
+  const [expiryPolicyDays, setExpiryPolicyDays] = useState('0');
+  const [expiryWarningDays, setExpiryWarningDays] = useState('14');
+  const [expiryBusy, setExpiryBusy] = useState('');
+  const { requestConfirm, ConfirmDialog } = useConfirmAction();
+  const canManageExpiry = canDo(staffRole, 'comp.expiry');
+
   // ─── Toast notification state ───
   const [toast, setToast] = useState(null);
 
   // Auth redirect guard on mount (never return router.replace from useEffect)
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (!getStaffSession()) {
+    const rawSession = getStaffSession();
+    if (!rawSession) {
       router.replace('/commander/login');
+      return;
     }
+    try {
+      const parsed = JSON.parse(rawSession);
+      if (parsed?.role) setStaffRole(String(parsed.role));
+    } catch { /* ignore malformed local session */ }
   }, [router]);
 
   // Toast auto-dismiss
@@ -387,6 +439,28 @@ export default function CompSystem() {
     return () => { cancelled = true; };
   }, [loadCompRates]);
 
+  const loadExpiryReport = useCallback(async () => {
+    const venueId = getVenueId();
+    if (!venueId) return;
+    setExpiryLoading(true);
+    try {
+      const res = await commanderFetch(`/api/commander/comps/expiry?venue_id=${venueId}`);
+      const json = await readJson(res);
+      if (res.ok && json?.success) {
+        const d = apiData(json);
+        setExpiryReport(d);
+        if (d?.policy) {
+          setExpiryPolicyDays(String(d.policy.comp_expiry_days ?? 0));
+          setExpiryWarningDays(String(d.policy.comp_expiry_warning_days ?? 14));
+        }
+      }
+    } catch (err) {
+      console.warn('Load comp expiry aging error:', err);
+    } finally {
+      setExpiryLoading(false);
+    }
+  }, []);
+
   // ─── Fetch Dashboard & Comp Log data (server-aggregated KPIs + Top Earners) ───
   const fetchData = useCallback(async () => {
     const venueId = getVenueId();
@@ -395,6 +469,10 @@ export default function CompSystem() {
     if (tab === 'rates') {
       await loadCompRates();
       return;
+    }
+
+    if (tab === 'dashboard') {
+      loadExpiryReport();
     }
 
     // Only the newest request may write to the page: a slow answer to an
@@ -448,7 +526,7 @@ export default function CompSystem() {
     } finally {
       if (seq === fetchSeqRef.current) setLoading(false);
     }
-  }, [tab, logFilter, logDateFrom, logDateTo, debouncedLogSearch, logLimit, loadCompRates]);
+  }, [tab, logFilter, logDateFrom, logDateTo, debouncedLogSearch, logLimit, loadCompRates, loadExpiryReport]);
 
   // A new filter starts again from the first page of the log.
   useEffect(() => {
@@ -944,16 +1022,42 @@ export default function CompSystem() {
     setRateSaving(true);
     try {
       const isEdit = Boolean(formPayload.id);
+      const nextSettings = {
+        ...(formPayload.extra_settings && typeof formPayload.extra_settings === 'object' ? formPayload.extra_settings : {}),
+      };
+      const hhWindows = formPayload.happy_hour_enabled
+        && Array.isArray(formPayload.happy_hour_days)
+        && formPayload.happy_hour_days.length > 0
+        && formPayload.happy_hour_start
+        && formPayload.happy_hour_end
+        ? [{
+            days: formPayload.happy_hour_days,
+            start_time: formPayload.happy_hour_start,
+            end_time: formPayload.happy_hour_end,
+          }]
+        : [];
+      nextSettings.happy_hour_windows = hhWindows;
+
+      const {
+        happy_hour_enabled: _omitEnabled,
+        happy_hour_days: _omitDays,
+        happy_hour_start: _omitStart,
+        happy_hour_end: _omitEnd,
+        extra_settings: _omitExtra,
+        ...cleanForm
+      } = formPayload;
+
       const res = await commanderFetch('/api/commander/comps/rates', {
         method: isEdit ? 'PUT' : 'POST',
         headers: buildOverrideHeaders(authorizer),
         body: JSON.stringify({
-          ...formPayload,
+          ...cleanForm,
           comp_value: parseFloat(formPayload.comp_value),
           weekday_multiplier: parseFloat(formPayload.weekday_multiplier) || 1,
           weekend_multiplier: parseFloat(formPayload.weekend_multiplier) || 1,
           happy_hour_multiplier: parseFloat(formPayload.happy_hour_multiplier) || 1,
           vip_multiplier: parseFloat(formPayload.vip_multiplier) || 1,
+          settings: nextSettings,
           override_staff_session: authorizer,
         }),
       });
@@ -972,6 +1076,108 @@ export default function CompSystem() {
       setToast({ type: 'error', text: 'Failed To Save Comp Rate. Check Your Connection.' });
     } finally {
       setRateSaving(false);
+    }
+  };
+
+  // ─── Inactivity Comp Expiry Actions (Owner / Manager Only) ───
+  const handleSaveExpiryPolicy = async () => {
+    const venueId = getVenueId();
+    if (!venueId || !canManageExpiry) return;
+    setExpiryBusy('policy');
+    try {
+      const res = await commanderFetch('/api/commander/comps/expiry', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          comp_expiry_days: parseInt(expiryPolicyDays, 10) || 0,
+          comp_expiry_warning_days: parseInt(expiryWarningDays, 10) || 14,
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, `Failed To Save Policy (${res.status})`) });
+        return;
+      }
+      const d = apiData(json);
+      setExpiryReport(d);
+      setToast({ type: 'success', text: json.message || 'Comp Expiry Policy Saved' });
+    } catch (err) {
+      console.warn('Save comp expiry policy error:', err);
+      setToast({ type: 'error', text: 'Failed To Save Comp Expiry Policy. Check Your Connection.' });
+    } finally {
+      setExpiryBusy('');
+    }
+  };
+
+  const handleSendExpiryWarnings = async () => {
+    const venueId = getVenueId();
+    if (!venueId || !canManageExpiry || !expiryReport) return;
+    const count = asNumber(expiryReport.expiring_soon_count, 0);
+    const amt = asNumber(expiryReport.expiring_soon_amount, 0);
+    const ok = await requestConfirm({
+      title: 'Send Expiry Warnings',
+      message: `Send Comp Expiry Warning Notifications To ${count} Member${count === 1 ? '' : 's'} Holding $${amt.toFixed(2)} Expiring Soon? Members Already Warned In This Window Will Be Skipped.`,
+      confirmLabel: 'Send Warnings',
+      cancelLabel: 'Cancel',
+      variant: 'warning',
+    });
+    if (!ok) return;
+    setExpiryBusy('warnings');
+    try {
+      const res = await commanderFetch('/api/commander/comps/expiry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, action: 'send_warnings' }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, `Failed To Send Warnings (${res.status})`) });
+        return;
+      }
+      setToast({ type: 'success', text: json.message || 'Expiry Warnings Sent' });
+      await loadExpiryReport();
+    } catch (err) {
+      console.warn('Send expiry warnings error:', err);
+      setToast({ type: 'error', text: 'Failed To Send Expiry Warnings. Check Your Connection.' });
+    } finally {
+      setExpiryBusy('');
+    }
+  };
+
+  const handleExpireInactiveComps = async () => {
+    const venueId = getVenueId();
+    if (!venueId || !canManageExpiry || !expiryReport) return;
+    const count = asNumber(expiryReport.eligible_expiry_count, 0);
+    const amt = asNumber(expiryReport.eligible_expiry_amount, 0);
+    const ok = await requestConfirm({
+      title: 'Expire Inactive Comps',
+      message: `Zero Out $${amt.toFixed(2)} Across ${count} Inactive Member${count === 1 ? '' : 's'} Under The ${expiryReport.policy?.comp_expiry_days || 0}-Day Policy? Every Expiration Is Recorded In The Comp Log And Audit Trail.`,
+      confirmLabel: 'Expire Inactive Comps',
+      cancelLabel: 'Cancel',
+      variant: 'danger',
+    });
+    if (!ok) return;
+    setExpiryBusy('expire');
+    try {
+      const res = await commanderFetch('/api/commander/comps/expiry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, action: 'expire_inactive' }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, `Failed To Expire Comps (${res.status})`) });
+        return;
+      }
+      setToast({ type: 'success', text: json.message || 'Inactive Comps Expired' });
+      broadcastChange('members');
+      await fetchData();
+    } catch (err) {
+      console.warn('Expire inactive comps error:', err);
+      setToast({ type: 'error', text: 'Failed To Expire Inactive Comps. Check Your Connection.' });
+    } finally {
+      setExpiryBusy('');
     }
   };
 
@@ -1373,6 +1579,66 @@ export default function CompSystem() {
                       />
                     </div>
                   </div>
+                  <SatinPanel depth="inset" className="rounded-xl p-3 space-y-2.5">
+                    <label className="flex items-center gap-2 text-xs font-semibold text-white cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(rateForm.happy_hour_enabled)}
+                        onChange={e => setRateForm(f => ({ ...f, happy_hour_enabled: e.target.checked }))}
+                      />
+                      Enable Happy Hour Schedule Window
+                    </label>
+                    {rateForm.happy_hour_enabled && (
+                      <div className="space-y-2.5 pt-1" data-testid="happy-hour-schedule-editor">
+                        <div>
+                          <p className="text-xs text-[#BDD0E2] mb-1.5">Happy Hour Days</p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {HAPPY_HOUR_DAY_OPTIONS.map(opt => {
+                              const selected = Array.isArray(rateForm.happy_hour_days) && rateForm.happy_hour_days.includes(opt.day);
+                              return (
+                                <SatinChip
+                                  key={opt.day}
+                                  selected={selected}
+                                  onClick={() => setRateForm(f => {
+                                    const prev = Array.isArray(f.happy_hour_days) ? f.happy_hour_days : [];
+                                    const next = prev.includes(opt.day)
+                                      ? prev.filter(d => d !== opt.day)
+                                      : [...prev, opt.day].sort((a, b) => a - b);
+                                    return { ...f, happy_hour_days: next };
+                                  })}
+                                  className="min-h-[44px] min-w-[44px] justify-center text-xs font-semibold"
+                                >
+                                  {opt.label}
+                                </SatinChip>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <label htmlFor="comp-rate-happy-hour-start" className="text-xs text-[#BDD0E2] block mb-1">Start Time</label>
+                            <input
+                              id="comp-rate-happy-hour-start"
+                              type="time"
+                              value={rateForm.happy_hour_start || '14:00'}
+                              onChange={e => setRateForm(f => ({ ...f, happy_hour_start: e.target.value }))}
+                              className="w-full min-h-[44px] px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="comp-rate-happy-hour-end" className="text-xs text-[#BDD0E2] block mb-1">End Time</label>
+                            <input
+                              id="comp-rate-happy-hour-end"
+                              type="time"
+                              value={rateForm.happy_hour_end || '18:00'}
+                              onChange={e => setRateForm(f => ({ ...f, happy_hour_end: e.target.value }))}
+                              className="w-full min-h-[44px] px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm font-mono"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </SatinPanel>
                   <div className="flex items-center gap-4 pt-1">
                     <label className="flex items-center gap-2 text-xs text-[#BDD0E2]">
                       <input
@@ -1482,6 +1748,147 @@ export default function CompSystem() {
                     ${autoCompRate.toFixed(2)}<span className="text-sm text-[#BDD0E2] font-normal">/hr</span>
                   </div>
                 </div>
+
+                {/* ── Comp Liability & Aging Card ── */}
+                <SatinPanel className="rounded-xl p-4 space-y-4" data-testid="comp-liability-aging-card">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-lg bg-[#22D3EE]/10 flex items-center justify-center shrink-0">
+                        <AlertTriangle className="w-5 h-5 text-[#22D3EE]" aria-hidden="true" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-bold text-white">Comp Liability &amp; Aging</h3>
+                        <p className="text-xs text-[#BDD0E2]">
+                          {expiryReport?.policy?.comp_expiry_days > 0
+                            ? `Inactivity Expiry: ${expiryReport.policy.comp_expiry_days} Days · Warning Window: ${expiryReport.policy.comp_expiry_warning_days || 14} Days`
+                            : 'Inactivity Expiry Disabled (Comp Balances Never Expire)'}
+                        </p>
+                      </div>
+                    </div>
+                    {expiryLoading && <Loader2 className="w-4 h-4 text-[#86DAFF] animate-spin" aria-hidden="true" />}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <SatinPanel depth="inset" className="rounded-lg p-3">
+                      <p className="text-xs text-[#BDD0E2]">Total Unredeemed Liability</p>
+                      <p className="text-xl font-bold text-[#5AA9FF] font-mono mt-0.5" data-testid="liability-total-amount">
+                        ${asNumber(expiryReport?.total_liability, 0).toFixed(2)}
+                      </p>
+                      <p className="text-xs text-[#93A9C0]">
+                        {asNumber(expiryReport?.active_member_count, 0)} Active Balance{asNumber(expiryReport?.active_member_count, 0) === 1 ? '' : 's'}
+                      </p>
+                    </SatinPanel>
+                    <SatinPanel depth="inset" className="rounded-lg p-3">
+                      <p className="text-xs text-[#BDD0E2]">
+                        Expiring Within {asNumber(expiryReport?.policy?.comp_expiry_warning_days, 14)} Days
+                      </p>
+                      <p className="text-xl font-bold text-[#22D3EE] font-mono mt-0.5" data-testid="liability-expiring-soon">
+                        ${asNumber(expiryReport?.expiring_soon_amount, 0).toFixed(2)}
+                      </p>
+                      <p className="text-xs text-[#93A9C0]">
+                        {asNumber(expiryReport?.expiring_soon_count, 0)} Member{asNumber(expiryReport?.expiring_soon_count, 0) === 1 ? '' : 's'}
+                      </p>
+                    </SatinPanel>
+                    <SatinPanel depth="inset" className="rounded-lg p-3">
+                      <p className="text-xs text-[#BDD0E2]">Eligible For Expiry</p>
+                      <p className="text-xl font-bold text-[#EF4444] font-mono mt-0.5" data-testid="liability-eligible-expiry">
+                        ${asNumber(expiryReport?.eligible_expiry_amount, 0).toFixed(2)}
+                      </p>
+                      <p className="text-xs text-[#93A9C0]">
+                        {asNumber(expiryReport?.eligible_expiry_count, 0)} Member{asNumber(expiryReport?.eligible_expiry_count, 0) === 1 ? '' : 's'}
+                      </p>
+                    </SatinPanel>
+                  </div>
+
+                  {canManageExpiry && (
+                    <div className="pt-2 border-t border-[#445E77]/60 space-y-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs text-[#BDD0E2] font-semibold">Expiry Policy:</span>
+                        {EXPIRY_DAY_PRESETS.map(p => (
+                          <SatinChip
+                            key={p.days}
+                            selected={String(expiryPolicyDays) === String(p.days)}
+                            onClick={() => setExpiryPolicyDays(String(p.days))}
+                            className="min-h-[44px] px-3 text-xs font-semibold"
+                          >
+                            {p.label}
+                          </SatinChip>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+                        <div>
+                          <label htmlFor="comp-expiry-days-input" className="text-xs text-[#BDD0E2] block mb-1">
+                            Inactivity Expiry Days (0 = Never)
+                          </label>
+                          <input
+                            id="comp-expiry-days-input"
+                            type="number"
+                            min="0"
+                            max="3650"
+                            value={expiryPolicyDays}
+                            onChange={e => setExpiryPolicyDays(e.target.value)}
+                            className="w-full min-h-[44px] px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="comp-expiry-warning-input" className="text-xs text-[#BDD0E2] block mb-1">
+                            Warning Window Days
+                          </label>
+                          <input
+                            id="comp-expiry-warning-input"
+                            type="number"
+                            min="1"
+                            max="90"
+                            value={expiryWarningDays}
+                            onChange={e => setExpiryWarningDays(e.target.value)}
+                            className="w-full min-h-[44px] px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm font-mono"
+                          />
+                        </div>
+                        <SatinButton
+                          variant="secondary"
+                          size="md"
+                          disabled={expiryBusy !== ''}
+                          onClick={handleSaveExpiryPolicy}
+                          className="min-h-[44px] w-full justify-center"
+                        >
+                          {expiryBusy === 'policy' ? 'Saving...' : 'Save Expiry Policy'}
+                        </SatinButton>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2.5 pt-1">
+                        <SatinButton
+                          variant="secondary"
+                          size="md"
+                          disabled={
+                            expiryBusy !== ''
+                            || !(asNumber(expiryReport?.policy?.comp_expiry_days, 0) > 0)
+                            || asNumber(expiryReport?.expiring_soon_count, 0) === 0
+                          }
+                          onClick={handleSendExpiryWarnings}
+                          className="min-h-[44px] flex-1 justify-center gap-1.5"
+                        >
+                          <Bell className="w-4 h-4" aria-hidden="true" />
+                          {expiryBusy === 'warnings' ? 'Sending...' : 'Send Expiry Warnings'}
+                        </SatinButton>
+                        <SatinButton
+                          variant="danger"
+                          size="md"
+                          disabled={
+                            expiryBusy !== ''
+                            || !(asNumber(expiryReport?.policy?.comp_expiry_days, 0) > 0)
+                            || asNumber(expiryReport?.eligible_expiry_count, 0) === 0
+                          }
+                          onClick={handleExpireInactiveComps}
+                          className="min-h-[44px] flex-1 justify-center gap-1.5"
+                        >
+                          <Clock className="w-4 h-4" aria-hidden="true" />
+                          {expiryBusy === 'expire' ? 'Expiring...' : 'Expire Inactive Comps'}
+                        </SatinButton>
+                      </div>
+                    </div>
+                  )}
+                </SatinPanel>
 
                 <div>
                   <p className="text-xs text-[#BDD0E2] uppercase tracking-wider mb-2">Top Comp Balances</p>
@@ -2043,6 +2450,7 @@ export default function CompSystem() {
                             <p className="text-xs text-[#93A9C0] truncate">
                               {isVoidEntry ? <span className="text-[#EF4444] font-semibold">VOID - </span> : null}
                               {isRedeemEntry ? <span className="text-[#86DAFF] font-semibold">REDEEM - </span> : null}
+                              {t.type === 'expired' ? <span className="text-[#EF4444] font-semibold">EXPIRED - </span> : null}
                               {t.reason || cat.label}
                               {t.authorized_pin && <span className="text-[#5AA9FF] ml-1">[PIN]</span>}
                             </p>
@@ -2177,6 +2585,9 @@ export default function CompSystem() {
                               {r.min_stakes ? ` · Min ${r.min_stakes}` : ''}
                               {Number(r.weekend_multiplier) > 1 ? ` · Weekend ${r.weekend_multiplier}x` : ''}
                               {Number(r.vip_multiplier) > 1 ? ` · VIP ${r.vip_multiplier}x` : ''}
+                              {normalizeHappyHourWindows(r).length > 0 && Number(r.happy_hour_multiplier) > 1
+                                ? ` · Happy Hour ${r.happy_hour_multiplier}x (${formatHappyHourWindows(r)})`
+                                : ''}
                             </p>
                             {(() => {
                               const use = describeRate(r, compRates, { autoCompRate });
@@ -2210,6 +2621,9 @@ export default function CompSystem() {
                               variant="secondary"
                               size="sm"
                               onClick={() => {
+                                const existingWindows = normalizeHappyHourWindows(r);
+                                const firstWin = existingWindows[0] || null;
+                                const { happy_hour_windows: _omitHh, ...restSettings } = (r.settings && typeof r.settings === 'object' ? r.settings : {});
                                 setRateForm({
                                   id: r.id,
                                   name: r.name || '',
@@ -2223,6 +2637,11 @@ export default function CompSystem() {
                                   weekend_multiplier: String(r.weekend_multiplier ?? 1),
                                   happy_hour_multiplier: String(r.happy_hour_multiplier ?? 1),
                                   vip_multiplier: String(r.vip_multiplier ?? 1),
+                                  happy_hour_enabled: Boolean(firstWin),
+                                  happy_hour_days: firstWin ? firstWin.days : [1, 2, 3, 4, 5],
+                                  happy_hour_start: firstWin ? firstWin.start_time : '14:00',
+                                  happy_hour_end: firstWin ? firstWin.end_time : '18:00',
+                                  extra_settings: restSettings,
                                   is_active: r.is_active !== false,
                                   is_default: Boolean(r.is_default),
                                 });
@@ -2305,6 +2724,7 @@ export default function CompSystem() {
           </button>
         </div>
       )}
+      <ConfirmDialog />
     </CommanderLayout>
   );
 }

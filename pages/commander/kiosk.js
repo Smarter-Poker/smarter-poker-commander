@@ -17,12 +17,17 @@ const KioskTournamentPanel = dynamic(
   () => import('../../src/components/commander/kiosk/KioskTournamentPanel'),
   { ssr: false }
 );
+const KioskCompRedemptionPanel = dynamic(
+  () => import('../../src/components/commander/kiosk/KioskCompRedemptionPanel'),
+  { ssr: false }
+);
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   UserCheck, Users, Search, Phone, ChevronRight, Loader2, CheckCircle2,
   AlertTriangle, Plus, X, Timer, QrCode, Camera, ArrowLeft, Delete, MessageSquare, CreditCard,
-  Nfc, Printer
+  Nfc, Printer, Gift
 } from 'lucide-react';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import useWakeLock from '../../src/hooks/useWakeLock';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
@@ -1449,7 +1454,7 @@ export default function MembershipKiosk() {
                   <Plus size={28} aria-hidden="true" /> {t(lang, 'newMember', 'New Member')}
                 </button>
               </div>
-              <div className="mt-4">
+              <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <button
                   type="button"
                   onClick={() => {
@@ -1460,6 +1465,19 @@ export default function MembershipKiosk() {
                 >
                   Tournament Self-Registration
                 </button>
+                <SatinButton
+                  variant="secondary"
+                  size="lg"
+                  onClick={() => {
+                    haptic();
+                    setScanError('');
+                    setMode('comps');
+                  }}
+                  className="w-full min-h-[48px] justify-center gap-2 text-sm font-bold"
+                >
+                  <Gift className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+                  Redeem Comps
+                </SatinButton>
               </div>
               {nfcSupported && (
                 <div className="mt-4">
@@ -1490,10 +1508,22 @@ export default function MembershipKiosk() {
 
         {/* ===== KIOSK TOURNAMENT SELF-REGISTRATION ===== */}
         {mode === 'tournaments' && (
-          <div className="w-full max-w-3xl px-6 py-8">
+          <div className="w-full max-w-3xl px-4 sm:px-6 py-8">
             <KioskTournamentPanel
               venueId={venueId}
               onBack={() => setMode('home')}
+            />
+          </div>
+        )}
+
+        {/* ===== KIOSK COMP REDEMPTION SELF-SERVICE ===== */}
+        {mode === 'comps' && (
+          <div className="w-full max-w-3xl px-4 sm:px-6 py-8">
+            <KioskCompRedemptionPanel
+              venueId={venueId}
+              staffHeader={staffHeader}
+              venueName={displayVenueName}
+              onBack={reset}
             />
           </div>
         )}
@@ -1555,7 +1585,7 @@ export default function MembershipKiosk() {
         )}
 
         {/* ===== INTERACTIVE MODES ===== */}
-        {mode !== 'home' && (
+        {mode !== 'home' && mode !== 'tournaments' && mode !== 'comps' && (
           <div className="w-full max-w-md mx-auto p-6" style={{ minHeight: 'var(--commander-public-viewport, 100vh)', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
 
             {/* Top-Left Back To Home Button */}

@@ -2886,6 +2886,11 @@
       "params": ["p_venue"],
       "sourceMigration": "20261211203500_commander_floor_sandbox_flag.sql"
     },
+    "fn_commander_comp_totals": {
+      "params": [
+        "p_venue_id"
+      ]
+    },
     "fn_commander_open_day": {
       "params": [
         "p_venue_id",
@@ -3040,5 +3045,5 @@
       ]
     }
   },
-  "rpcCount": 72
+  "rpcCount": 73
 }

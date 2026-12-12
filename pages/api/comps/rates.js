@@ -13,6 +13,11 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { canDo } from '../../../src/lib/commander/promotionRoles';
+import {
+  normalizeHappyHourWindows,
+  validateHappyHourWindows,
+} from '../../../src/lib/commander/compRateRules';
+import { unitLabelForRateType } from '../../../src/lib/commander/compRules';
 
 let _supabase = null;
 function getSupabase() {
@@ -24,7 +29,7 @@ function getSupabase() {
   return _supabase;
 }
 
-const VALID_RATE_TYPES = ['hourly', 'session', 'tournament', 'tier', 'bonus'];
+const VALID_RATE_TYPES = ['hourly', 'buyin', 'session', 'tournament', 'manual'];
 
 async function resolveManagerStaff(req, terminalStaff) {
   const rawOverride = req.headers['x-staff-override'] || req.body?.override_staff_session;
@@ -206,7 +211,39 @@ export function compRateFieldError(b) {
     if (b[key] === undefined || b[key] === null) continue;
     if (String(b[key]).trim().length > L[key]) return `${key === 'min_stakes' ? 'Minimum Stakes' : key === 'unit_label' ? 'Unit Label' : key === 'name' ? 'Rate Name' : 'Description'} Is Too Long`;
   }
+  if (b.settings !== undefined && b.settings !== null && (typeof b.settings !== 'object' || Array.isArray(b.settings))) {
+    return 'Rate Settings Must Be An Object';
+  }
+  const hhWindows = b.settings?.happy_hour_windows !== undefined
+    ? b.settings.happy_hour_windows
+    : b.happy_hour_windows;
+  const hhErr = validateHappyHourWindows(hhWindows);
+  if (hhErr) return hhErr;
   return null;
+}
+
+function sanitizeRateSettings(existingSettings, incomingSettings, incomingHappyHourWindows) {
+  const base = existingSettings && typeof existingSettings === 'object' && !Array.isArray(existingSettings)
+    ? { ...existingSettings }
+    : {};
+  if (incomingSettings && typeof incomingSettings === 'object' && !Array.isArray(incomingSettings)) {
+    for (const [k, v] of Object.entries(incomingSettings)) {
+      if (k === 'happy_hour_windows') continue;
+      if (v !== undefined) base[k] = v;
+    }
+  }
+  const rawWindows = incomingSettings && Object.prototype.hasOwnProperty.call(incomingSettings, 'happy_hour_windows')
+    ? incomingSettings.happy_hour_windows
+    : incomingHappyHourWindows;
+  if (rawWindows !== undefined) {
+    const normalized = normalizeHappyHourWindows(rawWindows);
+    if (normalized.length > 0) {
+      base.happy_hour_windows = normalized;
+    } else {
+      delete base.happy_hour_windows;
+    }
+  }
+  return base;
 }
 
 async function createRate(req, res, staff) {
@@ -226,7 +263,7 @@ async function createRate(req, res, staff) {
       rate_type = 'hourly',
       comp_value,
       per_unit = 1,
-      unit_label = 'hr',
+      unit_label,
       min_stakes = null,
       game_types,
       min_session_hours = null,
@@ -234,6 +271,8 @@ async function createRate(req, res, staff) {
       weekend_multiplier = 1.0,
       happy_hour_multiplier = 1.0,
       vip_multiplier = 1.0,
+      settings,
+      happy_hour_windows,
       is_active = true,
       is_default = false,
     } = req.body || {};
@@ -244,6 +283,10 @@ async function createRate(req, res, staff) {
       return res.status(400).json({ success: false, error: 'Rate Name And Valid Comp Value Are Required' });
     }
     const cleanType = VALID_RATE_TYPES.includes(rate_type) ? rate_type : 'hourly';
+    const resolvedUnitLabel = unit_label && String(unit_label).trim()
+      ? String(unit_label).trim()
+      : unitLabelForRateType(cleanType);
+    const cleanSettings = sanitizeRateSettings({}, settings, happy_hour_windows);
 
     if (is_default) {
       noteWrite(await getSupabase()
@@ -262,7 +305,7 @@ async function createRate(req, res, staff) {
         rate_type: cleanType,
         comp_value: Math.round(parsedValue * 100) / 100,
         per_unit: Number(per_unit) || 1,
-        unit_label: unit_label ? String(unit_label).trim() : 'hr',
+        unit_label: resolvedUnitLabel,
         min_stakes: min_stakes ? String(min_stakes).trim() : null,
         game_types: normalizeGameTypes(game_types),
         min_session_hours: min_session_hours !== null && min_session_hours !== '' ? Number(min_session_hours) : null,
@@ -270,6 +313,7 @@ async function createRate(req, res, staff) {
         weekend_multiplier: Number(weekend_multiplier) || 1.0,
         happy_hour_multiplier: Number(happy_hour_multiplier) || 1.0,
         vip_multiplier: Number(vip_multiplier) || 1.0,
+        settings: cleanSettings,
         is_active: Boolean(is_active),
         is_default: Boolean(is_default),
       })
@@ -337,6 +381,9 @@ async function updateRate(req, res, staff) {
     if (b.weekend_multiplier !== undefined) updates.weekend_multiplier = Number(b.weekend_multiplier) || 1.0;
     if (b.happy_hour_multiplier !== undefined) updates.happy_hour_multiplier = Number(b.happy_hour_multiplier) || 1.0;
     if (b.vip_multiplier !== undefined) updates.vip_multiplier = Number(b.vip_multiplier) || 1.0;
+    if (b.settings !== undefined || b.happy_hour_windows !== undefined) {
+      updates.settings = sanitizeRateSettings(existing.settings, b.settings, b.happy_hour_windows);
+    }
     if (b.is_active !== undefined) updates.is_active = Boolean(b.is_active);
     if (b.is_default !== undefined) updates.is_default = Boolean(b.is_default);
 
