@@ -30,6 +30,7 @@ import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { awardTournamentEntryComp, voidTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
+import { lookupVenueMemberByScan } from '../../../../src/lib/commander/memberQrLookup';
 
 
 
@@ -162,9 +163,10 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     return _result(400, { success: false, error: { code: 'INVALID_TICKET', message: 'Invalid Registration ID' } });
   }
   const rawPlayerId = body?.player_id;
-  const player_id = (typeof rawPlayerId === 'string' && rawPlayerId.trim()) ? rawPlayerId.trim() : null;
-  const trimmedName = typeof body?.player_name === 'string' ? body.player_name.trim() : '';
-  const trimmedPhone = typeof body?.player_phone === 'string' ? body.player_phone.trim() : '';
+  let player_id = (typeof rawPlayerId === 'string' && rawPlayerId.trim()) ? rawPlayerId.trim() : null;
+  let trimmedName = typeof body?.player_name === 'string' ? body.player_name.trim() : '';
+  let trimmedPhone = typeof body?.player_phone === 'string' ? body.player_phone.trim() : '';
+  const rawQrCode = typeof body?.qr_code === 'string' ? body.qr_code.trim() : '';
 
   // payment_method is optional. Reject an unknown value outright rather than
   // silently coercing it - a wrong payment method on a money row is worse than
@@ -184,10 +186,10 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     paymentMethod = rawPaymentMethod;
   }
 
-  if (!player_id && !trimmedName) {
+  if (!player_id && !trimmedName && !rawQrCode) {
     return _result(400, {
       success: false,
-      error: { code: 'MISSING_FIELDS', message: 'Player ID Or Player Name Required' }
+      error: { code: 'MISSING_FIELDS', message: 'Player ID, Player Name, Or QR Code Required' }
     });
   }
 
@@ -258,6 +260,44 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
           error: { code: 'LATE_REG_CLOSED', message: 'Late Registration Is Closed' }
         });
       }
+    }
+
+    // Optional direct member QR scan resolution (strictly scoped to tournament.venue_id)
+    let qrMatchedMember = null;
+    if (rawQrCode) {
+      const qrLookup = await lookupVenueMemberByScan(getSupabase(), {
+        venueId: tournament.venue_id,
+        rawInput: rawQrCode,
+        detectOtherClubQr: true,
+      });
+      if (!qrLookup.ok) {
+        return _result(qrLookup.status, {
+          success: false,
+          error: {
+            code: qrLookup.code || 'QR_LOOKUP_FAILED',
+            message: qrLookup.error,
+          },
+        });
+      }
+      qrMatchedMember = qrLookup.member;
+      const qrStatus = String(qrMatchedMember.membership_status || '').toLowerCase();
+      if (qrStatus === 'banned') {
+        return _result(403, {
+          success: false,
+          error: { code: 'MEMBER_BANNED', message: 'Member Is Banned From This Venue' },
+        });
+      }
+      if (qrStatus === 'suspended') {
+        return _result(403, {
+          success: false,
+          error: { code: 'MEMBER_SUSPENDED', message: 'Member Account Is Suspended' },
+        });
+      }
+      if (!player_id && qrMatchedMember.user_id) player_id = String(qrMatchedMember.user_id);
+      if (!trimmedName) {
+        trimmedName = `${qrMatchedMember.first_name || ''} ${qrMatchedMember.last_name || ''}`.trim() || 'Member';
+      }
+      if (!trimmedPhone && qrMatchedMember.phone) trimmedPhone = String(qrMatchedMember.phone).trim();
     }
 
     // Validate the re-entry link before anything is written. A bad link is
@@ -424,17 +464,24 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       });
     }
 
-    let venueMemberId = null;
+    let venueMemberId = qrMatchedMember?.id || null;
     const selectedMemberId = body?.member_id || priorEntry?.metadata?.member_id;
-    if (selectedMemberId) {
+    if (selectedMemberId && String(selectedMemberId) !== String(venueMemberId || '')) {
       const { data: memberRow, error: memberErr } = await getSupabase()
         .from('commander_members')
-        .select('id, venue_id')
+        .select('id, venue_id, membership_status')
         .eq('id', String(selectedMemberId))
         .maybeSingle();
       if (memberErr) return _result(503, { success: false, error: { code: 'MEMBER_LOOKUP_FAILED', message: 'Could Not Verify The Selected Member Card' } });
       if (!memberRow || String(memberRow.venue_id) !== String(tournament.venue_id)) {
         return _result(400, { success: false, error: { code: 'MEMBER_NOT_IN_VENUE', message: 'The Selected Member Card Is Not In This Club' } });
+      }
+      const memberStatus = String(memberRow.membership_status || '').toLowerCase();
+      if (memberStatus === 'banned') {
+        return _result(403, { success: false, error: { code: 'MEMBER_BANNED', message: 'Member Is Banned From This Venue' } });
+      }
+      if (memberStatus === 'suspended') {
+        return _result(403, { success: false, error: { code: 'MEMBER_SUSPENDED', message: 'Member Account Is Suspended' } });
       }
       venueMemberId = memberRow.id;
     }

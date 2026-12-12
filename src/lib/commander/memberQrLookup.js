@@ -1,0 +1,344 @@
+/**
+ * Authoritative Server Member QR Lookup & Club Isolation Guard
+ *
+ * Single source of truth for parsing, looking up, club-scoping, and validating
+ * member QR codes across ALL Club Commander scan doors:
+ *   - Front desk / Brush desk (/api/commander/members/scan)
+ *   - Member search (/api/commander/members/search)
+ *   - Dealer table scan & seat (/api/commander/dealer/scan, player-scan-in, seat, scan-in)
+ *   - Tables dealer scan (/api/commander/tables/dealer-scan)
+ *   - Self check-in (/api/commander/checkin/self)
+ *   - Tournament registration (/api/commander/tournaments/[id]/register)
+ *
+ * Guarantees:
+ *   1. Handles raw QR codes (CMD-..., STAFF-..., club member numbers), full/relative
+ *      /check-in/<code> URLs, and ?code= / ?qr_code= / ?member_number= query URLs.
+ *   2. Case-insensitive matching on both `qr_code` and `member_number` (escaped ILIKE)
+ *      so hardware wedges or manual entries that uppercase hex tokens never false-404.
+ *   3. Strict club isolation: every query filters `.eq('venue_id', venueId)`, rejects
+ *      cards carrying another club's embedded venue prefix (CMD-<other>- / STAFF-<other>-)
+ *      with 403 CARD_OTHER_VENUE, and detects cross-club QR codes without leaking PII.
+ *   4. Fail-closed compliance check: refuses banned, suspended, and self-excluded
+ *      members (both member.id and linked member.user_id, plus note tags) and returns
+ *      503 if the exclusion table cannot be read.
+ */
+import {
+  evaluateMemberExclusionRecord,
+  exclusionAppliesToVenue,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from './selfExclusionGuard';
+
+export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const EMBEDDED_VENUE_RE = /^(?:CMD|STAFF)-(\d{1,10})-/i;
+const SAFE_TOKEN_RE = /^[A-Za-z0-9._@+\-\s()]+$/;
+
+/** Escape SQL LIKE wildcards so ILIKE acts as case-insensitive exact equality. */
+export function escapeIlikeExact(value) {
+  return String(value ?? '').replace(/[%_\\]/g, (c) => '\\' + c);
+}
+
+/**
+ * Extract normalized scan token from raw QR code, /check-in/<code> URL,
+ * query URL (?code= / ?qr_code= / ?member_number=), or member number.
+ */
+export function parseScanPayload(rawInput) {
+  if (!rawInput || typeof rawInput !== 'string') return '';
+  let val = rawInput.replace(/[\x00-\x1F\x7F]+/g, '').trim();
+  if (!val) return '';
+
+  const checkInMatch = val.match(/\/check-in\/([^/?#]+)/i);
+  if (checkInMatch && checkInMatch[1]) {
+    try {
+      val = decodeURIComponent(checkInMatch[1]).trim();
+    } catch {
+      val = checkInMatch[1].trim();
+    }
+    return val;
+  }
+
+  try {
+    if (/^https?:\/\//i.test(val)) {
+      const u = new URL(val);
+      const qCode =
+        u.searchParams.get('code') ||
+        u.searchParams.get('qr_code') ||
+        u.searchParams.get('member_number');
+      if (qCode) return qCode.trim();
+    }
+  } catch { /* fall through to raw value */ }
+
+  return val;
+}
+
+/**
+ * Extract the embedded numeric venue ID from CMD-<venueId>-... or STAFF-<venueId>-...
+ * Returns null if the token does not embed a numeric venue ID.
+ */
+export function extractEmbeddedVenueId(token) {
+  const match = EMBEDDED_VENUE_RE.exec(String(token || '').trim());
+  return match ? match[1] : null;
+}
+
+/**
+ * Verify that an embedded venue prefix on a card matches the active club.
+ * Returns null when OK, or a 403 error descriptor when the card belongs to another club.
+ */
+export function assertCardMatchesVenue(token, venueId) {
+  const cardVenue = extractEmbeddedVenueId(token);
+  if (cardVenue && venueId !== null && venueId !== undefined && cardVenue !== String(venueId)) {
+    return {
+      status: 403,
+      code: 'CARD_OTHER_VENUE',
+      error: 'This Card Belongs To A Different Club',
+    };
+  }
+  return null;
+}
+
+/**
+ * Look up a member strictly within `venueId` by QR code (case-insensitive),
+ * member_number (case-insensitive), optional UUID, or optional phone.
+ *
+ * Detects cards belonging to a different club (returning 403 CARD_OTHER_VENUE
+ * with ZERO PII leaked) so staff immediately know why a card was rejected.
+ */
+export async function lookupVenueMemberByScan(
+  supabase,
+  {
+    venueId,
+    rawInput,
+    allowUuid = false,
+    allowPhone = false,
+    detectOtherClubQr = true,
+  } = {}
+) {
+  const token = parseScanPayload(rawInput);
+  if (!token) {
+    return { ok: false, status: 400, code: 'QR_REQUIRED', error: 'QR Code Is Required', token: '' };
+  }
+  if (token.length > 128 || !SAFE_TOKEN_RE.test(token)) {
+    return { ok: false, status: 400, code: 'INVALID_QR_FORMAT', error: 'Invalid QR Code Format', token };
+  }
+  if (venueId === null || venueId === undefined || venueId === '') {
+    return { ok: false, status: 400, code: 'VENUE_REQUIRED', error: 'Venue ID Is Required', token };
+  }
+
+  const prefixRefusal = assertCardMatchesVenue(token, venueId);
+  if (prefixRefusal) {
+    return { ok: false, ...prefixRefusal, token };
+  }
+
+  const exactPattern = escapeIlikeExact(token);
+  let member = null;
+
+  // 1. Primary lookup by qr_code (case-insensitive exact match, strictly scoped to venueId)
+  if (!token.includes('*')) {
+    const { data: byQr, error: qrErr } = await supabase
+      .from('commander_members')
+      .select('*')
+      .eq('venue_id', venueId)
+      .ilike('qr_code', exactPattern)
+      .limit(2);
+    if (qrErr) throw qrErr;
+    if (byQr?.length > 1) {
+      return { ok: false, status: 409, code: 'AMBIGUOUS_CARD', error: 'Multiple Cards Match This QR Code', token };
+    }
+    member = byQr?.[0] || null;
+  }
+
+  // 2. Fallback lookup by member_number (case-insensitive exact match, strictly scoped to venueId)
+  if (!member && !token.includes('*')) {
+    const { data: byNum, error: numErr } = await supabase
+      .from('commander_members')
+      .select('*')
+      .eq('venue_id', venueId)
+      .ilike('member_number', exactPattern)
+      .limit(2);
+    if (numErr) throw numErr;
+    if (byNum?.length > 1) {
+      return { ok: false, status: 409, code: 'AMBIGUOUS_CARD', error: 'Multiple Cards Match This Number', token };
+    }
+    member = byNum?.[0] || null;
+  }
+
+  // 3. Optional fallback by UUID (legacy cards)
+  if (!member && allowUuid && UUID_RE.test(token)) {
+    const { data: byId, error: idErr } = await supabase
+      .from('commander_members')
+      .select('*')
+      .eq('venue_id', venueId)
+      .eq('id', token)
+      .limit(1);
+    if (idErr) throw idErr;
+    member = byId?.[0] || null;
+  }
+
+  // 4. Optional fallback by 10-15 digit phone number (strictly scoped to venueId)
+  if (!member && allowPhone) {
+    const digits = token.replace(/\D/g, '');
+    if (/^[+()\d -]+$/.test(token) && digits.length >= 10 && digits.length <= 15) {
+      const { data: byPhone, error: phoneErr } = await supabase
+        .from('commander_members')
+        .select('*')
+        .eq('venue_id', venueId)
+        .eq('phone', digits)
+        .limit(2);
+      if (phoneErr) throw phoneErr;
+      if (byPhone?.length > 1) {
+        return {
+          ok: false,
+          status: 409,
+          code: 'AMBIGUOUS_PHONE',
+          error: 'Multiple Members Share This Phone Number. Scan Their Card.',
+          token,
+        };
+      }
+      member = byPhone?.[0] || null;
+    }
+  }
+
+  // Defense-in-depth: never return a member belonging to another venue
+  if (member && member.venue_id !== undefined && member.venue_id !== null && String(member.venue_id) !== String(venueId)) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'CARD_OTHER_VENUE',
+      error: 'This Card Belongs To A Different Club',
+      token,
+    };
+  }
+
+  // 5. Cross-club card detection (zero PII leaked: reads only venue_id)
+  if (!member && detectOtherClubQr && !token.includes('*') && token.length >= 4) {
+    try {
+      const { data: otherClub } = await supabase
+        .from('commander_members')
+        .select('venue_id')
+        .ilike('qr_code', exactPattern)
+        .neq('venue_id', venueId)
+        .limit(1);
+      if (otherClub?.[0] && String(otherClub[0].venue_id) !== String(venueId)) {
+        return {
+          ok: false,
+          status: 403,
+          code: 'CARD_OTHER_VENUE',
+          error: 'This Card Belongs To A Different Club',
+          token,
+        };
+      }
+    } catch { /* non-fatal: fall through to 404 */ }
+  }
+
+  if (!member) {
+    return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Member Not Found', token };
+  }
+
+  return { ok: true, member, token };
+}
+
+/**
+ * Fail-closed compliance gate for any member scan / seat-in / registration.
+ * Refuses banned, suspended, and actively self-excluded members (member status,
+ * [SELF_EXCLUSION:...] note tag, and commander_self_exclusions rows on member.id
+ * or linked member.user_id). Returns 503 if exclusions cannot be read.
+ */
+export async function checkMemberScanEligibility(supabase, { member, venueId }) {
+  if (!member) {
+    return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Member Not Found' };
+  }
+
+  const status = String(member.membership_status || '').toLowerCase();
+  if (status === 'banned') {
+    return {
+      ok: false,
+      status: 403,
+      code: 'MEMBER_BANNED',
+      error: 'Member Is Banned From This Venue',
+    };
+  }
+  if (status === 'suspended') {
+    return {
+      ok: false,
+      status: 403,
+      code: 'MEMBER_SUSPENDED',
+      error: 'Member Account Is Suspended',
+    };
+  }
+
+  const memberLevelVerdict = evaluateMemberExclusionRecord({ member });
+  if (memberLevelVerdict.excluded) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'SELF_EXCLUDED',
+      error: 'Member Is Currently Self-Excluded',
+      exclusion: memberLevelVerdict,
+    };
+  }
+
+  try {
+    const playerIds = [...new Set([member.user_id, member.id].filter(Boolean).map(String))];
+    const memberIdStr = member.id ? String(member.id) : null;
+    const exclusionQueries = [];
+    if (memberIdStr) {
+      exclusionQueries.push(
+        supabase
+          .from('commander_self_exclusions')
+          .select('id, member_id, player_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at')
+          .eq('member_id', memberIdStr)
+          .is('lifted_at', null)
+          .limit(20)
+      );
+    }
+    if (playerIds.length > 0) {
+      exclusionQueries.push(
+        supabase
+          .from('commander_self_exclusions')
+          .select('id, member_id, player_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at')
+          .in('player_id', playerIds)
+          .is('lifted_at', null)
+          .limit(20)
+      );
+    }
+    if (exclusionQueries.length > 0) {
+      const results = await Promise.all(exclusionQueries);
+      for (const r of results) {
+        if (r?.error) {
+          console.error('[memberQrLookup] Self-exclusion query failed:', r.error.message || r.error);
+          return {
+            ok: false,
+            status: 503,
+            code: 'EXCLUSION_CHECK_UNAVAILABLE',
+            error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+          };
+        }
+      }
+      const exclusions = results.flatMap((r) => (Array.isArray(r?.data) ? r.data : []));
+      const nowMs = Date.now();
+      const activeExclusion = exclusions.find((row) => {
+        const scope = String(row?.scope || '').trim().toLowerCase();
+        const applies = scope === 'global' || scope === 'all' || exclusionAppliesToVenue(row, venueId);
+        return applies && evaluateMemberExclusionRecord({ exclusionRow: row, nowMs }).excluded;
+      });
+      if (activeExclusion) {
+        return {
+          ok: false,
+          status: 403,
+          code: 'SELF_EXCLUDED',
+          error: 'Member Is Currently Self-Excluded',
+          exclusion: activeExclusion,
+        };
+      }
+    }
+  } catch (exErr) {
+    console.error('[memberQrLookup] Self-exclusion check failed:', exErr?.message || exErr);
+    return {
+      ok: false,
+      status: 503,
+      code: 'EXCLUSION_CHECK_UNAVAILABLE',
+      error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+    };
+  }
+
+  return { ok: true };
+}

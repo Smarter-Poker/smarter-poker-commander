@@ -776,11 +776,11 @@ export default function MembershipKiosk() {
     }
   }, [successMeta]);
 
-  // Start optional camera QR scanner for scan modes
+  // Start optional camera QR scanner for scan modes (native BarcodeDetector + lazy zxing-wasm fallback)
   const startCameraScan = async (onDetected) => {
     setScanError('');
-    if (typeof window === 'undefined' || !('BarcodeDetector' in window)) {
-      setScanError('Camera QR Scanner Is Not Supported On This Browser. Use USB Scanner Or Type Card Number.');
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setScanError('Camera QR Scanner Is Unavailable On This Device. Use USB Scanner Or Type Card Number.');
       return;
     }
     setCameraActive(true);
@@ -793,18 +793,22 @@ export default function MembershipKiosk() {
         videoRef.current.srcObject = stream;
         await videoRef.current.play().catch(() => {});
       }
-      const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+      const [{ ensureQrFallbackInstalled }, { decodeQrFromSource }] = await Promise.all([
+        import('../../src/lib/commander/registerQrFallback'),
+        import('../../src/lib/commander/qrDecode'),
+      ]);
+      ensureQrFallbackInstalled();
       scanIntervalRef.current = setInterval(async () => {
         if (!videoRef.current || videoRef.current.readyState < 2) return;
         try {
-          const barcodes = await detector.detect(videoRef.current);
-          if (barcodes.length > 0 && barcodes[0].rawValue) {
+          const decoded = await decodeQrFromSource(videoRef.current);
+          if (decoded?.ok && decoded.value) {
             stopCamera();
-            setScanQR(barcodes[0].rawValue);
-            onDetected(barcodes[0].rawValue);
+            setScanQR(decoded.value);
+            onDetected(decoded.value);
           }
         } catch { /* ignore transient frame errors */ }
-      }, 300);
+      }, 260);
     } catch {
       stopCamera();
       setScanError('Camera Access Denied. Please Use Scanner Or Type Card Number.');

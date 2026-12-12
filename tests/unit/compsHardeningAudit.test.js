@@ -756,13 +756,16 @@ describe('5. Comp Expiry Truncation 503, All-Fail 500, Atomic Policy & GET RBAC'
     installCompLedger(db);
   });
 
-  it('permits comp.view roles (floor, cashier) on GET /api/comps/expiry while blocking dealer and blocking non-manager PUT/POST', async () => {
+  it('enforces comp.expiry manager/owner RBAC on GET/PUT/POST /api/comps/expiry (PR #443 law) while blocking floor, cashier, and dealer', async () => {
+    const managerGet = await call(expiryHandler, { method: 'GET', headers: await staffHeader(OWNER) });
+    expect(managerGet.statusCode).toBe(200);
+    expect(managerGet.body.data.total_liability).toBe(50);
+
     const floorGet = await call(expiryHandler, { method: 'GET', headers: await staffHeader(FLOOR) });
-    expect(floorGet.statusCode).toBe(200);
-    expect(floorGet.body.data.total_liability).toBe(50);
+    expect(floorGet.statusCode).toBe(403);
 
     const cashierGet = await call(expiryHandler, { method: 'GET', headers: await staffHeader(CASHIER) });
-    expect(cashierGet.statusCode).toBe(200);
+    expect(cashierGet.statusCode).toBe(403);
 
     const dealerGet = await call(expiryHandler, { method: 'GET', headers: await staffHeader(DEALER) });
     expect(dealerGet.statusCode).toBe(403);

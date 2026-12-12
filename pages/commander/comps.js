@@ -444,6 +444,18 @@ export default function CompSystem() {
   const loadExpiryReport = useCallback(async () => {
     const venueId = getVenueId();
     if (!venueId) return;
+    let roleForCheck = staffRole;
+    if (!roleForCheck && typeof window !== 'undefined') {
+      try {
+        roleForCheck = String(JSON.parse(getStaffSession() || '{}')?.role || '');
+      } catch { roleForCheck = ''; }
+    }
+    if (!canDo(roleForCheck, 'comp.expiry')) {
+      setExpiryReport(null);
+      setExpiryError('');
+      setExpiryLoading(false);
+      return;
+    }
     setExpiryLoading(true);
     setExpiryError('');
     try {
@@ -467,7 +479,7 @@ export default function CompSystem() {
     } finally {
       setExpiryLoading(false);
     }
-  }, []);
+  }, [staffRole]);
 
   // ─── Fetch Dashboard & Comp Log data (server-aggregated KPIs + Top Earners) ───
   const fetchData = useCallback(async () => {
@@ -1826,7 +1838,14 @@ export default function CompSystem() {
                     {expiryLoading && <Loader2 className="w-4 h-4 text-[#F2F7FF] animate-spin" aria-hidden="true" />}
                   </div>
 
-                  {expiryError ? (
+                  {!canManageExpiry ? (
+                    <div
+                      data-testid="comp-liability-restricted"
+                      className="rounded-lg bg-[#132A42]/60 border border-[#445E77] p-3 text-xs text-[#BDD0E2]"
+                    >
+                      Manager Access Required For Comp Liability &amp; Aging Report
+                    </div>
+                  ) : expiryError ? (
                     <div
                       role="alert"
                       data-testid="comp-liability-error"

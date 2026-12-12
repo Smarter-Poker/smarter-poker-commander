@@ -9,6 +9,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { LOCK_OFF_ROLES } from '../../../../src/lib/commander/streamSettings';
 
 let _supabase = null;
 function getSupabase() {
@@ -131,7 +132,8 @@ export default async function handler(req, res) {
         ? Number(existingRow.delay_minutes)
         : resolvedDelay;
 
-      if (!existingRow && safeOverlay.holeCardSecurityLock === false && !['owner', 'manager'].includes(_staff.role)) {
+      const staffRole = String(_staff.role || '').trim().toLowerCase();
+      if (!existingRow && safeOverlay.holeCardSecurityLock === false && !LOCK_OFF_ROLES.includes(staffRole)) {
         return res.status(403).json({
           success: false,
           error: {

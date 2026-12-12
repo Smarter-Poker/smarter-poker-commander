@@ -1,6 +1,12 @@
 /**
  * Scan Member QR Code Modal
- * Camera scanner + manual QR entry
+ * Cross-browser camera scanner (native BarcodeDetector + registered WASM fallback
+ * for iPad/iPhone Safari & Firefox) + manual / USB keyboard-wedge QR entry.
+ *
+ * Accepts ANY club member card QR code (CMD-..., STAFF-..., club member numbers,
+ * or /check-in/<code> URLs) and validates club ownership server-side via
+ * POST /api/commander/members/scan (which strictly rejects cards from other clubs).
+ *
  * NO EMOJIS (per /no-emoji-commander)
  */
 import { useState, useRef, useEffect, useCallback } from 'react';
@@ -8,6 +14,7 @@ import { X, ScanLine, Camera, AlertCircle, CheckCircle2, User, Clock, Star, Load
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { legibleText } from '../../../lib/commander/sdBlue';
+import { decodeQrFromSource, isQrDecodingSupported } from '../../../lib/commander/qrDecode.js';
 
 const TIER_COLORS = {
     daily: '#1054AE',
@@ -43,7 +50,7 @@ function extractError(json, fallback) {
  */
 export function normalizeScanCode(rawInput) {
     if (rawInput == null) return '';
-    const val = String(rawInput).trim();
+    const val = String(rawInput).replace(/[\x00-\x1F\x7F]+/g, '').trim();
     if (!val) return '';
 
     const checkInMatch = val.match(/\/check-in\/([^/?#]+)/i);
@@ -93,11 +100,19 @@ export default function ScanMemberModal({
     const [manualCode, setManualCode] = useState('');
     const videoRef = useRef(null);
     const streamRef = useRef(null);
-    const animFrameRef = useRef(null);
+    const scanTimerRef = useRef(null);
+    const scanInFlightRef = useRef(false);
 
     const stopScanning = useCallback(() => {
-        if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
-        if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
+        if (scanTimerRef.current) {
+            clearTimeout(scanTimerRef.current);
+            scanTimerRef.current = null;
+        }
+        scanInFlightRef.current = false;
+        if (streamRef.current) {
+            streamRef.current.getTracks().forEach(t => t.stop());
+            streamRef.current = null;
+        }
         setScanning(false);
     }, []);
 
@@ -116,6 +131,7 @@ export default function ScanMemberModal({
             // parent onCheckIn or the modal's /api/commander/members/checkin call).
             const res = await commanderFetch('/api/commander/members/scan', {
                 method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     qr_code: normalized,
                     venue_id: venueId,
@@ -140,42 +156,73 @@ export default function ScanMemberModal({
         }
     }, [venueId, onMemberFound]);
 
-    const detectQR = useCallback(async () => {
-        if (!videoRef.current || videoRef.current.readyState !== 4) { animFrameRef.current = requestAnimationFrame(detectQR); return; }
-        try {
-            if ('BarcodeDetector' in window) {
-                const barcodes = await new BarcodeDetector({ formats: ['qr_code'] }).detect(videoRef.current);
-                if (barcodes.length > 0 && barcodes[0]?.rawValue) {
-                    const raw = String(barcodes[0].rawValue).trim();
-                    const normalized = normalizeScanCode(raw);
-                    const isRecognizedCard =
-                        /^CMD-/i.test(normalized) ||
-                        /\/check-in\/[^/?#]+/i.test(raw);
-                    if (normalized && isRecognizedCard) {
+    const scheduleScanTick = useCallback(() => {
+        if (!streamRef.current) return;
+        scanTimerRef.current = setTimeout(async () => {
+            if (!streamRef.current || !videoRef.current) return;
+            if (videoRef.current.readyState < 2 || scanInFlightRef.current) {
+                scheduleScanTick();
+                return;
+            }
+            scanInFlightRef.current = true;
+            try {
+                const decoded = await decodeQrFromSource(videoRef.current);
+                if (decoded.ok && decoded.value) {
+                    const normalized = normalizeScanCode(decoded.value);
+                    if (normalized && normalized.length >= 3 && normalized.length <= 128) {
                         stopScanning();
                         await lookupMember(normalized);
                         return;
                     }
+                } else if (decoded.reason === 'unsupported') {
+                    stopScanning();
+                    setError('Camera QR Scanner Is Unsupported On This Browser. Use USB Scanner Or Manual Entry Below.');
+                    return;
                 }
+            } catch (e) {
+                console.warn('[ScanMemberModal] QR decode warning:', e?.message || e);
+            } finally {
+                scanInFlightRef.current = false;
             }
-        } catch (e) { console.warn('[App] Handled exception:', e); }
-        animFrameRef.current = requestAnimationFrame(detectQR);
+            if (streamRef.current) scheduleScanTick();
+        }, 220);
     }, [stopScanning, lookupMember]);
 
     const startScanning = useCallback(async () => {
         setError('');
         setActionNotice('');
         setMember(null);
+        const supported = await isQrDecodingSupported();
+        if (!supported) {
+            setError('Camera QR Scanner Is Unsupported On This Browser. Use USB Scanner Or Manual Entry Below.');
+            return;
+        }
         try {
-            const stream = await navigator.mediaDevices.getUserMedia({
-                video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
-            });
+            let stream = null;
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } }
+                });
+            } catch {
+                stream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: { ideal: 640 }, height: { ideal: 480 } }
+                });
+            }
             streamRef.current = stream;
-            if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); }
             setScanning(true);
-            detectQR();
-        } catch { setError('Camera Access Denied. Use Manual Entry Below.'); }
-    }, [detectQR]);
+            setTimeout(async () => {
+                if (!streamRef.current) return;
+                if (videoRef.current) {
+                    videoRef.current.srcObject = stream;
+                    await videoRef.current.play().catch(() => {});
+                }
+                scheduleScanTick();
+            }, 60);
+        } catch {
+            stopScanning();
+            setError('Camera Access Denied. Use USB Scanner Or Manual Entry Below.');
+        }
+    }, [scheduleScanTick, stopScanning]);
 
     useEffect(() => () => stopScanning(), [stopScanning]);
 
@@ -202,6 +249,7 @@ export default function ScanMemberModal({
             }
             const res = await commanderFetch('/api/commander/members/checkin', {
                 method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ member_id: member.id, venue_id: venueId || member.venue_id }),
             });
             const data = await res.json().catch(() => null);
@@ -271,11 +319,11 @@ export default function ScanMemberModal({
                         </div>
                         <h2 className="text-lg font-bold text-[#F2F7FF]">Scan Member Card</h2>
                     </div>
-                    <button type="button" onClick={handleClose} className="p-2 hover:bg-[#132A42] rounded-lg"><X className="w-5 h-5 text-[#BDD0E2]" /></button>
+                    <button type="button" onClick={handleClose} aria-label="Close Scan Member Modal" className="p-2 hover:bg-[#132A42] rounded-lg"><X className="w-5 h-5 text-[#BDD0E2]" /></button>
                 </div>
                 <div className="p-4 space-y-4">
-                    {error && <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg flex items-center gap-2"><AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" /><p className="text-sm text-[#EF4444]">{error}</p></div>}
-                    {actionNotice && <div className="p-3 bg-[#0C55C0]/10 border border-[#1054AE]/30 rounded-lg flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" /><p className="text-sm text-[#F2F7FF]">{actionNotice}</p></div>}
+                    {error && <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg flex items-center gap-2" role="alert"><AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" /><p className="text-sm text-[#EF4444]">{error}</p></div>}
+                    {actionNotice && <div className="p-3 bg-[#0C55C0]/10 border border-[#1054AE]/30 rounded-lg flex items-center gap-2" role="status"><CheckCircle2 className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" /><p className="text-sm text-[#F2F7FF]">{actionNotice}</p></div>}
                     {loading && <div className="text-center py-8"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin mx-auto mb-2" /><p className="text-sm text-[#BDD0E2]">Looking Up Member...</p></div>}
 
                     {member && !loading && (
@@ -319,8 +367,8 @@ export default function ScanMemberModal({
                             {scanning ? (
                                 <div className="space-y-3">
                                     <div className="relative rounded-xl overflow-hidden bg-black">
-                                        <video ref={videoRef} autoPlay playsInline muted className="w-full aspect-[4/3]" />
-                                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none"><div className="w-48 h-48 border-2 border-[#1054AE] rounded-xl animate-pulse" /></div>
+                                        <video ref={videoRef} autoPlay playsInline muted className="w-full aspect-[4/3] object-cover" />
+                                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none"><div className="w-48 h-48 border-2 border-[#1054AE] rounded-xl" /></div>
                                     </div>
                                     <p className="text-center text-sm text-[#BDD0E2]">Hold The Member Card QR Code In View</p>
                                     <button type="button" onClick={stopScanning} className="w-full py-2.5 bg-[#132A42] text-[#BDD0E2] rounded-lg text-sm font-medium">Stop Camera</button>
@@ -333,9 +381,16 @@ export default function ScanMemberModal({
                                 </button>
                             )}
                             <div className="border-t border-[#445E77] pt-4">
-                                <p className="text-xs text-[#BDD0E2] mb-2">Or Enter QR Code Manually:</p>
+                                <p className="text-xs text-[#BDD0E2] mb-2">Or Scan With USB Reader / Enter Card Code:</p>
                                 <div className="flex gap-2">
-                                    <input type="text" value={manualCode} onChange={e => setManualCode(e.target.value)} className="flex-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none" placeholder="CMD-1996-abc12345" onKeyDown={e => e.key === 'Enter' && lookupMember(manualCode.trim())} />
+                                    <input
+                                        type="text"
+                                        value={manualCode}
+                                        onChange={e => setManualCode(e.target.value)}
+                                        className="flex-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
+                                        placeholder="CMD-1996-ABC12345 Or Member #"
+                                        onKeyDown={e => e.key === 'Enter' && lookupMember(manualCode.trim())}
+                                    />
                                     <button type="button" onClick={() => lookupMember(manualCode.trim())} className="px-4 py-2.5 bg-[#0C55C0] text-white rounded-lg text-sm font-medium">Look Up</button>
                                 </div>
                             </div>

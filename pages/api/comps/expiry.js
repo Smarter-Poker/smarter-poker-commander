@@ -109,7 +109,7 @@ async function loadVenueAgingReport(supabase, venueId) {
   };
 }
 
-// Auth: comp.view (GET) / comp.expiry OWNER OR MANAGER (PUT/POST; PUT/POST support PIN override)
+// Auth: comp.expiry OWNER OR MANAGER (GET/PUT/POST; PUT/POST support PIN override)
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
@@ -141,7 +141,7 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
 
     if (req.method === 'GET') {
-      if (denyUnless(res, staff, 'comp.view')) return;
+      if (denyUnless(res, staff, 'comp.expiry')) return;
       const report = await loadVenueAgingReport(supabase, venueId);
       if (report.truncated) {
         return res.status(503).json({

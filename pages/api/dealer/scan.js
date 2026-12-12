@@ -14,6 +14,10 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import {
+  lookupVenueMemberByScan,
+  checkMemberScanEligibility,
+} from '../../../src/lib/commander/memberQrLookup';
 
 let _supabase = null;
 function getSupabase() {
@@ -49,66 +53,33 @@ export default async function handler(req, res) {
     }
 
     try {
-      // Look up member by QR code, member_number, or phone (strictly scoped to staff venue)
-      let lookupCode = qr_code.trim();
-
-      // If it's a URL, extract the code portion
-      if (lookupCode.includes('/check-in/')) {
-        const parts = lookupCode.split('/');
-        lookupCode = (parts[parts.length - 1] || '').split('?')[0].trim();
+      // Authoritative case-insensitive, venue-scoped QR / member_number / phone lookup + cross-club guard
+      const lookup = await lookupVenueMemberByScan(getSupabase(), {
+        venueId: _staff.venue_id,
+        rawInput: qr_code,
+        allowPhone: true,
+        detectOtherClubQr: true,
+      });
+      if (!lookup.ok) {
+        return res.status(lookup.status).json({
+          success: false,
+          ...(lookup.code ? { code: lookup.code } : {}),
+          error: lookup.status === 404 ? 'Member Not Found. QR Code Not Recognized.' : lookup.error,
+        });
       }
+      const member = lookup.member;
 
-      if (!lookupCode || lookupCode.length > 128 || !/^[A-Za-z0-9._@+\-\s()]+$/.test(lookupCode)) {
-        return res.status(400).json({ success: false, error: 'Invalid QR Code Format' });
-      }
-
-      const cardVenue = /^CMD-(\d+)-/i.exec(lookupCode)?.[1];
-      if (cardVenue && cardVenue !== String(_staff.venue_id)) {
-        return res.status(403).json({ success: false, code: 'CARD_OTHER_VENUE', error: 'This Card Belongs To A Different Club' });
-      }
-
-      // Parameterized sequential equality lookups (ZERO .or() template interpolation)
-      let member = null;
-      {
-        const { data: byQr, error: qrErr } = await getSupabase()
-          .from('commander_members')
-          .select('*')
-          .eq('venue_id', _staff.venue_id)
-          .eq('qr_code', lookupCode)
-          .limit(1);
-        if (qrErr) throw qrErr;
-        member = byQr?.[0] || null;
-      }
-
-      if (!member) {
-        const { data: byNumber, error: numErr } = await getSupabase()
-          .from('commander_members')
-          .select('*')
-          .eq('venue_id', _staff.venue_id)
-          .eq('member_number', lookupCode)
-          .limit(2);
-        if (numErr) throw numErr;
-        if (byNumber?.length > 1) return res.status(409).json({ success: false, error: 'Multiple Cards Match This Number' });
-        member = byNumber?.[0] || null;
-      }
-
-      if (!member) {
-        const digits = lookupCode.replace(/\D/g, '');
-        if (/^[+()\d -]+$/.test(lookupCode) && digits.length >= 10 && digits.length <= 15) {
-          const { data: byPhone, error: phoneErr } = await getSupabase()
-            .from('commander_members')
-            .select('*')
-            .eq('venue_id', _staff.venue_id)
-            .eq('phone', digits)
-            .limit(2);
-          if (phoneErr) throw phoneErr;
-          if (byPhone?.length > 1) return res.status(409).json({ success: false, error: 'Multiple Members Share This Phone Number. Scan Their Card.' });
-          member = byPhone?.[0] || null;
-        }
-      }
-
-      if (!member) {
-        return res.status(404).json({ success: false, error: 'Member Not Found. QR Code Not Recognized.' });
+      // Fail-closed compliance gate: banned, suspended, note-tag & DB self-exclusion
+      const elig = await checkMemberScanEligibility(getSupabase(), {
+        member,
+        venueId: _staff.venue_id,
+      });
+      if (!elig.ok) {
+        return res.status(elig.status).json({
+          success: false,
+          code: elig.code,
+          error: elig.error,
+        });
       }
 
       // Check membership status
