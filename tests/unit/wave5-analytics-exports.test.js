@@ -294,8 +294,9 @@ describe('Churn Prediction P0 Fixes (Non-Mutating Sort, Last Session Factor 4, S
     expect(src).toMatch(/useCommanderSync\([^,]+,\s*\(\)\s*=>\s*fetchPredictions\(\)/);
     expect(src).not.toMatch(/useCommanderSync\([^,]+,\s*fetchPredictions\s*,/);
     expect(src).toMatch(/'aborted' in maybeSignal/);
-    expect(src).toContain('/api/commander/notifications/send');
-    expect(src).toContain('/api/commander/comps/balances');
+    // R5 unified closed-loop win-back outreach + atomic welcome-back comp endpoint
+    expect(src).toContain('/api/commander/analytics/churn-outreach');
+    expect(src).toContain('credit_comp');
   });
 });
 

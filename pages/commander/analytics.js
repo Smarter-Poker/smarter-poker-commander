@@ -18,6 +18,9 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import ReportEmptyState from '../../src/components/commander/reports/ReportEmptyState';
+import ReportFreshnessBar from '../../src/components/commander/reports/ReportFreshnessBar';
+import ReportPresetsBar from '../../src/components/commander/reports/ReportPresetsBar';
+import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -39,6 +42,10 @@ const RoomIntelligencePanel = dynamic(
 );
 const MultiVenueRollupPanel = dynamic(
   () => import('../../src/components/commander/analytics/MultiVenueRollupPanel'),
+  { ssr: false }
+);
+const KpiDrillDownDialog = dynamic(
+  () => import('../../src/components/commander/reports/KpiDrillDownDialog'),
   { ssr: false }
 );
 
@@ -396,9 +403,12 @@ const SORT_OPTIONS = [
 export default function AnalyticsPage() {
   useEffect(() => { busEmit.sessionStart('commander-analytics'); }, []);
   const router = useRouter();
+  const venueTimeZone = useVenueTimeZone();
 
   const [staff, setStaff] = useState(null);
   const [venueId, setVenueId] = useState(null);
+  const [dataAsOf, setDataAsOf] = useState(null);
+  const [drillDown, setDrillDown] = useState(null);
   const [period, setPeriod] = useState('week');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
@@ -607,6 +617,7 @@ export default function AnalyticsPage() {
         gameTypeBreakdown,
         periodLabel: `${formatDateKey(currentStartKey, { month: 'short', day: 'numeric' })} - ${formatDateKey(currentEndKey, { month: 'short', day: 'numeric', year: 'numeric' })}`,
       });
+      setDataAsOf(new Date().toISOString());
     } catch (error) {
       console.warn('Fetch analytics failed:', error);
       setLoadError('Could Not Load Analytics');
@@ -747,6 +758,35 @@ export default function AnalyticsPage() {
   };
 
   const missingDays = missingRollupDays(periodRange, currentPeriodDays);
+
+  const handleApplyPreset = (filters) => {
+    const f = asObject(filters);
+    if (['week', 'month', 'quarter', 'year', 'custom'].includes(f.period)) setPeriod(f.period);
+    if (isDateKey(f.customStart)) setCustomStart(f.customStart);
+    if (isDateKey(f.customEnd)) setCustomEnd(f.customEnd);
+    if (['total_hours', 'total_visits', 'total_buyin'].includes(f.playerSort)) setPlayerSort(f.playerSort);
+  };
+
+  const openQuickStatDrillDown = (label, val) => {
+    const descDays = [...currentPeriodDays].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    setDrillDown({
+      title: `${label} Daily Breakdown`,
+      subtitle: `${stats.periodLabel || 'Selected Period'} (${descDays.length} Rolled-Up Days)`,
+      value: String(val),
+      columns: ['Date', 'Sessions', 'Player-Days', 'Play Hours', 'Buy-Ins', 'Room Revenue'],
+      rows: descDays.slice(0, 45).map((d) => {
+        const rev = (parseFloat(d.time_revenue) || 0) + (parseFloat(d.membership_revenue) || 0) + (parseFloat(d.tournament_fees) || 0);
+        return [
+          formatDateKey(d.date, { weekday: 'short', month: 'short', day: 'numeric' }),
+          String(Number(d.total_sessions) || 0),
+          String(Number(d.unique_players) || 0),
+          `${(parseFloat(d.total_play_hours) || 0).toFixed(1)}h`,
+          `$${Math.round(parseFloat(d.total_buyin) || 0).toLocaleString()}`,
+          `$${Math.round(rev).toLocaleString()}`,
+        ];
+      }),
+    });
+  };
 
   if (!staff) {
     return (
@@ -892,6 +932,25 @@ export default function AnalyticsPage() {
         )}
 
         <main className="max-w-6xl mx-auto px-4 py-6 space-y-6">
+          <div className="space-y-2.5">
+            <ReportFreshnessBar
+              asOf={dataAsOf}
+              timeZone={venueTimeZone || ''}
+              onRefresh={() => fetchAnalytics()}
+              refreshing={loading || rollingUp}
+            />
+            <ReportPresetsBar
+              venueId={venueId}
+              reportKey="analytics"
+              currentFilters={{ period, customStart, customEnd, playerSort }}
+              onApplyPreset={handleApplyPreset}
+              boardPacketParams={{
+                range: period === 'year' ? 'quarter' : period,
+                start: period === 'custom' ? customStart : undefined,
+                end: period === 'custom' ? customEnd : undefined,
+              }}
+            />
+          </div>
           {showRoomEconomics && venueId && (
             <RoomEconomicsWinBackPanel
               venueId={venueId}
@@ -1018,26 +1077,30 @@ export default function AnalyticsPage() {
 
               {/* Quick Stats (period-consistent math) */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="cmd-panel p-4 text-center">
-                  <p className="text-2xl font-bold text-white">{stats.avgSessionLength}h</p>
-                  <p className="text-sm text-[#BDD0E2]">Avg Session</p>
-                </div>
-                <div className="cmd-panel p-4 text-center">
-                  <p className="text-2xl font-bold text-white">{stats.peakHour}</p>
-                  <p className="text-sm text-[#BDD0E2]">Peak Hour</p>
-                </div>
-                <div className="cmd-panel p-4 text-center">
-                  <p className="text-2xl font-bold text-white">
-                    ${stats.totalSessions > 0 ? Math.round(stats.totalBuyins / stats.totalSessions).toLocaleString() : 0}
-                  </p>
-                  <p className="text-sm text-[#BDD0E2]">Avg Buy-In</p>
-                </div>
-                <div className="cmd-panel p-4 text-center">
-                  <p className="text-2xl font-bold text-white">
-                    {stats.periodPlayerDays > 0 ? (stats.totalSessions / stats.periodPlayerDays).toFixed(1) : '0.0'}
-                  </p>
-                  <p className="text-sm text-[#BDD0E2]">Sessions Per Player-Day</p>
-                </div>
+                {[
+                  { label: 'Avg Session', value: `${stats.avgSessionLength}h` },
+                  { label: 'Peak Hour', value: stats.peakHour },
+                  { label: 'Avg Buy-In', value: `$${stats.totalSessions > 0 ? Math.round(stats.totalBuyins / stats.totalSessions).toLocaleString() : 0}` },
+                  { label: 'Sessions Per Player-Day', value: stats.periodPlayerDays > 0 ? (stats.totalSessions / stats.periodPlayerDays).toFixed(1) : '0.0' },
+                ].map((tile) => (
+                  <div
+                    key={tile.label}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Inspect ${tile.label} Breakdown`}
+                    onClick={() => openQuickStatDrillDown(tile.label, tile.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        openQuickStatDrillDown(tile.label, tile.value);
+                      }
+                    }}
+                    className="cmd-panel p-4 text-center cursor-pointer hover:border-[#1981EC] transition-colors"
+                  >
+                    <p className="text-2xl font-bold text-white">{tile.value}</p>
+                    <p className="text-sm text-[#BDD0E2]">{tile.label}</p>
+                  </div>
+                ))}
               </div>
 
               {/* Top Players with Sort Toggle */}
@@ -1071,6 +1134,17 @@ export default function AnalyticsPage() {
                 <ActivityTrendLine dailyData={stats.dailyData} />
               </div>
             </>
+          )}
+          {drillDown && (
+            <KpiDrillDownDialog
+              open={Boolean(drillDown)}
+              onClose={() => setDrillDown(null)}
+              title={drillDown?.title}
+              subtitle={drillDown?.subtitle}
+              value={drillDown?.value}
+              columns={drillDown?.columns}
+              rows={drillDown?.rows}
+            />
           )}
         </main>
       </div>

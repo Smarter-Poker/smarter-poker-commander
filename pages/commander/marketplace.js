@@ -28,6 +28,7 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import ReportEmptyState from '../../src/components/commander/reports/ReportEmptyState';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { busEmit } from '../../src/engine/EventBus';
@@ -1311,17 +1312,25 @@ export default function MarketplacePage() {
                 </p>
               </div>
             ) : filteredDealers.length === 0 ? (
-              <div className="cmd-panel p-8 text-center border border-[#2A4560]">
-                <Users className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
-                <p className="text-[#BDD0E2] font-semibold">
-                  {searchTerm || gameFilter !== 'all' || verifiedOnly ? 'No Dealers Match' : 'No Freelance Dealers Listed Yet'}
-                </p>
-                <p className="text-sm text-[#93A9C0] mt-1">
-                  {searchTerm || gameFilter !== 'all' || verifiedOnly
-                    ? 'Try Clearing Your Search Or Filter Chips.'
-                    : 'Dealer Listings Are Not Open Yet, So There Is Nobody To Book. Equipment Listings Work Today.'}
-                </p>
-              </div>
+              <ReportEmptyState
+                id="marketplace-dealers-empty"
+                icon={Users}
+                compact
+                title={searchTerm || gameFilter !== 'all' || verifiedOnly ? 'No Dealers Match' : 'No Freelance Dealers Listed Yet'}
+                description={searchTerm || gameFilter !== 'all' || verifiedOnly
+                  ? 'Try Clearing Your Search Or Filter Chips.'
+                  : 'Dealer Listings Are Not Open Yet, So There Is Nobody To Book. Equipment Listings Work Today.'}
+                actionLabel={searchTerm || gameFilter !== 'all' || verifiedOnly ? 'Clear Filters' : 'Browse Equipment'}
+                onAction={() => {
+                  if (searchTerm || gameFilter !== 'all' || verifiedOnly) {
+                    setSearchTerm('');
+                    setGameFilter('all');
+                    setVerifiedOnly(false);
+                  } else {
+                    setActiveTab('equipment');
+                  }
+                }}
+              />
             ) : (
               <div className="grid gap-4 md:grid-cols-2">
                 {filteredDealers.map((dealer) => (
@@ -1343,17 +1352,25 @@ export default function MarketplacePage() {
                 </p>
               </div>
             ) : filteredEquipment.length === 0 ? (
-              <div className="cmd-panel p-8 text-center border border-[#2A4560]">
-                <Package className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
-                <p className="text-[#BDD0E2] font-semibold">
-                  {searchTerm || categoryFilter !== 'all' || maxDailyRate ? 'No Equipment Matches' : 'No Equipment Listed Yet'}
-                </p>
-                <p className="text-sm text-[#93A9C0] mt-1">
-                  {searchTerm || categoryFilter !== 'all' || maxDailyRate
-                    ? 'Try Clearing Your Search Or Category Filters.'
-                    : 'No Room Has Listed Gear Yet. Use List Equipment Above To Offer Your Spare Tables, Chips, Or Cards To Other Rooms.'}
-                </p>
-              </div>
+              <ReportEmptyState
+                id="marketplace-equipment-empty"
+                icon={Package}
+                compact
+                title={searchTerm || categoryFilter !== 'all' || maxDailyRate ? 'No Equipment Matches' : 'No Equipment Listed Yet'}
+                description={searchTerm || categoryFilter !== 'all' || maxDailyRate
+                  ? 'Try Clearing Your Search Or Category Filters.'
+                  : 'No Room Has Listed Gear Yet. Use List Equipment Above To Offer Your Spare Tables, Chips, Or Cards To Other Rooms.'}
+                actionLabel={searchTerm || categoryFilter !== 'all' || maxDailyRate ? 'Clear Filters' : 'List Equipment'}
+                onAction={() => {
+                  if (searchTerm || categoryFilter !== 'all' || maxDailyRate) {
+                    setSearchTerm('');
+                    setCategoryFilter('all');
+                    setMaxDailyRate('');
+                  } else {
+                    setShowListEquipmentModal(true);
+                  }
+                }}
+              />
             ) : (
               <div className="grid gap-4 md:grid-cols-2">
                 {filteredEquipment.map((item) => (
@@ -1375,9 +1392,15 @@ export default function MarketplacePage() {
                   Dealer Booking Requests ({myBookings.length})
                 </h2>
                 {myBookings.length === 0 ? (
-                  <div className="cmd-panel p-6 text-center border border-[#2A4560]">
-                    <p className="text-sm text-[#93A9C0]">No Dealer Bookings Requested Yet.</p>
-                  </div>
+                  <ReportEmptyState
+                    id="marketplace-bookings-empty"
+                    icon={Users}
+                    compact
+                    title="No Dealer Bookings Requested Yet."
+                    description="Browse Available Freelance Dealers To Request Shift Coverage For Your Room."
+                    actionLabel="Browse Dealers"
+                    onAction={() => setActiveTab('dealers')}
+                  />
                 ) : (
                   <div className="cmd-panel border border-[#2A4560] divide-y divide-[#2A4560]">
                     {myBookings.map(booking => {
@@ -1437,9 +1460,15 @@ export default function MarketplacePage() {
                   Equipment Rental Orders ({myRentals.length})
                 </h2>
                 {myRentals.length === 0 ? (
-                  <div className="cmd-panel p-6 text-center border border-[#2A4560]">
-                    <p className="text-sm text-[#93A9C0]">No Equipment Rentals Requested Yet.</p>
-                  </div>
+                  <ReportEmptyState
+                    id="marketplace-rentals-empty"
+                    icon={Package}
+                    compact
+                    title="No Equipment Rentals Requested Yet."
+                    description="Explore Available Tables, Shufflers, And Chip Sets To Submit A Rental Request."
+                    actionLabel="Browse Equipment"
+                    onAction={() => setActiveTab('equipment')}
+                  />
                 ) : (
                   <div className="cmd-panel border border-[#2A4560] divide-y divide-[#2A4560]">
                     {myRentals.map(order => {

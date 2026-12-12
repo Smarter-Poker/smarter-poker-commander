@@ -73,6 +73,7 @@ export const EXPORT_ROLE_POLICY = Object.freeze({
   full_backup: FINANCIAL_EXPORT_ROLES,
 
   // Sensitive Tax & Regulatory Audit tier (blocks floor, supervisor, cashier, cage, dealer, brush, staff)
+  board_packet: COMPLIANCE_EXPORT_ROLES,
   tax_compliance: COMPLIANCE_EXPORT_ROLES,
   w2g: COMPLIANCE_EXPORT_ROLES,
   tax_w2g: COMPLIANCE_EXPORT_ROLES,

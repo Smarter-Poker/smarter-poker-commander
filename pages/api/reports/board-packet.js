@@ -24,6 +24,8 @@ import { normalizeCashTxPaymentMethod } from '../../../src/lib/commander/payment
 import { isCompAwardReversal } from '../../../src/lib/commander/compVoids';
 import { computeCompToRevenueRatio } from '../../../src/lib/commander/churnOutreach';
 import { buildOwnerBoardPacketHtml } from '../../../src/lib/commander/ownerBoardPacket';
+import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
+import { resolveAuthorizedGroupVenues } from '../../../src/lib/commander/groupScope';
 
 const ROW_CAP = 50000;
 const ALLOWED_RANGES = new Set(['today', 'week', 'month', 'quarter', 'custom']);
@@ -63,6 +65,88 @@ function resolvePeriodKeys(range, customStart, customEnd, timeZone, rolloverHour
   return preset ? { startKey: preset.startKey, endKey: preset.endKey, todayKey } : null;
 }
 
+async function loadPeerVenueComparison(supabase, venue, range, customStart, customEnd, now) {
+  const peerId = venue.venue_id;
+  const ctx = await fetchVenueBusinessContext(supabase, peerId);
+  const peerKeys = resolvePeriodKeys(range, customStart, customEnd, ctx.timeZone, ctx.rolloverHour, now);
+  if (!peerKeys) return null;
+  const peerWin = periodInstants(peerKeys.startKey, peerKeys.endKey, ctx.timeZone, ctx.rolloverHour);
+  if (!peerWin) return null;
+
+  const [metrics, compRead, waitlistRead, taxRead] = await Promise.all([
+    computePeriodMetrics(supabase, peerId, peerWin.start, peerWin.endInclusive),
+    readAllPages(
+      () => supabase
+        .from('commander_member_comp_log')
+        .select('id, type, amount, notes')
+        .eq('venue_id', peerId)
+        .gte('created_at', peerWin.start)
+        .lt('created_at', peerWin.end),
+      { maxRows: ROW_CAP }
+    ),
+    readAllPages(
+      () => supabase
+        .from('commander_waitlist')
+        .select('id, status')
+        .eq('venue_id', peerId)
+        .gte('created_at', peerWin.start)
+        .lt('created_at', peerWin.end),
+      { maxRows: ROW_CAP }
+    ),
+    readAllPages(
+      () => supabase
+        .from('commander_tax_events')
+        .select('id, w2g_generated')
+        .eq('venue_id', peerId)
+        .gte('event_date', peerKeys.startKey)
+        .lte('event_date', peerKeys.endKey),
+      { maxRows: ROW_CAP }
+    ),
+  ]);
+
+  const compRows = compRead.rows || [];
+  const compAwards = compRows.filter((c) => c.type === 'award' || c.type === 'auto_hourly' || !c.type);
+  const compVoids = compRows.filter((c) => isCompAwardReversal(c));
+  const compsNet = roundMoney(
+    Math.max(
+      0,
+      compAwards.reduce((s, c) => s + Math.abs(parseFloat(c.amount) || 0), 0) -
+      compVoids.reduce((s, c) => s + Math.abs(parseFloat(c.amount) || 0), 0)
+    )
+  );
+  const totalRevenue = roundMoney(metrics.revenue);
+
+  const wlRows = waitlistRead.rows || [];
+  const wlSeated = wlRows.filter((w) => w.status === 'seated').length;
+  const wlAbandoned = wlRows.filter((w) => ['no_show', 'passed', 'removed', 'cancelled'].includes(w.status)).length;
+  const wlResolved = wlSeated + wlAbandoned;
+
+  const taxRows = taxRead.rows || [];
+  const w2gPending = taxRows.filter((t) => !t.w2g_generated).length;
+
+  return {
+    venue_id: peerId,
+    venue_name: venue.name || `Venue #${peerId}`,
+    revenue: {
+      total_revenue: totalRevenue,
+      comps_net: compsNet,
+      net_after_comps: roundMoney(totalRevenue - compsNet),
+    },
+    daily_summary: {
+      total_players: Number(metrics.total_players) || 0,
+    },
+    table_utilization: {
+      table_hours: round1(metrics.table_hours),
+    },
+    waitlist: {
+      conversion_rate: wlResolved > 0 ? Math.round((wlSeated / wlResolved) * 100) : 0,
+    },
+    tax: {
+      w2g_pending: w2gPending,
+    },
+  };
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
@@ -82,6 +166,7 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Venue ID Required' });
     }
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Owner Board Packet')) return;
+    if (denyExportPermission(res, staff, 'board_packet', 'Owner Board Packet')) return;
 
     const range = typeof req.query?.range === 'string' && req.query.range.trim()
       ? req.query.range.trim().toLowerCase()
@@ -115,7 +200,10 @@ export default async function handler(req, res) {
       gamesRead,
       waitlistRead,
       taxRead,
-      ctrRead,
+      ctrPeriodRead,
+      ctrOpenAllRead,
+      dayClosesRead,
+      authorizedGroupVenues,
     ] = await Promise.all([
       supabase
         .from('poker_venues')
@@ -192,6 +280,29 @@ export default async function handler(req, res) {
           .lte('business_date', keys.endKey),
         { maxRows: ROW_CAP }
       ),
+      // All open unfiled CTRs for the venue (never clipped to report date window so overdue CTRs are never hidden)
+      readAllPages(
+        () => supabase
+          .from('commander_ctr_filings')
+          .select('id, business_date, due_date, filed_at')
+          .eq('venue_id', venueId)
+          .is('filed_at', null),
+        { maxRows: ROW_CAP }
+      ),
+      // Period day-close adjusting entries (post-lock accounting adjustments)
+      readAllPages(
+        () => supabase
+          .from('commander_day_closes')
+          .select('id, close_date, totals')
+          .eq('venue_id', venueId)
+          .gte('close_date', keys.startKey)
+          .lte('close_date', keys.endKey),
+        { maxRows: ROW_CAP }
+      ),
+      resolveAuthorizedGroupVenues(supabase, staff).catch((err) => {
+        console.warn('[reports/board-packet] Group venues lookup warning:', err?.message || err);
+        return [];
+      }),
     ]);
 
     if (venueRes.error) {
@@ -232,8 +343,26 @@ export default async function handler(req, res) {
       compsIssued: compsNet,
       cashBuyins: 0,
       timeRevenue: Number(revBreakdown.time_revenue) || 0,
+      membershipRevenue: Number(revBreakdown.membership_revenue) || 0,
       tournamentFees: Number(revBreakdown.tournament_fees) || 0,
     });
+
+    // Aggregate post-close adjusting entries from commander_day_closes for the period
+    let adjustmentsNetDelta = 0;
+    let adjustmentsCount = 0;
+    for (const dc of dayClosesRead.rows || []) {
+      const t = dc?.totals && typeof dc.totals === 'object' ? dc.totals : null;
+      if (!t) continue;
+      const list = Array.isArray(t.adjustments) ? t.adjustments : [];
+      if (t.adjustments_net_delta !== undefined && t.adjustments_net_delta !== null && Number.isFinite(Number(t.adjustments_net_delta))) {
+        adjustmentsNetDelta = roundMoney(adjustmentsNetDelta + Number(t.adjustments_net_delta));
+        adjustmentsCount += list.length > 0 ? list.length : (Number(t.adjustments_net_delta) !== 0 ? 1 : 0);
+      } else if (list.length > 0) {
+        const daySum = list.reduce((s, item) => s + (Number(item?.amount) || 0), 0);
+        adjustmentsNetDelta = roundMoney(adjustmentsNetDelta + daySum);
+        adjustmentsCount += list.length;
+      }
+    }
 
     // Table utilization per-table breakdown
     const tables = Array.isArray(tablesRes.data) ? tablesRes.data : [];
@@ -353,10 +482,54 @@ export default async function handler(req, res) {
     const w2gNetTotal = roundMoney(taxRows.reduce((s, t) => s + (Number(t.net_amount) || 0), 0));
     const w2gWithholdingTotal = roundMoney(taxRows.reduce((s, t) => s + (Number(t.withholding_amount) || 0), 0));
 
-    const ctrRows = ctrRead.rows || [];
-    const ctrFiledCount = ctrRows.filter((c) => Boolean(c.filed_at)).length;
-    const ctrOpenCount = ctrRows.length - ctrFiledCount;
-    const ctrOverdueCount = ctrRows.filter((c) => !c.filed_at && c.due_date && c.due_date < keys.todayKey).length;
+    const ctrPeriodRows = ctrPeriodRead.rows || [];
+    const ctrOpenAllRows = ctrOpenAllRead.rows || [];
+    const ctrFiledCount = ctrPeriodRows.filter((c) => Boolean(c.filed_at)).length;
+    const ctrOpenCount = ctrOpenAllRows.filter((c) => !c.filed_at).length;
+    const ctrOverdueCount = ctrOpenAllRows.filter((c) => !c.filed_at && c.due_date && c.due_date < keys.todayKey).length;
+
+    // Populate Section 6 Multi-Venue Group Comparison when manager oversees >1 authorized venue
+    let groupVenues = [];
+    if (Array.isArray(authorizedGroupVenues) && authorizedGroupVenues.length > 1) {
+      const primaryGroupRow = {
+        venue_id: venueId,
+        venue_name: venue.name || `Venue #${venueId}`,
+        revenue: {
+          total_revenue: totalRevenue,
+          comps_net: compsNet,
+          net_after_comps: roundMoney(totalRevenue - compsNet),
+        },
+        daily_summary: {
+          total_players: Number(currentMetrics.total_players) || 0,
+        },
+        table_utilization: {
+          table_hours: totalTableHours || currentMetrics.table_hours,
+        },
+        waitlist: {
+          conversion_rate: wlResolved > 0 ? Math.round((wlSeated.length / wlResolved) * 100) : 0,
+        },
+        tax: {
+          w2g_pending: w2gPending,
+        },
+      };
+
+      const peerVenues = authorizedGroupVenues.filter((gv) => Number(gv.venue_id) !== venueId);
+      const peerRows = await Promise.all(
+        peerVenues.map((gv) =>
+          loadPeerVenueComparison(supabase, gv, range, customStart, customEnd, now).catch((err) => {
+            console.warn(`[reports/board-packet] Peer venue #${gv.venue_id} summary warning:`, err?.message || err);
+            return null;
+          })
+        )
+      );
+
+      groupVenues = [primaryGroupRow, ...peerRows.filter(Boolean)].sort((a, b) => {
+        if (b.revenue.total_revenue !== a.revenue.total_revenue) {
+          return b.revenue.total_revenue - a.revenue.total_revenue;
+        }
+        return String(a.venue_name || '').localeCompare(String(b.venue_name || ''));
+      });
+    }
 
     const packetData = {
       generated_at: now.toISOString(),
@@ -403,6 +576,9 @@ export default async function handler(req, res) {
         comps_voided: compsVoided,
         comps_net: compsNet,
         net_after_comps: roundMoney(totalRevenue - compsNet),
+        adjustments_count: adjustmentsCount,
+        adjustments_net_delta: adjustmentsNetDelta,
+        adjusted_net_revenue: roundMoney(totalRevenue - compsNet + adjustmentsNetDelta),
         comp_to_revenue_pct: compRatio.comp_to_revenue_pct,
         comp_roi_status: compRatio.status,
         payment_split: paymentSplit,
@@ -441,16 +617,38 @@ export default async function handler(req, res) {
         w2g_pending_count: w2gPending,
         w2g_net_total: w2gNetTotal,
         w2g_withholding_total: w2gWithholdingTotal,
-        ctr_total_count: ctrRows.length,
+        ctr_total_count: ctrPeriodRows.length,
         ctr_filed_count: ctrFiledCount,
         ctr_open_count: ctrOpenCount,
         ctr_overdue_count: ctrOverdueCount,
       },
+      group_venues: groupVenues,
     };
 
     const html = buildOwnerBoardPacketHtml(packetData);
     const format = typeof req.query?.format === 'string' ? req.query.format.trim().toLowerCase() : 'json';
+
+    await logExportAudit(supabase, {
+      venueId,
+      staff,
+      exportType: 'board_packet',
+      format,
+      dateFrom: keys.startKey,
+      dateTo: keys.endKey,
+      rowCount: Math.max(1, groupVenues.length),
+      action: format === 'html' ? 'export_board_packet_html' : 'export_board_packet_json',
+      targetType: 'board_packet',
+      targetId: String(venueId),
+      metadata: {
+        range,
+        group_venue_count: groupVenues.length,
+        adjustments_net_delta: adjustmentsNetDelta,
+      },
+      req,
+    });
+
     if (format === 'html') {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:");
       return res.status(200).send(html);
