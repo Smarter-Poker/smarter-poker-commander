@@ -11,7 +11,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { normalizeHandRank, stripPaidTag } from '../../../src/lib/commander/handScore';
+import { normalizeHandRank, stripPaidTag, extractProofPhotoTag, attachProofPhotoTag } from '../../../src/lib/commander/handScore';
 import { publishVenueSocialEvent } from '../../../src/lib/commander/socialAutoPost';
 import { recordPromoPayout } from '../../../src/lib/commander/cageTags';
 import { resolveHighHandIntervalStart, isPaidHighHand } from '../../../src/lib/commander/highHandInterval';
@@ -20,6 +20,16 @@ import { recomputePromotionTotals } from '../../../src/lib/commander/promotionTo
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { canDo, rolesFor } from '../../../src/lib/commander/promotionRoles';
 import { announceBigWin } from '../../../src/lib/commander/bigWinTakeover';
+import {
+  beginPromoIdempotency,
+  refuseIneligiblePromoPlayer,
+  enforcePromoDualCustody,
+  validateFeltPhotoProof,
+  draftPromoW2gTaxEvent,
+  enqueuePromoPayoutSlip,
+  sendWinnerDigitalReceipt,
+  sendOptedInBigWinRoomAlerts,
+} from '../../../src/lib/commander/promotionCompliance';
 
 let _supabase = null;
 function getSupabase() {
@@ -35,12 +45,14 @@ function enrichHighHandRow(row) {
   if (!row) return null;
   const rawNotes = row.notes || '';
   const isPaid = Boolean(row.paid_at || (typeof rawNotes === 'string' && rawNotes.includes('[PAID')));
+  const proofPhotoUrl = extractProofPhotoTag(rawNotes);
   const cleanNotes = stripPaidTag(rawNotes);
   return {
     ...row,
     notes: cleanNotes,
     hand_description: stripPaidTag(row.hand_description || '') || cleanNotes || '',
     hand_cards: row.hand_cards || row.cards || null,
+    proof_photo_url: proofPhotoUrl,
     is_paid: isPaid,
   };
 }
@@ -117,6 +129,7 @@ async function getHighHand(req, res, id, staff) {
 }
 
 async function updateHighHand(req, res, id, staff) {
+  let idem = { active: false, handled: false, commit: async () => {}, fail: async () => {} };
   try {
     const { data: existing, error: getError } = await getSupabase()
       .from('commander_high_hands')
@@ -135,6 +148,7 @@ async function updateHighHand(req, res, id, staff) {
     const {
       action,
       player_id,
+      member_id,
       player_name,
       hand_description,
       hand_cards,
@@ -143,22 +157,56 @@ async function updateHighHand(req, res, id, staff) {
       table_number,
       prize_amount,
       promotion_id,
+      photo_data_url,
+      proof_photo_url,
     } = body;
+
+    if (['verify', 'pay', 'void'].includes(action)) {
+      idem = await beginPromoIdempotency(getSupabase(), req, res, {
+        venueId: existing.venue_id,
+        operation: `highhand.${action}`,
+        intent: {
+          high_hand_id: String(id),
+          action,
+          prize_amount: prize_amount ?? null,
+          promotion_id: promotion_id || existing.promotion_id || null,
+          close_period: Boolean(body.close_period),
+        },
+      });
+      if (idem.handled) return;
+    }
+
+    const photoCheck = validateFeltPhotoProof(photo_data_url ?? proof_photo_url);
+    if (!photoCheck.ok) {
+      await idem.fail();
+      return res.status(400).json({ success: false, code: 'INVALID_PROOF_PHOTO', error: photoCheck.error });
+    }
 
     let updates = {};
     let createdAward = null;
     const nowIso = new Date().toISOString();
 
     if (action === 'void') {
-      return voidHighHand(res, existing, staff, nowIso);
+      return voidHighHand(res, existing, staff, nowIso, idem);
     }
 
     if (action === 'verify') {
       if (existing.verified_at) {
+        await idem.fail();
         return res.status(400).json({ success: false, error: 'High Hand Already Verified' });
       }
       if (String(existing.status || '') === VOIDED_STATUS) {
+        await idem.fail();
         return res.status(409).json({ success: false, error: 'A Voided High Hand Cannot Be Verified' });
+      }
+      const eligibility = await refuseIneligiblePromoPlayer(getSupabase(), res, {
+        venueId: existing.venue_id,
+        memberId: member_id || null,
+        playerId: existing.player_id || player_id || null,
+      });
+      if (eligibility.refused) {
+        await idem.fail();
+        return;
       }
       updates = {
         verified_by: staff.id || null,
@@ -167,27 +215,44 @@ async function updateHighHand(req, res, id, staff) {
         verified: true,
         status: 'verified',
       };
+      if (photoCheck.url) {
+        updates.notes = attachProofPhotoTag(existing.notes || '', photoCheck.url);
+      }
       if (prize_amount !== undefined && prize_amount !== null && String(prize_amount).trim() !== '') {
         const parsedPrize = typeof prize_amount === 'boolean' || typeof prize_amount === 'object'
           ? NaN
           : Number(prize_amount);
         if (!Number.isFinite(parsedPrize) || parsedPrize < 0 || parsedPrize > 1000000) {
+          await idem.fail();
           return res.status(400).json({ success: false, error: 'Prize Amount Must Be Between 0 And 1,000,000' });
         }
         updates.prize_amount = parsedPrize;
       }
     } else if (action === 'pay') {
       if (!canDo(staff, 'highhand.pay')) {
+        await idem.fail();
         return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required To Mark High Hand Paid' });
       }
 
       const existingNotes = existing.notes || '';
       const alreadyPaid = Boolean(existing.paid_at || existingNotes.includes('[PAID'));
       if (alreadyPaid) {
+        await idem.fail();
         return res.status(400).json({ success: false, error: 'High Hand Already Marked Paid' });
       }
       if (String(existing.status || '') === VOIDED_STATUS) {
+        await idem.fail();
         return res.status(409).json({ success: false, error: 'A Voided High Hand Cannot Be Paid' });
+      }
+
+      const eligibility = await refuseIneligiblePromoPlayer(getSupabase(), res, {
+        venueId: existing.venue_id,
+        memberId: member_id || null,
+        playerId: existing.player_id || player_id || null,
+      });
+      if (eligibility.refused) {
+        await idem.fail();
+        return;
       }
 
       const targetPromoId = promotion_id || existing.promotion_id || null;
@@ -200,9 +265,13 @@ async function updateHighHand(req, res, id, staff) {
           .maybeSingle();
         if (promoErr) throw promoErr;
         if (!promoRow) {
+          await idem.fail();
           return res.status(404).json({ success: false, error: 'Promotion Not Found' });
         }
-        if (denyCrossVenue(res, staff, promoRow, 'Promotion')) return;
+        if (denyCrossVenue(res, staff, promoRow, 'Promotion')) {
+          await idem.fail();
+          return;
+        }
       } else if (existing.promotion_id) {
         const { data: promoRow, error: promoErr } = await getSupabase()
           .from('commander_promotions')
@@ -210,7 +279,40 @@ async function updateHighHand(req, res, id, staff) {
           .eq('id', existing.promotion_id)
           .maybeSingle();
         if (promoErr) throw promoErr;
-        if (promoRow && denyCrossVenue(res, staff, promoRow, 'Promotion')) return;
+        if (promoRow && denyCrossVenue(res, staff, promoRow, 'Promotion')) {
+          await idem.fail();
+          return;
+        }
+      }
+
+      const hasExplicitPrize = prize_amount !== undefined && prize_amount !== null && String(prize_amount).trim() !== '';
+      if (hasExplicitPrize) {
+        const explicitPrize = typeof prize_amount === 'boolean' || typeof prize_amount === 'object'
+          ? NaN
+          : Number(prize_amount);
+        if (!Number.isFinite(explicitPrize) || explicitPrize < 0 || explicitPrize > 1000000) {
+          await idem.fail();
+          return res.status(400).json({ success: false, error: 'Prize Amount Must Be Between 0 And 1,000,000' });
+        }
+      }
+      const finalPrize = hasExplicitPrize
+        ? Number(prize_amount)
+        : Number(existing.prize_amount || 0);
+      if (!Number.isFinite(finalPrize) || finalPrize < 0 || finalPrize > 1000000) {
+        await idem.fail();
+        return res.status(400).json({ success: false, error: 'Prize Amount Must Be Between 0 And 1,000,000' });
+      }
+
+      // Dual-Custody Second-Staff PIN Check when payout meets/exceeds venue threshold
+      const dualCustody = await enforcePromoDualCustody(getSupabase(), req, res, {
+        venueId: existing.venue_id,
+        amount: finalPrize,
+        actorStaff: staff,
+        what: 'High Hand Payout',
+      });
+      if (!dualCustody.ok) {
+        await idem.fail();
+        return;
       }
 
       // Close Period pays the interval's winner once. When a hand in this
@@ -234,6 +336,7 @@ async function updateHighHand(req, res, id, staff) {
         const { data: intervalHands, error: intervalErr } = await paidQ;
         if (intervalErr) throw intervalErr;
         if ((intervalHands || []).some(isPaidHighHand)) {
+          await idem.fail();
           return res.status(409).json({
             success: false,
             code: 'PERIOD_ALREADY_PAID',
@@ -242,22 +345,7 @@ async function updateHighHand(req, res, id, staff) {
         }
       }
 
-      const hasExplicitPrize = prize_amount !== undefined && prize_amount !== null && String(prize_amount).trim() !== '';
-      if (hasExplicitPrize) {
-        const explicitPrize = typeof prize_amount === 'boolean' || typeof prize_amount === 'object'
-          ? NaN
-          : Number(prize_amount);
-        if (!Number.isFinite(explicitPrize) || explicitPrize < 0 || explicitPrize > 1000000) {
-          return res.status(400).json({ success: false, error: 'Prize Amount Must Be Between 0 And 1,000,000' });
-        }
-      }
-      const finalPrize = hasExplicitPrize
-        ? Number(prize_amount)
-        : Number(existing.prize_amount || 0);
-      if (!Number.isFinite(finalPrize) || finalPrize < 0 || finalPrize > 1000000) {
-        return res.status(400).json({ success: false, error: 'Prize Amount Must Be Between 0 And 1,000,000' });
-      }
-
+      const resolvedProofUrl = photoCheck.url || extractProofPhotoTag(existingNotes);
       const baseUpdates = {
         verified_by: existing.verified_by || staff.id || null,
         verified_at: existing.verified_at || nowIso,
@@ -267,26 +355,40 @@ async function updateHighHand(req, res, id, staff) {
       };
 
       const paidTag = finalPrize > 0 ? `[PAID $${finalPrize}]` : '[PAID]';
-      const taggedNotes = existingNotes ? `${existingNotes} ${paidTag}` : paidTag;
+      const notesWithProof = photoCheck.url
+        ? attachProofPhotoTag(existingNotes, photoCheck.url)
+        : existingNotes;
+      const taggedNotes = notesWithProof ? `${notesWithProof} ${paidTag}` : paidTag;
 
-      // Atomic optimistic transition on notes (handles SQL NULL cleanly to prevent concurrent double-payout)
+      // Atomic optimistic transition (avoids HTTP 414 on large data-URI notes)
       let paidQuery = getSupabase()
         .from('commander_high_hands')
         .update({ ...baseUpdates, notes: taggedNotes, updated_at: nowIso })
         .eq('id', id)
-        .eq('venue_id', existing.venue_id);
+        .eq('venue_id', existing.venue_id)
+        .neq('status', 'paid');
       if (existing.notes === null || existing.notes === undefined) {
         paidQuery = paidQuery.is('notes', null);
-      } else {
+      } else if (String(existing.notes).length <= 1024) {
         paidQuery = paidQuery.eq('notes', existing.notes);
+      } else if (existing.updated_at) {
+        paidQuery = paidQuery.eq('updated_at', existing.updated_at);
       }
       const { data: finalRow, error: paidErr } = await paidQuery
         .select('*')
         .maybeSingle();
       if (paidErr) throw paidErr;
       if (!finalRow) {
+        await idem.fail();
         return res.status(409).json({ success: false, error: 'High Hand Already Marked Paid' });
       }
+
+      const awardMetadata = {
+        high_hand_id: existing.id,
+        ...(member_id ? { member_id } : {}),
+        ...(resolvedProofUrl ? { proof_photo_url: resolvedProofUrl } : {}),
+        ...(dualCustody.approver ? { dual_custody: dualCustody.approver } : {}),
+      };
 
       // Log linked payout in commander_promotion_awards if a promotion_id is known (deduped by High Hand ID)
       if (targetPromoId) {
@@ -312,6 +414,8 @@ async function updateHighHand(req, res, id, staff) {
               award_type: 'high_hand',
               prize_value: Number.isFinite(finalPrize) && finalPrize > 0 ? finalPrize : 0,
               prize_description: stripPaidTag(existingNotes) || 'High Hand Winner',
+              game_details: resolvedProofUrl ? { proof_photo_url: resolvedProofUrl } : null,
+              metadata: awardMetadata,
               status: 'paid',
               approved_by: staff.id || null,
               approved_at: nowIso,
@@ -343,6 +447,59 @@ async function updateHighHand(req, res, id, staff) {
       });
 
       const enriched = enrichHighHandRow({ ...finalRow, paid_at: finalRow?.paid_at || nowIso });
+
+      // Auto-draft W-2G when payout meets/exceeds annual minimum reporting amount
+      const w2gDraft = await draftPromoW2gTaxEvent(getSupabase(), {
+        venueId: existing.venue_id,
+        eventType: 'high_hand',
+        amount: finalPrize,
+        playerId: existing.player_id || null,
+        memberId: member_id || null,
+        playerName: enriched.player_name || existing.player_name || 'Winner',
+        sourceKey: `high-hand:${existing.id}`,
+        description: enriched.hand_description || 'High Hand Winner',
+        paidAt: nowIso,
+      });
+
+      // Queue thermal payout slip, digital winner receipt, and opted-in big-win alerts (non-blocking)
+      const [printJob, winnerReceipt, roomAlert] = await Promise.all([
+        enqueuePromoPayoutSlip(getSupabase(), {
+          venueId: existing.venue_id,
+          kind: 'high_hand',
+          winnerName: enriched.player_name || existing.player_name || 'Winner',
+          amount: finalPrize,
+          promotionName: 'High Hand Promotion',
+          tableNumber: enriched.table_number || existing.table_number || null,
+          handDescription: enriched.hand_description || '',
+          paidAt: nowIso,
+          paidBy: staff.display_name || staff.name || 'Manager',
+          paidById: staff.id || null,
+          dualCustodyApprover: dualCustody.approver,
+          w2gRequired: Boolean(w2gDraft.reportable),
+          referenceId: `HH-${String(existing.id).slice(0, 8)}`,
+        }),
+        sendWinnerDigitalReceipt(getSupabase(), {
+          venueId: existing.venue_id,
+          playerId: existing.player_id || null,
+          memberId: member_id || null,
+          winnerName: enriched.player_name || existing.player_name || 'Winner',
+          kind: 'high_hand',
+          amount: finalPrize,
+          promotionName: 'High Hand Promotion',
+          referenceId: String(existing.id),
+          paidAt: nowIso,
+        }),
+        sendOptedInBigWinRoomAlerts(getSupabase(), {
+          venueId: existing.venue_id,
+          winnerUserId: eligibility.verdict?.resolved_user_id || existing.player_id || null,
+          winnerName: enriched.player_name || existing.player_name || '',
+          kind: 'high_hand',
+          amount: finalPrize,
+          promotionName: 'High Hand Promotion',
+          referenceId: String(existing.id),
+        }),
+      ]);
+
       // Non-blocking PII-redacted social feed auto-publish
       let socialPost = null;
       try {
@@ -374,16 +531,35 @@ async function updateHighHand(req, res, id, staff) {
         })
         : null;
 
-      return res.status(200).json({
+      const responsePayload = {
         success: true,
         high_hand: enriched,
         tv_takeover: tvTakeover,
         award: createdAward,
         social_post: socialPost,
         cage_recorded: cagePayout.recorded || cagePayout.duplicate,
-        data: { high_hand: enriched, award: createdAward, social_post: socialPost, cage_recorded: cagePayout.recorded || cagePayout.duplicate },
+        dual_custody: dualCustody.approver,
+        w2g_event: w2gDraft.event,
+        w2g_reportable: Boolean(w2gDraft.reportable),
+        print_job_id: printJob?.id || null,
+        winner_receipt: winnerReceipt,
+        room_alert: roomAlert,
+        data: {
+          high_hand: enriched,
+          award: createdAward,
+          social_post: socialPost,
+          cage_recorded: cagePayout.recorded || cagePayout.duplicate,
+          dual_custody: dualCustody.approver,
+          w2g_event: w2gDraft.event,
+          w2g_reportable: Boolean(w2gDraft.reportable),
+          print_job_id: printJob?.id || null,
+          winner_receipt: winnerReceipt,
+          room_alert: roomAlert,
+        },
         message: 'High Hand Marked Paid',
-      });
+      };
+      await idem.commit(200, responsePayload);
+      return res.status(200).json(responsePayload);
     } else {
       // 2026-12-10 route audit (CMD-I): a plain edit could rewrite the
       // winner, the prize or the notes of a hand already paid, and the notes
@@ -395,7 +571,12 @@ async function updateHighHand(req, res, id, staff) {
       }
       if (player_id !== undefined) updates.player_id = player_id;
       if (player_name !== undefined) updates.player_name = player_name;
-      if (hand_description !== undefined) updates.notes = hand_description;
+      if (hand_description !== undefined) {
+        const keptPhoto = photoCheck.url || extractProofPhotoTag(existingNotesText);
+        updates.notes = keptPhoto ? attachProofPhotoTag(hand_description, keptPhoto) : hand_description;
+      } else if (photoCheck.url) {
+        updates.notes = attachProofPhotoTag(existingNotesText, photoCheck.url);
+      }
       if (hand_cards !== undefined) updates.cards = hand_cards;
       if (board_cards !== undefined) updates.board_cards = board_cards;
       if (hand_rank !== undefined) {
@@ -420,6 +601,7 @@ async function updateHighHand(req, res, id, staff) {
     }
 
     if (Object.keys(updates).length === 0) {
+      await idem.fail();
       return res.status(400).json({ success: false, error: 'No Updates Provided' });
     }
 
@@ -433,12 +615,15 @@ async function updateHighHand(req, res, id, staff) {
     if (error) throw error;
 
     const enriched = enrichHighHandRow(highHand);
-    return res.status(200).json({
+    const okPayload = {
       success: true,
       high_hand: enriched,
       data: { high_hand: enriched },
-    });
+    };
+    await idem.commit(200, okPayload);
+    return res.status(200).json(okPayload);
   } catch (error) {
+    await idem.fail().catch(() => {});
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Update high hand error:', error);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
@@ -461,17 +646,21 @@ async function updateHighHand(req, res, id, staff) {
  */
 const VOIDED_STATUS = 'rejected';
 
-async function voidHighHand(res, existing, staff, nowIso) {
+async function voidHighHand(res, existing, staff, nowIso, idem = { commit: async () => {}, fail: async () => {} }) {
   if (!canDo(staff, 'highhand.void')) {
+    await idem.fail();
     return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required To Void A High Hand' });
   }
   if (isPaidHighHand(existing)) {
+    await idem.fail();
     return res.status(409).json({ success: false, error: 'A Paid High Hand Cannot Be Voided' });
   }
   if (String(existing.status || '') === VOIDED_STATUS) {
+    await idem.fail();
     return res.status(400).json({ success: false, error: 'High Hand Already Voided' });
   }
   if (!existing.verified_at) {
+    await idem.fail();
     return res.status(400).json({ success: false, error: 'Only A Verified High Hand Is Voided. Delete An Unverified One.' });
   }
 
@@ -486,21 +675,30 @@ async function voidHighHand(res, existing, staff, nowIso) {
     })
     .eq('id', existing.id)
     .eq('venue_id', existing.venue_id);
-  write = existing.notes === null || existing.notes === undefined ? write.is('notes', null) : write.eq('notes', existing.notes);
+  if (existing.notes === null || existing.notes === undefined) {
+    write = write.is('notes', null);
+  } else if (String(existing.notes).length <= 1024) {
+    write = write.eq('notes', existing.notes);
+  } else if (existing.updated_at) {
+    write = write.eq('updated_at', existing.updated_at);
+  }
   write = existing.status === null || existing.status === undefined ? write.is('status', null) : write.eq('status', existing.status);
   const { data: rows, error } = await write.select('*');
   if (error) throw error;
   const row = Array.isArray(rows) ? rows[0] : rows;
   if (!row) {
+    await idem.fail();
     return res.status(409).json({ success: false, error: 'High Hand Changed While Voiding. Refresh And Try Again.' });
   }
   const enriched = enrichHighHandRow(row);
-  return res.status(200).json({
+  const voidPayload = {
     success: true,
     high_hand: enriched,
     data: { high_hand: enriched },
     message: 'High Hand Voided',
-  });
+  };
+  await idem.commit(200, voidPayload);
+  return res.status(200).json(voidPayload);
 }
 
 async function deleteHighHand(req, res, id, staff) {

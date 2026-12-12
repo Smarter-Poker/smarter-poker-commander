@@ -85,18 +85,18 @@ describe('1. TV leaderboard prize place line', () => {
   });
 });
 
-describe('2. Drawings: Pay Winner for roles the award route refuses', () => {
-  it('the award route still pays for owner and manager only', () => {
-    // Since 2026-12-11 the rule is read from promotionRoles.js (award.pay = owner, manager).
+describe('2. Drawings: Pay Winner matches server role matrix', () => {
+  it('the award route pays for owner, manager, and admin', () => {
     expect(read('pages/api/promotions/[id]/awards/[awardId].js')).toContain('award.${action}');
-    expect(rolesFor('award.pay')).toEqual(['owner', 'manager']);
+    expect(rolesFor('award.pay')).toEqual(['owner', 'manager', 'admin']);
+    expect(rolesFor('drawing.pay')).toEqual(['owner', 'manager', 'admin']);
   });
 
-  it('the panel takes canPay and disables Pay Winner with the reason', () => {
+  it('the panel takes canPay and disables Pay Winner with the reason from promotionRoles', () => {
     const panel = read('src/components/commander/promotions/DrawingPanel.jsx');
     expect(panel).toContain('canPay = false');
     expect(panel).toContain('disabled={!!busy || !canPay}');
-    expect(panel).toContain('An Owner Or Manager Pays The Winner');
+    expect(panel).toContain("reasonFor('drawing.pay')");
     const page = read('pages/commander/promotions.js');
     expect(page).toContain("canPay={canDo(staff, 'drawing.pay')}");
     // Draw Winner: the drawing route draws for owner, manager and admin.
@@ -391,8 +391,15 @@ describe('10. Void Hand: a verified hand that is not paid', () => {
 describe('payout controls follow the server roles (follow-up)', () => {
   const { readFileSync } = require('node:fs');
   const { resolve } = require('node:path');
-  // The page and its tab components (split 2026-12-11).
-  const page = ['pages/commander/promotions.js', 'src/components/commander/promotions/tabs/PromotionsTab.jsx', 'src/components/commander/promotions/tabs/HighHandsTab.jsx', 'src/components/commander/promotions/tabs/PromoCodesTab.jsx', 'src/components/commander/promotions/tabs/AnalyticsTab.jsx'].map((p) => readFileSync(resolve(__dirname, '../..', p), 'utf8')).join('\n');
+  // The page, its tab components, and extracted awards modal.
+  const page = [
+    'pages/commander/promotions.js',
+    'src/components/commander/promotions/PromotionAwardsModal.jsx',
+    'src/components/commander/promotions/tabs/PromotionsTab.jsx',
+    'src/components/commander/promotions/tabs/HighHandsTab.jsx',
+    'src/components/commander/promotions/tabs/PromoCodesTab.jsx',
+    'src/components/commander/promotions/tabs/AnalyticsTab.jsx',
+  ].map((p) => readFileSync(resolve(__dirname, '../..', p), 'utf8')).join('\n');
 
   it('disables Record Award, Approve, Mark Paid and Void for roles the award routes refuse', () => {
     expect(page).toContain("const canPayPromotions = canDo(staff, 'award.pay');");

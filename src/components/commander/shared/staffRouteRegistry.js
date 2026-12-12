@@ -94,6 +94,14 @@ export const SATIN_DIALOG_IDS = {
   'stream-configure': 'src/components/commander/streaming/StreamConfigureModal.jsx',
   'churn-winback-offer': 'src/components/commander/churn/WinBackOfferDialog.jsx',
   'add-member-modal': 'src/components/commander/members/AddMemberModal.jsx',
+  'promo-dual-custody': 'src/components/commander/promotions/PromoDualCustodyModal.jsx',
+  'promo-felt-photo-lightbox': 'src/components/commander/promotions/FeltPhotoLightboxModal.jsx',
+  'promo-compliance-settings': 'src/components/commander/promotions/PromotionComplianceSettingsModal.jsx',
+  'promo-record-high-hand': 'src/components/commander/promotions/RecordHighHandModal.jsx',
+  'promo-jackpot-payout': 'src/components/commander/promotions/JackpotPayoutModal.jsx',
+  'promo-awards-modal': 'src/components/commander/promotions/PromotionAwardsModal.jsx',
+  'promo-splash-pot': 'src/components/commander/promotions/PromoQuickModals.jsx',
+  'promo-edit-code': 'src/components/commander/promotions/PromoQuickModals.jsx',
 };
 
 /**

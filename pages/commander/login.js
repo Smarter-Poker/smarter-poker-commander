@@ -39,6 +39,7 @@ import {
 } from '../../src/lib/commander/staffSession';
 import { reportLoginFailure } from '../../src/lib/authFlowMonitor';
 import { dashboardBridgeQuery, restoreDashboardCategory } from '../../src/lib/commander/dashboardReturn';
+import { extractSafeRedirectParam, safeAllowedOriginUrl, safeRedirectPath } from '../../src/lib/commander/safeRedirectPath';
 import { staleStaffSessionRejected } from '../../src/lib/commander/staleStaffSession';
 import CommanderEntryShell from '../../src/components/commander/auth/CommanderEntryShell';
 import entryStyles from '../../src/components/commander/auth/CommanderEntryShell.module.css';
@@ -107,6 +108,17 @@ export default function CommanderLogin() {
    * (the specific reason is already in `error`).
    */
   const completeLogin = useCallback(async (user, accessToken, remember = true) => {
+    // If another operator was previously signed in on this terminal, wipe
+    // their cached cage/player/EIN/IndexedDB/SW state before switching sessions.
+    const previousStaff = readStaffSession();
+    if (
+      previousStaff &&
+      ((previousStaff.user_id && String(previousStaff.user_id) !== String(user?.id || '')) ||
+        (!previousStaff.user_id && previousStaff.id))
+    ) {
+      const { purgeSensitiveOperatorState } = await import('../../src/lib/commanderLogout');
+      await purgeSensitiveOperatorState({ preserveReturnUrl: true });
+    }
     const result = await loginWithDeviceClub(user, options => completeCommanderLogin(user, accessToken, { ...options, remember }), remember);
     if (result === true) return true;
     reportLoginFailure('login', result?.error || 'completion failed', { status: result?.status });
@@ -167,10 +179,15 @@ export default function CommanderLogin() {
       credentials: 'include',
     });
     const ssoData = await ssoRes.json().catch(() => ({}));
-    if (!ssoRes.ok || !ssoData.url) {
+    const safeSsoUrl = safeAllowedOriginUrl(
+      ssoData.url,
+      typeof window !== 'undefined' ? [window.location.origin] : [],
+      null
+    );
+    if (!ssoRes.ok || !safeSsoUrl) {
       throw new Error(ssoData.error || 'SSO Failed. Please Sign In With Your Email And Password Below.');
     }
-    window.location.href = ssoData.url;
+    window.location.href = safeSsoUrl;
     return true;
   }, []);
 
@@ -180,6 +197,15 @@ export default function CommanderLogin() {
     // running before isReady could miss the expired branch, redirect to the
     // dashboard with the stale staff session, and re-enter the bounce loop.
     if (!router.isReady) return;
+    // Validate any explicit ?next= / ?redirect= / ?returnTo= query parameter
+    // strictly before stashing it; unsafe or external targets are dropped.
+    const explicitReturn = extractSafeRedirectParam(router.query, null, {
+      allowedPrefixes: ['/commander'],
+      disallowPrefixes: ['/commander/login'],
+    });
+    if (explicitReturn) {
+      try { sessionStorage.setItem('commander_return_url', explicitReturn); } catch { /* Storage may be unavailable. */ }
+    }
     restoreDashboardCategory(window.sessionStorage, document.referrer, window.location.origin);
     // Show a manual reset button if stuck for > 4s
     const stuckTimeout = setTimeout(() => setShowReset(true), 4000);
@@ -285,7 +311,10 @@ export default function CommanderLogin() {
           // Supabase user - a different account signed in on the same device
           // must get its own session, not the previous owner's venue.
           if (isStaffSessionHealthy() && readStaffSession()?.user_id === session.user.id && !readDeviceClubPreference(session.user.id)) {
-            window.location.href = consumeReturnUrl();
+            window.location.href = safeRedirectPath(consumeReturnUrl(), '/commander/dashboard', {
+              allowedPrefixes: ['/commander'],
+              disallowPrefixes: ['/commander/login'],
+            });
             return;
           }
           const ok = await completeLogin(session.user, session.access_token).catch(() => false);
@@ -299,7 +328,10 @@ export default function CommanderLogin() {
         if (refreshed?.user) {
           stopTimers();
           if (isStaffSessionHealthy() && readStaffSession()?.user_id === refreshed.user.id && !readDeviceClubPreference(refreshed.user.id)) {
-            window.location.href = consumeReturnUrl();
+            window.location.href = safeRedirectPath(consumeReturnUrl(), '/commander/dashboard', {
+              allowedPrefixes: ['/commander'],
+              disallowPrefixes: ['/commander/login'],
+            });
             return;
           }
           const ok = await completeLogin(refreshed.user, refreshed.access_token).catch(() => false);
