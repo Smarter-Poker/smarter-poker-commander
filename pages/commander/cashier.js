@@ -36,8 +36,9 @@ import { supabase } from '../../src/lib/supabase';
 import useDebounce from '../../src/hooks/useDebounce';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import { resilientWrite, createIdempotencyKey } from '../../src/lib/commander/resilientWrite';
 import { extractErrorMessage as apiMessage, apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
+
+const loadResilientWrite = () => import('../../src/lib/commander/resilientWrite');
 
 const loadCashierUtils = () => import('../../src/components/commander/cashier/cashierUtils');
 const loadCashierDeviceActions = () => import('../../src/components/commander/cashier/cashierDeviceActions');
@@ -865,6 +866,7 @@ export default function Cashier() {
     setActionLoading(true);
     try {
       const playerName = selectedPlayer?.player_name || 'Walk-Up';
+      const { resilientWrite } = await loadResilientWrite();
       const wr = await resilientWrite(
         '/api/commander/cashier',
         {
@@ -944,6 +946,7 @@ export default function Cashier() {
     }
     setActionLoading(true);
     try {
+      const { createIdempotencyKey } = await loadResilientWrite();
       const res = await commanderFetch('/api/commander/cashier', {
         method: 'POST',
         // One key per submitted operation: a retry of this request is one row.

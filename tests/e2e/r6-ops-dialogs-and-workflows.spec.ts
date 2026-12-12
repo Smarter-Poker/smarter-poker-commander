@@ -593,7 +593,12 @@ async function installR6Fixtures(page: Page, baseURL: string | undefined) {
     }
 
     if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
-    if (url.origin !== origin) return route.abort('blockedbyclient');
+    if (url.origin !== origin) {
+      if (req.resourceType() === 'stylesheet' || req.resourceType() === 'font') {
+        return route.fulfill({ status: 200, headers, contentType: 'text/css', body: '' });
+      }
+      return route.fulfill({ headers, json: [] });
+    }
     return route.continue();
   });
 }
