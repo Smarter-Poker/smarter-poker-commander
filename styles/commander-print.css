@@ -47,18 +47,23 @@
     }
 
     /* Hairlines stay as grey rules so tables and boxes keep their shape. */
-    .cmd-sd :is(table, th, td, hr, [class*="border"]) {
+    .cmd-sd :is(table, th, td, hr, [class*="border"], .cmd-satin-input, .cmd-satin-panel, .cmd-satin-error, .cmd-satin-empty) {
       border-color: #999 !important;
     }
 
     /* Screen chrome never belongs on paper: the image masthead, the global
        header, the phone navigation, the floating Power Host toolbar (Quick
-       Jump, rulebook, shortcuts) and the help key with its panel. */
+       Jump, rulebook, shortcuts), offline banners, modal scrims, drawers and
+       the help key with its panel. */
     .cmd-sd-header-wrap,
     [data-cobalt-global-header],
     [data-artwork="approved-global-header"],
     [aria-label="Mobile Commander Navigation"],
     [data-power-host],
+    [data-offline-banner],
+    .cmd-satin-scrim,
+    .standalone-approved-menu,
+    .standalone-approved-menu-backdrop,
     [data-page-help] {
       display: none !important;
     }
