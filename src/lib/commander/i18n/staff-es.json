@@ -12768,5 +12768,7 @@
   "Connected: {{1}} - Ready To Scan IDs": "Conectado: {{1}} - Listo Para Escanear Identificaciones",
   "ID Scanner Connected": "Escáner De Identificación Conectado",
   "{{1}} Connected ({{2}} Baud) - Click For Scanner Controls": "{{1}} Conectado ({{2}} Baudios) - Haz Clic Para Controles Del Escáner",
-  "Scanner Ready": "Escáner Listo"
+  "Scanner Ready": "Escáner Listo",
+  "Scanning Flatbed": "Escaneando Cama Plana",
+  "Scan Flatbed": "Escanear Cama Plana"
 }
