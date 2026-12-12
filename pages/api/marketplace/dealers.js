@@ -12,6 +12,9 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { SEED_DEALER_LISTING_IDS, notInList } from '../../../src/lib/commander/marketplaceSeed';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { denyUnlessRole } from '../../../src/lib/commander/roleGuard';
+
+const MARKETPLACE_DEALER_WRITE_ROLES = ['owner', 'manager', 'floor', 'gm', 'admin', 'dualrate'];
 
 let _supabase = null;
 function getSupabase() {
@@ -45,10 +48,12 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
+      if (denyUnlessRole(res, staff, MARKETPLACE_DEALER_WRITE_ROLES, 'Registering A Marketplace Dealer')) return;
       return registerDealer(req, res, staff);
     }
 
     if (req.method === 'PATCH') {
+      if (denyUnlessRole(res, staff, MARKETPLACE_DEALER_WRITE_ROLES, 'Updating A Dealer Booking')) return;
       return updateVenueBooking(req, res, staff);
     }
 

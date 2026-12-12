@@ -21,6 +21,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { notifyAlternates } from '../../../../src/lib/commander/alternateNotifications';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -46,6 +47,7 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    if (denyNonDirector(res, staff)) return;
 
     const { id: tournamentId } = req.query;
 

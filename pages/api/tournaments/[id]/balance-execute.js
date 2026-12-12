@@ -12,6 +12,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { runInBatches } from '../../../../src/lib/commander/batchAsync';
 
 let _supabase = null;
 function getSupabase() {
@@ -189,23 +190,20 @@ export default async function handler(req, res) {
         }
       }
 
-      for (const move of moves) {
+      const moveOutcomes = await runInBatches(moves, 10, async (move) => {
         if (!move.entry_id || move.to_table === undefined || move.to_seat === undefined) {
-          errors.push({ entry_id: move.entry_id, error: 'Missing to_table Or to_seat' });
-          continue;
+          return { ok: false, error: { entry_id: move.entry_id, error: 'Missing to_table Or to_seat' } };
         }
 
         const entry = movingById.get(String(move.entry_id));
         if (!entry) {
-          errors.push({ entry_id: move.entry_id, error: 'Entry Not Found' });
-          continue;
+          return { ok: false, error: { entry_id: move.entry_id, error: 'Entry Not Found' } };
         }
         // Only live players holding a seat can be balanced. Matches
         // balance-suggest.js (LIVE_SEAT_STATUSES: 'registered', 'seated', 'active')
         // so pre-start or newly-registered seated players are accepted cleanly.
         if (!LIVE_SEAT_STATUSES.includes(entry.status)) {
-          errors.push({ entry_id: move.entry_id, error: `Player Is Not Active (Status: ${entry.status})` });
-          continue;
+          return { ok: false, error: { entry_id: move.entry_id, error: `Player Is Not Active (Status: ${entry.status})` } };
         }
 
         const { error: uErr } = await getSupabase()
@@ -229,23 +227,34 @@ export default async function handler(req, res) {
           // legitimate and the floor still wants them applied.
           // uq_commander_entries_live_seat rejects a destination chair that was
           // filled after the pre-flight conflict read above.
-          errors.push(rowConflict(uErr, {
-            entryId: move.entry_id,
-            playerName: entry.player_name,
-            tableNumber: move.to_table,
-            seatNumber: move.to_seat,
-            action: 'Table Balance'
-          }));
-        } else {
-          results.push({
+          return {
+            ok: false,
+            error: rowConflict(uErr, {
+              entryId: move.entry_id,
+              playerName: entry.player_name,
+              tableNumber: move.to_table,
+              seatNumber: move.to_seat,
+              action: 'Table Balance'
+            })
+          };
+        }
+
+        return {
+          ok: true,
+          result: {
             entry_id: move.entry_id,
             player_name: entry.player_name,
             from_table: entry.table_number,
             from_seat: entry.seat_number,
             to_table: move.to_table,
             to_seat: move.to_seat
-          });
-        }
+          }
+        };
+      });
+
+      for (const outcome of moveOutcomes) {
+        if (outcome.ok) results.push(outcome.result);
+        else errors.push(outcome.error);
       }
 
       const collided = countCollisions(errors);

@@ -19,6 +19,7 @@ import { isUniqueViolation, conflictError } from '../../../../../../src/lib/comm
 import { reverseKnockoutBounty } from '../../../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
+import { denyNonDirector } from '../../../../../../src/lib/commander/tournamentRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -43,6 +44,7 @@ export default async function handler(req, res) {
     if (!applyRateLimit(req, res, LIMITS.write)) return;
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    if (denyNonDirector(res, staff)) return;
 
     const { id: tournamentId, entryId } = req.query;
     const force = req.body?.force === true;
