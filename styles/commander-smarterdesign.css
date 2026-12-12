@@ -11,8 +11,16 @@
   /* Light strikes the top lip; the lower face rolls into navy and a cast shadow. */
   --sd-grain: url("./materials/satin-weave.webp");
   --sd-navy: var(--sd-grain), radial-gradient(ellipse at 16% -32%, #638bb5a6, transparent 61%), radial-gradient(ellipse at 85% 115%, #234c7138, transparent 56%), linear-gradient(154deg, #1e3854, #11263c 36%, #071627 72%, #030d19);
-  --sd-control: linear-gradient(105deg, #6999c321, transparent 48%, #010a133b), linear-gradient(178deg, #6188ac 0%, #294866 7%, #192e46 29%, #0a192c 55%, #050e1b 80%, #10243b 95%, #284967);
-  --sd-cobalt: linear-gradient(115deg, #269bff24, transparent 40%, #00123c28), linear-gradient(178deg, #8bd5ff 0%, #168eff 7%, #0267f0 27%, #003cae 53%, #012063 82%, #073699 95%, #297bfa);
+  /* Keys match the Members reference pixel for pixel: light strikes the top
+     lip and fades into a deep face, and a second, softer light rises above
+     the bottom lip. The face itself never fades from light to dark. */
+  --sd-key-light: linear-gradient(180deg, #ffffff26 0, #ffffff0d 24%, #ffffff00 42%, #ffffff00 72%, #ffffff0a 88%, #ffffff1a 97%, #00000026 100%);
+  /* Sampled from the approved Tables "Add Table" key. --sd-blue is its face
+     colour and replaces every baby blue in Commander. */
+  --sd-blue: #2d53d3;
+  --sd-cobalt: linear-gradient(180deg, #3b71e5 0%, #3769e2 7%, #345ddf 14%, #305ad9 21%, #2d53d3 28%, #294dc6 35%, #1f3a9e 48%, #192d85 57%, #162770 67%, #121d5d 77%, #101d51 82%, #142260 88%, #16276b 94%, #1a2c78 100%);
+  --sd-control: linear-gradient(180deg, #3c455f 0%, #2d354e 14%, #252d41 24%, #191f2c 38%, #10141e 50%, #0f141c 72%, #151925 82%, #1a1e2e 90%, #282d3f 96%, #181d2c 100%);
+  --sd-danger-key: linear-gradient(180deg, #b04a58 0%, #93323f 14%, #7a2734 24%, #5a1822 38%, #3d0f17 55%, #3a0e16 70%, #4a141e 82%, #5a1c27 90%, #7a2c38 96%, #4a1620 100%);
   --sd-panel-depth: inset 0 1px 0 #c8e5f9b8, inset 1px 0 1px #7097b7a8, inset -1px -1px 1px #020812, inset 0 -3px 4px #010913a8, 0 2px 0 #020813, 0 5px 9px #000c;
   --sd-key-depth: inset 0 1px 0 #cae7ffe0, inset 1px 0 1px #81a3bfaa, inset -1px -2px 2px #020914d4, 0 2px 0 #01050d, 0 4px 6px #000c;
   --sd-row-depth: inset 0 1px 0 #a0c4e166, inset 0 -1px 0 #010814, 0 2px 2px #01060dc9;
@@ -21,11 +29,23 @@
 }
 
 html, body { background-color: var(--sd-ink); }
-body.cmd-sd {
-  background:
-    radial-gradient(ellipse at 50% -10%, #12304f 0, transparent 55%),
-    var(--sd-ink);
-  background-attachment: fixed;
+/* The top glow stays put while the page scrolls, as it always has, but on its
+   own fixed layer instead of `background-attachment: fixed`. A fixed body
+   background makes Chromium repaint the whole page on every wheel-scroll
+   frame; at 5x CPU on a 768x1024 tablet the median was 57% long frames on
+   Members and 29% on Tables, and with this layer 6% and 10%
+   (tests/e2e/tablet-scroll.spec.ts, docs/changelog/2026-12-11-lane-h-device-a11y-weight.md).
+   The canvas (html) carries the ink; the body is clear so the layer shows. */
+body.cmd-sd { background: transparent; }
+@media screen {
+  body.cmd-sd::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: radial-gradient(ellipse at 50% -10%, #12304f 0, transparent 55%);
+  }
 }
 
 /* ── Type ────────────────────────────────────────────────────────────── */
@@ -247,7 +267,7 @@ body.cmd-sd {
     .inset-0, [class*="rounded-full"], [role="switch"], [role="checkbox"],
     [style*="background-image"], :has(> picture), :has(> img)
   )) {
-    background-image: linear-gradient(172deg, #9cc7ef30, #405e8112 35%, #020a174d 83%, #2c4b6629);
+    background-image: var(--sd-key-light);
     box-shadow: var(--sd-key-depth);
     border-radius: 6px;
   }

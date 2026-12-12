@@ -51,7 +51,8 @@ describe('Bad Beat Jackpot payout split', () => {
 });
 
 describe('Promotions page load failures and bulk actions', () => {
-  const page = read('pages/commander/promotions.js');
+  // The page and its tab components (split 2026-12-11).
+  const page = ['pages/commander/promotions.js', 'src/components/commander/promotions/tabs/PromotionsTab.jsx', 'src/components/commander/promotions/tabs/HighHandsTab.jsx', 'src/components/commander/promotions/tabs/PromoCodesTab.jsx', 'src/components/commander/promotions/tabs/AnalyticsTab.jsx'].map(read).join('\n');
 
   it('an awards list that failed to load is an error, not "No Awards Recorded Yet"', () => {
     expect(page).toContain("setAwardsError(error?.message || 'Could Not Load Awards')");

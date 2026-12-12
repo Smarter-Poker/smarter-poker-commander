@@ -616,9 +616,15 @@ export default function CommanderTournamentsPage() {
                 const remainingCount = t.players_remaining ?? t.current_entries ?? 0;
                 const { isBba, startingBB } = getStructureBadges(t);
 
+                // The card is a pointer shortcut to the Director, not a button:
+                // it holds its own keys (Save As Template, Open In Director,
+                // Clone, Event Readiness), and a button may not contain
+                // buttons (axe nested-interactive, 2026-12-11). Keyboard and
+                // screen reader users open the Director with its own key.
                 return (
-                  <button
+                  <div
                     key={t.id}
+                    data-tournament-card=""
                     onClick={() => router.push(`/commander/td/${t.id}`)}
                     style={{
                       ...S.panel,
@@ -764,7 +770,7 @@ export default function CommanderTournamentsPage() {
                         <span style={{ fontSize: 12, color: '#22D3EE', fontWeight: 700 }}>${t.guaranteed_pool.toLocaleString()} GTD</span>
                       </div>
                     )}
-                  </button>
+                  </div>
                 );
               })}
 

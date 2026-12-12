@@ -13,6 +13,7 @@ import { isValidTimeZone } from '../../src/lib/commander/businessDate';
 import { clearVenueTimeZoneCache, clearVenueRolloverCache } from '../../src/lib/commander/venueTimeZone';
 import { normalizeDualApprovalThresholds } from '../../src/lib/commander/auditChain';
 import { emailConfigured } from '../../src/lib/commander/emailSender';
+import { normalizeScheduledReports } from '../../src/lib/commander/scheduledReportsConfig';
 import { logAction, AuditActions } from '../../src/lib/commander/audit';
 import { hasRole, MANAGER_ROLES, WAITLIST_ROLES } from '../../src/lib/commander/roleGuard';
 import { recordStaffAction } from '../../src/lib/commander/staffAudit';
@@ -112,6 +113,7 @@ const EXTENDED_CONFIG_KEYS = [
   'sponsor_slides',
   'owner_email_reports_enabled',
   'owner_report_emails',
+  'scheduled_reports',
   // Needs Attention alert switches; a switch never saved is ON.
   'floor_alert_push_due',
   'floor_alert_tablets',
@@ -306,6 +308,7 @@ function hydrateExtendedSettings(row) {
     floor_alert_clocks: ext.floor_alert_clocks !== false,
     urgent_call_phone_alerts: ext.urgent_call_phone_alerts !== false,
     owner_report_emails: Array.isArray(ext.owner_report_emails) ? ext.owner_report_emails : [],
+    scheduled_reports: normalizeScheduledReports(ext.scheduled_reports),
     email_configured: emailConfigured(),
     twilio_configured: isTwilioConfigured(),
   };
@@ -321,6 +324,7 @@ export const MANAGER_ONLY_SETTINGS_KEYS = [
   'eod_digest_recipients',
   'owner_report_emails',
   'owner_email_reports_enabled',
+  'scheduled_reports',
   'dual_approval_thresholds',
   'sponsor_slides',
   'tv_takeover',
@@ -600,6 +604,11 @@ export default async function handler(req, res) {
             }
             if (extKey === 'owner_email_reports_enabled') {
               nextTcConfig[extKey] = updates[extKey] !== false;
+              continue;
+            }
+            if (extKey === 'scheduled_reports') {
+              // Only known reports and a known cadence are stored (src/lib/commander/scheduledReports.js).
+              nextTcConfig[extKey] = normalizeScheduledReports(updates[extKey]);
               continue;
             }
             if (extKey === 'owner_report_emails') {

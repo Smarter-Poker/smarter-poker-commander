@@ -549,12 +549,13 @@ export default function MemberImport() {
                     <p className="text-sm text-[#BDD0E2] mb-4">
                       Drag And Drop Or Tap To Select A CSV File With Member Data
                     </p>
-                    <button
-                      type="button"
-                      className="px-6 py-3 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-xl font-semibold"
+                    {/* The whole drop zone is the control; this is its label, not a second button. */}
+                    <span
+                      aria-hidden="true"
+                      className="inline-block px-6 py-3 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-xl font-semibold"
                     >
                       Choose File
-                    </button>
+                    </span>
                     <input
                       ref={fileRef}
                       type="file"
