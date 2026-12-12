@@ -447,7 +447,7 @@ for (const tablet of TABLETS) {
       // Drop first submit -> zero created games
       state.net.dropNextWrite = true;
       await openBtn.tap();
-      await expect(page.getByText(/Network|Failed|Error|Could Not/i).first()).toBeVisible({ timeout: SLOW_MS + 8_000 });
+      await expect(page.getByText(/Connection Interrupted|Network|Failed|Error|Could Not/i).first()).toBeVisible({ timeout: SLOW_MS + 8_000 });
       expect(state.openedGames).toBe(0);
 
       // Retry with double-tap -> creates exactly 1 game
@@ -507,11 +507,15 @@ test.describe('Tables & Floor Wave 3 controls: Quick Jump, Wallboard TV & Tablet
     await page.goto('/commander/floor');
     await expect(page.getByText(/Pit Boss Wallboard/i).first()).toBeVisible({ timeout: 25_000 });
 
-    await page.keyboard.press('Control+k');
-    const searchInput = page.getByPlaceholder(/Jump To Table|Type Table Number/i).first();
+    await page.getByRole('button', { name: /Quick Jump Bar/i }).first().click();
+    const searchInput = page.getByRole('textbox', { name: /Quick Floor Jump Input/i }).first();
     await expect(searchInput).toBeVisible({ timeout: 10_000 });
     await searchInput.fill('1');
     await expect(page.getByText(/Open Table 1 On Floor Map/i).first()).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press('Escape');
+    await expect(searchInput).toBeHidden({ timeout: 5_000 });
+    await page.keyboard.press('Control+k');
+    await expect(searchInput).toBeVisible({ timeout: 10_000 });
     await page.keyboard.press('Escape');
   });
 

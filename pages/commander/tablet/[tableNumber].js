@@ -22,8 +22,6 @@ import { Lock, Trophy, Users, UtensilsCrossed, Coffee, Coins, X, CheckCircle2, L
 import { busEmit } from '../../../src/engine/EventBus';
 import { getVenueId, getStaffSession, getToken } from '../../../src/lib/commander/clientAuth';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
-import { buildEscPosReceipt, printEscPosReceipt, connectThermalPrinter, isThermalPrinterConnected } from '../../../src/lib/commander/escposPrinter';
-import { openPrintReport } from '../../../src/lib/commander/reportExport';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
@@ -937,6 +935,7 @@ export default function TabletDisplay() {
                 footer: ['Club Commander Table Display'],
             };
 
+            const { buildEscPosReceipt, printEscPosReceipt, connectThermalPrinter, isThermalPrinterConnected } = await import('../../../src/lib/commander/escposPrinter');
             const bytes = buildEscPosReceipt(receiptConfig);
             if (!isThermalPrinterConnected()) {
                 await connectThermalPrinter();
@@ -945,6 +944,7 @@ export default function TabletDisplay() {
             if (printRes.printed) {
                 setToastMsg({ type: 'success', text: seatObj ? `Seat ${seatObj.number} Slip Printed` : `Table ${tableNum} Seat Slip Printed` });
             } else {
+                const { openPrintReport } = await import('../../../src/lib/commander/reportExport');
                 const rowsHtml = lines
                     .map((l) => `<tr><td style="padding:4px 8px;color:#555;">${l.label}</td><td style="padding:4px 8px;font-weight:700;text-align:right;">${l.value}</td></tr>`)
                     .join('');
