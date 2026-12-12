@@ -15,7 +15,8 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   RefreshCw, Users, Loader2, Lock, Unlock, Save, AlertTriangle, Activity,
-  ZoomIn, ZoomOut, RotateCw, Grid, LayoutGrid, Bell, Check
+  ZoomIn, ZoomOut, RotateCw, Grid, LayoutGrid, Bell, Check, Undo2, Redo2,
+  Layers, Wrench, Monitor, Trash2, X,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
@@ -25,7 +26,7 @@ import { createFloorRefresh } from '../../src/lib/commander/floorRefresh';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinPanel } from '../../src/components/commander/shared/Satin';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
@@ -75,6 +76,44 @@ const TABLE_WIDTH = 166;
 const TABLE_HEIGHT = 112;
 const GRID_COLS = 5;
 const GRID_SNAP_PX = 20;
+export const MIN_FLOOR_ZOOM = 0.1;
+export const MAX_FLOOR_ZOOM = 1.5;
+export const MAX_UNDO_STEPS = 30;
+
+export function clampPinchZoom(startZoom, startDist, currentDist) {
+  if (!Number.isFinite(startDist) || startDist <= 0 || !Number.isFinite(currentDist) || currentDist <= 0) {
+    return Math.min(MAX_FLOOR_ZOOM, Math.max(MIN_FLOOR_ZOOM, Number(startZoom) || 1));
+  }
+  const scaled = (Number(startZoom) || 1) * (currentDist / startDist);
+  return Math.min(MAX_FLOOR_ZOOM, Math.max(MIN_FLOOR_ZOOM, Number(scaled.toFixed(2))));
+}
+
+export function cloneLayoutSnapshot(positions, rotations) {
+  const posCopy = {};
+  for (const [id, p] of Object.entries(positions || {})) {
+    if (p) posCopy[id] = { x: Number(p.x) || 0, y: Number(p.y) || 0 };
+  }
+  const rotCopy = {};
+  for (const [id, r] of Object.entries(rotations || {})) {
+    rotCopy[id] = Number(r) || 0;
+  }
+  return { positions: posCopy, rotations: rotCopy };
+}
+
+function formatMaintenanceBadge(issue) {
+  if (!issue || typeof issue !== 'object') return 'Maintenance';
+  if (typeof issue.category_label === 'string' && issue.category_label.trim()) return issue.category_label.trim();
+  const labels = {
+    shuffler_jam: 'Shuffler Jam',
+    felt_damage: 'Felt Damage',
+    tablet_mount: 'Tablet Mount',
+    power_usb: 'Power / USB',
+    chip_tray: 'Chip Tray',
+    lighting: 'Lighting',
+    other: 'Maintenance',
+  };
+  return labels[issue.category] || 'Maintenance';
+}
 
 function extractErr(json, fallback) {
   if (!json) return fallback;
@@ -150,10 +189,93 @@ export default function FloorMap() {
   const [hasChanges, setHasChanges] = useState(false);
   const [toast, setToast] = useState(null);
 
+  // Multi-step Undo / Redo (up to 30 layout steps) + pinch/pan gesture tracking
+  const [undoStack, setUndoStack] = useState([]);
+  const [redoStack, setRedoStack] = useState([]);
+  const dragSnapshotRef = useRef(null);
+  const dragPushedUndoRef = useRef(false);
+  const pinchRef = useRef(null);
+
+  // Saved Layout Templates state
+  const [layoutTemplates, setLayoutTemplates] = useState([]);
+  const [showTemplatesPanel, setShowTemplatesPanel] = useState(false);
+  const [templateName, setTemplateName] = useState('');
+  const [templateDesc, setTemplateDesc] = useState('');
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  const [deletingTemplateId, setDeletingTemplateId] = useState(null);
+
   const stageTable = useCallback(id => {
     if (!dirtyTables.current.has(id)) dirtyTables.current.set(id, persistedLayout.current.get(id));
     setHasChanges(true);
   }, []);
+
+  const pushUndoSnapshot = useCallback((snapshot) => {
+    setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_STEPS - 1)), snapshot]);
+    setRedoStack([]);
+  }, []);
+
+  const syncDirtyFromSnapshot = useCallback((nextPos, nextRot) => {
+    const nextDirty = new Map();
+    const basePos = savedLayout.current.positions || {};
+    const baseRot = savedLayout.current.rotations || {};
+    const ids = new Set([...Object.keys(nextPos || {}), ...Object.keys(basePos)]);
+    for (const id of ids) {
+      const p = nextPos[id];
+      const bp = basePos[id];
+      const r = Number(nextRot[id]) || 0;
+      const br = Number(baseRot[id]) || 0;
+      const changed = (p && bp && (Math.round(p.x) !== Math.round(bp.x) || Math.round(p.y) !== Math.round(bp.y)))
+        || r !== br;
+      if (changed && persistedLayout.current.has(id)) {
+        nextDirty.set(id, persistedLayout.current.get(id));
+      }
+    }
+    dirtyTables.current = nextDirty;
+    setHasChanges(nextDirty.size > 0);
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    if (!editMode || saving || undoStack.length === 0) return;
+    const target = undoStack[undoStack.length - 1];
+    const currentSnap = cloneLayoutSnapshot(positions, rotations);
+    setUndoStack((prev) => prev.slice(0, -1));
+    setRedoStack((prev) => [...prev.slice(-(MAX_UNDO_STEPS - 1)), currentSnap]);
+    setPositions(target.positions);
+    setRotations(target.rotations);
+    syncDirtyFromSnapshot(target.positions, target.rotations);
+  }, [editMode, saving, undoStack, positions, rotations, syncDirtyFromSnapshot]);
+
+  const handleRedo = useCallback(() => {
+    if (!editMode || saving || redoStack.length === 0) return;
+    const target = redoStack[redoStack.length - 1];
+    const currentSnap = cloneLayoutSnapshot(positions, rotations);
+    setRedoStack((prev) => prev.slice(0, -1));
+    setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_STEPS - 1)), currentSnap]);
+    setPositions(target.positions);
+    setRotations(target.rotations);
+    syncDirtyFromSnapshot(target.positions, target.rotations);
+  }, [editMode, saving, redoStack, positions, rotations, syncDirtyFromSnapshot]);
+
+  // Keyboard shortcuts for Undo / Redo while in layout edit mode
+  useEffect(() => {
+    if (!editMode) return undefined;
+    const onKeyDown = (e) => {
+      const tag = String(e.target?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      const k = String(e.key || '').toLowerCase();
+      if (k === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if ((k === 'z' && e.shiftKey) || k === 'y') {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editMode, handleUndo, handleRedo]);
 
   useEffect(() => {
     if (!toast) return;
@@ -391,7 +513,123 @@ export default function FloorMap() {
     };
   }, [venueId, readMap, fetchAll]);
 
-  useCommanderSync(venueId, fetchAll, { entities: ['tables', 'games', 'waitlist', 'dealers', 'floor_calls'] });
+  useCommanderSync(venueId, fetchAll, { entities: ['tables', 'games', 'floor_calls', 'dealers', 'waitlist'] });
+
+  const fetchLayoutTemplates = useCallback(async (signal) => {
+    if (!venueId) return;
+    try {
+      const opts = signal instanceof AbortSignal ? { signal } : {};
+      const res = await commanderFetch(`/api/commander/floor/presets?kind=floor_layout&venue_id=${venueId}`, opts);
+      if (!res.ok) return;
+      const json = await res.json().catch(() => null);
+      if (signal?.aborted || !json?.success) return;
+      setLayoutTemplates(asArray(apiData(json).floor_layout_templates));
+    } catch {
+      // Templates are secondary layout tools; keep floor map running.
+    }
+  }, [venueId]);
+
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const ctrl = new AbortController();
+    fetchLayoutTemplates(ctrl.signal);
+    return () => ctrl.abort();
+  }, [venueId, fetchLayoutTemplates]);
+
+  const handleSaveTemplate = async (e) => {
+    e.preventDefault();
+    if (savingTemplate || !venueId || !tables.length) return;
+    const cleanName = templateName.trim();
+    if (!cleanName) {
+      setToast({ type: 'error', text: 'Enter A Template Name Before Saving' });
+      return;
+    }
+    setSavingTemplate(true);
+    try {
+      const payloadPositions = tables.map((t) => {
+        const pos = positions[t.id] || { x: 0, y: 0 };
+        return {
+          table_id: t.id,
+          table_number: t.table_number ?? t.number ?? null,
+          position_x: Math.round(pos.x),
+          position_y: Math.round(pos.y),
+          rotation: Number(rotations[t.id]) || 0,
+        };
+      });
+      const res = await commanderFetch('/api/commander/floor/presets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          kind: 'floor_layout',
+          name: cleanName,
+          description: templateDesc.trim(),
+          positions: payloadPositions,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setToast({ type: 'error', text: extractErr(json, 'Could Not Save Layout Template') });
+        return;
+      }
+      setLayoutTemplates(asArray(apiData(json).floor_layout_templates));
+      setTemplateName('');
+      setTemplateDesc('');
+      setToast({ type: 'success', text: `Saved Layout Template "${cleanName}"` });
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Save Layout Template. Please Try Again.' });
+    } finally {
+      setSavingTemplate(false);
+    }
+  };
+
+  const handleApplyTemplate = (tpl) => {
+    if (!tpl || !Array.isArray(tpl.positions) || !tables.length) return;
+    pushUndoSnapshot(cloneLayoutSnapshot(positions, rotations));
+    const byId = new Map(tpl.positions.filter((p) => p.table_id).map((p) => [String(p.table_id), p]));
+    const byNum = new Map(tpl.positions.filter((p) => p.table_number != null).map((p) => [String(p.table_number), p]));
+    const nextPos = { ...positions };
+    const nextRot = { ...rotations };
+    let applied = 0;
+    for (const t of tables) {
+      const tNum = t.table_number ?? t.number;
+      const match = byId.get(String(t.id)) || (tNum != null ? byNum.get(String(tNum)) : null);
+      if (!match) continue;
+      nextPos[t.id] = { x: Number(match.position_x) || 0, y: Number(match.position_y) || 0 };
+      nextRot[t.id] = Number(match.rotation) || 0;
+      stageTable(t.id);
+      applied += 1;
+    }
+    if (applied === 0) {
+      setToast({ type: 'error', text: 'Template Did Not Match Any Tables In This Room' });
+      return;
+    }
+    setPositions(nextPos);
+    setRotations(nextRot);
+    setShowTemplatesPanel(false);
+    setToast({ type: 'success', text: `Applied "${tpl.name}" As Draft (${applied} ${applied === 1 ? 'Table' : 'Tables'}). Tap Save Layout To Persist.` });
+  };
+
+  const handleDeleteTemplate = async (tplId, name) => {
+    if (!tplId || deletingTemplateId) return;
+    setDeletingTemplateId(tplId);
+    try {
+      const res = await commanderFetch(`/api/commander/floor/presets?kind=floor_layout&id=${encodeURIComponent(tplId)}&venue_id=${venueId}`, {
+        method: 'DELETE',
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setToast({ type: 'error', text: extractErr(json, 'Could Not Delete Layout Template') });
+        return;
+      }
+      setLayoutTemplates(asArray(apiData(json).floor_layout_templates));
+      setToast({ type: 'success', text: `Deleted Layout Template "${name}"` });
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Delete Layout Template. Please Try Again.' });
+    } finally {
+      setDeletingTemplateId(null);
+    }
+  };
 
   const savePositions = async () => {
     const updates = Array.from(dirtyTables.current)
@@ -449,6 +687,8 @@ export default function FloorMap() {
         return;
       }
       dirtyTables.current.clear();
+      setUndoStack([]);
+      setRedoStack([]);
       setHasChanges(false);
       setSaved(true);
       setToast({ type: 'success', text: `Saved Layout (${updates.length} ${updates.length === 1 ? 'Table' : 'Tables'})` });
@@ -467,6 +707,7 @@ export default function FloorMap() {
 
   // Auto-Arrange Grid helper in Edit Mode
   const handleAutoArrange = () => {
+    pushUndoSnapshot(cloneLayoutSnapshot(positions, rotations));
     const nextPos = {};
     const nextRot = {};
     const sorted = [...tables].sort((a, b) => (a.table_number || 0) - (b.table_number || 0));
@@ -492,12 +733,15 @@ export default function FloorMap() {
 
   const handleDragStart = (e, tableId) => {
     if (!editMode || saving) return;
+    if (e.touches && e.touches.length >= 2) return;
     e.preventDefault();
     const pos = positions[tableId] || { x: 0, y: 0 };
     const { clientX, clientY } = getEventPos(e);
     const canvasRect = canvasRef.current?.getBoundingClientRect();
     const scrollTop = canvasRef.current?.scrollTop || 0;
     const scrollLeft = canvasRef.current?.scrollLeft || 0;
+    dragSnapshotRef.current = cloneLayoutSnapshot(positions, rotations);
+    dragPushedUndoRef.current = false;
     setDraggingId(tableId);
     setDragOffset({
       x: clientX - (canvasRect?.left || 0) + scrollLeft - pos.x * zoom,
@@ -507,6 +751,10 @@ export default function FloorMap() {
 
   const handleDragMove = useCallback((e) => {
     if (!draggingId || !canvasRef.current) return;
+    if (e.touches && e.touches.length >= 2) {
+      setDraggingId(null);
+      return;
+    }
     e.preventDefault();
     const { clientX, clientY } = getEventPos(e);
     const canvasRect = canvasRef.current.getBoundingClientRect();
@@ -519,15 +767,59 @@ export default function FloorMap() {
       newY = Math.round(newY / GRID_SNAP_PX) * GRID_SNAP_PX;
     }
     if (saving) return;
+    if (!dragPushedUndoRef.current && dragSnapshotRef.current) {
+      dragPushedUndoRef.current = true;
+      pushUndoSnapshot(dragSnapshotRef.current);
+    }
     stageTable(draggingId);
     setPositions((prev) => ({
       ...prev,
       [draggingId]: { x: newX, y: newY },
     }));
-  }, [draggingId, dragOffset, zoom, snapToGrid, saving, stageTable]);
+  }, [draggingId, dragOffset, zoom, snapToGrid, saving, stageTable, pushUndoSnapshot]);
 
   const handleDragEnd = useCallback(() => {
     setDraggingId(null);
+    dragSnapshotRef.current = null;
+    dragPushedUndoRef.current = false;
+  }, []);
+
+  // Native two-finger Pinch-to-Zoom & Two-Finger Pan on tablets/touchscreens
+  const handleCanvasTouchStart = useCallback((e) => {
+    if (!e.touches || e.touches.length !== 2 || !canvasRef.current) return;
+    setDraggingId(null);
+    const t1 = e.touches[0];
+    const t2 = e.touches[1];
+    const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+    pinchRef.current = {
+      startDist: dist || 1,
+      startZoom: zoom,
+      startMidX: (t1.clientX + t2.clientX) / 2,
+      startMidY: (t1.clientY + t2.clientY) / 2,
+      startScrollLeft: canvasRef.current.scrollLeft || 0,
+      startScrollTop: canvasRef.current.scrollTop || 0,
+    };
+  }, [zoom]);
+
+  const handleCanvasTouchMove = useCallback((e) => {
+    const pinch = pinchRef.current;
+    if (!pinch || !e.touches || e.touches.length !== 2 || !canvasRef.current) return;
+    e.preventDefault();
+    const t1 = e.touches[0];
+    const t2 = e.touches[1];
+    const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+    const nextZoom = clampPinchZoom(pinch.startZoom, pinch.startDist, dist);
+    setZoom(nextZoom);
+    const midX = (t1.clientX + t2.clientX) / 2;
+    const midY = (t1.clientY + t2.clientY) / 2;
+    canvasRef.current.scrollLeft = Math.max(0, pinch.startScrollLeft - (midX - pinch.startMidX));
+    canvasRef.current.scrollTop = Math.max(0, pinch.startScrollTop - (midY - pinch.startMidY));
+  }, []);
+
+  const handleCanvasTouchEnd = useCallback((e) => {
+    if (!e.touches || e.touches.length < 2) {
+      pinchRef.current = null;
+    }
   }, []);
 
   useEffect(() => {
@@ -704,7 +996,7 @@ export default function FloorMap() {
 
             <div style={{ width: 1, height: 24, background: '#2A4560', margin: '0 2px' }} />
 
-            {/* Snap-To-Grid & Auto-Arrange (Edit Mode) */}
+            {/* Snap-To-Grid, Auto-Arrange, Undo/Redo & Templates (Edit Mode) */}
             {editMode && (
               <>
                 <SatinButton
@@ -731,6 +1023,32 @@ export default function FloorMap() {
                 >
                   <LayoutGrid size={14} /> Auto-Arrange
                 </SatinButton>
+                <SatinButton
+                  disabled={saving || undoStack.length === 0}
+                  onClick={handleUndo}
+                  aria-label="Undo Layout Change"
+                  style={{ ...btnStyle, width: 'auto', padding: '0 10px', gap: 5, color: '#BDD0E2', fontSize: 12, fontWeight: 700 }}
+                >
+                  <Undo2 size={14} aria-hidden="true" /> Undo
+                </SatinButton>
+                <SatinButton
+                  disabled={saving || redoStack.length === 0}
+                  onClick={handleRedo}
+                  aria-label="Redo Layout Change"
+                  style={{ ...btnStyle, width: 'auto', padding: '0 10px', gap: 5, color: '#BDD0E2', fontSize: 12, fontWeight: 700 }}
+                >
+                  <Redo2 size={14} aria-hidden="true" /> Redo
+                </SatinButton>
+                <SatinButton
+                  pressed={showTemplatesPanel}
+                  disabled={saving}
+                  onClick={() => setShowTemplatesPanel((v) => !v)}
+                  aria-expanded={showTemplatesPanel}
+                  aria-label="Layout Templates"
+                  style={{ ...btnStyle, width: 'auto', padding: '0 10px', gap: 5, color: showTemplatesPanel ? '#FFFFFF' : '#86DAFF', fontSize: 12, fontWeight: 700 }}
+                >
+                  <Layers size={14} aria-hidden="true" /> Templates
+                </SatinButton>
               </>
             )}
 
@@ -738,7 +1056,7 @@ export default function FloorMap() {
             {canEdit && <SatinButton
               pressed={editMode}
               disabled={loading || Boolean(loadError) || saving || (editMode && hasChanges)}
-              onClick={() => { setEditMode(!editMode); setSelectedTableId(null); }}
+              onClick={() => { setEditMode(!editMode); setSelectedTableId(null); setShowTemplatesPanel(false); }}
               title={editMode ? 'Lock Layout' : 'Unlock To Edit'}
               aria-label={editMode ? 'Lock Layout' : 'Unlock To Edit'}
               style={{ ...btnStyle, width: 'auto', padding: '0 12px', gap: 6 }}
@@ -751,10 +1069,13 @@ export default function FloorMap() {
               <SatinButton disabled={saving} style={{ ...btnStyle, width: 'auto', padding: '0 12px' }}
                 onClick={() => {
                   dirtyTables.current.clear();
+                  setUndoStack([]);
+                  setRedoStack([]);
                   setPositions(savedLayout.current.positions);
                   setRotations(savedLayout.current.rotations);
                   setHasChanges(false);
                   setEditMode(false);
+                  setShowTemplatesPanel(false);
                   fetchAll();
                 }}>
                 Discard Edits
@@ -814,6 +1135,22 @@ export default function FloorMap() {
               <Activity size={14} aria-hidden="true" /> Demand Advisor
             </SatinButton>
 
+            <SatinButton
+              onClick={() => router.push('/commander/displays/floor-wallboard').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e))}
+              aria-label="Open Pit Boss Wallboard"
+              style={{
+                ...btnStyle,
+                width: 'auto',
+                padding: '0 10px',
+                gap: 5,
+                color: '#86DAFF',
+                fontSize: 12,
+                fontWeight: 700,
+              }}
+            >
+              <Monitor size={14} aria-hidden="true" /> Pit Boss Wallboard
+            </SatinButton>
+
             <SatinButton onClick={() => fetchAll()} style={btnStyle} aria-label="Refresh Floor Map">
               <RefreshCw size={15} color="#BDD0E2" />
             </SatinButton>
@@ -869,6 +1206,97 @@ export default function FloorMap() {
         />}
         </>}
 
+        {/* Saved Layout Templates Picker & Save Current Layout Panel */}
+        {editMode && showTemplatesPanel && (
+          <div style={{ padding: '12px 16px', background: '#040D18', borderBottom: '1px solid #2A4560', flexShrink: 0 }}>
+            <SatinPanel depth="raised" aria-label="Saved Layout Templates" className="rounded-2xl border border-[#445E77] p-4 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Layers size={16} color="#86DAFF" aria-hidden="true" />
+                  <h2 className="text-sm font-bold text-white">Saved Layout Templates ({layoutTemplates.length}/12)</h2>
+                </div>
+                <SatinButton
+                  variant="ghost"
+                  onClick={() => setShowTemplatesPanel(false)}
+                  aria-label="Close Templates Panel"
+                  style={{ minWidth: 44, minHeight: 44, padding: 0 }}
+                >
+                  <X size={16} color="#BDD0E2" aria-hidden="true" />
+                </SatinButton>
+              </div>
+
+              {layoutTemplates.length === 0 ? (
+                <p className="text-xs text-[#9FB3C8]">No Saved Layout Templates Yet. Save Your Current Floor Arrangement Below.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {layoutTemplates.map((tpl) => (
+                    <SatinPanel key={tpl.id} depth="row" className="rounded-xl border border-[#2A4560] p-3 flex flex-col gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-white truncate">{tpl.name}</p>
+                        {tpl.description && <p className="text-xs text-[#9FB3C8] truncate">{tpl.description}</p>}
+                        <p className="text-xs text-[#86DAFF] mt-0.5">{asArray(tpl.positions).length} Table Positions</p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <SatinButton
+                          variant="primary"
+                          onClick={() => handleApplyTemplate(tpl)}
+                          style={{ flex: 1, minHeight: 44, padding: '0 10px', fontSize: 12, fontWeight: 700 }}
+                        >
+                          Apply As Draft
+                        </SatinButton>
+                        <SatinButton
+                          variant="ghost"
+                          disabled={deletingTemplateId === tpl.id}
+                          onClick={() => handleDeleteTemplate(tpl.id, tpl.name)}
+                          aria-label={`Delete Template ${tpl.name}`}
+                          style={{ minWidth: 44, minHeight: 44, padding: 0 }}
+                        >
+                          <Trash2 size={15} color="#EF4444" aria-hidden="true" />
+                        </SatinButton>
+                      </div>
+                    </SatinPanel>
+                  ))}
+                </div>
+              )}
+
+              <form onSubmit={handleSaveTemplate} className="border-t border-[#2A4560] pt-3 flex flex-wrap items-end gap-2.5">
+                <label className="flex flex-col text-xs font-semibold text-[#BDD0E2] flex-1 min-w-[180px] gap-1">
+                  Save Current Layout As Template
+                  <input
+                    type="text"
+                    maxLength={80}
+                    required
+                    value={templateName}
+                    onChange={(e) => setTemplateName(e.target.value)}
+                    placeholder="Weekend Cash Peak Layout"
+                    className="min-h-11 rounded-xl border border-[#445E77] bg-[#040D18] px-3 text-sm text-white"
+                  />
+                </label>
+                <label className="flex flex-col text-xs font-semibold text-[#BDD0E2] flex-1 min-w-[180px] gap-1">
+                  Description (Optional)
+                  <input
+                    type="text"
+                    maxLength={240}
+                    value={templateDesc}
+                    onChange={(e) => setTemplateDesc(e.target.value)}
+                    placeholder="12 Cash Tables Plus Feature Pit"
+                    className="min-h-11 rounded-xl border border-[#445E77] bg-[#040D18] px-3 text-sm text-white"
+                  />
+                </label>
+                <SatinButton
+                  type="submit"
+                  variant="primary"
+                  disabled={savingTemplate || !tables.length}
+                  style={{ minHeight: 44, padding: '0 16px', gap: 6, fontSize: 12, fontWeight: 700 }}
+                >
+                  <Save size={14} aria-hidden="true" />
+                  {savingTemplate ? 'Saving...' : 'Save Current Layout As Template'}
+                </SatinButton>
+              </form>
+            </SatinPanel>
+          </div>
+        )}
+
         {/* Lazy-Loaded Smart Table-Starter Demand Advisor */}
         {showDemandAdvisor && venueId && (
           <div style={{ padding: '10px 16px', background: '#040D18', borderBottom: '1px solid #2A4560', flexShrink: 0 }}>
@@ -919,6 +1347,10 @@ export default function FloorMap() {
           <div
             aria-label="Room Layout" role="region"
             ref={canvasRef}
+            onTouchStart={handleCanvasTouchStart}
+            onTouchMove={handleCanvasTouchMove}
+            onTouchEnd={handleCanvasTouchEnd}
+            onTouchCancel={handleCanvasTouchEnd}
             style={{
               flex: 'none', height: 'clamp(280px, 62vh, 850px)', width: '100%', minWidth: 0, overflow: 'auto', position: 'relative',
               overscrollBehaviorX: 'contain',
@@ -948,6 +1380,10 @@ export default function FloorMap() {
                 const dealerName = dealerMap[tNum] || '';
                 const activeCalls = floorCallsMap[tNum] || [];
                 const hasCall = activeCalls.length > 0;
+                const openMaintenanceIssue = table.features?.maintenance_issue && !table.features.maintenance_issue.resolved_at
+                  ? table.features.maintenance_issue
+                  : null;
+                const hasMaintenanceBadge = status === 'maintenance' || Boolean(openMaintenanceIssue);
                 const seatDots = getSeatDots(table);
                 const isSelected = selectedTableId === table.id;
                 const lowTimeCount = getLowTimeCount(table);
@@ -1121,6 +1557,26 @@ export default function FloorMap() {
                       </div>
                     )}
 
+                    {/* Maintenance Issue Badge */}
+                    {hasMaintenanceBadge && !hasCall && (
+                      <div
+                        data-maintenance-badge=""
+                        style={{
+                          position: 'absolute', top: -12 * zoom, left: '50%',
+                          transform: 'translateX(-50%)',
+                          background: '#0A1829', border: '1.5px solid #EF4444',
+                          borderRadius: 999, padding: `${2 * zoom}px ${8 * zoom}px`,
+                          fontSize: Math.max(8, 9 * zoom), fontWeight: 800, color: '#EF4444',
+                          whiteSpace: 'nowrap', zIndex: 12,
+                          display: 'flex', alignItems: 'center', gap: 3,
+                          boxShadow: '0 2px 8px rgba(239,68,68,0.45)',
+                          pointerEvents: 'none',
+                        }}
+                      >
+                        <Wrench size={Math.max(8, 9 * zoom)} aria-hidden="true" /> {formatMaintenanceBadge(openMaintenanceIssue)}
+                      </div>
+                    )}
+
                     {/* Active Heatmap Layer Badge */}
                     {heatmapStyle.active && heatmapStyle.badgeText && !(heatmapMode === 'floor_calls' && hasCall) && (
                       <div
@@ -1162,6 +1618,7 @@ export default function FloorMap() {
                           aria-label={`Rotate Table ${tNum}`}
                           onClick={(e) => {
                             e.stopPropagation();
+                            pushUndoSnapshot(cloneLayoutSnapshot(positions, rotations));
                             stageTable(table.id);
                             setRotations((prev) => ({ ...prev, [table.id]: ((prev[table.id] || 0) + 90) % 360 }));
                           }}

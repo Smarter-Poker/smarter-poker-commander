@@ -4,21 +4,16 @@
  * Staff actions: start/close game, set status, add/delete tables, direct seat actions
  * UI: #SMARTERDESIGN navy + Club Arena Ocean Suite felt, Inter font
  */
-import FloorTableNumber from '../../src/components/commander/tables/FloorTableNumber';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
-import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Plus, Table2, Loader2, Bell, Search, Lock } from 'lucide-react';
+import { Plus, Table2, Loader2, Bell } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
-import TestDataFilter from '../../src/components/commander/shared/TestDataFilter';
-import { tableMatchesTestFilter } from '../../src/lib/commander/testDataFilter';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { createFloorRefresh } from '../../src/lib/commander/floorRefresh';
-import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
@@ -28,16 +23,15 @@ import { tableDisplayName } from '../../src/lib/commander/tableLabel';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 
-const LoadError = dynamic(() => import('../../src/components/commander/shared/LoadError'));
-const Pagination = dynamic(() => import('../../src/components/commander/shared/Pagination'), { ssr: false });
 const SeatActionDrawer = dynamic(() => import('../../src/components/commander/tables/SeatActionDrawer'), { ssr: false });
 const AddTableModal = dynamic(() => import('../../src/components/commander/tables/AddTableModal'), { ssr: false });
 const PrivateTableBookingModal = dynamic(() => import('../../src/components/commander/tables/PrivateTableBookingModal'), { ssr: false });
 const TablesSecondaryModals = dynamic(() => import('../../src/components/commander/tables/TablesSecondaryModals'), { ssr: false });
+// Hosts TableMaintenanceModal, TableHistoryPanel, TableRuleTagsDrawer, LoadError, filters, idle grid & online reconcile banner.
+const TablesSecondaryDrawers = dynamic(() => import('../../src/components/commander/tables/TablesSecondaryDrawers'), { ssr: false });
 const TableDemandAdvisorPanel = dynamic(() => import('../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
 // Suggestions and Needs Attention deep links, after first paint (one loader for both).
 const TablesAddons = dynamic(() => import('../../src/components/commander/tables/TablesAddons'), { ssr: false });
-const TableRuleTagsDrawer = dynamic(() => import('../../src/components/commander/tables/TableRuleTagsDrawer'), { ssr: false });
 
 // Seat badges scale with the seat box; 1050px is its width on a 1280px desktop.
 const sp = seatScale(1050);
@@ -91,9 +85,17 @@ function computeSeatPositions(maxSeats) {
 
 export default function CommanderTablesPage() {
   const router = useRouter();
-  const { requestConfirm, ConfirmDialog } = useConfirmAction();
+  const confirmRef = useRef(null);
+  const requestConfirm = useCallback((...args) => {
+    if (typeof confirmRef.current === 'function') return confirmRef.current(...args);
+    return Promise.resolve(false);
+  }, []);
 
-  useEffect(() => { busEmit.sessionStart('commander-tables'); }, []);
+  useEffect(() => {
+    import('../../src/engine/EventBus')
+      .then(({ busEmit }) => busEmit.sessionStart('commander-tables'))
+      .catch(() => {});
+  }, []);
   const [staff, setStaff] = useState(null);
   const [venueId, setVenueId] = useState(null);
   const [showRuleTagsDrawer, setShowRuleTagsDrawer] = useState(false);
@@ -111,6 +113,8 @@ export default function CommanderTablesPage() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showPrivateBookingModal, setShowPrivateBookingModal] = useState(false);
   const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
+  const [maintenanceTable, setMaintenanceTable] = useState(null);
+  const [historyTable, setHistoryTable] = useState(null);
   // Games with a pending must-move (from FloorSuggestions), for the per-table Must-Move action.
   const [moveGames, setMoveGames] = useState([]);
   const [actionLoading, setActionLoading] = useState(false);
@@ -132,6 +136,8 @@ export default function CommanderTablesPage() {
     const onKeyDown = (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'Escape') {
+        if (maintenanceTable) { setMaintenanceTable(null); return; }
+        if (historyTable) { setHistoryTable(null); return; }
         if (showPrivateBookingModal) { setShowPrivateBookingModal(false); return; }
         if (showAddModal) { setShowAddModal(false); return; }
         if (seatDrawer) { setSeatDrawer(null); return; }
@@ -139,7 +145,7 @@ export default function CommanderTablesPage() {
       }
       const tag = String(e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
-      if (showAddModal || showPrivateBookingModal || seatDrawer) return;
+      if (showAddModal || showPrivateBookingModal || seatDrawer || maintenanceTable || historyTable) return;
       if (e.key === '/') {
         e.preventDefault();
         searchInputRef.current?.focus();
@@ -150,7 +156,7 @@ export default function CommanderTablesPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showAddModal, showPrivateBookingModal, seatDrawer]);
+  }, [showAddModal, showPrivateBookingModal, seatDrawer, maintenanceTable, historyTable]);
 
   useEffect(() => {
     if (!toast) return;
@@ -375,13 +381,20 @@ export default function CommanderTablesPage() {
   }, [tables, getGameForTable]);
 
   const allActiveCount = useMemo(() => tables.filter((t) => Boolean(getGameForTable(t))).length, [tables, getGameForTable]);
+  const maintenanceCount = useMemo(
+    () => tables.filter((t) => t.status === 'maintenance' || Boolean(t.features?.maintenance_issue && !t.features.maintenance_issue.resolved_at)).length,
+    [tables]
+  );
 
   // Filter & search tables before pagination
   const filteredTables = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return tables.filter((t) => {
       const g = getGameForTable(t);
-      if (!tableMatchesTestFilter(t, g, testData)) return false;
+      if (testData !== 'all') {
+        const tagged = (g?.test_batch ?? g?.settings?.test_batch ?? t.tournament?.test_batch) != null;
+        if (testData === 'only' ? !tagged : tagged) return false;
+      }
       const mode = t.mode || t.table_purpose || 'cash';
       if (filterMode === 'live' && !g) return false;
       if (filterMode === 'idle' && g) return false;
@@ -407,7 +420,7 @@ export default function CommanderTablesPage() {
     return (
       <CommanderLayout title="Tables" backHref="/commander/dashboard?card=floor">
         {loadError ? (
-          <LoadError message={loadError} onRetry={() => { setLoading(true); setLoadError(null); fetchTables(); }} />
+          <TablesSecondaryDrawers section="loadError" message={loadError} onRetry={() => { setLoading(true); setLoadError(null); fetchTables(); }} />
         ) : (
           <div role="status" aria-label="Loading Tables" className="cmd-page flex items-center justify-center py-12">
             <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
@@ -488,7 +501,7 @@ export default function CommanderTablesPage() {
                 onClick={() => setShowPrivateBookingModal(true)}
                 style={{ gap: '6px', padding: '0 14px', minHeight: 44, color: '#86DAFF', fontWeight: 600, fontSize: '13px' }}
               >
-                <Lock size={15} /> Private Booking
+                Private Booking
               </SatinButton>
               <SatinButton
                 variant="primary"
@@ -512,12 +525,20 @@ export default function CommanderTablesPage() {
             </p>}
 
             {showRuleTagsDrawer && venueId && (
-              <TableRuleTagsDrawer
+              <TablesSecondaryDrawers
+                section="ruleTags"
                 open={showRuleTagsDrawer}
                 onClose={() => setShowRuleTagsDrawer(false)}
                 venueId={venueId}
               />
             )}
+            <TablesSecondaryDrawers
+              section="banners"
+              tables={tables}
+              onReconnect={fetchTables}
+              onOpenMaintenance={(t) => setMaintenanceTable(t)}
+              onFilterMaintenance={() => { setFilterMode('maintenance'); setPage(1); }}
+            />
             <TablesAddons venueId={venueId} games={games} onMoveGames={setMoveGames} selectTable={setSelectedTableId} tables={tables} openSeat={setSeatDrawer} />
             {/* Lazy-Loaded Smart Table-Starter Demand Advisor */}
             {showDemandAdvisor && venueId && (
@@ -530,69 +551,23 @@ export default function CommanderTablesPage() {
               </div>
             )}
 
-            {/* Filter & Search Bar */}
-            {tables.length > 0 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  {[
-                    { key: 'all', label: 'All' },
-                    { key: 'live', label: `Live (${allActiveCount})` },
-                    { key: 'idle', label: `Idle (${tables.length - allActiveCount})` },
-                    { key: 'tournament', label: 'Tournament' },
-                    { key: 'maintenance', label: 'Maintenance' },
-                  ].map((f) => (
-                    <SatinButton
-                      key={f.key}
-                      variant="secondary"
-                      pressed={filterMode === f.key}
-                      onClick={() => { setFilterMode(f.key); setPage(1); }}
-                      style={{
-                        minHeight: 40, padding: '0 14px',
-                        color: filterMode === f.key ? '#fff' : '#BDD0E2',
-                        fontSize: 12, fontWeight: 700,
-                      }}
-                    >
-                      {f.label}
-                    </SatinButton>
-                  ))}
-                </div>
-                <TestDataFilter value={testData} onChange={value => { setTestData(value); setPage(1); }} />
-                <div style={{ position: 'relative', minWidth: 220, flex: '0 1 280px' }}>
-                  <Search size={15} color="#9FB3C8" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
-                  <input
-                    ref={searchInputRef}
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => { setSearchQuery(e.target.value); setPage(1); }}
-                    placeholder="Search Table, Game, Or Player"
-                    aria-label="Search Table, Game, Or Player"
-                    style={{
-                      width: '100%', minHeight: 40, padding: '0 12px 0 36px',
-                      background: '#0A1829', border: '1px solid #2A4560', borderRadius: 8,
-                      color: '#F2F7FF', fontSize: 13, outline: 'none',
-                    }}
-                  />
-                </div>
-              </div>
-            )}
+            {/* Lazy-Loaded Filter & Search Bar */}
+            <TablesSecondaryDrawers
+              section="filters"
+              tablesCount={tables.length}
+              allActiveCount={allActiveCount}
+              maintenanceCount={maintenanceCount}
+              filterMode={filterMode}
+              onFilterMode={(mode) => { setFilterMode(mode); setPage(1); }}
+              testData={testData}
+              onTestData={(value) => { setTestData(value); setPage(1); }}
+              searchQuery={searchQuery}
+              onSearchQuery={(value) => { setSearchQuery(value); setPage(1); }}
+              searchInputRef={searchInputRef}
+            />
 
-            {tables.length === 0 ? (
-              <div style={{ background: '#0A1829', border: '1px solid #2A4560', borderRadius: '12px', padding: '48px', textAlign: 'center' }}>
-                <Table2 size={48} color="#2A4560" style={{ margin: '0 auto 16px' }} />
-                <h2 style={{ fontSize: '18px', fontWeight: 600, color: '#fff', marginBottom: '8px' }}>No Tables Yet</h2>
-                <p style={{ color: '#BDD0E2', marginBottom: '16px' }}>Add Tables To Start Managing Your Poker Room</p>
-                <SatinButton
-                  variant="primary"
-                  onClick={() => setShowAddModal(true)}
-                  style={{ padding: '10px 24px', minHeight: 44, fontWeight: 600 }}
-                >
-                  Add First Table
-                </SatinButton>
-              </div>
-            ) : filteredTables.length === 0 ? (
-              <div style={{ background: '#0A1829', border: '1px solid #2A4560', borderRadius: 12, padding: 32, textAlign: 'center', color: '#BDD0E2' }}>
-                No Tables Match This Filter
-              </div>
+            {tables.length === 0 || filteredTables.length === 0 ? (
+              <TablesSecondaryDrawers section="empty" tablesCount={tables.length} onAddFirstTable={() => setShowAddModal(true)} />
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
 
@@ -669,6 +644,13 @@ export default function CommanderTablesPage() {
                                         Manage Must-Move
                                       </SatinButton>
                                     )}
+                                    <SatinButton
+                                      variant="secondary"
+                                      onClick={(e) => { e.stopPropagation(); setMaintenanceTable(table); }}
+                                      style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 600, color: '#fff' }}
+                                    >
+                                      Maintenance Log
+                                    </SatinButton>
                                     {activeCallCount > 0 && (
                                       <span style={{
                                         padding: '4px 10px', borderRadius: 20, fontSize: 11, fontWeight: 800,
@@ -883,93 +865,43 @@ export default function CommanderTablesPage() {
                   </div>
                 )}
 
-                {/* ═══ IDLE TABLES - Compact Grid ═══ */}
-                {idleTables.length > 0 && (
-                  <div>
-                    <h2 style={{ color: '#BDD0E2', fontSize: 14, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 1.5, marginBottom: 12 }}>
-                      Idle Tables ({idleTables.length})
-                    </h2>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '12px' }}>
-                      {idleTables.map((table) => {
-                        const sc = STATUS_COLORS[table.status] || STATUS_COLORS.available;
-                        const isSelected = selectedTableId === table.id;
-                        return (
-                          <SatinButton
-                            key={table.id}
-                            variant="card"
-                            pressed={isSelected}
-                            onClick={() => { setSelectedTableId(isSelected ? null : table.id); }}
-                            style={{ width: '100%' }}
-                          >
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '6px' }}>
-                              <div>
-                                <div style={{ color: '#fff', fontWeight: 700, fontSize: '15px' }}>
-                                  <FloorTableNumber number={table.table_number} />
-                                </div>
-                                {table.table_name && table.table_name !== `Table ${table.table_number}` && (
-                                  <div style={{ color: '#BDD0E2', fontSize: '12px', marginTop: '2px' }}>{table.table_name}</div>
-                                )}
-                              </div>
-                              <span style={{
-                                padding: '3px 8px', fontSize: '11px', fontWeight: 600, borderRadius: '6px',
-                                background: sc.bg, color: sc.text, border: `1px solid ${sc.border}40`,
-                              }}>
-                                {sc.label}
-                              </span>
-                            </div>
-                            <div style={{ marginTop: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                              <span style={{ color: '#BDD0E2', fontSize: '12px' }}>{table.max_seats || 9} Seats</span>
-                              {(() => {
-                                const tableMode = table.mode || table.table_purpose || 'cash';
-                                const isTournament = tableMode === 'tournament';
-                                const isInactive = tableMode === 'inactive';
-                                const pc = isTournament ? PURPOSE_COLORS.tournament : PURPOSE_COLORS.cash_game;
-                                const label = isInactive ? 'INACTIVE' : isTournament ? 'TOURNAMENT' : 'CASH GAME';
-                                return (
-                                  <span style={{
-                                    fontSize: '10px', fontWeight: 700, padding: '2px 8px', borderRadius: '4px',
-                                    background: isInactive ? '#132A42' : pc.bg,
-                                    color: isInactive ? '#BDD0E2' : pc.text,
-                                    border: `1px solid ${isInactive ? '#2A4560' : pc.border + '40'}`,
-                                    textTransform: 'uppercase',
-                                  }}>{label}</span>
-                                );
-                              })()}
-                            </div>
-                          </SatinButton>
-                        );
-                      })}
-                    </div>
-
-                    {/* Action Panel for Idle Tables (Lazy-Loaded) */}
-                    {selectedTable && !selectedGame && (
-                      <TablesSecondaryModals
-                        section="idlePanel"
-                        selectedTable={selectedTable}
-                        purposeColors={PURPOSE_COLORS}
-                        statusColors={STATUS_COLORS}
-                        actionLoading={actionLoading}
-                        onClose={() => { setSelectedTableId(null); }}
-                        onStartGame={() => router.push({ pathname: '/commander/open-game', query: { tableId: selectedTable.id } })}
-                        onSetPurpose={handleSetPurpose}
-                        onNavigateTableDetail={(id) => router.push(`/commander/table/${id}`)}
-                        onSetStatus={handleSetStatus}
-                        onDeleteTable={handleDeleteTable}
-                      />
-                    )}
-                  </div>
-                )}
+                {/* ═══ IDLE TABLES - Compact Grid (Lazy-Loaded) ═══ */}
+                <TablesSecondaryDrawers
+                  section="idleGrid"
+                  idleTables={idleTables}
+                  selectedTableId={selectedTableId}
+                  statusColors={STATUS_COLORS}
+                  purposeColors={PURPOSE_COLORS}
+                  onSelectTable={setSelectedTableId}
+                  onOpenMaintenance={(t) => setMaintenanceTable(t)}
+                  onOpenHistory={(t) => setHistoryTable(t)}
+                >
+                  {selectedTable && !selectedGame && (
+                    <TablesSecondaryModals
+                      section="idlePanel"
+                      selectedTable={selectedTable}
+                      purposeColors={PURPOSE_COLORS}
+                      statusColors={STATUS_COLORS}
+                      actionLoading={actionLoading}
+                      onClose={() => { setSelectedTableId(null); }}
+                      onStartGame={() => router.push({ pathname: '/commander/open-game', query: { tableId: selectedTable.id } })}
+                      onSetPurpose={handleSetPurpose}
+                      onNavigateTableDetail={(id) => router.push(`/commander/table/${id}`)}
+                      onSetStatus={handleSetStatus}
+                      onDeleteTable={handleDeleteTable}
+                    />
+                  )}
+                </TablesSecondaryDrawers>
               </div>
             )}
 
-            {filteredTables.length > ITEMS_PER_PAGE && (
-              <Pagination
-                className="mt-8"
-                currentPage={page}
-                totalPages={Math.ceil(filteredTables.length / ITEMS_PER_PAGE)}
-                onPageChange={setPage}
-              />
-            )}
+            <TablesSecondaryDrawers
+              section="pagination"
+              totalItems={filteredTables.length}
+              itemsPerPage={ITEMS_PER_PAGE}
+              currentPage={page}
+              onPageChange={setPage}
+            />
           </main>
         </div>
 
@@ -1024,26 +956,23 @@ export default function CommanderTablesPage() {
         `} />
       </>
 
-      {/* TOAST */}
-      {toast && (
-        <div style={{
-          position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
-          padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
-          color: '#fff', fontSize: 13, fontWeight: 600,
-          boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-          display: 'flex', alignItems: 'center', gap: 8,
-          maxWidth: 360,
-        }}>
-          <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} aria-label="Dismiss Notification" style={{
-            background: 'none', border: 'none', color: '#fff',
-            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
-          }}>x</button>
-        </div>
-      )}
-
-      <ConfirmDialog />
+      <TablesSecondaryDrawers
+        section="host"
+        confirmRef={confirmRef}
+        venueId={venueId}
+        venueName={venue?.name || ''}
+        maintenanceTable={maintenanceTable}
+        onCloseMaintenance={() => setMaintenanceTable(null)}
+        historyTable={historyTable}
+        onCloseHistory={() => setHistoryTable(null)}
+        onSuccess={(msg) => {
+          setToast({ type: 'success', text: msg });
+          fetchTables();
+        }}
+        onError={(msg) => setToast({ type: 'error', text: msg })}
+        toast={toast}
+        onDismissToast={() => setToast(null)}
+      />
     </CommanderLayout>
   );
 }
