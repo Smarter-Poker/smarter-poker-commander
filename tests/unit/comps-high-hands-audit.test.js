@@ -215,10 +215,10 @@ describe('Page wiring (source)', () => {
   });
 
   it('high hands: controls follow the roles the routes answer', () => {
-    expect(hhSrc).toContain("const SUPERVISOR_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor'];");
-    expect(hhSrc).toContain("const PAYOUT_ROLES = ['owner', 'manager'];");
-    expect(read('src/lib/commander/roleGuard.js')).toContain("export const SUPERVISOR_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor'];");
-    expect(read('pages/api/high-hands/[id].js')).toContain("if (!['owner', 'manager'].includes(staff.role)) {");
+    // Since 2026-12-11 both sides read promotionRoles.js.
+    expect(hhSrc).toContain("const canSupervise = canDo(staffRole, 'highhand.prize');");
+    expect(hhSrc).toContain("const canPayOut = canDo(staffRole, 'highhand.pay');");
+    expect(read('pages/api/high-hands/[id].js')).toContain("if (!canDo(staff, 'highhand.pay')) {");
     expect(hhSrc).toContain("prize_amount: canSupervise && activePrizePool > 0 ? String(activePrizePool) : ''");
     expect(hhSrc).toContain('prize_amount: canSupervise && Number.isFinite(parsedPrize) ? parsedPrize : null');
     expect(hhSrc).toContain('auto_verify: canSupervise && (publishToAllTvs ? true : Boolean(form.auto_verify))');

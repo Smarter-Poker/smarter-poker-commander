@@ -30,6 +30,8 @@ import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { getTableHeatmapStyle } from '../../src/components/commander/floor/FloorHeatmapBar';
 import { SEAT_STATES, SEAT_STATE_ORDER, seatStateInfo, seatAriaLabel } from '../../src/lib/commander/floorLabels';
+import useLastGoodData from '../../src/lib/commander/useLastGoodData';
+import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
 
 const FloorTableActionSheet = dynamic(
   () => import('../../src/components/commander/tables/FloorTableActionSheet'),
@@ -128,6 +130,8 @@ export default function FloorMap() {
   const [saved, setSaved] = useState(false);
   const [canEdit, setCanEdit] = useState(false);
   const [venueId, setVenueId] = useState(null);
+  const lastGood = useLastGoodData();
+  const { succeed: markLoaded, fail: keepLastGood } = lastGood;
   const [selectedTableId, setSelectedTableId] = useState(null);
   const [zoom, setZoom] = useState(1);
   const [heatmapMode, setHeatmapMode] = useState('normal');
@@ -205,10 +209,12 @@ export default function FloorMap() {
 
       if (outdated()) return;
       if (!tablesRes?.success || !gamesRes?.success) {
-        setLoadError(extractErr(!tablesRes?.success ? tablesRes : gamesRes, 'Could Not Refresh The Floor Map.'));
+        // After the first load a failed refresh keeps the last map on screen.
+        if (!keepLastGood()) setLoadError(extractErr(!tablesRes?.success ? tablesRes : gamesRes, 'Could Not Refresh The Floor Map.'));
         return;
       } else {
         setLoadError(null);
+        markLoaded();
       }
 
       const unavailable = [];
@@ -361,12 +367,12 @@ export default function FloorMap() {
     } catch (err) {
       if (!outdated() && err?.name !== 'AbortError') {
         console.warn('Floor fetch error:', err);
-        setLoadError('Failed To Load Floor Map. Tap To Retry.');
+        if (!keepLastGood()) setLoadError('Failed To Load Floor Map. Tap To Retry.');
       }
     } finally {
       if (!outdated()) setLoading(false);
     }
-  }, [venueId]);
+  }, [venueId, markLoaded, keepLastGood]);
 
   const fetchAll = useCallback(() => mapRefresh.current?.refresh(), []);
 
@@ -672,7 +678,6 @@ export default function FloorMap() {
 
         {/* Top bar */}
         <div data-page-bar="" style={{ padding: '6px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, background: '#0A1829', borderBottom: '1px solid #2A4560', flexShrink: 0 }}>
-          <h1 className="sr-only">Floor Map</h1>
           <p role="status" style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600, margin: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
             <Activity size={14} color="#5AA9FF" aria-hidden="true" />
             {loading ? 'Loading Floor Map…' : loadError ? 'Floor Map Unavailable' : <>{formatClientTime(now, { hour: 'numeric', minute: '2-digit' })} · {tables.length} Tables</>}
@@ -896,6 +901,7 @@ export default function FloorMap() {
           </div>
         )}
 
+        <FloorDataStatus lastGood={lastGood} onRetry={() => fetchAll()} />
         {/* Error banner */}
         {loadError && (
           <div style={{

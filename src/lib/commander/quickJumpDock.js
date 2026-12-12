@@ -70,3 +70,54 @@ export function installDock(doc = document) {
   };
   return { update, remove };
 }
+
+/*
+ * Collapsed dock (2026-12-11, Promotions and Displays lane 4).
+ *
+ * The reserve above only clears the LAST row of a page. While a page scrolls,
+ * the four-button toolbar (about 290 px wide) still sat over list rows and
+ * over the third promotion card. The toolbar now rests as one small button
+ * that opens to the full toolbar on hover, keyboard focus or a first tap, and
+ * that small button steps aside (fades out and lets clicks through) whenever
+ * a control of the page lies under it. Cmd+K and "?" keep working meanwhile,
+ * and tabbing to the button brings it back.
+ */
+export const DOCK_BUTTON_PX = 36;
+export const DOCK_LEFT_PX = 8;
+
+export const DOCK_CONTROL_SELECTOR = [
+  'a[href]', 'button', 'input:not([type="hidden"])', 'select', 'textarea', 'summary',
+  '[role="button"]', '[role="link"]', '[role="tab"]', '[role="checkbox"]', '[role="switch"]',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
+
+/** True when two {left, top, right, bottom} rectangles share any area. */
+export function rectsIntersect(a, b) {
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+}
+
+/** Where the collapsed button sits for a viewport height and bottom offset. */
+export function collapsedRect(viewportHeight, bottomOffset) {
+  const bottom = viewportHeight - bottomOffset;
+  return { left: DOCK_LEFT_PX, right: DOCK_LEFT_PX + DOCK_BUTTON_PX, top: bottom - DOCK_BUTTON_PX, bottom };
+}
+
+/**
+ * First visible page control whose box meets `rect`, or null. Controls inside
+ * the power host itself are ignored. `win` is injectable for tests.
+ */
+export function findCoveredControl(doc, rect, win = (typeof window !== 'undefined' ? window : null)) {
+  const nodes = doc.querySelectorAll(DOCK_CONTROL_SELECTOR);
+  for (const el of nodes) {
+    if (el.closest && el.closest('[data-power-host]')) continue;
+    const r = el.getBoundingClientRect();
+    if (!r || r.width <= 0 || r.height <= 0) continue;
+    if (!rectsIntersect(r, rect)) continue;
+    if (win && win.getComputedStyle) {
+      const s = win.getComputedStyle(el);
+      if (s.visibility === 'hidden' || s.display === 'none' || s.pointerEvents === 'none') continue;
+    }
+    return el;
+  }
+  return null;
+}

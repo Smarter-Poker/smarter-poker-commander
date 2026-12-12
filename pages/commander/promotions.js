@@ -32,9 +32,23 @@ import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
 import { downloadCsv } from '../../src/lib/commander/reportExport';
 import { jackpotPayoutPlan } from '../../src/lib/commander/jackpotPayout';
+import { canDo, reasonFor } from '../../src/lib/commander/promotionRoles';
 
 const PromotionEditorModal = dynamic(
   () => import('../../src/components/commander/promotions/PromotionEditorModal'),
+  { ssr: false }
+);
+// Promotions Now, the Ledger tab and Promotion Results (2026-12-11, lane 3).
+const PromotionsNowPanel = dynamic(
+  () => import('../../src/components/commander/promotions/PromotionsNowPanel'),
+  { ssr: false }
+);
+const PromotionsLedgerTab = dynamic(
+  () => import('../../src/components/commander/promotions/PromotionsLedgerTab'),
+  { ssr: false }
+);
+const PromotionResultsPanel = dynamic(
+  () => import('../../src/components/commander/promotions/PromotionResultsPanel'),
   { ssr: false }
 );
 const RoomEconomicsWinBackPanel = dynamic(
@@ -278,8 +292,8 @@ function RecordHighHandModal({ isOpen, onClose, onSubmit, onError, venueId, staf
   );
 }
 
-const PAYOUT_ROLES = ['owner', 'manager'];
-const PAYOUT_ROLE_REASON = 'An Owner Or Manager Records And Pays Awards';
+// The role rules live in src/lib/commander/promotionRoles.js.
+const PAYOUT_ROLE_REASON = reasonFor('award.pay');
 
 function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }) {
   const rankLabel = formatHandRankLabel(highHand.hand_rank);
@@ -367,9 +381,29 @@ function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }
 
 const PROMO_STEPS = [
   {
-    title: 'Four Tabs',
-    body: 'Promotions, High Hands, Promo Codes And Analytics. The Button Beside The Count Changes With The Tab.',
+    title: 'Promotions Now',
+    body: 'The Panel At The Top Shows What Is Running Right Now (Promotions Inside Their Hours, The High Hand Leader And When Its Period Ends, Jackpot Amounts) And What Needs A Person: Hands To Verify, Hands And Awards To Pay, Awards To Approve, Drawings Due And A High Hand Period Ending Within 10 Minutes. One Tap Runs The Action; Money Actions Ask First. When Nothing Is Waiting It Says Nothing Needs Attention.',
+  },
+  {
+    title: 'Hours Run Themselves',
+    body: 'A Promotion With Hours Or Weekdays (Like A Happy Hour) Shows On The TVs Only While Its Hours Are Open, With Nobody Switching It On And Off. A High Hand Period That Has Ended Shows Ready To Award; Nothing Is Paid Until A Manager Taps Award Winner.',
+  },
+  {
+    title: 'Big Wins On The TVs',
+    body: 'A Bad Beat Jackpot Payout Or A High Hand Period Winner Takes Over The Room TVs For 20 Seconds. An Owner Or Manager Turns This On Or Off With Big Wins On TVs.',
+  },
+  {
+    title: 'Six Tabs',
+    body: 'Promotions, High Hands, Promo Codes, Drawings, Ledger And Analytics. The Button Beside The Count Changes With The Tab.',
     target: '[data-tour="promo-tabs"]',
+  },
+  {
+    title: 'Ledger And Daily Report',
+    body: 'The Ledger Tab Lists Every Award, Cage Payout, Void And Jackpot Pool Entry For The Business Days You Choose, With Who, When, Amount And Source, Totals And Export CSV. The Daily Report Shows Jackpot Money Held Against Paid Out, High Hand Prizes Paid And Awards Paid And Voided.',
+  },
+  {
+    title: 'Drawing Records And Results',
+    body: 'Every Drawing Keeps Its Entrants, Ticket Counts, Method, Seed And Receipt; View Drawing Record Shows And Prints It. The Analytics Tab Compares Hours Played And The Waitlist During Each Timed Promotion With The Same Hours Without It.',
   },
   {
     title: 'Create A Promotion',
@@ -390,7 +424,7 @@ export default function PromotionsPage() {
 
   const [staff, setStaff] = useState(null);
   // The award and high-hand payout routes accept owner and manager only.
-  const canPayPromotions = PAYOUT_ROLES.includes(String(staff?.role || '').toLowerCase());
+  const canPayPromotions = canDo(staff, 'award.pay');
   const [venueId, setVenueId] = useState(null);
   const [promotions, setPromotions] = useState([]);
   const [highHands, setHighHands] = useState([]);
@@ -1450,6 +1484,8 @@ export default function PromotionsPage() {
         ? `${promoCodes.length} Promo Code${promoCodes.length !== 1 ? 's' : ''}`
         : activeTab === 'drawings'
           ? `${promotions.filter((p) => p.promotion_type === 'drawing').length} Drawing${promotions.filter((p) => p.promotion_type === 'drawing').length !== 1 ? 's' : ''}`
+        : activeTab === 'ledger'
+          ? 'Promotions Ledger'
         : `${analytics?.total || 0} Promotion${(analytics?.total || 0) !== 1 ? 's' : ''} Tracked`;
 
   return (
@@ -1469,7 +1505,6 @@ export default function PromotionsPage() {
             maxWidth: 960, margin: '0 auto', padding: '6px 20px',
             display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap',
           }}>
-            <h1 className="sr-only">Promotions</h1>
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, minHeight: 44 }}>
               <span role="status" style={{ fontSize: 13, color: '#9FB3C8', fontWeight: 600 }}>
                 {headerStatusText}
@@ -1580,7 +1615,7 @@ export default function PromotionsPage() {
                   <Plus size={15} />
                   New Drawing
                 </button>
-              ) : (
+              ) : activeTab === 'ledger' ? null : (
                 <button
                   type="button"
                   onClick={exportAnalyticsCsv}
@@ -1613,6 +1648,7 @@ export default function PromotionsPage() {
               { key: 'high-hands', label: 'High Hands', icon: Trophy, color: '#22D3EE' },
               { key: 'promo-codes', label: 'Promo Codes', icon: Target, color: '#5AA9FF' },
               { key: 'drawings', label: 'Drawings', icon: Shuffle, color: '#5AA9FF' },
+              { key: 'ledger', label: 'Ledger', icon: DollarSign, color: '#5AA9FF' },
               { key: 'analytics', label: 'Analytics', icon: BarChart3, color: '#5AA9FF' },
             ].map(tab => {
               const isActive = activeTab === tab.key;
@@ -1660,6 +1696,14 @@ export default function PromotionsPage() {
           )}
           {loadError && (
             <LoadError message={loadError} onRetry={() => fetchPromotions()} />
+          )}
+          {venueId && (
+            <PromotionsNowPanel
+              venueId={venueId}
+              promotions={promotions}
+              onOpenTab={setActiveTab}
+              onChanged={() => { fetchPromotions(); fetchHighHands(); fetchJackpots(); }}
+            />
           )}
           {activeTab === 'promotions' ? (
             <>
@@ -2225,10 +2269,12 @@ export default function PromotionsPage() {
             <DrawingPanel
               promotions={promotions}
               venueId={venueId}
-              canDraw={['owner', 'manager', 'admin'].includes(String(staff?.role || '').toLowerCase())}
-              canPay={['owner', 'manager'].includes(String(staff?.role || '').toLowerCase())}
+              canDraw={canDo(staff, 'drawing.draw')}
+              canPay={canDo(staff, 'drawing.pay')}
               onChanged={() => fetchPromotions()}
             />
+          ) : activeTab === 'ledger' ? (
+            <PromotionsLedgerTab venueId={venueId} today={today} />
           ) : activeTab === 'promo-codes' ? (
             /* Promo Codes Tab */
             <>
@@ -2356,6 +2402,7 @@ export default function PromotionsPage() {
             /* Analytics Tab */
             <div>
               <h2 style={{ fontSize: 18, fontWeight: 700, color: '#F2F7FF', marginBottom: 20 }}>Promotions Analytics</h2>
+              <PromotionResultsPanel venueId={venueId} canRead={canDo(staff, 'promotions.results')} />
               {analytics ? (
                 <>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 14, marginBottom: 16 }}>

@@ -12,6 +12,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { recomputePromotionTotals } from '../../../../src/lib/commander/promotionTotals';
 import { recordAwardCagePayout } from '../../../../src/lib/commander/cageTags';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { canDo } from '../../../../src/lib/commander/promotionRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -123,7 +124,7 @@ async function createAward(req, res, promotionId, staff) {
 
     if (denyCrossVenue(res, staff, promotion, 'Promotion')) return;
 
-    if (!['owner', 'manager'].includes(staff.role)) {
+    if (!canDo(staff, 'award.record')) {
       return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required To Create Awards' });
     }
 

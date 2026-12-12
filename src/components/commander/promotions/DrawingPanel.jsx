@@ -10,6 +10,7 @@ import { Ticket, Shuffle, Trash2, Loader2, Plus, Clock, DollarSign } from 'lucid
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 import { useConfirmAction } from '../shared/ConfirmModal';
+import DrawingRecordModal from './DrawingRecordModal';
 
 function errText(json, fallback) {
   const e = json?.error;
@@ -39,6 +40,8 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
   const [awards, setAwards] = useState([]);
   const [rulesDraft, setRulesDraft] = useState({ hours: '1', excludeWinners: true });
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
+  // View Drawing Record (2026-12-11): the draw whose record is open.
+  const [recordDraw, setRecordDraw] = useState(null);
 
   // The rules form follows what the server last returned for this drawing.
   const serverHours = state?.hours_per_ticket;
@@ -350,6 +353,13 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
                 <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Latest Winner</p>
                 <p className="text-2xl font-bold text-[#F2F7FF] mt-1">{lastDraw.winner?.player_name}</p>
                 <p className="text-sm text-[#BDD0E2] mt-1">{`${money(lastDraw.prize_value)} - Ticket ${lastDraw.ticket_index + 1} Of ${lastDraw.total_tickets}`}</p>
+                <button
+                  type="button"
+                  onClick={() => setRecordDraw(state.draws.find((d) => d.id === lastDraw.id) || lastDraw)}
+                  className="cmd-btn cmd-btn-secondary min-h-[44px] px-4 mt-2 text-sm"
+                >
+                  View Drawing Record
+                </button>
               </div>
             )}
             {state.draws.length > 0 && (
@@ -364,6 +374,13 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
                         <p className="text-[11px] text-[#9FB3C8] break-all">
                           {`Drawn ${new Date(d.drawn_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })} By ${d.drawn_by_name} - Ticket ${d.ticket_index + 1} Of ${d.total_tickets} - Seed ${d.seed}`}
                         </p>
+                        <button
+                          type="button"
+                          onClick={() => setRecordDraw(d)}
+                          className="cmd-btn cmd-btn-secondary mt-1 min-h-[44px] px-3 text-xs"
+                        >
+                          View Drawing Record
+                        </button>
                       </div>
                       {award && (paid ? (
                         <span className="text-xs px-2.5 py-1 rounded-full bg-[#0C55C0]/15 text-[#5AA9FF] font-semibold">Paid</span>
@@ -390,6 +407,13 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
             )}
           </div>
         </>
+      )}
+      {recordDraw && (
+        <DrawingRecordModal
+          draw={recordDraw}
+          promotionName={state?.promotion?.name}
+          onClose={() => setRecordDraw(null)}
+        />
       )}
       <ConfirmDialog />
     </div>

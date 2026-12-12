@@ -2,31 +2,51 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { useCommanderSync } from '../../../lib/commander/useCommanderSync';
-import { canRoleAccessRoute } from '../../../lib/commander/roleAccess';
-import { canAccessRoute } from '../../../lib/commander/tierConfig';
 import { apiFailed, readJson } from '../../../lib/commander/apiShape';
 import { createFloorRefresh } from '../../../lib/commander/floorRefresh';
-import { feedRoutes, floorFeeds, readFloorFeed } from '../../../lib/commander/floorAttention';
+import { allowedFloorFeeds, createEntityThrottle, floorAttentionItems } from '../../../lib/commander/floorAttention';
+
+// One combined read per refresh. The device registry can announce several
+// changes at once, so those refetch at most once per 15 seconds. The fallback
+// poll stays at one minute even while live events arrive: tablet heartbeats
+// are never announced, and a tablet is flagged after five quiet minutes.
+const DISPLAYS_THROTTLE_MS = 15000;
+const POLL = { fastMs: 30000, slowMs: 60000 };
 
 export default function FloorAttention({ staff, tier, handoff = false }) {
   const venue = staff?.venue_id;
   const role = staff?.role;
-  const allowed = useMemo(() => floorFeeds.filter(feed => feedRoutes(feed).every(route => canRoleAccessRoute(role, route) && canAccessRoute(tier, route))), [role, tier]);
+  const allowed = useMemo(() => allowedFloorFeeds(role, tier), [role, tier]);
   const enabled = Boolean(venue && role && allowed.length);
   const scope = JSON.stringify([venue, staff?.id, role, tier, handoff]);
   const [result, setResult] = useState(null);
   const request = useRef(null);
   const read = useCallback(async (signal) => {
-    const load = async (endpoint, params) => {
-      const response = await commanderFetch('/api/commander/' + endpoint + '?' + params, { signal });
-      const json = await readJson(response);
-      if (apiFailed(response, json)) throw new Error('Feed Unavailable');
-      return json.data;
-    };
-    const items = await Promise.all(allowed.map(feed => readFloorFeed(feed, load, venue, handoff, Date.now())));
+    const params = new URLSearchParams({ venue_id: venue });
+    if (handoff) params.set('handoff', '1');
+    let json = null;
+    try {
+      const response = await commanderFetch('/api/commander/floor/attention?' + params, { signal });
+      json = await readJson(response);
+      if (apiFailed(response, json)) json = null;
+    } catch {
+      json = null;
+    }
+    // An unreachable endpoint reports every feed this screen shows as unavailable.
+    const items = floorAttentionItems(allowed, json?.feeds);
     if (!signal.aborted) setResult({ scope, items });
   }, [scope, allowed, venue, handoff]);
   const refresh = useCallback(() => request.current?.refresh(), []);
+  const throttle = useRef(null);
+  useEffect(() => {
+    const entity = createEntityThrottle(refresh, 'displays', DISPLAYS_THROTTLE_MS);
+    throttle.current = entity;
+    return () => {
+      throttle.current = null;
+      entity.stop();
+    };
+  }, [refresh]);
+  const onChange = useCallback(changed => throttle.current ? throttle.current.onChange(changed) : refresh(), [refresh]);
   useEffect(() => {
     if (!enabled) return;
     const reader = createFloorRefresh(read);
@@ -37,7 +57,7 @@ export default function FloorAttention({ staff, tier, handoff = false }) {
       reader.stop();
     };
   }, [enabled, read]);
-  useCommanderSync(enabled ? venue : null, refresh, { entities: ['floor_calls', 'dealers', 'games', 'tables'], poll: true });
+  useCommanderSync(enabled ? venue : null, onChange, { entities: ['floor_calls', 'dealers', 'games', 'tables', 'displays', 'settings'], poll: POLL });
   if (!enabled) return null;
   const current = result?.scope === scope && result.items;
   const rows = current ? current.flatMap(item => item.rows || []).sort((a, b) => a.rank - b.rank || (a.since || 0) - (b.since || 0)) : [];
