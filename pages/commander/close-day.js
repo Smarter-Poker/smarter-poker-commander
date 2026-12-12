@@ -28,7 +28,7 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 const CurrencyReportsPanel = dynamic(
   () => import('../../src/components/commander/reports/CurrencyReportsPanel'),
   { ssr: false }
@@ -50,14 +50,70 @@ import {
   buildXeroJournalCsv,
   triggerTextDownload,
 } from '../../src/lib/commander/accountingExport';
-import {
-  CHIP_DENOMINATIONS,
-  BILL_DENOMINATIONS,
-  calculateDenominationTotal,
-  evaluateBlindCageCount,
-} from '../../src/components/commander/cashier/CageComplianceDrawer';
+const CHIP_DENOMINATIONS = [
+  { key: 'chip_1', value: 1, label: '$1 Chip' },
+  { key: 'chip_5', value: 5, label: '$5 Chip' },
+  { key: 'chip_25', value: 25, label: '$25 Chip' },
+  { key: 'chip_100', value: 100, label: '$100 Chip' },
+  { key: 'chip_500', value: 500, label: '$500 Chip' },
+  { key: 'chip_1000', value: 1000, label: '$1,000 Chip' },
+  { key: 'chip_5000', value: 5000, label: '$5,000 Chip' },
+];
 
-export { evaluateBlindCageCount };
+const BILL_DENOMINATIONS = [
+  { key: 'bill_1', value: 1, label: '$1 Bill' },
+  { key: 'bill_5', value: 5, label: '$5 Bill' },
+  { key: 'bill_10', value: 10, label: '$10 Bill' },
+  { key: 'bill_20', value: 20, label: '$20 Bill' },
+  { key: 'bill_50', value: 50, label: '$50 Bill' },
+  { key: 'bill_100', value: 100, label: '$100 Bill' },
+];
+
+function calculateDenominationTotal(counts = {}) {
+  if (!counts || typeof counts !== 'object') return 0;
+  let total = 0;
+  for (const [rawKey, rawQty] of Object.entries(counts)) {
+    const qty = Number(rawQty);
+    if (!Number.isFinite(qty) || qty <= 0) continue;
+    const cleanedKey = String(rawKey)
+      .replace(/^(?:chip_|bill_)/i, '')
+      .replace(/[$,\s]/g, '');
+    const denom = Number(cleanedKey);
+    if (!Number.isFinite(denom) || denom <= 0) continue;
+    total += denom * qty;
+  }
+  return Math.round((total + Number.EPSILON) * 100) / 100;
+}
+
+export function evaluateBlindCageCount({
+  physicalTotal = 0,
+  expectedTotal = 0,
+  toleranceDollars = 0,
+} = {}) {
+  const physical = Number.isFinite(Number(physicalTotal))
+    ? Math.round((Number(physicalTotal) + Number.EPSILON) * 100) / 100
+    : 0;
+  const expected = Number.isFinite(Number(expectedTotal))
+    ? Math.round((Number(expectedTotal) + Number.EPSILON) * 100) / 100
+    : 0;
+  const tolerance = Number.isFinite(Number(toleranceDollars))
+    ? Math.max(0, Math.round((Number(toleranceDollars) + Number.EPSILON) * 100) / 100)
+    : 0;
+  const rawVariance = Math.round((physical - expected + Number.EPSILON) * 100) / 100;
+  const variance = Object.is(rawVariance, -0) ? 0 : rawVariance;
+  const absVariance = Math.abs(variance);
+  let status = 'balanced';
+  if (absVariance > tolerance) {
+    status = variance > 0 ? 'over' : 'short';
+  }
+  return {
+    physicalTotal: physical,
+    expectedTotal: expected,
+    variance,
+    status,
+    requiresManagerSignoff: absVariance > tolerance,
+  };
+}
 
 const AnomalyRadarPanel = dynamic(
   () => import('../../src/components/commander/reports/AnomalyRadarPanel'),
@@ -143,6 +199,10 @@ export default function CloseDay() {
   // another device) keeps the step, the drawer and the PIN pad on screen.
   const [refreshing, setRefreshing] = useState(false);
   const hasLoadedOnce = useRef(false);
+  const forceClosingRef = useRef(false);
+  const clockingOutStaffRef = useRef(false);
+  const reopeningRef = useRef(false);
+  const restoringRef = useRef(false);
   const [loadError, setLoadError] = useState('');
 
   // Room readiness state
@@ -563,6 +623,7 @@ export default function CloseDay() {
   };
 
   const forceCloseAll = async () => {
+    if (closing || forceClosingRef.current) return;
     const parts = [];
     if (openTables.length > 0) parts.push(`${openTables.length} Open Table(s)`);
     if (activeSessions.length > 0) parts.push(`${activeSessions.length} Active Session(s)`);
@@ -574,8 +635,9 @@ export default function CloseDay() {
       confirmLabel: 'Force Close All',
       variant: 'danger',
     });
-    if (!confirmed) return;
+    if (!confirmed || forceClosingRef.current) return;
 
+    forceClosingRef.current = true;
     setClosing(true);
     try {
       const res = await commanderFetch('/api/commander/close-day', {
@@ -611,19 +673,22 @@ export default function CloseDay() {
       console.warn('[CloseDay] Force close error:', err);
       setToast({ type: 'error', text: 'Force Close Failed. Please Check Your Connection And Try Again.' });
     } finally {
+      forceClosingRef.current = false;
       setClosing(false);
     }
   };
 
   const handleClockOutRemainingStaff = async () => {
+    if (clockingOutStaff || clockingOutStaffRef.current) return;
     const confirmed = await requestConfirm({
       title: 'Clock Out Remaining Staff?',
       message: `This Will Clock Out All ${clockedInStaff.length} Staff Member(s) Currently On Shift.`,
       confirmLabel: 'Clock Out All',
       variant: 'danger',
     });
-    if (!confirmed) return;
+    if (!confirmed || clockingOutStaffRef.current) return;
 
+    clockingOutStaffRef.current = true;
     setClockingOutStaff(true);
     try {
       const res = await commanderFetch('/api/commander/close-day', {
@@ -647,15 +712,18 @@ export default function CloseDay() {
       console.warn('[CloseDay] Clock out staff error:', err);
       setToast({ type: 'error', text: 'Could Not Clock Out Staff. Please Try Again.' });
     } finally {
+      clockingOutStaffRef.current = false;
       setClockingOutStaff(false);
     }
   };
 
   const handleReopenRoom = async () => {
+    if (reopening || reopeningRef.current) return;
     if (reopenPin.length !== 4) {
       setReopenError('Enter A 4-Digit Owner PIN');
       return;
     }
+    reopeningRef.current = true;
     setReopening(true);
     setReopenError('');
     try {
@@ -686,12 +754,15 @@ export default function CloseDay() {
       console.warn('[CloseDay] Reopen error:', err);
       setReopenError('Connection Error. Please Try Again.');
     } finally {
+      reopeningRef.current = false;
       setReopening(false);
     }
   };
 
   // Put the room back as it stood before the close (offered after a reopen).
   const handleRestoreRoom = async () => {
+    if (restoring || restoringRef.current) return;
+    restoringRef.current = true;
     setRestoring(true);
     try {
       const res = await commanderFetch('/api/commander/close-day', {
@@ -714,6 +785,7 @@ export default function CloseDay() {
       console.warn('[CloseDay] Restore error:', err);
       setToast({ type: 'error', text: 'Connection Error. Please Try Again.' });
     } finally {
+      restoringRef.current = false;
       setRestoring(false);
     }
   };
@@ -2185,54 +2257,52 @@ export default function CloseDay() {
       </div>
 
       {/* Owner PIN Unlock / Reopen Modal */}
-      {!loadError && showReopenModal && (
-        <div
-          className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4"
-          onClick={() => setShowReopenModal(false)}
-        >
-          <div
-            className="w-full max-w-sm bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-5 space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="text-lg font-bold text-white">Reopen Locked Business Day</h3>
-            <p className="text-sm text-[#BDD0E2]">
-              Enter A 4-Digit Owner PIN To Reopen The Room For Live Play.
-            </p>
-            {reopenError && (
-              <div className="p-2.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#EF4444] font-semibold">
-                {reopenError}
-              </div>
-            )}
-            <input
-              type="password"
-              inputMode="numeric"
-              maxLength={4}
-              value={reopenPin}
-              onChange={(e) => setReopenPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-              placeholder="4-Digit Owner PIN"
-              aria-label="4-Digit Owner PIN"
-              className="w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-center text-lg tracking-widest focus:outline-none focus:border-[#1054AE]"
-            />
-            <div className="flex gap-2">
-              <SatinButton
-                variant="secondary"
-                onClick={() => setShowReopenModal(false)}
-                className="flex-1 min-h-[44px] py-2.5 text-sm font-semibold"
-              >
-                Cancel
-              </SatinButton>
-              <SatinButton
-                variant="primary"
-                disabled={reopening || reopenPin.length !== 4}
-                onClick={handleReopenRoom}
-                className="flex-1 min-h-[44px] py-2.5 text-sm font-semibold"
-              >
-                {reopening ? 'Unlocking...' : 'Unlock Room'}
-              </SatinButton>
-            </div>
+      <SatinDialog
+        id="close-day-reopen-pin"
+        open={Boolean(!loadError && showReopenModal)}
+        onDismiss={() => { if (!reopening) setShowReopenModal(false); }}
+        disableEscape={reopening}
+        labelledBy="close-day-reopen-title"
+        sheetClassName="w-full max-w-sm p-5 space-y-4"
+      >
+        <h3 id="close-day-reopen-title" className="text-lg font-bold text-white">Reopen Locked Business Day</h3>
+        <p className="text-sm text-[#BDD0E2]">
+          Enter A 4-Digit Owner PIN To Reopen The Room For Live Play.
+        </p>
+        {reopenError && (
+          <div className="p-2.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#EF4444] font-semibold">
+            {reopenError}
           </div>
+        )}
+        <input
+          type="password"
+          inputMode="numeric"
+          maxLength={4}
+          value={reopenPin}
+          onChange={(e) => setReopenPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+          placeholder="4-Digit Owner PIN"
+          aria-label="4-Digit Owner PIN"
+          className="w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-center text-lg tracking-widest focus:outline-none focus:border-[#1054AE]"
+        />
+        <div className="flex gap-2">
+          <SatinButton
+            variant="secondary"
+            disabled={reopening}
+            onClick={() => setShowReopenModal(false)}
+            className="flex-1 min-h-[44px] py-2.5 text-sm font-semibold"
+          >
+            Cancel
+          </SatinButton>
+          <SatinButton
+            variant="primary"
+            disabled={reopening || reopenPin.length !== 4}
+            onClick={handleReopenRoom}
+            className="flex-1 min-h-[44px] py-2.5 text-sm font-semibold"
+          >
+            {reopening ? 'Unlocking...' : 'Unlock Room'}
+          </SatinButton>
         </div>
-      )}
+      </SatinDialog>
 
       {showVaultMarkersDrawer && (
         <CageVaultMarkersDrawer
