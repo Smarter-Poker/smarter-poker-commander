@@ -965,7 +965,7 @@ base('both staff menus switch accounts and open staff tabs follow the selected c
   await picker.click();
   discoveryAvailable = true;
   await picker.click();
-  await expect(page.getByRole('button', { name: 'First Club (current)' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'First Club (Current)' })).toBeDisabled();
   await page.getByRole('button', { name: 'Second Club', exact: true }).click();
   await expect(page).toHaveURL(/\/commander\/dashboard$/);
   await expect(other).toHaveURL(/\/commander\/dashboard$/);
@@ -975,7 +975,7 @@ base('both staff menus switch accounts and open staff tabs follow the selected c
   await menu.click();
   await expect(page.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
   await picker.click();
-  await expect(page.getByRole('button', { name: 'Second Club (current)' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Second Club (Current)' })).toBeDisabled();
   await page.getByRole('button', { name: 'First Club', exact: true }).click();
   await page.waitForFunction(() => JSON.parse(localStorage.getItem('commander_staff') || 'null')?.venue_id === 10);
   await page.getByRole('button', { name: 'Sign-In Club' }).click();
@@ -1919,7 +1919,7 @@ test.describe('shared Smarter.Poker header', () => {
         const drawer = page.locator('.cmd-menu-panel, .standalone-approved-menu');
         await expect(drawer).toBeVisible();
         await drawer.getByRole('button', { name: 'Change Accounts' }).click();
-        await expect(drawer.getByRole('button', { name: 'Cobalt Fixture Room (current)' })).toBeDisabled();
+        await expect(drawer.getByRole('button', { name: 'Cobalt Fixture Room (Current)' })).toBeDisabled();
         await drawer.locator('.cmd-menu-close, .standalone-approved-menu__close').click();
         await expect(drawer).toBeHidden();
       }
