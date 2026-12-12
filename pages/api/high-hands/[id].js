@@ -167,11 +167,14 @@ async function updateHighHand(req, res, id, staff) {
         verified: true,
         status: 'verified',
       };
-      if (prize_amount !== undefined && prize_amount !== null && prize_amount !== '') {
-        const parsedPrize = Number(prize_amount);
-        if (Number.isFinite(parsedPrize) && parsedPrize >= 0) {
-          updates.prize_amount = parsedPrize;
+      if (prize_amount !== undefined && prize_amount !== null && String(prize_amount).trim() !== '') {
+        const parsedPrize = typeof prize_amount === 'boolean' || typeof prize_amount === 'object'
+          ? NaN
+          : Number(prize_amount);
+        if (!Number.isFinite(parsedPrize) || parsedPrize < 0 || parsedPrize > 1000000) {
+          return res.status(400).json({ success: false, error: 'Prize Amount Must Be Between 0 And 1,000,000' });
         }
+        updates.prize_amount = parsedPrize;
       }
     } else if (action === 'pay') {
       if (!canDo(staff, 'highhand.pay')) {
@@ -239,19 +242,29 @@ async function updateHighHand(req, res, id, staff) {
         }
       }
 
-      const finalPrize = prize_amount !== undefined && prize_amount !== null && prize_amount !== ''
+      const hasExplicitPrize = prize_amount !== undefined && prize_amount !== null && String(prize_amount).trim() !== '';
+      if (hasExplicitPrize) {
+        const explicitPrize = typeof prize_amount === 'boolean' || typeof prize_amount === 'object'
+          ? NaN
+          : Number(prize_amount);
+        if (!Number.isFinite(explicitPrize) || explicitPrize < 0 || explicitPrize > 1000000) {
+          return res.status(400).json({ success: false, error: 'Prize Amount Must Be Between 0 And 1,000,000' });
+        }
+      }
+      const finalPrize = hasExplicitPrize
         ? Number(prize_amount)
         : Number(existing.prize_amount || 0);
+      if (!Number.isFinite(finalPrize) || finalPrize < 0 || finalPrize > 1000000) {
+        return res.status(400).json({ success: false, error: 'Prize Amount Must Be Between 0 And 1,000,000' });
+      }
 
       const baseUpdates = {
         verified_by: existing.verified_by || staff.id || null,
         verified_at: existing.verified_at || nowIso,
         verified: true,
         status: 'paid',
+        prize_amount: finalPrize,
       };
-      if (Number.isFinite(finalPrize) && finalPrize >= 0) {
-        baseUpdates.prize_amount = finalPrize;
-      }
 
       const paidTag = finalPrize > 0 ? `[PAID $${finalPrize}]` : '[PAID]';
       const taggedNotes = existingNotes ? `${existingNotes} ${paidTag}` : paidTag;
@@ -397,7 +410,7 @@ async function updateHighHand(req, res, id, staff) {
       }
       if (prize_amount !== undefined) {
         const parsedPrize = prize_amount !== null && String(prize_amount).trim() !== ''
-          ? Number(prize_amount)
+          ? (typeof prize_amount === 'boolean' || typeof prize_amount === 'object' ? NaN : Number(prize_amount))
           : null;
         if (parsedPrize !== null && (!Number.isFinite(parsedPrize) || parsedPrize < 0 || parsedPrize > 1000000)) {
           return res.status(400).json({ success: false, error: 'Prize Must Be Between 0 And 1,000,000' });

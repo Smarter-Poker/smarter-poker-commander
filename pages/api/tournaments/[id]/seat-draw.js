@@ -25,6 +25,7 @@ import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeat
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
+import { runInBatches } from '../../../../src/lib/commander/batchAsync';
 
 let _supabase = null;
 function getSupabase() {
@@ -309,15 +310,15 @@ export default async function handler(req, res) {
       }
     }
 
-    // Apply assignments. Sequential batched updates; each is a single-row write.
+    // Apply assignments in bounded concurrent batches; each is a single-row write.
     // Chips are granted ONLY to entries that do not have a stack yet. A player
     // who already has chips (already active, or rebought before the draw ran)
     // must never be reset to the starting stack by a seat draw. Likewise an
     // already-'active' player keeps that status rather than being demoted.
     const chips = tournament.starting_chips || 0;
-    const errors = [];
-    for (const a of assignments) {
-      const source = toSeat.find(e => e.id === a.entry_id);
+    const toSeatById = new Map(toSeat.map(e => [e.id, e]));
+    const batchOutcomes = await runInBatches(assignments, 10, async (a) => {
+      const source = toSeatById.get(a.entry_id);
       const hasChips = Number(source?.current_chips) > 0;
       const payload = {
         table_number: a.table_number,
@@ -347,9 +348,12 @@ export default async function handler(req, res) {
         // `message` is the field this route has always used; `error` and
         // `collision` are the shared shape. Both are sent so the TD screen keeps
         // rendering and new clients can count collisions.
-        errors.push({ ...row, message: row.error });
+        return { errorRow: { ...row, message: row.error } };
       }
-    }
+      return { errorRow: null };
+    });
+
+    const errors = batchOutcomes.filter(o => o.errorRow).map(o => o.errorRow);
 
     const collided = countCollisions(errors);
 

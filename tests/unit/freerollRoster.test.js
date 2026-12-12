@@ -34,7 +34,7 @@ async function call(method, body = {}) {
 }
 beforeEach(() => {
   process.env.SUPABASE_SERVICE_ROLE_KEY = 'fixture';
-  fixture.staff = { venue_id: 7 }; fixture.player = null;
+  fixture.staff = { venue_id: 7, role: 'floor' }; fixture.player = null;
   fixture.reads = []; fixture.pages = []; fixture.rpc.mockReset();
 });
 
@@ -53,11 +53,14 @@ it('keeps the player-facing read scoped to their own qualification and excludes 
   expect(fixture.reads[1].columns).not.toContain('attendance');
 });
 
-it('refuses other venues and out-of-order transitions', async () => {
-  fixture.staff = { venue_id: 8 };
+it('refuses other venues, unauthorized roles, and out-of-order transitions', async () => {
+  fixture.staff = { venue_id: 7, role: 'dealer' };
   expect((await call('PATCH', { qualification_id: rowId, action: 'register' })).statusCode).toBe(403);
   expect(fixture.rpc).not.toHaveBeenCalled();
-  fixture.staff = { venue_id: 7 };
+  fixture.staff = { venue_id: 8, role: 'floor' };
+  expect((await call('PATCH', { qualification_id: rowId, action: 'register' })).statusCode).toBe(403);
+  expect(fixture.rpc).not.toHaveBeenCalled();
+  fixture.staff = { venue_id: 7, role: 'floor' };
   fixture.rpc.mockResolvedValue({ data: 'registration_required' });
   expect((await call('PATCH', { qualification_id: rowId, action: 'check_in' })).statusCode).toBe(409);
   expect(fixture.rpc).toHaveBeenCalledWith('commander_freeroll_mark_attendance', {

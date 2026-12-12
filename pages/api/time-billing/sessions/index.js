@@ -13,6 +13,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { exclusionAppliesToVenue } from '../../../../src/lib/commander/selfExclusionGuard';
 import { refuseIfDayClosed } from '../../../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { recordFinancialRollbackFailure } from '../../../../src/lib/commander/rollbackAudit';
 
 const MAX_ALLOCATED_MINUTES = 100000;
 
@@ -348,21 +349,54 @@ export default async function handler(req, res) {
           .maybeSingle();
 
         if (error || !session) {
+          let rollbackFailed = false;
           if (deductedPrepaidMinutes > 0 && resolvedMemberId) {
             try {
-              await getSupabase().rpc('commander_adjust_member_balances', {
+              const { error: rollbackError } = await getSupabase().rpc('commander_adjust_member_balances', {
                 p_member_id: resolvedMemberId,
                 p_comp_delta: 0,
                 p_time_delta: deductedPrepaidMinutes,
                 p_earned_delta: 0,
                 p_redeemed_delta: 0,
               });
+              if (rollbackError) {
+                rollbackFailed = true;
+                await recordFinancialRollbackFailure(getSupabase(), {
+                  route: 'time-billing/sessions',
+                  action: 'time_session_start_rollback_failed',
+                  venueId: staff.venue_id,
+                  staffId: staff?.id || null,
+                  actorName: staff?.display_name || null,
+                  memberId: resolvedMemberId,
+                  minutes: deductedPrepaidMinutes,
+                  error: rollbackError,
+                });
+              }
             } catch (rbErr) {
-              console.warn('Start session prepaid rollback failed:', rbErr?.message || rbErr);
+              rollbackFailed = true;
+              await recordFinancialRollbackFailure(getSupabase(), {
+                route: 'time-billing/sessions',
+                action: 'time_session_start_rollback_failed',
+                venueId: staff.venue_id,
+                staffId: staff?.id || null,
+                actorName: staff?.display_name || null,
+                memberId: resolvedMemberId,
+                minutes: deductedPrepaidMinutes,
+                error: rbErr,
+              });
             }
           }
           if (error) {
             console.warn('Time session create error:', error);
+          }
+          if (rollbackFailed) {
+            return res.status(500).json({
+              success: false,
+              rollback_failed: true,
+              error: 'Failed To Create Session And Prepaid Balance Rollback Could Not Be Confirmed. Supervisor Reconciliation Required.',
+            });
+          }
+          if (error) {
             return res.status(500).json({ success: false, error: 'Internal Server Error' });
           }
           return res.status(500).json({ success: false, error: 'Failed To Create Session' });
