@@ -20,7 +20,8 @@ import { broadcastChange, useCommanderSync } from '../../src/lib/commander/useCo
 import { getStaffData } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, asObject, asNumber, readJson } from '../../src/lib/commander/apiShape';
-import { addDaysToKey, businessDateKey, formatDateKey } from '../../src/lib/commander/businessDate';
+import { businessDateKey, formatDateKey } from '../../src/lib/commander/businessDate';
+import { exportPresetRange } from '../../src/lib/commander/exportPresets';
 import {
   buildAccountingJournalLines,
   journalSummaryFromDayMoney,
@@ -184,6 +185,7 @@ export default function ExportsHub() {
   const [showAllTournaments, setShowAllTournaments] = useState(false);
   const [showAllExports, setShowAllExports] = useState(false);
   const [nowMs, setNowMs] = useState(0);
+  const [businessToday, setBusinessToday] = useState('');
   const loadedOnce = useRef(false);
   const optionsTrigger = useRef(null);
   const sheetRef = useRef(null);
@@ -233,6 +235,7 @@ export default function ExportsHub() {
         ? asArray(apiData(expJson).exports)
         : asArray(expJson?.exports);
       setExportsList(parsedExports);
+      if (typeof apiData(expJson).business_today === 'string') setBusinessToday(apiData(expJson).business_today);
 
       if (tRes && !apiFailed(tRes, tJson)) {
         const rawTournaments = asArray(apiData(tJson).tournaments).length > 0
@@ -311,25 +314,12 @@ export default function ExportsHub() {
   }, [showOptions, closeOptions]);
 
   const applyDatePreset = (key) => {
-    const today = businessDateKey(new Date());
+    // The venue's business today from the exports route (zone and rollover).
+    const { from, to } = exportPresetRange(key, businessToday || businessDateKey(new Date()));
     setModalError('');
     setPreset(key);
-    if (key === 'all') {
-      setDateFrom('');
-      setDateTo('');
-    } else if (key === 'today') {
-      setDateFrom(today);
-      setDateTo(today);
-    } else if (key === '7d') {
-      setDateFrom(addDaysToKey(today, -6));
-      setDateTo(today);
-    } else if (key === '30d') {
-      setDateFrom(addDaysToKey(today, -29));
-      setDateTo(today);
-    } else if (key === 'ytd') {
-      setDateFrom(`${today.slice(0, 4)}-01-01`);
-      setDateTo(today);
-    }
+    setDateFrom(from);
+    setDateTo(to);
   };
 
   const saveExportFile = async (exp) => {
@@ -631,7 +621,7 @@ export default function ExportsHub() {
 
   const activeExportMeta = EXPORT_TYPES.find(et => et.value === showOptions);
   const busyCreating = Boolean(creatingType);
-  const todayKey = showOptions ? businessDateKey(new Date()) : '';
+  const todayKey = showOptions ? (businessToday || businessDateKey(new Date())) : '';
 
   return (
     <CommanderLayout title="Data Exports" backHref="/commander/reports">

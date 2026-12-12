@@ -112,7 +112,8 @@ describe('the revenue chart lists days that carry money', () => {
 
   it('the report reads every row instead of stopping at 5,000', () => {
     const src = read('pages/api/reports/revenue.js');
-    expect(src.match(/readSnapshotRows\(\(\) => getSupabase\(\)/g)).toHaveLength(3);
+    // Cash, sessions, comps, and since the r3 sweep tournaments and entries.
+    expect(src.match(/readSnapshotRows\(\(\) => getSupabase\(\)/g)).toHaveLength(5);
   });
 });
 

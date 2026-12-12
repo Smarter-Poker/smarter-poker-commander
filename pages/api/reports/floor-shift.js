@@ -26,6 +26,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { DEFAULT_PUSH_INTERVAL_MINUTES } from '../../../src/lib/commander/dealerRotation';
 import {
   dealerPushStats, floorCallStats, mustMoveFillStats, occupancyByHour, resolveReportWindow,
@@ -42,7 +43,6 @@ function getSupabase() {
   return _supabase;
 }
 
-const READ_LIMIT = 5000;
 const LOOKBACK_MS = 24 * 60 * 60 * 1000;
 
 export function clampPushInterval(raw) {
@@ -51,9 +51,13 @@ export function clampPushInterval(raw) {
   return Math.max(15, Math.min(60, Math.round(n)));
 }
 
+// Each source is read 1,000 rows a page until done (r3 sweep 2026-12-11). It
+// was one request with .limit(5000), which PostgREST cuts to 1,000 rows, so a
+// busy shift's calls, pushes or the 24-hour session lookback lost rows.
 async function read(label, unavailable, factory) {
   try {
-    const { data, error } = await factory();
+    const { data, error } = await readAllPages(factory)
+      .then((r) => ({ data: r.rows, error: null }), (e) => ({ data: null, error: e }));
     if (error) {
       console.error('[reports/floor-shift] read failed', { source: label, message: error.message });
       unavailable.push(label);
@@ -102,20 +106,20 @@ export default async function handler(req, res) {
     const [calls, rotations, transfers, sessions, games] = await Promise.all([
       read('Floor Calls', unavailable, () => sb.from('commander_floor_calls')
         .select('id, table_number, reason, priority, status, created_at, responded_at, responded_by')
-        .eq('venue_id', venueId).gte('created_at', start).lt('created_at', end).limit(READ_LIMIT)),
+        .eq('venue_id', venueId).gte('created_at', start).lt('created_at', end)),
       read('Dealer Rotations', unavailable, () => sb.from('commander_dealer_rotations')
         .select('id, dealer_name, table_id, table_number, started_at, ended_at')
-        .eq('venue_id', venueId).gte('started_at', start).lt('started_at', end).limit(READ_LIMIT)),
+        .eq('venue_id', venueId).gte('started_at', start).lt('started_at', end)),
       read('Must-Move Transfers', unavailable, () => sb.from('commander_activity_log')
         .select('id, metadata, created_at')
         .eq('venue_id', venueId).eq('event_type', 'must_move_transfer')
-        .gte('created_at', start).lt('created_at', end).limit(READ_LIMIT)),
+        .gte('created_at', start).lt('created_at', end)),
       read('Time Sessions', unavailable, () => sb.from('commander_table_sessions')
         .select('id, table_number, started_at, ended_at')
-        .eq('venue_id', venueId).gte('started_at', lookback).lt('started_at', end).limit(READ_LIMIT)),
+        .eq('venue_id', venueId).gte('started_at', lookback).lt('started_at', end)),
       read('Games', unavailable, () => sb.from('commander_games')
         .select('id, table_id, created_at, started_at, closed_at')
-        .eq('venue_id', venueId).gte('created_at', lookback).lt('created_at', end).limit(READ_LIMIT)),
+        .eq('venue_id', venueId).gte('created_at', lookback).lt('created_at', end)),
     ]);
 
     const liveSessions = sessions.filter((s) => overlaps(s, ['started_at', 'created_at'], 'ended_at', start, end));

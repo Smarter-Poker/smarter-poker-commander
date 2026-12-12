@@ -29,6 +29,8 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const NEXT = join(ROOT, '.next');
 const BUDGET_FILE = join(ROOT, 'scripts/ci/first-load-budget.json');
 const TOLERANCE = 1.05;
+/** Below this much headroom a route is reported NEAR LIMIT (and a CI warning is raised). */
+export const NEAR_LIMIT_KB = 0.5;
 
 /** gzip level 9 size in kB (1000 bytes), the unit `next build` prints. */
 export function gzipKB(file) {
@@ -74,9 +76,17 @@ function main() {
     if (!manifest.pages[route]) { failures.push(`${route}: not in the build`); continue; }
     const kb = firstLoadKB(manifest, route, sizeOf);
     const limit = budget * TOLERANCE;
-    const verdict = kb > limit ? 'OVER' : 'ok';
-    console.log(`[first-load-budget] ${route.padEnd(28)} ${kb.toFixed(1).padStart(6)} kB  budget ${budget} kB (+5% = ${limit.toFixed(1)})  ${verdict}`);
-    if (kb > limit) failures.push(`${route}: ${kb.toFixed(1)} kB > ${limit.toFixed(1)} kB`);
+    const headroom = limit - kb;
+    const verdict = headroom < 0 ? 'OVER' : headroom < NEAR_LIMIT_KB ? 'NEAR LIMIT' : 'ok';
+    console.log(`[first-load-budget] ${route.padEnd(28)} ${kb.toFixed(2).padStart(7)} kB  limit ${limit.toFixed(2)} kB (budget ${budget} + 5%)  headroom ${headroom.toFixed(2)} kB  ${verdict}`);
+    if (headroom < 0) {
+      failures.push(`${route}: ${kb.toFixed(2)} kB is ${(-headroom).toFixed(2)} kB over its ${limit.toFixed(2)} kB limit. Make the page smaller (load what it does not need at first paint with next/dynamic), or raise its budget in scripts/ci/first-load-budget.json with the measured reason in a changelog.`);
+    } else if (headroom < NEAR_LIMIT_KB && process.env.GITHUB_ACTIONS) {
+      // 2026-12-11: main went red with tables at 208.1 of 208.1 kB and nobody
+      // had seen it coming; the next pull request that touched shared code
+      // failed. Say so while there is still room.
+      console.log(`::warning title=First load budget::${route} has ${headroom.toFixed(2)} kB of headroom left (${kb.toFixed(2)} of ${limit.toFixed(2)} kB).`);
+    }
   }
   if (!process.argv.includes('--print')) {
     for (const file of walk(join(NEXT, 'static/chunks'))) {

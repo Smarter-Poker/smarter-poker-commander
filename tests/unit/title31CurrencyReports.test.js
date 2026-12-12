@@ -172,7 +172,8 @@ describe('Title 31 thresholds (31 CFR 1021.311 / 1021.313)', () => {
 
   it('the regulatory packet and the cage route use the per-side rule', () => {
     expect(read('pages/api/exports/regulatory-packet.js')).toContain('evaluateTitle31DailyCash(activeCash)');
-    expect(read('pages/api/cashier/title31.js')).toContain('if (inAmt > CTR_THRESHOLD || outAmt > CTR_THRESHOLD)');
+    // r3 sweep: the cage aggregates with the same function (behaviour pinned in r3SweepCageTitle31.test.js).
+    expect(read('pages/api/cashier/title31.js')).toContain('evaluateTitle31DailyCash(txRows)');
   });
 });
 
