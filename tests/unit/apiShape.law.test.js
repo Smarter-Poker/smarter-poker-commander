@@ -110,10 +110,14 @@ describe('staff pages read API answers through apiShape', () => {
 });
 
 describe('CI opens every page against bad answers', () => {
-  it('the browser shards the required build check waits on run the resilience check on the build they made', () => {
+  it('the browser shards the required build check waits on run the resilience check on the shared verified build', () => {
     const ci = read('.github/workflows/ci.yml');
+    const verify = ci.slice(ci.indexOf('\n  verify:'), ci.indexOf('\n  postgres:'));
     const browser = ci.slice(ci.indexOf('\n  browser:'), ci.indexOf('\n  build:'));
-    expect(browser).toMatch(/- name: Build\n\s+run: npm run build/);
+    expect(verify).toMatch(/- name: Build\n\s+run: npm run build/);
+    expect(verify).toContain('Upload shared Next.js production build');
+    expect(browser).toMatch(/^ {4}needs: \[verify\]$/m);
+    expect(browser).toContain('Download shared Next.js production build');
     expect(browser).toMatch(/- name: Every staff page survives a bad API answer[\s\S]*?RESILIENCE_SHARD: \$\{\{ matrix\.shard \}\}\/\d+[\s\S]*?node scripts\/check-api-resilience\.mjs/);
     expect(ci).toMatch(/- name: Every staff page survives a bad API answer[\s\S]*?node scripts\/check-api-resilience\.mjs/);
     expect(ci).not.toMatch(/Every staff page survives a bad API answer[\s\S]{0,200}continue-on-error/);

@@ -14,24 +14,23 @@ permissions:
   pull-requests: read
 
 jobs:
-  # JOB LAYOUT (2026-12-11, r3 ci-speed). Branch protection on main requires
-  # ONE check, `build` (ruleset 21185144). Until today `build` was a single
-  # 16-19 minute job, 13 of those minutes two browser steps run one after the
-  # other. Now:
-  #   verify    every guardrail, install, lint, unit tests, the build, the
-  #             first-load budget, the login-bridge probe, entry recovery and
-  #             the ZAP scan (the old `build` job minus the steps below);
-  #   postgres  the recorded room opening PostgreSQL invariants;
-  #   browser   six shards, each building this commit and running its share
-  #             of the Playwright specs (--shard) and of the API resilience
-  #             routes (RESILIENCE_SHARD);
-  #   build     the required check: waits for all three (if: always()) and
-  #             fails unless every one of them succeeded. A failed, cancelled
-  #             or skipped job is red here, so nothing can merge around it.
-  # Measured 2026-12-11 (runs 48875226787 and 48875236558): verify about
-  # 3 minutes, postgres under 1, the slowest browser shard 5m27s; the whole
-  # run about 5.5 minutes against a 17m52s median for the old single job.
-  # Each job's timeout-minutes is 15, about three times its measured time.
+  # JOB LAYOUT (2026-12-12, r4 single-build artifact sharing). Branch protection
+  # on main requires ONE check, `build` (ruleset 21185144). Previously each of
+  # the 6 browser shards and 4 device shards ran its own `npm run build` (11
+  # builds per PR). Now:
+  #   verify    every guardrail, install, lint, unit tests, the ONE shared
+  #             `npm run build` (uploaded as a run artifact), the first-load
+  #             budget, the login-bridge probe, entry recovery and the ZAP scan;
+  #   postgres  the recorded room opening PostgreSQL invariants (runs in
+  #             parallel with verify);
+  #   browser   six shards (needs: [verify]), each downloading the shared
+  #             `.next/` + prebuild assets artifact and running its share of the
+  #             Playwright specs (--shard) and API resilience routes;
+  #   device    four shards (needs: [verify]), each downloading the shared
+  #             build artifact and running tablet/TV/a11y/scroll checks;
+  #   build     the required check: waits for all four (if: always()) and fails
+  #             unless every one of them succeeded. A failed, cancelled or
+  #             skipped job is red here, so nothing can merge around it.
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -193,6 +192,22 @@ jobs:
       # lib/commander/auth.js put on every CommanderLayout page).
       - name: First load budget (staff screens)
         run: node scripts/check-first-load-budget.mjs
+      # 2026-12-12 (r4 single-build CI): share the verified production bundle
+      # (`.next/` without build cache, plus prebuild WASM/OCR assets) so all 6
+      # browser shards and 4 device shards test the exact bundle scanned here
+      # instead of running 10 redundant `npm run build` executions per PR.
+      - name: Upload shared Next.js production build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: next-production-build-${{ github.run_id }}
+          overwrite: true
+          path: |
+            .next/
+            !.next/cache/
+            public/zxing/
+            public/tesseract/
+          include-hidden-files: true
+          retention-days: 1
       # 2026-09-04: the login-bridge probe runs against THIS commit before it
       # can merge. `next start` the build just made (no secrets at all), then
       # the structural leg in local mode: the login chunk's free
@@ -304,13 +319,13 @@ jobs:
           node scripts/ci/test-tournament-schedule.mjs
           node scripts/qualification/card-time-receipts.mjs
 
-  # Browser shards: each builds this commit (the same command and env as
-  # verify's Build step), starts it on :3199 with the same session secret the
-  # probe uses, and runs shard N of 6 of both browser suites. Together the six
-  # shards run every spec and every route; fail-fast is off so every shard
-  # reports.
+  # Browser shards: download the single verified production build uploaded by
+  # `verify`, start it on :3199 with the same session secret the probe uses,
+  # and run shard N of 6 of both browser suites. Together the six shards run
+  # every spec and every route; fail-fast is off so every shard reports.
   browser:
     name: browser (${{ matrix.shard }}/6)
+    needs: [verify]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -326,13 +341,11 @@ jobs:
           node-version: '22'
       - name: Install
         run: npm install --legacy-peer-deps
-      - name: Build
-        run: npm run build
-        env:
-          NEXT_PUBLIC_SUPABASE_URL: https://kuklfnapbkmacvwxktbh.supabase.co
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: dummy
-          SUPABASE_SERVICE_ROLE_KEY: dummy
-          SUPABASE_JWT_SECRET: dummy
+      - name: Download shared Next.js production build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: next-production-build-${{ github.run_id }}
+          path: .
       - name: Start the build
         env:
           COMMANDER_PIN_SESSION_SECRET: local-commander-metrics-test-only
@@ -419,6 +432,7 @@ jobs:
   # time; timeout-minutes is 15 like every other job here.
   device:
     name: device (${{ matrix.shard }}/4)
+    needs: [verify]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -434,13 +448,11 @@ jobs:
         run: npm install --legacy-peer-deps
       - name: Install Chromium and WebKit
         run: npx playwright install --with-deps chromium webkit
-      - name: Build
-        run: npm run build
-        env:
-          NEXT_PUBLIC_SUPABASE_URL: https://kuklfnapbkmacvwxktbh.supabase.co
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: dummy
-          SUPABASE_SERVICE_ROLE_KEY: dummy
-          SUPABASE_JWT_SECRET: dummy
+      - name: Download shared Next.js production build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: next-production-build-${{ github.run_id }}
+          path: .
       - name: Start the build
         env:
           COMMANDER_PIN_SESSION_SECRET: local-commander-metrics-test-only
