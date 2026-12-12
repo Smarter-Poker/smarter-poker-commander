@@ -20,7 +20,12 @@ import {
   generatePushSchedule,
   summarizeShiftDowns,
 } from '../../../src/lib/commander/dealerRotation';
+import { dealerRestScore } from '../../../src/lib/commander/dealerString';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+
+const BREAK_GAP_MS = 10 * 60 * 1000;
+const OVERDUE_CONSECUTIVE_DOWNS = 4;
+const OVERDUE_MINUTES_SINCE_BREAK = 120;
 
 let _supabase = null;
 function getSupabase() {
@@ -30,6 +35,189 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+function normalizeGameFamily(gameType) {
+  const raw = String(gameType || '').trim().toLowerCase();
+  if (!raw) return '';
+  if (raw === 'nlh' || raw === 'nlhe' || raw.includes('no limit') || raw.includes('hold')) {
+    if (raw.includes('limit') && !raw.includes('no limit')) return 'limit';
+    return 'nlh';
+  }
+  if (raw.startsWith('plo') || raw === 'o8' || raw === 'omaha' || raw === 'bigo' || raw.includes('omaha')) {
+    return 'plo';
+  }
+  if (raw.includes('mix') || raw === 'horse' || raw === '8game' || raw === '8-game') return 'mixed';
+  if (raw.includes('stud') || raw === 'razz') return 'stud';
+  if (raw === 'limit' || raw === 'lhe' || raw === 'flhe') return 'limit';
+  return raw;
+}
+
+function isDealerCertifiedForGame(dealer, gameType) {
+  const family = normalizeGameFamily(gameType);
+  if (!family) return true;
+  const certs = Array.isArray(dealer?.certified_games) ? dealer.certified_games : [];
+  if (certs.length === 0) return true;
+  return new Set(certs.map(normalizeGameFamily)).has(family);
+}
+
+export function isTournamentPoolTable(table) {
+  if (!table || typeof table !== 'object') return false;
+  return (
+    String(table.mode || '').toLowerCase() === 'tournament'
+    || String(table.table_purpose || '').toLowerCase() === 'tournament'
+    || table.tournament_id != null
+  );
+}
+
+/**
+ * Pure helper: computes today's dealer break queue and suggests the longest-idle
+ * available relief dealer certified for the top break-queue dealer's current game.
+ */
+export function computeBreakQueueAndRelief({
+  dealers = [],
+  rotations = [],
+  tables = [],
+  nowMs = Date.now(),
+} = {}) {
+  const dealerList = Array.isArray(dealers) ? dealers : [];
+  const rotList = Array.isArray(rotations) ? rotations : [];
+  const tableList = Array.isArray(tables) ? tables : [];
+
+  const tableById = new Map(tableList.map((t) => [String(t.id), t]));
+  const tableByNum = new Map(tableList.map((t) => [String(t.table_number), t]));
+
+  // Group today's rotations by dealer_id
+  const rotsByDealer = new Map();
+  const activeByDealer = new Map();
+  const lastEndedByDealer = new Map();
+
+  for (const r of rotList) {
+    if (!r?.dealer_id) continue;
+    const did = String(r.dealer_id);
+    if (!rotsByDealer.has(did)) rotsByDealer.set(did, []);
+    rotsByDealer.get(did).push(r);
+
+    if (!r.ended_at && !activeByDealer.has(did)) {
+      activeByDealer.set(did, r);
+    }
+    if (r.ended_at) {
+      const endTs = Date.parse(r.ended_at);
+      if (Number.isFinite(endTs) && endTs > (lastEndedByDealer.get(did) || 0)) {
+        lastEndedByDealer.set(did, endTs);
+      }
+    }
+  }
+
+  const breakQueue = [];
+  for (const dealer of dealerList) {
+    if (!dealer || dealer.is_active === false) continue;
+    const did = String(dealer.id);
+    const activeRot = activeByDealer.get(did) || null;
+    const isDealing = Boolean(activeRot) || String(dealer.current_status || '').toLowerCase() === 'dealing';
+    if (!isDealing) continue;
+
+    const historyAsc = (rotsByDealer.get(did) || [])
+      .slice()
+      .sort((a, b) => (Date.parse(a.started_at || '') || 0) - (Date.parse(b.started_at || '') || 0));
+
+    let consecutiveDowns = 0;
+    let streakStartMs = null;
+
+    if (historyAsc.length > 0) {
+      consecutiveDowns = 1;
+      streakStartMs = Date.parse(historyAsc[historyAsc.length - 1].started_at || '') || nowMs;
+
+      for (let i = historyAsc.length - 2; i >= 0; i -= 1) {
+        const prev = historyAsc[i];
+        const next = historyAsc[i + 1];
+        if (prev.break_after === true) break;
+        const prevEnd = Date.parse(prev.ended_at || '');
+        const nextStart = Date.parse(next.started_at || '');
+        if (Number.isFinite(prevEnd) && Number.isFinite(nextStart) && nextStart - prevEnd >= BREAK_GAP_MS) {
+          break;
+        }
+        consecutiveDowns += 1;
+        const prevStart = Date.parse(prev.started_at || '');
+        if (Number.isFinite(prevStart)) streakStartMs = prevStart;
+      }
+    } else {
+      consecutiveDowns = 1;
+      streakStartMs = nowMs;
+    }
+
+    const minutesSinceLastBreak = Math.max(0, Math.round((nowMs - (streakStartMs ?? nowMs)) / 60000));
+    const matchedTable = activeRot
+      ? ((activeRot.table_id ? tableById.get(String(activeRot.table_id)) : null)
+        || (activeRot.table_number != null ? tableByNum.get(String(activeRot.table_number)) : null))
+      : null;
+
+    breakQueue.push({
+      dealer_id: dealer.id,
+      dealer_name: dealer.name || activeRot?.dealer_name || 'Dealer',
+      consecutive_downs: consecutiveDowns,
+      minutes_since_last_break: minutesSinceLastBreak,
+      current_table: activeRot?.table_number ?? matchedTable?.table_number ?? null,
+      current_table_id: activeRot?.table_id ?? matchedTable?.id ?? null,
+      current_game_type: matchedTable?.game_type || null,
+      overdue_for_break:
+        consecutiveDowns >= OVERDUE_CONSECUTIVE_DOWNS
+        || minutesSinceLastBreak >= OVERDUE_MINUTES_SINCE_BREAK,
+    });
+  }
+
+  breakQueue.sort((a, b) => (
+    b.minutes_since_last_break - a.minutes_since_last_break
+    || b.consecutive_downs - a.consecutive_downs
+    || String(a.dealer_name).localeCompare(String(b.dealer_name))
+  ));
+
+  // Suggest longest-idle available dealer certified for the top break-queue dealer's game
+  let suggestedRelief = null;
+  if (breakQueue.length > 0) {
+    const topDealer = breakQueue[0];
+    const targetGame = topDealer.current_game_type || '';
+    const candidates = dealerList
+      .filter((d) => {
+        if (!d || d.is_active === false) return false;
+        const did = String(d.id);
+        if (activeByDealer.has(did)) return false;
+        const status = String(d.current_status || 'available').toLowerCase();
+        if (status === 'off_duty' || status === 'dealing') return false;
+        return isDealerCertifiedForGame(d, targetGame);
+      })
+      .sort((a, b) => {
+        // Prefer explicitly available dealers over on_break, then longest rested first
+        const aBreak = String(a.current_status || '').toLowerCase() === 'on_break' ? 1 : 0;
+        const bBreak = String(b.current_status || '').toLowerCase() === 'on_break' ? 1 : 0;
+        if (aBreak !== bBreak) return aBreak - bBreak;
+        const scoreA = dealerRestScore(a, lastEndedByDealer.get(String(a.id)));
+        const scoreB = dealerRestScore(b, lastEndedByDealer.get(String(b.id)));
+        return scoreA - scoreB;
+      });
+
+    if (candidates.length > 0) {
+      const picked = candidates[0];
+      const restScore = dealerRestScore(picked, lastEndedByDealer.get(String(picked.id)));
+      const idleMinutes = restScore > 0 ? Math.max(0, Math.round((nowMs - restScore) / 60000)) : null;
+      suggestedRelief = {
+        dealer_id: picked.id,
+        dealer_name: picked.name || 'Dealer',
+        current_status: picked.current_status || 'available',
+        idle_minutes: idleMinutes,
+        certified_games: Array.isArray(picked.certified_games) ? picked.certified_games : [],
+        for_dealer_id: topDealer.dealer_id,
+        for_dealer_name: topDealer.dealer_name,
+        for_table_number: topDealer.current_table,
+        for_table_id: topDealer.current_table_id,
+      };
+    }
+  }
+
+  return {
+    break_queue: breakQueue,
+    suggested_relief_dealer: suggestedRelief,
+  };
 }
 
 // Auth: STAFF - requires valid staff session
@@ -82,24 +270,25 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       const shiftMinutes = Math.max(30, Math.min(720, Number(req.query?.shift_minutes) || 240));
       const pushInterval = Math.max(15, Math.min(60, Number(req.query?.push_interval_minutes) || DEFAULT_PUSH_INTERVAL_MINUTES));
+      const includeTournaments = ['1', 'true'].includes(String(req.query?.include_tournaments || '').toLowerCase());
 
       const [dealersRes, tablesRes, rotationsRes] = await Promise.all([
         supabase
           .from('commander_dealers')
-          .select('id, name, certified_games, current_status, is_active')
+          .select('id, name, employee_id, certified_games, current_status, break_started_at, is_active')
           .eq('venue_id', venueId)
           .eq('is_active', true)
           .limit(200),
         supabase
           .from('commander_tables')
-          .select('id, table_number, game_type, stakes, status')
+          .select('id, table_number, table_name, game_type, stakes, status, mode, tournament_id, table_purpose, max_seats')
           .eq('venue_id', venueId)
-          .eq('status', 'in_use')
+          .in('status', ['in_use', 'reserved'])
           .order('table_number', { ascending: true })
           .limit(200),
         supabase
           .from('commander_dealer_rotations')
-          .select('id, dealer_id, dealer_name, table_number, started_at, ended_at, duration_minutes, hands_dealt, tips_reported, break_after, rotation_date')
+          .select('id, dealer_id, dealer_name, table_id, table_number, started_at, ended_at, duration_minutes, hands_dealt, tips_reported, break_after, rotation_date')
           .eq('venue_id', venueId)
           .gte('started_at', todayStart)
           .order('started_at', { ascending: false })
@@ -121,22 +310,38 @@ export default async function handler(req, res) {
       }
 
       const dealers = dealersRes.data || [];
-      const activeTables = tablesRes.data || [];
+      const fetchedTables = tablesRes.data || [];
       const rotations = rotationsRes.data || [];
+
+      const tournamentTables = fetchedTables
+        .filter((t) => isTournamentPoolTable(t) && (t.status === 'in_use' || t.status === 'reserved'))
+        .sort((a, b) => Number(a.table_number || 0) - Number(b.table_number || 0));
+      const cashTables = fetchedTables
+        .filter((t) => t.status === 'in_use' && !isTournamentPoolTable(t))
+        .sort((a, b) => Number(a.table_number || 0) - Number(b.table_number || 0));
+      const poolTables = includeTournaments
+        ? [...cashTables, ...tournamentTables].sort((a, b) => Number(a.table_number || 0) - Number(b.table_number || 0))
+        : cashTables;
 
       const currentString = calculateStringRotation({
         dealers,
-        tables: activeTables,
+        tables: poolTables,
         stepOffset: 0,
       });
       const schedule = generatePushSchedule({
         dealers,
-        tables: activeTables,
-        startIso: new Date().toISOString(),
+        tables: poolTables,
+        startIso: now.toISOString(),
         shiftMinutes,
         pushIntervalMinutes: pushInterval,
       });
       const downSummary = summarizeShiftDowns(rotations);
+      const { break_queue: breakQueue, suggested_relief_dealer: suggestedReliefDealer } = computeBreakQueueAndRelief({
+        dealers,
+        rotations,
+        tables: [...cashTables, ...tournamentTables],
+        nowMs: now.getTime(),
+      });
 
       timer.flush();
       return res.status(200).json({
@@ -148,6 +353,12 @@ export default async function handler(req, res) {
           current_string: currentString,
           schedule,
           down_summary: downSummary,
+          break_queue: breakQueue,
+          suggested_relief_dealer: suggestedReliefDealer,
+          cash_tables: cashTables,
+          tournament_tables: tournamentTables,
+          pool_tables: poolTables,
+          include_tournaments: includeTournaments,
         },
       });
     }
