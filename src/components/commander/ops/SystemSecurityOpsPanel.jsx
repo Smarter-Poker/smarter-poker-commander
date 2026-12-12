@@ -8,8 +8,19 @@ import {
 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getPerfSnapshot, clearPerfSnapshot } from '../../../lib/commander/perfTelemetry';
-import { businessDateKey } from '../../../lib/commander/businessDate';
+import { useBusinessToday } from '../../../hooks/useVenueTimeZone';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
+
+/**
+ * The packet URL. With no date chosen the route picks the venue's current
+ * business day (its zone and rollover hour) (r3 sweep 2026-12-11): the panel
+ * used to send this device's Chicago calendar date, so after midnight in a
+ * late-rollover room, or in another zone, it asked for the wrong day.
+ */
+export function regulatoryPacketUrl(chosenDate) {
+  const date = typeof chosenDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(chosenDate) ? chosenDate : '';
+  return `/api/commander/exports/regulatory-packet?${date ? `date=${encodeURIComponent(date)}&` : ''}format=zip`;
+}
 
 export default function SystemSecurityOpsPanel() {
   const [perf, setPerf] = useState({ vitals: {}, slowApis: [], updatedAt: null });
@@ -18,7 +29,10 @@ export default function SystemSecurityOpsPanel() {
   const [newDeviceName, setNewDeviceName] = useState('');
   const [newDeviceType, setNewDeviceType] = useState('tablet');
   const [busyId, setBusyId] = useState('');
-  const [packetDate, setPacketDate] = useState(() => businessDateKey(new Date()));
+  // '' until a manager picks a day: the route then answers for the venue's
+  // current business day. The input shows the venue's date meanwhile.
+  const [packetDate, setPacketDate] = useState('');
+  const venueToday = useBusinessToday();
   const [downloadingZip, setDownloadingZip] = useState(false);
   const [notice, setNotice] = useState(null);
 
@@ -113,9 +127,7 @@ export default function SystemSecurityOpsPanel() {
     setDownloadingZip(true);
     setNotice(null);
     try {
-      const res = await commanderFetch(
-        `/api/commander/exports/regulatory-packet?date=${encodeURIComponent(packetDate)}&format=zip`
-      );
+      const res = await commanderFetch(regulatoryPacketUrl(packetDate));
       if (!res.ok) {
         const json = await res.json().catch(() => ({}));
         setNotice({ type: 'error', text: json?.error?.message || 'Failed To Generate Regulatory Packet' });
@@ -126,7 +138,8 @@ export default function SystemSecurityOpsPanel() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `commander-regulatory-packet-${packetDate}.zip`;
+      const packetDay = res.headers.get('X-Packet-Business-Date') || packetDate || venueToday || 'today';
+      a.download = `commander-regulatory-packet-${packetDay}.zip`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -225,7 +238,7 @@ export default function SystemSecurityOpsPanel() {
         <div className="p-4 flex flex-wrap items-center gap-3">
           <input
             type="date"
-            value={packetDate}
+            value={packetDate || venueToday || ''}
             onChange={(e) => setPacketDate(e.target.value)}
             aria-label="Regulatory Packet Business Date"
             className="px-3 py-2 rounded-xl bg-[#040D18] border border-[#445E77] text-sm text-white"

@@ -17,7 +17,8 @@ import {
   businessDayRange,
   isDateKey,
 } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -58,7 +59,9 @@ async function handleAuditLogs(req, res, venueId) {
   const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 50, 1), 200);
   const offset = (page - 1) * limit;
 
-  const timeZone = await fetchVenueTimeZone(getSupabase(), venueId);
+  // Date filters are venue business days, rollover hour included (r3 sweep
+  // 2026-12-11; they ran midnight to midnight).
+  const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venueId);
 
   let query = getSupabase()
     .from('commander_audit_logs')
@@ -77,11 +80,11 @@ async function handleAuditLogs(req, res, venueId) {
     query = query.eq('staff_id', String(staff_id).trim());
   }
   if (date_from && isDateKey(String(date_from))) {
-    const r = businessDayRange(String(date_from), timeZone);
+    const r = businessDayRange(String(date_from), timeZone, rolloverHour);
     if (r) query = query.gte('created_at', r.start);
   }
   if (date_to && isDateKey(String(date_to))) {
-    const r = businessDayRange(String(date_to), timeZone);
+    const r = businessDayRange(String(date_to), timeZone, rolloverHour);
     if (r) query = query.lt('created_at', r.end);
   }
   if (search && String(search).trim()) {
@@ -165,43 +168,45 @@ async function handleAuditLogs(req, res, venueId) {
 
 async function handleShiftSummary(req, res, venueId) {
   const { date_from, date_to } = req.query;
-  const timeZone = await fetchVenueTimeZone(getSupabase(), venueId);
-  const today = businessDateKey(new Date(), timeZone);
+  const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venueId);
+  const today = businessDateKey(new Date(), timeZone, rolloverHour);
   const startKey = isDateKey(String(date_from || '')) ? String(date_from) : addDaysToKey(today, -6);
   const endKey = isDateKey(String(date_to || '')) ? String(date_to) : today;
 
-  const startRange = businessDayRange(startKey, timeZone);
-  const endRange = businessDayRange(endKey, timeZone);
+  const startRange = businessDayRange(startKey, timeZone, rolloverHour);
+  const endRange = businessDayRange(endKey, timeZone, rolloverHour);
   const startIso = startRange.start;
   const endIso = endRange.end;
 
+  // Every row of the range, 1,000 a page (r3 sweep 2026-12-11): one
+  // .limit(5000) request each was cut to 1,000 rows by PostgREST, so a busy
+  // week's shift summary undercounted transactions, voids and hours.
+  const paged = (buildQuery) => readAllPages(buildQuery)
+    .then((r) => ({ data: r.rows, error: null }), (error) => ({ data: null, error }));
   const [staffRes, clockRes, cashRes, incidentsRes] = await Promise.all([
     getSupabase()
       .from('commander_staff')
       .select('id, display_name, role, is_active, user_id, linked_user_id')
       .eq('venue_id', venueId)
       .order('display_name'),
-    getSupabase()
+    paged(() => getSupabase()
       .from('commander_time_clock')
       .select('id, staff_id, clock_in, clock_out, hours_worked')
       .eq('venue_id', venueId)
       .gte('clock_in', startIso)
-      .lt('clock_in', endIso)
-      .limit(5000),
-    getSupabase()
+      .lt('clock_in', endIso)),
+    paged(() => getSupabase()
       .from('commander_cash_transactions')
       .select('id, type, amount, processed_by, voided_by, voided_at, created_at')
       .eq('venue_id', venueId)
       .gte('created_at', startIso)
-      .lt('created_at', endIso)
-      .limit(5000),
-    getSupabase()
+      .lt('created_at', endIso)),
+    paged(() => getSupabase()
       .from('commander_incidents')
       .select('id, incident_status, reported_by, resolved_by, created_at')
       .eq('venue_id', venueId)
       .gte('created_at', startIso)
-      .lt('created_at', endIso)
-      .limit(5000),
+      .lt('created_at', endIso)),
   ]);
 
   if (staffRes.error) throw staffRes.error;

@@ -17,6 +17,7 @@ import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
+import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -33,7 +34,12 @@ import { BACKUP_WITHHOLDING_RATE, backupWithholdingAmount, backupWithholdingRequ
 // 24% backup withholding (no TIN furnished): on the full winnings for a poker
 // tournament, net of any wager otherwise (src/lib/commander/w2gRules.js).
 const FEDERAL_WITHHOLDING_RATE = BACKUP_WITHHOLDING_RATE;
-const YEAR_EVENT_CAP = 5000;
+// The most events one tax year reads (r3 sweep 2026-12-11). The year used to
+// be one request with .limit(5000), which PostgREST cuts to 1,000 rows
+// without saying, so the 1096 totals of a busy room silently dropped events
+// and `year_truncated` could never be true. It is now read 1,000 a page.
+export const YEAR_EVENT_CAP = 50000;
+const PROFILE_CHUNK = 100;
 const ALLOWED_EVENT_TYPES = [
   'tournament_win',
   'high_hand',
@@ -124,7 +130,7 @@ async function listTaxEvents(req, res, staff) {
     const currentYear = yearOfKey(businessDateKey(new Date(), timeZone)) || new Date().getFullYear();
     const targetYear = parseInt(year, 10) || currentYear;
 
-    const query = getSupabase()
+    const yearRead = readAllPages(() => getSupabase()
       .from('commander_tax_events')
       .select(`
         id, venue_id, player_id, event_type, event_date,
@@ -137,9 +143,9 @@ async function listTaxEvents(req, res, staff) {
       `)
       .eq('venue_id', venueId)
       .gte('event_date', `${targetYear}-01-01`)
-      .lte('event_date', `${targetYear}-12-31`)
-      .order('event_date', { ascending: false })
-      .limit(YEAR_EVENT_CAP);
+      .lte('event_date', `${targetYear}-12-31`), { maxRows: YEAR_EVENT_CAP })
+      .then((r) => ({ data: sortRows(r.rows, [['event_date', 'desc'], ['created_at', 'desc']]), truncated: r.truncated, error: null }))
+      .catch((error) => ({ data: null, truncated: false, error }));
 
     // The whole tax year is always read. The Pending / Generated filter and the
     // caller's limit shape only the returned list: the summary and the
@@ -147,7 +153,7 @@ async function listTaxEvents(req, res, staff) {
     // choosing "Pending" made the annual 1096 figures drop every generated form.
 
     const [eventsRes, venueRes, settingsRes] = await Promise.all([
-      query,
+      yearRead,
       getSupabase()
         .from('poker_venues')
         .select('id, name, address, city, state, zip')
@@ -171,12 +177,12 @@ async function listTaxEvents(req, res, staff) {
     // Enrich with player names
     const playerIds = [...new Set(yearEvents.map((e) => e.player_id).filter(Boolean))];
     const playerMap = {};
-    if (playerIds.length > 0) {
+    for (let i = 0; i < playerIds.length; i += PROFILE_CHUNK) {
+      const chunk = playerIds.slice(i, i + PROFILE_CHUNK);
       const { data: profiles, error: profilesErr } = await getSupabase()
         .from('profiles')
         .select('id, display_name, full_name')
-        .in('id', playerIds)
-        .limit(5000);
+        .in('id', chunk);
       if (profilesErr) throw profilesErr;
       (profiles || []).forEach((p) => {
         playerMap[p.id] = p.full_name || p.display_name || 'Unknown Player';
@@ -202,7 +208,7 @@ async function listTaxEvents(req, res, staff) {
       w2g_generated_count: enriched.filter((e) => e.w2g_generated).length,
       w2g_pending_count: enriched.filter((e) => !e.w2g_generated).length,
       acknowledged_count: enriched.filter((e) => e.player_acknowledged).length,
-      year_truncated: yearEvents.length >= YEAR_EVENT_CAP,
+      year_truncated: Boolean(eventsRes.truncated),
     };
 
     // P1-18: YTD per-player totals for 1096 / CPA summary
@@ -483,12 +489,14 @@ async function generateW2G(req, res, staff) {
       : parseFloat(event.net_amount);
     const netWinnings = Number.isFinite(storedNet) ? storedNet : roundMoney(grossAmount - buyIn);
 
-    const withholdingRequired = !!event.withholding_required;
-    const withholdingRate = withholdingRequired
-      ? (parseFloat(event.withholding_rate) || FEDERAL_WITHHOLDING_RATE)
-      : 0;
+    // Box 4 follows the recorded taxpayer-ID answer (r3 sweep 2026-12-11).
+    // It used to follow the stored withholding_required flag, which the old
+    // manual switch could leave saying the opposite of tin_status (on file
+    // and withheld, or refused and not withheld).
+    const withholdingRequired = backupWithholdingRequired(event.tin_status);
+    const withholdingRate = withholdingRequired ? FEDERAL_WITHHOLDING_RATE : 0;
     const withholdingAmount = withholdingRequired
-      ? roundMoney((event.event_type === 'tournament_win' || !event.event_type ? grossAmount : netWinnings) * withholdingRate)
+      ? backupWithholdingAmount(event.event_type || 'tournament_win', grossAmount, netWinnings)
       : 0;
 
     const wagerLabel = wagerTypeLabel(event.event_type);
@@ -518,6 +526,7 @@ async function generateW2G(req, res, staff) {
       .from('commander_tax_events')
       .update({
         w2g_generated: true,
+        withholding_required: withholdingRequired,
         withholding_amount: withholdingAmount,
         withholding_rate: withholdingRequired ? withholdingRate : null,
         net_amount: netWinnings,
@@ -557,7 +566,7 @@ async function updateTaxEvent(req, res, staff) {
   try {
     const { data: existing, error: fetchErr } = await getSupabase()
       .from('commander_tax_events')
-      .select('id, venue_id, player_id, event_type, gross_amount, buy_in, net_amount, notes, w2g_generated')
+      .select('id, venue_id, player_id, event_type, gross_amount, buy_in, net_amount, notes, w2g_generated, tin_status')
       .eq('id', tax_event_id)
       .maybeSingle();
 
@@ -601,6 +610,14 @@ async function updateTaxEvent(req, res, staff) {
         ? backupWithholdingAmount(existing.event_type, parseFloat(existing.gross_amount) || 0, net)
         : 0;
     } else if (withholding_required !== undefined) {
+      // The manual switch is for events with no recorded TIN answer. Once one
+      // is recorded it decides withholding; change the answer instead.
+      if (normalizeTinStatus(existing.tin_status)) {
+        return res.status(409).json({ success: false, error: { code: 'TIN_STATUS_DECIDES', message: 'Withholding Follows The Taxpayer ID Answer. Change That Instead.' } });
+      }
+      if (existing.w2g_generated) {
+        return res.status(409).json({ success: false, error: { code: 'W2G_ALREADY_GENERATED', message: 'The W-2G Was Already Generated. Record A Correction Instead.' } });
+      }
       const withhold = Boolean(withholding_required);
       const net = Number.isFinite(parseFloat(existing.net_amount))
         ? parseFloat(existing.net_amount)
