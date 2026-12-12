@@ -78,7 +78,7 @@
   body.cmd-sd:has([data-staff-workspace]) .cmd-field-shell {
     box-shadow: var(--sd-field-depth);
   }
-  body.cmd-sd:has([data-staff-workspace]) .cmd-field-shell > input[type="text"] {
+  body.cmd-sd:has([data-staff-workspace]) .cmd-field-shell > :is(input, textarea) {
     background: transparent;
     border: 0;
     box-shadow: none;
