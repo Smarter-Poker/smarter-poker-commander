@@ -24,7 +24,8 @@ describe('pull request secret gate', () => {
     expect(verify).toContain('bash scripts/ci/gitleaks-pr-scan.sh "$PR_BASE_SHA" "$PR_HEAD_SHA"');
     expect(verify).toContain('fetch-depth: 0');
     const gate = ci.slice(ci.indexOf('\n  build:'), ci.indexOf('\n  notify-failure:'));
-    expect(gate).toMatch(/needs: \[verify, postgres, browser\]/);
+    // The gate needs verify (the job holding the secret scan); ciShards.law pins the full list.
+    expect(gate).toMatch(/needs: \[verify, postgres, browser[^\]]*\]/);
   });
 
   it('pins and checksum-verifies gitleaks, proves it can fail, never prints a value', () => {

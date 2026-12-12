@@ -14,7 +14,7 @@ const MANAGER_ONLY = [
   'analytics/multi-venue-rollup', 'analytics/players', 'analytics/room-intelligence', 'analytics/daily',
   'reports/table-utilization', 'reports/revenue', 'reports/waitlist-metrics', 'reports/staff-sla',
   'reports/summary', 'reports/daily', 'reports/regulatory-audit-pack', 'reports/close-day-toke-summary',
-  'reports/audit-logs', 'reports/export', 'reports/title31', 'reports/ctr-filings', 'exports/index', 'exports/hendon-mob', 'exports/regulatory-packet',
+  'reports/audit-logs', 'reports/export', 'reports/title31', 'reports/ctr-filings', 'reports/scheduled-email', 'exports/index', 'exports/hendon-mob', 'exports/regulatory-packet',
 ];
 
 function fakeRes() {
