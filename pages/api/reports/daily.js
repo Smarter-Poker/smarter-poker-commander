@@ -12,6 +12,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey, zonedParts } from '../../../src/lib/commander/businessDate';
 import { tournamentMoney, TOURNAMENT_ENTRY_MONEY_COLUMNS } from '../../../src/lib/commander/tournamentMoney';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { isCompAwardReversal } from '../../../src/lib/commander/compVoids';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -64,8 +65,13 @@ export default async function handler(req, res) {
     const endOfDay = new Date(new Date(day.end).getTime() - 1).toISOString();
     const windowEndMs = Math.min(Date.now(), new Date(day.end).getTime());
 
+    // Every source is read 1,000 rows a page until done (r3 sweep 2026-12-11):
+    // each was one .limit(5000) request, which PostgREST cuts to 1,000 rows,
+    // so a busy day's sessions, waitlist and comps undercounted silently.
+    const paged = (buildQuery) => readAllPages(buildQuery)
+      .then((r) => ({ data: r.rows, error: null }), (error) => ({ data: null, error }));
     const [gamesRes, playerSessionsRes, tableSessionsRes, tournamentsRes, waitlistRes, compsRes] = await Promise.all([
-      getSupabase()
+      paged(() => getSupabase()
         .from('commander_games')
         .select('id, game_type, stakes, status, table_id, current_players, max_players, started_at, closed_at, created_at')
         .eq('venue_id', venueId)
@@ -73,42 +79,36 @@ export default async function handler(req, res) {
         // in it: a table opened before the rollover and still dealing was
         // missing from the day's peak tables and stakes list.
         .lte('created_at', endOfDay)
-        .or(`closed_at.is.null,closed_at.gte.${startOfDay}`)
-        .limit(5000),
-      getSupabase()
+        .or(`closed_at.is.null,closed_at.gte.${startOfDay}`)),
+      paged(() => getSupabase()
         .from('commander_player_sessions')
         .select('id, player_id, check_in_at, check_out_at, total_time_minutes')
         .eq('venue_id', venueId)
         .gte('check_in_at', startOfDay)
-        .lte('check_in_at', endOfDay)
-        .limit(5000),
-      getSupabase()
+        .lte('check_in_at', endOfDay)),
+      paged(() => getSupabase()
         .from('commander_table_sessions')
         .select('id, table_number, member_id, player_name, started_at, ended_at, status')
         .eq('venue_id', venueId)
         .gte('started_at', startOfDay)
-        .lte('started_at', endOfDay)
-        .limit(5000),
-      getSupabase()
+        .lte('started_at', endOfDay)),
+      paged(() => getSupabase()
         .from('commander_tournaments')
         .select('id, name, buyin_amount, buyin_fee, rebuy_amount, addon_amount, current_entries, actual_prizepool, guaranteed_pool, status, scheduled_start')
         .eq('venue_id', venueId)
         .gte('scheduled_start', startOfDay)
-        .lte('scheduled_start', endOfDay)
-        .limit(5000),
-      getSupabase()
+        .lte('scheduled_start', endOfDay)),
+      paged(() => getSupabase()
         .from('commander_waitlist')
         .select('id, status, created_at, seated_at, player_id, player_name')
         .eq('venue_id', venueId)
-        .or(`and(created_at.gte.${startOfDay},created_at.lte.${endOfDay}),and(seated_at.gte.${startOfDay},seated_at.lte.${endOfDay})`)
-        .limit(5000),
-      getSupabase()
+        .or(`and(created_at.gte.${startOfDay},created_at.lte.${endOfDay}),and(seated_at.gte.${startOfDay},seated_at.lte.${endOfDay})`)),
+      paged(() => getSupabase()
         .from('commander_member_comp_log')
         .select('id, type, amount')
         .eq('venue_id', venueId)
         .gte('created_at', startOfDay)
-        .lte('created_at', endOfDay)
-        .limit(5000),
+        .lte('created_at', endOfDay)),
     ]);
 
     if (gamesRes.error) throw gamesRes.error;
@@ -129,13 +129,14 @@ export default async function handler(req, res) {
     // This report used the entry counter times the fee and ignored rebuys.
     let tournamentEntryRows = [];
     if (tournaments.length > 0) {
-      const { data: entryRows, error: entryRowsErr } = await getSupabase()
-        .from('commander_tournament_entries')
-        .select(TOURNAMENT_ENTRY_MONEY_COLUMNS)
-        .in('tournament_id', tournaments.map((t) => t.id))
-        .limit(5000);
-      if (entryRowsErr) throw entryRowsErr;
-      tournamentEntryRows = entryRows || [];
+      const ids = tournaments.map((t) => t.id);
+      for (let i = 0; i < ids.length; i += 100) {
+        const { rows } = await readAllPages(() => getSupabase()
+          .from('commander_tournament_entries')
+          .select(TOURNAMENT_ENTRY_MONEY_COLUMNS)
+          .in('tournament_id', ids.slice(i, i + 100)));
+        tournamentEntryRows.push(...rows);
+      }
     }
     const tm = tournamentMoney(tournaments, tournamentEntryRows);
     const inDay = (stamp) => Boolean(stamp) && stamp >= startOfDay && stamp <= endOfDay;

@@ -19,8 +19,8 @@ import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -73,6 +73,18 @@ export const EXPORT_ORDER_COLUMNS = Object.freeze({
   waitlist_history: 'created_at',
   tax_w2g: 'event_date',
 });
+
+/**
+ * Instants for an export's From / To business days: From's start through the
+ * last millisecond of To, rollover hour included (r3 sweep 2026-12-11).
+ */
+export function exportDateBounds(dateFrom, dateTo, timeZone, rolloverHour = 0) {
+  const fromTs = isDateKey(dateFrom) ? businessDayRange(dateFrom, timeZone, rolloverHour).start : dateFrom;
+  const toTs = isDateKey(dateTo)
+    ? new Date(new Date(businessDayRange(dateTo, timeZone, rolloverHour).end).getTime() - 1).toISOString()
+    : dateTo;
+  return { fromTs, toTs };
+}
 
 export const VALID_EXPORT_TYPES = Object.freeze(Object.keys(EXPORT_ORDER_COLUMNS));
 const VALID_FORMATS = ['csv', 'json'];
@@ -129,10 +141,14 @@ async function listExports(req, res, staff) {
     if (error) throw error;
 
     const exportsList = (Array.isArray(data) ? data : []).map(decorateExportRow);
+    // The venue's business today, so the page's date presets count from the
+    // same day the export window uses (r3 sweep 2026-12-11).
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), targetVenueId);
+    const businessToday = businessDateKey(new Date(), timeZone, rolloverHour);
 
     return res.status(200).json({
       success: true,
-      data: { exports: exportsList },
+      data: { exports: exportsList, business_today: businessToday },
       exports: exportsList,
     });
   } catch (error) {
@@ -301,11 +317,10 @@ async function processExport(exportId) {
 
     if (!job) return;
 
-    const tz = await fetchVenueTimeZone(sb, job.venue_id);
-    const fromTs = isDateKey(job.date_from) ? businessDayRange(job.date_from, tz).start : job.date_from;
-    const toTs = isDateKey(job.date_to)
-      ? new Date(new Date(businessDayRange(job.date_to, tz).end).getTime() - 1).toISOString()
-      : job.date_to;
+    // From / To are venue business days, rollover hour included: the same
+    // window Close Day and the reports use (r3 sweep 2026-12-11; was midnight).
+    const { timeZone: tz, rolloverHour } = await fetchVenueBusinessContext(sb, job.venue_id);
+    const { fromTs, toTs } = exportDateBounds(job.date_from, job.date_to, tz, rolloverHour);
 
     const orderColumn = EXPORT_ORDER_COLUMNS[job.export_type];
     if (!orderColumn) {

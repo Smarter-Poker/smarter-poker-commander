@@ -222,7 +222,8 @@ describe('Systemic Auth, Multi-Tenant & Schema P0 Regression Checks (API Routes)
     const src = read('pages/api/reports/revenue.js');
     expect(src).toContain("'membership'");
     expect(src).toContain('tournamentMoney('); // add-on rule lives in src/lib/commander/tournamentMoney.js
-    expect(src).toMatch(/\.in\('tournament_id',\s*tournamentIds\)/);
+    // Batched by 100 ids a request since the r3 sweep (still no N+1).
+    expect(src).toMatch(/\.in\('tournament_id',\s*(tournamentIds|chunk)\)/);
     expect(src).toMatch(/businessDateKey\(/);
     expect(src).not.toMatch(/created_at\?\.split\('T'\)\[0\]/);
   });

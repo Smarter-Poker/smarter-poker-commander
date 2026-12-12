@@ -579,7 +579,7 @@ describe('Wave T.5 — Table Balance, Dealer Rotation, W-2G/Title 31, Room Intel
     expect(TITLE31_MTL_THRESHOLD).toBe(3000);
     expect(TITLE31_CTR_THRESHOLD).toBe(10000);
 
-    const w2gHit = evaluateW2GTournamentPayout({ grossPayout: 5500, buyIn: 500, playerName: 'Winner A' });
+    const w2gHit = evaluateW2GTournamentPayout({ grossPayout: 5500, buyIn: 500, playerName: 'Winner A', tinStatus: 'refused' });
     expect(w2gHit.net_win_usd).toBe(5000);
     expect(w2gHit.w2g_required).toBe(true);
     expect(w2gHit.filing_code).toBe('W2G_REQUIRED');
