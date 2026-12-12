@@ -122,6 +122,39 @@ export function classifySerialError(err) {
 }
 
 /**
+ * PII-free signal quality check for unrecognized raw serial frames.
+ *
+ * When a USB-COM scanner is wired at a different baud rate (for example 115200
+ * while opened at 9600), incoming bytes arrive as garbled high-bit framing
+ * errors. Detecting a low printable-ASCII ratio tells staff immediately to
+ * switch baud rate without ever logging or persisting personal ID text.
+ */
+export function diagnoseRawScanPayload(raw) {
+    if (!raw || typeof raw !== 'string') {
+        return { byteLength: 0, printableRatio: 0, likelyBaudMismatch: false, suggestion: '' };
+    }
+    const byteLength = raw.length;
+    let printable = 0;
+    for (let i = 0; i < byteLength; i += 1) {
+        const code = raw.charCodeAt(i);
+        if (
+            (code >= 0x20 && code <= 0x7E)
+            || code === 0x02 || code === 0x03 || code === 0x04
+            || code === 0x09 || code === 0x0A || code === 0x0D
+            || code === 0x1C || code === 0x1D || code === 0x1E
+        ) {
+            printable += 1;
+        }
+    }
+    const printableRatio = byteLength > 0 ? printable / byteLength : 0;
+    const likelyBaudMismatch = byteLength >= 8 && printableRatio < 0.65;
+    const suggestion = likelyBaudMismatch
+        ? `Received ${byteLength} Bytes Of Unreadable Data - Scanner Baud Rate Likely Does Not Match. Try Switching Between 9600 And 115200.`
+        : 'Scanner Data Received But Not Recognized As An ID. Try Scanning The Back Barcode Or MagStripe Again.';
+    return { byteLength, printableRatio, likelyBaudMismatch, suggestion };
+}
+
+/**
  * Accumulates chunked text from a serial reader into complete scan payloads.
  *
  * At 9600 baud, a 500-byte PDF417 AAMVA record arrives over ~520ms in small
@@ -407,3 +440,131 @@ export function createSerialScanner({
         getState: () => ({ ...state }),
     };
 }
+
+/**
+ * Shared browser-tab Web Serial session with priority payload routing.
+ *
+ * A single serial port can only be opened once per tab; opening it inside both
+ * the Members page toolbar and AddMemberModal would fail with "Port Is Busy".
+ * This coordinator keeps ONE live connection across the whole tab, broadcasts
+ * connection status/errors/activity to every subscriber, and routes each
+ * scanned ID payload exclusively to the highest-priority active subscriber
+ * (e.g. AddMemberModal at priority 10 beats the Members list at priority 1).
+ */
+export function createSharedSerialSession({
+    serial = typeof navigator !== 'undefined' ? navigator.serial : null,
+    idleMs = 350,
+} = {}) {
+    const subscribers = new Set();
+    let lastActivity = null;
+    let lastError = '';
+
+    const notifyStatus = (nextState) => {
+        for (const sub of Array.from(subscribers)) {
+            if (typeof sub.onStatusChange === 'function') {
+                try { sub.onStatusChange({ ...nextState }); } catch (_err) { /* isolate subscriber */ }
+            }
+        }
+    };
+
+    const notifyError = (message) => {
+        lastError = message || '';
+        for (const sub of Array.from(subscribers)) {
+            if (typeof sub.onError === 'function') {
+                try { sub.onError(lastError); } catch (_err) { /* isolate subscriber */ }
+            }
+        }
+    };
+
+    const notifyActivity = (activity) => {
+        lastActivity = activity;
+        for (const sub of Array.from(subscribers)) {
+            if (typeof sub.onActivity === 'function') {
+                try { sub.onActivity({ ...activity }); } catch (_err) { /* isolate subscriber */ }
+            }
+        }
+    };
+
+    const scanner = createSerialScanner({
+        serial,
+        idleMs,
+        onPayload: (payload) => {
+            const diag = diagnoseRawScanPayload(payload);
+            notifyActivity({
+                byteLength: diag.byteLength,
+                printableRatio: diag.printableRatio,
+                likelyBaudMismatch: diag.likelyBaudMismatch,
+                at: Date.now(),
+            });
+
+            // Deliver to the highest-priority subscriber that registered onPayload.
+            let target = null;
+            for (const sub of subscribers) {
+                if (typeof sub.onPayload !== 'function') continue;
+                if (!target || sub.priority >= target.priority) target = sub;
+            }
+            if (target) {
+                target.onPayload(payload, diag);
+            }
+        },
+        onStatusChange: (nextState) => {
+            if (nextState.status === 'connected') lastError = '';
+            notifyStatus(nextState);
+        },
+        onError: notifyError,
+    });
+
+    const subscribe = ({ onPayload, onStatusChange, onError, onActivity, priority = 0 } = {}) => {
+        const entry = { onPayload, onStatusChange, onError, onActivity, priority };
+        subscribers.add(entry);
+        if (typeof onStatusChange === 'function') {
+            onStatusChange(scanner.getState());
+        }
+        if (lastError && typeof onError === 'function') {
+            onError(lastError);
+        }
+        if (lastActivity && typeof onActivity === 'function') {
+            onActivity({ ...lastActivity });
+        }
+        return () => {
+            subscribers.delete(entry);
+        };
+    };
+
+    return {
+        subscribe,
+        connect: (opts) => {
+            lastError = '';
+            return scanner.connect(opts);
+        },
+        reconnectAuthorized: (opts) => {
+            const cur = scanner.getState();
+            if (cur.status === 'connected' || cur.status === 'connecting') {
+                return Promise.resolve({ ok: true, state: cur, reused: true });
+            }
+            return scanner.reconnectAuthorized(opts);
+        },
+        changeBaudRate: (rate) => scanner.changeBaudRate(rate),
+        disconnect: () => {
+            lastError = '';
+            return scanner.disconnect();
+        },
+        dispose: () => {
+            subscribers.clear();
+            return scanner.dispose();
+        },
+        getState: () => scanner.getState(),
+        getLastActivity: () => (lastActivity ? { ...lastActivity } : null),
+    };
+}
+
+let sharedSessionSingleton = null;
+
+/** Singleton Web Serial session shared across Club Commander surfaces in one browser tab. */
+export function getSharedSerialScanner() {
+    if (!sharedSessionSingleton) {
+        sharedSessionSingleton = createSharedSerialSession();
+    }
+    return sharedSessionSingleton;
+}
+
