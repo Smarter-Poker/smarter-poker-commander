@@ -689,8 +689,10 @@ body.cmd-sd { background: transparent; }
 .commander-public-screen {
   --commander-public-viewport: calc(100dvh - 61px - env(safe-area-inset-top, 0px));
 }
-.commander-public-screen > .h-screen { height: var(--commander-public-viewport); }
-.commander-public-screen > .min-h-screen { min-height: var(--commander-public-viewport); }
+.commander-public-screen > .h-screen,
+.commander-public-screen > [data-tv-orientation] > .h-screen { height: var(--commander-public-viewport); }
+.commander-public-screen > .min-h-screen,
+.commander-public-screen > [data-tv-orientation] > .min-h-screen { min-height: var(--commander-public-viewport); }
 @media (min-width: 768px) {
   .commander-global-header-loading { min-height: calc(69px + env(safe-area-inset-top, 0px)); font-size: 24px; }
   .commander-public-screen {

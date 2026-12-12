@@ -12,7 +12,7 @@ export const DISPLAY_DEVICE_TYPES = Object.freeze(['tv', 'tablet', 'monitor', 'p
 
 // 'rotation' plus every screen a TV can be sent to (useDisplayHeartbeat's map).
 export const DISPLAY_SCREENS = Object.freeze([
-  'waitlist', 'tables', 'promotions', 'high_hand', 'announcements', 'dealers', 'leaderboard', 'clock', 'combined',
+  'waitlist', 'tables', 'promotions', 'high_hand', 'announcements', 'dealers', 'leaderboard', 'clock', 'combined', 'stream_overlay',
 ]);
 export const DISPLAY_MODES = Object.freeze(['rotation', ...DISPLAY_SCREENS]);
 

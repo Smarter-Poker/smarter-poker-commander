@@ -91,6 +91,7 @@ export const SATIN_DIALOG_IDS = {
   'confirm-action': 'src/components/commander/shared/ConfirmSheet.jsx',
   'accounting-account-map': 'src/components/commander/exports/AccountingConnections.jsx',
   'report-kpi-drilldown': 'src/components/commander/reports/KpiDrillDownDialog.jsx',
+  'stream-configure': 'src/components/commander/streaming/StreamConfigureModal.jsx',
   'churn-winback-offer': 'src/components/commander/churn/WinBackOfferDialog.jsx',
   'add-member-modal': 'src/components/commander/members/AddMemberModal.jsx',
 };
@@ -123,7 +124,6 @@ export const LEGACY_POPUPS = [
   { id: 'page-schedule', file: 'pages/commander/schedule.js', count: 3 },
   { id: 'page-shift-handoff', file: 'pages/commander/shift-handoff.js', count: 1 },
   { id: 'page-staff', file: 'pages/commander/staff.js', count: 2 },
-  { id: 'page-streaming', file: 'pages/commander/streaming.js', count: 1 },
   { id: 'page-table-assignments', file: 'pages/commander/table-assignments.js', count: 1 },
   { id: 'page-tablet-table-number', file: 'pages/commander/tablet/[tableNumber].js', count: 1 },
   { id: 'page-time-billing', file: 'pages/commander/time-billing.js', count: 1 },
