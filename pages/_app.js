@@ -42,6 +42,7 @@ const POWER_HOST_EXCLUDED_ROUTES = new Set([
   '/commander/register',
   '/commander/onboarding',
   '/commander/admin/pin-entry',
+  '/commander/my-promos',
 ]);
 
 // Live-update relay for every Commander screen that knows its venue, including
@@ -64,6 +65,7 @@ const StaffLanguageBridge = dynamic(
 const STAFF_LANGUAGE_EXCLUDED_ROUTES = new Set([
   '/commander/kiosk',
   '/commander/lobby',
+  '/commander/my-promos',
   '/commander/check-in/[code]',
   '/commander/waitlist/status/[id]',
   '/commander/tournaments/[id]/public',
@@ -98,6 +100,7 @@ const COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT = new Set([
   '/commander/onboarding',
   '/commander/register',
   '/commander/waitlist/desk',
+  '/commander/my-promos',
 ]);
 
 // Public player screens and TVs may show branding. Staff controls stay on

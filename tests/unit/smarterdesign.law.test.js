@@ -38,7 +38,7 @@ const route = (file) => '/' + relative('pages', file).replace(/\.js$/, '').repla
 // tablets, public check-in / tournament screens, sign-in and onboarding.
 const HEADERLESS = new Set([
   '/commander', '/commander/login', '/commander/choose-club', '/commander/register', '/commander/onboarding',
-  '/commander/kiosk', '/commander/lobby', '/commander/check-in/[code]',
+  '/commander/kiosk', '/commander/lobby', '/commander/check-in/[code]', '/commander/my-promos',
   '/commander/dealer/[tableNumber]', '/commander/player/[tableNumber]',
   '/commander/tablet/[tableNumber]', '/commander/table/[id]',
   '/commander/waitlist/status/[id]',

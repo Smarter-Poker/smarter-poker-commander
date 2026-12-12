@@ -44,6 +44,7 @@ export const EXCLUDED_ROUTES = {
   '/commander/choose-club': 'Club Picker That Redirects To The Dashboard',
   '/commander/admin/pin-entry': 'The Admin PIN Gate, Asserted As The Gate Of Every Admin Route',
   '/commander/check-in/[code]': 'Public Player Check-In By QR Code',
+  '/commander/my-promos': 'Authenticated Player Promos, Comps & Rewards Portal, Not A Staff Page',
   '/commander/waitlist/status/[id]': 'Public Player Waitlist Status On The Player Phone',
   '/commander/kiosk': 'Lobby Kiosk Device With Its Own Device Materials',
   '/commander/lobby': 'Full-Screen Lobby TV Display',
@@ -91,6 +92,8 @@ export const SATIN_DIALOG_IDS = {
   'accounting-account-map': 'src/components/commander/exports/AccountingConnections.jsx',
   'report-kpi-drilldown': 'src/components/commander/reports/KpiDrillDownDialog.jsx',
   'stream-configure': 'src/components/commander/streaming/StreamConfigureModal.jsx',
+  'churn-winback-offer': 'src/components/commander/churn/WinBackOfferDialog.jsx',
+  'add-member-modal': 'src/components/commander/members/AddMemberModal.jsx',
 };
 
 /**
