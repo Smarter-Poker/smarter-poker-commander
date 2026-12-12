@@ -118,3 +118,21 @@ describe('regulatory packet tournament payouts', () => {
     expect(r.body.data.compliance_thresholds.w2g.flagged[0].backup_withholding_usd).toBe(2400);
   });
 });
+
+describe('Systems page packet download', () => {
+  it('lets the route pick the venue business day unless a day is chosen', async () => {
+    const { regulatoryPacketUrl } = await import('../../src/components/commander/ops/SystemSecurityOpsPanel.jsx');
+    expect(regulatoryPacketUrl('')).toBe('/api/commander/exports/regulatory-packet?format=zip');
+    expect(regulatoryPacketUrl('2026-12-02')).toBe('/api/commander/exports/regulatory-packet?date=2026-12-02&format=zip');
+  });
+
+  it('names the day it packed in a header', async () => {
+    state.sb = createMaxRowsSupabase({});
+    vi.resetModules();
+    const { default: handler } = await import('../../pages/api/exports/regulatory-packet.js');
+    const r = res();
+    await handler({ method: 'GET', query: { date: '2026-12-02', format: 'zip' }, headers: {} }, r);
+    expect(r.statusCode).toBe(200);
+    expect(r.headers['X-Packet-Business-Date']).toBe('2026-12-02');
+  });
+});

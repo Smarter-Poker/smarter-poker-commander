@@ -313,6 +313,7 @@ export default async function handler(req, res) {
         `attachment; filename="commander-regulatory-packet-${requestedDate}.zip"`
       );
       res.setHeader('X-Packet-SHA256', packetDigest);
+      res.setHeader('X-Packet-Business-Date', requestedDate);
       timer.flush();
       return res.status(200).send(zipBuffer);
     }
