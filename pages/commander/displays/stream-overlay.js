@@ -7,6 +7,7 @@
  * (chip leader shown as First Name + Last Initial only).
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import {
   Radio,
@@ -25,6 +26,12 @@ import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { apiData, asArray, asObject, asNumber } from '../../../src/lib/commander/apiShape';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { AUTO_DETECT_RETRY_MS, pickOverlayTournament } from '../../../src/lib/commander/streamSettings';
+import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
+
+const TvEmergencyOverlay = dynamic(
+  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
+  { ssr: false }
+);
 
 const POLL_FAST_MS = 5000;
 const POLL_SLOW_MS = 15000;
@@ -158,6 +165,11 @@ export default function TournamentStreamOverlay() {
   const [remainingSeconds, setRemainingSeconds] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [detectAttempt, setDetectAttempt] = useState(0);
+  const { deviceId } = useDisplayHeartbeat({
+    venueId: resolvedVenueId || queryVenueId || null,
+    currentScreen: 'stream_overlay',
+    tournamentId: resolvedTournamentId || null,
+  });
 
   const serverOffsetRef = useRef(0);
   const clockAnchorRef = useRef(null);
@@ -617,6 +629,9 @@ export default function TournamentStreamOverlay() {
           </div>
         </section>
       </div>
+      {deviceId && (resolvedVenueId || queryVenueId) && (
+        <TvEmergencyOverlay venueId={resolvedVenueId || queryVenueId} />
+      )}
     </>
   );
 }

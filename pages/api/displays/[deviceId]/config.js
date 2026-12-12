@@ -14,6 +14,8 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { cleanTvSchedule, effectiveDisplay } from '../../../../src/lib/commander/tvSchedule';
+import { TV_ORIENTATIONS } from '../../../../src/lib/commander/displayPrefs';
+import { sanitizeDisplaySlides } from '../../../../src/lib/commander/tvSlides';
 
 let _supabase = null;
 function getSupabase() {
@@ -251,6 +253,47 @@ async function handlePatch(req, res, deviceId, staff) {
         rotation_screens: updates.rotation_screens ?? existing.rotation_screens ?? [],
         rotation_interval: updates.rotation_interval ?? existing.rotation_interval ?? 30,
       };
+    }
+    if (body.force_reload === true || body.action === 'force_reload') {
+      nextConfig = { ...(nextConfig || baseConfig), force_reload_nonce: Date.now() };
+    }
+    if (body.orientation !== undefined) {
+      const orient = String(body.orientation || '').trim().toLowerCase();
+      if (!TV_ORIENTATIONS.includes(orient)) return bad('Orientation Must Be Landscape Or Portrait');
+      nextConfig = { ...(nextConfig || baseConfig), orientation: orient };
+    }
+    if (body.audio_chimes !== undefined) {
+      nextConfig = { ...(nextConfig || baseConfig), audio_chimes: Boolean(body.audio_chimes) };
+    }
+    if (body.voice_callouts !== undefined) {
+      nextConfig = { ...(nextConfig || baseConfig), voice_callouts: Boolean(body.voice_callouts) };
+    }
+    if (body.stream_overlay !== undefined) {
+      if (body.stream_overlay === null) {
+        nextConfig = { ...(nextConfig || baseConfig) };
+        delete nextConfig.stream_overlay;
+      } else if (typeof body.stream_overlay === 'object' && !Array.isArray(body.stream_overlay)) {
+        const so = body.stream_overlay;
+        const cleanSo = {
+          ...(so.tournament_id ? { tournament_id: String(so.tournament_id).trim().slice(0, 64) } : {}),
+          ...(so.table_number != null && Number.isFinite(Number(so.table_number)) ? { table_number: Math.round(Number(so.table_number)) } : {}),
+          bg: so.bg === 'chroma' ? 'chroma' : 'transparent',
+          position: so.position === 'top' ? 'top' : 'bottom',
+        };
+        nextConfig = { ...(nextConfig || baseConfig), stream_overlay: cleanSo };
+      } else {
+        return bad('Invalid Stream Overlay Config');
+      }
+    }
+    if (body.custom_slides !== undefined) {
+      if (body.custom_slides === null) {
+        nextConfig = { ...(nextConfig || baseConfig) };
+        delete nextConfig.custom_slides;
+      } else {
+        const cleanedSlides = sanitizeDisplaySlides(body.custom_slides);
+        if (!cleanedSlides.ok) return bad(cleanedSlides.error);
+        nextConfig = { ...(nextConfig || baseConfig), custom_slides: cleanedSlides.slides };
+      }
     }
     // A screen sent by hand while a time range is on holds until it ends.
     const schedOn = (nextConfig || baseConfig).tv_schedule && (nextConfig || baseConfig).tv_schedule.enabled !== false;

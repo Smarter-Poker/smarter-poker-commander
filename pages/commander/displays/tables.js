@@ -26,9 +26,15 @@ import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
 import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 
 const TvTakeoverOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
+  { ssr: false }
+);
+
+const TvEmergencyOverlay = dynamic(
+  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
   { ssr: false }
 );
 
@@ -463,6 +469,10 @@ export default function TablesDisplay() {
   }, [fetchData, fetchDealers, fetchDisplaySettings]);
 
   useCommanderSync(venueId, handleSync, { entities: ['tables', 'games', 'dealers', 'waitlist', 'settings'] });
+  useTvRealtime(venueId, handleSync, {
+    events: ['dealer_rotation', 'config', 'takeover', 'emergency'],
+    enabled: Boolean(venueId && !isOverlay),
+  });
 
   // Wake lock with proper listener cleanup
   useEffect(() => {
@@ -1669,7 +1679,8 @@ export default function TablesDisplay() {
       </div>
       <TvStaleNote label={staleLabel} />
       <TvDimOverlay config={deviceConfig} />
-      <TvTakeoverOverlay venueId={venueId} />
+      <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
+      <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />
     </>
   );
 }

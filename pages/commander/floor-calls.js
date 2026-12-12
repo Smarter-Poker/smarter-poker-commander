@@ -1554,7 +1554,7 @@ export default function FloorCalls() {
             style={{
               position: 'fixed', bottom: 24, right: 20, width: 56, height: 56, borderRadius: 28,
               background: 'linear-gradient(135deg, #1981EC, #0A4AA8)', color: '#fff',
-              border: 'none', cursor: 'pointer', boxShadow: '0 4px 20px rgba(25,129,236,0.4)',
+              border: 'none', cursor: 'pointer', boxShadow: 'var(--sd-key-depth), 0 4px 20px rgba(25,129,236,0.4)',
               display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 30,
             }}
           >

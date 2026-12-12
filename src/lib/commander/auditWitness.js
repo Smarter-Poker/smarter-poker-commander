@@ -165,15 +165,19 @@ export function computeAnchorChainDigest(venueId, anchors = []) {
   const merkleRoot = computeMerkleRoot(leafHashes);
   const latest = list.length > 0 ? list[list.length - 1] : null;
   const unverifiedDates = list.filter((a) => !a.verified).map((a) => a.anchor_date).filter(Boolean);
+  // Fail closed: zero anchors is UNANCHORED (NEVER all_verified: true).
+  const allVerified = list.length > 0 && unverifiedDates.length === 0;
+  const status = list.length === 0 ? 'unanchored' : (allVerified ? 'verified' : 'broken');
 
   return {
     venue_id: safeVenueId,
+    status,
     anchor_count: list.length,
     first_anchor_date: list.length > 0 ? list[0].anchor_date : null,
     last_anchor_date: latest ? latest.anchor_date : null,
     latest_head_seq: latest ? latest.head_seq : null,
     latest_head_hash: latest ? latest.head_hash : null,
-    all_verified: unverifiedDates.length === 0,
+    all_verified: allVerified,
     unverified_dates: unverifiedDates,
     merkle_root: merkleRoot,
     chain_digest: runningDigest,
@@ -202,6 +206,7 @@ export function buildAuditChainWitness({
   const core = {
     schema_version: AUDIT_WITNESS_SCHEMA,
     venue_id: digest.venue_id,
+    status: digest.status,
     generated_at: generatedAt || new Date().toISOString(),
     retention_policy: AUDIT_RETENTION_POLICY,
     anchor_count: digest.anchor_count,
@@ -283,6 +288,8 @@ export function verifyAuditChainWitness(witness, signingSecret) {
 
   return {
     valid: true,
+    status: recomputedDigest.status,
+    all_verified: recomputedDigest.all_verified,
     reason: null,
     payload_sha256: expectedPayloadSha256,
     merkle_root: recomputedDigest.merkle_root,

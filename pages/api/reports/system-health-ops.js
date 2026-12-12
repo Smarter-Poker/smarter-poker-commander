@@ -12,10 +12,11 @@
  * Fail-closed: if any critical compliance/audit source cannot be read,
  * answers 503 instead of reporting "healthy" on empty data.
  *
- * Auth: MANAGER (guardManager + denyCrossVenue). private, no-store.
+ * Auth: STAFF + EXPORT POLICY (guardStaff + denyExportPermission + denyCrossVenue). private, no-store.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardManager } from '../../../src/lib/commander/auth';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyExportPermission } from '../../../src/lib/commander/exportPermissions';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -23,7 +24,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
-import { evaluateSystemHealthOps } from '../../../src/lib/commander/systemHealthOps';
+import { evaluateSystemHealthOps, MONITORED_CRON_JOBS } from '../../../src/lib/commander/systemHealthOps';
 
 export const OPS_PAGED_MAX_ROWS = 5000;
 
@@ -55,8 +56,9 @@ export default async function handler(req, res) {
     }
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
-    const staff = await guardManager(req, res);
+    const staff = await guardStaff(req, res);
     if (!staff) return;
+    if (denyExportPermission(res, staff, 'system_health_ops', 'System Health Operations')) return;
 
     const rawVenueId = req.query?.venue_id ?? staff.venue_id;
     const venueId = Number(rawVenueId);
@@ -67,16 +69,20 @@ export default async function handler(req, res) {
 
     const supabase = getSupabase();
     const now = new Date();
+    const nowIso = now.toISOString();
     const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
     const todayKey = businessDateKey(now, timeZone, rolloverHour);
     const thirtyDaysAgoIso = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
+
+    const exportSelectCols = 'id, venue_id, export_type, status, row_count, file_size, storage_path, file_url, storage_purged_at, expires_at, created_at, completed_at, error_message';
 
     const [
       checkpointsRes,
       anchorsRes,
       cronLogsRes,
       ctrRes,
-      exportsRes,
+      recentExportsRes,
+      expiredUnpurgedExportsRes,
       acctConnRes,
       acctPostsRes,
     ] = await Promise.all([
@@ -95,6 +101,7 @@ export default async function handler(req, res) {
       supabase
         .from('cron_execution_log')
         .select('id, job_name, status, started_at, completed_at, duration_ms, result, error')
+        .in('job_name', MONITORED_CRON_JOBS)
         .order('started_at', { ascending: false })
         .limit(200),
       safePaged(() =>
@@ -107,9 +114,19 @@ export default async function handler(req, res) {
       safePaged(() =>
         supabase
           .from('commander_export_jobs')
-          .select('id, venue_id, export_type, status, row_count, file_size, storage_path, storage_purged_at, expires_at, created_at, completed_at, error_message')
+          .select(exportSelectCols)
           .eq('venue_id', venueId)
           .gte('created_at', thirtyDaysAgoIso)
+      ),
+      // Eliminate the 30-day blind spot: check ALL expired unpurged rows regardless of created_at age
+      // (including legacy rows stored in file_url).
+      safePaged(() =>
+        supabase
+          .from('commander_export_jobs')
+          .select(exportSelectCols)
+          .eq('venue_id', venueId)
+          .lt('expires_at', nowIso)
+          .is('storage_purged_at', null)
       ),
       supabase
         .from('commander_accounting_connections')
@@ -128,9 +145,28 @@ export default async function handler(req, res) {
     const { data: anchors, error: anchorsErr } = anchorsRes;
     const { data: cronLogs, error: cronErr } = cronLogsRes;
     const { data: ctrFilings, error: ctrErr } = ctrRes;
-    const { data: exportJobs, error: exportsErr } = exportsRes;
+    const exportsErr = recentExportsRes.error || expiredUnpurgedExportsRes.error;
     const { data: accountingConnections, error: acctConnErr } = acctConnRes;
     const { data: accountingPosts, error: acctPostsErr } = acctPostsRes;
+
+    // Deduplicate recent + all-time expired-unpurged export rows by id, and never
+    // forward raw legacy file_url contents — only boolean presence for artifact accounting.
+    const exportJobsById = new Map();
+    for (const row of [
+      ...(Array.isArray(recentExportsRes.data) ? recentExportsRes.data : []),
+      ...(Array.isArray(expiredUnpurgedExportsRes.data) ? expiredUnpurgedExportsRes.data : []),
+    ]) {
+      if (!row) continue;
+      const key = row.id != null ? String(row.id) : `${row.export_type || 'export'}:${row.created_at || ''}:${exportJobsById.size}`;
+      if (!exportJobsById.has(key)) {
+        const { file_url: rawFileUrl, ...rest } = row;
+        exportJobsById.set(key, {
+          ...rest,
+          has_file_url: Boolean(rawFileUrl),
+        });
+      }
+    }
+    const exportJobs = [...exportJobsById.values()];
 
     // Critical compliance & heartbeat sources fail closed so a DB outage is
     // never misrepresented as "Healthy".
@@ -193,7 +229,7 @@ export default async function handler(req, res) {
         venue_id: venueId,
         timezone: timeZone,
         business_today: todayKey,
-        rows_truncated: Boolean(ctrRes.truncated || exportsRes.truncated),
+        rows_truncated: Boolean(ctrRes.truncated || recentExportsRes.truncated || expiredUnpurgedExportsRes.truncated),
         ...report,
       },
     });

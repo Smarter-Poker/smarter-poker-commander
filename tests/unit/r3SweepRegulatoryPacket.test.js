@@ -14,7 +14,10 @@ const state = vi.hoisted(() => ({ sb: null, rolloverHour: 0 }));
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => state.sb }));
 vi.mock('../../src/lib/commander/serviceRoleKey', () => ({ requireServiceRoleKey: () => 'k' }));
-vi.mock('../../src/lib/commander/auth', () => ({ guardManager: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }) }));
+vi.mock('../../src/lib/commander/auth', () => {
+  const manager = async () => ({ id: 'st-1', venue_id: 10, role: 'manager' });
+  return { guardManager: manager, guardStaff: manager };
+});
 vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {} } }));
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: () => {} }));
 vi.mock('../../src/lib/commander/venueTimeZone', () => ({

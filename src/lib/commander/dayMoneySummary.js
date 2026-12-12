@@ -13,6 +13,9 @@ import { businessDayRange } from './businessDate';
 import { buildCageZReport, openingBankForDay, readCageTransactions, readSnapshotRows, roundMoney } from './cageReport';
 import { tournamentMoney, TOURNAMENT_MONEY_COLUMNS, TOURNAMENT_ENTRY_MONEY_COLUMNS } from './tournamentMoney';
 import { isCompAwardReversal } from './compVoids';
+import { readVenueAdjustmentsDelta, summarizeDayCloseAdjustments } from './accountingPeriodLock';
+
+export { readVenueAdjustmentsDelta, summarizeDayCloseAdjustments };
 
 /**
  * @param {object} supabase  service-role client
@@ -23,7 +26,7 @@ import { isCompAwardReversal } from './compVoids';
  */
 export async function computeDayMoneySummary(supabase, venueId, dateKey, { timeZone, rolloverHour } = {}) {
   const range = businessDayRange(dateKey, timeZone, rolloverHour);
-  const [cashRows, tourneysTodayRes, compsRes, settingsRes] = await Promise.all([
+  const [cashRows, tourneysTodayRes, compsRes, settingsRes, adjustmentsSummary] = await Promise.all([
     readCageTransactions(supabase, venueId, range),
     supabase
       .from('commander_tournaments')
@@ -47,6 +50,7 @@ export async function computeDayMoneySummary(supabase, venueId, dateKey, { timeZ
       .select('room_open, desk_customization')
       .eq('venue_id', venueId)
       .maybeSingle(),
+    readVenueAdjustmentsDelta(supabase, venueId, dateKey, dateKey),
   ]);
 
   for (const [label, qRes] of [
@@ -102,6 +106,10 @@ export async function computeDayMoneySummary(supabase, venueId, dateKey, { timeZ
     )
   );
 
+  const totalRevenue = roundMoney(cage.total_time_sales + cage.total_memberships + tournamentFees);
+  const adjustmentsNetDelta = adjustmentsSummary?.adjustments_net_delta || 0;
+  const adjustedTotalRevenue = roundMoney(totalRevenue + adjustmentsNetDelta);
+
   return {
     room_open: settingsRes.data?.room_open ?? false,
     cage,
@@ -113,9 +121,21 @@ export async function computeDayMoneySummary(supabase, venueId, dateKey, { timeZ
       tournament_entries: tournamentEntries,
       tournaments_run: tournamentsRun,
       comps_awarded: compsAwarded,
-      total_revenue: roundMoney(cage.total_time_sales + cage.total_memberships + tournamentFees),
+      total_revenue: totalRevenue,
+      ...(adjustmentsNetDelta !== 0 || (adjustmentsSummary?.adjustments_count || 0) > 0
+        ? {
+            adjustments_net_delta: adjustmentsNetDelta,
+            adjusted_total_revenue: adjustedTotalRevenue,
+          }
+        : {}),
     },
+    ...(adjustmentsNetDelta !== 0 || (adjustmentsSummary?.adjustments_count || 0) > 0
+      ? {
+          adjustments_net_delta: adjustmentsNetDelta,
+          manager_adjustments: adjustmentsSummary,
+        }
+      : {}),
   };
 }
 
-export default { computeDayMoneySummary };
+export default { computeDayMoneySummary, readVenueAdjustmentsDelta, summarizeDayCloseAdjustments };

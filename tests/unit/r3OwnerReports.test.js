@@ -253,7 +253,8 @@ describe('sending scheduled reports', () => {
 describe('scheduled report wiring', () => {
   it('Close Day sends the daily reports after the close is saved, and the close never fails on them', () => {
     const src = read('pages/api/close-day.js');
-    const at = src.indexOf('sendDailyReportsAfterClose(supabase, venueId, todayDateKey)');
+    // R5 historical close safety: dispatch scheduled daily report for targetCloseDate (not always todayDateKey).
+    const at = src.indexOf('sendDailyReportsAfterClose(supabase, venueId, targetCloseDate)');
     expect(at).toBeGreaterThan(src.indexOf("action: existingToday ? 'amend_close_day' : 'close_day'"));
     expect(src.slice(at - 200, at)).toContain('try {');
   });

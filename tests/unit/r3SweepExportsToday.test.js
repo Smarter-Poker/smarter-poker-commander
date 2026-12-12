@@ -11,7 +11,10 @@ import { businessDateKey } from '../../src/lib/commander/businessDate';
 const state = vi.hoisted(() => ({ sb: null }));
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => state.sb }));
 vi.mock('../../src/lib/commander/serviceRoleKey', () => ({ requireServiceRoleKey: () => 'k' }));
-vi.mock('../../src/lib/commander/auth', () => ({ guardManager: async () => ({ id: 's-1', venue_id: 10, role: 'manager' }) }));
+vi.mock('../../src/lib/commander/auth', () => {
+  const manager = async () => ({ id: 's-1', venue_id: 10, role: 'manager' });
+  return { guardManager: manager, guardStaff: manager };
+});
 vi.mock('../../src/lib/commander/rateLimit', () => ({ withRateLimit: (fn) => fn }));
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: () => {} }));
 vi.mock('../../src/lib/commander/venueTimeZone', () => ({

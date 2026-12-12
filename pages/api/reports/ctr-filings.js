@@ -14,18 +14,20 @@
  * Auth: manager session, own venue only. private, no-store.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardManager } from '../../../src/lib/commander/auth';
+import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { shapeCtrFiling } from './title31';
 import {
   classifyCtrDeadline,
   ctrEscalationTag,
+  validateCtrBatchFilings,
   buildFincenCtrCsv,
   buildFincenCtrXml,
 } from '../../../src/lib/commander/fincenExport';
@@ -67,8 +69,9 @@ export default async function handler(req, res) {
     }
     if (!applyRateLimit(req, res, req.method === 'GET' ? LIMITS.read : LIMITS.write)) return;
 
-    const staff = await guardManager(req, res);
+    const staff = await guardStaff(req, res);
     if (!staff) return;
+    if (denyExportPermission(res, staff, 'ctr_filings', 'CTR Filings')) return;
 
     const venueId = (req.method === 'GET' ? req.query?.venue_id : req.body?.venue_id) || staff.venue_id;
     if (!venueId) return res.status(400).json({ success: false, error: 'Venue ID Required' });
@@ -87,21 +90,20 @@ export default async function handler(req, res) {
       if (!EXPORT_FORMATS.includes(format)) {
         return res.status(400).json({ success: false, error: 'Invalid Export Format' });
       }
-      if (format !== 'json') {
-        if (denyExportPermission(res, staff, 'ctr_filings', 'FinCEN CTR Batch Export')) return;
-      }
 
-      let query = supabase
-        .from('commander_ctr_filings')
-        .select('id, business_date, player_key, player_name, total_cash_in, total_cash_out, due_date, filed_at, filed_by_name, bsa_id, notes')
-        .eq('venue_id', venueId);
-      if (status === 'open') query = query.is('filed_at', null);
-      if (status === 'overdue') query = query.is('filed_at', null).lt('due_date', todayKey);
-      if (status === 'filed') query = query.not('filed_at', 'is', null);
-      const { data, error } = await query.order('due_date', { ascending: true }).limit(500);
-      if (error) throw error;
+      const { rows: rawRows, truncated } = await readAllPages(() => {
+        let query = supabase
+          .from('commander_ctr_filings')
+          .select('id, business_date, player_key, player_name, total_cash_in, total_cash_out, due_date, filed_at, filed_by_name, bsa_id, notes')
+          .eq('venue_id', venueId);
+        if (status === 'open') query = query.is('filed_at', null);
+        if (status === 'overdue') query = query.is('filed_at', null).lt('due_date', todayKey);
+        if (status === 'filed') query = query.not('filed_at', 'is', null);
+        return query;
+      });
+      const data = sortRows(rawRows || [], [['due_date', 'asc'], ['id', 'asc']]);
 
-      const filings = (Array.isArray(data) ? data : [])
+      const filings = data
         .map((r) => {
           const shaped = shapeCtrFiling(r, todayKey);
           if (!shaped) return null;
@@ -116,10 +118,22 @@ export default async function handler(req, res) {
         })
         .filter(Boolean);
 
+      const validation = validateCtrBatchFilings(filings);
       const warningCount = filings.filter((f) => f.escalation_status === 'warning_day_12').length;
       const overdueCount = filings.filter((f) => f.escalation_status === 'overdue_day_15' || f.status === 'overdue').length;
 
       if (format === 'fincen-csv' || format === 'fincen-xml') {
+        if (!validation.valid) {
+          return res.status(422).json({
+            success: false,
+            error: {
+              code: 'CTR_BATCH_VALIDATION_FAILED',
+              message: 'CTR Batch Failed FinCEN Validation Before Export',
+              errors: validation.errors,
+            },
+            data: { validation },
+          });
+        }
         const [venueRes, settingsRes] = await Promise.all([
           supabase
             .from('poker_venues')
@@ -177,22 +191,22 @@ export default async function handler(req, res) {
           open_count: filings.filter((f) => f.status !== 'filed').length,
           warning_count: warningCount,
           overdue_count: overdueCount,
+          rows_truncated: Boolean(truncated),
+          validation,
           filings,
         },
       });
     }
 
     if (req.body?.action === 'escalate_overdue') {
-      const { data: openRows, error: openErr } = await supabase
+      const { rows: rawOpenRows } = await readAllPages(() => supabase
         .from('commander_ctr_filings')
         .select('id, business_date, player_key, player_name, total_cash_in, total_cash_out, due_date, filed_at, filed_by_name, bsa_id, notes')
         .eq('venue_id', venueId)
-        .is('filed_at', null)
-        .order('due_date', { ascending: true })
-        .limit(500);
-      if (openErr) throw openErr;
+        .is('filed_at', null));
+      const openRows = sortRows(rawOpenRows || [], [['due_date', 'asc'], ['id', 'asc']]);
 
-      const classified = (Array.isArray(openRows) ? openRows : [])
+      const classified = openRows
         .map((r) => {
           const shaped = shapeCtrFiling(r, todayKey);
           if (!shaped) return null;
@@ -207,18 +221,16 @@ export default async function handler(req, res) {
 
       let existingDescriptions = [];
       if (actionable.length > 0) {
-        const { data: existingIncidents, error: incReadErr } = await supabase
+        const { rows: existingIncidents } = await readAllPages(() => supabase
           .from('commander_incidents')
           .select('id, description')
           .eq('venue_id', venueId)
-          .ilike('description', '%[CTR-ESCALATION:%')
-          .limit(500);
-        if (incReadErr) throw incReadErr;
+          .ilike('description', '%[CTR-ESCALATION:%'));
         existingDescriptions = (Array.isArray(existingIncidents) ? existingIncidents : [])
           .map((row) => String(row?.description || ''));
       }
 
-      const incidentsCreated = [];
+      const pendingEscalations = [];
       let skippedExistingCount = 0;
 
       for (const filing of actionable) {
@@ -232,10 +244,11 @@ export default async function handler(req, res) {
         const summaryText = isOverdue
           ? `CTR Day 15 Overdue Alert: ${filing.player_name} (Business Day ${filing.business_date}, Due ${filing.due_date}, ${filing.days_overdue} Day(s) Overdue). Cash In $${filing.total_cash_in.toFixed(2)} / Cash Out $${filing.total_cash_out.toFixed(2)}. ${tag}`
           : `CTR Day 12 Warning Alert: ${filing.player_name} (Business Day ${filing.business_date}, Due ${filing.due_date}, ${filing.days_until_due} Day(s) Remaining). Cash In $${filing.total_cash_in.toFixed(2)} / Cash Out $${filing.total_cash_out.toFixed(2)}. ${tag}`;
-
-        const { data: inserted, error: insertErr } = await supabase
-          .from('commander_incidents')
-          .insert({
+        existingDescriptions.push(summaryText);
+        pendingEscalations.push({
+          filing,
+          isOverdue,
+          payload: {
             venue_id: Number(venueId),
             incident_type: 'other',
             severity: isOverdue ? 'critical' : 'high',
@@ -244,17 +257,30 @@ export default async function handler(req, res) {
             reported_by: staff.id != null ? String(staff.id) : null,
             players_involved: filing.player_name ? [filing.player_name] : [],
             description: summaryText,
-          })
-          .select('id, severity, description, created_at')
-          .maybeSingle();
-        if (insertErr) throw insertErr;
-        existingDescriptions.push(summaryText);
-        incidentsCreated.push({
-          incident_id: inserted?.id || null,
-          filing_id: filing.id,
-          escalation_status: filing.escalation_status,
-          severity: isOverdue ? 'critical' : 'high',
+          },
         });
+      }
+
+      // Bounded parallel batches of 8 instead of serial N+1 round-trips
+      const incidentsCreated = [];
+      const BATCH_SIZE = 8;
+      for (let i = 0; i < pendingEscalations.length; i += BATCH_SIZE) {
+        const slice = pendingEscalations.slice(i, i + BATCH_SIZE);
+        const batchResults = await Promise.all(slice.map(async (item) => {
+          const { data: inserted, error: insertErr } = await supabase
+            .from('commander_incidents')
+            .insert(item.payload)
+            .select('id, severity, description, created_at')
+            .maybeSingle();
+          if (insertErr) throw insertErr;
+          return {
+            incident_id: inserted?.id || null,
+            filing_id: item.filing.id,
+            escalation_status: item.filing.escalation_status,
+            severity: item.isOverdue ? 'critical' : 'high',
+          };
+        }));
+        incidentsCreated.push(...batchResults);
       }
 
       if (incidentsCreated.length > 0) {

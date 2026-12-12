@@ -9,6 +9,7 @@
  *  - Accurate commander.smarter.poker/commander/login + Email/SSO/Quick-PIN sign-in steps
  *  - Auto-selects iPad vs Android tab from navigator.userAgent; zero emojis (Lucide icons only)
  */
+import { useQrImage } from '../../src/lib/commander/useQrImage';
 import { useState, useEffect } from 'react';
 import Head from 'next/head';
 import Link from 'next/link';
@@ -191,9 +192,7 @@ export default function CommanderInstall() {
   }
 
   const stationUrl = `${origin}${selectedStation.path}`;
-  const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(
-    stationUrl
-  )}&bgcolor=ffffff&color=0C55C0`;
+  const qrImageUrl = useQrImage(stationUrl);
 
   const currentSteps = STEPS[tab];
 
@@ -343,7 +342,7 @@ export default function CommanderInstall() {
             <div className="flex flex-col sm:flex-row items-center gap-4 p-4 rounded-xl bg-[#040D18] border border-[#445E77]">
               <div className="p-2 rounded-xl bg-white shrink-0">
                 <img
-                  src={qrImageUrl}
+                  src={qrImageUrl || undefined}
                   alt={`QR Code For ${selectedStation.label}`}
                   width={140}
                   height={140}

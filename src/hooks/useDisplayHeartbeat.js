@@ -2,18 +2,31 @@
  * useDisplayHeartbeat
  *
  * Shared hook for all Club Commander TV display pages.
- * Reads ?device_id= from router.query (or window.location.search), sends a
- * 45-second heartbeat to /api/commander/displays/heartbeat so paired TVs stay
- * ONLINE in the Display Hub, and polls /api/commander/displays/:deviceId/config
- * so remote display_mode / rotation_screens / rotation_interval changes take
- * effect automatically on wall TVs.
+ * Reads ?device_id= from router.query, sends a 45-second heartbeat with live
+ * fleet telemetry (app_version, viewport, orientation) to
+ * /api/commander/displays/heartbeat, polls /api/commander/displays/:deviceId/config
+ * for remote display_mode / rotation / orientation / audio / force_reload_nonce
+ * changes, and subscribes to venue Realtime signals so config and force-reload
+ * commands take effect in <1s without waiting for the next 45s poll.
  */
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import { commanderFetch } from '../lib/commander/commanderFetch';
 import { apiData, asArray } from '../lib/commander/apiShape';
+import {
+  claimTvForceReload,
+  shouldTriggerForceReload,
+  resolveTvOrientation,
+} from '../lib/commander/displayPrefs';
+import {
+  COMMANDER_HEALTH_PATH,
+  extractVerifiedHealthVersion,
+} from '../lib/commander/versionSkew';
+import { useTvRealtime } from '../lib/commander/tvRealtime';
 
 const HEARTBEAT_INTERVAL_MS = 45000;
+const FORCE_RELOAD_RETRY_MS = 5000;
+const FORCE_RELOAD_MAX_DEFER_MS = 10 * 60 * 1000;
 
 const SCREEN_TO_PATH = {
   waitlist: '/commander/displays/waitlist',
@@ -25,9 +38,53 @@ const SCREEN_TO_PATH = {
   leaderboard: '/commander/displays/leaderboard',
   clock: '/commander/displays/combined',
   combined: '/commander/displays/combined',
+  stream_overlay: '/commander/displays/stream-overlay',
 };
 
-export function buildScreenUrl(screen, deviceId, venueId, tournamentId) {
+let cachedAppVersion = '';
+let versionFetchPromise = null;
+
+function envAppVersion() {
+  const raw = process.env.NEXT_PUBLIC_APP_VERSION || process.env.NEXT_PUBLIC_COMMANDER_VERSION || '';
+  const trimmed = String(raw).trim();
+  return ['local', 'dev', 'unknown'].includes(trimmed.toLowerCase()) ? '' : trimmed;
+}
+
+async function resolveAppVersion(signal) {
+  if (cachedAppVersion) return cachedAppVersion;
+  const fromEnv = envAppVersion();
+  if (fromEnv) {
+    cachedAppVersion = fromEnv;
+    return cachedAppVersion;
+  }
+  if (typeof window === 'undefined') return '';
+  if (!versionFetchPromise) {
+    versionFetchPromise = fetch(COMMANDER_HEALTH_PATH, { cache: 'no-store', signal })
+      .then(async (res) => {
+        if (!res?.ok) return '';
+        const body = await res.json().catch(() => null);
+        const v = extractVerifiedHealthVersion(res, body) || '';
+        if (v) cachedAppVersion = v;
+        return cachedAppVersion;
+      })
+      .catch(() => '')
+      .finally(() => { versionFetchPromise = null; });
+  }
+  return versionFetchPromise;
+}
+
+/** True when a non-emergency timed takeover card is currently visible on screen. */
+function hasNonEmergencyTakeover(doc) {
+  if (!doc || typeof doc.querySelector !== 'function') return false;
+  try {
+    if (doc.querySelector('[data-tv-emergency]')) return false;
+    return Boolean(doc.querySelector('.tv-takeover-card'));
+  } catch {
+    return false;
+  }
+}
+
+export function buildScreenUrl(screen, deviceId, venueId, tournamentId, extra = null) {
   const slug = String(screen || '').trim().toLowerCase();
   const basePath = slug === 'clock' && tournamentId
     ? `/commander/tournaments/${encodeURIComponent(tournamentId)}/clock-display`
@@ -38,6 +95,13 @@ export function buildScreenUrl(screen, deviceId, venueId, tournamentId) {
   if (venueId) params.set('venue_id', String(venueId));
   if (slug === 'high_hand') params.set('screen', 'high_hand');
   if (slug === 'clock' && !tournamentId) params.set('layout', 'clock');
+  if (slug === 'stream_overlay') {
+    const ov = extra && typeof extra === 'object' ? extra : {};
+    if (tournamentId || ov.tournament_id) params.set('tournamentId', String(tournamentId || ov.tournament_id));
+    if (venueId) params.set('venueId', String(venueId));
+    if (ov.bg === 'chroma' || ov.bg === 'transparent') params.set('bg', ov.bg);
+    if (ov.position === 'top' || ov.position === 'bottom') params.set('position', ov.position);
+  }
   const qs = params.toString();
   return qs ? `${basePath}?${qs}` : basePath;
 }
@@ -63,12 +127,39 @@ export default function useDisplayHeartbeat({
   const [deviceConfig, setDeviceConfig] = useState(null);
   const onConfigRef = useRef(onConfig);
   onConfigRef.current = onConfig;
+  const deviceConfigRef = useRef(null);
+  deviceConfigRef.current = deviceConfig;
+  const pageLoadedAtRef = useRef(Date.now());
+  const lastSeenReloadNonceRef = useRef(undefined);
+  const forceReloadRetryRef = useRef(null);
+  const syncNowRef = useRef(null);
 
   const rawQueryDeviceId = router?.query?.device_id;
   const deviceId = typeof rawQueryDeviceId === 'string' && rawQueryDeviceId.trim()
     ? rawQueryDeviceId.trim()
     : '';
   const isPreview = router?.query?.preview === '1';
+
+  const scheduleForceReload = useCallback((id, nonce) => {
+    if (typeof window === 'undefined') return;
+    let deferredSince = 0;
+    const attempt = () => {
+      forceReloadRetryRef.current = null;
+      const waited = deferredSince ? Date.now() - deferredSince : 0;
+      if (hasNonEmergencyTakeover(document) && waited < FORCE_RELOAD_MAX_DEFER_MS) {
+        if (!deferredSince) deferredSince = Date.now();
+        forceReloadRetryRef.current = setTimeout(attempt, FORCE_RELOAD_RETRY_MS);
+        return;
+      }
+      let storage = null;
+      try { storage = window.sessionStorage; } catch { storage = null; }
+      if (storage && claimTvForceReload(storage, id, nonce)) {
+        window.location.reload();
+      }
+    };
+    if (forceReloadRetryRef.current) clearTimeout(forceReloadRetryRef.current);
+    attempt();
+  }, []);
 
   // 45s heartbeat + remote /config polling
   useEffect(() => {
@@ -80,22 +171,32 @@ export default function useDisplayHeartbeat({
     const syncDevice = async () => {
       if (cancelled) return;
 
-      // 1. Send heartbeat when venueId is known
+      // 1. Send heartbeat with live fleet telemetry when venueId is known
       if (venueId && screenReady) {
         try {
-          // 2026-12-08: the heartbeat route needs a staff session (or a paired
-          // floor device), so it goes through commanderFetch like the config
-          // poll below; a plain fetch carried no session and is now refused.
+          const appVersion = await resolveAppVersion(controller.signal);
+          const viewport = typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0
+            ? `${Math.round(window.innerWidth)}x${Math.round(window.innerHeight)}`
+            : undefined;
+          const orientation = resolveTvOrientation(router?.query?.orientation, deviceConfigRef.current);
           await commanderFetch('/api/commander/displays/heartbeat', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ device_id: deviceId, venue_id: venueId, screen: currentScreen || undefined, tournament_id: tournamentId }),
+            body: JSON.stringify({
+              device_id: deviceId,
+              venue_id: venueId,
+              screen: currentScreen || undefined,
+              tournament_id: tournamentId,
+              ...(appVersion ? { app_version: appVersion } : {}),
+              ...(viewport ? { viewport } : {}),
+              orientation,
+            }),
             signal: controller.signal,
           });
         } catch { /* non-fatal network blip */ }
       }
 
-      // 2. Poll remote config (display_mode, rotation_screens, rotation_interval)
+      // 2. Poll remote config (display_mode, rotation, orientation, audio, force_reload_nonce)
       try {
         const res = await commanderFetch(
           `/api/commander/displays/${encodeURIComponent(deviceId)}/config`,
@@ -111,11 +212,42 @@ export default function useDisplayHeartbeat({
           onConfigRef.current(display);
         }
 
+        // Check per-TV remote force_reload_nonce (single-shot per nonce via sessionStorage)
+        const remoteNonce = display?.config?.force_reload_nonce;
+        if (remoteNonce !== undefined && remoteNonce !== null && String(remoteNonce).trim() !== '') {
+          let storage = null;
+          try { storage = window.sessionStorage; } catch { storage = null; }
+          const decision = shouldTriggerForceReload({
+            storage,
+            deviceId,
+            nonce: remoteNonce,
+            pageLoadedAtMs: pageLoadedAtRef.current,
+            lastSeenNonce: lastSeenReloadNonceRef.current,
+          });
+          lastSeenReloadNonceRef.current = String(remoteNonce).trim();
+          if (decision.recordOnly && storage) {
+            claimTvForceReload(storage, deviceId, remoteNonce);
+          } else if (decision.reload) {
+            scheduleForceReload(deviceId, remoteNonce);
+            return;
+          }
+        } else if (lastSeenReloadNonceRef.current === undefined) {
+          lastSeenReloadNonceRef.current = '';
+        }
+
         // Follow remote pinned display_mode changes on non-preview TVs
         const mode = String(display.display_mode || '').trim().toLowerCase();
-        const wrongEvent = mode === 'clock' && display.clock_tournament_id && display.clock_tournament_id !== tournamentId;
+        const wrongEvent = (mode === 'clock' || mode === 'stream_overlay')
+          && display.clock_tournament_id
+          && display.clock_tournament_id !== tournamentId;
         if (mode && mode !== 'rotation' && currentScreen && (mode !== currentScreen || wrongEvent)) {
-          const target = buildScreenUrl(mode, deviceId, venueId || display.venue_id, display.clock_tournament_id);
+          const target = buildScreenUrl(
+            mode,
+            deviceId,
+            venueId || display.venue_id,
+            display.clock_tournament_id,
+            display.config?.stream_overlay || null
+          );
           if (target) {
             router.replace(target).catch(() => {});
           }
@@ -123,15 +255,29 @@ export default function useDisplayHeartbeat({
       } catch { /* non-fatal when display runs without staff session */ }
     };
 
+    syncNowRef.current = syncDevice;
     syncDevice();
     const timer = setInterval(syncDevice, HEARTBEAT_INTERVAL_MS);
 
     return () => {
       cancelled = true;
+      syncNowRef.current = null;
       controller.abort();
       clearInterval(timer);
+      if (forceReloadRetryRef.current) {
+        clearTimeout(forceReloadRetryRef.current);
+        forceReloadRetryRef.current = null;
+      }
     };
-  }, [disabled, deviceId, venueId, currentScreen, tournamentId, screenReady, isPreview, router]);
+  }, [disabled, deviceId, venueId, currentScreen, tournamentId, screenReady, isPreview, router, scheduleForceReload]);
+
+  // React immediately (<1s) to remote config or force_reload broadcast signals
+  useTvRealtime(venueId, () => {
+    syncNowRef.current?.();
+  }, {
+    events: ['config', 'force_reload'],
+    enabled: Boolean(!disabled && !isPreview && deviceId && venueId),
+  });
 
   const rotationMode = String(deviceConfig?.display_mode || '').toLowerCase();
   const playlist = asArray(deviceConfig?.rotation_screens)

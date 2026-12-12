@@ -32,11 +32,13 @@ const CASHIER = staffRow('cashier-a', 12, 'cashier');
 const FLOOR = staffRow('floor-a', 12, 'floor');
 const DUAL = staffRow('dual-a', 12, 'dualrate');
 const MANAGER = staffRow('mgr-a', 12, 'manager');
+const GM = staffRow('gm-a', 12, 'gm');
+const OWNER = staffRow('own-a', 12, 'owner');
 const OTHER_ROOM = staffRow('mgr-b', 99, 'manager');
 
 beforeEach(() => {
   resetWithExtras({
-    commander_staff: [DEALER, BRUSH, SECURITY, CASHIER, FLOOR, DUAL, MANAGER, OTHER_ROOM],
+    commander_staff: [DEALER, BRUSH, SECURITY, CASHIER, FLOOR, DUAL, MANAGER, GM, OWNER, OTHER_ROOM],
     poker_venues: [{ id: 12, name: 'Test Room', address: '1 Main St', city: 'Chicago', state: 'IL', zip: '60601', timezone: 'America/Chicago' }],
     commander_venue_settings: [{ venue_id: 12, desk_customization: {} }],
     commander_tournaments: [{ id: 't-1', venue_id: 12, name: 'Main Event', buyin_amount: 500, buyin_fee: 50, status: 'completed', scheduled_start: '2026-06-01T18:00:00Z' }],
@@ -49,11 +51,19 @@ beforeEach(() => {
 const read = async (row, query = {}) => call(taxPacket, { method: 'GET', query: { year: '2026', ...query }, headers: await staffHeader(row) });
 
 describe('GET /api/reports/tax-packet', () => {
-  for (const [label, row] of [['dealer', DEALER], ['brush', BRUSH], ['security', SECURITY]]) {
+  // Unified Export RBAC (R5): tax_packet uses COMPLIANCE_EXPORT_ROLES (owner/manager/gm/admin).
+  for (const [label, row] of [
+    ['dealer', DEALER],
+    ['brush', BRUSH],
+    ['security', SECURITY],
+    ['cashier', CASHIER],
+    ['floor', FLOOR],
+    ['dual rate', DUAL],
+  ]) {
     it(`restricted: a ${label} session is refused and is sent no tax record`, async () => {
       const res = await read(row);
       expect(res.statusCode).toBe(403);
-      expect(res.body.error.code).toBe('FORBIDDEN');
+      expect(res.body.error.code).toBe('EXPORT_FORBIDDEN');
       expect(JSON.stringify(res.body)).not.toContain('Winner Wendy');
     });
   }
@@ -63,8 +73,8 @@ describe('GET /api/reports/tax-packet', () => {
     expect(res.statusCode).toBe(403);
   });
 
-  for (const [label, row] of [['cashier', CASHIER], ['floor', FLOOR], ['dual rate', DUAL], ['manager', MANAGER]]) {
-    it(`allowed: a ${label} session still reads the packet`, async () => {
+  for (const [label, row] of [['manager', MANAGER], ['gm', GM], ['owner', OWNER]]) {
+    it(`allowed: a ${label} session reads the tax packet`, async () => {
       const res = await read(row);
       expect(res.statusCode).toBe(200);
       expect(res.body.success).toBe(true);

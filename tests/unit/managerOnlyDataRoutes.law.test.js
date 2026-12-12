@@ -13,8 +13,26 @@ import { denyUnlessRole, hasRole, MANAGER_ROLES, SUPERVISOR_ROLES, CASHIER_ROLES
 const MANAGER_ONLY = [
   'analytics/multi-venue-rollup', 'analytics/players', 'analytics/room-intelligence', 'analytics/daily',
   'reports/table-utilization', 'reports/revenue', 'reports/waitlist-metrics', 'reports/staff-sla',
-  'reports/summary', 'reports/daily', 'reports/regulatory-audit-pack', 'reports/close-day-toke-summary',
-  'reports/audit-logs', 'reports/export', 'reports/title31', 'reports/ctr-filings', 'reports/scheduled-email', 'exports/index', 'exports/hendon-mob', 'exports/regulatory-packet',
+  'reports/summary', 'reports/daily', 'reports/close-day-toke-summary',
+  'reports/audit-logs', 'reports/title31', 'reports/scheduled-email',
+];
+
+// Unified Export RBAC (R5): export & compliance packet routes authenticate with
+// guardStaff and enforce the single authoritative policy via denyExportPermission
+// so legitimate roles (e.g. gm, floor/dualrate on operational exports) are not
+// prematurely blocked by guardManager before policy evaluation.
+const EXPORT_POLICY_ROUTES = [
+  'exports/index',
+  'exports/[id]/download',
+  'exports/[id]/step',
+  'exports/hendon-mob',
+  'exports/regulatory-packet',
+  'reports/export',
+  'reports/tax-packet',
+  'reports/regulatory-audit-pack',
+  'reports/audit-witness',
+  'reports/ctr-filings',
+  'reports/system-health-ops',
 ];
 
 function fakeRes() {
@@ -26,6 +44,13 @@ describe('manager-only data routes law', () => {
     const src = fs.readFileSync(`pages/api/${route}.js`, 'utf8');
     expect(src).toMatch(/guardManager\(req, res|verifyManagerSession\(/);
     expect(src).not.toMatch(/await guardStaff\(/);
+  });
+
+  it.each(EXPORT_POLICY_ROUTES)('%s enforces guardStaff + denyExportPermission policy', (route) => {
+    const src = fs.readFileSync(`pages/api/${route}.js`, 'utf8');
+    expect(src).toMatch(/await guardStaff\(/);
+    expect(src).toMatch(/denyExportPermission\(/);
+    expect(src).not.toMatch(/await guardManager\(/);
   });
 
   it('the activity log is written by any staff and read by managers', () => {

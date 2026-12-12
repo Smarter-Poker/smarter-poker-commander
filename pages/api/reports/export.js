@@ -4,7 +4,7 @@
  * Export daily operational & cashier report as formula-safe CSV or JSON.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardManager } from '../../../src/lib/commander/auth';
+import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -44,7 +44,7 @@ export default async function handler(req, res) {
     }
 
     const { date, format = 'csv' } = req.query;
-    const staff = await guardManager(req, res, req.query.venue_id || null);
+    const staff = await guardStaff(req, res);
     if (!staff) return;
     if (denyExportPermission(res, staff, 'daily_summary', 'Daily Report Export')) return;
 

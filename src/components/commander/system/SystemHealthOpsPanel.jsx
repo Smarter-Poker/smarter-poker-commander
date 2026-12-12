@@ -315,10 +315,10 @@ export default function SystemHealthOpsPanel({ venueId }) {
               </div>
               <div className="flex items-center gap-2">
                 <Link
-                  href="/commander/reports"
+                  href="/commander/reports/daily-summary"
                   className="inline-flex items-center gap-1 text-xs font-semibold text-[#86DAFF] hover:underline min-h-[44px] px-2"
                 >
-                  Open Reports
+                  Open Daily Summary
                   <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                 </Link>
                 <StatusPill status={ctrFilings.status} />

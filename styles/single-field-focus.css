@@ -11,7 +11,7 @@ html:root[data-sp-single-field-focus] body :where(input:not([type='hidden']):not
 html:root[data-sp-single-field-focus] body [data-sp-field-focus-owner] {
     outline: 2px solid var(--sp-field-focus-color, #45adff) !important;
     outline-offset: -2px !important;
-    box-shadow: none !important;
+    box-shadow: var(--sp-focus-surface-shadow, none) !important;
 }
 /* Some painted wells used a second focus outline on a decorative pseudo-element. */
 html:root[data-sp-single-field-focus] body [data-sp-field-focus-owner]::before,

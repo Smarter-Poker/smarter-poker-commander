@@ -7,7 +7,7 @@
  *  - Actionable Anomaly Cards with Recommended Action callouts
  *  - 1-Click Live Refresh
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   ShieldAlert,
   ShieldCheck,
@@ -18,12 +18,18 @@ import {
   Loader2,
   Activity,
 } from 'lucide-react';
+import { SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../lib/commander/apiShape';
 
 const CATEGORY_LABELS = {
   repeated_voids: 'Repeated Voids',
+  void_spike: 'Void Spike',
+  time_billing_override: 'Time-Billing Override',
   unusual_comp_spike: 'Comp Spike',
+  comp_burst: 'Comp Burst',
+  pin_lockout: 'PIN Lockout',
+  rapid_cashout: 'Rapid Cash-Out',
   cash_variance_pattern: 'Cash Variance',
   off_hours_cage_activity: 'Off-Hours Cage',
   rapid_high_value_adjustments: 'Rapid Adjustments',
@@ -85,7 +91,29 @@ function resolveRiskVisuals(level) {
   }
 }
 
-const RADAR_SOURCE_LABELS = { day_closes: 'Cage Closes', time_clock: 'Time Clock', thresholds: 'Approval Thresholds' };
+const RADAR_SOURCE_LABELS = {
+  day_closes: 'Cage Closes',
+  time_clock: 'Time Clock',
+  thresholds: 'Approval Thresholds',
+  comp_logs: 'Comp Logs',
+  time_sessions: 'Time Sessions',
+};
+
+function matchesHighlightedAlert(item, target) {
+  if (!item || !target) return false;
+  const cleanTarget = String(target).trim().toLowerCase();
+  if (!cleanTarget) return false;
+  const candidates = [
+    item.id,
+    item.category,
+    item.alert_key,
+    item.alert_key ? `anomaly:${item.alert_key}` : null,
+    item.category ? `anomaly:${item.category}` : null,
+  ]
+    .filter(Boolean)
+    .map((v) => String(v).trim().toLowerCase());
+  return candidates.includes(cleanTarget);
+}
 
 /** "Incomplete: Time Clock Unavailable" style note, or '' when every source was read. */
 export function radarIncompleteNote(radar) {
@@ -102,13 +130,22 @@ export default function AnomalyRadarPanel({
   compact = false,
   title = 'Floor & Cage Anomaly Radar',
   defaultExpanded = true,
+  highlightAlert = '',
   onLoaded = null,
 }) {
-  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [expanded, setExpanded] = useState(defaultExpanded || Boolean(highlightAlert));
   const [severityFilter, setSeverityFilter] = useState('all'); // all | critical | warning
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [radar, setRadar] = useState(null);
+  const highlightedCardRef = useRef(null);
+
+  useEffect(() => {
+    if (highlightAlert) {
+      setExpanded(true);
+      setSeverityFilter('all');
+    }
+  }, [highlightAlert]);
 
   const fetchRadar = useCallback(async (signal) => {
     setLoading(true);
@@ -171,17 +208,25 @@ export default function AnomalyRadarPanel({
   // scored as zero.
   const incompleteNote = radarIncompleteNote(radar);
 
+  useEffect(() => {
+    if (!highlightAlert || loading || !expanded) return;
+    if (highlightedCardRef.current && typeof highlightedCardRef.current.scrollIntoView === 'function') {
+      highlightedCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [highlightAlert, loading, expanded, filteredAnomalies.length]);
+
   return (
     <section
       aria-label={title}
+      data-anomaly-radar-panel="true"
       className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden text-[#F2F7FF]"
     >
       {/* Header Bar */}
       <div className={`flex flex-wrap items-center justify-between gap-2 ${compact ? 'px-3.5 py-2.5' : 'px-4 py-3.5'} bg-[#0D192E] border-b border-[#445E77]`}>
-        <button
-          type="button"
+        <SatinButton
+          variant="ghost"
           onClick={() => setExpanded((prev) => !prev)}
-          className="flex items-center gap-2.5 text-left min-w-0 flex-1"
+          className="flex items-center gap-2.5 text-left min-w-0 flex-1 min-h-[44px] px-2 py-1.5"
           aria-expanded={expanded}
         >
           <span
@@ -222,27 +267,29 @@ export default function AnomalyRadarPanel({
                   : `${allAnomalies.length} Active Alert${allAnomalies.length === 1 ? '' : 's'} Across ${asNumber(evaluated.cash_transactions, 0)} Cage & ${asNumber(evaluated.audit_logs, 0)} Audit Events${incompleteNote ? `. ${incompleteNote}` : ''}`}
             </p>
           </div>
-        </button>
+        </SatinButton>
 
         <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={() => fetchRadar()}
             disabled={loading}
             aria-label="Refresh Anomaly Radar"
-            className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] hover:bg-[#0C55C0] text-[#F2F7FF] text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+            className="min-h-[44px] px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5"
           >
             <RefreshCw className={`w-3.5 h-3.5 text-[#86DAFF] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
             <span>Refresh</span>
-          </button>
-          <button
-            type="button"
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={() => setExpanded((prev) => !prev)}
             aria-label={expanded ? 'Collapse Anomaly Radar' : 'Expand Anomaly Radar'}
-            className="w-9 h-9 rounded-lg bg-[#132A42] border border-[#445E77] flex items-center justify-center text-[#BDD0E2] hover:text-[#FFFFFF]"
+            className="min-w-[44px] min-h-[44px] p-2 flex items-center justify-center"
           >
             {expanded ? <ChevronUp className="w-4 h-4" aria-hidden="true" /> : <ChevronDown className="w-4 h-4" aria-hidden="true" />}
-          </button>
+          </SatinButton>
         </div>
       </div>
 
@@ -260,13 +307,14 @@ export default function AnomalyRadarPanel({
                 <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>{errorMsg}</span>
               </div>
-              <button
-                type="button"
+              <SatinButton
+                variant="secondary"
+                size="sm"
                 onClick={() => fetchRadar()}
-                className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-bold text-[#FFFFFF] hover:bg-[#0C55C0]"
+                className="min-h-[44px] px-3 py-1.5 text-xs font-bold"
               >
                 Retry
-              </button>
+              </SatinButton>
             </div>
           ) : (
             <>
@@ -309,19 +357,16 @@ export default function AnomalyRadarPanel({
                   ].map((pill) => {
                     const active = severityFilter === pill.key;
                     return (
-                      <button
+                      <SatinButton
                         key={pill.key}
-                        type="button"
+                        variant={active ? 'primary' : 'secondary'}
+                        size="sm"
                         onClick={() => setSeverityFilter(pill.key)}
                         aria-pressed={active}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
-                          active
-                            ? 'bg-[#0C55C0] border-[#1981EC] text-[#FFFFFF]'
-                            : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:text-[#FFFFFF]'
-                        }`}
+                        className="min-h-[44px] px-3 py-1.5 text-xs font-bold"
                       >
                         {pill.label}
-                      </button>
+                      </SatinButton>
                     );
                   })}
                 </div>
@@ -344,13 +389,19 @@ export default function AnomalyRadarPanel({
                 <div className="space-y-2.5">
                   {filteredAnomalies.map((item) => {
                     const isCritical = item.severity === 'critical';
-                    const catLabel = CATEGORY_LABELS[item.category] || 'Operational Alert';
+                    const isHighlighted = matchesHighlightedAlert(item, highlightAlert);
+                    const catLabel = CATEGORY_LABELS[item.category] || CATEGORY_LABELS[item.alert_key] || 'Operational Alert';
                     const timeStr = formatDetectedTimestamp(item.detected_at);
                     return (
                       <article
                         key={item.id || `${item.category}-${item.detected_at}`}
-                        className="p-3.5 rounded-lg bg-[#040D18] border space-y-2"
-                        style={{ borderColor: isCritical ? '#DC2626' : '#22D3EE' }}
+                        ref={isHighlighted ? highlightedCardRef : undefined}
+                        data-alert-key={item.alert_key || item.category || ''}
+                        data-highlighted-alert={isHighlighted ? 'true' : undefined}
+                        className={`p-3.5 rounded-lg bg-[#040D18] border space-y-2 transition-shadow ${
+                          isHighlighted ? 'ring-2 ring-[#38BDF8] shadow-lg shadow-[#38BDF8]/20' : ''
+                        }`}
+                        style={{ borderColor: isHighlighted ? '#38BDF8' : (isCritical ? '#DC2626' : '#22D3EE') }}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2 flex-wrap">
@@ -366,6 +417,11 @@ export default function AnomalyRadarPanel({
                             <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[#132A42] text-[#86DAFF]">
                               {catLabel}
                             </span>
+                            {isHighlighted && (
+                              <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#0C55C0]/30 border border-[#38BDF8] text-[#86DAFF]">
+                                Highlighted Alert
+                              </span>
+                            )}
                             <h4 className="text-sm font-bold text-[#FFFFFF]">{item.title}</h4>
                           </div>
                           {timeStr && (
