@@ -770,6 +770,365 @@ describe('R6-1.2 pages/api/cashier/vault-markers.js', () => {
     expect(harness.db.tables.commander_venue_settings[0].desk_customization.tc_config.player_markers).toHaveLength(0);
   });
 
+  it('blocks linked member self-excluded ONLY by platform user_id (network-wide or venue) with 403', async () => {
+    harness.db.tables.commander_members.push({
+      id: 'mem-456',
+      venue_id: VENUE_ID,
+      user_id: 'user-abc-123',
+      first_name: 'Linked',
+      last_name: 'Patron',
+      phone: null,
+      email: null,
+      membership_status: 'active',
+      membership_active: true,
+      notes: '',
+    });
+    harness.db.tables.commander_self_exclusions.push({
+      id: 'ex-net-user',
+      player_id: 'user-abc-123',
+      member_id: null,
+      venue_id: 999, // Self-excluded at another venue, network scope!
+      exclusion_type: 'self_exclusion',
+      exclusion_status: 'active',
+      scope: 'network',
+      reason: 'Network-Wide Voluntary Exclusion',
+      expires_at: null,
+      lifted_at: null,
+    });
+
+    const h = await staffHeader(CASHIER);
+
+    const byId = await call(vaultMarkersHandler, {
+      method: 'POST',
+      headers: h,
+      body: {
+        venue_id: VENUE_ID,
+        action: 'issue_marker',
+        member_id: 'mem-456',
+        player_name: 'Linked Patron',
+        member_limit_usd: 1000,
+        requested_amount_usd: 200,
+      },
+    });
+    expect(byId.statusCode).toBe(403);
+    expect(byId.body.code).toBe('PLAYER_SELF_EXCLUDED');
+
+    // Omitting member_id also resolves user_id and blocks!
+    const byName = await call(vaultMarkersHandler, {
+      method: 'POST',
+      headers: h,
+      body: {
+        venue_id: VENUE_ID,
+        action: 'issue_marker',
+        player_name: 'Linked Patron',
+        member_limit_usd: 1000,
+        requested_amount_usd: 200,
+      },
+    });
+    expect(byName.statusCode).toBe(403);
+    expect(byName.body.code).toBe('PLAYER_SELF_EXCLUDED');
+    expect(harness.db.tables.commander_venue_settings[0].desk_customization.tc_config.player_markers).toHaveLength(0);
+  });
+
+  it('blocks linked member self-excluded ONLY by member_id (distinct player_id) with 403', async () => {
+    harness.db.tables.commander_members.push({
+      id: 'mem-456',
+      venue_id: VENUE_ID,
+      user_id: 'user-abc-123',
+      first_name: 'Linked',
+      last_name: 'Patron',
+      phone: null,
+      email: null,
+      membership_status: 'active',
+      membership_active: true,
+      notes: '',
+    });
+    harness.db.tables.commander_self_exclusions.push({
+      id: 'ex-by-member-id',
+      player_id: 'unrelated-legacy-pid',
+      member_id: 'mem-456',
+      venue_id: VENUE_ID,
+      exclusion_type: 'venue_ban',
+      exclusion_status: 'active',
+      scope: 'venue',
+      reason: 'Venue Exclusion By Member ID',
+      expires_at: null,
+      lifted_at: null,
+    });
+
+    const res = await call(vaultMarkersHandler, {
+      method: 'POST',
+      headers: await staffHeader(CASHIER),
+      body: {
+        venue_id: VENUE_ID,
+        action: 'issue_marker',
+        member_id: 'mem-456',
+        player_name: 'Linked Patron',
+        member_limit_usd: 1000,
+        requested_amount_usd: 200,
+      },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.body.code).toBe('PLAYER_SELF_EXCLUDED');
+  });
+
+  it('allows expired, lifted, and other-venue venue-scoped exclusions while blocking other-venue network-scoped exclusions', async () => {
+    harness.db.tables.commander_members.push({
+      id: 'mem-scope-1',
+      venue_id: VENUE_ID,
+      user_id: 'user-scope-1',
+      first_name: 'Scope',
+      last_name: 'Tester',
+      phone: null,
+      email: null,
+      membership_status: 'active',
+      membership_active: true,
+      notes: '',
+    });
+    harness.db.tables.commander_self_exclusions.push(
+      // Expired row -> MUST NOT block
+      {
+        id: 'ex-expired',
+        player_id: 'user-scope-1',
+        member_id: 'mem-scope-1',
+        venue_id: VENUE_ID,
+        exclusion_type: 'cooling_off',
+        exclusion_status: 'active',
+        scope: 'venue',
+        expires_at: '2020-01-01T00:00:00.000Z',
+        lifted_at: null,
+      },
+      // Lifted row -> MUST NOT block
+      {
+        id: 'ex-lifted',
+        player_id: 'user-scope-1',
+        member_id: 'mem-scope-1',
+        venue_id: VENUE_ID,
+        exclusion_type: 'self_exclusion',
+        exclusion_status: 'lifted',
+        scope: 'network',
+        expires_at: null,
+        lifted_at: '2025-06-01T00:00:00.000Z',
+      },
+      // Another venue's venue-scoped row -> MUST NOT block
+      {
+        id: 'ex-other-venue',
+        player_id: 'user-scope-1',
+        member_id: null,
+        venue_id: 999,
+        exclusion_type: 'venue_ban',
+        exclusion_status: 'active',
+        scope: 'venue',
+        expires_at: null,
+        lifted_at: null,
+      }
+    );
+
+    const h = await staffHeader(CASHIER);
+    const allowed = await call(vaultMarkersHandler, {
+      method: 'POST',
+      headers: h,
+      body: {
+        venue_id: VENUE_ID,
+        action: 'issue_marker',
+        member_id: 'mem-scope-1',
+        player_name: 'Scope Tester',
+        member_limit_usd: 1000,
+        requested_amount_usd: 200,
+      },
+    });
+    expect(allowed.statusCode).toBe(200);
+
+    // Adding an active network-scoped row from another venue MUST block with 403
+    harness.db.tables.commander_self_exclusions.push({
+      id: 'ex-other-network',
+      player_id: 'user-scope-1',
+      member_id: null,
+      venue_id: 999,
+      exclusion_type: 'self_exclusion',
+      exclusion_status: 'active',
+      scope: 'network',
+      expires_at: null,
+      lifted_at: null,
+    });
+    const blocked = await call(vaultMarkersHandler, {
+      method: 'POST',
+      headers: h,
+      body: {
+        venue_id: VENUE_ID,
+        action: 'issue_marker',
+        member_id: 'mem-scope-1',
+        player_name: 'Scope Tester',
+        member_limit_usd: 1000,
+        requested_amount_usd: 200,
+      },
+    });
+    expect(blocked.statusCode).toBe(403);
+    expect(blocked.body.code).toBe('PLAYER_SELF_EXCLUDED');
+  });
+
+  it('fails closed with 503 if EITHER the player_id OR member_id exclusion query errors', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const h = await staffHeader(CASHIER);
+
+    for (const failCol of ['player_id', 'member_id']) {
+      seedRoom(
+        {
+          commander_members: [
+            {
+              id: 'mem-err-1',
+              venue_id: VENUE_ID,
+              user_id: 'user-err-1',
+              first_name: 'Error',
+              last_name: 'Tester',
+              phone: null,
+              email: null,
+              membership_status: 'active',
+              membership_active: true,
+              notes: '',
+            },
+          ],
+          commander_self_exclusions: [],
+        },
+        { player_markers: [] }
+      );
+      const baseFrom = harness.db.client.from;
+      harness.db.client.from = (table) => {
+        const b = baseFrom(table);
+        if (table !== 'commander_self_exclusions') return b;
+        let sawTargetCol = false;
+        const origIn = b.in;
+        b.in = (col, vals) => {
+          if (col === failCol) sawTargetCol = true;
+          return origIn.call(b, col, vals);
+        };
+        const origThen = b.then;
+        b.then = (ok, bad) => {
+          if (sawTargetCol) {
+            return Promise.resolve({ data: null, error: { message: `${failCol} query failed` } }).then(ok, bad);
+          }
+          return origThen.call(b, ok, bad);
+        };
+        return b;
+      };
+
+      const res = await call(vaultMarkersHandler, {
+        method: 'POST',
+        headers: h,
+        body: {
+          venue_id: VENUE_ID,
+          action: 'issue_marker',
+          member_id: 'mem-err-1',
+          player_name: 'Error Tester',
+          member_limit_usd: 1000,
+          requested_amount_usd: 200,
+        },
+      });
+      expect(res.statusCode, `failing ${failCol} query`).toBe(503);
+      expect(res.body.code, `failing ${failCol} query`).toBe('EXCLUSION_CHECK_UNAVAILABLE');
+    }
+    expect(warnSpy).toHaveBeenCalled();
+  });
+
+  it('checks ALL exact-name matches when member_id is omitted: second restricted or self-excluded row still blocks with 403', async () => {
+    const h = await staffHeader(CASHIER);
+
+    // Case A: First matching row is active, second matching row is banned
+    harness.db.tables.commander_members.push(
+      {
+        id: 'mem-dup-1',
+        venue_id: VENUE_ID,
+        user_id: null,
+        first_name: 'John',
+        last_name: 'Duplicate',
+        phone: null,
+        email: null,
+        membership_status: 'active',
+        membership_active: true,
+        notes: '',
+      },
+      {
+        id: 'mem-dup-2',
+        venue_id: VENUE_ID,
+        user_id: null,
+        first_name: 'John',
+        last_name: 'Duplicate',
+        phone: null,
+        email: null,
+        membership_status: 'banned',
+        membership_active: false,
+        notes: '',
+      }
+    );
+
+    const dupBanned = await call(vaultMarkersHandler, {
+      method: 'POST',
+      headers: h,
+      body: {
+        venue_id: VENUE_ID,
+        action: 'issue_marker',
+        player_name: 'John Duplicate',
+        member_limit_usd: 1000,
+        requested_amount_usd: 200,
+      },
+    });
+    expect(dupBanned.statusCode).toBe(403);
+    expect(dupBanned.body.code).toBe('PLAYER_SELF_EXCLUDED');
+
+    // Case B: Both exact-name rows are active, second row's linked user_id is network self-excluded
+    harness.db.tables.commander_members.push(
+      {
+        id: 'mem-dup-net-1',
+        venue_id: VENUE_ID,
+        user_id: 'user-clean-1',
+        first_name: 'Jane',
+        last_name: 'Twin',
+        phone: null,
+        email: null,
+        membership_status: 'active',
+        membership_active: true,
+        notes: '',
+      },
+      {
+        id: 'mem-dup-net-2',
+        venue_id: VENUE_ID,
+        user_id: 'user-excluded-twin',
+        first_name: 'Jane',
+        last_name: 'Twin',
+        phone: null,
+        email: null,
+        membership_status: 'active',
+        membership_active: true,
+        notes: '',
+      }
+    );
+    harness.db.tables.commander_self_exclusions.push({
+      id: 'ex-twin-net',
+      player_id: 'user-excluded-twin',
+      member_id: null,
+      venue_id: 999,
+      exclusion_type: 'self_exclusion',
+      exclusion_status: 'active',
+      scope: 'network',
+      expires_at: null,
+      lifted_at: null,
+    });
+
+    const dupSelfEx = await call(vaultMarkersHandler, {
+      method: 'POST',
+      headers: h,
+      body: {
+        venue_id: VENUE_ID,
+        action: 'issue_marker',
+        player_name: 'Jane Twin',
+        member_limit_usd: 1000,
+        requested_amount_usd: 200,
+      },
+    });
+    expect(dupSelfEx.statusCode).toBe(403);
+    expect(dupSelfEx.body.code).toBe('PLAYER_SELF_EXCLUDED');
+  });
+
   it('isSameStaffPerson fails closed on case-mismatched IDs, cross-field user_id matches, and missing/empty IDs', async () => {
     // Uppercase vs lowercase ID match
     expect(isSameStaffPerson({ id: 'MGR-A-R6' }, { staffId: 'mgr-a-r6' })).toBe(true);

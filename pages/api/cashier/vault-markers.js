@@ -36,6 +36,7 @@ import { DESK_VERSION_COLUMNS, DESK_CONFLICT_BODY, patchDeskKeyIfUnchanged } fro
 import { refuseIfDayClosed } from '../../../src/lib/commander/closedDayGuard';
 import {
   evaluateMemberExclusionRecord,
+  exclusionAppliesToVenue,
   checkPlayerSelfExclusion,
   EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
 } from '../../../src/lib/commander/selfExclusionGuard';
@@ -60,7 +61,22 @@ function parsePolicyLimit(raw) {
 }
 
 const MEMBER_SELECT_COLUMNS =
-  'id, venue_id, first_name, last_name, phone, email, membership_status, membership_active, notes';
+  'id, venue_id, user_id, first_name, last_name, phone, email, membership_status, membership_active, notes';
+
+const EXCLUSION_SELECT_COLUMNS =
+  'id, member_id, player_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at';
+
+const GLOBAL_EXCLUSION_SCOPES = new Set(['network', 'global', 'all']);
+
+function exclusionAppliesToVenueOrGlobal(row, venueId) {
+  if (!row) return false;
+  const scope = String(row.scope || '').trim().toLowerCase();
+  if (GLOBAL_EXCLUSION_SCOPES.has(scope)) return true;
+  if (!scope && (row.venue_id === null || row.venue_id === undefined || row.venue_id === '')) {
+    return true;
+  }
+  return exclusionAppliesToVenue(row, venueId);
+}
 
 function normalizeLookupName(value) {
   return String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -211,10 +227,10 @@ async function fetchVenueMemberById(supabase, venueId, rawId) {
   return { member: memberRow || null, error: null, invalidSyntax: false };
 }
 
-async function findVenueMemberByName(supabase, venueId, playerName) {
+async function findVenueMembersByName(supabase, venueId, playerName) {
   const cleanName = String(playerName || '').trim().replace(/\s+/g, ' ');
   const targetNorm = normalizeLookupName(cleanName);
-  if (!targetNorm) return { member: null, error: null };
+  if (!targetNorm) return { members: [], error: null };
 
   const parts = cleanName.split(' ').filter(Boolean);
   let query = supabase
@@ -230,45 +246,86 @@ async function findVenueMemberByName(supabase, venueId, playerName) {
     query = query.ilike('first_name', escapeIlikeLiteral(parts[0]));
   }
 
-  const { data: rows, error } = await query.limit(10);
-  if (error) return { member: null, error };
+  const { data: rows, error } = await query.limit(50);
+  if (error) return { members: [], error };
 
-  const matchRows = (list) =>
-    (list || []).find((m) => {
+  const filterExact = (list) =>
+    (list || []).filter((m) => {
       const full = [m?.first_name, m?.last_name].filter(Boolean).join(' ');
       return normalizeLookupName(full) === targetNorm;
     });
 
-  let exact = matchRows(rows);
-  if (!exact && parts.length > 2) {
+  const byId = new Map();
+  for (const m of filterExact(rows)) {
+    if (m?.id !== undefined && m?.id !== null) byId.set(String(m.id), m);
+  }
+
+  if (parts.length > 2) {
     const { data: altRows, error: altErr } = await supabase
       .from('commander_members')
       .select(MEMBER_SELECT_COLUMNS)
       .eq('venue_id', venueId)
       .ilike('first_name', escapeIlikeLiteral(parts.slice(0, -1).join(' ')))
       .ilike('last_name', escapeIlikeLiteral(parts[parts.length - 1]))
-      .limit(10);
-    if (altErr) return { member: null, error: altErr };
-    exact = matchRows(altRows);
+      .limit(50);
+    if (altErr) return { members: [], error: altErr };
+    for (const m of filterExact(altRows)) {
+      if (m?.id !== undefined && m?.id !== null) byId.set(String(m.id), m);
+    }
   }
-  return { member: exact || null, error: null };
+
+  return { members: Array.from(byId.values()), error: null };
+}
+
+function selectCanonicalCandidate(candidates, tcConfig) {
+  if (!Array.isArray(candidates) || candidates.length === 0) return null;
+  if (candidates.length === 1) return candidates[0];
+
+  // Conservatively prefer any member carrying the strictest explicit stored limit,
+  // then active membership, breaking ties deterministically by canonical id.
+  return [...candidates].sort((a, b) => {
+    const limA = lookupMemberStoredLimit(tcConfig, a?.id, '');
+    const limB = lookupMemberStoredLimit(tcConfig, b?.id, '');
+    const hasA = limA !== null;
+    const hasB = limB !== null;
+    if (hasA && hasB && limA !== limB) return limA - limB;
+    if (hasA !== hasB) return hasA ? -1 : 1;
+    const actA = a?.membership_active === false ? 1 : 0;
+    const actB = b?.membership_active === false ? 1 : 0;
+    if (actA !== actB) return actA - actB;
+    return String(a?.id || '').localeCompare(String(b?.id || ''));
+  })[0];
 }
 
 /**
  * Resolves and validates the patron for marker issuance:
  *  - Explicit member_id MUST exist in `commander_members` at `venueId` (404 otherwise; 503 on DB error).
- *  - Omitted member_id resolves any matching venue member by normalized name or prior venue marker
- *    member_id so omitting member_id can NEVER bypass stored caps or self-exclusion.
- *  - Enforces member status (`banned`/`suspended`/`self_excluded`) and `commander_self_exclusions`
- *    (403 if excluded; fail-closed 503 if exclusion check is unavailable).
+ *  - Omitted member_id collects ALL exact normalized-name matches in `commander_members` at `venueId`
+ *    plus any prior venue marker `member_id` for that name so omitting `member_id` or name collisions
+ *    can NEVER bypass stored caps, bans, or self-exclusions.
+ *  - Enforces member status (`banned`/`suspended`/`self_excluded`/`is_self_excluded`), note tags, AND
+ *    `commander_self_exclusions` across BOTH `player_id` (including linked `commander_members.user_id`
+ *    and member IDs) AND `member_id`, plus phone/email checks — respecting scope (`network`/`global`/`all`
+ *    or matching `venue_id`) and active expiry/lifted state. Fails closed with 503 on any DB error.
  */
-async function resolveAndCheckMarkerPatron(supabase, { venueId, rawMemberId, rawPlayerName, existingMarkers }) {
+async function resolveAndCheckMarkerPatron(
+  supabase,
+  { venueId, rawMemberId, rawPlayerName, existingMarkers, tcConfig }
+) {
   const cleanRawMemberId = rawMemberId !== undefined && rawMemberId !== null
     ? String(rawMemberId).trim()
     : '';
-  let memberRow = null;
-  let canonicalMemberId = null;
-  let canonicalPlayerName = rawPlayerName;
+  const candidateMembers = [];
+  const seenCandidateIds = new Set();
+  const extraLinkedIds = [];
+
+  const addCandidate = (row) => {
+    if (!row || row.id === undefined || row.id === null) return;
+    const normId = normalizeIdentityToken(row.id);
+    if (!normId || seenCandidateIds.has(normId)) return;
+    seenCandidateIds.add(normId);
+    candidateMembers.push(row);
+  };
 
   if (cleanRawMemberId) {
     const lookup = await fetchVenueMemberById(supabase, venueId, cleanRawMemberId);
@@ -291,12 +348,9 @@ async function resolveAndCheckMarkerPatron(supabase, { venueId, rawMemberId, raw
         },
       };
     }
-    memberRow = lookup.member;
-    canonicalMemberId = String(memberRow.id);
-    const fullName = [memberRow.first_name, memberRow.last_name].filter(Boolean).join(' ').trim();
-    if (fullName) canonicalPlayerName = fullName.slice(0, 120);
+    addCandidate(lookup.member);
   } else {
-    const byName = await findVenueMemberByName(supabase, venueId, rawPlayerName);
+    const byName = await findVenueMembersByName(supabase, venueId, rawPlayerName);
     if (byName.error) {
       console.error('[Vault Markers] Member name lookup error:', byName.error.message || byName.error);
       return {
@@ -307,44 +361,53 @@ async function resolveAndCheckMarkerPatron(supabase, { venueId, rawMemberId, raw
         },
       };
     }
-    if (byName.member) {
-      memberRow = byName.member;
-      canonicalMemberId = String(memberRow.id);
-      const fullName = [memberRow.first_name, memberRow.last_name].filter(Boolean).join(' ').trim();
-      if (fullName) canonicalPlayerName = fullName.slice(0, 120);
-    } else {
-      // Check prior venue markers for this normalized player_name carrying a member_id
-      const targetNorm = normalizeLookupName(rawPlayerName);
-      const priorLinked = (Array.isArray(existingMarkers) ? existingMarkers : []).find(
-        (m) => m && m.member_id && normalizeLookupName(m.player_name) === targetNorm
-      );
-      if (priorLinked?.member_id) {
-        const linkedId = String(priorLinked.member_id).trim();
-        const linkedLookup = await fetchVenueMemberById(supabase, venueId, linkedId);
-        if (linkedLookup.error) {
-          console.error('[Vault Markers] Linked member lookup error:', linkedLookup.error.message || linkedLookup.error);
-          return {
-            error: {
-              status: 503,
-              code: 'MEMBER_LOOKUP_UNAVAILABLE',
-              message: 'Could Not Verify Member Record - Please Try Again',
-            },
-          };
-        }
-        if (linkedLookup.member) {
-          memberRow = linkedLookup.member;
-          canonicalMemberId = String(memberRow.id);
-          const fullName = [memberRow.first_name, memberRow.last_name].filter(Boolean).join(' ').trim();
-          if (fullName) canonicalPlayerName = fullName.slice(0, 120);
-        } else {
-          canonicalMemberId = linkedId;
-        }
+    for (const m of byName.members) addCandidate(m);
+
+    // Also inspect prior venue markers matching this normalized player_name for any linked member_id
+    const targetNorm = normalizeLookupName(rawPlayerName);
+    const priorLinkedIds = Array.from(
+      new Set(
+        (Array.isArray(existingMarkers) ? existingMarkers : [])
+          .filter((m) => m && m.member_id && normalizeLookupName(m.player_name) === targetNorm)
+          .map((m) => String(m.member_id).trim())
+          .filter(Boolean)
+      )
+    );
+    for (const linkedId of priorLinkedIds) {
+      if (seenCandidateIds.has(normalizeIdentityToken(linkedId))) continue;
+      const linkedLookup = await fetchVenueMemberById(supabase, venueId, linkedId);
+      if (linkedLookup.error) {
+        console.error('[Vault Markers] Linked member lookup error:', linkedLookup.error.message || linkedLookup.error);
+        return {
+          error: {
+            status: 503,
+            code: 'MEMBER_LOOKUP_UNAVAILABLE',
+            message: 'Could Not Verify Member Record - Please Try Again',
+          },
+        };
+      }
+      if (linkedLookup.member) {
+        addCandidate(linkedLookup.member);
+      } else {
+        extraLinkedIds.push(linkedId);
       }
     }
   }
 
-  if (memberRow) {
-    const memberVerdict = evaluateMemberExclusionRecord({ member: memberRow });
+  const nowMs = Date.now();
+
+  // 1. Check ALL candidate member rows for ban/suspension/self-exclusion before issuing credit
+  for (const candidate of candidateMembers) {
+    if (candidate?.is_self_excluded === true) {
+      return {
+        error: {
+          status: 403,
+          code: 'PLAYER_SELF_EXCLUDED',
+          message: 'Active Self-Exclusion On File',
+        },
+      };
+    }
+    const memberVerdict = evaluateMemberExclusionRecord({ member: candidate, nowMs });
     if (memberVerdict.excluded) {
       return {
         error: {
@@ -356,24 +419,80 @@ async function resolveAndCheckMarkerPatron(supabase, { venueId, rawMemberId, raw
     }
   }
 
-  if (canonicalMemberId || memberRow?.phone || memberRow?.email) {
-    const exclusionVerdict = await checkPlayerSelfExclusion(supabase, {
-      venueId,
-      playerId: canonicalMemberId || null,
-      memberId: canonicalMemberId || null,
-      playerPhone: memberRow?.phone || null,
-      playerEmail: memberRow?.email || null,
-    });
-    if (exclusionVerdict.excluded) {
-      return {
-        error: {
-          status: 403,
-          code: 'PLAYER_SELF_EXCLUDED',
-          message: exclusionVerdict.reason || 'Active Self-Exclusion On File',
-        },
-      };
-    }
-    if (exclusionVerdict.unavailable) {
+  // 2. Query commander_self_exclusions across BOTH player_id (member.id + linked member.user_id)
+  //    AND member_id (matching compRedemptionGuard.js & promotionCompliance.js), failing closed
+  //    with 503 on any DB error.
+  const uniqueMemberIds = Array.from(
+    new Set(
+      [
+        ...candidateMembers.map((m) => (m?.id !== undefined && m?.id !== null ? String(m.id).trim() : '')),
+        ...extraLinkedIds,
+      ].filter(Boolean)
+    )
+  );
+  const uniquePlayerIds = Array.from(
+    new Set(
+      [
+        ...uniqueMemberIds,
+        ...candidateMembers.map((m) =>
+          m?.user_id !== undefined && m?.user_id !== null ? String(m.user_id).trim() : ''
+        ),
+      ].filter(Boolean)
+    )
+  );
+
+  const exclusionQueries = [];
+  if (uniquePlayerIds.length > 0) {
+    exclusionQueries.push(
+      supabase
+        .from('commander_self_exclusions')
+        .select(EXCLUSION_SELECT_COLUMNS)
+        .in('player_id', uniquePlayerIds)
+        .is('lifted_at', null)
+        .limit(50)
+    );
+  }
+  if (uniqueMemberIds.length > 0) {
+    exclusionQueries.push(
+      supabase
+        .from('commander_self_exclusions')
+        .select(EXCLUSION_SELECT_COLUMNS)
+        .in('member_id', uniqueMemberIds)
+        .is('lifted_at', null)
+        .limit(50)
+    );
+  }
+
+  if (exclusionQueries.length > 0) {
+    try {
+      const results = await Promise.all(exclusionQueries);
+      for (const res of results) {
+        if (res?.error) {
+          console.warn('[Vault Markers] Self-exclusion lookup error:', res.error.message || res.error);
+          return {
+            error: {
+              status: 503,
+              code: 'EXCLUSION_CHECK_UNAVAILABLE',
+              message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+            },
+          };
+        }
+        for (const row of Array.isArray(res?.data) ? res.data : []) {
+          if (!exclusionAppliesToVenueOrGlobal(row, venueId)) continue;
+          const verdict = evaluateMemberExclusionRecord({ exclusionRow: row, nowMs });
+          if (verdict.excluded) {
+            return {
+              error: {
+                status: 403,
+                code: 'PLAYER_SELF_EXCLUDED',
+                message: verdict.reason || 'Active Self-Exclusion On File',
+              },
+            };
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[Vault Markers] Self-exclusion evaluation error:', err?.message || err);
       return {
         error: {
           status: 503,
@@ -383,6 +502,65 @@ async function resolveAndCheckMarkerPatron(supabase, { venueId, rawMemberId, raw
       };
     }
   }
+
+  // 3. Preserve phone/email cross-row self-exclusion checks across all candidate members
+  const uniquePhones = Array.from(
+    new Set(candidateMembers.map((m) => (m?.phone ? String(m.phone).trim() : '')).filter(Boolean))
+  );
+  const uniqueEmails = Array.from(
+    new Set(candidateMembers.map((m) => (m?.email ? String(m.email).trim() : '')).filter(Boolean))
+  );
+  for (const playerPhone of uniquePhones) {
+    const phoneVerdict = await checkPlayerSelfExclusion(supabase, { venueId, playerPhone });
+    if (phoneVerdict.excluded) {
+      return {
+        error: {
+          status: 403,
+          code: 'PLAYER_SELF_EXCLUDED',
+          message: phoneVerdict.reason || 'Active Self-Exclusion On File',
+        },
+      };
+    }
+    if (phoneVerdict.unavailable) {
+      return {
+        error: {
+          status: 503,
+          code: 'EXCLUSION_CHECK_UNAVAILABLE',
+          message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+        },
+      };
+    }
+  }
+  for (const playerEmail of uniqueEmails) {
+    const emailVerdict = await checkPlayerSelfExclusion(supabase, { venueId, playerEmail });
+    if (emailVerdict.excluded) {
+      return {
+        error: {
+          status: 403,
+          code: 'PLAYER_SELF_EXCLUDED',
+          message: emailVerdict.reason || 'Active Self-Exclusion On File',
+        },
+      };
+    }
+    if (emailVerdict.unavailable) {
+      return {
+        error: {
+          status: 503,
+          code: 'EXCLUSION_CHECK_UNAVAILABLE',
+          message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+        },
+      };
+    }
+  }
+
+  const memberRow = selectCanonicalCandidate(candidateMembers, tcConfig);
+  const canonicalMemberId = memberRow
+    ? String(memberRow.id)
+    : extraLinkedIds[0] || null;
+  const fullName = memberRow
+    ? [memberRow.first_name, memberRow.last_name].filter(Boolean).join(' ').trim()
+    : '';
+  const canonicalPlayerName = fullName ? fullName.slice(0, 120) : rawPlayerName;
 
   return {
     memberRow,
@@ -1037,6 +1215,7 @@ export default async function handler(req, res) {
         rawMemberId,
         rawPlayerName,
         existingMarkers: nextMarkers,
+        tcConfig: currentTcConfig,
       });
       if (patronCheck.error) {
         return res.status(patronCheck.error.status).json({
