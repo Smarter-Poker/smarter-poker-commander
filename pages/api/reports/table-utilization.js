@@ -67,6 +67,30 @@ export function mergeTimeIntervals(intervals) {
   return mergedMs;
 }
 
+/**
+ * Session starts by clock hour (24) and by business day of week x clock hour
+ * (7x24), in the venue's zone. The day of week is the venue's business day,
+ * rollover hour included (r3 sweep 2026-12-11): with a 4 AM rollover a 1 AM
+ * Saturday start is Friday night's play, the same day the report window and
+ * Close Day put it in. It used to use calendar midnight.
+ */
+export function buildSessionHeatmaps(sessions, timeZone, rolloverHour = 0) {
+  const hourlyHeatmap = new Array(24).fill(0);
+  const weeklyHeatmap = Array.from({ length: 7 }, () => new Array(24).fill(0));
+  for (const s of Array.isArray(sessions) ? sessions : []) {
+    const d = new Date(s?.started_at);
+    if (Number.isNaN(d.getTime())) continue;
+    const parts = zonedParts(d, timeZone);
+    const dateKey = businessDateKey(d, timeZone, rolloverHour);
+    const dow = dateKey ? dayOfWeekOfKey(dateKey) : NaN;
+    if (parts && parts.hour >= 0 && parts.hour < 24) {
+      hourlyHeatmap[parts.hour]++;
+      if (Number.isInteger(dow) && dow >= 0 && dow < 7) weeklyHeatmap[dow][parts.hour]++;
+    }
+  }
+  return { hourlyHeatmap, weeklyHeatmap };
+}
+
 // Windows follow the venue's business day, rollover hour included (2026-12-11).
 export function getDateRange(range, customStart, customEnd, timeZone, rolloverHour = 0, now = new Date()) {
   if (range === 'custom' && isDateKey(customStart)) {
@@ -280,22 +304,9 @@ export default async function handler(req, res) {
       : 0;
 
     // 24h heatmap + 7x24 Day-of-Week x Hour heatmap in VENUE TIMEZONE
-    const hourlyHeatmap = new Array(24).fill(0);
-    const weeklyHeatmap = Array.from({ length: 7 }, () => new Array(24).fill(0));
-
-    allSessions.forEach((s) => {
-      if (!startedInWindow(s)) return;
-      const d = new Date(s.started_at);
-      const parts = zonedParts(d, timeZone);
-      const dateKey = businessDateKey(d, timeZone);
-      const dow = dateKey ? dayOfWeekOfKey(dateKey) : NaN;
-      if (parts && parts.hour >= 0 && parts.hour < 24) {
-        hourlyHeatmap[parts.hour]++;
-        if (Number.isInteger(dow) && dow >= 0 && dow < 7) {
-          weeklyHeatmap[dow][parts.hour]++;
-        }
-      }
-    });
+    const { hourlyHeatmap, weeklyHeatmap } = buildSessionHeatmaps(
+      allSessions.filter(startedInWindow), timeZone, rolloverHour,
+    );
 
     return res.status(200).json({
       success: true,

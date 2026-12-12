@@ -100,6 +100,9 @@ export function detectOperationalAnomalies({
   cageDrawerDiffs = [],
   timeClockEntries = [],
   timeZone = DEFAULT_TIME_ZONE,
+  // Comp spikes are totalled per business day, the venue's rollover hour
+  // included (r3 sweep 2026-12-11; was calendar midnight).
+  rolloverHour = 0,
   thresholds = DEFAULT_DUAL_APPROVAL_THRESHOLDS,
 } = {}) {
   const safeCash = Array.isArray(cashTransactions) ? cashTransactions.filter(Boolean) : [];
@@ -195,7 +198,7 @@ export function detectOperationalAnomalies({
     const amt = Math.abs(extractNumericAmount(txn));
     if (amt <= 0) continue;
     const ts = txn.created_at || fallbackDetectedAt;
-    const shiftKey = businessDateKey(ts, timeZone) || 'current_shift';
+    const shiftKey = businessDateKey(ts, timeZone, rolloverHour) || 'current_shift';
     const cur = compShiftTotals.get(shiftKey) || { total: 0, count: 0, latest: ts };
     cur.total = roundMoney(cur.total + amt);
     cur.count += 1;
@@ -210,7 +213,7 @@ export function detectOperationalAnomalies({
     const amt = Math.abs(extractNumericAmount(log));
     if (amt <= 0) continue;
     const ts = log.created_at || fallbackDetectedAt;
-    const shiftKey = businessDateKey(ts, timeZone) || 'current_shift';
+    const shiftKey = businessDateKey(ts, timeZone, rolloverHour) || 'current_shift';
     const cur = compShiftTotals.get(shiftKey) || { total: 0, count: 0, latest: ts };
     cur.total = roundMoney(cur.total + amt);
     cur.count += 1;
@@ -585,6 +588,7 @@ export default async function handler(req, res) {
       cageDrawerDiffs,
       timeClockEntries: Array.isArray(clockRows) ? clockRows : [],
       timeZone,
+      rolloverHour,
       thresholds,
     });
 
