@@ -341,71 +341,121 @@ export default async function handler(req, res) {
           const position = primary.position;
           const estimated_wait_minutes = primary.estimated_wait;
 
-          // ═══ Upsert into commander_members for kiosk lookup ═══
+          // === Upsert into commander_members for kiosk lookup ===
           // The kiosk searches commander_members by name/phone, not commander_waitlist.
-          // This ensures web sign-ups are findable at the kiosk check-in terminal.
+          // This ensures web sign-ups are findable at the kiosk check-in terminal
+          // and linked to the authenticated Smarter.Poker account (user_id).
           try {
               const nameParts = playerName.trim().split(/\s+/);
               const firstName = nameParts[0] || playerName;
               const lastName = nameParts.length > 1 ? nameParts.slice(1).join(' ') : '';
 
-              // Check if member already exists for this player+venue
-              const { data: existingMember, error: existingMemberErr } = await getSupabase()
+              // 1. Look up existing linked member by (venue_id, user_id) first
+              const { data: memberByUser, error: byUserErr } = await getSupabase()
                   .from('commander_members')
-                  .select('id')
+                  .select('id, user_id, phone, first_name')
                   .eq('venue_id', venue_id)
-                  .eq('email', user.email)
+                  .eq('user_id', user.id)
                   .maybeSingle();
 
-              if (existingMemberErr) {
-                  console.error('[waitlist/public-join] existingMember lookup failed:', existingMemberErr.message || existingMemberErr);
-              } else if (!existingMember) {
-                  // Also try phone match
-                  let memberByPhone = null;
-                  let phoneLookupFailed = false;
-                  if (playerPhone) {
-                      const { data: mByPhone, error: mByPhoneErr } = await getSupabase()
+              if (byUserErr) {
+                  console.error('[waitlist/public-join] member user_id lookup failed:', byUserErr.message || byUserErr);
+              } else if (memberByUser) {
+                  if (playerPhone && !memberByUser.phone) {
+                      noteWrite(await getSupabase().from('commander_members')
+                          .update({ phone: playerPhone })
+                          .eq('id', memberByUser.id)
+                          .is('phone', null), 'waitlist/public-join:commander_members.update_phone');
+                  }
+              } else {
+                  // 2. Check by email when available
+                  let existingMember = null;
+                  let emailLookupFailed = false;
+                  if (user.email) {
+                      const { data: byEmail, error: byEmailErr } = await getSupabase()
                           .from('commander_members')
-                          .select('id')
+                          .select('id, user_id, phone, first_name')
                           .eq('venue_id', venue_id)
-                          .eq('phone', playerPhone)
+                          .eq('email', user.email)
                           .maybeSingle();
-                      if (mByPhoneErr) {
-                          console.error('[waitlist/public-join] member phone lookup failed:', mByPhoneErr.message || mByPhoneErr);
-                          phoneLookupFailed = true;
+                      if (byEmailErr) {
+                          console.error('[waitlist/public-join] existingMember lookup failed:', byEmailErr.message || byEmailErr);
+                          emailLookupFailed = true;
                       } else {
-                          memberByPhone = mByPhone;
+                          existingMember = byEmail;
                       }
                   }
 
-                  if (!phoneLookupFailed && !memberByPhone) {
-                      // Create new member record
-                      const memberNum = `WEB-${Date.now().toString(36).toUpperCase().slice(-5)}`;
-                      noteWrite(await getSupabase().from('commander_members').insert({
-                          venue_id,
-                          member_number: memberNum,
-                          first_name: firstName,
-                          last_name: lastName,
-                          phone: playerPhone,
-                          email: user.email,
-                          membership_status: 'active',
-                          member_type: 'player',
-                          notes: 'Auto-registered via web waitlist sign-up'
-                      }), 'waitlist/public-join:commander_members.insert');
-                  } else if (memberByPhone) {
-                      // Update existing member's name if missing
-                      noteWrite(await getSupabase().from('commander_members')
-                          .update({ first_name: firstName, last_name: lastName })
-                          .eq('id', memberByPhone.id)
-                          .is('first_name', null), 'waitlist/public-join:commander_members.update');
-                  }
-              } else {
-                  // Update phone if member exists but phone is missing
-                  if (playerPhone) {
-                      noteWrite(await getSupabase().from('commander_members')
-                          .update({ phone: playerPhone })
-                          .eq('id', existingMember.id)
-                          .is('phone', null), 'waitlist/public-join:commander_members.update');
+                  if (!emailLookupFailed && !existingMember) {
+                      // 3. Also try phone match
+                      let memberByPhone = null;
+                      let phoneLookupFailed = false;
+                      if (playerPhone) {
+                          const { data: mByPhone, error: mByPhoneErr } = await getSupabase()
+                              .from('commander_members')
+                              .select('id, user_id, phone, first_name')
+                              .eq('venue_id', venue_id)
+                              .eq('phone', playerPhone)
+                              .maybeSingle();
+                          if (mByPhoneErr) {
+                              console.error('[waitlist/public-join] member phone lookup failed:', mByPhoneErr.message || mByPhoneErr);
+                              phoneLookupFailed = true;
+                          } else {
+                              memberByPhone = mByPhone;
+                          }
+                      }
+
+                      if (!phoneLookupFailed && !memberByPhone) {
+                          // 4. Create new member record already linked to user.id
+                          const memberNum = `WEB-${Date.now().toString(36).toUpperCase().slice(-5)}`;
+                          const { error: insErr } = await getSupabase().from('commander_members').insert({
+                              venue_id,
+                              user_id: user.id,
+                              member_number: memberNum,
+                              first_name: firstName,
+                              last_name: lastName,
+                              phone: playerPhone,
+                              email: user.email || null,
+                              membership_status: 'active',
+                              member_type: 'player',
+                              notes: 'Auto-registered via web waitlist sign-up'
+                          });
+                          if (insErr && insErr.code !== '23505') {
+                              noteWrite({ error: insErr }, 'waitlist/public-join:commander_members.insert');
+                          }
+                      } else if (memberByPhone) {
+                          // Update missing name and safely backfill user_id if unlinked
+                          noteWrite(await getSupabase().from('commander_members')
+                              .update({ first_name: firstName, last_name: lastName })
+                              .eq('id', memberByPhone.id)
+                              .is('first_name', null), 'waitlist/public-join:commander_members.update');
+                          if (!memberByPhone.user_id) {
+                              const { error: linkErr } = await getSupabase().from('commander_members')
+                                  .update({ user_id: user.id })
+                                  .eq('id', memberByPhone.id)
+                                  .is('user_id', null);
+                              if (linkErr && linkErr.code !== '23505') {
+                                  noteWrite({ error: linkErr }, 'waitlist/public-join:commander_members.backfill_user_id');
+                              }
+                          }
+                      }
+                  } else if (existingMember) {
+                      // Update phone if missing and safely backfill user_id if unlinked
+                      if (playerPhone && !existingMember.phone) {
+                          noteWrite(await getSupabase().from('commander_members')
+                              .update({ phone: playerPhone })
+                              .eq('id', existingMember.id)
+                              .is('phone', null), 'waitlist/public-join:commander_members.update');
+                      }
+                      if (!existingMember.user_id) {
+                          const { error: linkErr } = await getSupabase().from('commander_members')
+                              .update({ user_id: user.id })
+                              .eq('id', existingMember.id)
+                              .is('user_id', null);
+                          if (linkErr && linkErr.code !== '23505') {
+                              noteWrite({ error: linkErr }, 'waitlist/public-join:commander_members.backfill_user_id');
+                          }
+                      }
                   }
               }
           } catch (memberErr) { console.warn('[App] Handled exception:', memberErr?.message || memberErr); }

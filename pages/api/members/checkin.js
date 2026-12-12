@@ -9,7 +9,11 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { exclusionAppliesToVenue } from '../../../src/lib/commander/selfExclusionGuard';
+import {
+  evaluateMemberExclusionRecord,
+  exclusionAppliesToVenue,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../src/lib/commander/selfExclusionGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -46,7 +50,7 @@ export default async function handler(req, res) {
       const nowIso = new Date().toISOString();
       const { data: currentMember, error: readError } = await getSupabase()
         .from('commander_members')
-        .select('id, venue_id, total_visits, membership_status, first_name, last_name')
+        .select('id, venue_id, user_id, total_visits, membership_status, notes, first_name, last_name')
         .eq('id', member_id)
         .maybeSingle();
 
@@ -74,30 +78,61 @@ export default async function handler(req, res) {
         return res.status(403).json({ success: false, code: 'MEMBER_SUSPENDED', error: 'Member Account Is Suspended' });
       }
 
-      // Fail-closed responsible gaming self-exclusion check (both member.id and user_id)
-      const candidateIds = Array.from(new Set([currentMember.id, currentMember.user_id].filter(Boolean).map(String)));
-      const { data: exclusions, error: exErr } = await getSupabase()
-        .from('commander_self_exclusions')
-        .select('id, venue_id, scope, expires_at, lifted_at, exclusion_status')
-        .in('player_id', candidateIds)
-        .is('lifted_at', null)
-        .limit(20);
+      // Refuse members marked self_excluded or carrying an active [SELF_EXCLUSION:...] note tag
+      const memberLevelVerdict = evaluateMemberExclusionRecord({ member: currentMember });
+      if (memberLevelVerdict.excluded) {
+        return res.status(403).json({
+          success: false,
+          code: 'SELF_EXCLUDED',
+          error: 'Member Is Self-Excluded - Cannot Check In',
+        });
+      }
 
-      if (exErr) {
-        console.warn('[members/checkin] self-exclusion lookup failed:', exErr);
-        return res.status(500).json({ success: false, error: 'Failed To Verify Responsible Gaming Status' });
+      // Fail-closed responsible gaming self-exclusion check (both player_id and member_id)
+      const candidateIds = Array.from(new Set([currentMember.id, currentMember.user_id].filter(Boolean).map(String)));
+      let combinedExclusions = [];
+      try {
+        const [byPlayerRes, byMemberRes] = await Promise.all([
+          candidateIds.length > 0
+            ? getSupabase()
+                .from('commander_self_exclusions')
+                .select('id, player_id, member_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at')
+                .in('player_id', candidateIds)
+                .is('lifted_at', null)
+                .limit(20)
+            : Promise.resolve({ data: [], error: null }),
+          getSupabase()
+            .from('commander_self_exclusions')
+            .select('id, player_id, member_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at')
+            .eq('member_id', currentMember.id)
+            .is('lifted_at', null)
+            .limit(20),
+        ]);
+
+        if (byPlayerRes.error || byMemberRes.error) {
+          const exErr = byPlayerRes.error || byMemberRes.error;
+          console.warn('[members/checkin] self-exclusion lookup failed:', exErr);
+          return res.status(503).json({
+            success: false,
+            code: 'EXCLUSION_CHECK_UNAVAILABLE',
+            error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+          });
+        }
+        combinedExclusions = [...(byPlayerRes.data || []), ...(byMemberRes.data || [])];
+      } catch (exErr) {
+        console.warn('[members/checkin] self-exclusion lookup exception:', exErr?.message || exErr);
+        return res.status(503).json({
+          success: false,
+          code: 'EXCLUSION_CHECK_UNAVAILABLE',
+          error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+        });
       }
 
       const nowMs = Date.now();
-      const hasActiveExclusion = (exclusions || []).some((ex) => {
-        if (!ex || ex.lifted_at) return false;
-        if (ex.exclusion_status === 'lifted' || ex.exclusion_status === 'expired') return false;
-        if (ex.expires_at) {
-          const expMs = new Date(ex.expires_at).getTime();
-          if (Number.isFinite(expMs) && expMs <= nowMs) return false;
-        }
-        return exclusionAppliesToVenue(ex, currentMember.venue_id);
-      });
+      const hasActiveExclusion = combinedExclusions.some(
+        (ex) => exclusionAppliesToVenue(ex, currentMember.venue_id)
+          && evaluateMemberExclusionRecord({ exclusionRow: ex, nowMs }).excluded
+      );
 
       if (hasActiveExclusion) {
         return res.status(403).json({

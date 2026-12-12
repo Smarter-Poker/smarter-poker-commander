@@ -92,7 +92,8 @@ describe('direct send to a room member', () => {
   });
 
   it('caller metadata still cannot name the email address', async () => {
-    await direct({ player_id: BARE, channels: ['in_app'], metadata: { email: 'x@evil.test' } });
+    await direct({ player_id: BARE, channels: ['email'], metadata: { email: 'x@evil.test' } });
+    expect(sent.email).toEqual([]);
     expect(rows()[0].metadata.email).toBeUndefined();
   });
 });

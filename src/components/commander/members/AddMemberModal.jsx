@@ -624,15 +624,6 @@ export default function AddMemberModal({
     }
   };
 
-  useEffect(() => {
-    if (!isOpen || showIdCapture) return undefined;
-    function onKey(event) {
-      if (event.key === 'Escape' && !event.defaultPrevented) handleClose();
-    }
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  });
-
   if (!isOpen) return null;
 
   return (
@@ -641,6 +632,8 @@ export default function AddMemberModal({
         id="add-member-modal"
         open={isOpen}
         onDismiss={handleClose}
+        disableEscape={showIdCapture}
+        pauseFocusTrap={showIdCapture}
         label="New Club Member"
         className="!absolute !inset-0 !z-0 !p-2"
         sheetClassName="!max-w-lg !p-0 !max-h-full overflow-y-auto"

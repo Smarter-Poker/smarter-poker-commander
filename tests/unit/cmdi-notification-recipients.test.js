@@ -20,13 +20,14 @@ vi.mock('../../src/lib/commander/rateLimit', () => ({ checkMemoryRateLimit: () =
 const { default: send } = await import(routePath('pages/api/notifications/send.js'));
 const MANAGER = staffRow('mgr-a', 12, 'manager');
 const MEMBER = '11111111-1111-4111-8111-111111111111';
+const MEMBER_USER = '44444444-4444-4444-8444-444444444444';
 const GUEST = '22222222-2222-4222-8222-222222222222';
 const STRANGER = '33333333-3333-4333-8333-333333333333';
 
 beforeEach(() => {
   resetCmdi({
     commander_staff: [MANAGER],
-    commander_members: [{ id: MEMBER, venue_id: 12, first_name: 'Pat', last_name: 'Player', membership_status: 'active' }],
+    commander_members: [{ id: MEMBER, user_id: MEMBER_USER, venue_id: 12, first_name: 'Pat', last_name: 'Player', membership_status: 'active' }],
     commander_waitlist: [{ id: 'w-1', venue_id: 12, player_id: GUEST, status: 'seated' }],
     commander_player_stats: [{ id: 'ps-9', venue_id: 99, player_id: STRANGER }],
     commander_notifications: [],
