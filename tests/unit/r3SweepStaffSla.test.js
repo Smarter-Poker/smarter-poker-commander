@@ -13,7 +13,10 @@ vi.mock('../../src/lib/commander/serviceRoleKey', () => ({ requireServiceRoleKey
 vi.mock('../../src/lib/commander/auth', () => ({ guardManager: async () => ({ id: 's-1', venue_id: 10, role: 'manager' }) }));
 vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {} } }));
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: () => {} }));
-vi.mock('../../src/lib/commander/venueTimeZone', () => ({ fetchVenueTimeZone: async () => 'America/Chicago' }));
+vi.mock('../../src/lib/commander/venueTimeZone', () => ({
+  fetchVenueTimeZone: async () => 'America/Chicago',
+  fetchVenueBusinessContext: async () => ({ timeZone: 'America/Chicago', rolloverHour: 0 }),
+}));
 
 describe('Staff SLA scorecards', () => {
   it('count all 1,500 of a cashier\'s transactions', async () => {

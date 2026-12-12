@@ -17,6 +17,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { exclusionAppliesToVenue } from '../../../../src/lib/commander/selfExclusionGuard';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -246,15 +247,16 @@ export default async function handler(req, res) {
         if (memberRecord && venueId !== null && venueId !== undefined) {
           const cardName = `${memberRecord.first_name || ''} ${memberRecord.last_name || ''}`.trim();
           if (cardName) {
-            const { data: cardTx, error: cardTxErr } = await supabase
-              .from('commander_cash_transactions')
-              .select('id, type, amount, notes, created_at')
-              .eq('venue_id', venueId)
-              .eq('player_name', cardName)
-              .is('voided_at', null)
-              .gte('created_at', thirtyDaysAgo)
-              .limit(2000);
-            if (cardTxErr) throw cardTxErr;
+            const { rows: cardTx } = await readAllPages(
+              () => supabase
+                .from('commander_cash_transactions')
+                .select('id, type, amount, notes, created_at')
+                .eq('venue_id', venueId)
+                .eq('player_name', cardName)
+                .is('voided_at', null)
+                .gte('created_at', thirtyDaysAgo),
+              { maxRows: 50000 }
+            );
             let cardDaily = 0;
             let cardWeekly = 0;
             let cardMonthly = 0;

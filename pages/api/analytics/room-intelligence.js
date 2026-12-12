@@ -15,7 +15,8 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, addDaysToKey, businessDayRange } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -169,25 +170,30 @@ export default async function handler(req, res) {
 
     const days = Math.max(1, Math.min(90, parseInt(req.query?.days, 10) || 7));
     const supabase = getSupabase();
-    const timeZone = await fetchVenueTimeZone(supabase, venueId).catch(() => 'America/Chicago');
-    const endKey = businessDateKey(new Date(), timeZone);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId)
+      .catch(() => ({ timeZone: 'America/Chicago', rolloverHour: 0 }));
+    const endKey = businessDateKey(new Date(), timeZone, rolloverHour);
     const startKey = addDaysToKey(endKey, -(days - 1));
-    const startIso = businessDayRange(startKey, timeZone).start;
+    const startIso = businessDayRange(startKey, timeZone, rolloverHour).start;
 
     const [waitlistRes, historyRes, tablesRes, gamesRes, seatsRes] = await timer.time('db', () =>
       Promise.all([
-        supabase
-          .from('commander_waitlist')
-          .select('id, status, signup_method, created_at, seated_at, checked_in_at')
-          .eq('venue_id', venueId)
-          .gte('created_at', startIso)
-          .limit(2000),
-        supabase
-          .from('commander_waitlist_history')
-          .select('id, wait_time_minutes, was_seated, signup_method, created_at')
-          .eq('venue_id', venueId)
-          .gte('created_at', startIso)
-          .limit(2000),
+        readAllPages(
+          () => supabase
+            .from('commander_waitlist')
+            .select('id, status, signup_method, created_at, seated_at, checked_in_at')
+            .eq('venue_id', venueId)
+            .gte('created_at', startIso),
+          { maxRows: 50000 }
+        ).then(({ rows }) => ({ data: rows, error: null }), (error) => ({ data: null, error })),
+        readAllPages(
+          () => supabase
+            .from('commander_waitlist_history')
+            .select('id, wait_time_minutes, was_seated, signup_method, created_at')
+            .eq('venue_id', venueId)
+            .gte('created_at', startIso),
+          { maxRows: 50000 }
+        ).then(({ rows }) => ({ data: rows, error: null }), (error) => ({ data: null, error })),
         supabase
           .from('commander_tables')
           .select('id, table_number, max_seats, status')

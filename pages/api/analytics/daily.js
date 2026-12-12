@@ -18,6 +18,7 @@ import {
 } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { gamesAsTableIntervals } from '../../../src/lib/commander/periodMetrics';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -238,7 +239,9 @@ async function calculateDailyAnalytics(req, res, staff) {
 
     const sb = getSupabase();
 
-    // Fetch all operational sources for the venue's business day
+    // Fetch all operational sources for the venue's business day (paged past PostgREST 1,000-row cap)
+    const paged = (build) => readAllPages(build, { maxRows: 50000 })
+      .then(({ rows }) => ({ data: rows, error: null }), (error) => ({ data: null, error }));
     const [
       sessionsRes,
       tableSessionsRes,
@@ -250,56 +253,48 @@ async function calculateDailyAnalytics(req, res, staff) {
       gamesRes,
       tablesRes,
     ] = await Promise.all([
-      sb.from('commander_player_sessions')
-        .select('player_id, check_in_at, total_time_minutes, total_buyin, games_played')
+      paged(() => sb.from('commander_player_sessions')
+        .select('id, player_id, check_in_at, total_time_minutes, total_buyin, games_played')
         .eq('venue_id', venue_id)
         .gte('check_in_at', day.start)
-        .lt('check_in_at', day.end)
-        .limit(5000),
-      sb.from('commander_table_sessions')
+        .lt('check_in_at', day.end)),
+      paged(() => sb.from('commander_table_sessions')
         .select('id, member_id, player_name, table_number, started_at, ended_at, time_allocated_minutes, time_added_minutes, status')
         .eq('venue_id', venue_id)
         .gte('started_at', day.start)
-        .lt('started_at', day.end)
-        .limit(5000),
-      sb.from('commander_cash_transactions')
-        .select('type, amount, voided_at, notes')
+        .lt('started_at', day.end)),
+      paged(() => sb.from('commander_cash_transactions')
+        .select('id, type, amount, voided_at, notes')
         .eq('venue_id', venue_id)
         .gte('created_at', day.start)
-        .lt('created_at', day.end)
-        .limit(5000),
-      sb.from('commander_tournaments')
+        .lt('created_at', day.end)),
+      paged(() => sb.from('commander_tournaments')
         .select('id, current_entries, buyin_fee, buyin_amount')
         .eq('venue_id', venue_id)
         .gte('scheduled_start', day.start)
-        .lt('scheduled_start', day.end)
-        .limit(5000),
-      sb.from('commander_promotion_awards')
+        .lt('scheduled_start', day.end)),
+      paged(() => sb.from('commander_promotion_awards')
         .select('id, prize_value')
         .eq('venue_id', venue_id)
         .gte('created_at', day.start)
-        .lt('created_at', day.end)
-        .limit(5000),
-      sb.from('commander_waitlist')
+        .lt('created_at', day.end)),
+      paged(() => sb.from('commander_waitlist')
         .select('id, status')
         .eq('venue_id', venue_id)
         .gte('created_at', day.start)
-        .lt('created_at', day.end)
-        .limit(5000),
-      sb.from('commander_incidents')
+        .lt('created_at', day.end)),
+      paged(() => sb.from('commander_incidents')
         .select('id')
         .eq('venue_id', venue_id)
         .gte('created_at', day.start)
-        .lt('created_at', day.end)
-        .limit(5000),
+        .lt('created_at', day.end)),
       // Untimed (desk-seated) cash play has no table session; the games that
       // ran are the table-open time (2026-12-08, periodMetrics.gamesAsTableIntervals).
-      sb.from('commander_games')
+      paged(() => sb.from('commander_games')
         .select('id, table_id, status, started_at, created_at, closed_at')
         .eq('venue_id', venue_id)
         .lt('created_at', day.end)
-        .or(`closed_at.is.null,closed_at.gte.${day.start}`)
-        .limit(5000),
+        .or(`closed_at.is.null,closed_at.gte.${day.start}`)),
       sb.from('commander_tables')
         .select('id, table_number')
         .eq('venue_id', venue_id)
