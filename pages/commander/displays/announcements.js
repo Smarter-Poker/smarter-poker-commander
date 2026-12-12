@@ -13,7 +13,7 @@ import {
   Plus, Edit3, Trash2, X, Send, Loader2, ChevronDown, Settings, Megaphone,
   RefreshCw, AlertTriangle, Sparkles, Calendar, Bell, Wrench, Info, Volume2, VolumeX, Clock
 } from 'lucide-react';
-import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import { busEmit } from '../../../src/engine/EventBus';
@@ -453,9 +453,9 @@ export default function AnnouncementsDisplay() {
 
   const activePage = Math.min(currentPage, totalPages - 1);
   const pageAnnouncements = announcements.slice(activePage * perPage, (activePage + 1) * perPage);
-  const useChrome = isPreview || isManageQuery;
+  const showPreviewControls = isPreview || isManageQuery;
 
-  const content = (
+  return (
     <>
       <SEOHead
         title="Commander - Announcement Display"
@@ -486,7 +486,7 @@ export default function AnnouncementsDisplay() {
       <div
         onClick={goFullscreen}
         style={{
-          height: useChrome ? 'calc(100vh - 56px)' : 'var(--commander-public-viewport, 100vh)',
+          height: 'var(--commander-public-viewport, 100vh)',
           background: '#040D18',
           color: '#F2F7FF',
           fontFamily: "var(--font-inter), sans-serif",
@@ -502,6 +502,7 @@ export default function AnnouncementsDisplay() {
           backgroundColor: '#0A1829', borderBottom: '1px solid #2A4560', flexShrink: 0,
         }}>
           <div className="announcements-title" style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+            {showPreviewControls && <DisplayPreviewBackButton />}
             <Megaphone size={26} style={{ color: '#F2F7FF' }} />
             <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: 2, textTransform: 'uppercase', margin: 0, color: '#F2F7FF' }}>
               Announcements
@@ -997,12 +998,5 @@ export default function AnnouncementsDisplay() {
 
       <ConfirmDialog />
     </>
-  );
-
-  if (!useChrome) return content;
-  return (
-    <CommanderLayout title="Announcements Display" backHref="/commander/dashboard?card=displays">
-      {content}
-    </CommanderLayout>
   );
 }

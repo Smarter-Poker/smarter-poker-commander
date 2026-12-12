@@ -9,13 +9,14 @@
  * - Audit trail: last_edited_by + last_edited_at
  * - Bottom section: Club Status, Available Time, Comps Available
  */
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import {
     X, User, Mail, Phone, MapPin, Calendar, CreditCard,
-    Clock, FileText, Edit2, Shield, Printer,
-    DollarSign, AlertTriangle, Lock
+    Clock, FileText, Edit2, Shield, ShieldCheck, Printer,
+    DollarSign, AlertTriangle, Lock, Eye, EyeOff, ScanLine, Loader2,
 } from 'lucide-react';
 import MemberCard from './MemberCard';
+import IdCaptureModal from './IdCaptureModal';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getVenueId } from '../../../lib/commander/clientAuth';
 import { legibleText } from '../../../lib/commander/sdBlue';
@@ -28,8 +29,20 @@ const US_STATES = [
     'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA',
     'KS', 'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ',
     'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC', 'SD', 'TN', 'TX', 'UT', 'VT',
-    'VA', 'WA', 'WV', 'WI', 'WY', 'DC'
+    'VA', 'WA', 'WV', 'WI', 'WY', 'DC',
+    'PR', 'VI', 'GU', 'AS', 'MP',
+    'AB', 'BC', 'MB', 'NB', 'NL', 'NS', 'NT', 'NU', 'ON', 'PE', 'QC', 'SK', 'YT',
 ];
+
+function collapseCanvas(canvas) {
+    if (!canvas) return;
+    try {
+        canvas.width = 0;
+        canvas.height = 0;
+    } catch (_err) {
+        // Already detached.
+    }
+}
 
 function isPlainObject(v) {
     return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -112,11 +125,42 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
     const [pinLoading, setPinLoading] = useState(false);
     const pinInputRef = useRef(null);
 
+    // Private Club ID Images (canvas-only rendering; zero object URLs, zero downloads)
+    const [showIdImages, setShowIdImages] = useState(false);
+    const [loadingIdImages, setLoadingIdImages] = useState(false);
+    const [uploadingIdImages, setUploadingIdImages] = useState(false);
+    const [idImagesError, setIdImagesError] = useState('');
+    const [idImagesNotice, setIdImagesNotice] = useState('');
+    const [idImageSides, setIdImageSides] = useState({ front: false, back: false });
+    const [idImagesReloadKey, setIdImagesReloadKey] = useState(0);
+    const [showIdCapture, setShowIdCapture] = useState(false);
+    const frontIdCanvasRef = useRef(null);
+    const backIdCanvasRef = useRef(null);
+
+    const collapseIdImageCanvases = useCallback(() => {
+        collapseCanvas(frontIdCanvasRef.current);
+        collapseCanvas(backIdCanvasRef.current);
+        setIdImageSides({ front: false, back: false });
+    }, []);
+
+    // Always collapse ID image canvases on unmount.
+    useEffect(() => {
+        return () => {
+            collapseCanvas(frontIdCanvasRef.current);
+            collapseCanvas(backIdCanvasRef.current);
+        };
+    }, []);
+
     // Hydrate full member detail (list endpoint strips date_of_birth and id_number)
     useEffect(() => {
         setFullMember(member || null);
         setDetailLoaded(false);
         setEditing(false);
+        setShowIdImages(false);
+        setShowIdCapture(false);
+        setIdImagesError('');
+        setIdImagesNotice('');
+        collapseIdImageCanvases();
         if (!member?.id) return;
 
         const controller = new AbortController();
@@ -141,12 +185,176 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
             active = false;
             controller.abort();
         };
-    }, [member]);
+    }, [member, collapseIdImageCanvases]);
+
+    const activeMemberId = (fullMember || member)?.id || null;
+    const activeFrontPath = (fullMember || member)?.id_front_storage_path || null;
+    const activeBackPath = (fullMember || member)?.id_back_storage_path || null;
+    const activeCapturedAt = (fullMember || member)?.id_images_captured_at || null;
+
+    // Fetch and paint private Club ID Images onto ephemeral canvases when opened;
+    // capture live DOM element references while mounted so cleanup still collapses
+    // their GPU backing stores even after React detaches refs on hide/unmount/edit.
+    useEffect(() => {
+        if (!showIdImages || editing || !activeMemberId) {
+            collapseIdImageCanvases();
+            setLoadingIdImages(false);
+            return undefined;
+        }
+
+        const frontCanvas = frontIdCanvasRef.current;
+        const backCanvas = backIdCanvasRef.current;
+        const controller = new AbortController();
+        let active = true;
+        setLoadingIdImages(true);
+        setIdImagesError('');
+        collapseCanvas(frontCanvas);
+        collapseCanvas(backCanvas);
+
+        const sidesToFetch = [];
+        if (activeFrontPath || (!activeBackPath && activeCapturedAt)) sidesToFetch.push('front');
+        if (activeBackPath || (!activeFrontPath && activeCapturedAt)) sidesToFetch.push('back');
+        if (sidesToFetch.length === 0) sidesToFetch.push('front', 'back');
+
+        const paintSide = async (side) => {
+            const res = await commanderFetch(
+                `/api/commander/members/${encodeURIComponent(activeMemberId)}/id-images?side=${side}`,
+                { signal: controller.signal },
+            );
+            if (res.status === 404) return { ok: false, missing: true };
+            if (!res.ok) {
+                const errJson = await res.json().catch(() => null);
+                return {
+                    ok: false,
+                    error: extractError(errJson, `Failed To Load Club ID Images (${res.status})`),
+                };
+            }
+            const blob = await res.blob();
+            if (!active) return { ok: false };
+            if (typeof createImageBitmap !== 'function') {
+                return { ok: false, error: 'This Browser Cannot Render Private ID Images.' };
+            }
+            const bitmap = await createImageBitmap(blob);
+            try {
+                if (!active) return { ok: false };
+                const canvas = side === 'front' ? frontIdCanvasRef.current : backIdCanvasRef.current;
+                if (!canvas) return { ok: false };
+                canvas.width = bitmap.width;
+                canvas.height = bitmap.height;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) return { ok: false };
+                ctx.drawImage(bitmap, 0, 0);
+                return { ok: true };
+            } finally {
+                if (typeof bitmap.close === 'function') bitmap.close();
+            }
+        };
+
+        Promise.all(sidesToFetch.map(async (side) => [side, await paintSide(side)]))
+            .then((entries) => {
+                if (!active) return;
+                const loaded = { front: false, back: false };
+                let firstError = '';
+                for (const [side, outcome] of entries) {
+                    if (outcome.ok) loaded[side] = true;
+                    else if (outcome.error && !firstError) firstError = outcome.error;
+                }
+                setIdImageSides(loaded);
+                if (firstError) {
+                    setIdImagesError(firstError);
+                } else if (!loaded.front && !loaded.back) {
+                    setIdImagesError('No Club ID Images Found On File.');
+                }
+            })
+            .catch((err) => {
+                if (!active || err?.name === 'AbortError') return;
+                setIdImagesError(err?.message || 'Failed To Load Club ID Images.');
+            })
+            .finally(() => {
+                if (active) setLoadingIdImages(false);
+            });
+
+        return () => {
+            active = false;
+            controller.abort();
+            collapseCanvas(frontCanvas);
+            collapseCanvas(backCanvas);
+            collapseCanvas(frontIdCanvasRef.current);
+            collapseCanvas(backIdCanvasRef.current);
+        };
+    }, [showIdImages, editing, activeMemberId, activeFrontPath, activeBackPath, activeCapturedAt, idImagesReloadKey, collapseIdImageCanvases]);
+
+    const handlePanelClose = useCallback(() => {
+        setShowIdImages(false);
+        setShowIdCapture(false);
+        collapseIdImageCanvases();
+        onClose();
+    }, [collapseIdImageCanvases, onClose]);
+
+    const handleIdCaptureComplete = useCallback(async ({ idImages }) => {
+        const current = fullMember || member;
+        if (!current?.id) return;
+        if (!idImages || (!idImages.front && !idImages.back)) {
+            setIdImagesError('No ID Images Were Captured. Please Try Again.');
+            return;
+        }
+        setUploadingIdImages(true);
+        setIdImagesError('');
+        setIdImagesNotice('');
+        try {
+            const res = await commanderFetch(
+                `/api/commander/members/${encodeURIComponent(current.id)}/id-images`,
+                {
+                    method: 'POST',
+                    body: JSON.stringify(idImages),
+                },
+            );
+            const json = await res.json().catch(() => null);
+            if (!res.ok || !json?.success) {
+                setIdImagesError(extractError(json, `Failed To Save Club ID Images (${res.status})`));
+                return;
+            }
+            const payload = apiData(json);
+            const metaSource = isPlainObject(payload.member) ? payload.member : payload;
+            const merged = { ...current };
+            if (metaSource.id_front_storage_path !== undefined) {
+                merged.id_front_storage_path = metaSource.id_front_storage_path;
+            }
+            if (metaSource.id_back_storage_path !== undefined) {
+                merged.id_back_storage_path = metaSource.id_back_storage_path;
+            }
+            if (metaSource.id_images_captured_at !== undefined) {
+                merged.id_images_captured_at = metaSource.id_images_captured_at;
+            }
+            setFullMember(merged);
+            if (onUpdate) onUpdate(merged);
+            setIdImagesNotice('Club ID Images Saved Privately.');
+            if (showIdImages) {
+                setIdImagesReloadKey((k) => k + 1);
+            }
+        } catch (err) {
+            setIdImagesError(err?.message || 'Failed To Save Club ID Images.');
+        } finally {
+            setUploadingIdImages(false);
+        }
+    }, [fullMember, member, onUpdate, showIdImages]);
 
     if (!member) return null;
 
     const activeMember = fullMember || member;
+    const hasClubIdImages = Boolean(
+        activeMember.id_front_storage_path
+        || activeMember.id_back_storage_path
+        || activeMember.id_images_captured_at,
+    );
+    const canManageIdImages = Boolean(
+        hasClubIdImages
+        || activeMember.id_number !== undefined
+        || activeMember.date_of_birth !== undefined,
+    );
     const startEdit = () => {
+        collapseIdImageCanvases();
+        setShowIdImages(false);
         const addr = activeMember.address || {};
         setEditForm({
             first_name: activeMember.first_name || '',
@@ -303,14 +511,14 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
-            <div className="absolute inset-0 bg-black/60" onClick={onClose} />
+            <div className="absolute inset-0 bg-black/60" onClick={handlePanelClose} />
             <div className="relative bg-[#0A1829] rounded-xl w-full max-w-lg max-h-[90vh] overflow-y-auto border border-[#445E77] shadow-2xl">
                 {/* Header */}
                 <div className="sticky top-0 bg-[#0A1829] border-b border-[#445E77] p-4 flex items-center justify-between z-10">
                     <h2 className="text-lg font-bold text-[#F2F7FF]">Member Profile</h2>
                     <div className="flex items-center gap-2">
                         {!editing && <button onClick={startEdit} className="flex items-center gap-1.5 px-3 py-1.5 bg-[#132A42] hover:bg-[#1B3753] rounded-lg text-sm text-[#BDD0E2] transition-colors"><Edit2 className="w-3.5 h-3.5" /> Edit</button>}
-                        <button onClick={onClose} className="p-2 hover:bg-[#132A42] rounded-lg"><X className="w-5 h-5 text-[#BDD0E2]" /></button>
+                        <button onClick={handlePanelClose} className="p-2 hover:bg-[#132A42] rounded-lg"><X className="w-5 h-5 text-[#BDD0E2]" /></button>
                     </div>
                 </div>
 
@@ -481,6 +689,94 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
                                 <div className="flex items-center gap-3 text-[#BDD0E2]"><Clock className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">Joined {activeMember.created_at ? new Date(activeMember.created_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '--'}</span></div>
                             </div>
 
+                            {/* Private Club ID Images */}
+                            {canManageIdImages && (
+                                <div className="bg-[#040D18] rounded-xl p-4 space-y-3 border border-[#445E77]/60">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2">
+                                            <ShieldCheck className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                                            <h4 className="text-xs font-bold text-[#9FB3C8] uppercase tracking-wider">Club ID Images</h4>
+                                        </div>
+                                        {activeMember.id_images_captured_at && (
+                                            <span className="text-[11px] text-[#9FB3C8]">
+                                                Captured {new Date(activeMember.id_images_captured_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                                            </span>
+                                        )}
+                                    </div>
+
+                                    <p className="text-xs text-[#9FB3C8]">
+                                        Stored Privately In Your Club's Smarter.Poker Database Only - Never Saved To This Device.
+                                    </p>
+
+                                    <div className="flex flex-wrap gap-2">
+                                        {hasClubIdImages && (
+                                            <button
+                                                type="button"
+                                                disabled={loadingIdImages || uploadingIdImages}
+                                                onClick={() => {
+                                                    setIdImagesError('');
+                                                    if (showIdImages) collapseIdImageCanvases();
+                                                    setShowIdImages((v) => !v);
+                                                }}
+                                                className="flex-1 py-2 px-3 bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-[#F2F7FF] rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+                                            >
+                                                {showIdImages ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                                {showIdImages ? 'Hide ID Images' : 'View ID Images'}
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            disabled={uploadingIdImages}
+                                            onClick={() => {
+                                                setIdImagesError('');
+                                                setIdImagesNotice('');
+                                                setShowIdCapture(true);
+                                            }}
+                                            className="flex-1 py-2 px-3 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+                                        >
+                                            {uploadingIdImages
+                                                ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                : <ScanLine className="w-3.5 h-3.5" />}
+                                            {uploadingIdImages ? 'Saving ID Images...' : 'Scan / Update ID'}
+                                        </button>
+                                    </div>
+
+                                    {idImagesNotice && (
+                                        <div className="p-2.5 bg-[#0C55C0]/10 border border-[#1054AE]/40 rounded-lg text-xs text-[#F2F7FF]">
+                                            {idImagesNotice}
+                                        </div>
+                                    )}
+
+                                    {idImagesError && (
+                                        <div role="alert" className="p-2.5 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg text-xs text-[#EF4444]">
+                                            {idImagesError}
+                                        </div>
+                                    )}
+
+                                    {showIdImages && (
+                                        <div className="space-y-3 pt-1">
+                                            {loadingIdImages && (
+                                                <div className="flex items-center gap-2 text-xs text-[#BDD0E2]">
+                                                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading Club ID Images...
+                                                </div>
+                                            )}
+                                            <div className={idImageSides.front ? 'space-y-1' : 'hidden'}>
+                                                <p className="text-[11px] font-medium text-[#BDD0E2]">Front Of ID</p>
+                                                <div className="rounded-lg overflow-hidden bg-black border border-[#445E77] p-1">
+                                                    <canvas ref={frontIdCanvasRef} className="w-full h-auto block rounded" />
+                                                </div>
+                                            </div>
+                                            <div className={idImageSides.back ? 'space-y-1' : 'hidden'}>
+                                                <p className="text-[11px] font-medium text-[#BDD0E2]">Back Of ID</p>
+                                                <div className="rounded-lg overflow-hidden bg-black border border-[#445E77] p-1">
+                                                    <canvas ref={backIdCanvasRef} className="w-full h-auto block rounded" />
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
                             {/* ── BOTTOM SECTION: Club Status, Time, Comps ── */}
                             <div className="bg-[#040D18] rounded-xl p-4">
                                 <h4 className="text-xs font-bold text-[#9FB3C8] uppercase tracking-wider mb-3">Account Status</h4>
@@ -594,6 +890,12 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
                     </div>
                 </div>
             )}
+            {/* Direct ID Capture / Update Modal */}
+            <IdCaptureModal
+                isOpen={showIdCapture}
+                onClose={() => setShowIdCapture(false)}
+                onComplete={handleIdCaptureComplete}
+            />
         </div>
     );
 }

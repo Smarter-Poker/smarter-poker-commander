@@ -31,6 +31,7 @@ import { registerFaceReader } from '@smarter-poker/commander-shared/lib/idscan/l
  */
 export const TESSERACT_VERSION = '7.0.0';
 export const TESSERACT_BASE = `/tesseract/${TESSERACT_VERSION}`;
+export const FACE_READER_TIMEOUT_MS = 15000;
 
 /**
  * A licence prints uppercase letters, digits and a small punctuation set.
@@ -42,39 +43,109 @@ const LICENCE_CHARSET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrs
 
 let registered = false;
 let worker = null;
+let generation = 0;
+
+function withTimeout(promise, ms, label) {
+    let timer = null;
+    const timeout = new Promise((_resolve, reject) => {
+        timer = setTimeout(() => {
+            timer = null;
+            reject(new Error(label));
+        }, ms);
+    });
+    return Promise.race([
+        Promise.resolve(promise).finally(() => {
+            if (timer !== null) {
+                clearTimeout(timer);
+                timer = null;
+            }
+        }),
+        timeout,
+    ]);
+}
+
+async function createFaceReaderWorker() {
+    const gen = ++generation;
+    const { createWorker } = await import('tesseract.js');
+    const createPromise = createWorker('eng', 1, {
+        workerPath: `${TESSERACT_BASE}/worker.min.js`,
+        corePath: `${TESSERACT_BASE}/`,
+        langPath: `${TESSERACT_BASE}/lang`,
+        gzip: true,
+        cacheMethod: 'write',
+        logger: () => {},
+        errorHandler: () => {},
+    });
+    createPromise.then((created) => {
+        if (gen !== generation && created && typeof created.terminate === 'function') {
+            created.terminate().catch(() => {});
+        }
+    }).catch(() => {});
+
+    const created = await withTimeout(
+        createPromise,
+        FACE_READER_TIMEOUT_MS,
+        'Face Reader Startup Timed Out',
+    );
+    if (gen !== generation) {
+        try {
+            await created.terminate();
+        } catch (_err) {
+            // Ignore termination failure on stale worker.
+        }
+        throw new Error('Face Reader Was Released');
+    }
+
+    await withTimeout(
+        created.setParameters({
+            tessedit_char_whitelist: LICENCE_CHARSET,
+            // Automatic page segmentation handles two-column driver's licences
+            // with a portrait photo alongside printed fields.
+            tessedit_pageseg_mode: '3',
+            preserve_interword_spaces: '1',
+        }),
+        FACE_READER_TIMEOUT_MS,
+        'Face Reader Configuration Timed Out',
+    );
+    if (gen !== generation) {
+        try {
+            await created.terminate();
+        } catch (_err) {
+            // Ignore termination failure on stale worker.
+        }
+        throw new Error('Face Reader Was Released');
+    }
+
+    worker = created;
+
+    return async (source) => {
+        const activeWorker = worker;
+        if (!activeWorker) throw new Error('Face Reader Is Not Ready');
+        try {
+            const { data } = await withTimeout(
+                activeWorker.recognize(source),
+                FACE_READER_TIMEOUT_MS,
+                'Face Reader Recognition Timed Out',
+            );
+            return {
+                text: String((data && data.text) || ''),
+                confidence: Number.isFinite(data && data.confidence) ? Math.round(data.confidence) : 0,
+            };
+        } catch (err) {
+            if (worker === activeWorker) {
+                releaseFaceReader().catch(() => {});
+            }
+            throw err;
+        }
+    };
+}
 
 /** Register once. Safe to call from any entry point that opens ID capture. */
 export function installFaceReader() {
     if (registered) return;
     registered = true;
 
-    registerFaceReader(async () => {
-        const { createWorker } = await import('tesseract.js');
-        worker = await createWorker('eng', 1, {
-            workerPath: `${TESSERACT_BASE}/worker.min.js`,
-            corePath: `${TESSERACT_BASE}/`,
-            langPath: `${TESSERACT_BASE}/lang`,
-            gzip: true,
-            cacheMethod: 'write',
-            logger: () => {},
-        });
-        await worker.setParameters({
-            tessedit_char_whitelist: LICENCE_CHARSET,
-            // A card is a single block of text in reading order. Saying so
-            // beats letting the engine hunt for columns on a photograph taken
-            // at a desk under a downlight.
-            tessedit_pageseg_mode: '6',
-            preserve_interword_spaces: '1',
-        });
-
-        return async (source) => {
-            const { data } = await worker.recognize(source);
-            return {
-                text: String((data && data.text) || ''),
-                confidence: Number.isFinite(data && data.confidence) ? Math.round(data.confidence) : 0,
-            };
-        };
-    }, { lazy: true });
+    registerFaceReader(createFaceReaderWorker, { lazy: true });
 }
 
 /**
@@ -82,19 +153,29 @@ export function installFaceReader() {
  *
  * A tesseract worker holds a WebAssembly heap of tens of megabytes. On a
  * tablet that is the difference between a shift's worth of check-ins and a
- * page reload halfway through one.
+ * page reload halfway through one. Re-registers the lazy loader so opening
+ * Scan ID a second time on the same tablet still has OCR ready on demand.
  */
 export async function releaseFaceReader() {
+    generation += 1;
     const held = worker;
     worker = null;
-    registered = false;
-    registerFaceReader(null);
+    if (registered) {
+        registerFaceReader(createFaceReaderWorker, { lazy: true });
+    } else {
+        registerFaceReader(null);
+    }
     if (!held) return;
     try {
         await held.terminate();
     } catch (_err) {
         // Terminating a worker that never started is not a failure.
     }
+}
+
+/** Test seam: allow re-registering after resetFaceReaderForTests(). */
+export function resetFaceReaderRegistrationForTests() {
+    registered = false;
 }
 
 installFaceReader();
