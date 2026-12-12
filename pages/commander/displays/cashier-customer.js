@@ -19,6 +19,7 @@ import { busEmit } from '../../../src/engine/EventBus';
 import { asArray } from '../../../src/lib/commander/apiShape';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { supabase } from '../../../src/lib/supabase';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 export const CASHIER_DISPLAY_CHANNEL = 'commander_cashier_customer_display';
 
@@ -317,15 +318,15 @@ export default function CashierCustomerDisplay() {
                 {formatClientDate(now, { weekday: 'long', month: 'long', day: 'numeric' })}
               </p>
             </div>
-            <button
+            <SatinButton variant="secondary"
               type="button"
               onClick={toggleFullscreen}
               aria-label="Toggle Fullscreen"
               title="Toggle Fullscreen"
-              className="w-11 h-11 rounded-xl bg-[#132A42] border border-[#2A4560] text-[#BDD0E2] flex items-center justify-center active:scale-[0.98]"
+              className="w-11 h-11 rounded-xl border border-[#2A4560] text-[#BDD0E2] flex items-center justify-center active:scale-[0.98]"
             >
               <Maximize2 className="w-5 h-5" />
-            </button>
+            </SatinButton>
           </div>
         </header>
 

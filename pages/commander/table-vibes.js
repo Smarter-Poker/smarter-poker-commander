@@ -22,6 +22,7 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import { apiData, apiError, apiFailed, asArray, asNumber } from '../../src/lib/commander/apiShape';
 import { downloadCsv } from '../../src/lib/commander/reportExport';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const VIBE_STYLES = {
   'Action Game': { bg: 'rgba(239, 68, 68, 0.16)', text: '#EF4444', border: 'rgba(239, 68, 68, 0.5)', icon: Flame },
@@ -253,13 +254,13 @@ export default function TableVibes() {
           className="px-4 pt-2 pb-1"
           innerClassName="max-w-3xl mx-auto"
           actions={
-            <button
+            <SatinButton variant="secondary"
               onClick={() => fetchVibes()}
               aria-label="Refresh Table Vibes"
-              className="w-10 h-10 rounded-xl bg-[#132A42] border border-[#445E77] flex items-center justify-center text-[#BDD0E2] active:bg-[#1B3753]"
+              className="w-10 h-10 rounded-xl border border-[#445E77] flex items-center justify-center text-[#BDD0E2] active:bg-[#1B3753]"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-            </button>
+            </SatinButton>
           }
         />
 
@@ -278,41 +279,41 @@ export default function TableVibes() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex gap-1.5 flex-1 min-w-[200px]">
               {[{ v: 7, l: '7 Days' }, { v: 14, l: '14 Days' }, { v: 30, l: '30 Days' }, { v: 90, l: '90 Days' }].map(r => (
-                <button
+                <SatinButton variant={days === r.v ? 'primary' : 'secondary'}
                   key={r.v}
                   onClick={() => setDays(r.v)}
                   className={`flex-1 min-h-[40px] px-2 rounded-xl border text-xs font-bold transition-colors ${
                     days === r.v
-                      ? 'bg-[#0C55C0] border-[#1054AE] text-white'
-                      : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2]'
+                      ? 'border-[#1054AE] text-white'
+                      : 'border-[#445E77] text-[#BDD0E2]'
                   }`}
                 >
                   {r.l}
-                </button>
+                </SatinButton>
               ))}
             </div>
 
             <div className="flex items-center gap-2">
-              <button
+              <SatinButton variant={publishToTv ? 'primary' : 'secondary'}
                 onClick={togglePublishToTv}
                 className={`min-h-[40px] px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 ${
                   publishToTv
-                    ? 'bg-[#1054AE]/20 border-[#1054AE] text-[#F2F7FF]'
-                    : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2]'
+                    ? 'border-[#1054AE] text-[#F2F7FF]'
+                    : 'border-[#445E77] text-[#BDD0E2]'
                 }`}
               >
                 <Tv className="w-4 h-4" />
                 {publishToTv ? 'TV Badges On' : 'Publish To TV'}
-              </button>
+              </SatinButton>
 
-              <button
+              <SatinButton variant="secondary"
                 onClick={handleExportCsv}
                 disabled={vibes.length === 0}
-                className="min-h-[40px] px-3 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-40"
+                className="min-h-[40px] px-3 rounded-xl border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-40"
               >
                 <Download className="w-4 h-4 text-[#F2F7FF]" />
                 Export CSV
-              </button>
+              </SatinButton>
             </div>
           </div>
 

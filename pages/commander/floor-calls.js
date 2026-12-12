@@ -871,18 +871,11 @@ export default function FloorCalls() {
             )}
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <button
+            <SatinButton variant="secondary"
               type="button"
               onClick={() => setShowConciergeQueue((prev) => !prev)}
               aria-pressed={showConciergeQueue}
-              style={{
-                height: 44, padding: '0 14px', borderRadius: 10,
-                background: showConciergeQueue ? '#0D192E' : '#132240',
-                color: '#F2F7FF',
-                border: `1px solid ${showConciergeQueue ? '#1054AE' : '#445E77'}`,
-                fontSize: 13, fontWeight: 700, cursor: 'pointer',
-                display: 'flex', alignItems: 'center', gap: 6,
-              }}
+              style={{ height: 44, padding: '0 14px', borderRadius: 10, color: '#F2F7FF', border: `1px solid ${showConciergeQueue ? '#1054AE' : '#445E77'}`, fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
             >
               <QrCode size={16} color="#1054AE" />
               QR Table Concierge
@@ -894,43 +887,28 @@ export default function FloorCalls() {
                   {conciergeCount}
                 </span>
               )}
-            </button>
-            <button
+            </SatinButton>
+            <SatinButton variant="secondary"
               type="button"
               onClick={() => setShowChipFills(true)}
-              style={{
-                height: 44, padding: '0 14px', borderRadius: 10,
-                background: '#132240', color: '#F2F7FF', border: '1px solid #445E77',
-                fontSize: 13, fontWeight: 700, cursor: 'pointer',
-                display: 'flex', alignItems: 'center', gap: 6,
-              }}
+              style={{ height: 44, padding: '0 14px', borderRadius: 10, color: '#F2F7FF', border: '1px solid #445E77', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
             >
               <Coins size={16} /> Chip Runner / Fills
-            </button>
-            <button
+            </SatinButton>
+            <SatinButton variant="secondary"
               type="button"
               onClick={() => setRulebookMode('browse')}
-              style={{
-                height: 44, padding: '0 14px', borderRadius: 10,
-                background: '#132240', color: '#F2F7FF', border: '1px solid #445E77',
-                fontSize: 13, fontWeight: 700, cursor: 'pointer',
-                display: 'flex', alignItems: 'center', gap: 6,
-              }}
+              style={{ height: 44, padding: '0 14px', borderRadius: 10, color: '#F2F7FF', border: '1px solid #445E77', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
             >
               <BookOpen size={16} /> TDA Rulebook
-            </button>
-            <button
+            </SatinButton>
+            <SatinButton variant="primary"
               type="button"
               onClick={() => setShowNewCall(true)}
-              style={{
-                height: 44, padding: '0 14px', borderRadius: 10,
-                background: '#0C55C0', color: '#fff', border: '1px solid #1054AE',
-                fontSize: 13, fontWeight: 700, cursor: 'pointer',
-                display: 'flex', alignItems: 'center', gap: 6,
-              }}
+              style={{ height: 44, padding: '0 14px', borderRadius: 10, color: '#fff', border: '1px solid #1054AE', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
             >
               <Plus size={16} /> New Call
-            </button>
+            </SatinButton>
             <FloorPhoneAlerts venueId={venueId} staff={staff} calls={calls} onNotice={setToast} />
             <button type="button" onClick={() => setSoundOn(!soundOn)} style={iconBtnStyle} title={soundOn ? 'Mute Alerts' : 'Unmute Alerts'} aria-label={soundOn ? 'Mute Alerts' : 'Unmute Alerts'}>
               {soundOn ? <Volume2 size={18} color="#1054AE" /> : <VolumeX size={18} color="#9FB3C8" />}
@@ -1052,20 +1030,14 @@ export default function FloorCalls() {
                 { key: 'normal', label: 'Normal', color: '#F2F7FF' },
                 { key: 'low', label: 'Low', color: '#9FB3C8' },
               ].map(p => (
-                <button
+                <SatinButton variant="secondary"
                   type="button"
                   key={p.key}
                   onClick={() => setPriorityFilter(p.key)}
-                  style={{
-                    minHeight: 44, padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 700,
-                    background: priorityFilter === p.key ? p.color : '#0A1829',
-                    color: priorityFilter === p.key ? (p.key === 'high' ? '#040D18' : '#fff') : '#BDD0E2',
-                    border: `1px solid ${priorityFilter === p.key ? p.color : '#2A4560'}`,
-                    cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0,
-                  }}
+                  style={{ minHeight: 44, padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 700, color: priorityFilter === p.key ? (p.key === 'high' ? '#040D18' : '#fff') : '#BDD0E2', border: `1px solid ${priorityFilter === p.key ? p.color : '#2A4560'}`, cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
                 >
                   {p.label}
-                </button>
+                </SatinButton>
               ))}
             </div>
 
@@ -1075,20 +1047,14 @@ export default function FloorCalls() {
                 { key: 'all', label: 'All Reasons' },
                 ...Object.entries(REASON_CONFIG).map(([k, v]) => ({ key: k, label: v.label })),
               ].map(f => (
-                <button
+                <SatinButton variant={reasonFilter === f.key ? 'primary' : 'secondary'}
                   type="button"
                   key={f.key}
                   onClick={() => setReasonFilter(f.key)}
-                  style={{
-                    padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600,
-                    background: reasonFilter === f.key ? '#0C55C0' : '#0A1829',
-                    color: reasonFilter === f.key ? '#fff' : '#BDD0E2',
-                    border: `1px solid ${reasonFilter === f.key ? '#1054AE' : '#2A4560'}`,
-                    cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0,
-                  }}
+                  style={{ padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600, color: reasonFilter === f.key ? '#fff' : '#BDD0E2', border: `1px solid ${reasonFilter === f.key ? '#1054AE' : '#2A4560'}`, cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
                 >
                   {f.label}
-                </button>
+                </SatinButton>
               ))}
             </div>
           </div>
@@ -1406,19 +1372,14 @@ export default function FloorCalls() {
 
         {/* ── FAB: New Call ────────────────────────────── */}
         {(tab === 'active' || tab === 'runner') && (
-          <button
+          <SatinButton variant="primary"
             type="button"
             onClick={() => setShowNewCall(true)}
             aria-label="New Floor Call"
-            style={{
-              position: 'fixed', bottom: 24, right: 20, width: 56, height: 56, borderRadius: 28,
-              background: 'var(--sd-cobalt, #1054AE)', color: '#fff',
-              border: 'none', cursor: 'pointer', boxShadow: 'var(--sd-key-depth), 0 4px 20px rgba(16, 84, 174,0.4)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 30,
-            }}
+            style={{ position: 'fixed', bottom: 24, right: 20, width: 56, height: 56, borderRadius: 28, color: '#fff', border: 'none', cursor: 'pointer', boxShadow: 'var(--sd-key-depth), 0 4px 20px rgba(16, 84, 174,0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 30 }}
           >
             <Plus size={24} />
-          </button>
+          </SatinButton>
         )}
 
         {/* ── New Call Modal (Body Lazy-Loaded) ────────── */}
@@ -1459,17 +1420,13 @@ export default function FloorCalls() {
 
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
                 <label style={{ ...labelStyle, marginBottom: 0 }}>Resolution Notes</label>
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={() => setRulebookMode('resolve')}
-                  style={{
-                    padding: '5px 10px', borderRadius: 8, fontSize: 12, fontWeight: 700,
-                    background: '#132240', color: '#F2F7FF', border: '1px solid #1054AE',
-                    cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5,
-                  }}
+                  style={{ padding: '5px 10px', borderRadius: 8, fontSize: 12, fontWeight: 700, color: '#F2F7FF', border: '1px solid #1054AE', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5 }}
                 >
                   <BookOpen size={13} /> Cite TDA Rule
-                </button>
+                </SatinButton>
               </div>
               <textarea
                 value={resolveNote}
@@ -1482,31 +1439,25 @@ export default function FloorCalls() {
 
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '8px 0 16px' }}>
                 {['Ruling Made', 'Chips Delivered', 'Player Warned', 'Issue Resolved', 'Dealer Relieved', 'Seat Changed'].map(q => (
-                  <button
+                  <SatinButton variant={resolveNote === q ? 'primary' : 'secondary'}
                     type="button"
                     key={q}
                     onClick={() => setResolveNote(q)}
-                    style={{
-                      padding: '8px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600,
-                      background: resolveNote === q ? '#1054AE' : '#040D18',
-                      color: resolveNote === q ? '#fff' : '#BDD0E2',
-                      border: `1px solid ${resolveNote === q ? '#1054AE' : '#2A4560'}`,
-                      cursor: 'pointer',
-                    }}
+                    style={{ padding: '8px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600, color: resolveNote === q ? '#fff' : '#BDD0E2', border: `1px solid ${resolveNote === q ? '#1054AE' : '#2A4560'}`, cursor: 'pointer' }}
                   >
                     {q}
-                  </button>
+                  </SatinButton>
                 ))}
               </div>
 
               <div style={{ display: 'flex', gap: 10 }}>
-                <button
+                <SatinButton variant="secondary"
                   type="button"
                   onClick={() => setResolveModal(null)}
-                  style={{ flex: 1, padding: '12px 0', borderRadius: 10, background: '#040D18', color: '#BDD0E2', fontSize: 14, fontWeight: 600, border: '1px solid #2A4560', cursor: 'pointer' }}
+                  style={{ flex: 1, padding: '12px 0', borderRadius: 10, color: '#BDD0E2', fontSize: 14, fontWeight: 600, border: '1px solid #2A4560', cursor: 'pointer' }}
                 >
                   Cancel
-                </button>
+                </SatinButton>
                 <button
                   type="button"
                   onClick={handleResolve}

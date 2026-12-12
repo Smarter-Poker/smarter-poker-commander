@@ -531,9 +531,16 @@ export default function CommanderDashboard() {
         <SEOHead title="Commander Dashboard - Room Overview" description="Club Commander Poker Room Management Tool." noindex={true} />
         <div className={styles.dashboard} data-cobalt-dashboard="">
           <header className={`sd-masthead cmd-sd-header ${styles.pageHeading}`} data-cobalt-page-header="">
-            <img className="cmd-sd-header__scene" src={`${ASSET_PREFIX}/images/smarterdesign/headers/commander-tables-scene.webp`}
-              srcSet={`${ASSET_PREFIX}/images/smarterdesign/headers/commander-tables-scene-640.webp 640w, ${ASSET_PREFIX}/images/smarterdesign/headers/commander-tables-scene.webp 1080w`}
-              sizes="58vw" alt="" width="1080" height="500" fetchPriority="high" />
+            <picture className="cmd-sd-header__scene-picture" aria-hidden="true">
+              <source
+                type="image/avif"
+                srcSet={`${ASSET_PREFIX}/images/smarterdesign/headers/commander-tables-scene-640.avif 640w, ${ASSET_PREFIX}/images/smarterdesign/headers/commander-tables-scene.avif 1080w`}
+                sizes="58vw"
+              />
+              <img className="cmd-sd-header__scene" src={`${ASSET_PREFIX}/images/smarterdesign/headers/commander-tables-scene.webp`}
+                srcSet={`${ASSET_PREFIX}/images/smarterdesign/headers/commander-tables-scene-640.webp 640w, ${ASSET_PREFIX}/images/smarterdesign/headers/commander-tables-scene.webp 1080w`}
+                sizes="58vw" alt="" width="1080" height="500" fetchPriority="high" />
+            </picture>
             <span className="cmd-sd-header__seal" aria-hidden="true">
               <img src={`${ASSET_PREFIX}/images/commander/poker-tools/poker-room.webp`} width="160" height="160" alt="" />
             </span>

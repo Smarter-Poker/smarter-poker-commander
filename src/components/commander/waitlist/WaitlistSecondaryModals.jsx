@@ -18,7 +18,7 @@ import { SMARTERDESIGN_WAITLIST_COLORS as SD_STD, applySmarterDesignWaitlistColo
 function makeBtn(c) {
   return {
     display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px',
-    background: `linear-gradient(180deg, ${lighten(c.cardBgColor, 8)}, ${c.cardBgColor})`,
+    background: `linear-gradient(180deg, ${lighten(c.cardBgColor, 10)} 0%, ${c.cardBgColor} 12%, ${c.cardBgColor} 88%, #040C18 100%)`,
     border: `2px solid ${c.accentColor}`, borderRadius: '6px', color: c.accentColor,
     fontSize: '14px', fontWeight: 700, cursor: 'pointer',
     boxShadow: `var(--sd-key-depth), 0 2px 8px ${c.accentColor}33`,

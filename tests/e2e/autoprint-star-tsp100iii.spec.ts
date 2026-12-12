@@ -2,9 +2,9 @@ import { test, expect, type BrowserContext } from '@playwright/test';
 
 test.use({ serviceWorkers: 'block', video: 'off' });
 
-async function installStaffSession(context: BrowserContext, { withMockStarPrinter = false } = {}) {
+async function installStaffSession(context: BrowserContext, { withMockStarPrinter = false, withMockLanStarPrinter = false } = {}) {
   await context.routeWebSocket('**/*', (socket) => socket.close());
-  await context.addInitScript(({ mockStar }) => {
+  await context.addInitScript(({ mockStar, mockLanStar }) => {
     const now = Date.now();
     localStorage.setItem('commander_staff', JSON.stringify({
       id: 'local-print-fixture',
@@ -120,7 +120,62 @@ async function installStaffSession(context: BrowserContext, { withMockStarPrinte
         },
       });
     }
-  }, { mockStar: withMockStarPrinter });
+
+    if (mockLanStar) {
+      const lanLog: Array<{ host: string; port: number; headerHex: string; trailerHex: string; length: number }> = [];
+      (window as unknown as Record<string, unknown>).__starLanLog = lanLog;
+      const starLanPrinter = {
+        host: '192.168.1.50',
+        port: 9100,
+        transport: 'lan',
+        name: 'Star TSP100III (TSP143IIILAN)',
+        manufacturer: 'Star Micronics',
+        model: 'TSP143IIILAN',
+        protocol: 'star-graphic',
+        isStarTsp100: true,
+        isThermalReceiptPrinter: true,
+      };
+      (window as unknown as Record<string, unknown>).clubCommanderDesktop = {
+        isDesktopApp: true,
+        platform: 'darwin',
+        appVersion: '1.1.3',
+        lanPrinterSupported: true,
+      };
+      (window as unknown as Record<string, unknown>).clubCommanderLanPrinter = {
+        async discover() {
+          return {
+            ok: true,
+            printers: [starLanPrinter],
+            scannedSubnets: ['192.168.1.0/24'],
+            durationMs: 35,
+          };
+        },
+        async probe(host: string, port = 9100) {
+          return {
+            ok: true,
+            reachable: true,
+            printer: {
+              ...starLanPrinter,
+              host,
+              port: Number(port) || 9100,
+            },
+          };
+        },
+        async printRaw(host: string, port: number, bytes: Uint8Array) {
+          const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+          const hex = (slice: Uint8Array) => Array.from(slice).map((b) => b.toString(16).padStart(2, '0')).join('');
+          lanLog.push({
+            host,
+            port,
+            headerHex: hex(arr.slice(0, 4)),
+            trailerHex: hex(arr.slice(-7)),
+            length: arr.length,
+          });
+          return { ok: true, printed: true, bytesWritten: arr.length, host, port };
+        },
+      };
+    }
+  }, { mockStar: withMockStarPrinter, mockLanStar: withMockLanStarPrinter });
 }
 
 test('Print Station auto-prints queued tournament receipts directly to recognized Star TSP100III with zero clicks', async ({ page, context, baseURL }) => {
@@ -349,4 +404,100 @@ test('Tournament Registration falls back to zero-popup hidden-iframe auto-print 
   expect(printedHtml).toContain('CHRIS FALLBACKPRINT');
   expect(printedHtml).toContain('TOURNAMENT BUY-IN RECEIPT');
   expect(printedHtml).toContain('CUSTOMER COPY');
+});
+
+test('Print Station in Desktop app auto-discovers router Star TSP100III (TSP143IIILAN) and auto-prints queued tournament receipts over TCP 9100 with zero clicks', async ({ page, context, baseURL }) => {
+  const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
+  await installStaffSession(context, { withMockLanStarPrinter: true });
+
+  const job = {
+    id: 'job-lan-tsp100-1',
+    venue_id: 990001,
+    job_type: 'buyin',
+    status: 'queued',
+    title: 'Buy-In Receipt, Router Star Player',
+    receipt_count: 2,
+    created_at: new Date().toISOString(),
+    payload: {
+      receipts: [
+        {
+          copyLabel: 'PLAYER COPY',
+          venue_name: 'Fixture Poker Club',
+          tournament_name: 'Router LAN Deepstack',
+          player_name: 'Router Star Player',
+          buyin_amount: 150,
+          buyin_fee: 25,
+          table_number: 4,
+          seat_number: 3,
+          receipt_num: 'LAN91001',
+        },
+        {
+          copyLabel: 'DEALER COPY',
+          venue_name: 'Fixture Poker Club',
+          tournament_name: 'Router LAN Deepstack',
+          player_name: 'Router Star Player',
+          buyin_amount: 150,
+          buyin_fee: 25,
+          table_number: 4,
+          seat_number: 3,
+          receipt_num: 'LAN91001',
+        },
+      ],
+    },
+  };
+  const actions: string[] = [];
+
+  await context.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (url.pathname.startsWith('/api/')) {
+      const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+      if (path === '/print-jobs') {
+        const queued = job.status === 'queued' ? [job] : [];
+        const all = [job];
+        const statusParam = url.searchParams.get('status');
+        return route.fulfill({ headers, json: { success: true, data: { jobs: statusParam === 'queued' ? queued : all } } });
+      }
+      if (path === `/print-jobs/${job.id}`) {
+        if (route.request().method() === 'POST') {
+          const body = route.request().postDataJSON() || {};
+          actions.push(body.action);
+          if (body.action === 'claim') job.status = 'printing';
+          if (body.action === 'printed') job.status = 'printed';
+        }
+        return route.fulfill({ headers, json: { success: true, data: { job } } });
+      }
+      return route.fulfill({ headers, json: { success: true, data: {} } });
+    }
+    if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
+    if (url.origin !== origin) return route.abort('blockedbyclient');
+    return route.continue();
+  });
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/commander/print-station');
+
+  // Auto-discovered router Star TSP100III over LAN 192.168.1.50:9100 in Star Graphic Mode
+  await expect(page.getByTestId('thermal-printer-status')).toContainText(
+    'Star TSP100III (TSP143IIILAN) Connected (LAN 192.168.1.50:9100, Star Graphic)'
+  );
+  await expect(page.getByTestId('scan-lan-printers-btn')).toBeVisible();
+
+  // Both copies auto-printed straight to TCP 9100 with zero clicks
+  await expect.poll(async () => page.evaluate(() => ((window as unknown as Record<string, unknown>).__starLanLog as unknown[]).length)).toBe(2);
+  const lanLogs = await page.evaluate(() => (window as unknown as Record<string, unknown>).__starLanLog as Array<{ host: string; port: number; headerHex: string; trailerHex: string; length: number }>);
+  for (const entry of lanLogs) {
+    expect(entry.host).toBe('192.168.1.50');
+    expect(entry.port).toBe(9100);
+    expect(entry.headerHex).toBe('1b2a7252');
+    expect(entry.trailerHex).toBe('1b0c041b2a7242');
+    expect(entry.length).toBeGreaterThan(2000);
+  }
+  await expect.poll(() => actions).toEqual(['claim', 'printed']);
+
+  // Manual IP override connects to another LAN IP cleanly
+  await page.getByTestId('lan-printer-ip-input').fill('192.168.1.77');
+  await page.getByTestId('connect-lan-printer-btn').click();
+  await expect(page.getByTestId('thermal-printer-status')).toContainText('LAN 192.168.1.77:9100, Star Graphic');
 });

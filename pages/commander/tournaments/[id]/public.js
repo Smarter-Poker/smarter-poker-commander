@@ -27,6 +27,7 @@ import { getAuthData } from '../../../../src/lib/getAuthToken';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
 import ChipPlaybackChart from '../../../../src/components/commander/tournaments/ChipPlaybackChart';
+import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
@@ -473,16 +474,16 @@ export default function TournamentPublic() {
           )}
           {/* Share + Post buttons */}
           <div className="flex items-center justify-center gap-2 mt-3">
-            <button type="button" onClick={handleShare}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold active:bg-[#132A42]">
+            <SatinButton variant="secondary" type="button" onClick={handleShare}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#445E77] text-[#F2F7FF] text-xs font-semibold active:bg-[#132A42]">
               {copied ? <CheckCircle2 className="w-3.5 h-3.5 text-[#F2F7FF]" /> : <Share2 className="w-3.5 h-3.5" />}
               {copied ? 'Link Copied' : 'Share'}
-            </button>
-            <button type="button" onClick={handlePostToMyPage} disabled={posting || posted}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold ${posted ? 'bg-[#1054AE]/20 border border-[#1054AE]/40 text-[#F2F7FF]' : 'bg-[#0C55C0] text-white active:bg-[#0A4AA8]'} disabled:opacity-60`}>
+            </SatinButton>
+            <SatinButton variant="primary" type="button" onClick={handlePostToMyPage} disabled={posting || posted}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold ${posted ? 'border border-[#1054AE]/40 text-[#F2F7FF]' : 'text-white active:bg-[#0A4AA8]'} disabled:opacity-60`}>
               {posting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : posted ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               {posted ? 'Shared' : 'Post To My Page'}
-            </button>
+            </SatinButton>
           </div>
         </div>
 
@@ -689,11 +690,11 @@ export default function TournamentPublic() {
         {/* COMPLETED: Final Standings */}
         {isCompleted && finalStandings.length > 0 && (
           <div className="px-4 mt-4">
-            <button type="button" onClick={() => setShowResults(!showResults)}
-              className="w-full flex items-center justify-between px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-xl">
+            <SatinButton variant="secondary" type="button" onClick={() => setShowResults(!showResults)}
+              className="w-full flex items-center justify-between px-4 py-3 border border-[#445E77] rounded-xl">
               <span className="text-sm font-semibold text-white">Final Standings ({finalStandings.length} {finalStandings.length === 1 ? 'Place' : 'Places'})</span>
               {showResults ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
-            </button>
+            </SatinButton>
             {showResults && (
               <div className="mt-1 space-y-1">
                 {finalStandings.map((e, i) => (
@@ -722,11 +723,11 @@ export default function TournamentPublic() {
         {/* Blind Structure (collapsible) */}
         {blindStructure.length > 0 && (
           <div className="px-4 mt-4">
-            <button type="button" onClick={() => setShowStructure(!showStructure)}
-              className="w-full flex items-center justify-between px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-xl">
+            <SatinButton variant="secondary" type="button" onClick={() => setShowStructure(!showStructure)}
+              className="w-full flex items-center justify-between px-4 py-3 border border-[#445E77] rounded-xl">
               <span className="text-sm font-semibold text-white">Blind Structure ({blindStructure.filter(l => !l.is_break).length} Levels)</span>
               {showStructure ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
-            </button>
+            </SatinButton>
             {showStructure && (
               <div className="mt-1 bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden">
                 <table className="w-full text-xs">
@@ -780,11 +781,11 @@ export default function TournamentPublic() {
         {/* Payouts (collapsible - reads BOTH p.pct and p.percentage) */}
         {payoutStructure.length > 0 && (
           <div className="px-4 mt-3">
-            <button type="button" onClick={() => setShowPayouts(!showPayouts)}
-              className="w-full flex items-center justify-between px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-xl">
+            <SatinButton variant="secondary" type="button" onClick={() => setShowPayouts(!showPayouts)}
+              className="w-full flex items-center justify-between px-4 py-3 border border-[#445E77] rounded-xl">
               <span className="text-sm font-semibold text-white">Payouts ({payoutStructure.length} {payoutStructure.length === 1 ? 'Place' : 'Places'})</span>
               {showPayouts ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
-            </button>
+            </SatinButton>
             {showPayouts && (
               <div className="mt-1 space-y-1">
                 {payoutStructure.map((p, i) => {
@@ -818,13 +819,13 @@ export default function TournamentPublic() {
         {/* Find My Seat / Stack + Live Chip Counts */}
         {!isCompleted && livePlayersSorted.length > 0 && (
           <div className="px-4 mt-3">
-            <button type="button" onClick={() => setShowChipCounts(!showChipCounts)}
-              className="w-full flex items-center justify-between px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-xl">
+            <SatinButton variant="secondary" type="button" onClick={() => setShowChipCounts(!showChipCounts)}
+              className="w-full flex items-center justify-between px-4 py-3 border border-[#445E77] rounded-xl">
               <span className="text-sm font-semibold text-white">
                 Players &amp; Chip Counts ({livePlayersSorted.length} Players)
               </span>
               {showChipCounts ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
-            </button>
+            </SatinButton>
             {showChipCounts && (
               <div className="mt-2 space-y-2">
                 <div className="relative">

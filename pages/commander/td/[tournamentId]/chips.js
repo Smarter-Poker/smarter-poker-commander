@@ -23,6 +23,7 @@ import {
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import ChipPlaybackChart from '../../../../src/components/commander/tournaments/ChipPlaybackChart';
+import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 /** One shape for this screen's answer, whatever the server sent (2026-11-28). */
 function normalise(d) {
@@ -473,10 +474,10 @@ ${unseatedBlock}
       <CommanderLayout title="Commander - Chip Counts" backHref={`/commander/td/${tournamentId}`}>
         <div className="bg-[#040D18] p-4">
           <LoadError message={error || 'Tournament Not Found'} onRetry={() => { setLoading(true); fetchFloor(); }}>
-            <button onClick={() => returnToPreviousPage(router, `/commander/td/${tournamentId}`)}
-              className="min-h-[44px] px-6 py-3 bg-[#132A42] text-[#F2F7FF] rounded-lg text-base font-medium">
+            <SatinButton variant="secondary" onClick={() => returnToPreviousPage(router, `/commander/td/${tournamentId}`)}
+              className="min-h-[44px] px-6 py-3 text-[#F2F7FF] rounded-lg text-base font-medium">
               Back
-            </button>
+            </SatinButton>
           </LoadError>
         </div>
       </CommanderLayout>
@@ -513,13 +514,13 @@ ${unseatedBlock}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
           <div className="flex items-center gap-2 ml-auto">
-            <button
+            <SatinButton variant="secondary"
               onClick={handlePrintSheet}
-              className="h-11 px-3 rounded-lg bg-[#132A42] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
+              className="h-11 px-3 rounded-lg text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
               title="Print Break Chip Count Sheet"
             >
               <Printer className="w-4 h-4 text-[#F2F7FF]" /> Print Sheet
-            </button>
+            </SatinButton>
             <button onClick={() => fetchFloor()} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]" title="Refresh" aria-label="Refresh">
               <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
             </button>
@@ -529,16 +530,16 @@ ${unseatedBlock}
         {/* ===== STICKY UNSAVED / SAVE ALL BAR ===== */}
         {changedCount > 0 && (
           <div className="sticky top-0 z-30 px-4 pt-3">
-            <button
+            <SatinButton variant="primary"
               onClick={handleSaveAllTables}
               disabled={savingAll || savingTable !== null}
-              className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[#0C55C0] text-white text-sm font-bold shadow-lg flex items-center justify-center gap-2 active:scale-[0.99] transition-transform disabled:opacity-50"
+              className="w-full min-h-[48px] px-4 py-2.5 rounded-xl text-white text-sm font-bold shadow-lg flex items-center justify-center gap-2 active:scale-[0.99] transition-transform disabled:opacity-50"
             >
               {savingAll
                 ? <><Loader2 className="w-4 h-4 animate-spin" /> Saving All Changed Tables...</>
                 : <><Save className="w-4 h-4" /> Save All Changed Tables ({changedCount} Unsaved)</>
               }
-            </button>
+            </SatinButton>
           </div>
         )}
 
@@ -611,8 +612,8 @@ ${unseatedBlock}
 
         {/* ===== COLOR UP LINK ===== */}
         <div className="px-4 pt-3">
-          <button onClick={() => navigateTo('/color-up')}
-            className="w-full bg-[#0A1829] border border-[#445E77] rounded-xl p-3 flex items-center justify-between active:bg-[#132A42] transition-colors">
+          <SatinButton variant="secondary" onClick={() => navigateTo('/color-up')}
+            className="w-full border border-[#445E77] rounded-xl p-3 flex items-center justify-between active:bg-[#132A42] transition-colors">
             <div className="flex items-center gap-3">
               <div className="w-9 h-9 rounded-full bg-[#1054AE]/20 flex items-center justify-center">
                 <Layers className="w-4 h-4 text-[#F2F7FF]" />
@@ -623,32 +624,32 @@ ${unseatedBlock}
               </div>
             </div>
             <ChevronRight className="w-5 h-5 text-[#BDD0E2]" />
-          </button>
+          </SatinButton>
         </div>
 
         {/* ===== TABLE SELECTOR ===== */}
         <div className="px-4 pt-3">
           <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide">
-            <button
+            <SatinButton variant={selectedTable === 'all' ? 'primary' : 'secondary'}
               onClick={() => setSelectedTable('all')}
               className={`flex-shrink-0 px-4 h-11 rounded-xl text-sm font-semibold border active:scale-[0.98] transition-transform ${selectedTable === 'all'
-                ? 'bg-[#0C55C0] border-[#1054AE] text-white'
-                : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2]'
+                ? 'border-[#1054AE] text-white'
+                : 'border-[#445E77] text-[#BDD0E2]'
                 }`}
             >
               All Tables
-            </button>
+            </SatinButton>
             {tables.map(t => (
-              <button
+              <SatinButton variant={selectedTable === t.table_number ? 'primary' : 'secondary'}
                 key={t.table_number}
                 onClick={() => setSelectedTable(t.table_number)}
                 className={`flex-shrink-0 px-4 h-11 rounded-xl text-sm font-semibold border active:scale-[0.98] transition-transform ${selectedTable === t.table_number
-                  ? 'bg-[#0C55C0] border-[#1054AE] text-white'
-                  : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2]'
+                  ? 'border-[#1054AE] text-white'
+                  : 'border-[#445E77] text-[#BDD0E2]'
                   }`}
               >
                 Table {t.table_number}
-              </button>
+              </SatinButton>
             ))}
           </div>
         </div>
@@ -740,16 +741,16 @@ ${unseatedBlock}
                 </div>
 
                 <div className="p-4 border-t border-[#445E77]">
-                  <button
+                  <SatinButton variant="primary"
                     onClick={() => handleSaveTable(table)}
                     disabled={isSaving || tableChanged === 0}
-                    className="w-full h-12 rounded-xl bg-[#0C55C0] text-white text-base font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-40"
+                    className="w-full h-12 rounded-xl text-white text-base font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-40"
                   >
                     {savingTable === table.table_number
                       ? <><Loader2 className="w-5 h-5 animate-spin" /> Saving Table {table.table_number}...</>
                       : <><Save className="w-5 h-5" /> Save Table {table.table_number}{tableChanged > 0 ? ` (${tableChanged})` : ''}</>
                     }
-                  </button>
+                  </SatinButton>
                 </div>
               </div>
             );

@@ -30,6 +30,7 @@ import { getCommanderLang, setCommanderLang, SUPPORTED_LANGS, LANG_LABELS, t } f
 
 import { deadlineElapsed } from '../../../../src/lib/commander/waitlistDeadline';
 import useClientNow from '../../../../src/hooks/useClientNow';
+import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 // The QR encoder is only needed when the player opens a real membership pass.
 const WaitlistQr = dynamic(() => import('../../../../src/components/commander/displays/WaitlistQr'), { ssr: false });
@@ -408,13 +409,13 @@ function PersonalStatus({ router, id }) {
         <XCircle className="w-16 h-16 text-red-400 mx-auto mb-4" />
         <h2 className="text-xl font-bold text-white mb-2">{error}</h2>
         <p className="text-sm text-[#BDD0E2]">This Link May Have Expired Or Been Removed.</p>
-        <button
+        <SatinButton variant="primary"
           type="button"
           onClick={() => { setLoading(true); setError(null); fetchStatus(); }}
-          className="mt-5 px-6 py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold active:bg-[#07377E] inline-flex items-center gap-2"
+          className="mt-5 px-6 py-3 rounded-xl text-white text-sm font-semibold active:bg-[#07377E] inline-flex items-center gap-2"
         >
           <RefreshCw className="w-4 h-4" /> Try Again
-        </button>
+        </SatinButton>
       </div>
     </div>
   );
@@ -460,19 +461,19 @@ function PersonalStatus({ router, id }) {
               className="inline-flex items-center rounded-xl bg-[#0A1829] border border-[#445E77] p-0.5"
             >
               {SUPPORTED_LANGS.map(c => (
-                <button
+                <SatinButton variant={lang === c ? 'primary' : 'secondary'}
                   key={c}
                   type="button"
                   onClick={() => handleLangChange(c)}
                   aria-pressed={lang === c}
                   className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
                     lang === c
-                      ? 'bg-[#0C55C0] text-white border border-[#1054AE]'
+                      ? 'text-white border border-[#1054AE]'
                       : 'text-[#7F97B0] border border-transparent'
                   }`}
                 >
                   {LANG_LABELS[c] || c.toUpperCase()}
-                </button>
+                </SatinButton>
               ))}
             </div>
           </div>
@@ -589,13 +590,13 @@ function PersonalStatus({ router, id }) {
                   <p className="text-xs text-[#BDD0E2] mt-0.5">{t(lang, 'positionUpdatesInstantly', 'Position Updates Instantly')}</p>
                 </div>
                 {!alertsEnabled && (
-                  <button
+                  <SatinButton variant="primary"
                     type="button"
                     onClick={handleEnableAlerts}
-                    className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] active:bg-[#07377E] flex items-center gap-1.5"
+                    className="px-3 py-2 rounded-lg border border-[#445E77] text-xs font-semibold text-[#F2F7FF] active:bg-[#07377E] flex items-center gap-1.5"
                   >
                     <Bell className="w-3.5 h-3.5" /> {t(lang, 'alertMe', 'Alert Me')}
-                  </button>
+                  </SatinButton>
                 )}
               </div>
             </>
@@ -605,14 +606,14 @@ function PersonalStatus({ router, id }) {
           {(isWaiting || isCalled) && (
             <div className="space-y-2.5">
               {selfKey && <div className="grid grid-cols-2 gap-2.5">
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={handleOnMyWay}
                   disabled={actionBusy !== '' || !canExtend}
                   className={`py-3 px-3 rounded-xl text-xs font-bold flex flex-col items-center justify-center gap-1.5 border transition-colors disabled:opacity-50 ${
                     hasActiveHold
-                      ? 'bg-[#1054AE]/15 border-[#1054AE] text-[#F2F7FF]'
-                      : 'bg-[#1054AE] hover:bg-[#0C55C0] border-[#1054AE]/40 text-white'
+                      ? 'border-[#1054AE] text-[#F2F7FF]'
+                      : 'hover:bg-[#0C55C0] border-[#1054AE]/40 text-white'
                   }`}
                 >
                   {actionBusy === 'on_my_way' ? (
@@ -621,13 +622,13 @@ function PersonalStatus({ router, id }) {
                     <Navigation className="w-4 h-4" />
                   )}
                   <span>{entry.arrival_extension_used ? 'Extension Used' : 'On My Way (+15m)'}</span>
-                </button>
+                </SatinButton>
 
-                {isCalled && <button
+                {isCalled && <SatinButton variant="secondary"
                   type="button"
                   onClick={handlePassStayOnList}
                   disabled={actionBusy !== ''}
-                  className="py-3 px-3 rounded-xl text-xs font-bold flex flex-col items-center justify-center gap-1.5 border disabled:opacity-50 bg-[#0A1829] hover:bg-[#132A42] border-[#445E77] text-[#F2F7FF]"
+                  className="py-3 px-3 rounded-xl text-xs font-bold flex flex-col items-center justify-center gap-1.5 border disabled:opacity-50 hover:bg-[#132A42] border-[#445E77] text-[#F2F7FF]"
                 >
                   {actionBusy === 'pass' ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -635,51 +636,51 @@ function PersonalStatus({ router, id }) {
                     <SkipForward className="w-4 h-4 text-[#F2F7FF]" />
                   )}
                   <span>Pass / Stay On List</span>
-                </button>}
+                </SatinButton>}
               </div>}
 
               {selfKey && !entry?.checked_in_at && (
-                <button
+                <SatinButton variant="primary"
                   type="button"
                   onClick={handleImHere}
                   disabled={actionBusy !== ''}
-                  className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white text-base font-semibold active:bg-[#07377E] disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="w-full py-3.5 rounded-xl text-white text-base font-semibold active:bg-[#07377E] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {actionBusy === 'arrive' ? <Loader2 className="w-5 h-5 animate-spin" /> : <UserCheck className="w-5 h-5" />}
                   {t(lang, 'imHereCheckIn', "I'm Here - Check In")}
-                </button>
+                </SatinButton>
               )}
 
               {(entry?.player_id || (selfKey && entry?.can_self_leave !== false)) && (!confirmLeave ? (
-                <button
+                <SatinButton variant="secondary"
                   type="button"
                   onClick={() => setConfirmLeave(true)}
                   disabled={actionBusy !== ''}
-                  className="w-full py-3 rounded-xl bg-[#0A1829] border border-red-500/40 text-red-400 text-sm font-semibold active:bg-[#2A0A0A] disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="w-full py-3 rounded-xl border border-red-500/40 text-red-400 text-sm font-semibold active:bg-[#2A0A0A] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   <LogOut className="w-4 h-4" /> {t(lang, 'leaveWaitlist', 'Leave Waitlist')}
-                </button>
+                </SatinButton>
               ) : (
                 <div className="bg-[#0A1829] border border-red-500/50 rounded-xl p-4 space-y-3">
                   <p className="text-sm text-white font-semibold text-center">Remove Yourself From {gameHeader}?</p>
                   <div className="flex gap-2.5">
-                    <button
+                    <SatinButton variant="primary"
                       type="button"
                       onClick={() => setConfirmLeave(false)}
                       disabled={actionBusy !== ''}
-                      className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-[#F2F7FF] text-sm font-semibold active:bg-[#07377E]"
+                      className="flex-1 py-2.5 rounded-lg text-[#F2F7FF] text-sm font-semibold active:bg-[#07377E]"
                     >
                       {t(lang, 'keepMySpot', 'Keep My Spot')}
-                    </button>
-                    <button
+                    </SatinButton>
+                    <SatinButton variant="danger"
                       type="button"
                       onClick={handleLeaveWaitlist}
                       disabled={actionBusy === 'leave'}
-                      className="flex-1 py-2.5 rounded-lg bg-[#2A0A0A] border border-red-500/60 text-red-400 text-sm font-semibold active:bg-red-950 disabled:opacity-50 flex items-center justify-center gap-1.5"
+                      className="flex-1 py-2.5 rounded-lg border border-red-500/60 text-red-400 text-sm font-semibold active:bg-red-950 disabled:opacity-50 flex items-center justify-center gap-1.5"
                     >
                       {actionBusy === 'leave' ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
                       {t(lang, 'confirmLeave', 'Confirm Leave')}
-                    </button>
+                    </SatinButton>
                   </div>
                 </div>
               ))}

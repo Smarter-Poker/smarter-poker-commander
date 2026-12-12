@@ -1915,7 +1915,7 @@ test.describe('shared Smarter.Poker header', () => {
 
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 900 });
-      for (const path of ['/commander/cashier', '/commander/waitlist/desk', '/commander/reports/daily-summary', '/commander/displays/tables?preview=1']) {
+      for (const path of ['/commander/cashier', '/commander/waitlist/desk', '/commander/reports/daily-summary', '/commander/displays']) {
         await page.goto(path, { waitUntil: 'domcontentloaded' });
         await expect(header).toHaveCount(1);
         await expect(header.getByRole('button', { name: 'Open Menu', exact: true })).toBeVisible();
@@ -1929,8 +1929,8 @@ test.describe('shared Smarter.Poker header', () => {
         await drawer.locator('.cmd-menu-close, .standalone-approved-menu__close').click();
         await expect(drawer).toBeHidden();
       }
-      for (const path of ['/commander/kiosk?lock=1', '/commander/displays/cashier-customer?venue_id=990001']) {
-        await page.goto(path);
+      for (const path of ['/commander/kiosk?lock=1', '/commander/check-in/example', '/commander/waitlist/status/example', '/commander/tournaments/example/public']) {
+        await page.goto(path, { waitUntil: 'domcontentloaded' });
         await expect(header).toHaveCount(1);
         await expect(header).toHaveAttribute('data-public-commander-header', '');
         await expect(header.getByRole('img', { name: 'Smarter.Poker', exact: true })).toBeVisible();
@@ -1938,8 +1938,14 @@ test.describe('shared Smarter.Poker header', () => {
         await expect(header.getByRole('link')).toHaveCount(0);
       }
     }
-    await page.goto('/commander/tournaments/example/clock-display?preview=1');
-    await expect(header).toHaveCount(0);
+    for (const path of [
+      '/commander/displays/cashier-customer?venue_id=990001',
+      '/commander/displays/tables?preview=1',
+      '/commander/tournaments/example/clock-display?preview=1',
+    ]) {
+      await page.goto(path, { waitUntil: 'domcontentloaded' });
+      await expect(header).toHaveCount(0);
+    }
   });
 
   test('initial staff loading screens render the shared header before hydration', async ({ request }) => {
@@ -1957,23 +1963,20 @@ test.describe('shared Smarter.Poker header', () => {
     }
   });
 
-  test('direct player and TV routes use one branding-only header', async ({ page, dashboard }) => {
+  test('display and TV routes never render the global header', async ({ page, dashboard }) => {
     test.setTimeout(120_000);
     await dashboard.open();
-    const routes = [
-      'lobby', 'check-in/example', 'waitlist/status/example', 'player/1', 'tablet/1', 'dealer/1',
-      'tournaments/example/public', 'tournaments/example/clock-display', 'tournaments/example/seating-display',
+    const displayRoutes = [
+      'lobby', 'player/1', 'tablet/1', 'dealer/1',
+      'tournaments/example/clock-display', 'tournaments/example/seating-display',
       'tournaments/example/structure-display',
-      ...['announcements', 'combined', 'dealers', 'leaderboard', 'promotions', 'tables', 'waitlist'].map(name => `displays/${name}`),
+      ...['announcements', 'cashier-customer', 'combined', 'dealers', 'embed', 'floor-wallboard', 'leaderboard', 'promotions', 'stream-overlay', 'tables', 'waitlist'].map(name => `displays/${name}`),
     ];
-    for (const route of routes) {
+    for (const route of displayRoutes) {
       await test.step(route, async () => {
         await page.goto(`/commander/${route}?venue_id=990001`, { waitUntil: 'domcontentloaded' });
-        const header = page.locator('[data-artwork="approved-global-header"]');
-        await expect(header).toHaveCount(1);
-        await expect(header).toHaveAttribute('data-public-commander-header', '');
-        await expect(header.getByRole('img', { name: 'Smarter.Poker', exact: true })).toBeVisible();
-        await expect(header.locator('a, button, img')).toHaveCount(0);
+        await expect(page.locator('[data-artwork="approved-global-header"]')).toHaveCount(0);
+        await expect(page.locator('[data-public-commander-header]')).toHaveCount(0);
       });
     }
   });
@@ -2024,7 +2027,8 @@ test('cashier customer display ignores snapshots and clears from other clubs', a
     expect(fullscreen!.x + fullscreen!.width).toBeLessThanOrEqual(width);
     expect(fullscreen!.width).toBeGreaterThanOrEqual(44);
     if (width < 640) expect(status!.y).toBeGreaterThanOrEqual(title!.y + title!.height);
-    await expect(page.locator('[data-public-commander-header]')).toHaveCount(1);
+    await expect(page.locator('[data-artwork="approved-global-header"]')).toHaveCount(0);
+    await expect(page.locator('[data-public-commander-header]')).toHaveCount(0);
     await expect(page.getByText('Please Verify Your Receipt Before Leaving The Cage')).toBeInViewport();
   }
   async function broadcast(snapshot: object) {
@@ -2509,7 +2513,7 @@ test('the Promotions & Displays artwork shows all four screens on the card and t
   for (const title of screenTitles) await expect(dialog.locator(`[data-wall-screen="${title}"]`)).toBeVisible();
 });
 
-test('display tools open staff navigation while the direct TV screens keep clean branding', async ({ page, dashboard }) => {
+test('display tools open headerless preview controls and direct TV screens stay clean', async ({ page, dashboard }) => {
   await dashboard.open('/commander/dashboard?card=displays');
   for (const [name, slug, query] of [
     ['Display: Announcements', 'announcements', 'manage=1'],
@@ -2521,10 +2525,15 @@ test('display tools open staff navigation while the direct TV screens keep clean
     const path = '/commander/displays/' + slug;
     await page.getByRole('dialog', { name: 'Promotions & Displays' }).getByRole('button', { name, exact: true }).click();
     await expect(page).toHaveURL(url => url.pathname === path && url.search === '?' + query);
-    await expect(page.getByRole('button', { name: 'Open Menu', exact: true })).toBeVisible();
-    await page.goto(path);
-    await expect(page.locator('[data-public-commander-header]')).toBeVisible();
+    await expect(page.locator('[data-artwork="approved-global-header"]')).toHaveCount(0);
+    await expect(page.locator('[data-public-commander-header]')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Open Menu', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Back', exact: true })).toBeVisible();
+    await page.goto(path);
+    await expect(page.locator('[data-artwork="approved-global-header"]')).toHaveCount(0);
+    await expect(page.locator('[data-public-commander-header]')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Open Menu', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Back', exact: true })).toHaveCount(0);
     await dashboard.open('/commander/dashboard?card=displays');
   }
 });

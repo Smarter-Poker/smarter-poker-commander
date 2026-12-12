@@ -1,12 +1,14 @@
 /**
- * Thermal Receipt Encoder & Direct Hardware Print Bridge (WebUSB + WebSerial)
+ * Thermal Receipt Encoder & Direct Hardware Print Bridge (Router LAN + WebUSB + WebSerial)
  *
  * Zero-dependency 80mm thermal receipt engine supporting:
+ *  - Star Micronics TSP100III LAN / Wi-Fi (TSP143IIILAN / TSP143IIIW) over router
+ *    TCP port 9100 via Club Commander Desktop in native Star Graphic Mode
  *  - Star Micronics TSP100III / TSP143IIIU (USB VID 0x0519) via WebUSB in native
  *    Star Graphic Mode (576-dot / 72-byte raster stream with partial cut)
- *  - Standard ESC/POS USB (Printer Class 7, Epson, Bixolon, Citizen, Generic POS)
- *    and WebSerial thermal printers
- *  - Automatic silent reconnect of previously authorized USB/Serial printers
+ *  - Standard ESC/POS LAN (TCP 9100), USB (Printer Class 7, Epson, Bixolon, Citizen,
+ *    Generic POS), and WebSerial thermal printers
+ *  - Automatic silent discovery & reconnect of router/USB/Serial printers
  *  - Auto-Print enabled by default as the Club Commander receipt standard
  */
 
@@ -15,6 +17,7 @@ import QRCode from 'qrcode';
 export const SILENT_AUTOPRINT_KEY = 'commander_silent_autoprint';
 export const PRINTER_PROTOCOL_KEY = 'commander_thermal_printer_protocol';
 export const PRINTER_INFO_KEY = 'commander_thermal_printer_info';
+export const LAN_PRINTER_STORAGE_KEY = 'commander_lan_printer_config';
 
 export const STAR_VENDOR_ID = 0x0519;
 export const STAR_TSP100III_PRODUCT_IDS = [0x0003, 0x0001, 0x0002, 0x000b, 0x0017, 0x0023, 0x0033];
@@ -53,12 +56,123 @@ const USB_CHUNK_SIZE = 4096;
 
 let _connectedPort = null;
 let _connectedUsb = null; // { device, interfaceNumber, endpointNumber, info }
+let _connectedLan = null; // { host, port, info }
 let _connectedInfo = null;
 let _reconnectPromise = null;
+let _lanAutoDiscoveryTried = false;
 let _writeQueue = Promise.resolve();
 let _usbListenersBound = false;
 const _listeners = new Set();
 const _escposPayloads = new WeakMap();
+
+function getDesktopLanBridge() {
+  if (typeof window === 'undefined') return null;
+  const bridge = window.clubCommanderLanPrinter || window.clubCommanderDesktop?.lanPrinter || null;
+  if (
+    bridge &&
+    typeof bridge.discover === 'function' &&
+    typeof bridge.probe === 'function' &&
+    typeof bridge.printRaw === 'function'
+  ) {
+    return bridge;
+  }
+  return null;
+}
+
+/**
+ * Returns true when running inside Club Commander Desktop with the origin-gated
+ * local-network (TCP port 9100) thermal printer bridge available.
+ */
+export function isDesktopLanPrintingAvailable() {
+  return Boolean(getDesktopLanBridge());
+}
+
+/**
+ * Read the saved router/LAN thermal printer configuration from localStorage.
+ */
+export function getSavedLanPrinter() {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(LAN_PRINTER_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.host !== 'string' || !parsed.host.trim()) return null;
+    const port = Number(parsed.port) || 9100;
+    return {
+      host: parsed.host.trim(),
+      port: Number.isInteger(port) && port >= 9100 && port <= 9109 ? port : 9100,
+      name: typeof parsed.name === 'string' ? parsed.name : `LAN Thermal Printer (${parsed.host.trim()})`,
+      manufacturer: typeof parsed.manufacturer === 'string' ? parsed.manufacturer : 'LAN',
+      model: typeof parsed.model === 'string' ? parsed.model : 'TCP 9100',
+      protocol: parsed.protocol === 'star-graphic' ? 'star-graphic' : 'escpos',
+      isStarTsp100: Boolean(parsed.isStarTsp100),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveLanPrinterConfig(info) {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    if (info && info.host) {
+      window.localStorage.setItem(LAN_PRINTER_STORAGE_KEY, JSON.stringify({
+        host: info.host,
+        port: info.port || 9100,
+        name: info.name,
+        manufacturer: info.manufacturer,
+        model: info.model || info.productName || '',
+        protocol: info.protocol,
+        isStarTsp100: Boolean(info.isStarTsp100),
+      }));
+    } else {
+      window.localStorage.removeItem(LAN_PRINTER_STORAGE_KEY);
+    }
+  } catch { /* ignore storage errors */ }
+}
+
+/**
+ * Remove any saved router/LAN printer IP from localStorage.
+ */
+export function clearSavedLanPrinter() {
+  saveLanPrinterConfig(null);
+}
+
+function normalizeLanPrinterInfo(descriptor = {}, host, port = 9100, explicitProtocol) {
+  const safeHost = String(host || descriptor?.host || '').trim();
+  const numericPort = Number(port ?? descriptor?.port);
+  const safePort = Number.isInteger(numericPort) && numericPort >= 9100 && numericPort <= 9109 ? numericPort : 9100;
+  const rawName = String(descriptor?.name || descriptor?.productName || '').trim();
+  const rawModel = String(descriptor?.model || '').trim();
+  const rawManufacturer = String(descriptor?.manufacturer || '').trim();
+  const combined = `${rawName} ${rawModel} ${rawManufacturer}`;
+  const isStarTsp100 = Boolean(
+    descriptor?.isStarTsp100 ||
+    /TSP\s*100|TSP\s*143|Star\s*Micronics|StarPRNT/i.test(combined)
+  );
+  const override = getPrinterProtocolOverride();
+  let protocol = (isStarTsp100 || descriptor?.protocol === 'star-graphic') ? 'star-graphic' : 'escpos';
+  if (explicitProtocol === 'star-graphic' || explicitProtocol === 'escpos') {
+    protocol = explicitProtocol;
+  }
+  if (override === 'star-graphic' || override === 'escpos') {
+    protocol = override;
+  }
+  return {
+    name: rawName || (isStarTsp100 ? 'Star TSP100III (LAN)' : `LAN Thermal Printer (${safeHost})`),
+    manufacturer: rawManufacturer || (isStarTsp100 ? 'Star Micronics' : 'LAN'),
+    productName: rawModel || rawName || `TCP ${safePort}`,
+    model: rawModel || `TCP ${safePort}`,
+    vendorId: null,
+    productId: null,
+    host: safeHost,
+    port: safePort,
+    isStarTsp100,
+    isThermalReceiptPrinter: descriptor?.isThermalReceiptPrinter !== false,
+    transport: 'lan',
+    protocol,
+  };
+}
 
 /* ─── ASCII & Formatting Helpers ────────────────────────────────────────── */
 
@@ -169,6 +283,9 @@ function savePrinterInfo(info) {
         productName: info.productName,
         vendorId: info.vendorId ?? null,
         productId: info.productId ?? null,
+        host: info.host ?? null,
+        port: info.port ?? null,
+        isStarTsp100: Boolean(info.isStarTsp100),
         transport: info.transport,
         protocol: info.protocol,
       }));
@@ -273,9 +390,16 @@ export function setPrinterProtocolOverride(mode) {
     } catch { /* ignore */ }
   }
   if (_connectedInfo) {
-    const refreshed = identifyThermalPrinter(_connectedInfo, _connectedInfo.transport);
-    _connectedInfo = { ..._connectedInfo, protocol: refreshed.protocol };
-    if (_connectedUsb) _connectedUsb.info = _connectedInfo;
+    if (_connectedInfo.transport === 'lan' && _connectedLan) {
+      const refreshedLan = normalizeLanPrinterInfo(_connectedInfo, _connectedLan.host, _connectedLan.port);
+      _connectedInfo = refreshedLan;
+      _connectedLan.info = refreshedLan;
+      saveLanPrinterConfig(refreshedLan);
+    } else {
+      const refreshed = identifyThermalPrinter(_connectedInfo, _connectedInfo.transport);
+      _connectedInfo = { ..._connectedInfo, protocol: refreshed.protocol };
+      if (_connectedUsb) _connectedUsb.info = _connectedInfo;
+    }
     savePrinterInfo(_connectedInfo);
     notifyListeners();
   }
@@ -893,10 +1017,14 @@ function extractFallbackReceiptFromEscPos(bytes) {
 /* ─── Support & Preferences (Auto-Print Standard = ON) ──────────────────── */
 
 /**
- * Returns true if the current browser exposes WebUSB or WebSerial.
+ * Returns true if the current environment supports direct thermal printing via
+ * Club Commander Desktop router/LAN TCP 9100, WebUSB, or WebSerial.
  */
 export function isDirectPrintSupported() {
-  return typeof navigator !== 'undefined' && Boolean(navigator.usb || navigator.serial);
+  return Boolean(
+    isDesktopLanPrintingAvailable() ||
+    (typeof navigator !== 'undefined' && (navigator.usb || navigator.serial))
+  );
 }
 
 /**
@@ -933,9 +1061,12 @@ export function setSilentAutoPrintEnabled(enabled) {
 }
 
 /**
- * Returns true when a WebUSB or WebSerial thermal printer is currently connected.
+ * Returns true when a Router/LAN, WebUSB, or WebSerial thermal printer is connected.
  */
 export function isThermalPrinterConnected() {
+  if (_connectedLan && _connectedLan.host && isDesktopLanPrintingAvailable()) {
+    return true;
+  }
   if (_connectedUsb && _connectedUsb.device && _connectedUsb.device.opened) {
     return true;
   }
@@ -1059,6 +1190,7 @@ async function openUsbDevice(device) {
     info,
   };
   _connectedPort = null;
+  _connectedLan = null;
   _connectedInfo = info;
   savePrinterInfo(info);
   notifyListeners();
@@ -1074,15 +1206,140 @@ async function openUsbDevice(device) {
 
 /* ─── Connect / Auto-Reconnect / Disconnect ─────────────────────────────── */
 
+function activateLanPrinter(info) {
+  _connectedLan = { host: info.host, port: info.port, info };
+  _connectedUsb = null;
+  _connectedPort = null;
+  _connectedInfo = info;
+  saveLanPrinterConfig(info);
+  savePrinterInfo(info);
+  notifyListeners();
+  return {
+    connected: true,
+    transport: 'lan',
+    protocol: info.protocol,
+    host: info.host,
+    port: info.port,
+    printer: info,
+  };
+}
+
 /**
- * Disconnect and release any active WebUSB or WebSerial printer handle.
+ * Scan the local router / LAN subnets on TCP port 9100 via Club Commander Desktop
+ * to discover Star TSP100III (TSP143IIILAN / TSP143IIIW) and ESC/POS LAN printers.
  */
-export async function disconnectThermalPrinter() {
+export async function discoverLanPrinters() {
+  const bridge = getDesktopLanBridge();
+  if (!bridge) {
+    return {
+      ok: false,
+      printers: [],
+      scannedSubnets: [],
+      error: 'Router Printer Discovery Requires Club Commander Desktop.',
+    };
+  }
+  try {
+    const res = await bridge.discover();
+    const rawList = Array.isArray(res?.printers) ? res.printers : [];
+    const printers = rawList
+      .filter((p) => p && typeof p.host === 'string' && p.host.trim())
+      .map((p) => normalizeLanPrinterInfo(p, p.host, p.port));
+    return {
+      ok: res?.ok !== false,
+      printers,
+      scannedSubnets: Array.isArray(res?.scannedSubnets) ? res.scannedSubnets : [],
+      durationMs: Number(res?.durationMs) || 0,
+      error: res?.error,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      printers: [],
+      scannedSubnets: [],
+      error: err?.message || 'Could Not Scan Router For LAN Printers.',
+    };
+  }
+}
+
+/**
+ * Connect to a router / LAN thermal receipt printer by private IPv4 address and
+ * TCP port (9100-9109, default 9100) via Club Commander Desktop.
+ *
+ * @param {{ host: string, port?: number, protocol?: 'star-graphic'|'escpos', name?: string }} params
+ */
+export async function connectLanPrinter(params = {}) {
+  const bridge = getDesktopLanBridge();
+  if (!bridge) {
+    return {
+      connected: false,
+      error: 'Router / LAN Direct Printing Requires Club Commander Desktop.',
+    };
+  }
+  const host = String(params?.host || '').trim();
+  if (!host) {
+    return {
+      connected: false,
+      error: 'Enter The Printer IP Address On Your Router (Example: 192.168.1.50).',
+    };
+  }
+  const numericPort = params?.port === undefined || params?.port === null || params?.port === ''
+    ? 9100
+    : Number(params.port);
+  if (!Number.isInteger(numericPort) || numericPort < 9100 || numericPort > 9109) {
+    return {
+      connected: false,
+      error: 'Printer Port Must Be Between 9100 And 9109.',
+    };
+  }
+
+  try {
+    const probe = await bridge.probe(host, numericPort);
+    if (!probe?.ok || !probe?.reachable) {
+      return {
+        connected: false,
+        error: probe?.error || `Could Not Reach Printer At ${host}:${numericPort}.`,
+      };
+    }
+    const baseDescriptor = probe.printer && typeof probe.printer === 'object'
+      ? probe.printer
+      : { name: params?.name, protocol: params?.protocol };
+    const info = normalizeLanPrinterInfo(
+      {
+        ...baseDescriptor,
+        name: baseDescriptor.name || params?.name,
+      },
+      host,
+      numericPort,
+      params?.protocol
+    );
+    return activateLanPrinter(info);
+  } catch (err) {
+    return {
+      connected: false,
+      error: err?.message || `Could Not Connect To LAN Printer At ${host}:${numericPort}.`,
+    };
+  }
+}
+
+/**
+ * Disconnect and release any active Router/LAN, WebUSB, or WebSerial printer handle.
+ * Pass `{ forgetLan: true }` to clear the saved LAN printer IP so silent auto-reconnect
+ * does not immediately re-attach it.
+ */
+export async function disconnectThermalPrinter(options = {}) {
   const usb = _connectedUsb;
   const port = _connectedPort;
+  _connectedLan = null;
   _connectedUsb = null;
   _connectedPort = null;
   _connectedInfo = null;
+  _reconnectPromise = null;
+  if (options && options.forgetLan) {
+    clearSavedLanPrinter();
+    _lanAutoDiscoveryTried = true;
+  } else {
+    _lanAutoDiscoveryTried = false;
+  }
 
   if (usb?.device) {
     try {
@@ -1123,8 +1380,32 @@ export async function tryReconnectThermalPrinter() {
   }
   if (_reconnectPromise) return _reconnectPromise;
 
-  _reconnectPromise = (async () => {
+  const run = (async () => {
     try {
+      // 0. Check saved or router-discovered LAN Star TSP100III via Club Commander Desktop
+      if (isDesktopLanPrintingAvailable()) {
+        const savedLan = getSavedLanPrinter();
+        if (savedLan?.host) {
+          const lanRes = await connectLanPrinter({
+            host: savedLan.host,
+            port: savedLan.port,
+            protocol: savedLan.protocol,
+            name: savedLan.name,
+          });
+          if (lanRes.connected) return lanRes;
+        }
+        if (!_lanAutoDiscoveryTried) {
+          _lanAutoDiscoveryTried = true;
+          const scan = await discoverLanPrinters();
+          const starLan = Array.isArray(scan?.printers)
+            ? scan.printers.find((p) => p.isStarTsp100 && p.isThermalReceiptPrinter !== false)
+            : null;
+          if (starLan) {
+            return activateLanPrinter(starLan);
+          }
+        }
+      }
+
       // 1. Check previously authorized WebUSB printers (Star TSP100III prioritized)
       if (typeof navigator !== 'undefined' && navigator.usb && typeof navigator.usb.getDevices === 'function') {
         const devices = await navigator.usb.getDevices();
@@ -1172,6 +1453,7 @@ export async function tryReconnectThermalPrinter() {
             const info = identifyThermalPrinter(rawInfo, 'serial');
             _connectedPort = port;
             _connectedUsb = null;
+            _connectedLan = null;
             _connectedInfo = info;
             savePrinterInfo(info);
             notifyListeners();
@@ -1182,12 +1464,15 @@ export async function tryReconnectThermalPrinter() {
       return { connected: false };
     } catch {
       return { connected: false };
-    } finally {
-      _reconnectPromise = null;
     }
   })();
 
-  return _reconnectPromise;
+  _reconnectPromise = run;
+  run.finally(() => {
+    if (_reconnectPromise === run) _reconnectPromise = null;
+  });
+
+  return run;
 }
 
 /**
@@ -1271,6 +1556,7 @@ export async function connectThermalPrinter(options = {}) {
     const info = identifyThermalPrinter(rawInfo, 'serial');
     _connectedPort = port;
     _connectedUsb = null;
+    _connectedLan = null;
     _connectedInfo = info;
     savePrinterInfo(info);
     notifyListeners();
@@ -1296,6 +1582,18 @@ export async function connectThermalPrinter(options = {}) {
 /* ─── Direct Print Execution (Star Graphic Mode + ESC/POS) ──────────────── */
 
 async function writeBytesToConnectedPrinter(bytes) {
+  if (_connectedLan && _connectedLan.host) {
+    const bridge = getDesktopLanBridge();
+    if (!bridge) {
+      throw new Error('Desktop LAN Printer Bridge Unavailable.');
+    }
+    const res = await bridge.printRaw(_connectedLan.host, _connectedLan.port, bytes);
+    if (!res || !res.ok || !res.printed) {
+      throw new Error(res?.error || `LAN Print Failed (${_connectedLan.host}:${_connectedLan.port}).`);
+    }
+    return { bytesWritten: Number(res.bytesWritten) || bytes.length, transport: 'lan' };
+  }
+
   if (_connectedUsb && _connectedUsb.device && _connectedUsb.device.opened) {
     const { device, endpointNumber } = _connectedUsb;
     for (let offset = 0; offset < bytes.length; offset += USB_CHUNK_SIZE) {
@@ -1344,7 +1642,10 @@ export async function printEscPosReceipt(receipt) {
     return { printed: false, fallback: true };
   }
 
-  const info = _connectedInfo || { protocol: 'escpos', transport: _connectedUsb ? 'usb' : 'serial' };
+  const info = _connectedInfo || {
+    protocol: 'escpos',
+    transport: _connectedLan ? 'lan' : (_connectedUsb ? 'usb' : 'serial'),
+  };
   let bytes;
 
   if (info.protocol === 'star-graphic') {
@@ -1375,6 +1676,7 @@ export async function printEscPosReceipt(receipt) {
       printer: info,
     };
   } catch (err) {
+    _connectedLan = null;
     _connectedUsb = null;
     _connectedPort = null;
     _connectedInfo = null;

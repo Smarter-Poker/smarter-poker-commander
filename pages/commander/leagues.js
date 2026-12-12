@@ -25,6 +25,7 @@ import { formatDateKey, isDateKey } from '../../src/lib/commander/businessDate';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { parseVenueLocalStart } from '../../src/lib/commander/tournamentSchedule';
 import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const STATUS_COLORS = {
   active: { bg: 'bg-[#1054AE]/10', text: 'text-[#F2F7FF]' },
@@ -671,24 +672,24 @@ export default function LeaguesAndFreerollsManagement() {
             steps={LEAGUE_STEPS}
           >
             <div className="flex flex-1 gap-1 p-1 bg-[#0D192E] rounded-xl" data-tour="lg-tabs">
-              <button
+              <SatinButton variant={activeTab === 'leagues' ? 'primary' : 'secondary'}
                 onClick={() => setActiveTab('leagues')}
                 className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-all ${activeTab === 'leagues'
-                  ? 'bg-[#0C55C0] text-white shadow-lg shadow-[#1054AE]/20'
+                  ? 'text-white shadow-lg shadow-[#1054AE]/20'
                   : 'text-[#9FB3C8] hover:text-white hover:bg-[#132240]'
                   }`}
               >
                 <Trophy className="w-4 h-4" /> Leagues
-              </button>
-              <button
+              </SatinButton>
+              <SatinButton variant={activeTab === 'freerolls' ? 'primary' : 'secondary'}
                 onClick={() => setActiveTab('freerolls')}
                 className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-all ${activeTab === 'freerolls'
-                  ? 'bg-[#0C55C0] text-white shadow-lg shadow-[#1054AE]/20'
+                  ? 'text-white shadow-lg shadow-[#1054AE]/20'
                   : 'text-[#9FB3C8] hover:text-white hover:bg-[#132240]'
                   }`}
               >
                 <Gift className="w-4 h-4" /> Free Rolls
-              </button>
+              </SatinButton>
             </div>
           </PageBar>
 
@@ -871,28 +872,28 @@ export default function LeaguesAndFreerollsManagement() {
 
                             <div className="flex items-center justify-between gap-2 mt-3 flex-wrap">
                               <div className="flex items-center gap-2">
-                                <button
+                                <SatinButton variant="secondary"
                                   onClick={() => openEditLeagueForm(league)}
-                                  className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
+                                  className="px-3 py-1.5 rounded-lg hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
                                 >
                                   <Edit2 className="w-3.5 h-3.5" /> Edit League
-                                </button>
+                                </SatinButton>
                                 {league.status === 'active' && (
-                                  <button
+                                  <SatinButton variant="secondary"
                                     onClick={() => handleCloseLeague(league)}
-                                    className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold"
+                                    className="px-3 py-1.5 rounded-lg hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold"
                                   >
                                     Complete Season
-                                  </button>
+                                  </SatinButton>
                                 )}
                               </div>
-                              <button
+                              <SatinButton variant="secondary"
                                 onClick={() => exportLeagueStandingsCsv(league, leagueStandings)}
                                 disabled={standingsLoadingId === league.id || standingsError?.leagueId === league.id}
-                                className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                                className="px-3 py-1.5 rounded-lg hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
                               >
                                 <Download className="w-3.5 h-3.5" /> Export CSV
-                              </button>
+                              </SatinButton>
                             </div>
 
                             {standingsLoadingId === league.id ? (
@@ -942,30 +943,30 @@ export default function LeaguesAndFreerollsManagement() {
               )}
 
               <div className="grid grid-cols-3 gap-3" data-tour="lg-stats">
-                <button
+                <SatinButton variant={freerollFilter === 'active' ? 'primary' : 'secondary'}
                   onClick={() => setFreerollFilter(freerollFilter === 'active' ? null : 'active')}
-                  className={`cmd-panel p-3 text-center transition-all cursor-pointer hover:bg-[#132240] ${freerollFilter === 'active' ? 'ring-2 ring-[#1054AE] bg-[#0C55C0]/10' : ''}`}
+                  className={`cmd-panel p-3 text-center transition-all cursor-pointer hover:bg-[#132240] ${freerollFilter === 'active' ? 'ring-2 ring-[#1054AE]' : ''}`}
                 >
                   <Gift className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
                   <p className="text-2xl font-bold text-white">{freerolls.filter(f => ['qualifying', 'running'].includes(f.status)).length}</p>
                   <p className="text-xs text-[#9FB3C8] font-semibold uppercase">Active</p>
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant={freerollFilter === 'qualified' ? 'primary' : 'secondary'}
                   onClick={() => setFreerollFilter(freerollFilter === 'qualified' ? null : 'qualified')}
-                  className={`cmd-panel p-3 text-center transition-all cursor-pointer hover:bg-[#132240] ${freerollFilter === 'qualified' ? 'ring-2 ring-[#1054AE] bg-[#1054AE]/10' : ''}`}
+                  className={`cmd-panel p-3 text-center transition-all cursor-pointer hover:bg-[#132240] ${freerollFilter === 'qualified' ? 'ring-2 ring-[#1054AE]' : ''}`}
                 >
                   <Users className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
                   <p className="text-2xl font-bold text-white">{freerolls.reduce((s, f) => s + (f.qualified_count || 0), 0)}</p>
                   <p className="text-xs text-[#9FB3C8] font-semibold uppercase">Qualified</p>
-                </button>
-                <button
+                </SatinButton>
+                <SatinButton variant={freerollFilter === 'upcoming' ? 'primary' : 'secondary'}
                   onClick={() => setFreerollFilter(freerollFilter === 'upcoming' ? null : 'upcoming')}
-                  className={`cmd-panel p-3 text-center transition-all cursor-pointer hover:bg-[#132240] ${freerollFilter === 'upcoming' ? 'ring-2 ring-[#1054AE] bg-[#0C55C0]/10' : ''}`}
+                  className={`cmd-panel p-3 text-center transition-all cursor-pointer hover:bg-[#132240] ${freerollFilter === 'upcoming' ? 'ring-2 ring-[#1054AE]' : ''}`}
                 >
                   <Calendar className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
                   <p className="text-2xl font-bold text-white">{freerolls.filter(f => f.status === 'upcoming').length}</p>
                   <p className="text-xs text-[#9FB3C8] font-semibold uppercase">Upcoming</p>
-                </button>
+                </SatinButton>
               </div>
 
               {freerollFilter && (
@@ -976,14 +977,14 @@ export default function LeaguesAndFreerollsManagement() {
               )}
 
               <div className="flex justify-end">
-                <button
+                <SatinButton variant="primary"
                   onClick={() => setShowCreateFreeroll(!showCreateFreeroll)}
                   disabled={freerollsDisabled}
                   data-tour="lg-create"
-                  className="flex items-center gap-2 px-4 py-2 bg-[#0C55C0] text-white font-semibold rounded-lg hover:bg-[#1565D0] transition-colors disabled:opacity-40"
+                  className="flex items-center gap-2 px-4 py-2 text-white font-semibold rounded-lg hover:bg-[#1565D0] transition-colors disabled:opacity-40"
                 >
                   <Plus className="w-4 h-4" /> New Free Roll
-                </button>
+                </SatinButton>
               </div>
 
               {showCreateFreeroll && !freerollsDisabled && (
@@ -1111,13 +1112,13 @@ export default function LeaguesAndFreerollsManagement() {
                     >
                       Cancel
                     </button>
-                    <button
+                    <SatinButton variant="primary"
                       onClick={handleCreateFreeroll}
                       disabled={freerollSubmitting}
-                      className="flex-[2] py-2.5 bg-[#0C55C0] text-white rounded-lg font-semibold flex items-center justify-center gap-2 disabled:opacity-50 hover:bg-[#1565D0] transition-colors"
+                      className="flex-[2] py-2.5 text-white rounded-lg font-semibold flex items-center justify-center gap-2 disabled:opacity-50 hover:bg-[#1565D0] transition-colors"
                     >
                       {freerollSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />} Create Free Roll
-                    </button>
+                    </SatinButton>
                   </div>
                 </div>
               )}
@@ -1226,32 +1227,32 @@ export default function LeaguesAndFreerollsManagement() {
                                   </p>
                                   <div className="flex items-center gap-2 flex-wrap">
                                     {fr.qualification_type === 'cash_hours' && (
-                                      <button
+                                      <SatinButton variant="primary"
                                         onClick={() => handleSyncQualifications(fr.id)}
                                         disabled={syncingFreeroll === fr.id}
-                                        className="flex items-center gap-1 px-3 py-1.5 bg-[#0C55C0]/10 text-[#F2F7FF] text-xs font-semibold rounded-lg hover:bg-[#0C55C0]/20 transition-colors disabled:opacity-50"
+                                        className="flex items-center gap-1 px-3 py-1.5 text-[#F2F7FF] text-xs font-semibold rounded-lg hover:bg-[#0C55C0]/20 transition-colors disabled:opacity-50"
                                       >
                                         <RefreshCw className={`w-3.5 h-3.5 ${syncingFreeroll === fr.id ? 'animate-spin' : ''}`} />
                                         {syncingFreeroll === fr.id ? 'Refreshing...' : 'Refresh Qualifications'}
-                                      </button>
+                                      </SatinButton>
                                     )}
-                                    <button
+                                    <SatinButton variant="secondary"
                                       onClick={() => exportFreerollQualifiersCsv(fr, frQuals)}
-                                      className="flex items-center gap-1 px-3 py-1.5 bg-[#132A42] text-[#BDD0E2] text-xs font-semibold rounded-lg hover:bg-[#1B3753]"
+                                      className="flex items-center gap-1 px-3 py-1.5 text-[#BDD0E2] text-xs font-semibold rounded-lg hover:bg-[#1B3753]"
                                     >
                                       <Download className="w-3.5 h-3.5" /> CSV
-                                    </button>
-                                    <button
+                                    </SatinButton>
+                                    <SatinButton variant="primary"
                                       disabled={qualificationRetired}
                                       onClick={() => {
                                         setShowAddPlayer(showAddPlayer === fr.id ? null : fr.id);
                                         setAddPlayerForm({ player_id: null, player_name: '', hours_logged: '', custom_value: '', manually_added: true });
                                         setMemberResults([]);
                                       }}
-                                      className="flex items-center gap-1 px-3 py-1.5 bg-[#0C55C0]/10 text-[#F2F7FF] text-xs font-semibold rounded-lg hover:bg-[#0C55C0]/20 transition-colors disabled:opacity-40"
+                                      className="flex items-center gap-1 px-3 py-1.5 text-[#F2F7FF] text-xs font-semibold rounded-lg hover:bg-[#0C55C0]/20 transition-colors disabled:opacity-40"
                                     >
                                       <UserPlus className="w-3.5 h-3.5" /> Add Player
-                                    </button>
+                                    </SatinButton>
                                   </div>
                                 </div>
 
@@ -1336,12 +1337,12 @@ export default function LeaguesAndFreerollsManagement() {
                                       >
                                         Cancel
                                       </button>
-                                      <button
+                                      <SatinButton variant="primary"
                                         onClick={() => handleAddPlayer(fr.id)}
-                                        className="px-4 py-1.5 text-xs bg-[#0C55C0] text-white font-semibold rounded-lg hover:bg-[#1565D0]"
+                                        className="px-4 py-1.5 text-xs text-white font-semibold rounded-lg hover:bg-[#1565D0]"
                                       >
                                         Add
-                                      </button>
+                                      </SatinButton>
                                     </div>
                                   </div>
                                 )}
