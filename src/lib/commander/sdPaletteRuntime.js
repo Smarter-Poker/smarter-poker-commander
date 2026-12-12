@@ -160,6 +160,28 @@ export function normalizeSdColors(obj, keys) {
   return out;
 }
 
+const COLOR_KEY_RE = /(?:^|_|-)(?:color|accent|bg|background|border|tint|badge)$/i;
+
+/**
+ * Recursively normalise any colour-bearing keys inside arbitrary JSONB payloads
+ * (desk_customization, theme, display config, nested gameTypes) before persistence.
+ */
+export function normalizeSdDeep(value, depth = 0) {
+  if (depth > 8 || value == null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map((item) => normalizeSdDeep(item, depth + 1));
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (typeof v === 'string' && (COLOR_KEY_RE.test(k) || /(?:Color|Bg|Accent)$/.test(k))) {
+      out[k] = normalizeSdColor(v);
+    } else if (v && typeof v === 'object') {
+      out[k] = normalizeSdDeep(v, depth + 1);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 /** Waitlist desk / waitlist TV board customisation (settings.desk_customization). */
 export const DESK_COLOR_KEYS = Object.freeze(['headerColor', 'accentColor', 'bgColor', 'cardBgColor', 'textColor', 'borderColor']);
 /** Tournament clock preset theme (clock_presets.theme). */

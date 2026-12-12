@@ -8,7 +8,7 @@ import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
-import { normalizeSdColors, DESK_COLOR_KEYS } from '../../src/lib/commander/sdPalette';
+import { normalizeSdColors, normalizeSdDeep, DESK_COLOR_KEYS } from '../../src/lib/commander/sdPalette';
 import { isValidTimeZone } from '../../src/lib/commander/businessDate';
 import { clearVenueTimeZoneCache, clearVenueRolloverCache } from '../../src/lib/commander/venueTimeZone';
 import { normalizeDualApprovalThresholds } from '../../src/lib/commander/auditChain';
@@ -766,7 +766,7 @@ export default async function handler(req, res) {
 
           const incomingDeskRaw =
             filtered.desk_customization && typeof filtered.desk_customization === 'object'
-              ? normalizeSdColors(filtered.desk_customization, DESK_COLOR_KEYS)
+              ? normalizeSdDeep(normalizeSdColors(filtered.desk_customization, DESK_COLOR_KEYS))
               : {};
           // Preserve nested tc_config, tax_payer, floor_alerts, and report_presets unless explicitly merged
           const {
