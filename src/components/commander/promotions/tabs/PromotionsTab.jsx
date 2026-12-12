@@ -10,18 +10,21 @@ import {
 import LoadError from '../../shared/LoadError';
 import { SatinButton } from '../../shared/Satin';
 import PromotionCard from '../PromotionCard';
+import { reasonFor } from '../../../../lib/commander/promotionRoles';
 import { TYPE_FILTER_OPTIONS, isPromoActive } from './promotionsShared';
 
 export default function PromotionsTab({ ctx }) {
   const {
-    backupJackpotMap = {}, bulkBusy, bulkDelete, bulkToggle, clearSelection, dragOverId, draggedId,
-    dropInputs, fetchJackpots, filter, filteredPromos, handleAddJackpotDrop, handleCloseJackpot,
-    handleCreateJackpot, handleDelete, handleDragEnd, handleDuplicate, handleEdit, handleMoveOrder,
-    handleToggle, handleViewAwards, jackpotBusy, jackpots, jackpotsError, loading,
-    newJackpotForm, openComplianceSettings, searchQuery, selectAll, selectedIds, selectedVisibleIds, setDragOverId,
-    setDraggedId, setDropInputs, setFilter, setNewJackpotForm, setPayoutJackpot, setSearchQuery,
-    setShowCreateJackpot, setShowCreateModal, setSplashForm, setSplashPromo, setTypeFilter, setUseWizard,
-    showCreateJackpot, toggleSelect, typeFilter,
+    backupJackpotMap = {}, bulkBusy, bulkDelete, bulkToggle, canAddJackpotDrop = true,
+    canCloseJackpot = true, canDeletePromos = true, canEditPromos = true, canManageJackpots = true,
+    canManagePromos = true, canPayoutJackpot = true, canRecordAward = true, clearSelection,
+    dragOverId, draggedId, dropInputs, fetchJackpots, filter, filteredPromos, handleAddJackpotDrop,
+    handleCloseJackpot, handleCreateJackpot, handleDelete, handleDragEnd, handleDuplicate, handleEdit,
+    handleMoveOrder, handleToggle, handleViewAwards, jackpotBusy, jackpots, jackpotsError, loading,
+    newJackpotForm, openComplianceSettings, searchQuery, selectAll, selectedIds, selectedVisibleIds,
+    setDragOverId, setDraggedId, setDropInputs, setFilter, setNewJackpotForm, setPayoutJackpot,
+    setSearchQuery, setShowCreateJackpot, setShowCreateModal, setSplashForm, setSplashPromo,
+    setTypeFilter, setUseWizard, showCreateJackpot, toggleSelect, typeFilter,
   } = ctx;
 
   const describeBackupPool = (backupId) => {
@@ -73,6 +76,8 @@ export default function PromotionsTab({ ctx }) {
               <SatinButton
                 variant="secondary"
                 size="sm"
+                disabled={!canManageJackpots}
+                title={canManageJackpots ? undefined : reasonFor('jackpot.manage')}
                 onClick={() => setShowCreateJackpot(v => !v)}
                 className="min-h-[44px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
               >
@@ -82,7 +87,7 @@ export default function PromotionsTab({ ctx }) {
             </div>
           </div>
 
-          {showCreateJackpot && (
+          {showCreateJackpot && canManageJackpots && (
             <div style={{
               background: '#040D18', border: '1px solid #2A4560', borderRadius: 10,
               padding: 14, marginBottom: 14,
@@ -172,22 +177,26 @@ export default function PromotionsTab({ ctx }) {
                   <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
                     <input
                       type="number"
+                      disabled={jackpotBusy || !canAddJackpotDrop}
                       value={dropInputs[jp.id] || ''}
                       onChange={e => setDropInputs(prev => ({ ...prev, [jp.id]: e.target.value }))}
                       placeholder="Daily Drop $"
                       style={{
                         flex: 1, minHeight: 38, padding: '6px 10px', borderRadius: 8,
                         background: '#0A1829', border: '1px solid #2A4560', color: '#F2F7FF', fontSize: 13,
+                        opacity: !canAddJackpotDrop ? 0.5 : 1,
                       }}
                     />
                     <button
                       type="button"
-                      disabled={jackpotBusy}
+                      disabled={jackpotBusy || !canAddJackpotDrop}
+                      title={canAddJackpotDrop ? undefined : reasonFor('jackpot.drop')}
                       onClick={() => handleAddJackpotDrop(jp)}
                       style={{
                         minHeight: 38, padding: '0 12px', borderRadius: 8,
                         background: '#0C55C0', color: '#fff', border: 'none',
-                        fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                        fontSize: 12, fontWeight: 700, cursor: canAddJackpotDrop ? 'pointer' : 'not-allowed',
+                        opacity: !canAddJackpotDrop ? 0.5 : 1,
                       }}
                     >
                       + Drop
@@ -198,12 +207,15 @@ export default function PromotionsTab({ ctx }) {
                       <button
                         key={preset}
                         type="button"
-                        disabled={jackpotBusy}
+                        disabled={jackpotBusy || !canAddJackpotDrop}
+                        title={canAddJackpotDrop ? undefined : reasonFor('jackpot.drop')}
                         onClick={() => handleAddJackpotDrop(jp, preset)}
                         style={{
                           padding: '5px 10px', borderRadius: 6,
                           background: '#132A42', color: '#F2F7FF',
-                          border: '1px solid #2A4560', fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                          border: '1px solid #2A4560', fontSize: 12, fontWeight: 600,
+                          cursor: canAddJackpotDrop ? 'pointer' : 'not-allowed',
+                          opacity: !canAddJackpotDrop ? 0.5 : 1,
                         }}
                       >
                         +${preset}
@@ -211,11 +223,15 @@ export default function PromotionsTab({ ctx }) {
                     ))}
                     <button
                       type="button"
+                      disabled={jackpotBusy || !canPayoutJackpot}
+                      title={canPayoutJackpot ? undefined : reasonFor('jackpot.payout')}
                       onClick={() => setPayoutJackpot(jp)}
                       style={{
                         marginLeft: 'auto', padding: '5px 12px', borderRadius: 6,
                         background: 'rgba(239,68,68,0.15)', color: '#EF4444',
-                        border: '1px solid rgba(239,68,68,0.4)', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                        border: '1px solid rgba(239,68,68,0.4)', fontSize: 12, fontWeight: 700,
+                        cursor: canPayoutJackpot ? 'pointer' : 'not-allowed',
+                        opacity: !canPayoutJackpot ? 0.5 : 1,
                       }}
                     >
                       Pay Out BBJ
@@ -223,11 +239,14 @@ export default function PromotionsTab({ ctx }) {
                   </div>
                   <button
                     type="button"
-                    disabled={jackpotBusy}
+                    disabled={jackpotBusy || !canCloseJackpot}
+                    title={canCloseJackpot ? undefined : reasonFor('jackpot.close')}
                     onClick={() => handleCloseJackpot(jp)}
                     style={{
                       marginTop: 10, padding: 0, background: 'none', border: 'none',
-                      color: '#9FB3C8', fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                      color: '#9FB3C8', fontSize: 12, fontWeight: 600,
+                      cursor: canCloseJackpot ? 'pointer' : 'not-allowed',
+                      opacity: !canCloseJackpot ? 0.5 : 1,
                       textDecoration: 'underline',
                     }}
                   >
@@ -320,25 +339,28 @@ export default function PromotionsTab({ ctx }) {
             <>
               <button
                 type="button"
-                disabled={bulkBusy}
+                disabled={bulkBusy || !canEditPromos}
+                title={canEditPromos ? undefined : reasonFor('promotion.edit')}
                 onClick={() => bulkToggle(true)}
-                style={{ padding: '7px 12px', borderRadius: 8, background: 'rgba(16, 84, 174,0.15)', color: '#F2F7FF', border: '1px solid rgba(16, 84, 174,0.35)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                style={{ padding: '7px 12px', borderRadius: 8, background: 'rgba(16, 84, 174,0.15)', color: '#F2F7FF', border: '1px solid rgba(16, 84, 174,0.35)', fontSize: 12, fontWeight: 600, cursor: canEditPromos ? 'pointer' : 'not-allowed', opacity: !canEditPromos ? 0.5 : 1 }}
               >
                 Activate Selected
               </button>
               <button
                 type="button"
-                disabled={bulkBusy}
+                disabled={bulkBusy || !canEditPromos}
+                title={canEditPromos ? undefined : reasonFor('promotion.edit')}
                 onClick={() => bulkToggle(false)}
-                style={{ padding: '7px 12px', borderRadius: 8, background: 'rgba(16, 84, 174,0.15)', color: '#F2F7FF', border: '1px solid rgba(16, 84, 174,0.35)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                style={{ padding: '7px 12px', borderRadius: 8, background: 'rgba(16, 84, 174,0.15)', color: '#F2F7FF', border: '1px solid rgba(16, 84, 174,0.35)', fontSize: 12, fontWeight: 600, cursor: canEditPromos ? 'pointer' : 'not-allowed', opacity: !canEditPromos ? 0.5 : 1 }}
               >
                 Pause Selected
               </button>
               <button
                 type="button"
-                disabled={bulkBusy}
+                disabled={bulkBusy || !canDeletePromos}
+                title={canDeletePromos ? undefined : reasonFor('promotion.delete')}
                 onClick={bulkDelete}
-                style={{ padding: '7px 12px', borderRadius: 8, background: 'rgba(239,68,68,0.15)', color: '#EF4444', border: '1px solid rgba(239,68,68,0.35)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                style={{ padding: '7px 12px', borderRadius: 8, background: 'rgba(239,68,68,0.15)', color: '#EF4444', border: '1px solid rgba(239,68,68,0.35)', fontSize: 12, fontWeight: 600, cursor: canDeletePromos ? 'pointer' : 'not-allowed', opacity: !canDeletePromos ? 0.5 : 1 }}
               >
                 <Trash2 size={13} style={{ display: 'inline', verticalAlign: 'middle', marginRight: 4 }} />
                 Delete Selected
@@ -382,11 +404,15 @@ export default function PromotionsTab({ ctx }) {
             )}
             <button
               type="button"
+              disabled={!canManagePromos}
+              title={canManagePromos ? undefined : reasonFor('promotion.create')}
               onClick={() => { setUseWizard(false); setShowCreateModal(true); }}
               style={{
                 padding: '9px 20px', borderRadius: 8,
                 background: '#1054AE', color: '#fff',
-                border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer',
+                border: 'none', fontSize: 13, fontWeight: 600,
+                cursor: canManagePromos ? 'pointer' : 'not-allowed',
+                opacity: !canManagePromos ? 0.5 : 1,
               }}
             >
               Create Promotion
@@ -411,11 +437,11 @@ export default function PromotionsTab({ ctx }) {
                     background: '#0A1829',
                     overflow: 'hidden',
                   }}
-                  draggable
-                  onDragStart={(e) => { setDraggedId(promo.id); e.dataTransfer.effectAllowed = 'move'; }}
-                  onDragOver={(e) => { e.preventDefault(); setDragOverId(promo.id); }}
+                  draggable={canEditPromos}
+                  onDragStart={(e) => { if (!canEditPromos) return; setDraggedId(promo.id); e.dataTransfer.effectAllowed = 'move'; }}
+                  onDragOver={(e) => { if (!canEditPromos) return; e.preventDefault(); setDragOverId(promo.id); }}
                   onDragLeave={() => setDragOverId(null)}
-                  onDrop={(e) => { e.preventDefault(); handleDragEnd(); }}
+                  onDrop={(e) => { if (!canEditPromos) return; e.preventDefault(); handleDragEnd(); }}
                   onDragEnd={() => { setDraggedId(null); setDragOverId(null); }}
                 >
                   {/* Quick Control Strip (Selection, Reorder, Toggle, Splash Pot, Delete) */}
@@ -423,8 +449,11 @@ export default function PromotionsTab({ ctx }) {
                     display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6,
                     padding: '6px 12px', background: '#040D18', borderBottom: '1px solid #2A4560',
                   }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span style={{ cursor: 'grab', color: '#9FB3C8', display: 'inline-flex' }} title="Drag To Reorder">
+                    <div
+                      style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+                      title={canEditPromos ? undefined : reasonFor('promotion.edit')}
+                    >
+                      <span style={{ cursor: canEditPromos ? 'grab' : 'not-allowed', color: '#9FB3C8', display: 'inline-flex', opacity: canEditPromos ? 1 : 0.4 }} title="Drag To Reorder">
                         <GripVertical size={16} />
                       </span>
                       <button
@@ -443,14 +472,15 @@ export default function PromotionsTab({ ctx }) {
                       <button
                         type="button"
                         onClick={() => handleMoveOrder(idx, -1)}
-                        disabled={idx === 0}
+                        disabled={idx === 0 || !canEditPromos}
                         aria-label="Move Promotion Up"
                         title="Show This Promotion Earlier On The TVs"
                         style={{
                           width: 28, height: 28, borderRadius: 6, background: '#132A42',
-                          border: '1px solid #2A4560', color: '#BDD0E2', cursor: 'pointer',
+                          border: '1px solid #2A4560', color: '#BDD0E2',
+                          cursor: (idx === 0 || !canEditPromos) ? 'not-allowed' : 'pointer',
                           display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                          opacity: idx === 0 ? 0.35 : 1,
+                          opacity: (idx === 0 || !canEditPromos) ? 0.35 : 1,
                         }}
                       >
                         <ArrowUp size={13} />
@@ -458,14 +488,15 @@ export default function PromotionsTab({ ctx }) {
                       <button
                         type="button"
                         onClick={() => handleMoveOrder(idx, 1)}
-                        disabled={idx === filteredPromos.length - 1}
+                        disabled={idx === filteredPromos.length - 1 || !canEditPromos}
                         aria-label="Move Promotion Down"
                         title="Show This Promotion Later On The TVs"
                         style={{
                           width: 28, height: 28, borderRadius: 6, background: '#132A42',
-                          border: '1px solid #2A4560', color: '#BDD0E2', cursor: 'pointer',
+                          border: '1px solid #2A4560', color: '#BDD0E2',
+                          cursor: (idx === filteredPromos.length - 1 || !canEditPromos) ? 'not-allowed' : 'pointer',
                           display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                          opacity: idx === filteredPromos.length - 1 ? 0.35 : 1,
+                          opacity: (idx === filteredPromos.length - 1 || !canEditPromos) ? 0.35 : 1,
                         }}
                       >
                         <ArrowDown size={13} />
@@ -476,6 +507,8 @@ export default function PromotionsTab({ ctx }) {
                       {promo.promotion_type === 'splash_pot' && active && (
                         <button
                           type="button"
+                          disabled={!canRecordAward}
+                          title={canRecordAward ? undefined : reasonFor('award.record')}
                           onClick={() => {
                             setSplashPromo(promo);
                             setSplashForm({
@@ -488,7 +521,9 @@ export default function PromotionsTab({ ctx }) {
                             padding: '4px 10px', borderRadius: 6,
                             background: 'rgba(16, 84, 174,0.18)', color: '#F2F7FF',
                             border: '1px solid rgba(16, 84, 174,0.4)',
-                            fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                            fontSize: 12, fontWeight: 700,
+                            cursor: canRecordAward ? 'pointer' : 'not-allowed',
+                            opacity: !canRecordAward ? 0.5 : 1,
                           }}
                         >
                           Splash Pot Now
@@ -496,25 +531,33 @@ export default function PromotionsTab({ ctx }) {
                       )}
                       <button
                         type="button"
+                        disabled={!canEditPromos}
+                        title={canEditPromos ? undefined : reasonFor('promotion.edit')}
                         onClick={() => handleToggle(promo)}
                         style={{
                           padding: '4px 10px', borderRadius: 6,
                           background: active ? 'rgba(16, 84, 174,0.12)' : 'rgba(16, 84, 174,0.12)',
                           color: active ? '#F2F7FF' : '#F2F7FF',
                           border: `1px solid ${active ? 'rgba(16, 84, 174,0.35)' : 'rgba(16, 84, 174,0.35)'}`,
-                          fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                          fontSize: 12, fontWeight: 600,
+                          cursor: canEditPromos ? 'pointer' : 'not-allowed',
+                          opacity: !canEditPromos ? 0.5 : 1,
                         }}
                       >
                         {active ? 'Pause' : 'Activate'}
                       </button>
                       <button
                         type="button"
+                        disabled={!canDeletePromos}
+                        title={canDeletePromos ? undefined : reasonFor('promotion.delete')}
                         onClick={() => handleDelete(promo)}
                         aria-label={`Delete ${promo.name}`}
                         style={{
                           width: 30, height: 30, borderRadius: 6,
                           background: 'rgba(239,68,68,0.12)', color: '#EF4444',
-                          border: '1px solid rgba(239,68,68,0.35)', cursor: 'pointer',
+                          border: '1px solid rgba(239,68,68,0.35)',
+                          cursor: canDeletePromos ? 'pointer' : 'not-allowed',
+                          opacity: !canDeletePromos ? 0.5 : 1,
                           display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                         }}
                       >
@@ -525,9 +568,9 @@ export default function PromotionsTab({ ctx }) {
 
                   <PromotionCard
                     promotion={promo}
-                    onEdit={handleEdit}
+                    onEdit={canEditPromos ? handleEdit : undefined}
                     onViewAwards={handleViewAwards}
-                    onDuplicate={handleDuplicate}
+                    onDuplicate={canManagePromos ? handleDuplicate : undefined}
                   />
                 </div>
               );

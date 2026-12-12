@@ -15,6 +15,22 @@ const RESERVE_BACKUP_OPTIONS = [
   { value: 'high_hand_pool', label: 'High Hand Fund (Reserve)' },
   { value: 'splash_pot_pool', label: 'Splash Pot Fund (Reserve)' },
 ];
+const RESERVE_BACKUP_VALUES = new Set(RESERVE_BACKUP_OPTIONS.map((o) => o.value));
+
+function sanitizeBackupMap(rawMap) {
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return {};
+  const next = {};
+  for (const [mainId, backupId] of Object.entries(rawMap)) {
+    const k = String(mainId || '').trim();
+    const v = String(backupId || '').trim();
+    if (!k || !v || k === v) continue;
+    // Reserve pool primary_bbj can only auto-seed from another reserve pool key
+    // (matching pages/api/promotions/jackpot-ledger.js VALID_POOLS).
+    if (k === 'primary_bbj' && !RESERVE_BACKUP_VALUES.has(v)) continue;
+    next[k] = v;
+  }
+  return next;
+}
 
 export default function PromotionComplianceSettingsModal({
   open,
@@ -51,7 +67,7 @@ export default function PromotionComplianceSettingsModal({
       setThreshold(String(rawThreshold));
       setTvBigWins(d.tv_big_wins !== false);
       setBigWinAlerts(d.big_win_player_alerts_enabled === true);
-      setBackupMap(d.backup_jackpot_map && typeof d.backup_jackpot_map === 'object' ? { ...d.backup_jackpot_map } : {});
+      setBackupMap(sanitizeBackupMap(d.backup_jackpot_map));
     } catch (err) {
       setError(err?.message || 'Failed To Load Compliance Settings');
     } finally {
@@ -87,6 +103,7 @@ export default function PromotionComplianceSettingsModal({
     setSaving(true);
     setError('');
     try {
+      const cleanBackupMap = sanitizeBackupMap(backupMap);
       const res = await commanderFetch('/api/commander/promotions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -96,7 +113,7 @@ export default function PromotionComplianceSettingsModal({
           tv_big_wins: Boolean(tvBigWins),
           dual_custody_promo_threshold: Math.round(parsedThreshold * 100) / 100,
           big_win_player_alerts_enabled: Boolean(bigWinAlerts),
-          backup_jackpot_map: backupMap,
+          backup_jackpot_map: cleanBackupMap,
         }),
       });
       const json = await readJson(res);
@@ -241,15 +258,17 @@ export default function PromotionComplianceSettingsModal({
 
               <div className="space-y-2.5">
                 {mainPools.map((mp) => {
-                  const candidateBackups = [
-                    ...RESERVE_BACKUP_OPTIONS.filter((o) => o.value !== mp.id),
-                    ...jackpots
-                      .filter((jp) => String(jp.id) !== mp.id)
-                      .map((jp) => ({
-                        value: String(jp.id),
-                        label: `${jp.name} ($${Number(jp.current_amount || 0).toLocaleString()})`,
-                      })),
-                  ];
+                  const candidateBackups = mp.id === 'primary_bbj'
+                    ? RESERVE_BACKUP_OPTIONS.filter((o) => o.value !== mp.id)
+                    : [
+                        ...RESERVE_BACKUP_OPTIONS.filter((o) => o.value !== mp.id),
+                        ...jackpots
+                          .filter((jp) => String(jp.id) !== mp.id)
+                          .map((jp) => ({
+                            value: String(jp.id),
+                            label: `${jp.name} ($${Number(jp.current_amount || 0).toLocaleString()})`,
+                          })),
+                      ];
                   return (
                     <div key={mp.id} className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
                       <label

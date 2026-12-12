@@ -72,6 +72,7 @@ export const PROMOTION_ACTIONS = Object.freeze({
   'highhand.delete': { roles: OWNER_MANAGER, reason: 'Owner Or Manager Only' },
   'highhand.close_period': { roles: OWNER_MANAGER, reason: 'Owner Or Manager Only' },
   'highhand.rollover': { roles: OWNER_MANAGER, reason: 'Owner Or Manager Only' },
+  'highhand.tv_publish': { roles: OWNER_MANAGER_ADMIN, reason: 'An Owner, Manager, Or Admin Publishes To Room TVs' },
 
   // Drawings.
   'drawing.view': { roles: DRAWING_DESK, reason: 'Drawings Are Not Available For Your Role', service: true },
