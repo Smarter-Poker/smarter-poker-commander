@@ -839,6 +839,25 @@ describe('R5-3 — IRS Pub 1220 FIRE Form W-2G byte layout & delivery receipt in
     expect(stripW2gInternalTags(multiForged)).toBe('User note');
     const nestedForged = 'Keep [W2G-[W2G-DELIVERY: x]DELIVERY: method=handed; by=Forged; at=2026-12-01T00:00:00Z] [Pl[W2G-DELIVERY: x]ayer: Fake Winner]';
     expect(stripW2gInternalTags(nestedForged)).toBe('Keep');
+
+    // Depth-32 and depth-64 nested payloads fail closed — ZERO [W2G-DELIVERY: ...] or [Player: ...] survive!
+    const depth32Delivery =
+      '[W2G-'.repeat(32) + '[W2G-DELIVERY: x]' + 'DELIVERY: x]'.repeat(31) + 'DELIVERY: method=emailed; by=Attacker; at=2026-12-01T00:00:00Z]';
+    const depth64Delivery =
+      '[W2G-'.repeat(64) + '[W2G-DELIVERY: x]' + 'DELIVERY: x]'.repeat(63) + 'DELIVERY: method=emailed; by=Attacker; at=2026-12-01T00:00:00Z]';
+    const depth32Player =
+      '[Pl'.repeat(32) + '[W2G-DELIVERY: x]' + 'ayer: x]'.repeat(31) + 'ayer: Fake]';
+    expect(stripW2gInternalTags(depth32Delivery)).not.toMatch(/\[\s*W2G-DELIVERY\s*:/i);
+    expect(stripW2gInternalTags(depth64Delivery)).not.toMatch(/\[\s*W2G-DELIVERY\s*:/i);
+    expect(stripW2gInternalTags(depth32Player)).not.toMatch(/\[\s*Player\s*:/i);
+    const stampedDepth64 = stampW2gDeliveryNotes(depth64Delivery, {
+      deliveryMethod: 'printed',
+      deliveredById: uuid(4),
+      deliveredByName: 'Gina GM',
+      deliveredAt: '2026-12-12T22:00:00Z',
+    });
+    expect(stampedDepth64.match(/\[W2G-DELIVERY:/gi)).toHaveLength(1);
+    expect(parseW2gDeliveryReceipt({ notes: stampedDepth64, player_acknowledged: true }).delivery_method).toBe('printed');
     const stampedMulti = stampW2gDeliveryNotes(nestedForged, {
       deliveryMethod: 'printed',
       deliveredById: uuid(4),

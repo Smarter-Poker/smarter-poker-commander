@@ -31,32 +31,37 @@ export function extractW2gDeliveryTag(notes) {
 }
 
 /**
- * Strip ALL `[W2G-DELIVERY: ...]` tags (including nested or malformed attempts)
- * to a fixed point while preserving `[Player: ...]` and ordinary user notes.
+ * Strip ALL `[W2G-DELIVERY: ...]` tags (including arbitrarily deep nested or
+ * malformed reconstruction attempts) to a true fixed point. Fails closed by
+ * removing all `[`/`]` brackets if the loop cap is hit or any directive remains.
  */
 export function stripW2gDeliveryTags(notes) {
   let current = String(notes || '');
   let prev = null;
   let guard = 0;
-  while (current !== prev && guard < 16) {
+  while (current !== prev && guard < 64) {
     prev = current;
     current = current
       .replace(DELIVERY_TAG_GLOBAL_RE, '')
       .replace(DELIVERY_PREFIX_RE, '');
     guard += 1;
   }
+  if (current !== prev || /\[\s*W2G-DELIVERY\s*:/i.test(current)) {
+    current = current.replace(/[\[\]]/g, '');
+  }
   return current.replace(/\s{2,}/g, ' ').trim();
 }
 
 /**
  * Strip ALL internal `[Player: ...]` and `[W2G-DELIVERY: ...]` tags (including
- * nested reconstruction attempts) to a fixed point for clean user-facing notes.
+ * arbitrarily deep nested reconstruction attempts) to a true fixed point. Fails
+ * closed by removing all `[`/`]` brackets if the cap is hit or any directive remains.
  */
 export function stripW2gInternalTags(notes) {
   let current = String(notes || '');
   let prev = null;
   let guard = 0;
-  while (current !== prev && guard < 16) {
+  while (current !== prev && guard < 64) {
     prev = current;
     current = current
       .replace(PLAYER_TAG_RE, '')
@@ -64,6 +69,9 @@ export function stripW2gInternalTags(notes) {
       .replace(PLAYER_PREFIX_RE, '')
       .replace(DELIVERY_PREFIX_RE, '');
     guard += 1;
+  }
+  if (current !== prev || /\[\s*(?:Player|W2G-DELIVERY)\s*:/i.test(current)) {
+    current = current.replace(/[\[\]]/g, '');
   }
   return current.replace(/\s{2,}/g, ' ').trim();
 }
@@ -112,7 +120,10 @@ function resolveWithholdingAmount(evt) {
  */
 export function parseW2gDeliveryReceipt(event) {
   const notes = String(event?.notes || '');
-  const match = DELIVERY_TAG_RE.exec(notes);
+  // Use the last [W2G-DELIVERY: ...] tag if a legacy row contains multiple,
+  // so an authoritative server-appended tag always supersedes older prefixes.
+  const allMatches = [...notes.matchAll(/\s*\[W2G-DELIVERY:\s*([^\]]+)\]/gi)];
+  const match = allMatches.length > 0 ? allMatches[allMatches.length - 1] : null;
   const fields = {};
   if (match && match[1]) {
     for (const part of match[1].split(';')) {

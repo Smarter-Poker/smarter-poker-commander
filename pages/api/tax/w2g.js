@@ -465,7 +465,7 @@ async function createManualTaxEvent(req, res, staff) {
       data: {
         event: {
           ...created,
-          player_name: player_name ? String(player_name).trim() : 'Unknown Player',
+          player_name: safePlayerName || 'Unknown Player',
         },
         message: 'Taxable Event Recorded',
       },
@@ -672,7 +672,10 @@ async function recordW2gDelivery(req, res, staff) {
     const deliveredById = staff.id != null ? String(staff.id) : null;
     const deliveredByName = staff.display_name || staff.name || 'Manager';
     const baseNotes = notes !== undefined ? stripW2gInternalTags(notes) : stripW2gInternalTags(existing.notes);
-    const existingPlayerTag = !existing.player_id ? extractNotePlayerName(existing.notes) : '';
+    const rawExistingPlayer = !existing.player_id ? extractNotePlayerName(existing.notes) : '';
+    const existingPlayerTag = rawExistingPlayer
+      ? stripW2gInternalTags(rawExistingPlayer).replace(/[\[\]\r\n]/g, ' ').replace(/\s+/g, ' ').trim()
+      : '';
     let preservedNotes = baseNotes || '';
     if (existingPlayerTag) {
       preservedNotes = preservedNotes ? `[Player: ${existingPlayerTag}] ${preservedNotes}` : `[Player: ${existingPlayerTag}]`;
@@ -781,7 +784,10 @@ async function updateTaxEvent(req, res, staff) {
       // Preserve BOTH [Player: ...] and [W2G-DELIVERY: ...] tags so editing compliance
       // notes never clobbers player identity or delivery receipt metadata.
       const cleanIncoming = stripW2gInternalTags(notes);
-      const existingPlayerTag = !existing.player_id ? extractNotePlayerName(existing.notes) : '';
+      const rawExistingPlayer = !existing.player_id ? extractNotePlayerName(existing.notes) : '';
+      const existingPlayerTag = rawExistingPlayer
+        ? stripW2gInternalTags(rawExistingPlayer).replace(/[\[\]\r\n]/g, ' ').replace(/\s+/g, ' ').trim()
+        : '';
       const existingDeliveryTag = extractW2gDeliveryTag(existing.notes);
       const segments = [];
       if (existingPlayerTag) segments.push(`[Player: ${existingPlayerTag}]`);
