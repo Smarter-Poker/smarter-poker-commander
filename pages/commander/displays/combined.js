@@ -27,6 +27,7 @@ import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
+import usePublicWaitlistAccess from '../../../src/hooks/usePublicWaitlistAccess';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
@@ -290,9 +291,10 @@ export default function CombinedDisplay() {
     }
   }, [panels, resolvedTournamentId, queryTournament, venueId, markGood]);
 
-  // Settings: Show Player Names On Display, Auto Refresh Interval (D-8).
+  // Settings: Show Player Names On Display, Auto Refresh Interval, Public Waitlist Profile (D-8).
   const [showNames, setShowNames] = useState(true);
   const [refreshMs, setRefreshMs] = useState(30000);
+  const [publicProfile, setPublicProfile] = useState(null);
   useEffect(() => {
     const controller = new AbortController();
     commanderFetch('/api/commander/settings', { signal: controller.signal })
@@ -302,10 +304,14 @@ export default function CombinedDisplay() {
         const d = apiData(json);
         setShowNames(d.show_player_names_on_display !== false);
         setRefreshMs(displayRefreshMs(d.auto_refresh_interval));
+        const profile = d.venue_profile;
+        const matches = json?.success && profile?.id != null && (!venueId || String(profile.id) === String(venueId));
+        setPublicProfile(matches ? profile : null);
       })
       .catch(() => {});
     return () => controller.abort();
-  }, []);
+  }, [venueId]);
+  const publicWaitlistMode = usePublicWaitlistAccess(venueId, publicProfile);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -426,7 +432,7 @@ export default function CombinedDisplay() {
                 case 'clock':
                   return <ClockPanel key="clock" data={clockData} seconds={clockSeconds} />;
                 case 'waitlist':
-                  return <WaitlistPanel key="waitlist" entries={waitlists} venueId={venueId} showNames={showNames} />;
+                  return <WaitlistPanel key="waitlist" entries={waitlists} venueId={venueId} showNames={showNames} publicMode={publicWaitlistMode} />;
                 case 'tables':
                   return <TablesPanel key="tables" tables={tables} />;
                 case 'promotions':
@@ -537,7 +543,7 @@ function ClockPanel({ data, seconds }) {
   );
 }
 
-function WaitlistPanel({ entries, venueId, showNames = true }) {
+function WaitlistPanel({ entries, venueId, showNames = true, publicMode = 'desk' }) {
   const byGame = useMemo(() => groupWaitlistByGameAndStakes(entries), [entries]);
   const gameList = useMemo(() => Object.entries(byGame), [byGame]);
   const [page, setPage] = useState(0);
@@ -555,7 +561,12 @@ function WaitlistPanel({ entries, venueId, showNames = true }) {
   }, [totalPages]);
 
   const visibleGames = gameList.slice(page * GAMES_PER_SLICE, (page + 1) * GAMES_PER_SLICE);
-  const qrSrc = useMemo(() => qrImageUrl(venueId ? `https://smarter.poker/hub/commander/check-in/${venueId}` : ''), [venueId]);
+  const joinQrTarget = venueId && publicMode === 'join'
+    ? `https://smarter.poker/hub/commander/waitlist/${encodeURIComponent(venueId)}`
+    : venueId && publicMode === 'view'
+      ? `https://smarter.poker/hub/venues/${encodeURIComponent(venueId)}`
+      : '';
+  const qrSrc = useMemo(() => qrImageUrl(joinQrTarget), [joinQrTarget]);
 
   return (
     <div className="cmd-tv-panel p-5 overflow-hidden flex flex-col relative">
@@ -610,17 +621,23 @@ function WaitlistPanel({ entries, venueId, showNames = true }) {
         </div>
       )}
 
-      {qrSrc && (
+      {qrSrc ? (
         <div className="mt-3 pt-2 border-t border-[#445E77]/40 flex items-center gap-2.5 flex-shrink-0">
           <div className="bg-white p-1 rounded-md shrink-0">
-            <img src={qrSrc} alt="Scan To Join Waitlist" className="w-11 h-11 block" loading="lazy" />
+            <img src={qrSrc} alt={publicMode === 'join' ? 'Scan To Join Waitlist' : 'Scan To View Room'} className="w-11 h-11 block" loading="lazy" />
           </div>
           <div className="min-w-0">
             <p className="text-lg font-extrabold text-[#F2F7FF] uppercase flex items-center gap-1">
-              <QrCode className="w-3.5 h-3.5" /> Scan To Join
+              <QrCode className="w-3.5 h-3.5" /> {publicMode === 'join' ? 'Scan To Join' : 'Scan To View'}
             </p>
-            <p className="text-lg text-[#BDD0E2] truncate">Check In &amp; Join Mobile Waitlist</p>
+            <p className="text-lg text-[#BDD0E2] truncate">
+              {publicMode === 'join' ? 'Join Mobile Waitlist' : 'View Live Room Page'}
+            </p>
           </div>
+        </div>
+      ) : (
+        <div className="mt-3 pt-2 border-t border-[#445E77]/40 flex items-center justify-between flex-shrink-0">
+          <p className="text-lg font-bold text-[#BDD0E2]">Join At The Desk</p>
         </div>
       )}
     </div>

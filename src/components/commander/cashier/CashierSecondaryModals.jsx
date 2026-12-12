@@ -504,7 +504,16 @@ export function CashierPlayerSearchModal({
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={(e) => {
               const trimmed = searchQuery.trim();
-              if (e.key === 'Enter' && (trimmed.toUpperCase().startsWith('CMD-') || trimmed.includes('/check-in/'))) {
+              const upper = trimmed.toUpperCase();
+              const looksLikeCardScan =
+                upper.startsWith('CMD-') ||
+                upper.startsWith('STAFF-') ||
+                upper.startsWith('MBR-') ||
+                upper.startsWith('SP-') ||
+                trimmed.includes('/check-in/') ||
+                /[?&](?:code|qr_code|member_number)=/i.test(trimmed) ||
+                (/^[A-Za-z0-9_-]{4,48}$/.test(trimmed) && /\d/.test(trimmed) && trimmed.includes('-'));
+              if (e.key === 'Enter' && looksLikeCardScan) {
                 e.preventDefault();
                 onScanResult(trimmed);
               }

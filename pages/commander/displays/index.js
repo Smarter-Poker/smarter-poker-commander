@@ -99,6 +99,12 @@ export function buildPreviewPath(path) {
   return `${path}${path.includes('?') ? '&' : '?'}preview=1`;
 }
 
+export function withVenueParam(path, venueId) {
+  if (!path || !venueId) return path;
+  if (/(?:[?&])(venue_id|venue)=/i.test(path)) return path;
+  return `${path}${path.includes('?') ? '&' : '?'}venue_id=${encodeURIComponent(String(venueId))}`;
+}
+
 export default function DisplayManagement() {
   const clockOnly = useRouter().query.filter === 'clock';
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
@@ -474,7 +480,6 @@ export default function DisplayManagement() {
       { force_reload: true },
       `Force Reload Sent To ${dev.device_name || dev.device_id}`
     );
-    broadcastTvSignal(venueId, 'force_reload', { device_id: dev.device_id });
   };
 
   const handleReloadOutdatedTvs = async () => {
@@ -1282,7 +1287,13 @@ export default function DisplayManagement() {
                 const isTv = ['tv', 'monitor', 'projector'].includes(dev.device_type);
                 const screens = asArray(dev.rotation_screens);
                 const mode = dev.display_mode || 'rotation';
-                const devicePath = isTv && buildScreenUrl(mode === 'rotation' ? (screens[0] || 'waitlist') : mode, dev.device_id, venueId, dev.clock_tournament_id);
+                const devicePath = isTv && buildScreenUrl(
+                  mode === 'rotation' ? (screens[0] || 'waitlist') : mode,
+                  dev.device_id,
+                  venueId,
+                  dev.clock_tournament_id,
+                  dev.config?.stream_overlay || null
+                );
                 const telemetry = dev.config?.telemetry && typeof dev.config.telemetry === 'object' ? dev.config.telemetry : null;
                 const verState = tvVersionStatus(telemetry?.app_version, serverVersion);
                 const tvOrient = String(dev.config?.orientation || telemetry?.orientation || 'landscape').toLowerCase() === 'portrait' ? 'portrait' : 'landscape';
@@ -1491,6 +1502,7 @@ export default function DisplayManagement() {
             description="Shows Active Games, Estimated Wait Times, Live High Hand, Scan-To-Join QR, And Waiting Players"
             url={`${getBaseUrl()}/commander/displays/waitlist`}
             path="/commander/displays/waitlist"
+            venueId={venueId}
               {...sendProps('waitlist', 'waitlist', 'Waitlist Board')}
             copied={copied}
             onCopy={copyUrl}
@@ -1557,6 +1569,7 @@ export default function DisplayManagement() {
                   description={`${t.status === 'running' ? 'Running' : t.status === 'paused' ? 'Paused' : t.status} - Level ${(t.current_level || 0) + 1}`}
                   url={`${getBaseUrl()}/commander/tournaments/${t.id}/clock-display`}
                   path={`/commander/tournaments/${t.id}/clock-display`}
+                  venueId={venueId}
               {...sendProps(`clock-${t.id}`, 'clock', t.name, t.id)}
                   copied={copied}
                   onCopy={copyUrl}
@@ -1587,6 +1600,7 @@ export default function DisplayManagement() {
               description="All Room Tables, Open Seats, Waitlist Counts, Tap-To-Lock Single Table Kiosk Mode"
               url={`${getBaseUrl()}/commander/displays/tables`}
               path="/commander/displays/tables"
+              venueId={venueId}
               {...sendProps('tables', 'tables', 'Live Table Status')}
               copied={copied}
               onCopy={copyUrl}
@@ -1599,6 +1613,7 @@ export default function DisplayManagement() {
               description="Active Promotions, Live High Hand Hero Slide, Bad Beat Jackpot Ticker - Auto-Rotates"
               url={`${getBaseUrl()}/commander/displays/promotions`}
               path="/commander/displays/promotions"
+              venueId={venueId}
               {...sendProps('promotions', 'promotions', 'Promotions Board')}
               copied={copied}
               onCopy={copyUrl}
@@ -1611,6 +1626,7 @@ export default function DisplayManagement() {
               description="Room-Wide Messages, Urgent Alerts, Room Open/Closed Status"
               url={`${getBaseUrl()}/commander/displays/announcements`}
               path="/commander/displays/announcements"
+              venueId={venueId}
               {...sendProps('announcements', 'announcements', 'Announcements')}
               copied={copied}
               onCopy={copyUrl}
@@ -1675,6 +1691,7 @@ export default function DisplayManagement() {
               description="Live Table Assignments, 30-Min Down Countdown, Push Queue, And Break Timers"
               url={`${getBaseUrl()}/commander/displays/dealers`}
               path="/commander/displays/dealers"
+              venueId={venueId}
               {...sendProps('dealers', 'dealers', 'Dealer Rotation')}
               copied={copied}
               onCopy={copyUrl}
@@ -1696,6 +1713,7 @@ export default function DisplayManagement() {
               description="Walk-In Player View: Running Games, Open Seats, Waitlist Counts, Upcoming Tournaments"
               url={`${getBaseUrl()}/commander/lobby`}
               path="/commander/lobby"
+              venueId={venueId}
               {...sendProps('lobby', null, 'Lobby Display')}
               copied={copied}
               onCopy={copyUrl}
@@ -1708,6 +1726,7 @@ export default function DisplayManagement() {
               description="Full-Field Player Rankings, Prize Pool Ladder, Tournament Leagues - Auto-Rotates"
               url={`${getBaseUrl()}/commander/displays/leaderboard`}
               path="/commander/displays/leaderboard"
+              venueId={venueId}
               {...sendProps('leaderboard', 'leaderboard', 'Leaderboard')}
               copied={copied}
               onCopy={copyUrl}
@@ -1732,6 +1751,7 @@ export default function DisplayManagement() {
                     description="Full Blind Schedule With Current Level Highlighted And Auto-Scroll"
                     url={`${getBaseUrl()}/commander/tournaments/${t.id}/structure-display`}
                     path={`/commander/tournaments/${t.id}/structure-display`}
+                    venueId={venueId}
               {...sendProps(`structure-${t.id}`, null, `${t.name} Structure`)}
                     copied={copied}
                     onCopy={copyUrl}
@@ -1745,6 +1765,7 @@ export default function DisplayManagement() {
                     description="All Tables With Player Seat Assignments, Chip Counts"
                     url={`${getBaseUrl()}/commander/tournaments/${t.id}/seating-display`}
                     path={`/commander/tournaments/${t.id}/seating-display`}
+                    venueId={venueId}
               {...sendProps(`seating-${t.id}`, null, `${t.name} Seating Chart`)}
                     copied={copied}
                     onCopy={copyUrl}
@@ -1790,6 +1811,7 @@ export default function DisplayManagement() {
                   description="Flagship Table Captain Split: Live Waitlist, High Hand Winner, And Tournament Clock"
                   url={`${getBaseUrl()}/commander/displays/combined?layout=waitlist+high_hand+clock&tournament=${combinedTournamentId}`}
                   path={`/commander/displays/combined?layout=waitlist+high_hand+clock&tournament=${combinedTournamentId}`}
+                  venueId={venueId}
                   {...sendProps(`combined-1`, null, null)}
                   copied={copied}
                   onCopy={copyUrl}
@@ -1802,6 +1824,7 @@ export default function DisplayManagement() {
                   description="Split-Screen: Tournament Clock Left, Waitlist Right"
                   url={`${getBaseUrl()}/commander/displays/combined?layout=clock+waitlist&tournament=${combinedTournamentId}`}
                   path={`/commander/displays/combined?layout=clock+waitlist&tournament=${combinedTournamentId}`}
+                  venueId={venueId}
                   {...sendProps(`combined-2`, null, null)}
                   copied={copied}
                   onCopy={copyUrl}
@@ -1814,6 +1837,7 @@ export default function DisplayManagement() {
                   description="Split-Screen: Tournament Clock Left, Promotions Right"
                   url={`${getBaseUrl()}/commander/displays/combined?layout=clock+promotions&tournament=${combinedTournamentId}`}
                   path={`/commander/displays/combined?layout=clock+promotions&tournament=${combinedTournamentId}`}
+                  venueId={venueId}
                   {...sendProps(`combined-3`, null, null)}
                   copied={copied}
                   onCopy={copyUrl}
@@ -1826,6 +1850,7 @@ export default function DisplayManagement() {
                   description="Clock + Waitlist + Promotions On One Screen"
                   url={`${getBaseUrl()}/commander/displays/combined?layout=clock+waitlist+promotions&tournament=${combinedTournamentId}`}
                   path={`/commander/displays/combined?layout=clock+waitlist+promotions&tournament=${combinedTournamentId}`}
+                  venueId={venueId}
                   {...sendProps(`combined-4`, null, null)}
                   copied={copied}
                   onCopy={copyUrl}
@@ -1840,6 +1865,7 @@ export default function DisplayManagement() {
               description="Split-Screen: Waitlist Board Left, Live High Hand Right"
               url={`${getBaseUrl()}/commander/displays/combined?layout=waitlist+high_hand`}
               path="/commander/displays/combined?layout=waitlist+high_hand"
+              venueId={venueId}
                   {...sendProps(`combined-5`, null, null)}
               copied={copied}
               onCopy={copyUrl}
@@ -1852,6 +1878,7 @@ export default function DisplayManagement() {
               description="Split-Screen: Waitlist Board Left, Promotions Right"
               url={`${getBaseUrl()}/commander/displays/combined?layout=waitlist+promotions`}
               path="/commander/displays/combined?layout=waitlist+promotions"
+              venueId={venueId}
                   {...sendProps(`combined-6`, null, null)}
               copied={copied}
               onCopy={copyUrl}
@@ -1873,9 +1900,11 @@ export default function DisplayManagement() {
   );
 }
 
-function DisplayCard({ icon: Icon, title, description, url, path, copied, onCopy, onOpen, color, send }) {
-  const previewPath = buildPreviewPath(path);
-  const isCopied = copied === url;
+function DisplayCard({ icon: Icon, title, description, url, path, venueId = null, copied, onCopy, onOpen, color, send }) {
+  const effectivePath = withVenueParam(path, venueId);
+  const effectiveUrl = url ? withVenueParam(url, venueId) : url;
+  const previewPath = buildPreviewPath(effectivePath);
+  const isCopied = copied === effectiveUrl;
   // One row per screen: what it is on the left, the three things staff do
   // with it on the right. On a phone the actions wrap under the text.
   return (
@@ -1890,14 +1919,14 @@ function DisplayCard({ icon: Icon, title, description, url, path, copied, onCopy
         <div className="flex-1 min-w-0">
           <p className="text-sm font-semibold text-white leading-tight">{title}</p>
           <p className="text-xs text-[#BDD0E2] leading-snug">{description}</p>
-          <code className="block text-[11px] text-[#7F97B0] truncate mt-1" title={url}>{url}</code>
+          <code className="block text-[11px] text-[#7F97B0] truncate mt-1" title={effectiveUrl}>{effectiveUrl}</code>
         </div>
       </div>
       <div className="flex flex-wrap md:flex-nowrap items-start gap-2 md:shrink-0">
         {send && <SendToTvControl {...send} title={send.title || title} />}
         <SatinButton variant="secondary"
           type="button"
-          onClick={() => onCopy(url)}
+          onClick={() => onCopy(effectiveUrl)}
           title="Copy Clean Fullscreen TV URL"
           aria-label={`Copy Clean TV URL For ${title}`}
           className="h-9 px-3 flex-1 md:flex-none justify-center whitespace-nowrap rounded-lg text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
@@ -1917,7 +1946,7 @@ function DisplayCard({ icon: Icon, title, description, url, path, copied, onCopy
         </SatinButton>
         <SatinButton variant="primary"
           type="button"
-          onClick={() => onOpen(path)}
+          onClick={() => onOpen(effectivePath)}
           title="Launch Clean Fullscreen TV Display"
           className="h-9 px-3 md:px-4 flex-1 md:flex-none justify-center whitespace-nowrap rounded-lg text-xs font-semibold flex items-center gap-1.5 active:opacity-90"
           style={{ color: '#FFFFFF' }}

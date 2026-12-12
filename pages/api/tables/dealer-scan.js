@@ -9,6 +9,11 @@ import { resolveFloorCaller, DEVICE_CREDENTIAL_HEADER } from '../../../src/lib/c
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import {
+  parseScanPayload,
+  assertCardMatchesVenue,
+  escapeIlikeExact,
+} from '../../../src/lib/commander/memberQrLookup';
 
 let _supabase = null;
 function getSupabase() {
@@ -58,9 +63,18 @@ export default async function handler(req, res) {
           // A request that names another room is refused, not silently re-pointed.
           if (bodyVenueId !== undefined && bodyVenueId !== null && bodyVenueId !== ''
               && denyCrossVenue(res, { venue_id }, { venue_id: bodyVenueId }, 'Table')) return;
-          if (!qr_code) {
+          if (!qr_code || typeof qr_code !== 'string') {
               return res.status(400).json({ success: false, error: 'QR Code Is Required' });
           }
+          const lookupCode = parseScanPayload(qr_code);
+          if (!lookupCode || lookupCode.length > 128) {
+              return res.status(400).json({ success: false, error: 'Invalid QR Code Format' });
+          }
+          const otherClub = assertCardMatchesVenue(lookupCode, venue_id);
+          if (otherClub) {
+              return res.status(403).json({ success: false, code: otherClub.code, error: otherClub.error });
+          }
+          const exactPattern = escapeIlikeExact(lookupCode);
           if (caller.kind === 'device' && caller.device.kind === 'tablet') {
               if (game_id || (table_number !== undefined && table_number !== null && table_number !== ''
                   && Number(table_number) !== caller.device.table_number)) {
@@ -72,11 +86,11 @@ export default async function handler(req, res) {
               table_number = caller.device.table_number;
           }
 
-          // Look up dealer by QR code
-          const { data: staffList, error: staffListErr } = await getSupabase()
+          // Look up dealer by QR code (exact index hit first, then case-insensitive fallback, strictly scoped to venue_id)
+          let { data: staffList, error: staffListErr } = await getSupabase()
               .from('commander_staff')
               .select('id, display_name, role, venue_id')
-              .eq('qr_code', qr_code)
+              .eq('qr_code', lookupCode)
               .eq('venue_id', venue_id)
               .eq('is_active', true)
               .limit(1);
@@ -84,21 +98,55 @@ export default async function handler(req, res) {
 
           let staff = staffList?.[0];
 
-          // Fallback: check commander_members QR code
+          if (!staff) {
+              const { data: staffCi, error: staffCiErr } = await getSupabase()
+                  .from('commander_staff')
+                  .select('id, display_name, role, venue_id')
+                  .ilike('qr_code', exactPattern)
+                  .eq('venue_id', venue_id)
+                  .eq('is_active', true)
+                  .limit(1);
+              if (staffCiErr) throw staffCiErr;
+              staff = staffCi?.[0];
+          }
+
+          // Fallback: check commander_members QR code / member_number (exact then case-insensitive, venue-scoped)
           if (!staff) {
               const { data: memberList, error: memberListErr } = await getSupabase()
                   .from('commander_members')
                   .select('id')
-                  .eq('qr_code', qr_code)
+                  .eq('qr_code', lookupCode)
                   .eq('venue_id', venue_id)
                   .limit(1);
               if (memberListErr) throw memberListErr;
 
-              if (memberList?.[0]) {
+              let matchedMember = memberList?.[0] || null;
+              if (!matchedMember) {
+                  const { data: memberCi, error: memberCiErr } = await getSupabase()
+                      .from('commander_members')
+                      .select('id')
+                      .ilike('qr_code', exactPattern)
+                      .eq('venue_id', venue_id)
+                      .limit(1);
+                  if (memberCiErr) throw memberCiErr;
+                  matchedMember = memberCi?.[0] || null;
+              }
+              if (!matchedMember) {
+                  const { data: byNum, error: numErr } = await getSupabase()
+                      .from('commander_members')
+                      .select('id')
+                      .ilike('member_number', exactPattern)
+                      .eq('venue_id', venue_id)
+                      .limit(1);
+                  if (numErr) throw numErr;
+                  matchedMember = byNum?.[0] || null;
+              }
+
+              if (matchedMember) {
                   const { data: linkedStaff, error: linkedStaffErr } = await getSupabase()
                       .from('commander_staff')
                       .select('id, display_name, role, venue_id')
-                      .eq('member_id', memberList[0].id)
+                      .eq('member_id', matchedMember.id)
                       .eq('venue_id', venue_id)
                       .eq('is_active', true)
                       .limit(1);

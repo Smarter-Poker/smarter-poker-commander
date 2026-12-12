@@ -20,7 +20,7 @@ import { entryIdentity, profileKey, memberKey, parsePlayerKey } from '../../../.
 import { aggregateHighHands } from '../../../../src/lib/commander/leaderboardHighHands';
 import { readAutoLedger, droppedAutoKeys, removableAutoRows, nextAutoLedger, AUTO_LEDGER_KEY } from '../../../../src/lib/commander/leaderboardAutoEntries';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
-import { canDo } from '../../../../src/lib/commander/promotionRoles';
+import { canDo, denyUnless } from '../../../../src/lib/commander/promotionRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -266,13 +266,13 @@ async function addOrUpdateEntry(req, res, leaderboardId, staff) {
       return res.status(400).json({ success: false, error: 'Cannot Modify Completed Leaderboard' });
     }
 
-    if (action === 'calculate') {
-      return calculateAllEntries(req, res, leaderboard);
+    // Auto-calculate, manual score adjustments, and direct entry upserts require Owner/Manager role
+    if (!canDo(staff, 'leaderboard.entries')) {
+      if (denyUnless(res, staff, 'leaderboard.entries')) return;
     }
 
-    // Manual score adjustments & direct entry upserts require Owner/Manager role
-    if (!canDo(staff, 'leaderboard.entries')) {
-      return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required To Modify Leaderboard Scores' });
+    if (action === 'calculate') {
+      return calculateAllEntries(req, res, leaderboard);
     }
 
     if (action === 'adjust') {
@@ -539,17 +539,17 @@ async function calculateAllEntries(req, res, leaderboard) {
     const type = leaderboard.leaderboard_type;
 
     if (type === 'high_hand') {
-      // Aggregate verified high hands in the venue business period
-      let hhQuery = getSupabase()
-        .from('commander_high_hands')
-        .select('player_id, player_name, hand_rank, prize_amount, verified_at, created_at')
-        .eq('venue_id', leaderboard.venue_id)
-        .not('verified_at', 'is', null);
-      if (periodStart) hhQuery = hhQuery.gte('created_at', periodStart);
-      if (periodEnd) hhQuery = hhQuery.lt('created_at', periodEnd);
-
-      const { data: hands, error: hhErr } = await hhQuery;
-      if (hhErr) throw hhErr;
+      // Aggregate verified high hands in the venue business period using ordered keyset pagination
+      const { rows: hands } = await readAllPages(() => {
+        let hhQuery = getSupabase()
+          .from('commander_high_hands')
+          .select('id, player_id, player_name, hand_rank, prize_amount, verified_at, created_at')
+          .eq('venue_id', leaderboard.venue_id)
+          .not('verified_at', 'is', null);
+        if (periodStart) hhQuery = hhQuery.gte('created_at', periodStart);
+        if (periodEnd) hhQuery = hhQuery.lt('created_at', periodEnd);
+        return hhQuery;
+      }, { keyColumn: 'id', maxRows: 50000 });
 
       // A hand counts for the account it names, or for the name staff typed
       // (leaderboardHighHands.js): most hands are recorded by name only.
@@ -561,28 +561,34 @@ async function calculateAllEntries(req, res, leaderboard) {
       });
     } else if (type === 'tournament_points') {
       // Aggregate tournament finishes for this venue in the leaderboard period
-      let tQuery = getSupabase()
-        .from('commander_tournaments')
-        .select('id, scheduled_start, created_at')
-        .eq('venue_id', leaderboard.venue_id);
-      if (periodStart) tQuery = tQuery.gte('scheduled_start', periodStart);
-      if (periodEnd) tQuery = tQuery.lt('scheduled_start', periodEnd);
-
-      const { data: tournaments, error: tErr } = await tQuery;
-      if (tErr) throw tErr;
+      const { rows: tournaments } = await readAllPages(() => {
+        let tQuery = getSupabase()
+          .from('commander_tournaments')
+          .select('id, scheduled_start, created_at')
+          .eq('venue_id', leaderboard.venue_id);
+        if (periodStart) tQuery = tQuery.gte('scheduled_start', periodStart);
+        if (periodEnd) tQuery = tQuery.lt('scheduled_start', periodEnd);
+        return tQuery;
+      }, { keyColumn: 'id', maxRows: 20000 });
 
       const tournamentIds = (tournaments || []).map(t => t.id).filter(Boolean);
       if (tournamentIds.length > 0) {
-        const { data: tEntries, error: teErr } = await getSupabase()
-          .from('commander_tournament_entries')
-          .select('player_id, player_name, metadata, status, tournament_id, finish_position, payout_amount')
-          .in('tournament_id', tournamentIds);
-        if (teErr) throw teErr;
+        const tEntries = [];
+        for (let i = 0; i < tournamentIds.length; i += 100) {
+          const chunk = tournamentIds.slice(i, i + 100);
+          const { rows: chunkEntries } = await readAllPages(() => (
+            getSupabase()
+              .from('commander_tournament_entries')
+              .select('id, player_id, player_name, metadata, status, tournament_id, finish_position, payout_amount')
+              .in('tournament_id', chunk)
+          ), { keyColumn: 'id', maxRows: 50000 });
+          tEntries.push(...chunkEntries);
+        }
 
         // Every player counts: account holders, venue members and walk-ins.
         // A player with re-entries played ONE event: their best place counts.
         const perEvent = {};
-        (tEntries || []).forEach(entry => {
+        tEntries.forEach(entry => {
           if (entry.status === 'cancelled' || entry.status === 'alternate') return;
           const who = entryIdentity(entry);
           if (!who) return;
@@ -603,25 +609,17 @@ async function calculateAllEntries(req, res, leaderboard) {
     } else {
       // hours_played / sessions (or default session-backed boards):
       // Query real commander_table_sessions columns (NO nonexistent game_type column!)
-      // Paginate beyond PostgREST's 1,000-row default cap and surface errors.
-      const PAGE_SIZE = 1000;
-      const tableSessions = [];
-      for (let offset = 0; offset < 20000; offset += PAGE_SIZE) {
+      // Ordered keyset pagination via readAllPages prevents boundary drift and 1,000-row truncation.
+      const { rows: tableSessions } = await readAllPages(() => {
         let tableSessQuery = getSupabase()
           .from('commander_table_sessions')
-          .select('member_id, table_number, duration_minutes, started_at, ended_at, paused_at, total_paused_minutes, status')
+          .select('id, member_id, table_number, duration_minutes, started_at, ended_at, paused_at, total_paused_minutes, status')
           .eq('venue_id', leaderboard.venue_id)
-          .in('status', ['ended'])
-          .range(offset, offset + PAGE_SIZE - 1);
+          .in('status', ['ended']);
         if (periodStart) tableSessQuery = tableSessQuery.gte('started_at', periodStart);
         if (periodEnd) tableSessQuery = tableSessQuery.lt('started_at', periodEnd);
-
-        const { data: pageRows, error: tsErr } = await tableSessQuery;
-        if (tsErr) throw tsErr;
-        if (!pageRows || pageRows.length === 0) break;
-        tableSessions.push(...pageRows);
-        if (pageRows.length < PAGE_SIZE) break;
-      }
+        return tableSessQuery;
+      }, { keyColumn: 'id', maxRows: 20000 });
 
       // If eligible_games filter is set, map venue table_number -> game_type from commander_tables
       const tableGameTypeMap = {};
@@ -638,26 +636,22 @@ async function calculateAllEntries(req, res, leaderboard) {
         });
       }
 
-      const playerSessions = [];
-      for (let offset = 0; offset < 20000; offset += PAGE_SIZE) {
-        let playerSessQuery = getSupabase()
-          .from('commander_player_sessions')
-          .select('player_id, total_time_minutes, check_in_at, check_out_at, status, games_played')
-          .eq('venue_id', leaderboard.venue_id)
-          .eq('status', 'completed')
-          .range(offset, offset + PAGE_SIZE - 1);
-        if (periodStart) playerSessQuery = playerSessQuery.gte('check_in_at', periodStart);
-        if (periodEnd) playerSessQuery = playerSessQuery.lt('check_in_at', periodEnd);
-
-        const { data: pageRows, error: psErr } = await playerSessQuery;
-        if (psErr) {
-          // commander_player_sessions is optional in some deployments
-          if (psErr.code === '42P01' || psErr.code === 'PGRST205') break;
-          throw psErr;
-        }
-        if (!pageRows || pageRows.length === 0) break;
-        playerSessions.push(...pageRows);
-        if (pageRows.length < PAGE_SIZE) break;
+      let playerSessions = [];
+      try {
+        const { rows: psRows } = await readAllPages(() => {
+          let playerSessQuery = getSupabase()
+            .from('commander_player_sessions')
+            .select('id, player_id, total_time_minutes, check_in_at, check_out_at, status, games_played')
+            .eq('venue_id', leaderboard.venue_id)
+            .eq('status', 'completed');
+          if (periodStart) playerSessQuery = playerSessQuery.gte('check_in_at', periodStart);
+          if (periodEnd) playerSessQuery = playerSessQuery.lt('check_in_at', periodEnd);
+          return playerSessQuery;
+        }, { keyColumn: 'id', maxRows: 20000 });
+        playerSessions = psRows;
+      } catch (psErr) {
+        // commander_player_sessions is optional in some deployments
+        if (psErr?.code !== '42P01' && psErr?.code !== 'PGRST205') throw psErr;
       }
 
       const matchesGame = (row, fallbackGameType = '') => {

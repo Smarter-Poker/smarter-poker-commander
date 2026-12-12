@@ -1006,25 +1006,28 @@ export default function TableTabletsPage() {
                     setTimeout(waitForVideo, 100);
                     return;
                 }
-                // Start barcode detection once video is ready
-                if ('BarcodeDetector' in window) {
-                    const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+                // Start cross-browser QR detection (native BarcodeDetector + lazy zxing-wasm fallback for iPad Safari)
+                Promise.all([
+                    import('../../src/lib/commander/registerQrFallback'),
+                    import('../../src/lib/commander/qrDecode'),
+                ]).then(([{ ensureQrFallbackInstalled }, { decodeQrFromSource }]) => {
+                    ensureQrFallbackInstalled();
                     const interval = setInterval(async () => {
                         if (!videoRef.current || videoRef.current.readyState < 2) return;
                         try {
-                            const barcodes = await detector.detect(videoRef.current);
-                            if (barcodes.length > 0) {
+                            const decoded = await decodeQrFromSource(videoRef.current);
+                            if (decoded?.ok && decoded.value) {
                                 if (dealerScanSubmitRef.current) return;
                                 dealerScanSubmitRef.current = true;
                                 stopDealerCamera();
-                                handleDealerScan(barcodes[0].rawValue);
+                                handleDealerScan(decoded.value);
                             }
                         } catch (e) { console.warn('[table-tablets.js]', e); }
-                    }, 300);
+                    }, 260);
                     scanIntervalRef.current = interval;
-                } else {
+                }).catch(() => {
                     setScanError('Camera QR Auto-Detect Is Unsupported On This Browser. Enter Employee Code Or QR Manually Below.');
-                }
+                });
             };
             waitForVideo();
         } catch {
@@ -1474,22 +1477,25 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                         setTimeout(waitForVideo, 100);
                         return;
                     }
-                    // Use setInterval instead of requestAnimationFrame for lower CPU on tablets
-                    if ('BarcodeDetector' in window) {
-                        const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+                    // Cross-browser QR decoding (native BarcodeDetector + lazy zxing-wasm fallback for iPad Safari)
+                    Promise.all([
+                        import('../../src/lib/commander/registerQrFallback'),
+                        import('../../src/lib/commander/qrDecode'),
+                    ]).then(([{ ensureQrFallbackInstalled }, { decodeQrFromSource }]) => {
+                        ensureQrFallbackInstalled();
                         seatScanIntervalRef.current = setInterval(async () => {
                             if (!seatScannerStreamRef.current || !seatScannerVideoRef.current) return;
                             if (seatScannerVideoRef.current.readyState < 2) return;
                             try {
-                                const barcodes = await detector.detect(seatScannerVideoRef.current);
-                                if (barcodes.length > 0) {
+                                const decoded = await decodeQrFromSource(seatScannerVideoRef.current);
+                                if (decoded?.ok && decoded.value) {
                                     if (seatSubmitRef.current) return;
                                     seatSubmitRef.current = true;
-                                    handleSeatScan(barcodes[0].rawValue, tableNumber, seatNumber);
+                                    handleSeatScan(decoded.value, tableNumber, seatNumber);
                                 }
                             } catch (e) { console.warn('[table-tablets.js]', e); }
-                        }, 300);
-                    }
+                        }, 260);
+                    }).catch(() => {});
                 };
                 waitForVideo();
             } catch {

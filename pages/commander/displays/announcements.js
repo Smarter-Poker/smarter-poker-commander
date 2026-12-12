@@ -30,6 +30,7 @@ import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { requestFullscreenForTv } from '../../../src/lib/commander/tvViewportFit';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { playUrgentFloorCall } from '../../../src/lib/commander/soundEngine';
+import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { announcementScheduleError, blankAnnouncementForm, rerunAnnouncementForm, announcementPhase, announcementCountLabel } from '../../../src/lib/commander/announcementForm';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
@@ -143,6 +144,8 @@ export default function AnnouncementsDisplay() {
   const [toast, setToast] = useState(null);
   const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'announcements' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
+  const deviceConfigRef = useRef(deviceConfig);
+  deviceConfigRef.current = deviceConfig;
 
   useEffect(() => {
     showPanelRef.current = showPanel;
@@ -178,15 +181,26 @@ export default function AnnouncementsDisplay() {
         setFeedState('ready');
         markGood();
 
-        // Trigger urgent chime for genuinely new urgent announcements
+        // Trigger urgent audio alert for genuinely new urgent announcements
         const urgentIds = sorted.filter(a => a.priority === 'urgent' && a.id).map(a => a.id);
         if (!seededUrgentRef.current) {
           urgentIds.forEach(id => seenUrgentIdsRef.current.add(id));
           seededUrgentRef.current = true;
         } else {
-          const hasNewUrgent = urgentIds.some(id => !seenUrgentIdsRef.current.has(id));
+          const newUrgents = sorted.filter(a => a.priority === 'urgent' && a.id && !seenUrgentIdsRef.current.has(a.id));
           urgentIds.forEach(id => seenUrgentIdsRef.current.add(id));
-          if (hasNewUrgent && chimeEnabled) playUrgentChime();
+          if (newUrgents.length > 0) {
+            const newest = newUrgents[0];
+            if (deviceConfigRef.current) {
+              triggerTvAudioAlert(
+                'announcement',
+                { headline: newest.title || newest.message, message: newest.message },
+                deviceConfigRef.current
+              );
+            } else if (chimeEnabled) {
+              playUrgentChime();
+            }
+          }
         }
       } else if (!signal?.aborted) setFeedState('error');
     } catch (err) {

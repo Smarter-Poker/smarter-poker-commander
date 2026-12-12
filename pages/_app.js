@@ -15,7 +15,6 @@ import '../styles/commander-print.css';
 import { installSingleFieldFocus } from '../src/lib/singleFieldFocus.mjs';
 import { useEffect } from 'react';
 import dynamic from 'next/dynamic';
-import Head from 'next/head';
 import { useRouter } from 'next/router';
 import { Rajdhani } from 'next/font/google';
 import GlobalHeader from '../src/components/commander/shared/GlobalHeader';
@@ -23,33 +22,6 @@ import { PageHelpHost } from '../src/components/commander/shared/PageHelpHost';
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
 import { installAuthFlowMonitor } from '../src/lib/authFlowMonitor';
 import { installVersionSkewRecovery } from '../src/lib/commander/versionSkew';
-
-// Real-time always-desktop TV viewport stage + fullscreen + idle cursor + wake lock.
-// Dynamically loaded (ssr: false) ONLY on full-screen TV display routes so staff
-// screens pay zero First-Load JS cost.
-const TvViewportFitController = dynamic(
-  () => import('../src/components/commander/displays/TvViewportFitController'),
-  { ssr: false }
-);
-
-function queryFlagOn(val) {
-  const v = Array.isArray(val) ? val[0] : val;
-  return v === '1' || v === 'true';
-}
-
-export function isTvViewportRoute(pathname, query = {}) {
-  if (!isDisplayOrTvRoute(pathname) || OUTPUT_ONLY_ROUTES.has(pathname)) return false;
-  if (pathname.endsWith('/[tableNumber]')) return false;
-  if (pathname === '/commander/displays/announcements' && queryFlagOn(query?.manage)) return false;
-  if (pathname === '/commander/displays/tables' && queryFlagOn(query?.overlay)) return false;
-  return true;
-}
-
-export function shouldUseDesktopTvViewport(pathname, query = {}) {
-  if (!isTvViewportRoute(pathname, query)) return false;
-  if (queryFlagOn(query?.preview) || queryFlagOn(query?.manage)) return false;
-  return true;
-}
 
 // Code-split the 85-route image header registry + PageHelp out of _app's
 // synchronous First-Load JS chunk (SSR stays enabled so zero layout shift).
@@ -180,6 +152,16 @@ const OUTPUT_ONLY_ROUTES = new Set([
   '/commander/displays/embed',
   '/commander/displays/stream-overlay',
 ]);
+export function isOutputOnlyScreen(pathname, query = {}) {
+  if (OUTPUT_ONLY_ROUTES.has(pathname)) return true;
+  if (
+    pathname === '/commander/displays/tables'
+    && ['1', 'true'].includes(String(query.overlay || '').toLowerCase())
+  ) {
+    return true;
+  }
+  return false;
+}
 export function shouldShowPublicHeader(pathname) {
   if (!isPublicScreenRoute(pathname) || OUTPUT_ONLY_ROUTES.has(pathname)) return false;
   if (isDisplayOrTvRoute(pathname)) return false;
@@ -193,15 +175,14 @@ export default function CommanderApp({ Component, pageProps }) {
   const needsAppHeader = COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT.has(router.pathname)
     && !isPublicScreenRoute(router.pathname);
   const showPublicHeader = shouldShowPublicHeader(router.pathname, router.query);
-  const usePublicStage = isPublicScreen && !OUTPUT_ONLY_ROUTES.has(router.pathname);
+  const outputOnly = isOutputOnlyScreen(router.pathname, router.query);
+  const usePublicStage = isPublicScreen && !outputOnly;
   const isDisplayRoute = isDisplayOrTvRoute(router.pathname);
-  const useTvViewportStage = isTvViewportRoute(router.pathname, router.query);
-  const useTvDesktopViewport = shouldUseDesktopTvViewport(router.pathname, router.query);
   const staffWorkspace = router.pathname === '/commander/waitlist/desk' || (
     router.pathname.startsWith('/commander/') && !needsAppHeader && !isPublicScreen
   );
 
-  const standaloneMaterial = !staffWorkspace && !OUTPUT_ONLY_ROUTES.has(router.pathname) && (
+  const standaloneMaterial = !staffWorkspace && !outputOnly && (
     needsAppHeader || isPublicScreen || router.pathname === '/auth/callback'
   );
 
@@ -246,29 +227,13 @@ export default function CommanderApp({ Component, pageProps }) {
   return (
     <PageHelpHost>
       <PageHeaderSlotContext.Provider value={renderPageHeader}>
-        {useTvDesktopViewport && (
-          <Head>
-            <meta key="viewport" name="viewport" content="width=1920, viewport-fit=cover" />
-          </Head>
-        )}
         <div className={`smarterdesign cmd-sd ${rajdhani.variable}${usePublicStage ? ' commander-public-screen' : ''}${showPublicHeader ? ' commander-public-screen--with-header' : ''}`} data-commander-sd="" data-staff-workspace={staffWorkspace ? '' : undefined} data-standalone-material={standaloneMaterial ? '' : undefined}>
           {needsAppHeader && <StandaloneGlobalHeader />}
           {/* Standalone staff routes do not render CommanderLayout, so the
               image header comes from here (no entry = no header). */}
           {needsAppHeader && <CommanderImageHeader />}
           {showPublicHeader && <GlobalHeader publicScreen />}
-          {useTvViewportStage ? (
-            <>
-              <div data-tv-stage-viewport={showPublicHeader ? 'below-header' : 'active'}>
-                <div data-tv-stage-canvas="native">
-                  <Component {...pageProps} />
-                </div>
-              </div>
-              <TvViewportFitController query={router.query} />
-            </>
-          ) : (
-            <Component {...pageProps} />
-          )}
+          <Component {...pageProps} />
           {shouldMountPowerHost(router.pathname) && <CommanderPowerHost />}
           {shouldMountVenuePush(router.pathname) && <VenuePushBridge />}
           {shouldMountStaffLanguage(router.pathname) && <StaffLanguageBridge />}

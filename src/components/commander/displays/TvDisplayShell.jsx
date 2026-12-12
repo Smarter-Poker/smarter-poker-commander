@@ -15,6 +15,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
+import Head from 'next/head';
+import { useRouter } from 'next/router';
 import { Volume2, Tv } from 'lucide-react';
 import TvErrorBoundary from './TvErrorBoundary';
 import TvOrientationFrame from './TvOrientationFrame';
@@ -31,6 +33,7 @@ import { useTvRealtime } from '../../../lib/commander/tvRealtime';
 
 const TvTakeoverOverlay = dynamic(() => import('./TvTakeoverOverlay'), { ssr: false });
 const TvEmergencyOverlay = dynamic(() => import('./TvEmergencyOverlay'), { ssr: false });
+const TvViewportFitController = dynamic(() => import('./TvViewportFitController'), { ssr: false });
 
 const IDENTIFY_DURATION_MS = 5000;
 const BURN_IN_INTERVAL_MS = 5 * 60 * 1000;
@@ -75,6 +78,7 @@ export default function TvDisplayShell({
   localDisplayPrefs = null,
   children,
 }) {
+  const router = useRouter();
   const orientation = resolveTvOrientation(queryOrientation, deviceConfig);
   const resolvedPrefs = useMemo(
     () => resolveRemoteDisplayPrefs(deviceConfig, localDisplayPrefs),
@@ -192,15 +196,25 @@ export default function TvDisplayShell({
 
   return (
     <TvErrorBoundary screenName={screenName}>
-      <TvOrientationFrame orientation={orientation}>
-        {containerStyle ? (
-          <div data-tv-prefs-frame="1" style={containerStyle}>
-            {children}
-          </div>
-        ) : (
-          children
-        )}
-      </TvOrientationFrame>
+      {!isPreview && (
+        <Head>
+          <meta key="viewport" name="viewport" content="width=1920, viewport-fit=cover" />
+        </Head>
+      )}
+      <div data-tv-stage-viewport="active">
+        <div data-tv-stage-canvas="native">
+          <TvOrientationFrame orientation={orientation}>
+            {containerStyle ? (
+              <div data-tv-prefs-frame="1" style={containerStyle}>
+                {children}
+              </div>
+            ) : (
+              children
+            )}
+          </TvOrientationFrame>
+        </div>
+      </div>
+      <TvViewportFitController query={router?.query || {}} isPreview={isPreview} />
 
       {!skipOverlays && (
         <>

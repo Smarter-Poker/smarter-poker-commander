@@ -29,7 +29,12 @@ import InlineStyle from '../../../../src/components/commander/shared/InlineStyle
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
 import { playSoundPack } from '../../../../src/lib/commander/soundEngine';
 import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
-import { loadDisplayPrefs, saveDisplayPrefs, buildDisplayContainerStyle } from '../../../../src/lib/commander/displayPrefs';
+import {
+  loadDisplayPrefs,
+  saveDisplayPrefs,
+  buildDisplayContainerStyle,
+  getBurnInShiftOffset,
+} from '../../../../src/lib/commander/displayPrefs';
 import { confirmedClock } from '../../../../src/lib/commander/clockScreenStatus';
 import { announceBlindLevelChange } from '../../../../src/lib/commander/offlineBlindAudio';
 import DisplayAccessibilityBar from '../../../../src/components/commander/displays/DisplayAccessibilityBar';
@@ -291,8 +296,9 @@ export default function ClockDisplay() {
   const [isPublicMode, setIsPublicMode] = useState(false);
   const [actionError, setActionError] = useState(null);
 
+  const resolvedVenueId = venueId || router.query.venue_id || router.query.venue || null;
   const { deviceId, deviceConfig } = useDisplayHeartbeat({
-    venueId: venueId || router.query.venue_id,
+    venueId: resolvedVenueId,
     currentScreen: 'clock',
     tournamentId: id,
     disabled: previewParam,
@@ -409,15 +415,22 @@ export default function ClockDisplay() {
     };
   }, [router.isReady, activeScreen, data?.stats?.players_remaining, data?.tournament?.payout_structure, data?.stats?.payouts]);
 
-  // Burn-in prevention
+  // Burn-in prevention (honors both local OLED Safe toggle and preset setting)
   useEffect(() => {
     const displayOpts = preset?.display_options || {};
-    if (!displayOpts.burn_in_prevention) return;
+    const shiftEnabled = Boolean(displayPrefs.burnInShift || displayOpts.burn_in_prevention);
+    if (!shiftEnabled) {
+      setBurnInOffset({ x: 0, y: 0 });
+      return undefined;
+    }
+    let step = 1;
+    setBurnInOffset(getBurnInShiftOffset(step, true));
     const interval = setInterval(() => {
-      setBurnInOffset({ x: Math.random() * 4 - 2, y: Math.random() * 4 - 2 });
+      step += 1;
+      setBurnInOffset(getBurnInShiftOffset(step, true));
     }, 30000);
     return () => clearInterval(interval);
-  }, [preset]);
+  }, [preset, displayPrefs.burnInShift]);
 
   // Hydrate default rotation settings from clock preset unless staff customized them live
   useEffect(() => {
@@ -591,7 +604,7 @@ export default function ClockDisplay() {
             alerts: {
               on_break: Boolean(curBlind?.isBreak) || Boolean(clockInfo.onBreak),
               break_ends_at: clockInfo.breakEndsAt || null,
-              hand_for_hand: false,
+              hand_for_hand: Boolean(clockInfo.handForHand || mergedTourney.status === 'hand_for_hand'),
               final_table: mergedTourney.status === 'final_table',
             },
             currentMessage: cData.currentMessage || null,
@@ -954,6 +967,16 @@ export default function ClockDisplay() {
     return (
       <>
         <SEOHead title="Commander - Clock Display" description="Club Commander Poker Room Management Tool." noindex={true} />
+        <TvDisplayShell
+          screenName="Tournament Clock"
+          venueId={resolvedVenueId}
+          deviceId={deviceId}
+          deviceConfig={deviceConfig}
+          queryOrientation={router.query.orientation}
+          staleLabel={staleLabel}
+          isPreview={previewParam}
+          skipOverlays={previewParam || Boolean(rehearsalScene)}
+        >
         <div style={S.loading}>
           <div style={{ textAlign: 'center', maxWidth: 480, padding: 32, background: '#0A1829', border: '2px solid #445E77', borderRadius: 16 }}>
             <p style={{ color: '#EF4444', fontSize: 22, fontWeight: 700, marginBottom: 12 }}>Clock Display Unavailable</p>
@@ -974,6 +997,7 @@ export default function ClockDisplay() {
             </SatinButton>
           </div>
         </div>
+        </TvDisplayShell>
       </>
     );
   }
@@ -982,9 +1006,20 @@ export default function ClockDisplay() {
     return (
       <>
         <SEOHead title="Commander - Clock Display" description="Club Commander Poker Room Management Tool." noindex={true} />
+        <TvDisplayShell
+          screenName="Tournament Clock"
+          venueId={resolvedVenueId}
+          deviceId={deviceId}
+          deviceConfig={deviceConfig}
+          queryOrientation={router.query.orientation}
+          staleLabel={staleLabel}
+          isPreview={previewParam}
+          skipOverlays={previewParam || Boolean(rehearsalScene)}
+        >
         <div style={S.loading}>
           <p style={{ color: '#FFFFFF', fontSize: 24, fontFamily: 'Inter, sans-serif' }}>Loading Tournament Clock...</p>
         </div>
+        </TvDisplayShell>
       </>
     );
   }
@@ -1154,7 +1189,7 @@ export default function ClockDisplay() {
 
       <TvDisplayShell
         screenName="Tournament Clock"
-        venueId={venueId || router.query.venue_id || null}
+        venueId={resolvedVenueId}
         deviceId={deviceId}
         deviceConfig={deviceConfig}
         queryOrientation={router.query.orientation}
@@ -1384,18 +1419,18 @@ export default function ClockDisplay() {
               <div style={{ overflow: 'hidden', whiteSpace: 'nowrap', width: '100%' }}>
                 <div className="announce-ticker" style={{ display: 'inline-flex', gap: 48 }}>
                   <span>
-                    <strong style={{ color: msgStyle.border, marginRight: 12 }}>[{msgStyle.badge.toUpperCase()}]</strong>
+                    <strong style={{ color: '#F2F7FF', marginRight: 12 }}>[{msgStyle.badge.toUpperCase()}]</strong>
                     {currentMessage.text}
                   </span>
                   <span>
-                    <strong style={{ color: msgStyle.border, marginRight: 12 }}>[{msgStyle.badge.toUpperCase()}]</strong>
+                    <strong style={{ color: '#F2F7FF', marginRight: 12 }}>[{msgStyle.badge.toUpperCase()}]</strong>
                     {currentMessage.text}
                   </span>
                 </div>
               </div>
             ) : (
               <div>
-                <span style={{ color: msgStyle.border, marginRight: 12, fontSize: 22 }}>[{msgStyle.badge.toUpperCase()}]</span>
+                <span style={{ color: '#F2F7FF', marginRight: 12, fontSize: 22 }}>[{msgStyle.badge.toUpperCase()}]</span>
                 <span>{currentMessage.text}</span>
               </div>
             )}
@@ -1446,7 +1481,7 @@ export default function ClockDisplay() {
                     {(blinds.small_blind || 0).toLocaleString()} / {(blinds.big_blind || 0).toLocaleString()}
                   </div>
                   {(blinds.ante || 0) > 0 && (
-                    <div style={{ ...S.blindsAnte, color: Number(blinds.ante) === Number(blinds.big_blind) ? '#F2F7FF' : theme.accent }}>
+                    <div style={{ ...S.blindsAnte, color: '#F2F7FF' }}>
                       {formatAnteLabel(blinds)}
                     </div>
                   )}
@@ -1605,7 +1640,7 @@ export default function ClockDisplay() {
                 const amount = resolvePayoutAmount(p, prizePool);
                 const pct = resolvePayoutPct(p);
                 const place = formatOrdinal(p.place || i + 1);
-                const placeColor = i === 0 ? '#1054AE' : i === 1 ? '#BDD0E2' : i === 2 ? '#1054AE' : theme.text;
+                const placeColor = i === 0 ? '#FFFFFF' : i === 1 ? '#F2F7FF' : i === 2 ? '#DCE8F5' : theme.text;
                 return (
                   <React.Fragment key={i}>
                     <span style={{ opacity: 0.7, textAlign: 'right' }}>{place}</span>
@@ -1737,17 +1772,21 @@ export default function ClockDisplay() {
                 const rowIdx = Math.max(0, currentLevelIdx - 1) + i;
                 const levelNum = blindStructure.slice(0, rowIdx + 1).filter(l => !l.is_break).length;
                 const isCurrent = rowIdx === currentLevelIdx;
+                const rowColor = isCurrent ? '#F2F7FF' : theme.text;
+                const rowStyle = isCurrent
+                  ? { color: rowColor, fontWeight: 800, borderBottom: '2px solid #1054AE', paddingBottom: 2 }
+                  : { color: rowColor, fontWeight: 600 };
                 return (
                   <React.Fragment key={i}>
-                    <span style={{ color: isCurrent ? theme.accent : theme.text, fontWeight: isCurrent ? 800 : 600 }}>
+                    <span style={rowStyle}>
                       {level.is_break ? (level.label || 'Break') : levelNum}
                     </span>
-                    <span style={{ color: isCurrent ? theme.accent : theme.text }}>{level.is_break ? '-' : (level.small_blind || 0).toLocaleString()}</span>
-                    <span style={{ color: isCurrent ? theme.accent : theme.text }}>{level.is_break ? '-' : (level.big_blind || 0).toLocaleString()}</span>
-                    <span style={{ color: isCurrent ? theme.accent : theme.text }}>
+                    <span style={rowStyle}>{level.is_break ? '-' : (level.small_blind || 0).toLocaleString()}</span>
+                    <span style={rowStyle}>{level.is_break ? '-' : (level.big_blind || 0).toLocaleString()}</span>
+                    <span style={rowStyle}>
                       {level.is_break ? '-' : (level.ante > 0 ? formatAnteLabel(level) : '-')}
                     </span>
-                    <span style={{ color: isCurrent ? theme.accent : theme.text }}>{(level.duration ?? level.duration_minutes) || '-'}m</span>
+                    <span style={rowStyle}>{(level.duration ?? level.duration_minutes) || '-'}m</span>
                   </React.Fragment>
                 );
               })}
@@ -1912,7 +1951,7 @@ export default function ClockDisplay() {
           </div>
         )}
 
-        {!isPublicMode && !rehearsalScene && <FloorStatusStrip venueId={venueId} />}
+        {!rehearsalScene && resolvedVenueId && <FloorStatusStrip venueId={resolvedVenueId} deviceConfig={deviceConfig} />}
         <div className="shrink-0 px-3 py-1 text-right text-xs text-[#9FB3C8]">Powered By Smarter.Poker</div>
       </div>
       </TvDisplayShell>

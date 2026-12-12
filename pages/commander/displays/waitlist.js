@@ -474,9 +474,23 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
 
   if (loading) {
     return (
-      <div style={{ minHeight: 'var(--commander-public-viewport, 100vh)', background: c.bgColor, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <Loader2 className="animate-spin" size={36} color={c.accentColor} />
-      </div>
+      <>
+        <SEOHead title="Poker Waiting List - TV Display" noindex={true} />
+        <TvDisplayShell
+          screenName="Waitlist"
+          venueId={venueId}
+          venueName={publicProfile?.name || staffRoomName || ''}
+          deviceId={deviceId}
+          deviceConfig={deviceConfig}
+          queryOrientation={router.query.orientation}
+          staleLabel=""
+          isPreview={isPreview}
+        >
+          <div style={{ minHeight: 'var(--commander-public-viewport, 100vh)', background: c.bgColor, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Loader2 className="animate-spin" size={36} color={c.accentColor} />
+          </div>
+        </TvDisplayShell>
+      </>
     );
   }
 

@@ -12,10 +12,12 @@ import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { memberRowFor } from '../../../src/lib/commander/memberPrivacy';
 import {
-  evaluateMemberExclusionRecord,
-  exclusionAppliesToVenue,
-  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
-} from '../../../src/lib/commander/selfExclusionGuard';
+  parseScanPayload,
+  lookupVenueMemberByScan,
+  checkMemberScanEligibility,
+} from '../../../src/lib/commander/memberQrLookup';
+
+export { parseScanPayload };
 
 let _supabase = null;
 function getSupabase() {
@@ -25,39 +27,6 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
-}
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/**
- * Extract normalized scan token from raw QR code, /check-in/<code> URL, or member number.
- */
-export function parseScanPayload(rawInput) {
-  if (!rawInput || typeof rawInput !== 'string') return '';
-  let val = rawInput.trim();
-  if (!val) return '';
-
-  // Support full URLs or relative paths like /check-in/CMD-123-abc or https://.../check-in/CMD-123-abc?foo=bar
-  const checkInMatch = val.match(/\/check-in\/([^/?#]+)/i);
-  if (checkInMatch && checkInMatch[1]) {
-    try {
-      val = decodeURIComponent(checkInMatch[1]).trim();
-    } catch {
-      val = checkInMatch[1].trim();
-    }
-    return val;
-  }
-
-  // Also support ?code=... or ?qr_code=... query params in scanned URLs
-  try {
-    if (/^https?:\/\//i.test(val)) {
-      const u = new URL(val);
-      const qCode = u.searchParams.get('code') || u.searchParams.get('qr_code') || u.searchParams.get('member_number');
-      if (qCode) return qCode.trim();
-    }
-  } catch { /* fall through to raw value */ }
-
-  return val;
 }
 
 export default async function handler(req, res) {
@@ -76,7 +45,8 @@ export default async function handler(req, res) {
     }
 
     const { qr_code, code, venue_id, record_visit = true } = req.body || {};
-    const token = parseScanPayload(qr_code || code || '');
+    const rawScan = qr_code || code || '';
+    const token = parseScanPayload(rawScan);
 
     if (!token) {
       return res.status(400).json({ success: false, error: 'QR Code Is Required' });
@@ -89,126 +59,39 @@ export default async function handler(req, res) {
     }
     if (denyCrossVenue(res, _authResult, { venue_id: effectiveVenueId }, 'Member')) return;
 
-    const cardVenue = /^CMD-(\d+)-/i.exec(token)?.[1];
-    if (cardVenue && cardVenue !== String(effectiveVenueId)) {
-      return res.status(403).json({ success: false, code: 'CARD_OTHER_VENUE', error: 'This Card Belongs To A Different Club' });
-    }
-
-    // 1. Primary lookup by qr_code
-    let { data: members, error } = await getSupabase()
-      .from('commander_members')
-      .select('*')
-      .eq('venue_id', effectiveVenueId)
-      .eq('qr_code', token)
-      .limit(1);
-
-    if (error) {
-      console.warn('QR scan error:', error);
-      return res.status(500).json({ success: false, error: 'Internal Server Error' });
-    }
-
-    let member = members?.[0] || null;
-
-    // 2. Fallback lookup by member_number (case-insensitive)
-    if (!member && !token.includes('*')) {
-      const { data: byNum, error: numErr } = await getSupabase()
-        .from('commander_members')
-        .select('*')
-        .eq('venue_id', effectiveVenueId)
-        .ilike('member_number', token.replace(/[%_\\]/g, (c) => '\\' + c))
-        .limit(2);
-      if (numErr) throw numErr;
-      if (byNum?.length > 1) return res.status(409).json({ success: false, error: 'Multiple Cards Match This Number' });
-      if (byNum?.length) {
-        member = byNum[0];
-      }
-    }
-
-    // 3. Fallback lookup by member UUID (supports legacy printed cards that encoded member.id)
-    if (!member && UUID_RE.test(token)) {
-      const { data: byId, error: idErr } = await getSupabase()
-        .from('commander_members')
-        .select('*')
-        .eq('venue_id', effectiveVenueId)
-        .eq('id', token)
-        .limit(1);
-      if (!idErr && byId?.length) {
-        member = byId[0];
-      }
-    }
-
-    if (!member) {
-      return res.status(404).json({ success: false, error: 'Member Not Found' });
-    }
-
-    // 4. Refuse banned or suspended members cleanly WITHOUT recording a visit
-    const status = (member.membership_status || '').toLowerCase();
-    if (status === 'banned') {
-      return res.status(403).json({
+    // 1-3. Authoritative case-insensitive, venue-scoped lookup (qr_code -> member_number -> UUID)
+    //      plus cross-club card refusal (403 CARD_OTHER_VENUE, zero PII leaked)
+    const lookup = await lookupVenueMemberByScan(getSupabase(), {
+      venueId: effectiveVenueId,
+      rawInput: rawScan,
+      allowUuid: true,
+      detectOtherClubQr: true,
+    });
+    if (!lookup.ok) {
+      return res.status(lookup.status).json({
         success: false,
-        code: 'MEMBER_BANNED',
-        error: 'Member Is Banned From This Venue',
-        data: { member: memberRowFor(_authResult, member) },
+        ...(lookup.code ? { code: lookup.code } : {}),
+        error: lookup.error,
       });
     }
-    if (status === 'suspended') {
-      return res.status(403).json({
-        success: false,
-        code: 'MEMBER_SUSPENDED',
-        error: 'Member Account Is Suspended',
-        data: { member: memberRowFor(_authResult, member) },
-      });
-    }
+    const member = lookup.member;
 
-    // 4b. Refuse members marked self_excluded or carrying an active [SELF_EXCLUSION:...] note tag
-    const memberLevelVerdict = evaluateMemberExclusionRecord({ member });
-    if (memberLevelVerdict.excluded) {
-      return res.status(403).json({
+    // 4-5. Fail-closed compliance gate: banned, suspended, note-tag & DB self-exclusion
+    const elig = await checkMemberScanEligibility(getSupabase(), {
+      member,
+      venueId: effectiveVenueId,
+    });
+    if (!elig.ok) {
+      return res.status(elig.status).json({
         success: false,
-        code: 'SELF_EXCLUDED',
-        error: 'Member Is Currently Self-Excluded',
-        data: { member: memberRowFor(_authResult, member), exclusion: memberLevelVerdict },
-      });
-    }
-
-    // 5. Refuse actively self-excluded members (fail closed with 503 if lookup errors)
-    try {
-      const playerIds = [...new Set([member.user_id, member.id].filter(Boolean).map(String))];
-      if (playerIds.length > 0) {
-        const { data: exclusions, error: exErr } = await getSupabase()
-          .from('commander_self_exclusions')
-          .select('id, player_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at')
-          .in('player_id', playerIds)
-          .is('lifted_at', null)
-          .limit(20);
-        if (exErr) {
-          console.error('[members/scan] Self-exclusion query failed:', exErr.message || exErr);
-          return res.status(503).json({
-            success: false,
-            code: 'EXCLUSION_CHECK_UNAVAILABLE',
-            error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
-          });
-        }
-        const nowMs = Date.now();
-        const activeExclusion = (exclusions || []).find(
-          (row) => exclusionAppliesToVenue(row, effectiveVenueId)
-            && evaluateMemberExclusionRecord({ exclusionRow: row, nowMs }).excluded
-        );
-        if (activeExclusion) {
-          return res.status(403).json({
-            success: false,
-            code: 'SELF_EXCLUDED',
-            error: 'Member Is Currently Self-Excluded',
-            data: { member: memberRowFor(_authResult, member), exclusion: activeExclusion },
-          });
-        }
-      }
-    } catch (exErr) {
-      console.error('[members/scan] Self-exclusion check failed:', exErr?.message || exErr);
-      return res.status(503).json({
-        success: false,
-        code: 'EXCLUSION_CHECK_UNAVAILABLE',
-        error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+        code: elig.code,
+        error: elig.error,
+        ...(elig.status === 403 ? {
+          data: {
+            member: memberRowFor(_authResult, member),
+            ...(elig.exclusion ? { exclusion: elig.exclusion } : {}),
+          },
+        } : {}),
       });
     }
 

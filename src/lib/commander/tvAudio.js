@@ -110,14 +110,23 @@ export function buildTvCalloutText(eventType, details = {}) {
   const kind = String(eventType || '').toLowerCase();
   const d = details && typeof details === 'object' ? details : {};
   if (kind === 'high_hand') {
-    const hand = String(d.hand || 'New High Hand').trim();
+    const hand = String(d.hand || d.headline || 'New High Hand').trim();
     const tablePart = d.tableNumber ? ` at Table ${d.tableNumber}` : '';
-    const prizeNum = Number(d.prizeAmount || 0);
-    const prizePart = prizeNum > 0 ? ` for $${prizeNum.toLocaleString('en-US')}` : '';
+    const rawPrize = d.prizeAmount !== undefined && d.prizeAmount !== null && d.prizeAmount !== ''
+      ? d.prizeAmount
+      : d.amount;
+    const prizeText = rawPrize !== undefined && rawPrize !== null ? String(rawPrize).trim() : '';
+    const prizeNum = Number(prizeText.replace(/[$,\s]/g, ''));
+    const prizePart = Number.isFinite(prizeNum) && prizeNum > 0
+      ? ` for $${prizeNum.toLocaleString('en-US')}`
+      : (prizeText ? ` for ${prizeText}` : '');
     return `New High Hand Leader: ${hand}${tablePart}${prizePart}.`;
   }
   if (kind === 'bbj') {
-    const amountPart = d.amount ? ` ${String(d.amount).trim()}.` : '';
+    const rawAmt = d.amount !== undefined && d.amount !== null && d.amount !== ''
+      ? d.amount
+      : d.prizeAmount;
+    const amountPart = rawAmt ? ` ${String(rawAmt).trim()}.` : '';
     return `Bad Beat Jackpot Alert.${amountPart} All Qualifying Tables Hold Action For Floor Verification.`;
   }
   if (kind === 'table_break') {

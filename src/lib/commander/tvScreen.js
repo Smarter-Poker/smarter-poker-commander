@@ -121,8 +121,11 @@ export function useTvAutoReload({ pollMs = TV_VERSION_POLL_MS, healthPath = COMM
     const tryReload = () => {
       retry = null;
       if (!pending) return;
+      // Never interrupt an active emergency alert, even past the max defer cap.
+      let emergencyActive = false;
+      try { emergencyActive = Boolean(document.querySelector('[data-tv-emergency]')); } catch { emergencyActive = false; }
       const waited = deferredSince ? Date.now() - deferredSince : 0;
-      if (!isTvQuiet(document) && waited < TV_MAX_RELOAD_DEFER_MS) {
+      if (emergencyActive || (!isTvQuiet(document) && waited < TV_MAX_RELOAD_DEFER_MS)) {
         if (!deferredSince) deferredSince = Date.now();
         retry = setTimeout(tryReload, TV_QUIET_RETRY_MS);
         return;

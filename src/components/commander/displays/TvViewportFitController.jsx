@@ -63,8 +63,8 @@ function readOrientation(canvasEl, queryOrientation) {
   return String(attr || '').trim().toLowerCase() === 'portrait' ? 'portrait' : 'landscape';
 }
 
-export default function TvViewportFitController({ query = {} }) {
-  const isPreview = isPreviewQuery(query);
+export default function TvViewportFitController({ query = {}, isPreview: isPreviewProp }) {
+  const isPreview = isPreviewProp !== undefined ? Boolean(isPreviewProp) : isPreviewQuery(query);
   const rawOrientation = Array.isArray(query?.orientation) ? query.orientation[0] : query?.orientation;
   const queryOrientation = String(rawOrientation || '');
   const [isFullscreen, setIsFullscreen] = useState(false);
