@@ -34,6 +34,7 @@ import { useConfirmAction } from '../../../src/components/commander/shared/Confi
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../src/lib/commander/apiShape';
 import { formatDateKey } from '../../../src/lib/commander/businessDate';
 import { displayTxNotes } from '../../../src/components/commander/cashier/cashierUtils';
+import { compLogSign } from '../../../src/lib/commander/compRules';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 function formatSafeDate(raw) {
@@ -1062,7 +1063,8 @@ export default function MemberProfile() {
                     ) : (
                       compHistory.slice(0, 50).map((entry, i) => {
                         const amount = Number(entry.amount || 0);
-                        const isNegative = amount < 0 || entry.type === 'redeem' || entry.type === 'void';
+                        const sign = compLogSign(entry);
+                        const isNegative = sign === '-';
                         return (
                           <div key={entry.id || i} className="flex items-center justify-between px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-lg">
                             <div className="min-w-0">
@@ -1075,7 +1077,7 @@ export default function MemberProfile() {
                               </p>
                             </div>
                             <span className={`text-sm font-bold ${isNegative ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`}>
-                              {isNegative ? '-' : '+'}${Math.abs(amount).toFixed(2)}
+                              {sign}${Math.abs(amount).toFixed(2)}
                             </span>
                           </div>
                         );

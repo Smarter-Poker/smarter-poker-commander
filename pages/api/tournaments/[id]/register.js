@@ -29,7 +29,7 @@ import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '.
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
-import { awardTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
+import { awardTournamentEntryComp, voidTournamentEntryComp } from '../../../../src/lib/commander/compRateEarning';
 
 
 
@@ -847,7 +847,7 @@ async function handleUnregister(req, res, tournamentId, staff) {
 
     // 2026-08-20: alternates can cancel too (they were stuck before, the
     // filter only matched status 'registered').
-    const { error } = await getSupabase()
+    const { data: cancelledEntries, error } = await getSupabase()
       .from('commander_tournament_entries')
       .update({
         status: 'cancelled',
@@ -856,9 +856,27 @@ async function handleUnregister(req, res, tournamentId, staff) {
       })
       .eq('tournament_id', tournamentId)
       .eq('player_id', player_id)
-      .in('status', ['registered', 'alternate']);
+      .in('status', ['registered', 'alternate'])
+      .select('id, player_id, metadata');
 
     if (error) throw error;
+
+    // Reverse any tournament entry comp awarded for the cancelled entry row(s).
+    for (const cancelledEntry of Array.isArray(cancelledEntries) ? cancelledEntries : []) {
+      try {
+        await voidTournamentEntryComp(getSupabase(), {
+          tournamentId,
+          venueId: tournament.venue_id,
+          entry: cancelledEntry,
+          playerId: cancelledEntry.player_id || player_id,
+          processedBy: staff?.id || null,
+          authorizedBy: staff?.display_name || 'Auto-Comp',
+          reason: 'Tournament Registration Cancelled',
+        });
+      } catch (compVoidErr) {
+        console.warn('[register.js] Tournament comp reversal skipped:', compVoidErr?.message || compVoidErr);
+      }
+    }
 
     // A cancellation can free a spot in a previously full field: promote the
     // longest-waiting alternate to 'registered' (seat comes at the draw).

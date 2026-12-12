@@ -13,7 +13,13 @@ import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { refuseIfDayClosed } from '../../../../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
 import { denyUnlessRole, CASHIER_ROLES } from '../../../../../src/lib/commander/roleGuard';
-import { seatRateComps, awardSessionRateComp, chooseSeatAward } from '../../../../../src/lib/commander/compRateEarning';
+import {
+  seatRateComps,
+  awardSessionRateComp,
+  chooseSeatAward,
+  computeSessionBillableDuration,
+  hasLegacySessionAutoComp,
+} from '../../../../../src/lib/commander/compRateEarning';
 
 let _supabase = null;
 function getSupabase() {
@@ -99,19 +105,14 @@ export default async function handler(req, res) {
       }
 
       const endedAt = new Date();
-      const startedMs = session.started_at ? new Date(session.started_at).getTime() : endedAt.getTime();
-      const priorPausedMinutes = Number(session.total_paused_minutes) || 0;
-      const openPausedMinutes = session.paused_at
-        ? Math.max(0, Math.round((endedAt.getTime() - new Date(session.paused_at).getTime()) / 60000))
-        : 0;
-      const finalTotalPausedMinutes = priorPausedMinutes + openPausedMinutes;
-
-      const grossMs = Math.max(0, endedAt.getTime() - startedMs);
-      const billableMs = Math.max(0, grossMs - finalTotalPausedMinutes * 60000);
+      const duration = computeSessionBillableDuration(session, endedAt);
+      const finalTotalPausedMinutes = duration.totalPausedMinutes;
+      const billableMs = duration.billableMs;
       const hours = billableMs / 3600000;
       const halfHours = hours > 0 ? Math.ceil(hours * 2) : 0;
       const totalCharge = Math.round(((halfHours / 2) * ratePerHour) * 100) / 100;
-      const durationMinutes = Math.round(billableMs / 60000);
+      const durationMinutes = duration.billableMinutes;
+      const endedAtIso = duration.endedAtIso;
 
       // Works for both PIN terminals (staff.id) and JWT logins (staff.user_id)
       const endedBy = (staff && staff !== true)
@@ -122,7 +123,7 @@ export default async function handler(req, res) {
         .from('commander_table_sessions')
         .update({
           status: 'ended',
-          ended_at: endedAt.toISOString(),
+          ended_at: endedAtIso,
           paused_at: null,
           total_paused_minutes: finalTotalPausedMinutes,
           rate_per_hour: ratePerHour,
@@ -167,7 +168,8 @@ export default async function handler(req, res) {
           // compRateRules.js). With no matching hourly rate the Auto
           // Rake-Back Rate pays exactly as before. Both go under the one key
           // below, so a session is never paid twice.
-          const rateComps = await seatRateComps(getSupabase(), session, billableMinutes);
+          const endedSessionForComps = { ...session, ended_at: endedAtIso };
+          const rateComps = await seatRateComps(getSupabase(), endedSessionForComps, billableMinutes);
           if (rateComps.error) console.error('[time-billing/stop] comp rates lookup failed:', rateComps.error.message || rateComps.error);
           // The higher of the matching rate and the rake-back pays; unreadable
           // rates fall back to the rake-back (chooseSeatAward).
@@ -181,28 +183,31 @@ export default async function handler(req, res) {
           const description = `${compReason} ${autoCompTag}`;
 
           if (compAward > 0 && session.member_id) {
-            const { data: compResult, error: awardErr } = await getSupabase()
-              .rpc('commander_txn_award_comp', {
-                p_member_id: session.member_id,
-                p_venue_id: session.venue_id,
-                p_log_amount: compAward,
-                p_comp_delta: compAward,
-                p_time_delta: 0,
-                p_earned_delta: compAward,
-                p_redeemed_delta: 0,
-                p_type: 'auto_hourly',
-                p_reason: compReason,
-                p_authorized_by: 'Auto-Comp',
-                p_authorized_pin: false,
-                p_processed_by: (staff && staff !== true && staff.id) ? staff.id : null,
-                p_comp_category: 'auto_hourly',
-                p_notes: hourlyRate ? `rate:${hourlyRate.rate.id}` : null,
-                p_idempotency_key: `auto-comp:${session.id}`,
-              });
-            if (awardErr) {
-              console.warn('Auto-comp award warning:', awardErr?.message || awardErr);
-            } else if (compResult?.replayed !== true) {
-              autoCompAwarded = compAward;
+            const alreadyAwardedLegacy = await hasLegacySessionAutoComp(getSupabase(), session);
+            if (!alreadyAwardedLegacy) {
+              const { data: compResult, error: awardErr } = await getSupabase()
+                .rpc('commander_txn_award_comp', {
+                  p_member_id: session.member_id,
+                  p_venue_id: session.venue_id,
+                  p_log_amount: compAward,
+                  p_comp_delta: compAward,
+                  p_time_delta: 0,
+                  p_earned_delta: compAward,
+                  p_redeemed_delta: 0,
+                  p_type: 'auto_hourly',
+                  p_reason: compReason,
+                  p_authorized_by: 'Auto-Comp',
+                  p_authorized_pin: false,
+                  p_processed_by: (staff && staff !== true && staff.id) ? staff.id : null,
+                  p_comp_category: 'auto_hourly',
+                  p_notes: hourlyRate ? `rate:${hourlyRate.rate.id}` : null,
+                  p_idempotency_key: `auto-comp:${session.id}`,
+                });
+              if (awardErr) {
+                console.warn('Auto-comp award warning:', awardErr?.message || awardErr);
+              } else if (compResult?.replayed !== true) {
+                autoCompAwarded = compAward;
+              }
             }
           } else if (compAward > 0 && session.player_id) {
             // Platform player without a room membership: profile-keyed balance.

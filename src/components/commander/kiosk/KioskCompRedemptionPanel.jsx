@@ -89,6 +89,8 @@ export default function KioskCompRedemptionPanel({
   const [amountInput, setAmountInput] = useState('');
   const [intentKey, setIntentKey] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const [printQueueSkipped, setPrintQueueSkipped] = useState(false);
   const [error, setError] = useState('');
   const [receipt, setReceipt] = useState(null);
 
@@ -180,12 +182,14 @@ export default function KioskCompRedemptionPanel({
   };
 
   const handleRedeem = async () => {
-    if (redeemDisabled) return;
+    if (redeemDisabled || submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setError('');
     try {
       const stableKey = intentKey || makeIntentKey(member.id, selectedCategory, parsedAmount);
       if (!intentKey) setIntentKey(stableKey);
+      const localSilentPrint = isSilentAutoPrintEnabled();
 
       const res = await commanderFetch('/api/commander/comps/kiosk-redeem', {
         method: 'POST',
@@ -196,6 +200,7 @@ export default function KioskCompRedemptionPanel({
           amount: parsedAmount,
           redemption_type: selectedCategory,
           idempotency_key: stableKey,
+          skip_print_queue: localSilentPrint,
         }),
       });
       const json = await res.json().catch(() => null);
@@ -204,10 +209,12 @@ export default function KioskCompRedemptionPanel({
         return;
       }
       const data = apiData(json);
+      setPrintQueueSkipped(localSilentPrint);
       setReceipt(data);
     } catch {
       setError('Network Error While Redeeming Comps. Please Try Again.');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -308,11 +315,19 @@ export default function KioskCompRedemptionPanel({
           <p className="text-sm text-[#BDD0E2]">
             Remaining Comp Balance: <strong className="text-white font-mono">${asNumber(receipt.new_balance, 0).toFixed(2)}</strong>
           </p>
-          {receipt.print_job_id && (
+          {receipt.print_job_id ? (
             <p className="text-xs font-semibold text-[#F2F7FF]">
               Voucher Queued At Print Station
             </p>
-          )}
+          ) : printQueueSkipped ? (
+            <p className="text-xs font-semibold text-[#F2F7FF]">
+              Printing Directly On Local Thermal Printer
+            </p>
+          ) : !receipt.replayed ? (
+            <p className="text-xs font-semibold text-[#FCA5A5]" data-testid="kiosk-print-queue-warning">
+              Print Station Queue Unavailable. Use Print Receipt Or Show This Voucher Code At The Desk.
+            </p>
+          ) : null}
         </SatinPanel>
 
         <p className="text-xs text-[#BDD0E2]">
@@ -425,7 +440,7 @@ export default function KioskCompRedemptionPanel({
             <SatinButton
               variant="ghost"
               size="sm"
-              onClick={() => { setMember(null); setSelectedCategory(null); setAmountInput(''); setError(''); }}
+              onClick={() => { setMember(null); setSelectedCategory(null); setAmountInput(''); setIntentKey(''); setError(''); }}
               className="min-h-[44px] px-3"
             >
               Switch Card

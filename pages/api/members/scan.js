@@ -171,29 +171,51 @@ export default async function handler(req, res) {
       });
     }
 
-    // 5. Refuse actively self-excluded members (fail closed with 503 if lookup errors)
+    // 5. Refuse actively self-excluded members (fail closed with 503 if lookup errors).
+    // Check BOTH member_id and player_id so member-ID-only exclusions are rejected at Step 1 kiosk lookup.
     try {
       const playerIds = [...new Set([member.user_id, member.id].filter(Boolean).map(String))];
-      if (playerIds.length > 0) {
-        const { data: exclusions, error: exErr } = await getSupabase()
-          .from('commander_self_exclusions')
-          .select('id, player_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at')
-          .in('player_id', playerIds)
-          .is('lifted_at', null)
-          .limit(20);
-        if (exErr) {
-          console.error('[members/scan] Self-exclusion query failed:', exErr.message || exErr);
-          return res.status(503).json({
-            success: false,
-            code: 'EXCLUSION_CHECK_UNAVAILABLE',
-            error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
-          });
-        }
-        const nowMs = Date.now();
-        const activeExclusion = (exclusions || []).find(
-          (row) => exclusionAppliesToVenue(row, effectiveVenueId)
-            && evaluateMemberExclusionRecord({ exclusionRow: row, nowMs }).excluded
+      const memberIdStr = member.id ? String(member.id) : null;
+      const exclusionQueries = [];
+      if (memberIdStr) {
+        exclusionQueries.push(
+          getSupabase()
+            .from('commander_self_exclusions')
+            .select('id, member_id, player_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at')
+            .eq('member_id', memberIdStr)
+            .is('lifted_at', null)
+            .limit(20)
         );
+      }
+      if (playerIds.length > 0) {
+        exclusionQueries.push(
+          getSupabase()
+            .from('commander_self_exclusions')
+            .select('id, member_id, player_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at')
+            .in('player_id', playerIds)
+            .is('lifted_at', null)
+            .limit(20)
+        );
+      }
+      if (exclusionQueries.length > 0) {
+        const results = await Promise.all(exclusionQueries);
+        for (const r of results) {
+          if (r?.error) {
+            console.error('[members/scan] Self-exclusion query failed:', r.error.message || r.error);
+            return res.status(503).json({
+              success: false,
+              code: 'EXCLUSION_CHECK_UNAVAILABLE',
+              error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+            });
+          }
+        }
+        const exclusions = results.flatMap((r) => (Array.isArray(r?.data) ? r.data : []));
+        const nowMs = Date.now();
+        const activeExclusion = exclusions.find((row) => {
+          const scope = String(row?.scope || '').trim().toLowerCase();
+          const applies = scope === 'global' || scope === 'all' || exclusionAppliesToVenue(row, effectiveVenueId);
+          return applies && evaluateMemberExclusionRecord({ exclusionRow: row, nowMs }).excluded;
+        });
         if (activeExclusion) {
           return res.status(403).json({
             success: false,
