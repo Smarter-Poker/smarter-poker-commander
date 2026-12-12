@@ -53,7 +53,7 @@ import useDebounce from '../../src/hooks/useDebounce';
 import { getStaffSession, getVenueId } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
-import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
 import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/apiShape';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import { playSuccess } from '../../src/lib/commander/soundEngine';
@@ -66,7 +66,6 @@ import {
 } from '../../src/lib/commander/compRateRules';
 import { canDo } from '../../src/lib/commander/promotionRoles';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
-import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
 
 const COMP_ROLES = ['owner', 'manager', 'dualrate'];
 
