@@ -989,14 +989,6 @@ async function sendEmailNotification(notification) {
 }
 
 async function sendPushNotification(notification) {
-  if (!isOneSignalConfigured() && !isWebPushConfigured()) {
-    noteWrite(await getSupabase()
-      .from('commander_notifications')
-      .update({ status: 'pending' })
-      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
-    return { ok: false, status: 'pending', error: 'Push Provider Not Configured' };
-  }
-
   if (!notification.player_id) {
     noteWrite(await getSupabase()
       .from('commander_notifications')
@@ -1012,7 +1004,7 @@ async function sendPushNotification(notification) {
   // channel when no OneSignal account is connected. Before 2026-12-07 a push
   // sent from the notification center stayed "pending" forever, while seat
   // calls (which already used web push) were delivered.
-  if (!isOneSignalConfigured() && isWebPushConfigured()) {
+  if (!isOneSignalConfigured() && isWebPushConfigured() && notification.player_id) {
     const wp = await sendWebPushToPlayer(getSupabase(), {
       venueId: notification.venue_id || null,
       playerId: notification.player_id,
@@ -1033,6 +1025,14 @@ async function sendPushNotification(notification) {
     return delivered
       ? { ok: true, status: 'sent' }
       : { ok: false, status: 'failed', error: 'Player Has Not Turned On Notifications On Any Device' };
+  }
+
+  if (!isOneSignalConfigured()) {
+    noteWrite(await getSupabase()
+      .from('commander_notifications')
+      .update({ status: 'pending' })
+      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
+    return { ok: false, status: 'pending', error: 'Push Provider Not Configured' };
   }
 
   const appId = process.env.ONESIGNAL_APP_ID;
