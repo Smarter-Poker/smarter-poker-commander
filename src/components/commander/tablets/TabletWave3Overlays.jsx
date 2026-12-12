@@ -33,7 +33,7 @@ export default function TabletWave3Overlays({
         style={{
           padding: '10px 16px',
           background: 'rgba(10,24,41,0.98)',
-          borderBottom: '2px solid #22D3EE',
+          borderBottom: '2px solid #1054AE',
           display: 'flex',
           flexDirection: 'column',
           gap: 8,
@@ -55,14 +55,14 @@ export default function TabletWave3Overlays({
                 flexWrap: 'wrap',
                 padding: '10px 14px',
                 borderRadius: 12,
-                background: isUrgent ? 'rgba(239,68,68,0.18)' : 'rgba(34,211,238,0.14)',
-                border: `2px solid ${isUrgent ? '#EF4444' : '#22D3EE'}`,
+                background: isUrgent ? 'rgba(239,68,68,0.18)' : 'rgba(16,84,174,0.14)',
+                border: `2px solid ${isUrgent ? '#EF4444' : '#1054AE'}`,
               }}
             >
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
-                  <MessageSquare size={15} color={isUrgent ? '#FCA5A5' : '#22D3EE'} aria-hidden="true" />
-                  <span style={{ fontSize: 11, fontWeight: 900, textTransform: 'uppercase', letterSpacing: 1, color: isUrgent ? '#FCA5A5' : '#22D3EE' }}>
+                  <MessageSquare size={15} color={isUrgent ? '#FCA5A5' : '#F2F7FF'} aria-hidden="true" />
+                  <span style={{ fontSize: 11, fontWeight: 900, textTransform: 'uppercase', letterSpacing: 1, color: isUrgent ? '#FCA5A5' : '#F2F7FF' }}>
                     {isUrgent ? 'Urgent Floor Directive' : 'Floor Directive'}
                   </span>
                   <span style={{ fontSize: 11, fontWeight: 600, color: '#BDD0E2' }}>
@@ -112,13 +112,13 @@ export default function TabletWave3Overlays({
                 width: '100%', maxWidth: 520,
                 borderRadius: 22, padding: 32,
                 background: '#0A1829',
-                border: '4px solid #22D3EE',
+                border: '4px solid #1054AE',
                 textAlign: 'center',
                 display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16,
                 animation: 'ping-flash 0.9s ease-in-out infinite',
               }}
             >
-              <Radio size={56} color="#22D3EE" aria-hidden="true" />
+              <Radio size={56} color="#F2F7FF" aria-hidden="true" />
               <h2 style={{ margin: 0, fontSize: 30, fontWeight: 900, color: '#F2F7FF' }}>
                 Identify This Tablet - Table {tableNum}
               </h2>
@@ -170,8 +170,8 @@ export default function TabletWave3Overlays({
               {revokedState.reassignedToTable && (
                 <div style={{
                   padding: '6px 14px', borderRadius: 999,
-                  background: 'rgba(34,211,238,0.16)', border: '1px solid #22D3EE',
-                  color: '#86DAFF', fontSize: 13, fontWeight: 800,
+                  background: 'rgba(16,84,174,0.16)', border: '1px solid #1054AE',
+                  color: '#F2F7FF', fontSize: 13, fontWeight: 800,
                 }}>
                   Reassigned To Table {revokedState.reassignedToTable}
                 </div>

@@ -25,7 +25,7 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
-import { fakeRoom, settle, staffRoutes } from './staffDeviceFixtures';
+import { DYNAMIC_STAFF_ROUTES, fakeRoom, settle, staffRoutes, unlockIfGated } from './staffDeviceFixtures';
 
 test.use({ serviceWorkers: 'block', video: 'off' });
 
@@ -110,7 +110,8 @@ test.describe('staff accessibility', () => {
         test.setTimeout(8 * 60_000);
         await page.setViewportSize(size);
         await fakeRoom(context, baseURL);
-        const routes = (await staffRoutes()).filter((_, i) => i % ROUTE_GROUPS === group);
+        const allRoutes = [...(await staffRoutes()), ...DYNAMIC_STAFF_ROUTES];
+        const routes = allRoutes.filter((_, i) => i % ROUTE_GROUPS === group);
         // Everything found, kept with the test output for triage.
         const report: Record<string, unknown>[] = [];
         for (const { route } of routes) {
@@ -118,6 +119,7 @@ test.describe('staff accessibility', () => {
           await test.step(route, async () => {
             await page.goto(route, { waitUntil: 'domcontentloaded' });
             await settle(page);
+            await unlockIfGated(page);
             const where = `${route} at ${size.width}px`;
             const findings = await axe(page);
             const focus = size.width === 1440 ? await invisibleFocus(page) : [];

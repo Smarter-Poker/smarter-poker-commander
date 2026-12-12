@@ -62,12 +62,13 @@ function MapAccountsDialog({ provider, label, venueId, onClose, onSaved }) {
   const titleId = `acct-map-title-${provider}`;
 
   useEffect(() => {
-    let live = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     (async () => {
       try {
-        const res = await commanderFetch(`/api/commander/accounting/accounts?provider=${provider}&venue_id=${venueId}`);
+        const res = await commanderFetch(`/api/commander/accounting/accounts?provider=${provider}&venue_id=${venueId}`, { signal });
         const json = await readJson(res);
-        if (!live) return;
+        if (signal.aborted) return;
         if (apiFailed(res, json)) {
           setError(errorText(json, res, `${label} Accounts`));
           return;
@@ -78,13 +79,14 @@ function MapAccountsDialog({ provider, label, venueId, onClose, onSaved }) {
         const next = {};
         for (const a of asArray(d.commander_accounts)) next[a.key] = map[a.key]?.id || '';
         setChoice(next);
-      } catch {
-        if (live) setError(`Could Not Load ${label} Accounts`);
+      } catch (err) {
+        if (err?.name === 'AbortError' || signal.aborted) return;
+        setError(`Could Not Load ${label} Accounts`);
       } finally {
-        if (live) setLoading(false);
+        if (!signal.aborted) setLoading(false);
       }
     })();
-    return () => { live = false; };
+    return () => { controller.abort(); };
   }, [provider, venueId, label]);
 
   useEffect(() => {
@@ -177,7 +179,7 @@ function MapAccountsDialog({ provider, label, venueId, onClose, onSaved }) {
                         id={selectId}
                         value={choice[a.key] || ''}
                         onChange={(e) => setChoice((prev) => ({ ...prev, [a.key]: e.target.value }))}
-                        className="w-full min-h-[44px] px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm focus:border-[#1981EC] focus:outline-none"
+                        className="w-full min-h-[44px] px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm focus:border-[#1054AE] focus:outline-none"
                       >
                         <option value="">Not Mapped</option>
                         {providerAccounts.map((p) => (
@@ -213,25 +215,38 @@ export default function AccountingConnections({ venueId, onMessage }) {
   const [busy, setBusy] = useState(null);
   const [mapping, setMapping] = useState(null);
   const mapTrigger = useRef(null);
+  const loadSeqRef = useRef(0);
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal = undefined) => {
     if (!venueId) return;
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
+    const seq = ++loadSeqRef.current;
+    const isCurrent = () => !validSignal?.aborted && seq === loadSeqRef.current;
     try {
-      const res = await commanderFetch(`/api/commander/accounting/status?venue_id=${venueId}`);
+      const res = await commanderFetch(
+        `/api/commander/accounting/status?venue_id=${venueId}`,
+        validSignal ? { signal: validSignal } : {}
+      );
       const json = await readJson(res);
+      if (!isCurrent()) return;
       if (apiFailed(res, json)) {
         setLoadError(apiError(res, json, 'Accounting Connections'));
         return;
       }
       setLoadError('');
       setStatus(apiData(json));
-    } catch {
+    } catch (err) {
+      if (err?.name === 'AbortError' || !isCurrent()) return;
       setLoadError('Could Not Load Accounting Connections');
     }
   }, [venueId]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const controller = new AbortController();
+    load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
 
   // Back from the provider's sign-in: say how it went, then drop the query.
   const outcome = typeof router?.query?.accounting === 'string' ? router.query.accounting : '';
@@ -351,7 +366,7 @@ export default function AccountingConnections({ venueId, onMessage }) {
         const state = !p.configured ? 'needs-keys' : p.connected ? 'connected' : 'not-connected';
         const pill = !p.configured
           ? { color: '#BDD0E2', text: 'Needs App Keys' }
-          : p.connected ? { color: '#5AA9FF', text: 'Connected' } : { color: '#22D3EE', text: 'Not Connected' };
+          : p.connected ? { color: '#F2F7FF', text: 'Connected' } : { color: '#F2F7FF', text: 'Not Connected' };
         const posting = busy === `post:${p.provider}`;
         return (
           <div key={p.provider} className={styles.row} data-accounting-card={p.provider} data-accounting-state={state}>
@@ -369,7 +384,7 @@ export default function AccountingConnections({ venueId, onMessage }) {
               </p>
               {last && (
                 <p
-                  className={`${styles.rowNote} ${last.status === 'failed' ? 'text-[#FCA5A5]' : 'text-[#67E8F9]'}`}
+                  className={`${styles.rowNote} ${last.status === 'failed' ? 'text-[#FCA5A5]' : 'text-[#F2F7FF]'}`}
                   data-accounting-last={last.status}
                 >
                   {last.status === 'posted'

@@ -160,7 +160,7 @@ export default function FloorAuditPanel({ open = true, venueId = null, onClose }
         {/* Header */}
         <div className="px-4 py-3.5 border-b border-[#2A4560] bg-[#0D192E] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <ShieldCheck size={18} color="#86DAFF" aria-hidden="true" />
+            <ShieldCheck size={18} color="#F2F7FF" aria-hidden="true" />
             <div className="min-w-0">
               <h2 id="floor-audit-dialog-title" className="text-base font-bold text-white truncate">
                 Room-Wide Floor Audit Trail
@@ -176,7 +176,7 @@ export default function FloorAuditPanel({ open = true, venueId = null, onClose }
               disabled={exporting || loading}
               onClick={handleExportCsv}
               aria-label="Export Floor Audit CSV"
-              style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#86DAFF' }}
+              style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}
             >
               {exporting ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Download size={14} aria-hidden="true" />}
               Export CSV
@@ -258,7 +258,7 @@ export default function FloorAuditPanel({ open = true, venueId = null, onClose }
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
           {partialSources.length > 0 && (
-            <div role="status" className="rounded-xl border border-[#22D3EE]/50 bg-[#0D192E] px-3 py-2 text-xs font-semibold text-[#86DAFF]">
+            <div role="status" className="rounded-xl border border-[#1054AE]/50 bg-[#0D192E] px-3 py-2 text-xs font-semibold text-[#F2F7FF]">
               Partial Audit Sources Unavailable: {partialSources.join(', ')}.
             </div>
           )}
@@ -277,7 +277,7 @@ export default function FloorAuditPanel({ open = true, venueId = null, onClose }
 
           {loading ? (
             <div className="py-12 flex flex-col items-center justify-center gap-2 text-[#BDD0E2]">
-              <Loader2 size={24} className="animate-spin text-[#86DAFF]" aria-hidden="true" />
+              <Loader2 size={24} className="animate-spin text-[#F2F7FF]" aria-hidden="true" />
               <span className="text-xs font-semibold">Loading Floor Audit Records...</span>
             </div>
           ) : entries.length === 0 && !error ? (
@@ -297,11 +297,11 @@ export default function FloorAuditPanel({ open = true, venueId = null, onClose }
                 >
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#132A42] border border-[#1981EC]/60 text-[#86DAFF]">
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#132A42] border border-[#1054AE]/60 text-[#F2F7FF]">
                         {entry.action_label || entry.action_type}
                       </span>
                       {entry.table_number != null && (
-                        <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#0D192E] border border-[#22D3EE]/50 text-[#22D3EE]">
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#0D192E] border border-[#1054AE]/50 text-[#F2F7FF]">
                           Table {entry.table_number}
                         </span>
                       )}

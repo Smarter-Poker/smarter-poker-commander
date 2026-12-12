@@ -55,7 +55,7 @@ export default function TestBatchReview({ staff }) {
           <h2 id="test-batch-title" className="font-semibold text-white">Test Data</h2>
           <p className="text-xs text-[#BDD0E2]">Review And Retire One Labelled Batch Of Practice Records In {staff.venue_name || 'This Club'}. Owner Only.</p>
         </div>
-        <span className="px-2.5 py-1 rounded-full text-xs font-semibold border bg-[#132A42] border-[#445E77] text-[#86DAFF]">Real Records Are Never Included</span>
+        <span className="px-2.5 py-1 rounded-full text-xs font-semibold border bg-[#132A42] border-[#445E77] text-[#F2F7FF]">Real Records Are Never Included</span>
       </div>
 
       <div className="p-4 space-y-3">
@@ -107,7 +107,7 @@ export default function TestBatchReview({ staff }) {
                 {records.map((r) => (
                   <li key={r.kind + r.id} className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-sm">
                     <span className="min-w-0">
-                      <span className="text-[#86DAFF] text-xs font-semibold mr-2">{titleCase(r.kind)}</span>
+                      <span className="text-[#F2F7FF] text-xs font-semibold mr-2">{titleCase(r.kind)}</span>
                       <span className="text-white break-words">
                         {r.label} · <span className="capitalize text-[#BDD0E2]">{String(r.state ?? '').replace(/_/g, ' ')}</span>
                       </span>
@@ -121,7 +121,7 @@ export default function TestBatchReview({ staff }) {
             )}
 
             {preview.retired ? (
-              <p className="text-sm font-semibold text-[#86DAFF]">Batch Retired</p>
+              <p className="text-sm font-semibold text-[#F2F7FF]">Batch Retired</p>
             ) : !preview.records.length ? (
               <p className="text-sm text-[#BDD0E2]">No Records In This Club.</p>
             ) : (
@@ -130,7 +130,7 @@ export default function TestBatchReview({ staff }) {
                   Retiring Cancels Upcoming Free Test Tournaments And Suspends Active Test Cards. Balances, Entries And Transactions Are Preserved.
                 </p>
                 {preview.blocked && (
-                  <p className="text-xs font-semibold text-[#22D3EE]">Finish Open Cash Games And Resolve Records Marked For Attention Before Retiring.</p>
+                  <p className="text-xs font-semibold text-[#F2F7FF]">Finish Open Cash Games And Resolve Records Marked For Attention Before Retiring.</p>
                 )}
                 <button
                   type="button"

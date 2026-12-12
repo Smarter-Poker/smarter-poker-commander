@@ -145,7 +145,7 @@ export default function TableTabletModals({
                         style={{ position: 'relative', background: '#0A1829', borderRadius: 20, padding: '24px', width: '90%', maxWidth: 340, border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }}
                     >
                         <div style={{ textAlign: 'center', marginBottom: 20 }}>
-                            <div style={{ width: 64, height: 64, borderRadius: '50%', margin: '0 auto 10px', background: 'linear-gradient(135deg, #1981EC, #0C55C0)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, fontWeight: 900, color: '#F2F7FF' }}>
+                            <div style={{ width: 64, height: 64, borderRadius: '50%', margin: '0 auto 10px', background: 'var(--sd-cobalt, #1054AE)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, fontWeight: 900, color: '#F2F7FF' }}>
                                 {(showPlayerMenu.taken?.player_name || 'P').charAt(0).toUpperCase()}
                             </div>
                             <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>{showPlayerMenu.taken?.player_name || 'Player'}</h3>
@@ -160,8 +160,8 @@ export default function TableTabletModals({
                                 const pName = showPlayerMenu.taken?.player_name || 'Player';
                                 const iconSize = 16;
                                 const actions = isTournMenu ? [
-                                    { label: 'Move Player (This Table)', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#1981EC', action: () => { setMovingPlayer({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber }); setShowPlayerMenu(null); setToast({ type: 'success', text: 'Tap An Empty Seat To Move ' + pName }); } },
-                                    { label: 'Move To Another Table', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#86DAFF', action: () => { setCrossTableMoveFor({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber, isTourn: true, entryId, tournId }); setShowPlayerMenu(null); } },
+                                    { label: 'Move Player (This Table)', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#F2F7FF', action: () => { setMovingPlayer({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber }); setShowPlayerMenu(null); setToast({ type: 'success', text: 'Tap An Empty Seat To Move ' + pName }); } },
+                                    { label: 'Move To Another Table', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#F2F7FF', action: () => { setCrossTableMoveFor({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber, isTourn: true, entryId, tournId }); setShowPlayerMenu(null); } },
                                     {
                                         label: 'Bust Player',
                                         icon: React.createElement(Skull, { size: iconSize }),
@@ -184,23 +184,23 @@ export default function TableTabletModals({
                                             });
                                         },
                                     },
-                                    { label: 'Update Chip Count', icon: React.createElement(Coins, { size: iconSize }), color: '#22D3EE', action: () => { setChipCountInput(''); } },
-                                    { label: 'Rebuy', icon: React.createElement(Coins, { size: iconSize }), color: '#5AA9FF', action: async () => { if (entryId && tournId) { await rebuyTournamentPlayer(tournId, entryId, pName); } else { setToast({ type: 'error', text: 'Missing Entry Data - Try Refreshing' }); } } },
-                                    { label: 'Add-On', icon: React.createElement(Coins, { size: iconSize }), color: '#5AA9FF', action: async () => { if (entryId && tournId) { await addonTournamentPlayer(tournId, entryId, pName); } else { setToast({ type: 'error', text: 'Missing Entry Data - Try Refreshing' }); } } },
+                                    { label: 'Update Chip Count', icon: React.createElement(Coins, { size: iconSize }), color: '#F2F7FF', action: () => { setChipCountInput(''); } },
+                                    { label: 'Rebuy', icon: React.createElement(Coins, { size: iconSize }), color: '#F2F7FF', action: async () => { if (entryId && tournId) { await rebuyTournamentPlayer(tournId, entryId, pName); } else { setToast({ type: 'error', text: 'Missing Entry Data - Try Refreshing' }); } } },
+                                    { label: 'Add-On', icon: React.createElement(Coins, { size: iconSize }), color: '#F2F7FF', action: async () => { if (entryId && tournId) { await addonTournamentPlayer(tournId, entryId, pName); } else { setToast({ type: 'error', text: 'Missing Entry Data - Try Refreshing' }); } } },
                                     ...(lastBustedEntry && lastBustedEntry.tournament_id === tournId
                                         ? [{ label: `Undo Bust, ${lastBustedEntry.player_name}`, icon: React.createElement(Clock, { size: iconSize }), color: '#9FB3C8', action: async () => { await restoreTournamentEntry(lastBustedEntry.tournament_id, lastBustedEntry.entry_id, lastBustedEntry.player_name); } }]
                                         : []),
                                 ] : [
-                                    { label: 'Move Seat (This Table)', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#1981EC', action: () => { setMovingPlayer({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber }); setShowPlayerMenu(null); setToast({ type: 'success', text: 'Tap An Empty Seat To Move ' + pName }); } },
-                                    { label: 'Move To Another Table', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#86DAFF', action: () => { setCrossTableMoveFor({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber, isTourn: false }); setShowPlayerMenu(null); } },
+                                    { label: 'Move Seat (This Table)', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#F2F7FF', action: () => { setMovingPlayer({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber }); setShowPlayerMenu(null); setToast({ type: 'success', text: 'Tap An Empty Seat To Move ' + pName }); } },
+                                    { label: 'Move To Another Table', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#F2F7FF', action: () => { setCrossTableMoveFor({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber, isTourn: false }); setShowPlayerMenu(null); } },
                                     { label: 'Remove Player', icon: React.createElement(XCircle, { size: iconSize }), color: '#EF4444', action: () => removePlayer(showPlayerMenu.tableNumber, showPlayerMenu.number) },
                                     ...(showPlayerMenu.taken?.session_status === 'paused' || showPlayerMenu.taken?.session_status === 'meal_break'
-                                        ? [{ label: 'Resume Timer', icon: React.createElement(Clock, { size: iconSize }), color: '#5AA9FF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'resume'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name} Resumed` }); } else { setToast({ type: 'error', text: json.error || 'Resume Failed' }); } setShowPlayerMenu(null); fetchAll(); } }]
-                                        : [{ label: 'Pause Timer', icon: React.createElement(Timer, { size: iconSize }), color: '#22D3EE', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'pause'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name} Paused` }); } else { setToast({ type: 'error', text: json.error || 'Pause Failed' }); } setShowPlayerMenu(null); fetchAll(); } }]
+                                        ? [{ label: 'Resume Timer', icon: React.createElement(Clock, { size: iconSize }), color: '#F2F7FF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'resume'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name} Resumed` }); } else { setToast({ type: 'error', text: json.error || 'Resume Failed' }); } setShowPlayerMenu(null); fetchAll(); } }]
+                                        : [{ label: 'Pause Timer', icon: React.createElement(Timer, { size: iconSize }), color: '#F2F7FF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'pause'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name} Paused` }); } else { setToast({ type: 'error', text: json.error || 'Pause Failed' }); } setShowPlayerMenu(null); fetchAll(); } }]
                                     ),
                                     { label: 'Missed Blinds', icon: React.createElement(AlertTriangle, { size: iconSize }), color: '#EF4444', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'missed_blinds'); if (json.success) { const count = apiData(json).missed_blinds_count; if (count >= 3) { setToast({ type: 'error', text: `${apiData(json).player_name} Removed - 3 Missed Blinds` }); await removePlayer(showPlayerMenu.tableNumber, showPlayerMenu.number); } else { setToast({ type: 'success', text: `Missed Blind #${count} For ${apiData(json).player_name}` }); } fetchAll(); } else { setToast({ type: 'error', text: json.error || 'Failed' }); } setShowPlayerMenu(null); } },
-                                    { label: '30-Min Meal Break', icon: React.createElement(UtensilsCrossed, { size: iconSize }), color: '#86DAFF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'meal_break'); if (json.success) { setToast({ type: 'success', text: `30-Min Meal Break For ${apiData(json).player_name}` }); } else { setToast({ type: 'error', text: json.error || 'Failed' }); } setShowPlayerMenu(null); fetchAll(); } },
-                                    { label: 'Add Time', icon: React.createElement(Plus, { size: iconSize }), color: '#22D3EE', action: () => { setAddTimeMinutes('60'); setAddTimeModal({ tableNumber: showPlayerMenu.tableNumber, seatNumber: showPlayerMenu.number, playerName: pName }); setShowPlayerMenu(null); } },
+                                    { label: '30-Min Meal Break', icon: React.createElement(UtensilsCrossed, { size: iconSize }), color: '#F2F7FF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'meal_break'); if (json.success) { setToast({ type: 'success', text: `30-Min Meal Break For ${apiData(json).player_name}` }); } else { setToast({ type: 'error', text: json.error || 'Failed' }); } setShowPlayerMenu(null); fetchAll(); } },
+                                    { label: 'Add Time', icon: React.createElement(Plus, { size: iconSize }), color: '#F2F7FF', action: () => { setAddTimeMinutes('60'); setAddTimeModal({ tableNumber: showPlayerMenu.tableNumber, seatNumber: showPlayerMenu.number, playerName: pName }); setShowPlayerMenu(null); } },
                                 ];
                                 return actions.map((btn, i) => (
                                     <button
@@ -224,8 +224,8 @@ export default function TableTabletModals({
                             const kBtn = { minHeight: 56, borderRadius: 10, border: '1px solid #2A4560', background: '#132A42', color: '#F2F7FF', fontSize: 22, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'background 0.1s' };
                             return (
                                 <div style={{ marginTop: 16 }}>
-                                    <div style={{ padding: '14px 16px', borderRadius: 12, border: '2px solid #22D3EE', background: '#040D18', marginBottom: 10, textAlign: 'center', minHeight: 52, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                        <span style={{ fontSize: chipCountInput ? 28 : 16, fontWeight: 800, color: chipCountInput ? '#22D3EE' : '#9FB3C8', letterSpacing: 2, fontVariantNumeric: 'tabular-nums' }}>
+                                    <div style={{ padding: '14px 16px', borderRadius: 12, border: '2px solid #1054AE', background: '#040D18', marginBottom: 10, textAlign: 'center', minHeight: 52, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                        <span style={{ fontSize: chipCountInput ? 28 : 16, fontWeight: 800, color: chipCountInput ? '#F2F7FF' : '#9FB3C8', letterSpacing: 2, fontVariantNumeric: 'tabular-nums' }}>
                                             {chipCountInput || 'Enter Chip Count'}
                                         </span>
                                     </div>
@@ -235,7 +235,7 @@ export default function TableTabletModals({
                                         ))}
                                         <button type="button" aria-label="Clear Chip Count" onClick={() => { haptic('light'); clearAll(); }} style={{ ...kBtn, color: '#EF4444', fontSize: 14, fontWeight: 800 }}>CLR</button>
                                         <button type="button" onClick={() => { haptic('light'); appendDigit('0'); }} style={kBtn}>0</button>
-                                        <button type="button" aria-label="Backspace" onClick={() => { haptic('light'); backspace(); }} style={{ ...kBtn, color: '#22D3EE', fontSize: 18 }}>⌫</button>
+                                        <button type="button" aria-label="Backspace" onClick={() => { haptic('light'); backspace(); }} style={{ ...kBtn, color: '#F2F7FF', fontSize: 18 }}>⌫</button>
                                     </div>
                                     <button
                                         type="button"
@@ -254,7 +254,7 @@ export default function TableTabletModals({
                                             setChipCountInput(null);
                                             setShowPlayerMenu(null);
                                         }}
-                                        style={{ width: '100%', marginTop: 10, padding: '14px', borderRadius: 12, background: (!rawVal || isNaN(rawVal)) ? '#2A4560' : '#22D3EE', border: 'none', color: (!rawVal || isNaN(rawVal)) ? '#9FB3C8' : '#040D18', fontSize: 16, fontWeight: 800, cursor: (!rawVal || isNaN(rawVal)) ? 'not-allowed' : 'pointer', transition: 'background 0.2s' }}
+                                        style={{ width: '100%', marginTop: 10, padding: '14px', borderRadius: 12, background: (!rawVal || isNaN(rawVal)) ? '#2A4560' : '#1054AE', border: 'none', color: (!rawVal || isNaN(rawVal)) ? '#9FB3C8' : '#040D18', fontSize: 16, fontWeight: 800, cursor: (!rawVal || isNaN(rawVal)) ? 'not-allowed' : 'pointer', transition: 'background 0.2s' }}
                                     >
                                         {playerActionLoading ? 'Saving...' : `Save - ${rawVal && !isNaN(rawVal) ? rawVal.toLocaleString() : '0'} Chips`}
                                     </button>
@@ -308,7 +308,7 @@ export default function TableTabletModals({
                             <button
                                 type="button"
                                 onClick={() => { haptic('light'); setTournamentNotice(null); }}
-                                style={{ flex: 1, padding: '13px', borderRadius: 12, background: '#1981EC', border: 'none', color: '#F2F7FF', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}
+                                style={{ flex: 1, padding: '13px', borderRadius: 12, background: '#1054AE', border: 'none', color: '#F2F7FF', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}
                             >
                                 Got It
                             </button>
@@ -333,8 +333,8 @@ export default function TableTabletModals({
                     <div
                         style={{ position: 'relative', background: '#0A1829', borderRadius: 20, padding: 24, width: '90%', maxWidth: 380, border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)', textAlign: 'center' }}
                     >
-                        <div style={{ width: 56, height: 56, borderRadius: '50%', margin: '0 auto 12px', background: 'rgba(34, 211, 238,0.1)', border: '2px solid rgba(34, 211, 238,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                            <AlertTriangle size={28} color="#22D3EE" />
+                        <div style={{ width: 56, height: 56, borderRadius: '50%', margin: '0 auto 12px', background: 'rgba(16, 84, 174,0.1)', border: '2px solid rgba(16, 84, 174,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <AlertTriangle size={28} color="#1054AE" />
                         </div>
                         <h3 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>Payout Already Recorded</h3>
                         <p style={{ margin: '0 0 20px', fontSize: 14, color: '#BDD0E2', lineHeight: 1.45 }}>{restoreConfirm.message}</p>
@@ -363,11 +363,11 @@ export default function TableTabletModals({
             {seatScanner && (
                 <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.92)', zIndex: 10003, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
                     <div style={{ textAlign: 'center', marginBottom: 16 }}>
-                        <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'center' }}><ScanLine size={36} color="#5AA9FF" /></div>
+                        <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'center' }}><ScanLine size={36} color="#1054AE" /></div>
                         <h3 style={{ fontSize: 20, fontWeight: 800, color: '#F2F7FF', margin: 0 }}>Scan Player For Seat {seatScanner.seatNumber}</h3>
                         <p style={{ fontSize: 13, color: '#9FB3C8', margin: '6px 0 0' }}>Hold QR Code In Front Of Camera Or Enter Member Number Below</p>
                     </div>
-                    <div style={{ width: '100%', maxWidth: 400, aspectRatio: '4/3', borderRadius: 16, overflow: 'hidden', border: '3px solid #1981EC', position: 'relative', background: '#040D18' }}>
+                    <div style={{ width: '100%', maxWidth: 400, aspectRatio: '4/3', borderRadius: 16, overflow: 'hidden', border: '3px solid #1054AE', position: 'relative', background: '#040D18' }}>
                         <video ref={seatScannerVideoRef} style={{ width: '100%', height: '100%', objectFit: 'cover' }} playsInline muted />
                     </div>
                     <div style={{ width: '100%', maxWidth: 400, marginTop: 14, display: 'flex', gap: 8 }}>
@@ -430,7 +430,7 @@ export default function TableTabletModals({
                                         padding: '12px 0',
                                         borderRadius: 10,
                                         cursor: 'pointer',
-                                        border: `1px solid ${addTimeMinutes === String(m) ? '#86DAFF' : '#445E77'}`,
+                                        border: `1px solid ${addTimeMinutes === String(m) ? '#1054AE' : '#445E77'}`,
                                         background: addTimeMinutes === String(m) ? '#0C55C0' : '#132A42',
                                         color: '#F2F7FF',
                                         fontSize: 14,
@@ -536,8 +536,8 @@ export default function TableTabletModals({
                         onKeyDown={(e) => handleBackdropKey(e, () => setHighHandModal(false))}
                         style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.85)' }}
                     />
-                    <div style={{ position: 'relative', background: '#0A1829', border: '2px solid rgba(34,211,238,0.5)', borderRadius: 18, padding: 24, width: '100%', maxWidth: 380, display: 'flex', flexDirection: 'column', gap: 12 }}>
-                        <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#22D3EE', display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div style={{ position: 'relative', background: '#0A1829', border: '2px solid rgba(16, 84, 174,0.5)', borderRadius: 18, padding: 24, width: '100%', maxWidth: 380, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF', display: 'flex', alignItems: 'center', gap: 8 }}>
                             <Trophy size={20} /> High Hand Alert
                         </h3>
                         <input
@@ -602,9 +602,9 @@ export default function TableTabletModals({
 
                         {scanResult ? (
                             <div style={{ textAlign: 'center', padding: '24px 0' }}>
-                                <CheckCircle size={48} color="#5AA9FF" style={{ margin: '0 auto 12px' }} />
+                                <CheckCircle size={48} color="#1054AE" style={{ margin: '0 auto 12px' }} />
                                 <p style={{ fontSize: 18, fontWeight: 700, color: '#F2F7FF', margin: '0 0 4px' }}>{scanResult.dealer_name}</p>
-                                <p style={{ fontSize: 13, color: '#5AA9FF', fontWeight: 600, margin: 0 }}>
+                                <p style={{ fontSize: 13, color: '#F2F7FF', fontWeight: 600, margin: 0 }}>
                                     Assigned To Table {scanResult.table_number}
                                 </p>
                             </div>
@@ -634,8 +634,8 @@ export default function TableTabletModals({
                                     </div>
                                 ) : (
                                     <div style={{ textAlign: 'center' }}>
-                                        <div style={{ width: 64, height: 64, background: 'rgba(90,169,255,0.1)', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px' }}>
-                                            <ScanLine size={32} color="#5AA9FF" />
+                                        <div style={{ width: 64, height: 64, background: 'rgba(16, 84, 174,0.1)', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px' }}>
+                                            <ScanLine size={32} color="#1054AE" />
                                         </div>
                                         <p style={{ fontSize: 13, color: '#BDD0E2', marginBottom: 16 }}>Scan Dealer QR Code To Assign</p>
                                         <button
@@ -724,8 +724,8 @@ export default function TableTabletModals({
                                         width: 40,
                                         height: 48,
                                         borderRadius: 10,
-                                        background: pinValue.length > i ? '#1981EC' : '#2A4560',
-                                        border: `2px solid ${pinValue.length > i ? '#1981EC' : '#445E77'}`,
+                                        background: pinValue.length > i ? '#1054AE' : '#2A4560',
+                                        border: `2px solid ${pinValue.length > i ? '#1054AE' : '#445E77'}`,
                                         display: 'flex',
                                         alignItems: 'center',
                                         justifyContent: 'center',

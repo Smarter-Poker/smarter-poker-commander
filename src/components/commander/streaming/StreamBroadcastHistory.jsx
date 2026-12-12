@@ -19,7 +19,7 @@ export default function StreamBroadcastHistory({
         className="w-full min-h-[48px] px-4 py-3 flex items-center justify-between text-left"
       >
         <span className="text-sm font-semibold text-white flex items-center gap-2">
-          <History className="w-4 h-4 text-[#38BDF8]" />
+          <History className="w-4 h-4 text-[#F2F7FF]" />
           Recent Broadcasts ({recentBroadcasts.length})
         </span>
         {showHistory ? (
@@ -46,7 +46,7 @@ export default function StreamBroadcastHistory({
                     Started: {formatClientDateTime(item.started_at)} | Ended: {formatClientDateTime(item.ended_at)}
                   </p>
                 </div>
-                <div className="flex items-center gap-2 text-xs text-[#86DAFF] font-semibold">
+                <div className="flex items-center gap-2 text-xs text-[#F2F7FF] font-semibold">
                   <span className="px-2 py-1 rounded bg-[#040D18] border border-[#2A4560]">
                     Duration: {formatEndedDuration(item.started_at, item.ended_at)}
                   </span>

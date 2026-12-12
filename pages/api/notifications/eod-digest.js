@@ -296,7 +296,7 @@ export default async function handler(req, res) {
         const ownerEmails = await fetchOwnerEmails(supabase, venueId, extConfig.owner_report_emails);
         const lines = digestText.split('\n');
         const html = `<div style="font-family:Inter,-apple-system,Segoe UI,sans-serif;max-width:600px;margin:0 auto">`
-          + `<div style="background:#1981EC;padding:18px 22px;color:#FFFFFF;font-size:20px;font-weight:700">${escapeHtml(lines[0] || 'End Of Day Digest')}</div>`
+          + `<div style="background:#1054AE;padding:18px 22px;color:#FFFFFF;font-size:20px;font-weight:700">${escapeHtml(lines[0] || 'End Of Day Digest')}</div>`
           + `<div style="padding:20px 22px;color:#1F2937;font-size:15px;line-height:1.7">${lines.slice(1).map((l) => escapeHtml(l)).join('<br/>')}</div>`
           + `<div style="padding:0 22px 22px;font-size:12px;color:#9CA3AF">Sent When The Day Was Closed. A manager can turn this off in Settings, under Notifications.</div></div>`;
         for (const to of ownerEmails) {

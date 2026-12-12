@@ -4,15 +4,17 @@
  * page keeps the state and the handlers and passes them in `ctx`; nothing in
  * the tab's behaviour changed.
  */
-import { Award, Loader2, Trophy, CheckCircle, DollarSign } from 'lucide-react';
+import { Award, Camera, Loader2, Printer, Trophy, CheckCircle, DollarSign } from 'lucide-react';
 import LoadError from '../../shared/LoadError';
+import { SatinButton } from '../../shared/Satin';
 import HighHandDisplay from '../HighHandDisplay';
 import { broadcastChange } from '../../../../lib/commander/useCommanderSync';
 import { commanderFetch } from '../../../../lib/commander/commanderFetch';
 import { readJson } from '../../../../lib/commander/apiShape';
+import { printPromoPayoutSlip } from '../../../../lib/commander/promoPayoutSlip';
 import { extractError, formatHandRankLabel, PAYOUT_ROLE_REASON } from './promotionsShared';
 
-function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }) {
+function HighHandCard({ highHand, onVerify, onPay, onPreviewPhoto, busy = false, canPay = true }) {
   const rankLabel = formatHandRankLabel(highHand.hand_rank);
   const description = highHand.hand_description || highHand.notes || rankLabel;
 
@@ -20,8 +22,8 @@ function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }
     <div className="cmd-panel p-4">
       <div className="flex items-start justify-between gap-3 mb-3">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-lg bg-[#22D3EE]/10 flex items-center justify-center shrink-0">
-            <Trophy className="w-5 h-5 text-[#22D3EE]" />
+          <div className="w-10 h-10 rounded-lg bg-[#1054AE]/10 flex items-center justify-center shrink-0">
+            <Trophy className="w-5 h-5 text-[#F2F7FF]" />
           </div>
           <div className="min-w-0">
             <h3 className="font-semibold text-white truncate">
@@ -32,13 +34,30 @@ function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {highHand.is_paid && (
-            <span className="flex items-center gap-1 px-2.5 py-1 bg-[#5AA9FF]/15 text-[#5AA9FF] text-xs font-semibold rounded-full">
-              Paid
-            </span>
+            <>
+              <span className="flex items-center gap-1 px-2.5 py-1 bg-[#1054AE]/15 text-[#F2F7FF] text-xs font-semibold rounded-full">
+                Paid
+              </span>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={() => printPromoPayoutSlip({
+                  title: 'High Hand Payout Slip',
+                  playerName: highHand.profiles?.display_name || highHand.player_name || 'Player',
+                  amount: highHand.prize_amount,
+                  tableNumber: highHand.table_number,
+                  prizeDescription: description,
+                })}
+                className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1"
+              >
+                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                Print Slip
+              </SatinButton>
+            </>
           )}
           {highHand.verified_at ? (
             <>
-              <span className="flex items-center gap-1 px-2.5 py-1 bg-[#5AA9FF]/10 text-[#5AA9FF] text-xs font-medium rounded-full">
+              <span className="flex items-center gap-1 px-2.5 py-1 bg-[#1054AE]/10 text-[#F2F7FF] text-xs font-medium rounded-full">
                 <CheckCircle className="w-3.5 h-3.5" />
                 Verified
               </span>
@@ -48,7 +67,7 @@ function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }
                   disabled={busy || !canPay}
                   title={canPay ? undefined : PAYOUT_ROLE_REASON}
                   onClick={() => onPay(highHand)}
-                  className="px-3 min-h-[36px] rounded-full bg-[#0C55C0]/20 border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-semibold disabled:opacity-50"
+                  className="px-3 min-h-[36px] rounded-full bg-[#0C55C0]/20 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold disabled:opacity-50"
                 >
                   Mark Paid
                 </button>
@@ -74,14 +93,14 @@ function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }
 
       <div className="flex flex-wrap items-center gap-4 text-xs text-[#BDD0E2]">
         <span className="flex items-center gap-1">
-          <Award className="w-4 h-4 text-[#22D3EE]" />
+          <Award className="w-4 h-4 text-[#F2F7FF]" />
           {rankLabel}
         </span>
         {highHand.table_number && (
           <span>Table {highHand.table_number}</span>
         )}
         {Number(highHand.prize_amount || 0) > 0 && (
-          <span className="flex items-center gap-1 text-[#5AA9FF] font-semibold">
+          <span className="flex items-center gap-1 text-[#F2F7FF] font-semibold">
             <DollarSign className="w-4 h-4" />
             ${Number(highHand.prize_amount).toLocaleString()}
           </span>
@@ -91,6 +110,27 @@ function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }
             {new Date(highHand.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
           </span>
         )}
+        {highHand.proof_photo_url && (
+          <SatinButton
+            variant="ghost"
+            size="sm"
+            data-testid="hh-card-photo-thumb"
+            onClick={() => onPreviewPhoto?.({
+              url: highHand.proof_photo_url,
+              title: `Felt Photo Proof - ${highHand.profiles?.display_name || highHand.player_name || 'Player'}`,
+              subtitle: description,
+            })}
+            className="min-h-[36px] px-2 text-xs inline-flex items-center gap-1.5"
+          >
+            <img
+              src={highHand.proof_photo_url}
+              alt="Felt Proof"
+              className="w-6 h-4 object-cover rounded"
+            />
+            <Camera className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+            Felt Proof
+          </SatinButton>
+        )}
       </div>
     </div>
   );
@@ -99,7 +139,7 @@ function HighHandCard({ highHand, onVerify, onPay, busy = false, canPay = true }
 export default function HighHandsTab({ ctx }) {
   const {
     canPayPromotions, currentHighHand, fetchHighHands, handlePayHighHand, handleVerifyHighHand, highHandBusyId,
-    highHandPromo, highHands, highHandsError, loading, setShowHighHandModal, setToast,
+    highHandPromo, highHands, highHandsError, loading, onPreviewPhoto, setShowHighHandModal, setToast,
     venueId,
   } = ctx;
   return (
@@ -145,7 +185,7 @@ export default function HighHandsTab({ ctx }) {
 
         {loading ? (
           <div style={{ display: 'flex', justifyContent: 'center', padding: '60px 0' }}>
-            <Loader2 size={32} color="#22D3EE" className="animate-spin" />
+            <Loader2 size={32} color="#1054AE" className="animate-spin" />
           </div>
         ) : highHands.length === 0 && highHandsError ? null : highHands.length === 0 ? (
           <div style={{
@@ -161,7 +201,7 @@ export default function HighHandsTab({ ctx }) {
               onClick={() => setShowHighHandModal(true)}
               style={{
                 padding: '10px 24px', borderRadius: 8,
-                background: '#22D3EE', color: '#040D18',
+                background: '#1054AE', color: '#FFFFFF',
                 border: 'none', fontSize: 13, fontWeight: 700, cursor: 'pointer',
               }}
             >
@@ -179,6 +219,7 @@ export default function HighHandsTab({ ctx }) {
                 highHand={hh}
                 onVerify={handleVerifyHighHand}
                 onPay={handlePayHighHand}
+                onPreviewPhoto={onPreviewPhoto}
                 canPay={canPayPromotions}
                 busy={highHandBusyId === hh.id}
               />

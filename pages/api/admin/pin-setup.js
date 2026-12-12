@@ -25,7 +25,8 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { verifyPinSession, readSessionCookieFromHeader } from '../../../src/lib/auth/pinSession.js';
 import { isPlatformSuperAdmin, hasActiveDbPlatformAdminRole } from '../../../src/lib/commander/adminAuth';
-import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey, ServiceRoleKeyMissingError } from '../../../src/lib/commander/serviceRoleKey';
 
 export const runtime = 'nodejs';
 
@@ -130,8 +131,9 @@ export default async function handler(req, res) {
     return res.status(401).json({ error: 'Authorization Required' });
   }
 
-  const supabase = getSupabase();
-  const { data: authData, error: authError } = await supabase.auth.getUser(token);
+  try {
+    const supabase = getSupabase();
+    const { data: authData, error: authError } = await supabase.auth.getUser(token);
   const user = authData?.user;
   if (authError || !user) {
     return res.status(401).json({ error: 'Invalid Token' });
@@ -234,5 +236,18 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: 'PIN Setup Failed' });
   }
 
-  return res.status(200).json({ ok: true, is_platform_admin: isPlatformAdmin });
+    return res.status(200).json({ ok: true, is_platform_admin: isPlatformAdmin });
+  } catch (err) {
+    if (err instanceof ServiceRoleKeyMissingError || err?.code === 'SERVICE_ROLE_KEY_MISSING') {
+      return res.status(503).json({
+        success: false,
+        error: 'Service Temporarily Unavailable',
+        code: 'SERVICE_ROLE_KEY_MISSING',
+      });
+    }
+    try { reportApiError(err, req); } catch { /* ignore telemetry failure */ }
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
+  }
 }

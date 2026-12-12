@@ -6,12 +6,12 @@ const fieldStyle = 'w-full rounded-md border border-[#445E77] bg-[#0A1829] px-3 
 // The shared satin key, the same control Membership Plans uses beside this panel.
 const buttonStyle = 'sd-button';
 
-// Each tier is a satin plate that steps up in brightness, built from the shared
-// SmarterDesign materials. No gold paint: the palette is steel, silver and cobalt.
+// Each tier is a solid-middle satin plate with slight top/bottom edge shading only.
+// No gold paint and no washed-out middle gradient: steel, silver and Add Player cobalt.
 const TIER_PLATE = {
   Standard: { background: 'var(--sd-control)', color: '#BDD0E2' },
-  Gold: { background: 'linear-gradient(178deg, #7FA6C8 0%, #3A6288 8%, #22405F 32%, #0F2438 60%, #0A1829 82%, #1B3753 96%)', color: '#F2F7FF' },
-  Platinum: { background: 'linear-gradient(178deg, #D6E6F5 0%, #8FA6BE 7%, #5A7590 30%, #2A4560 58%, #132A42 84%, #445E77 97%)', color: '#F2F7FF' },
+  Gold: { background: 'linear-gradient(180deg, #4b6886 0%, #243e5a 7%, #142b44 13%, #132941 50%, #10243a 85%, #274463 95%, #162e49 100%)', color: '#F2F7FF' },
+  Platinum: { background: 'linear-gradient(180deg, #748da6 0%, #435b73 7%, #2a4159 13%, #283f56 50%, #23384d 85%, #46607a 95%, #2c445c 100%)', color: '#F2F7FF' },
   VIP: { background: 'var(--sd-cobalt)', color: '#FFFFFF' },
 };
 
@@ -22,7 +22,7 @@ function TierPlate({ tier, detail }) {
       className="min-w-0 rounded-md border border-[#445E77] px-3 py-2 text-center"
       style={{ background: plate.background, boxShadow: 'var(--sd-key-depth)', color: plate.color }}
     >
-      <span className="block text-lg font-bold uppercase tracking-wider" style={{ fontFamily: 'var(--sd-type)', textShadow: '0 1px 0 #01050D, 0 0 9px #86DAFF66' }}>{tier}</span>
+      <span className="block text-lg font-bold uppercase tracking-wider" style={{ fontFamily: 'var(--sd-type)', textShadow: '0 1px 0 #01050D' }}>{tier}</span>
       {detail && <span className="block text-xs font-semibold">{detail}</span>}
     </li>
   );
@@ -165,7 +165,7 @@ export function MemberPlayRewards({ venueId, memberId }) {
                 <ol aria-label="Earned Tier" className="w-44"><TierPlate tier={data.tier} detail={`${Number(data.points).toLocaleString()} Points`} /></ol>
                 <div className="space-y-1">
                   <p>{Number(data.hours).toLocaleString()} Tracked Play Hours</p>
-                  {data.next_tier && <p className="font-semibold text-[#86DAFF]">{Number(data.points_to_next).toLocaleString()} Points To {data.next_tier}</p>}
+                  {data.next_tier && <p className="font-semibold text-[#F2F7FF]">{Number(data.points_to_next).toLocaleString()} Points To {data.next_tier}</p>}
                 </div>
               </div>
               {data.next_tier && <TierProgress points={Number(data.points)} remaining={Number(data.points_to_next)} nextTier={data.next_tier} />}

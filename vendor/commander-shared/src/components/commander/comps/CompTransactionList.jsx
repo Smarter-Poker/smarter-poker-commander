@@ -7,12 +7,12 @@ import React from 'react';
 import { TrendingUp, TrendingDown, RefreshCw, Gift, Clock, User } from 'lucide-react';
 
 const TRANSACTION_STYLES = {
-  earn: { icon: TrendingUp, color: '#86DAFF', label: 'Earned' },
-  bonus: { icon: Gift, color: '#5AA9FF', label: 'Bonus' },
+  earn: { icon: TrendingUp, color: '#F2F7FF', label: 'Earned' },
+  bonus: { icon: Gift, color: '#F2F7FF', label: 'Bonus' },
   redeem: { icon: TrendingDown, color: '#EF4444', label: 'Redeemed' },
-  adjust: { icon: RefreshCw, color: '#22D3EE', label: 'Adjustment' },
+  adjust: { icon: RefreshCw, color: '#F2F7FF', label: 'Adjustment' },
   expire: { icon: Clock, color: '#6B7280', label: 'Expired' },
-  transfer: { icon: User, color: '#3B82F6', label: 'Transfer' }
+  transfer: { icon: User, color: '#F2F7FF', label: 'Transfer' }
 };
 
 function CompTransactionList({
@@ -121,7 +121,7 @@ function CompTransactionList({
                   {/* Amount */}
                   <div className="text-right flex-shrink-0">
                     <div className={`font-semibold ${
-                      isPositive ? 'text-[#86DAFF]' : 'text-red-400'
+                      isPositive ? 'text-[#F2F7FF]' : 'text-red-400'
                     }`}>
                       {isPositive ? '+' : ''}${Math.abs(amount).toFixed(2)}
                     </div>
@@ -141,7 +141,7 @@ function CompTransactionList({
         <button
           onClick={onLoadMore}
           disabled={isLoading}
-          className="w-full py-3 text-center text-sm font-medium text-[#22D3EE] hover:bg-[#132240] rounded-lg transition-colors"
+          className="w-full py-3 text-center text-sm font-medium text-[#F2F7FF] hover:bg-[#132240] rounded-lg transition-colors"
         >
           {isLoading ? 'Loading...' : 'Load More Transactions'}
         </button>

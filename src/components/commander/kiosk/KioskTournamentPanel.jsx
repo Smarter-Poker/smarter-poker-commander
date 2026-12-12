@@ -81,13 +81,13 @@ export default function KioskTournamentPanel({ venueId, member = null, onBack })
 
   if (receipt) {
     return (
-      <div className="max-w-lg mx-auto rounded-2xl bg-[#0A1829] border border-[#5AA9FF] p-6 text-center space-y-4">
-        <CheckCircle2 className="w-14 h-14 text-[#5AA9FF] mx-auto" />
+      <div className="max-w-lg mx-auto rounded-2xl bg-[#0A1829] border border-[#1054AE] p-6 text-center space-y-4">
+        <CheckCircle2 className="w-14 h-14 text-[#F2F7FF] mx-auto" />
         <h2 className="text-2xl font-bold text-[#F2F7FF]">Tournament Seat Reserved</h2>
         <p className="text-sm text-[#BDD0E2]">{receipt.tournament_name}</p>
         <div className="rounded-xl bg-[#040D18] border border-[#445E77] p-4">
           <div className="text-xs uppercase tracking-wider text-[#BDD0E2]">Cage Confirmation Code</div>
-          <div className="text-3xl font-mono font-extrabold text-[#22D3EE] tracking-widest mt-1">
+          <div className="text-3xl font-mono font-extrabold text-[#F2F7FF] tracking-widest mt-1">
             {receipt.receipt_code}
           </div>
           <div className="text-sm text-[#F2F7FF] mt-2">
@@ -120,7 +120,7 @@ export default function KioskTournamentPanel({ venueId, member = null, onBack })
           Back
         </button>
         <div className="flex items-center gap-2">
-          <Trophy className="w-5 h-5 text-[#22D3EE]" />
+          <Trophy className="w-5 h-5 text-[#F2F7FF]" />
           <h2 className="text-lg font-bold text-[#F2F7FF]">Tournament Self-Registration</h2>
         </div>
         <div className="w-16" />
@@ -149,21 +149,21 @@ export default function KioskTournamentPanel({ venueId, member = null, onBack })
                 key={t.id}
                 type="button"
                 onClick={() => setSelected(t)}
-                className="w-full text-left rounded-xl bg-[#040D18] hover:bg-[#1F242D] border border-[#445E77] hover:border-[#1981EC] p-4 transition-colors flex items-center justify-between gap-4"
+                className="w-full text-left rounded-xl bg-[#040D18] hover:bg-[#1F242D] border border-[#445E77] hover:border-[#1054AE] p-4 transition-colors flex items-center justify-between gap-4"
               >
                 <div>
                   <div className="text-base font-bold text-[#F2F7FF]">{t.name}</div>
                   <div className="text-xs text-[#BDD0E2] mt-1 flex flex-wrap gap-3">
                     <span className="inline-flex items-center gap-1">
-                      <DollarSign className="w-3.5 h-3.5 text-[#5AA9FF]" />
+                      <DollarSign className="w-3.5 h-3.5 text-[#F2F7FF]" />
                       ${totalBuyin.toLocaleString()} Buy-In
                     </span>
                     <span className="inline-flex items-center gap-1">
-                      <Users className="w-3.5 h-3.5 text-[#38BDF8]" />
+                      <Users className="w-3.5 h-3.5 text-[#F2F7FF]" />
                       {t.current_entries || 0}{t.max_entries ? `/${t.max_entries}` : ''} Entries
                     </span>
                     {t.guaranteed_pool ? (
-                      <span className="text-[#22D3EE] font-semibold">
+                      <span className="text-[#F2F7FF] font-semibold">
                         ${Number(t.guaranteed_pool).toLocaleString()} GTD
                       </span>
                     ) : null}

@@ -176,7 +176,7 @@ test('Settings switch is the Club Arena menu switch and saves the moment it is f
     const t = getComputedStyle(track); const k = getComputedStyle(thumb);
     return { track: [track.offsetWidth, track.offsetHeight, t.backgroundColor], thumb: [thumb.offsetWidth, thumb.offsetHeight, k.backgroundColor] };
   });
-  expect(look).toEqual({ track: [51, 31, 'rgb(25, 129, 236)'], thumb: [27, 27, 'rgb(255, 255, 255)'] });
+  expect(look).toEqual({ track: [51, 31, 'rgb(16, 84, 174)'], thumb: [27, 27, 'rgb(255, 255, 255)'] });
   await gate.click();
   await expect(gate).not.toBeChecked();
   await expect(gate.locator('span').first()).toHaveCSS('background-color', 'rgb(57, 57, 61)');

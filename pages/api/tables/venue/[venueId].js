@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
@@ -47,13 +48,7 @@ export default async function handler(req, res) {
       });
     }
 
-    if (_authResult.venue_id !== undefined && _authResult.venue_id !== null
-        && String(_authResult.venue_id) !== String(venueId)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
-      });
-    }
+    if (denyCrossVenue(res, _authResult, { venue_id: venueId }, 'Tables')) return;
 
     try {
       let selectQuery = '*';

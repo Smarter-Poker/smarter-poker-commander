@@ -923,7 +923,11 @@ async function closeDay(req, res, staff) {
         .select('room_open, desk_customization')
         .eq('venue_id', venueId)
         .maybeSingle(),
-      computeDayMoneySummary(supabase, venueId, targetCloseDate, { timeZone, rolloverHour }),
+      computeDayMoneySummary(supabase, venueId, targetCloseDate, {
+        timeZone,
+        rolloverHour,
+        includePromotions: true,
+      }),
     ]);
     if (venueSettingsRes.error) throw venueSettingsRes.error;
     const venueSettingsRow = venueSettingsRes.data || null;
@@ -1073,6 +1077,9 @@ async function closeDay(req, res, staff) {
             reconciliation: serverReconciliation,
           }
         : {}),
+      ...(dayMoney?.promotions
+        ? { promotions_tie_out: dayMoney.promotions }
+        : {}),
       period_locked: true,
       period_locked_at: new Date().toISOString(),
       adjustments: existingAdjustments,
@@ -1083,6 +1090,7 @@ async function closeDay(req, res, staff) {
 
     const mergedSnapshot = {
       ...(report_snapshot && typeof report_snapshot === 'object' && !Array.isArray(report_snapshot) ? report_snapshot : {}),
+      ...(dayMoney?.promotions ? { promotions_tie_out: dayMoney.promotions } : {}),
       time_zone: timeZone,
       closed_by_role: verifiedCloserRole,
       amended: Boolean(existingToday),
@@ -1091,24 +1099,53 @@ async function closeDay(req, res, staff) {
 
     const closeRowToWrite = {
       venue_id: venueId,
-      close_date: businessDateKey(new Date(), timeZone, rolloverHour),
+      close_date: targetCloseDate,
       closed_by: verifiedCloserId,
       closed_by_name: verifiedCloserName,
       report_snapshot: mergedSnapshot,
       shift_notes: shift_notes || null,
       totals: mergedTotals,
     };
-    if (targetCloseDate !== todayDateKey) {
-      closeRowToWrite.close_date = targetCloseDate;
+
+    let close = null;
+    if (existingToday && lockState.closeId) {
+      // Optimistic concurrency / CAS guard on amend_close_day: only overwrite if
+      // `totals` has not changed since read (prevents clobbering concurrent adjustments
+      // or simultaneous amendments).
+      const rawExistingTotals = existingToday.totals;
+      let casQuery = supabase
+        .from('commander_day_closes')
+        .update(closeRowToWrite)
+        .eq('id', lockState.closeId)
+        .eq('venue_id', venueId);
+      if (rawExistingTotals === null || rawExistingTotals === undefined) {
+        casQuery = casQuery.is('totals', null);
+      } else {
+        // PostgREST requires JSON-encoded strings when comparing jsonb columns via eq.
+        casQuery = casQuery.eq('totals', JSON.stringify(rawExistingTotals));
+      }
+      const { data: casRow, error: casErr } = await casQuery.select().maybeSingle();
+      if (casErr) throw casErr;
+      if (!casRow) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'CONCURRENT_AMENDMENT_CONFLICT',
+            message: 'Close Day Record Changed Concurrently. Please Refresh And Try Again.',
+          },
+        });
+      }
+      close = casRow;
+    } else {
+      const { data: upsertedClose, error } = await supabase
+        .from('commander_day_closes')
+        .upsert(closeRowToWrite, { onConflict: 'venue_id,close_date' })
+        .select()
+        .maybeSingle();
+
+      if (error) throw error;
+      close = upsertedClose;
     }
-
-    const { data: close, error } = await supabase
-      .from('commander_day_closes')
-      .upsert(closeRowToWrite, { onConflict: 'venue_id,close_date' })
-      .select()
-      .maybeSingle();
-
-    if (error) throw error;
 
     // CD-P0-7: Mark the room closed in commander_venue_settings ONLY when closing today's live business day.
     // Closing an unlocked historical day (targetCloseDate < todayDateKey) must NEVER close today's live room.
@@ -1248,7 +1285,7 @@ async function listCloses(req, res, staff) {
         floorCallsRes,
         handoffsRes,
       ] = await Promise.all([
-        computeDayMoneySummary(supabase, venueId, targetDateKey, { timeZone, rolloverHour }),
+        computeDayMoneySummary(supabase, venueId, targetDateKey, { timeZone, rolloverHour, includePromotions: true }),
         supabase
           .from('commander_venue_settings')
           .select('room_open, desk_customization')
@@ -1334,6 +1371,7 @@ async function listCloses(req, res, staff) {
         room_open: money.room_open,
         cage: money.cage,
         revenue: money.revenue,
+        promotions: money.promotions,
         ...(money.adjustments_net_delta !== undefined
           ? { adjustments_net_delta: money.adjustments_net_delta, manager_adjustments: money.manager_adjustments }
           : {}),

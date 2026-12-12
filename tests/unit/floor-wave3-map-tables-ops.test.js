@@ -204,7 +204,7 @@ describe('1. Floor Map Annotations API (/api/floor/presets) & Alignment/Zones En
           { id: 'lm-2', kind: 'brush', label: 'Brush Desk', x: 340, y: 40 },
         ],
         zones: [
-          { id: 'z-1', name: 'High Limit', color: '#22D3EE', table_numbers: [8, 4, 8, 2] },
+          { id: 'z-1', name: 'High Limit', color: '#0C55C0', table_numbers: [8, 4, 8, 2] },
           { id: 'z-2', name: 'Main Pit', color: '#FF00FF', table_numbers: [1, 3, 5] },
         ],
       },
@@ -218,8 +218,8 @@ describe('1. Floor Map Annotations API (/api/floor/presets) & Alignment/Zones En
     expect(ann.landmarks[0].label).not.toContain('<');
     expect(ann.zones).toHaveLength(2);
     expect(ann.zones[0].table_numbers).toEqual([2, 4, 8]);
-    // Disallowed non-SmarterDesign color normalized to Cobalt #1981EC
-    expect(ann.zones[1].color).toBe('#1981EC');
+    // Disallowed non-SmarterDesign color normalized to Royal Blue #1054AE
+    expect(ann.zones[1].color).toBe('#1054AE');
 
     // GET kind=map_annotations & kind=all both return floor_map_annotations
     const getAnn = await call(presetsHandler, {

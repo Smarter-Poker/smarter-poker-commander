@@ -29,6 +29,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -97,14 +98,8 @@ export default async function handler(req, res) {
   }
 }
 
-// 2026-08-20 audit fix: venue_id was taken from the client with no check
-// against the caller's staff session on any method.
-function venueMismatch(staff, venueId) {
-  if (!staff || staff === true) return false;
-  if (staff.venue_id === undefined || staff.venue_id === null) return false;
-  return String(staff.venue_id) !== String(venueId);
-}
-
+// Fail-closed venue ownership check via shared venueScope.js (replaces legacy
+// hand-rolled check that returned false when staff.venue_id was null/undefined).
 async function handleGet(req, res, staff) {
   try {
     const { venue_id, status } = req.query;
@@ -116,12 +111,7 @@ async function handleGet(req, res, staff) {
       });
     }
 
-    if (venueMismatch(staff, venue_id)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
-      });
-    }
+    if (denyCrossVenue(res, staff, { venue_id }, 'Tables')) return;
 
     // Try with game + seats join first, fallback to simple query
     let data, error;
@@ -282,12 +272,7 @@ async function handlePost(req, res, _authResult) {
       });
     }
 
-    if (venueMismatch(_authResult, venue_id)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
-      });
-    }
+    if (denyCrossVenue(res, _authResult, { venue_id }, 'Tables')) return;
 
     // Room settings: "Default Seats Per Table" fills a missing seat count and
     // "Max Tables" caps how many tables the room has (wave-2 QA D-8).
@@ -502,12 +487,7 @@ async function handlePatchBatch(req, res, staff) {
       });
     }
 
-    if (venueMismatch(staff, effectiveVenueId)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
-      });
-    }
+    if (denyCrossVenue(res, staff, { venue_id: effectiveVenueId }, 'Tables')) return;
 
     if (!Array.isArray(updates) || updates.length === 0) {
       return res.status(400).json({

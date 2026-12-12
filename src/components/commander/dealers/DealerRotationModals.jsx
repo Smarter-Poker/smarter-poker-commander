@@ -52,10 +52,10 @@ export default function DealerRotationModals({
         <div style={{ padding: '16px 16px 0 16px' }}>
           <SatinPanel as="section" depth="raised" aria-label="Undo Last Push Preview" style={{ padding: 16 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 800, color: '#86DAFF' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 800, color: '#F2F7FF' }}>
                 <Undo2 size={16} />
                 <span>Undo Last Push Preview</span>
-                <span style={{ fontSize: 12, fontWeight: 700, color: '#22D3EE' }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}>
                   ({Math.max(1, Math.ceil((undoInfo.seconds_remaining || 0) / 60))}m Left In 5-Min Window)
                 </span>
               </div>
@@ -128,7 +128,7 @@ export default function DealerRotationModals({
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 16, fontWeight: 800, color: '#F2F7FF' }}>
-                <ArrowRightLeft size={18} color="#86DAFF" />
+                <ArrowRightLeft size={18} color="#F2F7FF" />
                 <span>Swap Two Dealers</span>
               </div>
               <SatinButton
@@ -311,7 +311,7 @@ export default function DealerRotationModals({
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 16, fontWeight: 800, color: '#F2F7FF' }}>
-                <ShieldAlert size={18} color={pushCertEvaluation.hasMismatches ? '#22D3EE' : '#5AA9FF'} />
+                <ShieldAlert size={18} color={pushCertEvaluation.hasMismatches ? '#F2F7FF' : '#1054AE'} />
                 <span>Pre-Push Certification Preview</span>
               </div>
               <SatinButton
@@ -356,12 +356,12 @@ export default function DealerRotationModals({
                 style={{
                   padding: 12,
                   borderRadius: 10,
-                  background: 'rgba(90,169,255,0.12)',
-                  border: '1px solid rgba(90,169,255,0.4)',
+                  background: 'rgba(16,84,174,0.12)',
+                  border: '1px solid rgba(16,84,174,0.4)',
                   marginBottom: 14,
                   fontSize: 12,
                   fontWeight: 700,
-                  color: '#86DAFF',
+                  color: '#F2F7FF',
                   display: 'flex',
                   alignItems: 'center',
                   gap: 8,
@@ -375,7 +375,7 @@ export default function DealerRotationModals({
             {/* Recommended One-Tap Fixes */}
             {asArray(pushCertAdjustments).length > 0 && (
               <div style={{ marginBottom: 14 }}>
-                <div style={{ fontSize: 11, fontWeight: 800, color: '#22D3EE', textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 8 }}>
+                <div style={{ fontSize: 11, fontWeight: 800, color: '#F2F7FF', textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 8 }}>
                   Suggested Certified Adjustments
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -438,12 +438,12 @@ export default function DealerRotationModals({
                     <span style={{ color: '#9FB3C8', fontWeight: 600 }}>
                       ({step.isFromOnDeck ? 'On Deck' : `T${step.fromTableNumber}`})
                     </span>
-                    <ArrowRight size={13} color="#86DAFF" />
-                    <span style={{ color: '#86DAFF' }}>
+                    <ArrowRight size={13} color="#F2F7FF" />
+                    <span style={{ color: '#F2F7FF' }}>
                       Table {step.toTableNumber}{step.gameType ? ` (${step.gameType})` : ''}
                     </span>
                   </div>
-                  <span style={{ fontSize: 11, fontWeight: 800, color: step.certified ? '#5AA9FF' : '#FCA5A5', flexShrink: 0 }}>
+                  <span style={{ fontSize: 11, fontWeight: 800, color: step.certified ? '#F2F7FF' : '#FCA5A5', flexShrink: 0 }}>
                     {step.certified ? 'Certified' : 'Mismatch'}
                   </span>
                 </div>

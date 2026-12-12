@@ -21,13 +21,13 @@ const OFFER_AMOUNTS = [10, 25, 50];
 const RISK_BADGE_MAP = {
   low: {
     label: 'Low Risk',
-    color: '#5AA9FF',
-    bgClass: 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]',
+    color: '#F2F7FF',
+    bgClass: 'bg-[#0C55C0]/15 border-[#1054AE]/40 text-[#F2F7FF]',
   },
   watch: {
     label: 'Watch',
-    color: '#22D3EE',
-    bgClass: 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]',
+    color: '#F2F7FF',
+    bgClass: 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]',
   },
   at_risk: {
     label: 'At Risk',
@@ -280,7 +280,7 @@ export default function PlayerAiInsightsCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <div className="w-8 h-8 rounded-lg bg-[#132A42] border border-[#2A4560] flex items-center justify-center">
-            <Sparkles className="w-4 h-4 text-[#22D3EE]" />
+            <Sparkles className="w-4 h-4 text-[#F2F7FF]" />
           </div>
           <div>
             <h3 className="text-sm font-bold text-[#F2F7FF]">AI Player Insights</h3>
@@ -293,7 +293,7 @@ export default function PlayerAiInsightsCard({
             {riskMeta.label}
           </span>
           {offerSentAmount !== null && (
-            <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full bg-[#0C55C0]/15 border border-[#5AA9FF]/40 text-[#5AA9FF]">
+            <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full bg-[#0C55C0]/15 border border-[#1054AE]/40 text-[#F2F7FF]">
               <CheckCircle2 className="w-3.5 h-3.5" />
               Offer Sent
             </span>
@@ -313,21 +313,21 @@ export default function PlayerAiInsightsCard({
       {/* Key Metrics */}
       {loading ? (
         <div className="py-6 flex items-center justify-center gap-2 text-xs text-[#BDD0E2]">
-          <Loader2 className="w-4 h-4 text-[#86DAFF] animate-spin" />
+          <Loader2 className="w-4 h-4 text-[#F2F7FF] animate-spin" />
           <span>Analyzing Player Activity...</span>
         </div>
       ) : (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="bg-[#040D18] border border-[#2A4560] rounded-xl p-3 flex items-start gap-2.5">
-              <Gamepad2 className="w-4 h-4 text-[#86DAFF] shrink-0 mt-0.5" />
+              <Gamepad2 className="w-4 h-4 text-[#F2F7FF] shrink-0 mt-0.5" />
               <div className="min-w-0">
                 <p className="text-xs text-[#9FB3C8]">Favorite Game & Stakes</p>
                 <p className="text-sm font-bold text-[#F2F7FF] truncate mt-0.5">{favoriteGameLabel}</p>
               </div>
             </div>
             <div className="bg-[#040D18] border border-[#2A4560] rounded-xl p-3 flex items-start gap-2.5">
-              <Clock className="w-4 h-4 text-[#22D3EE] shrink-0 mt-0.5" />
+              <Clock className="w-4 h-4 text-[#F2F7FF] shrink-0 mt-0.5" />
               <div className="min-w-0">
                 <p className="text-xs text-[#9FB3C8]">Preferred Visit Window</p>
                 <p className="text-sm font-bold text-[#F2F7FF] truncate mt-0.5">{preferredWindow}</p>
@@ -357,7 +357,7 @@ export default function PlayerAiInsightsCard({
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs font-semibold px-2 py-0.5 rounded bg-[#132A42] text-[#86DAFF]">
+                          <span className="text-xs font-semibold px-2 py-0.5 rounded bg-[#132A42] text-[#F2F7FF]">
                             {formatRecommendationBadge(rec?.type)}
                           </span>
                           <span className="text-sm font-semibold text-[#F2F7FF] truncate">
@@ -369,7 +369,7 @@ export default function PlayerAiInsightsCard({
                         )}
                       </div>
                       {matchPct && (
-                        <span className="text-xs font-bold text-[#22D3EE] whitespace-nowrap shrink-0">
+                        <span className="text-xs font-bold text-[#F2F7FF] whitespace-nowrap shrink-0">
                           {matchPct}
                         </span>
                       )}
@@ -392,7 +392,7 @@ export default function PlayerAiInsightsCard({
           role="status"
           className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold flex items-center gap-2 border ${
             offerFeedback.type === 'success'
-              ? 'bg-[#0C55C0]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+              ? 'bg-[#0C55C0]/15 border-[#1054AE]/40 text-[#F2F7FF]'
               : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
           }`}
         >
@@ -411,7 +411,7 @@ export default function PlayerAiInsightsCard({
             setOfferOpen((prev) => !prev);
             setOfferFeedback(null);
           }}
-          className="w-full py-2.5 px-4 rounded-xl bg-[#0C55C0] hover:bg-[#1981EC] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+          className="w-full py-2.5 px-4 rounded-xl bg-[#0C55C0] hover:bg-[#1054AE] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
         >
           <Gift className="w-4 h-4" />
           <span>Send Come-Back Offer</span>
@@ -432,7 +432,7 @@ export default function PlayerAiInsightsCard({
                     onClick={() => setSelectedAmount(amt)}
                     className={`py-2.5 rounded-lg text-sm font-bold border transition-colors ${
                       selectedAmount === amt
-                        ? 'bg-[#1981EC] border-[#86DAFF] text-[#F2F7FF]'
+                        ? 'bg-[#1054AE] border-[#1054AE] text-[#F2F7FF]'
                         : 'bg-[#132A42] border-[#2A4560] text-[#BDD0E2] hover:text-[#F2F7FF]'
                     }`}
                   >
@@ -452,7 +452,7 @@ export default function PlayerAiInsightsCard({
                 value={smsNote}
                 onChange={(e) => setSmsNote(e.target.value)}
                 placeholder="Optional Personal Note For Player..."
-                className="w-full px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:outline-none focus:border-[#1981EC]"
+                className="w-full px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:outline-none focus:border-[#1054AE]"
               />
             </div>
 

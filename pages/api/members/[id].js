@@ -12,11 +12,29 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isDateKey } from '../../../src/lib/commander/businessDate';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
-import { hasRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
+import { hasRole, CASHIER_VIEW_ROLES, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { memberRowFor, maySeeMemberIdDocuments, MEMBER_ID_DOCUMENT_FIELDS } from '../../../src/lib/commander/memberPrivacy';
 
 const { guardStaff } = commanderAuth;
-const MANAGER_ROLES = new Set(['owner', 'manager']);
+const PROTECTED_STATUSES = new Set(['banned', 'self_excluded']);
+const COMPLIANCE_NOTE_TAG_RE = /\[(?:SELF_EXCLUSION|LAWFUL-ERASURE-TOMBSTONE):[^\]]+\]/gi;
+
+function isLawfullyErasedMember(member) {
+  if (!member || typeof member !== 'object') return false;
+  return (
+    String(member.notes || '').includes('[LAWFUL-ERASURE-TOMBSTONE:') ||
+    (String(member.first_name || '') === 'REDACTED' && String(member.last_name || '') === 'ERASURE')
+  );
+}
+
+function preserveComplianceNoteTags(existingNotes, incomingNotes) {
+  const existingTags = String(existingNotes || '').match(COMPLIANCE_NOTE_TAG_RE) || [];
+  const cleanedIncoming = incomingNotes === null
+    ? ''
+    : String(incomingNotes).replace(COMPLIANCE_NOTE_TAG_RE, '').replace(/\s+/g, ' ').trim();
+  const combined = [cleanedIncoming, ...existingTags].filter(Boolean).join(' ').trim();
+  return combined === '' ? null : combined;
+}
 // 2026-12-10 route audit: prepaid time and the membership end date are things
 // a member pays for. Setting the balance outright already needed a manager,
 // but `time_balance_delta` (up to 100,000 minutes) and `membership_expires`
@@ -113,7 +131,7 @@ export default async function handler(req, res) {
     // Venue ownership: the member must belong to the caller's venue.
     const { data: owner, error: ownerErr } = await getSupabase()
       .from('commander_members')
-      .select('id, venue_id, time_balance_minutes, date_of_birth, id_number')
+      .select('id, venue_id, time_balance_minutes, date_of_birth, id_number, membership_status, membership_tier, notes, first_name, last_name')
       .eq('id', id)
       .maybeSingle();
 
@@ -188,8 +206,28 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
     return res.status(resolvedActor.error.status).json({ success: false, error: resolvedActor.error.message });
   }
   const actorStaff = resolvedActor.staff;
-  const actorRole = String(actorStaff?.role || '').toLowerCase();
-  const isManagerActor = MANAGER_ROLES.has(actorRole);
+
+  // 2026-12-12 (R6-2): gate PUT /api/members/[id] overall behind CASHIER_VIEW_ROLES
+  // (matching the Members / Cashier screens and DELETE). Dealer, brush, and security
+  // terminals must not mutate member records directly without an authorized PIN override.
+  if (!hasRole(actorStaff, CASHIER_VIEW_ROLES)) {
+    return res.status(403).json({
+      success: false,
+      code: 'FORBIDDEN',
+      error: 'Updating Member Records Is Not Available For Your Role',
+    });
+  }
+
+  // Refuse any mutation on a lawfully erased member tombstone.
+  if (isLawfullyErasedMember(existingMember)) {
+    return res.status(409).json({
+      success: false,
+      code: 'ALREADY_ERASED',
+      error: 'Cannot Modify A Lawfully Erased Member Record',
+    });
+  }
+
+  const isManagerActor = hasRole(actorStaff, MANAGER_ROLES);
 
   const allowedFields = [
     'first_name', 'last_name', 'email', 'phone', 'date_of_birth',
@@ -292,12 +330,33 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
       updates[field] = coerced.value;
     } else if (field === 'membership_status') {
       const statusVal = String(body[field] || '').trim().toLowerCase();
+      const existingStatus = String(existingMember.membership_status || '').trim().toLowerCase();
+      if (statusVal !== existingStatus && (PROTECTED_STATUSES.has(statusVal) || PROTECTED_STATUSES.has(existingStatus)) && !isManagerActor) {
+        return res.status(403).json({
+          success: false,
+          code: 'FORBIDDEN',
+          error: 'Manager Role Required To Change Banned Or Self-Excluded Membership Status',
+        });
+      }
       if (!VALID_STATUSES.has(statusVal)) {
         return res.status(400).json({ success: false, error: 'Invalid Membership Status' });
       }
       updates[field] = statusVal;
+    } else if (field === 'membership_tier') {
+      const existingTier = String(existingMember.membership_tier ?? '').trim().toLowerCase();
+      const nextTier = body[field] === null ? '' : String(body[field]).trim().toLowerCase();
+      if (nextTier !== existingTier && !isManagerActor) {
+        return res.status(403).json({
+          success: false,
+          code: 'FORBIDDEN',
+          error: 'Manager Role Required To Change Membership Tier',
+        });
+      }
+      updates[field] = body[field];
     } else if (NULLABLE_TEXT_FIELDS.has(field)) {
-      if (body[field] === null) {
+      if (field === 'notes') {
+        updates[field] = preserveComplianceNoteTags(existingMember.notes, body[field]);
+      } else if (body[field] === null) {
         updates[field] = null;
       } else {
         const trimmed = String(body[field]).trim();
@@ -403,6 +462,21 @@ async function handleDelete(req, res, id, existingMember, staff) {
   // manager, dual rate, floor and cashier, so those are the roles it answers.
   if (!hasRole(staff, CASHIER_VIEW_ROLES)) {
     return res.status(403).json({ success: false, error: 'Suspending A Member Is Not Available For Your Role' });
+  }
+  if (isLawfullyErasedMember(existingMember)) {
+    return res.status(409).json({
+      success: false,
+      code: 'ALREADY_ERASED',
+      error: 'Cannot Modify A Lawfully Erased Member Record',
+    });
+  }
+  const existingStatus = String(existingMember.membership_status || '').trim().toLowerCase();
+  if (PROTECTED_STATUSES.has(existingStatus) && !hasRole(staff, MANAGER_ROLES)) {
+    return res.status(403).json({
+      success: false,
+      code: 'FORBIDDEN',
+      error: 'Manager Role Required To Change Banned Or Self-Excluded Membership Status',
+    });
   }
   const { data: member, error } = await getSupabase()
     .from('commander_members')

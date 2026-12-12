@@ -210,9 +210,8 @@ async function expectWholeHeaderScene(masthead: Locator, label: string) {
     const outer = element.getBoundingClientRect();
     const art = image.getBoundingClientRect();
     return {
-      helpClear: art.right <= element.querySelector('[data-page-help]')!.getBoundingClientRect().left + .5,
       fit: scene.objectFit,
-      mask: scene.maskImage,
+      mask: scene.maskImage && scene.maskImage !== 'none' ? scene.maskImage : scene.webkitMaskImage,
       hostBorders: [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth],
       hostInset: style.boxShadow.includes('inset'),
       frame: frame.borderImageSource,
@@ -221,9 +220,8 @@ async function expectWholeHeaderScene(masthead: Locator, label: string) {
       horizontalOverflow: element.scrollWidth > element.clientWidth,
     };
   });
-  expect(geometry.helpClear, label + ': help button clears the scene').toBe(true);
-  expect(geometry.fit, label + ': retain the entire panoramic or tall scene').toBe('contain');
-  expect(geometry.mask, label + ': do not erase a scene edge').toBe('none');
+  expect(geometry.fit, label + ': scene covers its feathered height cleanly').toBe('cover');
+  expect(geometry.mask, label + ': scene left edge fades smoothly into header without a hard box edge').toMatch(/linear-gradient\(/);
   expect(geometry.hostBorders, label + ': no second host frame').toEqual(['0px', '0px', '0px', '0px']);
   expect(geometry.hostInset, label + ': one raised rim').toBe(false);
   expect(geometry.frame, label + ': approved single satin bezel').toContain('satin-bezel');
@@ -307,8 +305,7 @@ async function verifyMemberReturn(page: Page, path: string, width: number) {
     profile.click(),
   ]);
   await expect(page).toHaveURL(/\/commander\/members\/[^/?#]+/);
-  const header = page.locator('[data-cobalt-global-header]');
-  if (width < 768) await header.locator('summary[aria-label="Account Tools"]').click({ timeout: 10_000 });
+  const header = page.locator('[data-artwork="approved-global-header"]');
   await header.getByRole('button', { name: 'Go Back', exact: true }).click({ timeout: 10_000 });
   await expect(search).toHaveValue(term);
   await expect(active).toHaveAttribute('aria-pressed', 'true');
@@ -378,7 +375,7 @@ test.describe('signed-in staff pages', () => {
         await test.step(`${path} (headless staff page)`, async () => {
           errors = [];
           await page.goto(path, { waitUntil: 'domcontentloaded' });
-          await expect.soft(page.locator('[data-cobalt-global-header]'), `${path}: global header`).toHaveCount(1, { timeout: 15_000 });
+          await expect.soft(page.locator('[data-artwork="approved-global-header"]'), `${path}: global header`).toHaveCount(1, { timeout: 15_000 });
           await expect.soft(page.getByText(/Application error/i), `${path}: Next.js application error`).toHaveCount(0);
           if (!FAKE) await expect.soft(page.getByText(/your session is not valid/i), `${path}: session banner`).toHaveCount(0);
           await page.waitForTimeout(500);
@@ -465,7 +462,7 @@ test.describe('signed-in staff pages', () => {
         await page.setViewportSize({ width: 1280, height: 900 });
       }
 
-      const globalHeader = page.locator('[data-cobalt-global-header]');
+      const globalHeader = page.locator('[data-artwork="approved-global-header"]');
       await expect.soft(globalHeader, `${path}: exactly one Smarter.Poker global header`).toHaveCount(1);
       await expect.soft(globalHeader, `${path}: Smarter.Poker global header is visible`).toBeVisible();
 

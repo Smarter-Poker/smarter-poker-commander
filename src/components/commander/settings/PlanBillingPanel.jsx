@@ -5,11 +5,11 @@
  * Payment is taken by Stripe; this panel never sees a card.
  * Prices: Home Game $49, Charity $199, Club $299 a month, first month $1.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { CreditCard, Check, Loader2, ExternalLink, AlertTriangle } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiData, asArray } from '../../../lib/commander/apiShape';
+import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
 
 const STATUS_TEXT = {
   active: 'Active',
@@ -40,29 +40,45 @@ export default function PlanBillingPanel() {
   const [notice, setNotice] = useState(null);
   const [busy, setBusy] = useState('');
   const [choice, setChoice] = useState('');
+  const loadSeqRef = useRef(0);
+  const busyRef = useRef(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal = undefined) => {
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
+    const seq = ++loadSeqRef.current;
+    const isCurrent = () => !validSignal?.aborted && seq === loadSeqRef.current;
     try {
-      const res = await commanderFetch('/api/commander/billing');
-      const body = await res.json().catch(() => ({}));
+      const res = await commanderFetch('/api/commander/billing', validSignal ? { signal: validSignal } : {});
+      const body = (await readJson(res)) || {};
+      if (!isCurrent()) return;
       if (!res.ok || !body.success) throw new Error(body?.error?.message || 'Billing Could Not Be Loaded');
       const data = apiData(body);
       if (typeof data.status !== 'string') throw new Error('Billing Could Not Be Loaded');
       setState(data);
       setChoice((c) => c || data.tier);
     } catch (err) {
+      if (err?.name === 'AbortError' || !isCurrent()) return;
       setError(err.message);
     }
   }, []);
 
   useEffect(() => {
-    if (!router.isReady) return;
+    if (!router.isReady) return undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let scrollTimer = null;
     const sessionId = typeof router.query.session_id === 'string' ? router.query.session_id : '';
     if (router.query.billing) {
-      setTimeout(() => { try { document.getElementById('plan-billing')?.scrollIntoView({ block: 'start' }); } catch { /* no element */ } }, 300);
+      scrollTimer = setTimeout(() => { try { document.getElementById('plan-billing')?.scrollIntoView({ block: 'start' }); } catch { /* no element */ } }, 300);
     }
     if (router.query.billing === 'canceled') setNotice({ ok: false, text: 'Payment Was Not Completed. Your Plan Has Not Started.' });
-    if (!sessionId) { load(); return; }
+    if (!sessionId) {
+      load(signal);
+      return () => {
+        if (scrollTimer) clearTimeout(scrollTimer);
+        controller.abort();
+      };
+    }
     (async () => {
       setBusy('confirm');
       try {
@@ -70,8 +86,10 @@ export default function PlanBillingPanel() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'confirm', session_id: sessionId }),
+          signal,
         });
-        const body = await res.json().catch(() => ({}));
+        const body = (await readJson(res)) || {};
+        if (signal.aborted) return;
         if (!res.ok || !body.success) throw new Error(body?.error?.message || 'Payment Could Not Be Confirmed');
         const data = apiData(body);
         if (typeof data.status !== 'string') throw new Error('Payment Could Not Be Confirmed');
@@ -82,15 +100,22 @@ export default function PlanBillingPanel() {
           : { ok: false, text: 'Payment Is Still Processing. This Page Will Update Once Stripe Confirms It.' });
         router.replace('/commander/settings?billing=1', undefined, { shallow: true });
       } catch (err) {
+        if (err?.name === 'AbortError' || signal.aborted) return;
         setError(err.message);
-        load();
+        load(signal);
       } finally {
-        setBusy('');
+        if (!signal.aborted) setBusy('');
       }
     })();
+    return () => {
+      if (scrollTimer) clearTimeout(scrollTimer);
+      controller.abort();
+    };
   }, [router.isReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function go(action, extra = {}) {
+    if (busy || busyRef.current) return;
+    busyRef.current = true;
     setBusy(action);
     setError(null);
     try {
@@ -99,12 +124,13 @@ export default function PlanBillingPanel() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, ...extra }),
       });
-      const body = await res.json().catch(() => ({}));
+      const body = (await readJson(res)) || {};
       const url = apiData(body).url;
       if (!res.ok || !body.success || !url) throw new Error(body?.error?.message || 'Billing Is Not Available Right Now');
       window.location.href = url;
     } catch (err) {
       setError(err.message);
+      busyRef.current = false;
       setBusy('');
     }
   }
@@ -114,12 +140,12 @@ export default function PlanBillingPanel() {
   return (
     <section id="plan-billing" className="cmd-panel p-4 space-y-4" aria-labelledby="plan-billing-title">
         <div className="flex items-center gap-3">
-          <CreditCard className="w-5 h-5 text-[#86DAFF]" aria-hidden="true" />
+          <CreditCard className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
           <h2 id="plan-billing-title" className="text-lg font-bold text-[#F2F7FF]">Plan &amp; Billing</h2>
         </div>
 
         {notice && (
-          <div role="status" className={`rounded-xl p-4 text-sm border ${notice.ok ? 'bg-[#0C55C0]/10 border-[#5AA9FF]/40 text-[#86DAFF]' : 'bg-[#1981EC]/10 border-[#1981EC]/40 text-[#BDD0E2]'}`}>{notice.text}</div>
+          <div role="status" className={`rounded-xl p-4 text-sm border ${notice.ok ? 'bg-[#0C55C0]/10 border-[#1054AE]/40 text-[#F2F7FF]' : 'bg-[#1054AE]/10 border-[#1054AE]/40 text-[#BDD0E2]'}`}>{notice.text}</div>
         )}
         {error && (
           <div role="alert" className="rounded-xl p-4 text-sm border bg-[#EF4444]/10 border-[#EF4444]/40 text-[#FCA5A5] flex gap-2">
@@ -128,7 +154,7 @@ export default function PlanBillingPanel() {
         )}
 
         {!state && !error && (
-          <div className="flex justify-center py-8"><Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" /></div>
+          <div className="flex justify-center py-8"><Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" /></div>
         )}
 
         {state && (
@@ -191,13 +217,13 @@ export default function PlanBillingPanel() {
                 <div className="grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Plans">
                   {asArray(state.plans).map((p) => (
                     <button key={p.tier} type="button" role="radio" aria-checked={choice === p.tier} onClick={() => setChoice(p.tier)}
-                      className={`text-left rounded-xl p-4 border transition-colors ${choice === p.tier ? 'border-[#1981EC] bg-[#0C55C0]/20' : 'border-[#445E77] bg-[#040D18]'}`}>
+                      className={`text-left rounded-xl p-4 border transition-colors ${choice === p.tier ? 'border-[#1054AE] bg-[#0C55C0]/20' : 'border-[#445E77] bg-[#040D18]'}`}>
                       <div className="flex items-center justify-between">
                         <span className="font-semibold text-[#F2F7FF]">{p.name}</span>
-                        {choice === p.tier && <Check className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />}
+                        {choice === p.tier && <Check className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />}
                       </div>
                       <div className="mt-2 text-xl font-bold text-[#F2F7FF]">{money(p.price)}<span className="text-xs text-[#9FB3C8]">/Month</span></div>
-                      {state.first_month_available && <div className="text-xs text-[#86DAFF] mt-1">First Month {money(state.first_month_price)}</div>}
+                      {state.first_month_available && <div className="text-xs text-[#F2F7FF] mt-1">First Month {money(state.first_month_price)}</div>}
                     </button>
                   ))}
                 </div>

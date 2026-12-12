@@ -17,9 +17,15 @@ import CommanderLayout from '../../../src/components/commander/shared/CommanderL
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
+import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
+import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
 
 const CurrencyReportsPanel = dynamic(
   () => import('../../../src/components/commander/reports/CurrencyReportsPanel'),
+  { ssr: false }
+);
+const KpiDrillDownDialog = dynamic(
+  () => import('../../../src/components/commander/reports/KpiDrillDownDialog'),
   { ssr: false }
 );
 import { busEmit } from '../../../src/engine/EventBus';
@@ -103,6 +109,8 @@ export default function DailySummaryReport() {
   const [cashierLoaded, setCashierLoaded] = useState(false);
   const [floorLoaded, setFloorLoaded] = useState(false);
   const [currencyRefresh, setCurrencyRefresh] = useState(0);
+  const [dataAsOf, setDataAsOf] = useState(null);
+  const [drillDown, setDrillDown] = useState(null);
 
   useEffect(() => {
     try {
@@ -189,6 +197,7 @@ export default function DailySummaryReport() {
       if (!summaryOk) missed.push('Summary Metrics');
       setPartialWarning(missed.length > 0 ? `Partial Data Loaded (${missed.join(', ')} Unavailable)` : '');
       setLoadError('');
+      setDataAsOf(new Date().toISOString());
     } catch (err) {
       if (err?.name === 'AbortError') return;
       setLoadError('Could Not Load Daily Summary');
@@ -235,6 +244,80 @@ export default function DailySummaryReport() {
     if (!date) return;
     const next = addDaysToKey(date, delta);
     if (next) setDate(next === today ? 'today' : next);
+  };
+
+  const handleApplyPreset = (filters) => {
+    const f = asObject(filters);
+    if (['all', 'day', 'swing', 'graveyard'].includes(f.shift)) setShift(f.shift);
+    if (f.requestedDate === 'today') {
+      setDate('today');
+    } else if (isDateKey(f.requestedDate) && (!today || f.requestedDate <= today)) {
+      setDate(f.requestedDate);
+    }
+  };
+
+  const openKpiDrillDown = (metricKey, label, formattedVal) => {
+    if (metricKey === 'total_players') {
+      const rows = [
+        ...gamesByStakes.map((g) => [`Cash Game (${g.stakes})`, `${asNumber(g.tables_run)} Tables`, '--']),
+        ...dailyTournaments.map((t) => [t.name || 'Tournament', `${asNumber(t.entries)} Entries`, fmtMoney(t.prizepool)]),
+      ];
+      if (rows.length === 0) {
+        rows.push(
+          ['Total Players', String(totalPlayers), `${asNumber(floorSummary.peak_tables)} Peak Tables`],
+          ['Waitlist Seated', `${asNumber(floorSummary.waitlist_seated)} / ${asNumber(floorSummary.waitlist_joins)}`, 'Floor Queue'],
+          ['Total Play Hours', `${asNumber(floorSummary.total_hours || summaryData?.table_hours)}h`, 'Recorded Hours'],
+        );
+      }
+      setDrillDown({
+        title: `${label} Breakdown`,
+        subtitle: `${date || 'Today'} · ${shiftLabel}`,
+        value: String(formattedVal),
+        columns: ['Floor Source', 'Activity', 'Pool / Note'],
+        rows,
+      });
+      return;
+    }
+
+    if (metricKey === 'house_revenue') {
+      const revTxns = cashier.transactions.filter((tx) => (
+        !isVoidCashTransaction(tx) && ['time', 'time_purchase', 'membership', 'membership_fee'].includes(String(tx.type || '').toLowerCase())
+      ));
+      const rows = revTxns.length > 0
+        ? revTxns.slice(0, 40).map((tx) => [
+            fmtTxTime(tx.created_at, venueTimeZone) || '--',
+            tx.player_name || 'Walk-In',
+            String(tx.type || '').replace(/_/g, ' '),
+            cashTxPaymentMethodLabel(tx.payment_method || 'cash'),
+            fmtMoney(tx.amount),
+          ])
+        : [
+            ['Summary', 'Time Sales', `${cashier.time.count} Txns`, `${cashier.time.cash} Cash / ${cashier.time.card} Card`, fmtMoney(cashier.time.total)],
+            ['Summary', 'Memberships', `${cashier.membership.count} Txns`, `${cashier.membership.cash} Cash / ${cashier.membership.card} Card`, fmtMoney(cashier.membership.total)],
+          ];
+      setDrillDown({
+        title: `${label} Breakdown`,
+        subtitle: `${date || 'Today'} · ${shiftLabel}`,
+        value: String(formattedVal),
+        columns: ['Time', 'Player / Line', 'Type', 'Method', 'Amount'],
+        rows,
+      });
+      return;
+    }
+
+    setDrillDown({
+      title: `${label} Reconciliation`,
+      subtitle: `${date || 'Today'} · ${shiftLabel}`,
+      value: String(formattedVal),
+      columns: ['Category', 'Count', 'Cash / Card', 'Amount'],
+      rows: [
+        ['Buy-Ins & Add-Ons', String(cashier.buyIn.count), `${cashier.buyIn.cash} / ${cashier.buyIn.card}`, fmtMoney(cashier.buyIn.total)],
+        ['Time Sales', String(cashier.time.count), `${cashier.time.cash} / ${cashier.time.card}`, fmtMoney(cashier.time.total)],
+        ['Memberships', String(cashier.membership.count), `${cashier.membership.cash} / ${cashier.membership.card}`, fmtMoney(cashier.membership.total)],
+        ['Cash-Outs Paid', String(cashier.cashOut.count), `${cashier.cashOut.cash} / ${cashier.cashOut.card}`, fmtNegative(cashier.totalCashOuts)],
+        ['Voids & Refunds (Excluded)', String(cashier.voids.count), '--', fmtNegative(cashier.totalVoids)],
+      ],
+    });
   };
 
   const handleExportCsv = () => {
@@ -403,7 +486,7 @@ export default function DailySummaryReport() {
               disabled={!canExport}
               className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
             >
-              <Download className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" /> CSV
+              <Download className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" /> CSV
             </SatinButton>
             <SatinButton
               variant="primary"
@@ -426,6 +509,23 @@ export default function DailySummaryReport() {
           </div>
         </PageBar>
 
+        {/* Freshness & Saved Presets */}
+        <div className="px-4 pt-3 space-y-2.5">
+          <ReportFreshnessBar
+            asOf={dataAsOf}
+            timeZone={venueTimeZone || ''}
+            onRefresh={() => fetchAll()}
+            refreshing={loading}
+          />
+          <ReportPresetsBar
+            venueId={venueId}
+            reportKey="daily_summary"
+            currentFilters={{ shift, requestedDate }}
+            onApplyPreset={handleApplyPreset}
+            boardPacketParams={{ range: 'today' }}
+          />
+        </div>
+
         {/* Shift Filter Strip */}
         <div className="px-4 py-3 flex gap-2 overflow-x-auto">
           {SHIFTS.map((s) => (
@@ -441,7 +541,7 @@ export default function DailySummaryReport() {
         </div>
 
         {partialWarning && (
-          <div className="mx-4 mb-3 px-3 py-2 rounded-lg bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-xs text-[#86DAFF] flex items-center gap-2">
+          <div className="mx-4 mb-3 px-3 py-2 rounded-lg bg-[#1054AE]/10 border border-[#1054AE]/30 text-xs text-[#F2F7FF] flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{partialWarning}</span>
           </div>
@@ -449,7 +549,7 @@ export default function DailySummaryReport() {
 
         {loading ? (
           <div className="flex items-center justify-center py-20">
-            <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+            <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
           </div>
         ) : loadError ? (
           <LoadError message={loadError} onRetry={() => fetchAll()} />
@@ -457,10 +557,30 @@ export default function DailySummaryReport() {
           <div className="px-4 pb-8 space-y-4">
             {/* Top Z-Report KPIs */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <StatCard label="Net Drop" value={money(cashier.netDrop)} sub={cashierLoaded ? `In ${fmtMoney(cashier.grossMoneyIn)} / Out ${fmtMoney(cashier.totalCashOuts)}` : 'Cashier Ledger Did Not Load'} />
-              <StatCard label={drawerLabel} value={money(drawerAmount)} sub={cashierLoaded ? `${cashier.activeCount} Active ${cashier.activeCount === 1 ? 'Transaction' : 'Transactions'}` : 'Cashier Ledger Did Not Load'} />
-              <StatCard label="House Revenue" value={money(cashier.houseRevenue)} sub="Time + Memberships" />
-              <StatCard label="Total Players" value={(summaryData || floorLoaded) ? totalPlayers.toLocaleString() : 'Unavailable'} sub={floorLoaded ? `${asNumber(floorSummary.peak_tables)} Peak Tables` : 'Floor Report Did Not Load'} />
+              <StatCard
+                label="Net Drop"
+                value={money(cashier.netDrop)}
+                sub={cashierLoaded ? `In ${fmtMoney(cashier.grossMoneyIn)} / Out ${fmtMoney(cashier.totalCashOuts)}` : 'Cashier Ledger Did Not Load'}
+                onClick={() => openKpiDrillDown('net_drop', 'Net Drop', money(cashier.netDrop))}
+              />
+              <StatCard
+                label={drawerLabel}
+                value={money(drawerAmount)}
+                sub={cashierLoaded ? `${cashier.activeCount} Active ${cashier.activeCount === 1 ? 'Transaction' : 'Transactions'}` : 'Cashier Ledger Did Not Load'}
+                onClick={() => openKpiDrillDown('drawer', drawerLabel, money(drawerAmount))}
+              />
+              <StatCard
+                label="House Revenue"
+                value={money(cashier.houseRevenue)}
+                sub="Time + Memberships"
+                onClick={() => openKpiDrillDown('house_revenue', 'House Revenue', money(cashier.houseRevenue))}
+              />
+              <StatCard
+                label="Total Players"
+                value={(summaryData || floorLoaded) ? totalPlayers.toLocaleString() : 'Unavailable'}
+                sub={floorLoaded ? `${asNumber(floorSummary.peak_tables)} Peak Tables` : 'Floor Report Did Not Load'}
+                onClick={() => openKpiDrillDown('total_players', 'Total Players', (summaryData || floorLoaded) ? totalPlayers.toLocaleString() : 'Unavailable')}
+              />
             </div>
 
             {/* Payment Breakdown */}
@@ -471,13 +591,13 @@ export default function DailySummaryReport() {
                   className="p-3.5 text-xl"
                   label="Cash Collected"
                   value={money(cashier.cashTotal)}
-                  color="#5AA9FF"
+                  color="#F2F7FF"
                 />
                 <CommanderMetricCard
                   className="p-3.5 text-xl"
                   label="Card / Credit Collected"
                   value={money(cashier.cardTotal)}
-                  color="#86DAFF"
+                  color="#F2F7FF"
                 />
                 <CommanderMetricCard
                   className="p-3.5 text-xl"
@@ -492,10 +612,10 @@ export default function DailySummaryReport() {
               <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
                 <h2 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider mb-3">Cashier Category Breakdown</h2>
                 <div className="space-y-2">
-                  <CategoryRow icon={Clock} label="Time Sales" amount={cashier.time.total} count={cashier.time.count} cash={cashier.time.cash} card={cashier.time.card} color="#22D3EE" />
-                  <CategoryRow icon={CreditCard} label="Memberships" amount={cashier.membership.total} count={cashier.membership.count} cash={cashier.membership.cash} card={cashier.membership.card} color="#5AA9FF" />
-                  <CategoryRow icon={DollarSign} label="Buy-Ins & Add-Ons" amount={cashier.buyIn.total} count={cashier.buyIn.count} cash={cashier.buyIn.cash} card={cashier.buyIn.card} color="#5AA9FF" />
-                  <CategoryRow icon={Banknote} label="Cash-Outs Paid" amount={cashier.cashOut.total} count={cashier.cashOut.count} cash={cashier.cashOut.cash} card={cashier.cashOut.card} color="#86DAFF" isNegative />
+                  <CategoryRow icon={Clock} label="Time Sales" amount={cashier.time.total} count={cashier.time.count} cash={cashier.time.cash} card={cashier.time.card} color="#F2F7FF" />
+                  <CategoryRow icon={CreditCard} label="Memberships" amount={cashier.membership.total} count={cashier.membership.count} cash={cashier.membership.cash} card={cashier.membership.card} color="#F2F7FF" />
+                  <CategoryRow icon={DollarSign} label="Buy-Ins & Add-Ons" amount={cashier.buyIn.total} count={cashier.buyIn.count} cash={cashier.buyIn.cash} card={cashier.buyIn.card} color="#F2F7FF" />
+                  <CategoryRow icon={Banknote} label="Cash-Outs Paid" amount={cashier.cashOut.total} count={cashier.cashOut.count} cash={cashier.cashOut.cash} card={cashier.cashOut.card} color="#F2F7FF" isNegative />
                   <CategoryRow icon={AlertTriangle} label="Voids & Refunds (Excluded)" amount={cashier.voids.total} count={cashier.voids.count} cash={0} card={0} color="#EF4444" isNegative />
                 </div>
               </div>
@@ -507,13 +627,13 @@ export default function DailySummaryReport() {
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="bg-[#040D18] rounded-lg p-3 border border-[#445E77]/60">
                     <div className="flex items-center gap-1.5 text-xs text-[#BDD0E2] mb-1">
-                      <LayoutGrid className="w-3.5 h-3.5 text-[#86DAFF]" /> Peak Tables
+                      <LayoutGrid className="w-3.5 h-3.5 text-[#F2F7FF]" /> Peak Tables
                     </div>
                     <p className="text-lg font-bold text-white">{asNumber(floorSummary.peak_tables)}</p>
                   </div>
                   <div className="bg-[#040D18] rounded-lg p-3 border border-[#445E77]/60">
                     <div className="flex items-center gap-1.5 text-xs text-[#BDD0E2] mb-1">
-                      <TrendingUp className="w-3.5 h-3.5 text-[#22D3EE]" /> Waitlist Seated
+                      <TrendingUp className="w-3.5 h-3.5 text-[#F2F7FF]" /> Waitlist Seated
                     </div>
                     <p className="text-lg font-bold text-white">
                       {asNumber(floorSummary.waitlist_seated)} / {asNumber(floorSummary.waitlist_joins)}
@@ -521,7 +641,7 @@ export default function DailySummaryReport() {
                   </div>
                   <div className="bg-[#040D18] rounded-lg p-3 border border-[#445E77]/60">
                     <div className="flex items-center gap-1.5 text-xs text-[#BDD0E2] mb-1">
-                      <Trophy className="w-3.5 h-3.5 text-[#5AA9FF]" /> Tournaments
+                      <Trophy className="w-3.5 h-3.5 text-[#F2F7FF]" /> Tournaments
                     </div>
                     <p className="text-lg font-bold text-white">
                       {tournamentCount}
@@ -556,7 +676,7 @@ export default function DailySummaryReport() {
                       {dailyTournaments.map((t) => (
                         <div key={t.id} className="flex items-center justify-between bg-[#040D18] rounded-lg px-3 py-2 text-xs">
                           <span className="font-semibold text-white truncate pr-2">{t.name}</span>
-                          <span className="text-[#5AA9FF] shrink-0">{t.entries} Entries / {fmtMoney(t.prizepool)}</span>
+                          <span className="text-[#F2F7FF] shrink-0">{t.entries} Entries / {fmtMoney(t.prizepool)}</span>
                         </div>
                       ))}
                     </div>
@@ -603,7 +723,7 @@ export default function DailySummaryReport() {
                             {tx.void_reason ? ` - Void Reason: ${tx.void_reason}` : (displayTxNotes(tx.notes) ? ` - ${displayTxNotes(tx.notes)}` : '')}
                           </p>
                         </div>
-                        <span className={`text-sm font-bold shrink-0 ${voided ? 'text-[#EF4444] line-through' : isOut ? 'text-[#86DAFF]' : 'text-[#5AA9FF]'}`}>
+                        <span className={`text-sm font-bold shrink-0 ${voided ? 'text-[#EF4444] line-through' : isOut ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                           {voided || isOut ? '-' : ''}{fmtMoney(tx.amount)}
                         </span>
                       </div>
@@ -618,16 +738,38 @@ export default function DailySummaryReport() {
             </div>
           </div>
         )}
+        {drillDown && (
+          <KpiDrillDownDialog
+            open={Boolean(drillDown)}
+            onClose={() => setDrillDown(null)}
+            title={drillDown?.title}
+            subtitle={drillDown?.subtitle}
+            value={drillDown?.value}
+            columns={drillDown?.columns}
+            rows={drillDown?.rows}
+          />
+        )}
       </main>
     </CommanderLayout>
   );
 }
 
-function StatCard({ label, value, sub }) {
+function StatCard({ label, value, sub, onClick }) {
   return (
     <CommanderMetricCard
-      label={label} value={value}
-      className="p-4 text-xl"
+      label={label}
+      value={value}
+      className={`p-4 text-xl ${onClick ? 'cursor-pointer hover:border-[#1054AE] transition-colors' : ''}`}
+      role={onClick ? 'button' : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      aria-label={onClick ? `Inspect ${label} Breakdown` : undefined}
+      onClick={onClick}
+      onKeyDown={onClick ? (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onClick();
+        }
+      } : undefined}
       footer={sub && <p className="text-xs text-[#93A9C0] mt-0.5">{sub}</p>}
     />
   );

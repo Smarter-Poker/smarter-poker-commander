@@ -111,7 +111,11 @@ export async function freshConnection(supabase, providerImpl, row, now = Date.no
 }
 
 export async function readVenueName(supabase, venueId) {
-  const { data } = await supabase.from('poker_venues').select('name').eq('id', venueId).maybeSingle();
+  const { data, error } = await supabase.from('poker_venues').select('name').eq('id', venueId).maybeSingle();
+  if (error) {
+    console.warn('[accountingServer] Venue name lookup failed:', error.message || error);
+    return 'Poker Room';
+  }
   return data?.name ? String(data.name) : 'Poker Room';
 }
 
@@ -152,7 +156,11 @@ export async function suggestedPostDate(supabase, venueId) {
  */
 export async function buildDayJournal(supabase, venueId, dateKey, { venueName, facts } = {}) {
   const day = facts || await businessDayFacts(supabase, venueId, dateKey);
-  const money = await computeDayMoneySummary(supabase, venueId, dateKey, { timeZone: day.timeZone, rolloverHour: day.rolloverHour });
+  const money = await computeDayMoneySummary(supabase, venueId, dateKey, {
+    timeZone: day.timeZone,
+    rolloverHour: day.rolloverHour,
+    includePromotions: true,
+  });
   const name = venueName || await readVenueName(supabase, venueId);
   const cashVariance = Number(day.close?.totals?.cash_variance) || 0;
   const managerAdjustments = money.manager_adjustments || summarizeDayCloseAdjustments(day.close ? [day.close] : []);

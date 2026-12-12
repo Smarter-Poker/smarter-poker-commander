@@ -3,13 +3,17 @@
  *
  * - Pre-caches the PWA manifest on install and activates immediately.
  * - Serves immutable Next.js static assets (/_next/static/) cache-first.
- * - Serves document navigations network-first with cache fallback and a
- *   #SMARTERDESIGN dark offline recovery shell so poker room iPads and kiosks
- *   never display a blank white browser error page.
- * - Never intercepts non-GET requests, /api/ calls, or cross-origin traffic.
+ * - Serves document navigations network-only with a #SMARTERDESIGN dark
+ *   offline recovery shell so poker room iPads and kiosks never display a
+ *   blank white browser error page AND never cache authenticated HTML across
+ *   staff shifts or PIN switches.
+ * - Never intercepts or caches non-GET requests, /api/ calls, /_next/data/
+ *   fetches, /auth/ callbacks, credentialed requests, or cross-origin traffic.
+ * - Supports explicit cache purge via postMessage({ type: 'COMMANDER_PURGE_CACHES' })
+ *   on sign-out or staff switch.
  */
 
-const CACHE_NAME = 'commander-shell-v1';
+const CACHE_NAME = 'commander-shell-v2';
 const PRECACHE_URLS = ['/manifest.json'];
 
 const OFFLINE_HTML = `<!DOCTYPE html>
@@ -161,6 +165,24 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+self.addEventListener('message', (event) => {
+  const type = event && event.data && event.data.type;
+  if (type === 'COMMANDER_PURGE_CACHES' || type === 'COMMANDER_CLEAR_SENSITIVE_CACHES') {
+    const purgePromise = caches
+      .keys()
+      .then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
+      .catch(() => {})
+      .then(() => {
+        if (event.ports && event.ports[0]) {
+          try { event.ports[0].postMessage({ ok: true }); } catch { /* ignore */ }
+        }
+      });
+    if (typeof event.waitUntil === 'function') {
+      event.waitUntil(purgePromise);
+    }
+  }
+});
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (!request || request.method !== 'GET') return;
@@ -172,17 +194,30 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Never intercept cross-origin requests or API routes
+  // Never intercept cross-origin requests, API routes, Next data fetches,
+  // auth callback endpoints, or requests carrying auth/session headers.
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
+  if (url.pathname.startsWith('/_next/data/')) return;
+  if (url.pathname.startsWith('/auth/')) return;
+  if (
+    request.headers &&
+    (request.headers.has('authorization') ||
+      request.headers.has('x-staff-session') ||
+      request.headers.has('x-device-credential'))
+  ) {
+    return;
+  }
 
-  // Cache-first for immutable Next.js static bundles
+  // Cache-first for immutable Next.js static bundles (content-hashed, no user data)
   if (url.pathname.startsWith('/_next/static/')) {
     event.respondWith(
       caches.match(request).then((cached) => {
         if (cached) return cached;
         return fetch(request).then((response) => {
-          if (response && response.ok && response.type === 'basic') {
+          const cacheControl = String(response?.headers?.get('cache-control') || '').toLowerCase();
+          const isNoStore = cacheControl.includes('no-store') || cacheControl.includes('private');
+          if (response && response.ok && response.type === 'basic' && !isNoStore) {
             const copy = response.clone();
             caches
               .open(CACHE_NAME)
@@ -196,23 +231,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for document navigations with cache fallback and dark offline shell
+  // Network-only for document navigations with dark offline shell fallback.
+  // Never store authenticated HTML pages in Cache Storage on shared floor tablets.
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response && response.ok && response.type === 'basic') {
-            const copy = response.clone();
-            caches
-              .open(CACHE_NAME)
-              .then((cache) => cache.put(request, copy))
-              .catch(() => {});
-          }
-          return response;
-        })
-        .catch(() =>
-          caches.match(request).then((cached) => cached || buildOfflineResponse())
-        )
+      fetch(request).catch(() => buildOfflineResponse())
     );
   }
 });
@@ -292,7 +315,17 @@ self.addEventListener('notificationclick', (event) => {
 
   let resolvedUrl;
   try {
-    resolvedUrl = new URL(rawUrl, self.location.origin).href;
+    const hasUnsafeChars = /[\u0000-\u001F\u007F\\]/.test(rawUrl);
+    const parsed = hasUnsafeChars ? null : new URL(rawUrl, self.location.origin);
+    if (
+      parsed &&
+      parsed.origin === self.location.origin &&
+      (parsed.protocol === 'https:' || parsed.protocol === 'http:')
+    ) {
+      resolvedUrl = parsed.href;
+    } else {
+      resolvedUrl = new URL('/commander', self.location.origin).href;
+    }
   } catch {
     resolvedUrl = new URL('/commander', self.location.origin).href;
   }

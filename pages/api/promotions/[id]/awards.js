@@ -13,6 +13,16 @@ import { recomputePromotionTotals } from '../../../../src/lib/commander/promotio
 import { recordAwardCagePayout } from '../../../../src/lib/commander/cageTags';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { canDo } from '../../../../src/lib/commander/promotionRoles';
+import {
+  beginPromoIdempotency,
+  refuseIneligiblePromoPlayer,
+  enforcePromoDualCustody,
+  validateFeltPhotoProof,
+  draftPromoW2gTaxEvent,
+  enqueuePromoPayoutSlip,
+  sendWinnerDigitalReceipt,
+  sendOptedInBigWinRoomAlerts,
+} from '../../../../src/lib/commander/promotionCompliance';
 
 let _supabase = null;
 function getSupabase() {
@@ -110,6 +120,7 @@ async function listAwards(req, res, promotionId, staff) {
 }
 
 async function createAward(req, res, promotionId, staff) {
+  let idem = { active: false, handled: false, commit: async () => {}, fail: async () => {} };
   try {
     const { data: promotion, error: promoErr } = await getSupabase()
       .from('commander_promotions')
@@ -131,6 +142,7 @@ async function createAward(req, res, promotionId, staff) {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const {
       player_id,
+      member_id,
       player_name,
       prize_value = promotion.prize_value,
       prize_description,
@@ -140,20 +152,78 @@ async function createAward(req, res, promotionId, staff) {
       notes,
       auto_approve = false,
       mark_paid = false,
+      photo_data_url,
+      proof_photo_url,
     } = body;
 
     const trimmedName = player_name ? String(player_name).trim() : '';
-    if (!trimmedName && !player_id) {
+    const numericPrize = Number(prize_value);
+
+    idem = await beginPromoIdempotency(getSupabase(), req, res, {
+      venueId: promotion.venue_id,
+      operation: 'promo.award.create',
+      intent: {
+        promotion_id: String(promotionId),
+        player_id: player_id || null,
+        member_id: member_id || null,
+        player_name: trimmedName,
+        prize_value: Number.isFinite(numericPrize) ? numericPrize : null,
+        mark_paid: Boolean(mark_paid),
+      },
+    });
+    if (idem.handled) return;
+
+    if (!trimmedName && !player_id && !member_id) {
+      await idem.fail();
       return res.status(400).json({ success: false, error: 'Player Name Or ID Required' });
     }
 
-    const numericPrize = Number(prize_value);
     if (!Number.isFinite(numericPrize) || numericPrize <= 0) {
+      await idem.fail();
       return res.status(400).json({ success: false, error: 'Valid Prize Value Required' });
+    }
+
+    const photoCheck = validateFeltPhotoProof(photo_data_url ?? proof_photo_url);
+    if (!photoCheck.ok) {
+      await idem.fail();
+      return res.status(400).json({ success: false, code: 'INVALID_PROOF_PHOTO', error: photoCheck.error });
+    }
+
+    const eligibility = await refuseIneligiblePromoPlayer(getSupabase(), res, {
+      venueId: promotion.venue_id,
+      memberId: member_id || null,
+      playerId: player_id || null,
+    });
+    if (eligibility.refused) {
+      await idem.fail();
+      return;
+    }
+
+    let dualCustodyApprover = null;
+    if (mark_paid) {
+      const dual = await enforcePromoDualCustody(getSupabase(), req, res, {
+        venueId: promotion.venue_id,
+        amount: numericPrize,
+        actorStaff: staff,
+        what: 'Promotion Award Payout',
+      });
+      if (!dual.ok) {
+        await idem.fail();
+        return;
+      }
+      dualCustodyApprover = dual.approver;
     }
 
     const nowIso = new Date().toISOString();
     const status = mark_paid ? 'paid' : (auto_approve ? 'approved' : 'pending');
+    const mergedGameDetails = photoCheck.url
+      ? { ...(game_details && typeof game_details === 'object' ? game_details : {}), proof_photo_url: photoCheck.url }
+      : (game_details || null);
+    const metadata = {
+      ...(member_id ? { member_id } : {}),
+      ...(photoCheck.url ? { proof_photo_url: photoCheck.url } : {}),
+      ...(dualCustodyApprover ? { dual_custody: dualCustodyApprover } : {}),
+    };
 
     const insertRow = {
       promotion_id: promotionId,
@@ -165,7 +235,8 @@ async function createAward(req, res, promotionId, staff) {
       prize_description: prize_description || `${promotion.name} Winner`,
       session_id: session_id || null,
       table_id: table_id || null,
-      game_details: game_details || null,
+      game_details: mergedGameDetails,
+      metadata: Object.keys(metadata).length > 0 ? metadata : null,
       status,
       approved_by: (auto_approve || mark_paid) ? (staff.id || null) : null,
       approved_at: (auto_approve || mark_paid) ? nowIso : null,
@@ -184,20 +255,89 @@ async function createAward(req, res, promotionId, staff) {
 
     if (error) throw error;
 
+    let w2gDraft = { event: null, reportable: false };
+    let printJob = null;
+    let winnerReceipt = null;
+    let roomAlert = null;
+
     if (status === 'paid' && award) {
       await recordAwardCagePayout(getSupabase(), { ...award, staffId: staff.id || null });
+      w2gDraft = await draftPromoW2gTaxEvent(getSupabase(), {
+        venueId: promotion.venue_id,
+        eventType: promotion.promotion_type === 'high_hand' ? 'high_hand' : (promotion.promotion_type === 'bad_beat' ? 'bad_beat_jackpot' : 'promotion'),
+        amount: numericPrize,
+        playerId: player_id || null,
+        memberId: member_id || null,
+        playerName: trimmedName || award.player_name || 'Winner',
+        sourceKey: `award:${award.id}`,
+        description: prize_description || promotion.name || 'Promotion Award',
+        paidAt: nowIso,
+      });
+      [printJob, winnerReceipt, roomAlert] = await Promise.all([
+        enqueuePromoPayoutSlip(getSupabase(), {
+          venueId: promotion.venue_id,
+          kind: promotion.promotion_type || 'promotion',
+          winnerName: trimmedName || award.player_name || 'Winner',
+          amount: numericPrize,
+          promotionName: promotion.name || 'Promotion Award',
+          handDescription: prize_description || '',
+          paidAt: nowIso,
+          paidBy: staff.display_name || staff.name || 'Manager',
+          paidById: staff.id || null,
+          dualCustodyApprover,
+          w2gRequired: Boolean(w2gDraft.reportable),
+          referenceId: `AW-${String(award.id).slice(0, 8)}`,
+        }),
+        sendWinnerDigitalReceipt(getSupabase(), {
+          venueId: promotion.venue_id,
+          playerId: player_id || null,
+          memberId: member_id || null,
+          winnerName: trimmedName || award.player_name || 'Winner',
+          kind: promotion.promotion_type || 'promotion',
+          amount: numericPrize,
+          promotionName: promotion.name || 'Promotion Award',
+          referenceId: String(award.id),
+          paidAt: nowIso,
+        }),
+        sendOptedInBigWinRoomAlerts(getSupabase(), {
+          venueId: promotion.venue_id,
+          winnerUserId: eligibility.verdict?.resolved_user_id || player_id || null,
+          winnerName: trimmedName || award.player_name || '',
+          kind: promotion.promotion_type || 'promotion',
+          amount: numericPrize,
+          promotionName: promotion.name || 'Promotion Award',
+          referenceId: String(award.id),
+        }),
+      ]);
     }
 
     // Counters come from the award rows (see promotionTotals.js).
     await recomputePromotionTotals(getSupabase(), promotionId, 'promotions/[id]/awards', promotion.venue_id);
 
-    return res.status(201).json({
+    const payload = {
       success: true,
       award,
-      data: { award },
+      dual_custody: dualCustodyApprover,
+      w2g_event: w2gDraft.event,
+      w2g_reportable: Boolean(w2gDraft.reportable),
+      print_job_id: printJob?.id || null,
+      winner_receipt: winnerReceipt,
+      room_alert: roomAlert,
+      data: {
+        award,
+        dual_custody: dualCustodyApprover,
+        w2g_event: w2gDraft.event,
+        w2g_reportable: Boolean(w2gDraft.reportable),
+        print_job_id: printJob?.id || null,
+        winner_receipt: winnerReceipt,
+        room_alert: roomAlert,
+      },
       message: 'Promotion Award Recorded',
-    });
+    };
+    await idem.commit(201, payload);
+    return res.status(201).json(payload);
   } catch (error) {
+    await idem.fail().catch(() => {});
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Create award error:', error);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });

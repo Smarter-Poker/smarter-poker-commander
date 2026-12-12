@@ -70,6 +70,16 @@ function makeChain(table) {
     update(p) { op = 'update'; payload = p; return chain; },
     delete() { op = 'delete'; return chain; },
     eq(col, val) { filters.push(r => String(r?.[col]) === String(val)); return chain; },
+    neq(col, val) { filters.push(r => String(r?.[col]) !== String(val)); return chain; },
+    is(col, val) {
+      filters.push(r => (val === null ? (r?.[col] === null || r?.[col] === undefined) : r?.[col] === val));
+      return chain;
+    },
+    ilike(col, val) {
+      const target = String(val || '').toLowerCase();
+      filters.push(r => String(r?.[col] || '').toLowerCase() === target);
+      return chain;
+    },
     in(col, vals) { filters.push(r => (vals || []).map(String).includes(String(r?.[col]))); return chain; },
     not(col, operator, val) {
       if (operator === 'is' && val === null) {
@@ -83,6 +93,12 @@ function makeChain(table) {
     order() { return chain; },
     range() { return chain; },
     limit() { return chain; },
+    single() {
+      const res = execute();
+      if (res.error) return Promise.resolve({ data: null, error: res.error });
+      const row = Array.isArray(res.data) ? (res.data[0] || null) : res.data;
+      return Promise.resolve({ data: row, error: row ? null : { code: 'PGRST116', message: 'No rows' } });
+    },
     maybeSingle() {
       const res = execute();
       if (res.error) return Promise.resolve({ data: null, error: res.error });
@@ -119,6 +135,7 @@ vi.mock('../../src/lib/commander/auth', () => ({
     return state.staff;
   }),
   guardWriteStaff: vi.fn(async (req, res) => (req.method === 'GET' ? true : state.staff)),
+  verifyPin: vi.fn(async () => null),
 }));
 
 vi.mock('../../src/lib/apiRateLimit', () => ({
@@ -195,7 +212,9 @@ const { isPromoActive, formatHandRankLabel } = loadPromotionsHelpers();
 
 beforeEach(() => {
   state.staff = { id: 'staff-1', venue_id: 42, role: 'manager', display_name: 'Floor Manager' };
-  state.tables = {};
+  state.tables = {
+    commander_venue_settings: [{ venue_id: 42, desk_customization: { dual_custody_promo_threshold: 0 } }],
+  };
   state.inserts = [];
   state.updates = [];
   state.upserts = [];

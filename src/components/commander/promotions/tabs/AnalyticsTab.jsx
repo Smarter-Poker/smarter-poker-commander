@@ -22,11 +22,11 @@ export default function AnalyticsTab({ ctx }) {
           <>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 14, marginBottom: 16 }}>
               {[
-                { label: 'Total Promotions', value: analytics.total, color: '#1981EC', icon: Gift },
-                { label: 'Active Now', value: analytics.activeCount, color: '#5AA9FF', icon: CheckCircle },
-                { label: 'Total Awarded', value: analytics.totalAwarded, color: '#22D3EE', icon: Award },
-                { label: 'Total Value', value: `$${analytics.totalValue.toLocaleString()}`, color: '#38BDF8', icon: DollarSign },
-                { label: 'Avg Per Award', value: analytics.avgPerAward > 0 ? `$${analytics.avgPerAward.toLocaleString()}` : '-', color: '#22D3EE', icon: BarChart3 },
+                { label: 'Total Promotions', value: analytics.total, color: '#F2F7FF', icon: Gift },
+                { label: 'Active Now', value: analytics.activeCount, color: '#F2F7FF', icon: CheckCircle },
+                { label: 'Total Awarded', value: analytics.totalAwarded, color: '#F2F7FF', icon: Award },
+                { label: 'Total Value', value: `$${analytics.totalValue.toLocaleString()}`, color: '#F2F7FF', icon: DollarSign },
+                { label: 'Avg Per Award', value: analytics.avgPerAward > 0 ? `$${analytics.avgPerAward.toLocaleString()}` : '-', color: '#F2F7FF', icon: BarChart3 },
               ].map((card, i) => {
                 const CardIcon = card.icon;
                 return (
@@ -49,9 +49,9 @@ export default function AnalyticsTab({ ctx }) {
             <div style={{ display: 'flex', gap: 12, marginBottom: 24, flexWrap: 'wrap' }}>
               {[
                 { label: 'Draft', value: analytics.draftCount, color: '#9FB3C8' },
-                { label: 'Active', value: analytics.activeCount, color: '#5AA9FF' },
+                { label: 'Active', value: analytics.activeCount, color: '#F2F7FF' },
                 { label: 'Expired', value: analytics.expiredCount, color: '#EF4444' },
-                { label: 'Paused', value: analytics.pausedCount, color: '#22D3EE' },
+                { label: 'Paused', value: analytics.pausedCount, color: '#F2F7FF' },
               ].map((s, i) => (
                 <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 14px', borderRadius: 20, background: '#0A1829', border: '1px solid #2A4560' }}>
                   <div style={{ width: 8, height: 8, borderRadius: '50%', background: s.color }} />
@@ -81,7 +81,7 @@ export default function AnalyticsTab({ ctx }) {
                       </td>
                       <td style={{ padding: '10px 18px', fontSize: 13, color: '#BDD0E2', textAlign: 'center' }}>{data.count}</td>
                       <td style={{ padding: '10px 18px', fontSize: 13, color: '#BDD0E2', textAlign: 'center' }}>{data.awarded}</td>
-                      <td style={{ padding: '10px 18px', fontSize: 13, color: '#5AA9FF', fontWeight: 600, textAlign: 'right' }}>${data.value.toLocaleString()}</td>
+                      <td style={{ padding: '10px 18px', fontSize: 13, color: '#F2F7FF', fontWeight: 600, textAlign: 'right' }}>${data.value.toLocaleString()}</td>
                     </tr>
                   ))}
                 </tbody>

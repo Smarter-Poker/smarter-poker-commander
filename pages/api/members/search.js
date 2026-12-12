@@ -8,6 +8,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { memberSearchRowFor } from '../../../src/lib/commander/memberPrivacy';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -72,19 +73,12 @@ export default async function handler(req, res) {
     if (searchQuery.length > 160) return res.status(400).json({ success: false, error: 'Search Is Too Long' });
     const limitNum = Math.min(Math.max(parseInt(limit, 10) || 10, 1), 50);
 
-    // Strict venue_id ownership check against authenticated staff session
-    if (venue_id && staff.venue_id !== undefined && staff.venue_id !== null
-        && String(venue_id) !== String(staff.venue_id)) {
-      return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
-    }
-
-    const venueFilter = staff.venue_id !== undefined && staff.venue_id !== null
-      ? staff.venue_id
-      : venue_id;
-
+    // Strict fail-closed venue_id ownership check against authenticated staff session
+    const venueFilter = venue_id ?? staff.venue_id;
     if (!venueFilter) {
       return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
     }
+    if (denyCrossVenue(res, staff, { venue_id: venueFilter }, 'Members')) return;
 
     const results = [];
 

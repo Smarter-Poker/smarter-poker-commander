@@ -35,6 +35,7 @@ beforeEach(() => {
   payouts.length = 0;
   resetWithExtras({
     commander_staff: [MANAGER],
+    commander_venue_settings: [{ venue_id: 12, desk_customization: { dual_custody_promo_threshold: 0 } }],
     commander_progressive_jackpots: [{ id: 'jp-1', venue_id: 12, name: 'Bad Beat Jackpot', current_amount: 2000, seed_amount: 500, status: 'active' }],
     commander_promotions: [],
     commander_promotion_awards: [],

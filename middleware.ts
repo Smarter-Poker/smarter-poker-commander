@@ -28,6 +28,7 @@
  */
 import { NextResponse, type NextRequest } from 'next/server';
 import { verifyPinSession, readSessionCookieFromHeader } from './src/lib/auth/pinSession.js';
+import { safeRedirectPath } from './src/lib/commander/safeRedirectPath.js';
 
 const ADMIN_PATH_REGEX = /^\/commander\/admin(\/.*)?$/;
 // 2026-07-25 audit fix: middleware runs BEFORE next.config rewrites, so the
@@ -68,7 +69,12 @@ export async function middleware(req: NextRequest) {
     }
     const redirectUrl = req.nextUrl.clone();
     redirectUrl.pathname = '/commander/admin/pin-entry';
-    redirectUrl.searchParams.set('next', path);
+    const safeNext = safeRedirectPath(path, '/commander/admin', {
+      allowedPrefixes: ['/commander/admin'],
+      disallowPrefixes: ['/commander/admin/pin-entry'],
+    });
+    redirectUrl.search = '';
+    redirectUrl.searchParams.set('next', safeNext);
     const redirectResponse = NextResponse.redirect(redirectUrl);
     redirectResponse.headers.set('Cache-Control', 'private, no-store');
     return redirectResponse;

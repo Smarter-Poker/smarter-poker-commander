@@ -12,7 +12,10 @@ vi.mock('../../src/lib/commander/serviceRoleKey', () => ({ requireServiceRoleKey
 vi.mock('../../src/lib/commander/auth', () => ({ guardStaff: async () => ({ id: 's-1', venue_id: 12, role: 'manager' }) }));
 vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {}, write: {} } }));
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: () => {} }));
-vi.mock('../../src/lib/commander/venueTimeZone', () => ({ fetchVenueTimeZone: async () => 'America/Chicago' }));
+vi.mock('../../src/lib/commander/venueTimeZone', () => ({
+  fetchVenueTimeZone: async () => 'America/Chicago',
+  fetchVenueBusinessContext: async () => ({ timeZone: 'America/Chicago', rolloverHour: 0 }),
+}));
 
 function res() {
   return {

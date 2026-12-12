@@ -246,8 +246,11 @@ describe('PUT /api/accounting/accounts', () => {
     expect(res.statusCode).toBe(200);
     expect(harness.db.tables.commander_accounting_connections[0].account_map).toEqual(FULL_MAP);
     const got = await call(accounts, { query: { provider: 'quickbooks', venue_id: VENUE }, headers: await asStaff(MANAGER) });
-    expect(got.body.data.needed_keys.sort()).toEqual(Object.keys(DEFAULT_ACCOUNTS).sort());
-    expect(got.body.data.provider_accounts).toHaveLength(9);
+    // moneyDaySeed has zero promo drops/payouts, so promoFundLiability & promoPayoutExpense are omitted from needed_keys.
+    expect(got.body.data.needed_keys.sort()).toEqual(
+      Object.keys(DEFAULT_ACCOUNTS).filter((k) => k !== 'promoFundLiability' && k !== 'promoPayoutExpense').sort()
+    );
+    expect(got.body.data.provider_accounts).toHaveLength(Object.keys(DEFAULT_ACCOUNTS).length);
     expect(bodyText(got)).not.toMatch(/AT-LIVE|RT-LIVE/);
   });
 });

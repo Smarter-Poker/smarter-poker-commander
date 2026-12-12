@@ -91,7 +91,7 @@ export default function TabletActionModals({
                     Seat {activeSeatModal.number} · {activeSeatModal.player?.player_name || 'Player'}
                   </h3>
                   {modalTimer && modalRem !== null && (
-                    <p style={{ margin: '4px 0 0', fontSize: 13, fontWeight: 800, fontFamily: 'monospace', color: modalExpired ? '#EF4444' : '#22D3EE' }}>
+                    <p style={{ margin: '4px 0 0', fontSize: 13, fontWeight: 800, fontFamily: 'monospace', color: modalExpired ? '#EF4444' : '#F2F7FF' }}>
                       {modalTimer.label} · {modalExpired ? '0:00 EXPIRED' : formatTime(modalRem)}
                     </p>
                   )}
@@ -118,12 +118,12 @@ export default function TabletActionModals({
                     onClick={() => startSeatTimer(activeSeatModal.number, preset, activeSeatModal.player?.player_name)}
                     style={{
                       padding: '12px 8px', borderRadius: 12, cursor: 'pointer',
-                      border: `2px solid ${modalTimer?.kind === preset.kind ? '#22D3EE' : '#445E77'}`,
+                      border: `2px solid ${modalTimer?.kind === preset.kind ? '#1054AE' : '#445E77'}`,
                       color: '#F2F7FF', fontSize: 12, fontWeight: 700,
                       display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6,
                     }}
                   >
-                    <Timer size={18} color="#22D3EE" />
+                    <Timer size={18} color="#1054AE" />
                     <span>{preset.label}</span>
                   </button>
                 ))}
@@ -169,12 +169,12 @@ export default function TabletActionModals({
                 className="cmd-device-key"
                 data-tone="primary"
                 style={{
-                  padding: '12px', borderRadius: 12, border: '1px solid #22D3EE', cursor: 'pointer',
+                  padding: '12px', borderRadius: 12, border: '1px solid #1054AE', cursor: 'pointer',
                   color: '#F2F7FF', fontSize: 14, fontWeight: 700,
                   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
                 }}
               >
-                <Printer size={18} color="#22D3EE" /> ESC/POS Print Seat Slip
+                <Printer size={18} color="#1054AE" /> ESC/POS Print Seat Slip
               </button>
             </div>
           </div>
@@ -232,12 +232,12 @@ export default function TabletActionModals({
                   aria-pressed={serviceType === key}
                   style={{
                     padding: '12px 8px', borderRadius: 12, cursor: 'pointer',
-                    border: `2px solid ${serviceType === key ? '#86DAFF' : '#445E77'}`,
+                    border: `2px solid ${serviceType === key ? '#1054AE' : '#445E77'}`,
                     color: '#F2F7FF', fontSize: 13, fontWeight: 700,
                     display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6,
                   }}
                 >
-                  <Icon size={20} color="#86DAFF" /> {label}
+                  <Icon size={20} color="#1054AE" /> {label}
                 </button>
               ))}
             </div>
@@ -251,7 +251,7 @@ export default function TabletActionModals({
                   aria-pressed={serviceSeat === s}
                   style={{
                     padding: '8px 0', borderRadius: 8, cursor: 'pointer',
-                    border: `1px solid ${serviceSeat === s ? '#86DAFF' : '#445E77'}`,
+                    border: `1px solid ${serviceSeat === s ? '#1054AE' : '#445E77'}`,
                     color: '#F2F7FF', fontSize: 12, fontWeight: 700,
                   }}
                 >
@@ -297,7 +297,7 @@ export default function TabletActionModals({
           />
           <div className="cmd-device-sheet cmd-device-form-sheet" style={{ position: 'relative', border: '1px solid #445E77', borderRadius: 18, padding: 24, width: '100%', maxWidth: 320, display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div style={{ textAlign: 'center' }}>
-              <Lock size={28} color="#86DAFF" style={{ margin: '0 auto 8px' }} />
+              <Lock size={28} color="#1054AE" style={{ margin: '0 auto 8px' }} />
               <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>
                 {pinPurpose === 'pair' ? 'Pair This Tablet' : 'Switch To Dealer Mode'}
               </h3>
@@ -310,7 +310,7 @@ export default function TabletActionModals({
                   style={{
                     width: 40, height: 48, borderRadius: 10,
                     background: pinValue.length > i ? '#0C55C0' : '#040D18',
-                    border: `2px solid ${pinValue.length > i ? '#86DAFF' : '#445E77'}`,
+                    border: `2px solid ${pinValue.length > i ? '#1054AE' : '#445E77'}`,
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                   }}
                 >
@@ -363,7 +363,7 @@ export default function TabletActionModals({
                 onClick={() => { setPinValue((v) => v.slice(0, -1)); setPinError(''); }}
                 style={{
                   padding: '12px 0', borderRadius: 10, border: '1px solid #445E77',
-                  color: '#86DAFF', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
+                  color: '#F2F7FF', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
                 }}
               >
                 <Delete size={18} />

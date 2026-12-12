@@ -391,7 +391,7 @@ export default function RevenueReport() {
                   disabled={!canExport}
                   className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                 >
-                  <Download className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" /> CSV
+                  <Download className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" /> CSV
                 </SatinButton>
                 <SatinButton
                   variant="primary"
@@ -493,7 +493,7 @@ export default function RevenueReport() {
           </div>
         ) : loading ? (
           <div className="flex items-center justify-center py-20">
-            <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+            <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
           </div>
         ) : loadError ? (
           <LoadError message={loadError} onRetry={() => fetchData()} />
@@ -509,15 +509,15 @@ export default function RevenueReport() {
             {/* Stream Cards */}
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
               {[
-                { key: 'time', label: 'Time Billing', value: totals.time_revenue, sub: `${asNumber(tb.sessions)} Sessions`, sub2: `${Math.round(asNumber(tb.total_minutes) / 60)}h Billed`, color: '#5AA9FF' },
-                { key: 'memberships', label: 'Membership Sales', value: totals.membership_revenue, sub: `${asNumber(mb.count)} Memberships`, sub2: `Avg ${fmt(mb.avg_per_sale)}`, color: '#38BDF8' },
-                { key: 'tournaments', label: 'Tournament Fees', value: totals.tournament_fees, sub: `${asNumber(tn.count)} ${asNumber(tn.count) === 1 ? 'Event' : 'Events'} (${asNumber(tn.events_run)} Run)`, sub2: `${asNumber(tn.entries)} Entries / ${asNumber(tn.rebuys)} Rebuys`, color: '#22D3EE' },
-                { key: 'prize_pools', label: 'Prize Pools (Pass-Through)', value: totals.tournament_prize_pools, sub: `${asNumber(tn.addons)} Add-Ons Included`, sub2: 'Paid To Players', color: '#5AA9FF' },
+                { key: 'time', label: 'Time Billing', value: totals.time_revenue, sub: `${asNumber(tb.sessions)} Sessions`, sub2: `${Math.round(asNumber(tb.total_minutes) / 60)}h Billed`, color: '#F2F7FF' },
+                { key: 'memberships', label: 'Membership Sales', value: totals.membership_revenue, sub: `${asNumber(mb.count)} Memberships`, sub2: `Avg ${fmt(mb.avg_per_sale)}`, color: '#F2F7FF' },
+                { key: 'tournaments', label: 'Tournament Fees', value: totals.tournament_fees, sub: `${asNumber(tn.count)} ${asNumber(tn.count) === 1 ? 'Event' : 'Events'} (${asNumber(tn.events_run)} Run)`, sub2: `${asNumber(tn.entries)} Entries / ${asNumber(tn.rebuys)} Rebuys`, color: '#F2F7FF' },
+                { key: 'prize_pools', label: 'Prize Pools (Pass-Through)', value: totals.tournament_prize_pools, sub: `${asNumber(tn.addons)} Add-Ons Included`, sub2: 'Paid To Players', color: '#F2F7FF' },
                 { key: 'comps', label: 'Comps (Net)', value: totals.comps_net, sub: `${fmt(totals.comps_issued)} Issued`, sub2: `${fmt(totals.comps_voided)} Voided`, color: '#EF4444', neg: true },
               ].map((c) => (
                 <CommanderMetricCard
                   key={c.label}
-                  className="p-3.5 text-xl cursor-pointer hover:border-[#1981EC] transition-colors"
+                  className="p-3.5 text-xl cursor-pointer hover:border-[#1054AE] transition-colors"
                   label={c.label}
                   value={c.neg ? fmtCost(c.value) : fmt(c.value)}
                   color={c.color}
@@ -546,7 +546,7 @@ export default function RevenueReport() {
             {Object.keys(paymentSplit).length > 0 && (
               <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
                 <h2 className="text-sm font-bold text-white mb-3 flex items-center gap-2">
-                  <Banknote className="w-4 h-4 text-[#5AA9FF]" /> Payment Method Split (Time & Memberships)
+                  <Banknote className="w-4 h-4 text-[#F2F7FF]" /> Payment Method Split (Time & Memberships)
                 </h2>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
                   {Object.entries(paymentSplit)
@@ -573,8 +573,8 @@ export default function RevenueReport() {
                   </h2>
                   <div className="flex flex-wrap items-center gap-3 text-xs text-[#BDD0E2]">
                     <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#0C55C0]" /> Time</span>
-                    <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#38BDF8]" /> Memberships</span>
-                    <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#22D3EE]" /> Tournament Fees</span>
+                    <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#1054AE]" /> Memberships</span>
+                    <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#1054AE]" /> Tournament Fees</span>
                     <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#EF4444]" /> Comps</span>
                   </div>
                 </div>
@@ -590,8 +590,8 @@ export default function RevenueReport() {
                           <span className="text-xs text-[#BDD0E2] w-16 shrink-0 font-mono">{String(d.date || '').slice(5)}</span>
                           <div className="flex-1 h-5 bg-[#132A42] rounded-full overflow-hidden flex">
                             {timePct > 0 && <div className="h-full bg-[#0C55C0]" style={{ width: `${timePct}%` }} title={`Time: ${fmt(d.time_revenue)}`} />}
-                            {memPct > 0 && <div className="h-full bg-[#38BDF8]" style={{ width: `${memPct}%` }} title={`Memberships: ${fmt(d.membership_revenue)}`} />}
-                            {feePct > 0 && <div className="h-full bg-[#22D3EE]" style={{ width: `${feePct}%` }} title={`Tournament Fees: ${fmt(d.tournament_fees)}`} />}
+                            {memPct > 0 && <div className="h-full bg-[#1054AE]" style={{ width: `${memPct}%` }} title={`Memberships: ${fmt(d.membership_revenue)}`} />}
+                            {feePct > 0 && <div className="h-full bg-[#1054AE]" style={{ width: `${feePct}%` }} title={`Tournament Fees: ${fmt(d.tournament_fees)}`} />}
                           </div>
                           <span className="text-xs text-white w-24 text-right font-mono shrink-0">{fmt(dayTotal)}</span>
                         </div>
@@ -626,12 +626,12 @@ export default function RevenueReport() {
                         </p>
                       </div>
                       <div className="text-right shrink-0">
-                        <p className="text-sm font-bold text-[#22D3EE]">{fmt(evt.fees_collected)}</p>
+                        <p className="text-sm font-bold text-[#F2F7FF]">{fmt(evt.fees_collected)}</p>
                         <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
                           evt.status === 'completed'
-                            ? 'bg-[#5AA9FF]/15 text-[#5AA9FF]'
+                            ? 'bg-[#1054AE]/15 text-[#F2F7FF]'
                             : evt.status === 'running'
-                              ? 'bg-[#0C55C0]/20 text-[#86DAFF]'
+                              ? 'bg-[#0C55C0]/20 text-[#F2F7FF]'
                               : 'bg-[#132A42] text-[#BDD0E2]'
                         }`}>
                           {statusLabel(evt.status)}
@@ -650,16 +650,16 @@ export default function RevenueReport() {
                 <div className="grid grid-cols-3 gap-3 text-center mb-3">
                   <div><p className="text-lg font-bold text-white">{asNumber(comps.count)}</p><p className="text-xs text-[#BDD0E2]">Issued</p></div>
                   <div><p className="text-lg font-bold text-[#EF4444]">{asNumber(comps.void_count)}</p><p className="text-xs text-[#BDD0E2]">Voided</p></div>
-                  <div><p className="text-lg font-bold text-[#22D3EE]">{fmt(comps.net)}</p><p className="text-xs text-[#BDD0E2]">Net Cost</p></div>
+                  <div><p className="text-lg font-bold text-[#F2F7FF]">{fmt(comps.net)}</p><p className="text-xs text-[#BDD0E2]">Net Cost</p></div>
                 </div>
                 {(asNumber(comps.auto_hourly) > 0 || asNumber(comps.manual) > 0) && (
                   <div className="grid grid-cols-2 gap-3 mb-3">
                     <div className="px-3 py-2 bg-[#132A42]/50 rounded-lg text-center">
-                      <p className="text-sm font-bold text-[#86DAFF]">{fmt(comps.auto_hourly)}</p>
+                      <p className="text-sm font-bold text-[#F2F7FF]">{fmt(comps.auto_hourly)}</p>
                       <p className="text-xs text-[#BDD0E2]">Auto (Hourly)</p>
                     </div>
                     <div className="px-3 py-2 bg-[#132A42]/50 rounded-lg text-center">
-                      <p className="text-sm font-bold text-[#5AA9FF]">{fmt(comps.manual)}</p>
+                      <p className="text-sm font-bold text-[#F2F7FF]">{fmt(comps.manual)}</p>
                       <p className="text-xs text-[#BDD0E2]">Manual (Staff)</p>
                     </div>
                   </div>

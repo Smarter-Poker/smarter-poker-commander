@@ -38,7 +38,7 @@ export const MAX_TEMPLATE_POSITIONS = 200;
 export const MAX_FLOOR_LANDMARKS = 24;
 export const MAX_FLOOR_ZONES = 12;
 export const ALLOWED_LANDMARK_KINDS = Object.freeze(['cage', 'brush', 'entrance', 'stage', 'bar', 'restrooms']);
-export const ALLOWED_ZONE_COLORS = Object.freeze(['#1981EC', '#5AA9FF', '#22D3EE', '#38BDF8', '#86DAFF', '#0C55C0']);
+export const ALLOWED_ZONE_COLORS = Object.freeze(['#1054AE', '#0C55C0', '#22558D', '#445E77', '#BDD0E2', '#F2F7FF']);
 export const VALID_PRESET_KINDS = Object.freeze(['open_game', 'floor_layout', 'map_annotations']);
 
 const ALLOWED_LANDMARK_KIND_SET = new Set(ALLOWED_LANDMARK_KINDS);
@@ -55,7 +55,7 @@ function sanitizeAnnotationLabel(raw, maxLen = 60) {
 function normalizeZoneColor(raw) {
   const upper = String(raw || '').trim().toUpperCase();
   if (ALLOWED_ZONE_COLOR_SET.has(upper)) return upper;
-  return '#1981EC';
+  return '#1054AE';
 }
 
 function normalizeZoneTableNumbers(rawList) {

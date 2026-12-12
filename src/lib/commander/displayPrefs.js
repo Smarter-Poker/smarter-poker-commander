@@ -27,8 +27,8 @@ export const TV_ORIENTATIONS = Object.freeze(['landscape', 'portrait']);
  * typography. Every hex is an approved SD_SWATCHES token and passes 4.5:1+.
  */
 export const SMARTERDESIGN_WAITLIST_PALETTE = Object.freeze({
-  headerColor: '#07377E',
-  accentColor: '#86DAFF',
+  headerColor: '#1054AE',
+  accentColor: '#F2F7FF',
   bgColor: '#040D18',
   cardBgColor: '#0A1829',
   textColor: '#F2F7FF',

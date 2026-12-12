@@ -29,13 +29,13 @@ export default function useGroupSummary({
   const [groupError, setGroupError] = useState('');
   const [downloadingCsv, setDownloadingCsv] = useState(false);
 
-  // One-time lightweight check on mount to discover authorized venue count & rollover hour
+  // One-time lightweight metadata-only check on mount (zero transaction/session table scans)
   useEffect(() => {
     if (!enabled) return undefined;
     const controller = new AbortController();
     (async () => {
       try {
-        const res = await commanderFetch('/api/commander/reports/group-summary?days=7', { signal: controller.signal });
+        const res = await commanderFetch('/api/commander/reports/group-summary?meta_only=1', { signal: controller.signal });
         const json = await readJson(res);
         if (controller.signal.aborted || apiFailed(res, json)) return;
         const d = apiData(json);

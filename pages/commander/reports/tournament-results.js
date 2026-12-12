@@ -7,6 +7,7 @@
  */
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
   Trophy, ChevronDown, Loader2, RefreshCw, Download, Printer, Search,
@@ -16,14 +17,21 @@ import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import ReportEmptyState from '../../../src/components/commander/reports/ReportEmptyState';
+import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
+import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
-import { apiData, apiError, apiFailed, asArray, asNumber, readJson } from '../../../src/lib/commander/apiShape';
+import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
 import { isDateKey } from '../../../src/lib/commander/businessDate';
 import { useBusinessDate } from '../../../src/hooks/useVenueTimeZone';
 import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
+
+const KpiDrillDownDialog = dynamic(
+  () => import('../../../src/components/commander/reports/KpiDrillDownDialog'),
+  { ssr: false }
+);
 
 const PAGE_LIMIT = 500;
 
@@ -100,6 +108,8 @@ export default function TournamentResultsReport() {
   const [expanded, setExpanded] = useState(null);
   const [entriesState, setEntriesState] = useState({}); // { [id]: { loading, error, entries, showAll } }
   const [exportNotice, setExportNotice] = useState('');
+  const [dataAsOf, setDataAsOf] = useState(null);
+  const [drillDown, setDrillDown] = useState(null);
 
   useEffect(() => {
     try {
@@ -159,6 +169,7 @@ export default function TournamentResultsReport() {
       });
       setTournaments(sorted);
       setLoadError('');
+      setDataAsOf(new Date().toISOString());
     } catch (err) {
       if (err?.name === 'AbortError') return;
       setTournaments([]);
@@ -234,6 +245,30 @@ export default function TournamentResultsReport() {
 
   const kpis = useMemo(() => tournamentKpis(filteredTournaments), [filteredTournaments]);
   const canExport = !loading && !loadError && filteredTournaments.length > 0;
+
+  const handleApplyPreset = (filters) => {
+    const f = asObject(filters);
+    if (f.fromDate === '' || isDateKey(f.fromDate)) setFromDate(f.fromDate);
+    if (f.toDate === '' || isDateKey(f.toDate)) setToDate(f.toDate);
+    if (typeof f.search === 'string') setSearch(f.search);
+  };
+
+  const openTournamentKpiDrillDown = (label, val) => {
+    setDrillDown({
+      title: `${label} Breakdown`,
+      subtitle: `${filteredTournaments.length} Completed Tournaments`,
+      value: String(val),
+      columns: ['Date', 'Tournament', 'Entries', 'Prize Pool', 'House Fees', 'Overlay'],
+      rows: filteredTournaments.slice(0, 40).map((t) => [
+        eventDate(t, venueTimeZone) || '--',
+        t.name || 'Tournament',
+        String(asNumber(t.current_entries, 0)),
+        fmtMoney(eventPrizePool(t)),
+        fmtMoney(asNumber(t.current_entries, 0) * asNumber(t.buyin_fee, 0)),
+        fmtMoney(eventOverlay(t)),
+      ]),
+    });
+  };
 
   const handleDownloadHendonMob = async (tournament) => {
     setExportNotice('');
@@ -369,7 +404,7 @@ export default function TournamentResultsReport() {
                   disabled={!canExport}
                   className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                 >
-                  <Download className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" /> CSV
+                  <Download className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" /> CSV
                 </SatinButton>
                 <SatinButton
                   variant="primary"
@@ -393,6 +428,23 @@ export default function TournamentResultsReport() {
             </SatinButton>
           </div>
         </PageBar>
+
+        {/* Freshness & Saved Presets */}
+        <div className="px-4 pt-3 space-y-2.5">
+          <ReportFreshnessBar
+            asOf={dataAsOf}
+            timeZone={venueTimeZone || ''}
+            onRefresh={() => fetchTournaments()}
+            refreshing={loading}
+          />
+          <ReportPresetsBar
+            venueId={venueId}
+            reportKey="tournament_results"
+            currentFilters={{ fromDate, toDate, search }}
+            onApplyPreset={handleApplyPreset}
+            boardPacketParams={{ range: 'month' }}
+          />
+        </div>
 
         {/* Filters */}
         <div className="px-4 py-3 flex flex-wrap items-center gap-2">
@@ -437,7 +489,7 @@ export default function TournamentResultsReport() {
         )}
 
         {loading ? (
-          <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" /></div>
+          <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" /></div>
         ) : loadError ? (
           <LoadError message={loadError} onRetry={() => fetchTournaments()} />
         ) : (
@@ -453,15 +505,25 @@ export default function TournamentResultsReport() {
               ].map((c) => (
                 <CommanderMetricCard
                   key={c.label}
-                  className="p-3.5 text-xl"
+                  className="p-3.5 text-xl cursor-pointer hover:border-[#1054AE] transition-colors"
                   label={c.label}
                   value={c.value}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Inspect ${c.label} Breakdown`}
+                  onClick={() => openTournamentKpiDrillDown(c.label, c.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      openTournamentKpiDrillDown(c.label, c.value);
+                    }
+                  }}
                 />
               ))}
             </div>
 
             {tournaments.length >= PAGE_LIMIT && (
-              <p className="px-3 py-2 rounded-lg bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-xs text-[#86DAFF]">
+              <p className="px-3 py-2 rounded-lg bg-[#1054AE]/10 border border-[#1054AE]/30 text-xs text-[#F2F7FF]">
                 Showing The Newest {PAGE_LIMIT} Completed Events. Set A Date Range To Reach Older Results And Exact Totals.
               </p>
             )}
@@ -514,14 +576,14 @@ export default function TournamentResultsReport() {
                         aria-expanded={isOpen}
                         className="w-full p-4 flex items-center gap-3 text-left rounded-none border-0"
                       >
-                        <Trophy className="w-6 h-6 text-[#22D3EE] shrink-0" aria-hidden="true" />
+                        <Trophy className="w-6 h-6 text-[#F2F7FF] shrink-0" aria-hidden="true" />
                         <div className="flex-1 min-w-0">
                           <p className="text-base font-semibold text-white truncate">{t.name}</p>
                           <div className="flex flex-wrap items-center gap-3 text-xs text-[#BDD0E2] mt-0.5">
                             <span>{(eventDate(t, venueTimeZone) || '--')}</span>
                             <span>${asNumber(t.buyin_amount)} + ${asNumber(t.buyin_fee)} Fee</span>
                             <span>{asNumber(t.current_entries, 0)} Entries</span>
-                            <span className="text-[#5AA9FF] font-semibold">{fmtMoney(prizePool)} Pool</span>
+                            <span className="text-[#F2F7FF] font-semibold">{fmtMoney(prizePool)} Pool</span>
                             {overlay > 0 && <span className="text-[#FCA5A5] font-semibold">{fmtMoney(overlay)} Overlay</span>}
                           </div>
                         </div>
@@ -538,7 +600,7 @@ export default function TournamentResultsReport() {
                               onClick={() => handleDownloadHendonMob(t)}
                               className="min-h-[44px] px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5"
                             >
-                              <Download className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" /> Hendon Mob CSV
+                              <Download className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" /> Hendon Mob CSV
                             </SatinButton>
                             {asArray(st.entries).length > 0 && (
                               <>
@@ -563,7 +625,7 @@ export default function TournamentResultsReport() {
                           </div>
 
                           {st.loading ? (
-                            <div className="py-6 text-center"><Loader2 className="w-5 h-5 text-[#86DAFF] animate-spin mx-auto" /></div>
+                            <div className="py-6 text-center"><Loader2 className="w-5 h-5 text-[#F2F7FF] animate-spin mx-auto" /></div>
                           ) : st.error ? (
                             <div role="alert" className="flex flex-wrap items-center gap-3 py-2">
                               <p className="text-xs text-[#FCA5A5]">{st.error}</p>
@@ -588,16 +650,16 @@ export default function TournamentResultsReport() {
                                   <div key={e.id} className="flex items-center gap-3 py-2">
                                     <span className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
                                       e.finish_position === 1
-                                        ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
+                                        ? 'bg-[#1054AE]/20 text-[#F2F7FF]'
                                         : e.finish_position && e.finish_position <= 3
-                                          ? 'bg-[#0C55C0]/25 text-[#86DAFF]'
+                                          ? 'bg-[#0C55C0]/25 text-[#F2F7FF]'
                                           : 'bg-[#132A42] text-[#BDD0E2]'
                                     }`}>
                                       {e.finish_position || '--'}
                                     </span>
                                     <span className="flex-1 text-sm text-[#F2F7FF] truncate">{e.player_name || 'Unknown Player'}</span>
                                     {asNumber(e.payout_amount) > 0 && (
-                                      <span className="text-sm font-semibold text-[#5AA9FF] shrink-0">
+                                      <span className="text-sm font-semibold text-[#F2F7FF] shrink-0">
                                         {fmtMoney(e.payout_amount)}
                                       </span>
                                     )}
@@ -629,6 +691,17 @@ export default function TournamentResultsReport() {
               </div>
             )}
           </div>
+        )}
+        {drillDown && (
+          <KpiDrillDownDialog
+            open={Boolean(drillDown)}
+            onClose={() => setDrillDown(null)}
+            title={drillDown?.title}
+            subtitle={drillDown?.subtitle}
+            value={drillDown?.value}
+            columns={drillDown?.columns}
+            rows={drillDown?.rows}
+          />
         )}
       </main>
     </CommanderLayout>

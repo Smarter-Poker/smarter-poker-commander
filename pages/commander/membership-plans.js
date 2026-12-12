@@ -99,7 +99,7 @@ function emptyCreateForm() {
     description: '',
     interval: 'monthly',
     price: '',
-    color: '#1981EC',
+    color: '#F2F7FF',
     comp_multiplier: '1.5',
     seat_fee_discount_pct: '0',
     tournament_discount_pct: '0',
@@ -296,7 +296,7 @@ export default function MembershipPlansPage() {
       description: plan.description || '',
       interval,
       price: price != null ? String(Number(price)) : '',
-      color: normalizeSdColor(plan.color, '#1981EC'),
+      color: normalizeSdColor(plan.color, '#1054AE'),
       comp_multiplier: String(plan.comp_multiplier ?? 1.0),
       seat_fee_discount_pct: String(plan.seat_fee_discount_pct ?? 0),
       tournament_discount_pct: String(plan.tournament_discount_pct ?? 0),
@@ -347,7 +347,7 @@ export default function MembershipPlansPage() {
     return {
       name: form.name.trim(),
       description: form.description.trim(),
-      color: normalizeSdColor(form.color, '#1981EC'),
+      color: normalizeSdColor(form.color, '#1054AE'),
       price_daily: field === 'price_daily' ? parseFloat(form.price) : null,
       price_weekly: field === 'price_weekly' ? parseFloat(form.price) : null,
       price_monthly: field === 'price_monthly' ? parseFloat(form.price) : null,
@@ -590,7 +590,7 @@ export default function MembershipPlansPage() {
           <button
             type="button"
             onClick={() => openAutoRenewModal(plans[0] || null)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#132240] hover:bg-[#1E3A5F] border border-[#445E77] text-[#86DAFF] rounded-lg text-sm font-semibold transition-colors"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#132240] hover:bg-[#1E3A5F] border border-[#445E77] text-[#F2F7FF] rounded-lg text-sm font-semibold transition-colors"
           >
             <QrCode className="w-4 h-4" /> Auto-Renew & Self-Renewal QR
           </button>
@@ -604,7 +604,7 @@ export default function MembershipPlansPage() {
               setCreateForm(emptyCreateForm());
               setShowCreateModal(true);
             }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#1981EC] hover:bg-[#5AA9FF] text-white rounded-lg text-sm font-semibold transition-colors"
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#1054AE] hover:bg-[#1054AE] text-white rounded-lg text-sm font-semibold transition-colors"
           >
             <Plus className="w-4 h-4" /> Add Custom Plan
           </button>
@@ -634,7 +634,7 @@ export default function MembershipPlansPage() {
               const interval = detectPlanInterval(plan);
               const price = getPlanPrice(plan);
               const editing = editingId === plan.id;
-              const accent = normalizeSdColor(plan.color, '#1981EC');
+              const accent = normalizeSdColor(plan.color, '#1054AE');
               const isInactive = plan.is_active === false;
               const subCount = Number(plan.active_member_count || 0);
               const arCfg = asObject(autoRenewConfigs[String(plan.id)]);
@@ -893,7 +893,7 @@ export default function MembershipPlansPage() {
           <div role="dialog" aria-modal="true" aria-label="Add Custom Membership Plan" className="relative bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-lg max-h-full overflow-y-auto shadow-2xl">
             <div className="sticky top-0 bg-[#0A1829] border-b border-[#445E77] px-5 py-4 flex items-center justify-between z-10">
               <div className="flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-[#86DAFF]" />
+                <ShieldCheck className="w-5 h-5 text-[#F2F7FF]" />
                 <h3 className="text-base font-bold text-[#F2F7FF]">Add Custom Membership Plan</h3>
               </div>
               <button
@@ -1080,7 +1080,7 @@ export default function MembershipPlansPage() {
           >
             <div className="sticky top-0 bg-[#0A1829] border-b border-[#445E77] px-5 py-4 flex items-center justify-between z-10">
               <div className="flex items-center gap-2">
-                <QrCode className="w-5 h-5 text-[#22D3EE]" />
+                <QrCode className="w-5 h-5 text-[#F2F7FF]" />
                 <h3 className="text-base font-bold text-[#F2F7FF]">Auto-Renew & Self-Renewal QR</h3>
               </div>
               <button
@@ -1096,15 +1096,15 @@ export default function MembershipPlansPage() {
             <div className="p-5 space-y-4">
               <div className="grid grid-cols-3 gap-2 text-center">
                 <div className="p-2.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
-                  <div className="text-lg font-bold text-[#22D3EE]">{autoRenewEnabledCount}</div>
+                  <div className="text-lg font-bold text-[#F2F7FF]">{autoRenewEnabledCount}</div>
                   <div className="text-xs text-[#9FB3C8]">Auto-Renew Plans</div>
                 </div>
                 <div className="p-2.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
-                  <div className="text-lg font-bold text-[#5AA9FF]">{Number(autoRenewSummary.covered_members || 0)}</div>
+                  <div className="text-lg font-bold text-[#F2F7FF]">{Number(autoRenewSummary.covered_members || 0)}</div>
                   <div className="text-xs text-[#9FB3C8]">Covered Members</div>
                 </div>
                 <div className="p-2.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
-                  <div className="text-lg font-bold text-[#86DAFF]">{Number(autoRenewSummary.active_members || totalActiveSubscribers)}</div>
+                  <div className="text-lg font-bold text-[#F2F7FF]">{Number(autoRenewSummary.active_members || totalActiveSubscribers)}</div>
                   <div className="text-xs text-[#9FB3C8]">Active Members</div>
                 </div>
               </div>
@@ -1188,15 +1188,15 @@ export default function MembershipPlansPage() {
                   <p className="text-xs text-[#A9BDD1]">
                     Players Scan This Code At Front Desk Or Kiosk To Renew Membership And Confirm Auto-Renew Enrollment.
                   </p>
-                  <code className="block text-xs text-[#86DAFF] bg-[#0A1829] border border-[#1E3A5F] rounded-lg px-2.5 py-1.5 break-all">
+                  <code className="block text-xs text-[#F2F7FF] bg-[#0A1829] border border-[#1E3A5F] rounded-lg px-2.5 py-1.5 break-all">
                     {activeRenewalPath}
                   </code>
                   <button
                     type="button"
                     onClick={() => handleCopyRenewalLink(activeRenewalPath)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132240] hover:bg-[#1E3A5F] border border-[#445E77] text-xs font-semibold text-[#86DAFF]"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132240] hover:bg-[#1E3A5F] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
                   >
-                    {copiedPortal ? <Check className="w-3.5 h-3.5 text-[#5AA9FF]" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedPortal ? <Check className="w-3.5 h-3.5 text-[#F2F7FF]" /> : <Copy className="w-3.5 h-3.5" />}
                     {copiedPortal ? 'Portal Link Copied' : 'Copy Self-Renewal Link'}
                   </button>
                 </div>
@@ -1251,7 +1251,7 @@ export default function MembershipPlansPage() {
 
       <InlineStyle css={`
         .mp-page { max-width: 920px; margin: 0 auto; padding: 12px clamp(8px, 2vw, 24px) 96px; }
-        .mp-loading { display: flex; justify-content: center; padding: 80px 0; color: #86DAFF; }
+        .mp-loading { display: flex; justify-content: center; padding: 80px 0; color: #F2F7FF; }
         .mp-plans { display: grid; gap: 0; }
         .mp-plan { padding: 16px 8px; border-bottom: 1px solid #1d3550; }
         .mp-plan:last-of-type { border-bottom: 0; }
@@ -1265,9 +1265,9 @@ export default function MembershipPlansPage() {
         .mp-plan__state { padding: 2px 8px; border-radius: 999px; background: rgba(239, 68, 68, 0.16); color: #F87171; font-size: .72rem; font-weight: 700; }
         .mp-plan__desc { margin: 6px 0 0; color: #BDD0E2; font-size: .86rem; }
         .mp-plan__meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-        .mp-plan__subs { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; background: #132A42; color: #86DAFF; font-size: .75rem; font-weight: 700; }
-        .mp-plan__autorenew { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; background: rgba(34, 211, 238, 0.14); border: 1px solid rgba(34, 211, 238, 0.35); color: #22D3EE; font-size: .72rem; font-weight: 700; }
-        .mp-plan__perk { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; background: rgba(90, 169, 255, 0.12); border: 1px solid rgba(90, 169, 255, 0.28); color: #D3E7FA; font-size: .72rem; font-weight: 600; }
+        .mp-plan__subs { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; background: #132A42; color: #F2F7FF; font-size: .75rem; font-weight: 700; }
+        .mp-plan__autorenew { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; background: rgba(16, 84, 174, 0.14); border: 1px solid rgba(16, 84, 174, 0.35); color: #F2F7FF; font-size: .72rem; font-weight: 700; }
+        .mp-plan__perk { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; background: rgba(16, 84, 174, 0.12); border: 1px solid rgba(16, 84, 174, 0.28); color: #D3E7FA; font-size: .72rem; font-weight: 600; }
         .mp-plan__right { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
         .mp-plan__price { margin: 0; color: #F2F7FF; font: 700 clamp(1.25rem, 3vw, 1.65rem)/1 var(--sd-type); font-variant-numeric: tabular-nums; }
         .mp-plan__price span { color: #BDD0E2; font-size: .58em; font-weight: 600; }

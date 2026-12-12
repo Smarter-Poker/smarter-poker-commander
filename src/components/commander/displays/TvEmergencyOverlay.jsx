@@ -175,7 +175,7 @@ export default function TvEmergencyOverlay({ venueId, venueName = '', notice: ex
           >
             {timestamp && (
               <span className="inline-flex items-center gap-2 text-xl font-bold text-[#F2F7FF] tabular-nums">
-                <Clock className="w-5 h-5 text-[#86DAFF]" aria-hidden="true" />
+                <Clock className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
                 Issued {timestamp}
               </span>
             )}

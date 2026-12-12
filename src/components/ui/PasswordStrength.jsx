@@ -14,11 +14,11 @@ export default function PasswordStrength({ password }) {
   let text = 'Weak';
   
   if (score >= 3) {
-    color = '#22D3EE'; // Yellow
+    color = '#F2F7FF'; // Yellow
     text = 'Medium';
   }
   if (score >= 4) {
-    color = '#5AA9FF'; // Strong
+    color = '#F2F7FF'; // Strong
     text = 'Strong';
   }
 

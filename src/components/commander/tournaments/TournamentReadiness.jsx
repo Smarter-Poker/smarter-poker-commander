@@ -46,10 +46,15 @@ export function readinessRows(event, tables, screens) {
 }
 
 async function loadArray(url, key, signal) {
-  const response = await commanderFetch(url, { signal });
-  const json = await readJson(response);
-  const rows = apiData(json)?.[key];
-  return !apiFailed(response, json) && Array.isArray(rows) ? rows : null;
+  try {
+    const response = await commanderFetch(url, { signal });
+    const json = await readJson(response);
+    const rows = apiData(json)?.[key];
+    return !apiFailed(response, json) && Array.isArray(rows) ? rows : null;
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+    return null;
+  }
 }
 
 export default function TournamentReadiness({ event, onClose }) {
@@ -60,9 +65,11 @@ export default function TournamentReadiness({ event, onClose }) {
     const controller = new AbortController();
     const opts = controller.signal;
     Promise.all([
-      loadArray('/api/commander/tournaments/' + event.id + '/tables', 'assigned_tables', opts).catch(() => null),
-      loadArray('/api/commander/displays?venue_id=' + encodeURIComponent(event.venue_id), 'displays', opts).catch(() => null),
-    ]).then(([tables, screens]) => { if (!opts.aborted) setResources({ tables, screens }); });
+      loadArray('/api/commander/tournaments/' + event.id + '/tables', 'assigned_tables', opts),
+      loadArray('/api/commander/displays?venue_id=' + encodeURIComponent(event.venue_id), 'displays', opts),
+    ])
+      .then(([tables, screens]) => { if (!opts.aborted) setResources({ tables, screens }); })
+      .catch((err) => { if (err?.name === 'AbortError') return; });
     return () => controller.abort();
   }, [event.id, event.venue_id]);
   return <dialog ref={ref} onCancel={onClose} aria-labelledby="readiness-title" className="w-[min(94vw,34rem)] max-h-[85vh] rounded-xl border border-slate-600 bg-slate-950 p-5 text-slate-100 backdrop:bg-black/70">
@@ -71,6 +78,6 @@ export default function TournamentReadiness({ event, onClose }) {
     <p className="mt-2">{event.name}</p>
     <ul className="mt-4 divide-y divide-slate-700">{readinessRows(event, resources?.tables, resources?.screens).map(([name, value, href]) =>
       <li key={name}><Link href={href} className="block py-3"><span className="block text-sm text-slate-300">{name}</span>
-        <span className="text-sky-200">{!resources && ['Seating', 'Clock Screen'].includes(name) ? 'Checking…' : value}</span></Link></li>)}</ul>
+        <span className="text-[#F2F7FF]">{!resources && ['Seating', 'Clock Screen'].includes(name) ? 'Checking…' : value}</span></Link></li>)}</ul>
   </dialog>;
 }

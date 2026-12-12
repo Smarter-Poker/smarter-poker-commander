@@ -38,7 +38,7 @@ const MODE_CONFIG = {
     title: 'Table Chip Credit',
     subtitle: 'Return Excess Chips From Table To Cage',
     submitPrefix: 'Record Table Credit',
-    color: '#5AA9FF',
+    color: '#F2F7FF',
     Icon: ArrowDownLeft,
     quickAmounts: TABLE_CHIP_QUICK_AMOUNTS,
     defaultMethod: 'chips',
@@ -118,7 +118,7 @@ export default function CageOperationModal({
       <div className="bg-[#0A1829] w-full h-full overflow-y-auto p-5" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4 pb-3 border-b border-[#445E77]">
           <div className="flex items-center gap-2">
-            <ModeIcon className="w-5 h-5 text-[#22D3EE]" aria-hidden="true" />
+            <ModeIcon className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
             <div>
               <h3 className="text-lg font-bold text-[#F2F7FF]">{cfg.title}</h3>
               <p className="text-xs text-[#BDD0E2]">{cfg.subtitle}</p><p className="normal-case">{club.name}</p>
@@ -132,14 +132,14 @@ export default function CageOperationModal({
         {/* Player Strip (Cash-Out) or Table Picker (Fill / Credit) */}
         {!cfg.isTableOp ? (
           <div className="bg-[#132A42]/40 border border-[#445E77] rounded-xl p-3 mb-4 flex items-center gap-2">
-            <Users className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+            <Users className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
             <span className="text-sm text-[#F2F7FF] font-medium">
               {selectedPlayer?.player_name || 'Walk-Up Player'}
             </span>
             <button
               type="button"
               onClick={onFindPlayer}
-              className="text-xs text-[#86DAFF] ml-auto font-semibold"
+              className="text-xs text-[#F2F7FF] ml-auto font-semibold"
             >
               {selectedPlayer ? 'Change Player' : 'Find Player'}
             </button>
@@ -158,7 +158,7 @@ export default function CageOperationModal({
                     onClick={() => setTableNumber(String(t.table_number))}
                     className={`px-3 py-2 rounded-lg text-xs font-bold border ${
                       tableNumber === String(t.table_number)
-                        ? 'bg-[#0C55C0] border-[#1981EC] text-white'
+                        ? 'bg-[#0C55C0] border-[#1054AE] text-white'
                         : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF]'
                     }`}
                   >
@@ -175,7 +175,7 @@ export default function CageOperationModal({
                 onChange={e => setTableNumber(e.target.value)}
                 placeholder="Table Number"
                 aria-label="Table Number"
-                className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-3.5 py-2.5 text-[#F2F7FF] text-sm font-bold outline-none focus:border-[#1981EC] placeholder:text-[#7F97B0]"
+                className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-3.5 py-2.5 text-[#F2F7FF] text-sm font-bold outline-none focus:border-[#1054AE] placeholder:text-[#7F97B0]"
               />
               <input
                 type="text"
@@ -183,7 +183,7 @@ export default function CageOperationModal({
                 onChange={e => setRunnerName(e.target.value)}
                 placeholder="Runner Or Floor Name"
                 aria-label="Runner Or Floor Name"
-                className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-3.5 py-2.5 text-[#F2F7FF] text-sm font-medium outline-none focus:border-[#1981EC] placeholder:text-[#7F97B0]"
+                className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-3.5 py-2.5 text-[#F2F7FF] text-sm font-medium outline-none focus:border-[#1054AE] placeholder:text-[#7F97B0]"
               />
             </div>
           </div>
@@ -202,7 +202,7 @@ export default function CageOperationModal({
               value={tableNumber}
               onChange={e => setTableNumber(e.target.value)}
               placeholder="Optional Table #"
-              className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-3.5 py-2.5 text-[#F2F7FF] text-sm font-medium outline-none focus:border-[#1981EC] placeholder:text-[#7F97B0]"
+              className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-3.5 py-2.5 text-[#F2F7FF] text-sm font-medium outline-none focus:border-[#1054AE] placeholder:text-[#7F97B0]"
             />
           </div>
         )}
@@ -238,7 +238,7 @@ export default function CageOperationModal({
             onChange={e => setAmount(e.target.value)}
             placeholder="Custom Amount"
             aria-label="Custom Amount"
-            className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl pl-10 pr-4 py-3 text-[#F2F7FF] text-lg font-bold outline-none focus:border-[#1981EC] placeholder:text-[#7F97B0]"
+            className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl pl-10 pr-4 py-3 text-[#F2F7FF] text-lg font-bold outline-none focus:border-[#1054AE] placeholder:text-[#7F97B0]"
           />
         </div>
 
@@ -279,7 +279,7 @@ export default function CageOperationModal({
             value={notes}
             onChange={e => setNotes(e.target.value)}
             placeholder="Denomination Breakdown Or Cage Note..."
-            className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-3.5 py-2.5 text-[#F2F7FF] text-sm outline-none focus:border-[#1981EC] placeholder:text-[#7F97B0]"
+            className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-3.5 py-2.5 text-[#F2F7FF] text-sm outline-none focus:border-[#1054AE] placeholder:text-[#7F97B0]"
           />
         </div>
 
@@ -287,8 +287,8 @@ export default function CageOperationModal({
         {isPinCached && (
           <div className="flex items-center justify-between p-2 rounded-lg bg-[#0C55C0]/10 mb-2">
             <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-[#5AA9FF]" aria-hidden="true" />
-              <span className="text-xs text-[#5AA9FF] font-medium">
+              <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
+              <span className="text-xs text-[#F2F7FF] font-medium">
                 Verified As {verifiedStaff?.display_name || 'Staff'}
               </span>
             </div>

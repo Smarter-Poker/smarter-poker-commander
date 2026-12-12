@@ -605,7 +605,7 @@ export default function TournamentSettingsPage() {
             <CommanderLayout title="Tournament Templates | Commander" backHref="/commander/dashboard?card=tournaments">
                 <SEOHead title="Commander - Tournament Settings" description="Club Commander Poker Room Management Tool." noindex={true} />
                 <div className="cmd-page flex items-center justify-center">
-                    <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+                    <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
                 </div>
             </CommanderLayout>
         );
@@ -623,10 +623,10 @@ export default function TournamentSettingsPage() {
 
                     {/* Success Banner with Direct TD Launch */}
                     {createSuccess && (
-                        <div className="p-3 bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 rounded-lg flex items-center justify-between gap-3 flex-wrap animate-fadeIn">
+                        <div className="p-3 bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-lg flex items-center justify-between gap-3 flex-wrap animate-fadeIn">
                             <div className="flex items-center gap-3">
-                                <Trophy className="w-5 h-5 text-[#5AA9FF]" />
-                                <span className="text-sm text-[#5AA9FF] font-medium">
+                                <Trophy className="w-5 h-5 text-[#F2F7FF]" />
+                                <span className="text-sm text-[#F2F7FF] font-medium">
                                     &ldquo;{createSuccess.name}&rdquo; Created And Added To Schedule.
                                 </span>
                             </div>
@@ -667,7 +667,7 @@ export default function TournamentSettingsPage() {
                             <LoadError message={templatesError} onRetry={() => fetchVenueTemplates(venue.id)} />
                         ) : templatesLoading ? (
                             <div className="cmd-panel p-6 text-center">
-                                <Loader2 className="w-6 h-6 animate-spin text-[#86DAFF] mx-auto" />
+                                <Loader2 className="w-6 h-6 animate-spin text-[#F2F7FF] mx-auto" />
                             </div>
                         ) : venueTemplates.length === 0 ? (
                             <div className="cmd-panel p-6 text-center">
@@ -683,12 +683,12 @@ export default function TournamentSettingsPage() {
                                     const levelCount = Array.isArray(tpl.blind_structure) ? tpl.blind_structure.filter(l => !l.is_break).length : 0;
 
                                     return (
-                                        <div key={tpl.id} className="cmd-panel overflow-hidden border-[#1981EC]/30">
+                                        <div key={tpl.id} className="cmd-panel overflow-hidden border-[#1054AE]/30">
                                             <div className="p-4">
                                                 <div className="flex items-start justify-between gap-2">
                                                     <div className="min-w-0">
                                                         <h3 className="text-base font-semibold text-white truncate">{tpl.name}</h3>
-                                                        <p className="text-xs text-[#86DAFF] capitalize mt-0.5">
+                                                        <p className="text-xs text-[#F2F7FF] capitalize mt-0.5">
                                                             {tpl.tournament_type || 'Freezeout'} · {levelCount} Levels
                                                         </p>
                                                     </div>
@@ -697,7 +697,7 @@ export default function TournamentSettingsPage() {
                                                             onClick={() => openEditTemplate(tpl)}
                                                             title="Edit Template"
                                                             aria-label="Edit Template"
-                                                            className="p-2 rounded-lg bg-[#0D192E] hover:bg-[#132240] text-[#86DAFF]"
+                                                            className="p-2 rounded-lg bg-[#0D192E] hover:bg-[#132240] text-[#F2F7FF]"
                                                         >
                                                             <Edit2 className="w-3.5 h-3.5" />
                                                         </button>
@@ -722,12 +722,12 @@ export default function TournamentSettingsPage() {
                                                             </span>
                                                         )}
                                                         {tpl.allows_rebuys && (
-                                                            <span className="px-2 py-0.5 bg-[#5AA9FF]/10 rounded text-xs text-[#5AA9FF]">
+                                                            <span className="px-2 py-0.5 bg-[#1054AE]/10 rounded text-xs text-[#F2F7FF]">
                                                                 Rebuys L1-{tpl.rebuy_end_level || 6}
                                                             </span>
                                                         )}
                                                         {tpl.allows_addon && (
-                                                            <span className="px-2 py-0.5 bg-[#5AA9FF]/10 rounded text-xs text-[#5AA9FF]">
+                                                            <span className="px-2 py-0.5 bg-[#1054AE]/10 rounded text-xs text-[#F2F7FF]">
                                                                 Add-On: {formatChips(tpl.addon_chips || 0)}
                                                             </span>
                                                         )}
@@ -802,12 +802,12 @@ export default function TournamentSettingsPage() {
                                                         </span>
                                                     )}
                                                     {template.allows_rebuys && (
-                                                        <span className="px-2 py-0.5 bg-[#5AA9FF]/10 rounded text-xs text-[#5AA9FF]">
+                                                        <span className="px-2 py-0.5 bg-[#1054AE]/10 rounded text-xs text-[#F2F7FF]">
                                                             Rebuys L1-{template.rebuy_end_level}
                                                         </span>
                                                     )}
                                                     {template.allows_addon && (
-                                                        <span className="px-2 py-0.5 bg-[#5AA9FF]/10 rounded text-xs text-[#5AA9FF]">
+                                                        <span className="px-2 py-0.5 bg-[#1054AE]/10 rounded text-xs text-[#F2F7FF]">
                                                             Add-On: {formatChips(template.addon_chips)} Chips
                                                         </span>
                                                     )}
@@ -825,7 +825,7 @@ export default function TournamentSettingsPage() {
                                                 <button
                                                     onClick={() => openCreateTemplate(template)}
                                                     title="Customize And Save As Venue Template"
-                                                    className="h-10 px-3 bg-[#132A42] hover:bg-[#1B3753] rounded-lg transition-colors flex items-center gap-1.5 text-sm text-[#86DAFF]"
+                                                    className="h-10 px-3 bg-[#132A42] hover:bg-[#1B3753] rounded-lg transition-colors flex items-center gap-1.5 text-sm text-[#F2F7FF]"
                                                 >
                                                     <Bookmark className="w-3.5 h-3.5" /> Save
                                                 </button>
@@ -863,8 +863,8 @@ export default function TournamentSettingsPage() {
                                 onClick={() => router.push('/commander/tournaments')}
                                 className="cmd-panel p-4 flex items-center gap-3 hover:bg-[#132240] transition-colors text-left"
                             >
-                                <div className="w-10 h-10 bg-[#22D3EE]/10 rounded-lg flex items-center justify-center">
-                                    <Trophy className="w-5 h-5 text-[#22D3EE]" />
+                                <div className="w-10 h-10 bg-[#1054AE]/10 rounded-lg flex items-center justify-center">
+                                    <Trophy className="w-5 h-5 text-[#F2F7FF]" />
                                 </div>
                                 <div>
                                     <p className="text-sm font-medium text-white">Tournament Manager</p>
@@ -877,8 +877,8 @@ export default function TournamentSettingsPage() {
                                 onClick={() => router.push('/commander/tournament-controls')}
                                 className="cmd-panel p-4 flex items-center gap-3 hover:bg-[#132240] transition-colors text-left"
                             >
-                                <div className="w-10 h-10 bg-[#22D3EE]/10 rounded-lg flex items-center justify-center">
-                                    <Clock className="w-5 h-5 text-[#22D3EE]" />
+                                <div className="w-10 h-10 bg-[#1054AE]/10 rounded-lg flex items-center justify-center">
+                                    <Clock className="w-5 h-5 text-[#F2F7FF]" />
                                 </div>
                                 <div>
                                     <p className="text-sm font-medium text-white">Tournament Clock</p>
@@ -896,8 +896,8 @@ export default function TournamentSettingsPage() {
                         <div className="cmd-panel p-4">
                             <div className="flex items-center justify-between gap-3 flex-wrap">
                                 <div className="flex items-center gap-3">
-                                    <div className="w-10 h-10 bg-[#5AA9FF]/10 rounded-lg flex items-center justify-center">
-                                        <Settings className="w-5 h-5 text-[#5AA9FF]" />
+                                    <div className="w-10 h-10 bg-[#1054AE]/10 rounded-lg flex items-center justify-center">
+                                        <Settings className="w-5 h-5 text-[#F2F7FF]" />
                                     </div>
                                     <div>
                                         <h3 className="text-sm font-semibold text-white">Clock Display Preset</h3>
@@ -907,7 +907,7 @@ export default function TournamentSettingsPage() {
                                 <select
                                     value={selectedPreset}
                                     onChange={e => setSelectedPreset(e.target.value)}
-                                    className="bg-[#0D192E] border-2 border-[#1E3A5F] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-[#1981EC] min-w-[200px]"
+                                    className="bg-[#0D192E] border-2 border-[#1E3A5F] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-[#1054AE] min-w-[200px]"
                                 >
                                     <option value="">No Preset (Default Theme)</option>
                                     {clockPresets.map(p => (
@@ -970,7 +970,7 @@ export default function TournamentSettingsPage() {
                             <div className="space-y-3">
                                 {TOURNAMENT_TYPES.map((type) => (
                                     <div key={type.value} className="flex items-start gap-3 py-2 border-b border-[#1E3A5F]/50 last:border-0">
-                                        <span className="text-sm font-medium text-[#22D3EE] capitalize min-w-[100px]">{type.label}</span>
+                                        <span className="text-sm font-medium text-[#F2F7FF] capitalize min-w-[100px]">{type.label}</span>
                                         <span className="text-sm text-[#A9BDD1]">{type.description}</span>
                                     </div>
                                 ))}
@@ -1099,9 +1099,9 @@ export default function TournamentSettingsPage() {
                                         type="checkbox"
                                         checked={launchForm.is_multi_day}
                                         onChange={e => setLaunchForm(f => ({ ...f, is_multi_day: e.target.checked }))}
-                                        className="w-4 h-4 accent-[#1981EC]"
+                                        className="w-4 h-4 accent-[#1054AE]"
                                     />
-                                    <Layers className="w-4 h-4 text-[#22D3EE]" /> Multi-Day / Multi-Flight Series
+                                    <Layers className="w-4 h-4 text-[#F2F7FF]" /> Multi-Day / Multi-Flight Series
                                 </label>
                                 {launchForm.is_multi_day && (
                                     <div className="space-y-2 pt-2">
@@ -1299,7 +1299,7 @@ export default function TournamentSettingsPage() {
                                         type="checkbox"
                                         checked={tplForm.allows_rebuys}
                                         onChange={e => setTplForm(f => ({ ...f, allows_rebuys: e.target.checked }))}
-                                        className="w-4 h-4 accent-[#1981EC]"
+                                        className="w-4 h-4 accent-[#1054AE]"
                                     />
                                     Allow Rebuys / Re-Entries
                                 </label>
@@ -1318,7 +1318,7 @@ export default function TournamentSettingsPage() {
                                         type="checkbox"
                                         checked={tplForm.allows_addon}
                                         onChange={e => setTplForm(f => ({ ...f, allows_addon: e.target.checked }))}
-                                        className="w-4 h-4 accent-[#1981EC]"
+                                        className="w-4 h-4 accent-[#1054AE]"
                                     />
                                     Allow Add-On
                                 </label>
@@ -1376,7 +1376,7 @@ export default function TournamentSettingsPage() {
                 <div style={{
                     position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
                     padding: '12px 20px', borderRadius: 12,
-                    background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+                    background: toast.type === 'success' ? '#1054AE' : '#EF4444',
                     color: '#fff', fontSize: 13, fontWeight: 600,
                     boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
                     display: 'flex', alignItems: 'center', gap: 8,

@@ -10,7 +10,6 @@ import { Bookmark, FileText, Loader2, Plus, Trash2, Check } from 'lucide-react';
 import { SatinButton, SatinChip } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../lib/commander/apiShape';
-import { openOwnerBoardPacketPrint } from '../../../lib/commander/ownerBoardPacket';
 
 export default function ReportPresetsBar({
   venueId,
@@ -45,7 +44,8 @@ export default function ReportPresetsBar({
         const list = asArray(apiData(json).presets);
         setPresets(list);
       }
-    } catch {
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
       // Non-fatal: presets bar degrades quietly if unavailable
     }
   }, [venueId, reportKey]);
@@ -164,6 +164,7 @@ export default function ReportPresetsBar({
         setErrorMessage('Owner Board Packet Returned No Document');
         return;
       }
+      const { openOwnerBoardPacketPrint } = await import('../../../lib/commander/ownerBoardPacket');
       const opened = openOwnerBoardPacketPrint(html);
       if (!opened) {
         setErrorMessage('Allow Pop-Ups To Print The Owner Board Packet');
@@ -182,7 +183,7 @@ export default function ReportPresetsBar({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#86DAFF] shrink-0">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F2F7FF] shrink-0">
             <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Saved Presets</span>
           </span>
@@ -220,7 +221,7 @@ export default function ReportPresetsBar({
               onClick={() => setAdding(true)}
               className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
             >
-              <Plus className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
+              <Plus className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
               <span>Save Preset</span>
             </SatinButton>
           )}
@@ -251,7 +252,7 @@ export default function ReportPresetsBar({
             maxLength={80}
             placeholder="Preset Name (E.G. Friday Night 30d)..."
             aria-label="New Preset Name"
-            className="flex-1 min-w-[180px] min-h-[44px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs text-[#F2F7FF] placeholder-[#93A9C0] focus:border-[#1981EC] focus:outline-none"
+            className="flex-1 min-w-[180px] min-h-[44px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs text-[#F2F7FF] placeholder-[#93A9C0] focus:border-[#1054AE] focus:outline-none"
           />
           <SatinButton
             type="submit"
@@ -275,7 +276,7 @@ export default function ReportPresetsBar({
       )}
 
       {statusMessage && (
-        <p role="status" className="text-xs font-semibold text-[#86DAFF]">{statusMessage}</p>
+        <p role="status" className="text-xs font-semibold text-[#F2F7FF]">{statusMessage}</p>
       )}
       {errorMessage && (
         <p role="alert" className="text-xs font-semibold text-[#FCA5A5]">{errorMessage}</p>

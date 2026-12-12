@@ -15,7 +15,10 @@ vi.mock('../../src/lib/commander/auth', () => ({ guardStaff: async () => ({ id: 
 vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {}, write: {} } }));
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: () => {} }));
 vi.mock('../../src/lib/commander/deskCustomizationWrite', () => ({ setDeskKey: async () => ({ error: null }) }));
-vi.mock('../../src/lib/commander/venueTimeZone', () => ({ fetchVenueTimeZone: async () => 'America/Chicago' }));
+vi.mock('../../src/lib/commander/venueTimeZone', () => ({
+  fetchVenueTimeZone: async () => 'America/Chicago',
+  fetchVenueBusinessContext: async () => ({ timeZone: 'America/Chicago', rolloverHour: 0 }),
+}));
 
 function res() {
   return {

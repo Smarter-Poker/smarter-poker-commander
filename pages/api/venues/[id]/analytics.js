@@ -12,8 +12,10 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff, requireStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
-import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
+import { denyUnlessRole, MANAGER_ROLES } from '../../../../src/lib/commander/roleGuard';
+import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { businessDateKey, addDaysToKey, businessDayRange } from '../../../../src/lib/commander/businessDate';
+import { readAllPages, sortRows } from '../../../../src/lib/commander/pagedRead';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
@@ -61,11 +63,13 @@ export default async function handler(req, res) {
       if (!staff) return;
     }
 
+    if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Venue Analytics')) return;
+
     try {
       const { period = 'today' } = req.query;
       const supabase = getSupabase();
-      const tz = await fetchVenueTimeZone(supabase, venueId);
-      const todayKey = businessDateKey(new Date(), tz);
+      const { timeZone: tz, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
+      const todayKey = businessDateKey(new Date(), tz, rolloverHour);
 
       let startDateKey;
       switch (period) {
@@ -81,9 +85,15 @@ export default async function handler(req, res) {
           break;
       }
 
-      const { start: dateFrom } = businessDayRange(startDateKey, tz);
+      const { start: dateFrom } = businessDayRange(startDateKey, tz, rolloverHour);
 
-      // Fetch data in parallel
+      const safePaged = (buildQuery, maxRows = 50000) =>
+        readAllPages(buildQuery, { maxRows }).then(
+          ({ rows }) => ({ data: rows, error: null }),
+          (error) => ({ data: null, error })
+        );
+
+      // Fetch data in parallel with keyset pagination so busy venues never truncate at 1,000 rows
       const [
         tablesResult,
         gamesResult,
@@ -92,42 +102,52 @@ export default async function handler(req, res) {
         tournamentsResult,
         analyticsResult,
       ] = await Promise.all([
-        supabase
-          .from('commander_tables')
-          .select('id, status')
-          .eq('venue_id', venueId),
+        safePaged(() =>
+          supabase
+            .from('commander_tables')
+            .select('id, status')
+            .eq('venue_id', venueId)
+        ),
 
-        supabase
-          .from('commander_games')
-          .select('id, game_type, stakes, status, player_count:current_players, max_players')
-          .eq('venue_id', venueId)
-          .in('status', ['waiting', 'running']),
+        safePaged(() =>
+          supabase
+            .from('commander_games')
+            .select('id, game_type, stakes, status, player_count:current_players, max_players')
+            .eq('venue_id', venueId)
+            .in('status', ['waiting', 'running'])
+        ),
 
-        supabase
-          .from('commander_waitlist')
-          .select('id, game_type, stakes, status')
-          .eq('venue_id', venueId)
-          .eq('status', 'waiting'),
+        safePaged(() =>
+          supabase
+            .from('commander_waitlist')
+            .select('id, game_type, stakes, status')
+            .eq('venue_id', venueId)
+            .eq('status', 'waiting')
+        ),
 
-        supabase
-          .from('commander_player_sessions')
-          .select('id, status, check_in_at, total_time_minutes')
-          .eq('venue_id', venueId)
-          .gte('check_in_at', dateFrom),
+        safePaged(() =>
+          supabase
+            .from('commander_player_sessions')
+            .select('id, status, check_in_at, total_time_minutes')
+            .eq('venue_id', venueId)
+            .gte('check_in_at', dateFrom)
+        ),
 
-        supabase
-          .from('commander_tournaments')
-          .select('id, status, current_entries, buyin_amount')
-          .eq('venue_id', venueId)
-          .gte('scheduled_start', dateFrom),
+        safePaged(() =>
+          supabase
+            .from('commander_tournaments')
+            .select('id, status, current_entries, buyin_amount')
+            .eq('venue_id', venueId)
+            .gte('scheduled_start', dateFrom)
+        ),
 
-        supabase
-          .from('commander_analytics_daily')
-          .select('*')
-          .eq('venue_id', venueId)
-          .gte('date', startDateKey)
-          .order('date', { ascending: false })
-          .limit(30),
+        safePaged(() =>
+          supabase
+            .from('commander_analytics_daily')
+            .select('*')
+            .eq('venue_id', venueId)
+            .gte('date', startDateKey)
+        ),
       ]);
 
       const queryErrors = [
@@ -154,7 +174,7 @@ export default async function handler(req, res) {
       const waitlist = waitlistResult.data || [];
       const sessions = sessionsResult.data || [];
       const tournaments = tournamentsResult.data || [];
-      const dailyAnalytics = analyticsResult.data || [];
+      const dailyAnalytics = sortRows(analyticsResult.data || [], [['date', 'desc']]).slice(0, 31);
 
       // Compute summary
       const activeTables = tables.filter((t) => t.status === 'active').length;

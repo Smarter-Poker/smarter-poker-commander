@@ -15,7 +15,7 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { busEmit } from '../../src/engine/EventBus';
 import { broadcastChange, useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -70,9 +70,9 @@ function formatDate(iso) {
 
 function scoreColor(score) {
   const n = Number(score) || 0;
-  if (n >= 4) return '#5AA9FF';
-  if (n >= 3) return '#22D3EE';
-  if (n >= 2) return '#F5B942';
+  if (n >= 4) return '#1054AE';
+  if (n >= 3) return '#1054AE';
+  if (n >= 2) return '#F87171';
   return '#EF4444';
 }
 
@@ -154,10 +154,11 @@ function StarRating({ label, desc, value, onChange, disabled }) {
         {[1, 2, 3, 4, 5].map((n) => {
           const lit = n <= current;
           return (
-            <button
+            <SatinButton
               key={n}
               ref={(el) => { refs.current[n - 1] = el; }}
-              type="button"
+              variant="ghost"
+              size="sm"
               role="radio"
               aria-checked={n === current}
               aria-label={`${label} ${n} Of 5`}
@@ -166,8 +167,8 @@ function StarRating({ label, desc, value, onChange, disabled }) {
               onClick={() => onChange(n === current ? 0 : n)}
               className={styles.starButton}
             >
-              <Star className="w-7 h-7" fill={lit ? '#22D3EE' : '#0B1C2E'} color={lit ? '#9BE8FF' : '#4A6785'} strokeWidth={1.5} aria-hidden="true" />
-            </button>
+              <Star className="w-7 h-7" fill={lit ? '#1054AE' : '#0B1C2E'} color={lit ? '#F2F7FF' : '#4A6785'} strokeWidth={1.5} aria-hidden="true" />
+            </SatinButton>
           );
         })}
       </div>
@@ -180,7 +181,7 @@ function StaticStars({ score }) {
   return (
     <span className={styles.stars} role="img" aria-label={`${score.toFixed(1)} Out Of 5`}>
       {[1, 2, 3, 4, 5].map((n) => (
-        <Star key={n} className="w-4 h-4" fill={n <= rounded ? '#22D3EE' : 'none'} color={n <= rounded ? '#22D3EE' : '#4A6785'} aria-hidden="true" />
+        <Star key={n} className="w-4 h-4" fill={n <= rounded ? '#1054AE' : 'none'} color={n <= rounded ? '#1054AE' : '#4A6785'} aria-hidden="true" />
       ))}
     </span>
   );
@@ -344,13 +345,13 @@ function ReviewDialog({ venueId, lockedPlayer, onClose, onSaved }) {
                     placeholder="Search By Name, Phone, Or Member Number"
                     aria-labelledby="reputation-step-member"
                     autoComplete="off"
-                    className="w-full min-h-[44px] pl-9 pr-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-base text-white placeholder-[#9FB3C8] focus:border-[#1981EC] focus:outline-none"
+                    className="w-full min-h-[44px] pl-9 pr-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-base text-white placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
                   />
                 </div>
                 <div className={styles.results} aria-live="polite">
                   {searching ? (
                     <p className="py-3 flex items-center justify-center gap-2 text-sm text-[#9FB3C8]">
-                      <Loader2 className="w-4 h-4 animate-spin text-[#22D3EE]" /> Searching Members...
+                      <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" /> Searching Members...
                     </p>
                   ) : searchError ? (
                     <p className={`py-3 text-center ${styles.alert}`} role="alert">{searchError}</p>
@@ -375,7 +376,7 @@ function ReviewDialog({ venueId, lockedPlayer, onClose, onSaved }) {
                             {m.phone ? ` · ${m.phone}` : ''}
                           </span>
                         </span>
-                        <span className="text-xs font-bold text-[#86DAFF] shrink-0">Select</span>
+                        <span className="text-xs font-bold text-[#F2F7FF] shrink-0">Select</span>
                       </SatinButton>
                     ))
                   )}
@@ -406,16 +407,15 @@ function ReviewDialog({ venueId, lockedPlayer, onClose, onSaved }) {
           <span className={styles.fieldLabel} id="reputation-step-context">{lockedPlayer ? 'Where It Happened' : '3. Where It Happened'}</span>
           <div className={styles.contexts} role="group" aria-labelledby="reputation-step-context">
             {CONTEXT_OPTIONS.map((c) => (
-              <button
+              <SatinChip
                 key={c.value}
-                type="button"
-                aria-pressed={form.context === c.value}
+                selected={form.context === c.value}
                 disabled={submitting}
                 onClick={() => setForm((prev) => ({ ...prev, context: c.value }))}
                 className={`rounded-lg ${styles.context}`}
               >
                 {c.label}
-              </button>
+              </SatinChip>
             ))}
           </div>
         </div>
@@ -429,7 +429,7 @@ function ReviewDialog({ venueId, lockedPlayer, onClose, onSaved }) {
             rows={3}
             maxLength={COMMENT_LIMIT}
             placeholder="What Happened, In A Sentence Or Two"
-            className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-base text-white placeholder-[#9FB3C8] focus:border-[#1981EC] focus:outline-none"
+            className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-base text-white placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
           />
           <p className={styles.counter}>{form.comment.length} / {COMMENT_LIMIT}</p>
         </div>
@@ -712,24 +712,25 @@ export default function PlayerReputation() {
                         onChange={(e) => setSearchQuery(e.target.value)}
                         placeholder="Search Reviewed Players"
                         aria-label="Search Reviewed Players"
-                        className="w-full min-h-[44px] pl-10 pr-11 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-base text-white placeholder-[#9FB3C8] focus:border-[#1981EC] focus:outline-none"
+                        className="w-full min-h-[44px] pl-10 pr-11 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-base text-white placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
                       />
                       {searchQuery && (
-                        <button
-                          type="button"
+                        <SatinButton
+                          variant="ghost"
+                          size="sm"
                           onClick={() => setSearchQuery('')}
-                          className="absolute right-0 top-0 w-11 h-11 rounded-full flex items-center justify-center text-[#BDD0E2]"
+                          className="absolute right-0 top-0 w-11 h-11 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[#BDD0E2]"
                           aria-label="Clear Search"
                         >
                           <X className="w-4 h-4" />
-                        </button>
+                        </SatinButton>
                       )}
                     </div>
                     <select
                       value={sortBy}
                       onChange={(e) => setSortBy(e.target.value)}
                       aria-label="Sort Players"
-                      className="min-h-[44px] px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-base text-white focus:border-[#1981EC] focus:outline-none"
+                      className="min-h-[44px] px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-base text-white focus:border-[#1054AE] focus:outline-none"
                     >
                       <option value="highest">Highest Rated</option>
                       <option value="lowest">Lowest Rated</option>
@@ -742,7 +743,7 @@ export default function PlayerReputation() {
                         value={contextFilter}
                         onChange={(e) => setContextFilter(e.target.value)}
                         aria-label="Filter By Game Context"
-                        className="min-h-[44px] px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-base text-white focus:border-[#1981EC] focus:outline-none"
+                        className="min-h-[44px] px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-base text-white focus:border-[#1054AE] focus:outline-none"
                       >
                         <option value="all">All Contexts</option>
                         {contextsInUse.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
@@ -754,7 +755,7 @@ export default function PlayerReputation() {
 
               {pending ? (
                 <div className="py-16 flex flex-col items-center justify-center gap-3 text-[#9FB3C8]">
-                  <Loader2 className="w-7 h-7 animate-spin text-[#22D3EE]" />
+                  <Loader2 className="w-7 h-7 animate-spin text-[#F2F7FF]" />
                   <p className="text-sm font-medium">Loading Reputation Scores...</p>
                 </div>
               ) : filteredScores.length === 0 ? (
@@ -784,8 +785,8 @@ export default function PlayerReputation() {
                     const rosterId = s.member_id || null;
                     return (
                       <li key={pid} className={`cmd-panel ${styles.row}`} data-reputation-row="">
-                        <button
-                          type="button"
+                        <SatinButton
+                          variant="ghost"
                           onClick={() => toggleExpand(pid)}
                           className={`rounded-full ${styles.rowHead}`}
                           style={{ borderRadius: 0 }}
@@ -813,7 +814,7 @@ export default function PlayerReputation() {
                           {isExpanded
                             ? <ChevronUp className="w-5 h-5 text-[#BDD0E2] shrink-0" aria-hidden="true" />
                             : <ChevronDown className="w-5 h-5 text-[#BDD0E2] shrink-0" aria-hidden="true" />}
-                        </button>
+                        </SatinButton>
 
                         {isExpanded && (
                           <div id={`reputation-detail-${pid}`} className={styles.detail}>
@@ -838,7 +839,7 @@ export default function PlayerReputation() {
                               <p className={styles.sectionLabel}>Review History</p>
                               {loadingReviewsId === pid ? (
                                 <p className="py-2 flex items-center gap-2 text-sm text-[#9FB3C8]">
-                                  <Loader2 className="w-4 h-4 animate-spin text-[#22D3EE]" /> Loading Reviews...
+                                  <Loader2 className="w-4 h-4 animate-spin text-[#F2F7FF]" /> Loading Reviews...
                                 </p>
                               ) : revErr ? (
                                 <div className="flex flex-wrap items-center gap-3" role="alert">
@@ -922,7 +923,7 @@ export default function PlayerReputation() {
         {toast && (
           <div role="status" className={`cmd-panel ${styles.toast}`}>
             {toast.type === 'success'
-              ? <CheckCircle2 className="w-5 h-5 text-[#5AA9FF] shrink-0" aria-hidden="true" />
+              ? <CheckCircle2 className="w-5 h-5 text-[#F2F7FF] shrink-0" aria-hidden="true" />
               : <AlertTriangle className="w-5 h-5 text-[#EF4444] shrink-0" aria-hidden="true" />}
             <span className="flex-1">{toast.text}</span>
           </div>

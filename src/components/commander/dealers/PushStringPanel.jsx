@@ -5,7 +5,7 @@ import { floorOperationKey, finishFloorOperation } from '../../../lib/commander/
  * Displays:
  * - Configurable Push Interval selector (20 Min / 30 Min / 40 Min)
  * - Hydration-safe live MM:SS countdown timer until next push
- * - Crisp #22D3EE "Push Due Now" banner + playSeatCall() chime at 00:00
+ * - Crisp #1054AE "Push Due Now" banner + playSeatCall() chime at 00:00
  * - Visual horizontal flow strip: [On Deck] -> [Table 1] -> [Table 2] -> ... -> [To Break]
  * - 1-Tap "Advance Entire String" action with confirmation, playSuccess(), broadcastChange('dealers'), and refresh callback
  */
@@ -358,25 +358,25 @@ export default function PushStringPanel({
     <section
       aria-label="Live Dealer Push String"
       className={`rounded-2xl border bg-[#0A1829] p-4 shadow-sm transition-colors ${
-        isPushDue ? 'border-[#22D3EE]' : 'border-[#2A4560]'
+        isPushDue ? 'border-[#1054AE]' : 'border-[#2A4560]'
       }`}
     >
       {/* Top Header Row: Title, Interval Selector, Countdown, Advance CTA */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <ArrowRightLeft className="w-4 h-4 text-[#22D3EE] shrink-0" />
+            <ArrowRightLeft className="w-4 h-4 text-[#F2F7FF] shrink-0" />
             <h2 className="text-sm font-bold tracking-wide text-[#F2F7FF] uppercase">
               Live Dealer Push String
             </h2>
-            <span className="inline-flex items-center rounded-md border border-[#2A4560] bg-[#132A42] px-2 py-0.5 text-xs font-semibold text-[#86DAFF]">
+            <span className="inline-flex items-center rounded-md border border-[#2A4560] bg-[#132A42] px-2 py-0.5 text-xs font-semibold text-[#F2F7FF]">
               {loading ? 'Loading Tables…' : errorMsg ? 'Tables Unavailable' : `${stringSlots.length} ${stringSlots.length === 1 ? 'Table' : 'Tables'}`}
             </span>
           </div>
           {!loading && !errorMsg && <p className="mt-1 text-xs text-[#9FB3C8]">
-            On Deck: <span className="font-semibold text-[#5AA9FF]">{onDeck.length}</span>
+            On Deck: <span className="font-semibold text-[#F2F7FF]">{onDeck.length}</span>
             {' · '}
-            On Break: <span className="font-semibold text-[#22D3EE]">{onBreak.length}</span>
+            On Break: <span className="font-semibold text-[#F2F7FF]">{onBreak.length}</span>
             {incomingOnDeck ? ` · Next In: ${incomingOnDeck.name}` : ' · No Dealer On Deck'}
           </p>}
         </div>
@@ -397,7 +397,7 @@ export default function PushStringPanel({
                   onClick={() => handleSelectInterval(mins)}
                   className={`min-h-[44px] min-w-[44px] rounded-md px-2.5 text-xs font-bold transition-colors ${
                     active
-                      ? 'bg-[#1981EC] text-[#F2F7FF]'
+                      ? 'bg-[#1054AE] text-[#F2F7FF]'
                       : 'text-[#9FB3C8] hover:bg-[#132A42] hover:text-[#F2F7FF]'
                   }`}
                 >
@@ -412,9 +412,9 @@ export default function PushStringPanel({
             aria-label="Next Push Countdown"
             className={`inline-flex min-h-[44px] items-center gap-2 rounded-lg border px-3 py-1.5 ${
               isPushDue
-                ? 'border-[#22D3EE] bg-[#132A42] text-[#22D3EE]'
+                ? 'border-[#1054AE] bg-[#132A42] text-[#F2F7FF]'
                 : isSoon
-                  ? 'border-[#86DAFF] bg-[#040D18] text-[#86DAFF]'
+                  ? 'border-[#1054AE] bg-[#040D18] text-[#F2F7FF]'
                   : 'border-[#2A4560] bg-[#040D18] text-[#F2F7FF]'
             }`}
           >
@@ -431,7 +431,7 @@ export default function PushStringPanel({
             onClick={() => fetchString()}
             disabled={loading}
             aria-label="Refresh Push String"
-            className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[#2A4560] bg-[#040D18] text-[#BDD0E2] hover:border-[#1981EC] hover:text-[#F2F7FF] disabled:opacity-50"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[#2A4560] bg-[#040D18] text-[#BDD0E2] hover:border-[#1054AE] hover:text-[#F2F7FF] disabled:opacity-50"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
@@ -442,7 +442,7 @@ export default function PushStringPanel({
             data-focus="push"
             onClick={handleAdvanceClick}
             disabled={!canAdvance}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#1981EC] px-4 py-2 text-xs font-bold text-[#F2F7FF] hover:bg-[#0C55C0] disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#1054AE] px-4 py-2 text-xs font-bold text-[#F2F7FF] hover:bg-[#0C55C0] disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Play className="w-4 h-4 shrink-0" />
             <span>{advancing ? 'Advancing String...' : 'Advance Entire String'}</span>
@@ -454,9 +454,9 @@ export default function PushStringPanel({
       {isPushDue && (
         <div
           role="status"
-          className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#22D3EE] bg-[#132A42] px-3.5 py-2.5"
+          className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#1054AE] bg-[#132A42] px-3.5 py-2.5"
         >
-          <div className="flex items-center gap-2 text-xs font-extrabold tracking-wide text-[#22D3EE] uppercase">
+          <div className="flex items-center gap-2 text-xs font-extrabold tracking-wide text-[#F2F7FF] uppercase">
             <Bell className="w-4 h-4 shrink-0" />
             <span>Push Due Now</span>
             <span className="font-semibold normal-case text-[#F2F7FF]">
@@ -467,7 +467,7 @@ export default function PushStringPanel({
             type="button"
             onClick={handleAdvanceClick}
             disabled={!canAdvance}
-            className="min-h-[44px] rounded-lg bg-[#22D3EE] px-3 py-1 text-xs font-extrabold text-[#040D18] hover:bg-[#86DAFF] disabled:opacity-50"
+            className="min-h-[44px] rounded-lg bg-[#1054AE] px-3 py-1 text-xs font-extrabold text-white hover:bg-[#1054AE] disabled:opacity-50"
           >
             Advance Now
           </button>
@@ -487,7 +487,7 @@ export default function PushStringPanel({
             <Link
               key={item.label}
               href={item.href}
-              className="inline-flex min-h-[44px] items-center rounded-lg border border-[#1981EC] bg-[#040D18] px-3 text-xs font-bold text-[#86DAFF] hover:bg-[#132A42]"
+              className="inline-flex min-h-[44px] items-center rounded-lg border border-[#1054AE] bg-[#040D18] px-3 text-xs font-bold text-[#F2F7FF] hover:bg-[#132A42]"
             >
               {item.label}
             </Link>
@@ -496,7 +496,7 @@ export default function PushStringPanel({
               key={item.label}
               type="button"
               onClick={() => fetchString()}
-              className="inline-flex min-h-[44px] items-center rounded-lg border border-[#1981EC] bg-[#040D18] px-3 text-xs font-bold text-[#86DAFF] hover:bg-[#132A42]"
+              className="inline-flex min-h-[44px] items-center rounded-lg border border-[#1054AE] bg-[#040D18] px-3 text-xs font-bold text-[#F2F7FF] hover:bg-[#132A42]"
             >
               {item.label}
             </button>
@@ -504,7 +504,7 @@ export default function PushStringPanel({
         </div>
       )}
       {statusNote && !errorMsg && !actionError && (
-        <div className="mt-3 rounded-xl border border-[#5AA9FF] bg-[#040D18] px-3.5 py-2 text-xs font-semibold text-[#5AA9FF]">
+        <div className="mt-3 rounded-xl border border-[#1054AE] bg-[#040D18] px-3.5 py-2 text-xs font-semibold text-[#F2F7FF]">
           {statusNote}
         </div>
       )}
@@ -524,8 +524,8 @@ export default function PushStringPanel({
         ) : (
           <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
             {/* On Deck Card */}
-            <div className="min-w-[156px] shrink-0 rounded-xl border border-[#5AA9FF] bg-[#040D18] px-3 py-2.5">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[#5AA9FF] uppercase">
+            <div className="min-w-[156px] shrink-0 rounded-xl border border-[#1054AE] bg-[#040D18] px-3 py-2.5">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#F2F7FF] uppercase">
                 <UserCheck className="w-3.5 h-3.5 shrink-0" />
                 <span>On Deck</span>
               </div>
@@ -551,23 +551,23 @@ export default function PushStringPanel({
                     id={`push-slot-${slot.table_id}`}
                     aria-current={isFocusedSlot ? 'location' : undefined}
                     className={`min-w-[164px] rounded-xl border bg-[#040D18] px-3 py-2.5 ${
-                      isFocusedSlot ? 'outline outline-2 -outline-offset-2 outline-[#1981EC] ' : ''
+                      isFocusedSlot ? 'outline outline-2 -outline-offset-2 outline-[#1054AE] ' : ''
                     }${
                       isOverdueSlot
-                        ? 'border-[#22D3EE]'
+                        ? 'border-[#1054AE]'
                         : slot.dealer_id
                           ? 'border-[#2A4560]'
                           : 'border-[#445E77]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-extrabold text-[#86DAFF] uppercase">
+                      <span className="text-xs font-extrabold text-[#F2F7FF] uppercase">
                         Table {slot.table_number}
                       </span>
                       {downMins !== null && (
                         <span
                           className={`text-xs font-bold ${
-                            isOverdueSlot ? 'text-[#22D3EE]' : 'text-[#9FB3C8]'
+                            isOverdueSlot ? 'text-[#F2F7FF]' : 'text-[#9FB3C8]'
                           }`}
                         >
                           {downMins} Min
@@ -588,8 +588,8 @@ export default function PushStringPanel({
             {/* To Break Card */}
             <div className="flex items-center gap-2 shrink-0">
               <ArrowRight className="w-4 h-4 text-[#445E77] shrink-0" />
-              <div className="min-w-[156px] rounded-xl border border-[#22D3EE] bg-[#040D18] px-3 py-2.5">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-[#22D3EE] uppercase">
+              <div className="min-w-[156px] rounded-xl border border-[#1054AE] bg-[#040D18] px-3 py-2.5">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#F2F7FF] uppercase">
                   <Coffee className="w-3.5 h-3.5 shrink-0" />
                   <span>To Break</span>
                 </div>

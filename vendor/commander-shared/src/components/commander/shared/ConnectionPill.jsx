@@ -23,7 +23,7 @@ export default function ConnectionPill({ conn, showWhenLive = true }) {
     if (isLive && !showWhenLive) return null;
 
     const label = isLive ? 'Live' : (status === 'connecting' ? 'Connecting' : 'Reconnecting');
-    const color = isLive ? '#86DAFF' : '#22D3EE';
+    const color = isLive ? '#F2F7FF' : '#F2F7FF';
 
     return (
         <span

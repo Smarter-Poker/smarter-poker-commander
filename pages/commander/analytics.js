@@ -4,7 +4,7 @@
  * View venue performance metrics, period-over-period comparisons, daily rollup, and top players.
  */
 import CommanderMetricCard from '../../src/components/commander/shared/CommanderMetricCard';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
@@ -18,6 +18,9 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import ReportEmptyState from '../../src/components/commander/reports/ReportEmptyState';
+import ReportFreshnessBar from '../../src/components/commander/reports/ReportFreshnessBar';
+import ReportPresetsBar from '../../src/components/commander/reports/ReportPresetsBar';
+import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -39,6 +42,10 @@ const RoomIntelligencePanel = dynamic(
 );
 const MultiVenueRollupPanel = dynamic(
   () => import('../../src/components/commander/analytics/MultiVenueRollupPanel'),
+  { ssr: false }
+);
+const KpiDrillDownDialog = dynamic(
+  () => import('../../src/components/commander/reports/KpiDrillDownDialog'),
   { ssr: false }
 );
 
@@ -154,7 +161,7 @@ function PeakHoursGrid({ analytics }) {
   return (
     <div className="cmd-panel p-5">
       <h2 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
-        <Clock className="w-5 h-5 text-[#22D3EE]" />
+        <Clock className="w-5 h-5 text-[#F2F7FF]" />
         Peak Hours Heatmap
       </h2>
       {totalWeighted === 0 ? (
@@ -173,7 +180,7 @@ function PeakHoursGrid({ analytics }) {
                     className="w-full aspect-square rounded-sm transition-colors"
                     style={{
                       backgroundColor: intensity > 0
-                        ? `rgba(25, 129, 236, ${0.18 + intensity * 0.82})`
+                        ? `rgba(16, 84, 174, ${0.18 + intensity * 0.82})`
                         : '#2A4560',
                     }}
                     title={`${h}: ${count} Sessions`}
@@ -188,7 +195,7 @@ function PeakHoursGrid({ analytics }) {
           <div className="flex items-center gap-2 mt-3">
             <span className="text-xs text-[#BDD0E2]">Less</span>
             {[0.18, 0.38, 0.58, 0.78, 1].map((opacity, i) => (
-              <div key={i} className="w-3 h-3 rounded-sm" style={{ backgroundColor: `rgba(25, 129, 236, ${opacity})` }} />
+              <div key={i} className="w-3 h-3 rounded-sm" style={{ backgroundColor: `rgba(16, 84, 174, ${opacity})` }} />
             ))}
             <span className="text-xs text-[#BDD0E2]">More</span>
           </div>
@@ -204,7 +211,7 @@ function ActivityTrendLine({ dailyData }) {
     return (
       <div className="cmd-panel p-5">
         <h2 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
-          <TrendingUp className="w-5 h-5 text-[#5AA9FF]" />
+          <TrendingUp className="w-5 h-5 text-[#F2F7FF]" />
           Activity Trend
         </h2>
         <p className="text-sm text-[#BDD0E2] py-6 text-center">Not Enough Data For Trend Visualization</p>
@@ -231,22 +238,22 @@ function ActivityTrendLine({ dailyData }) {
   return (
     <div className="cmd-panel p-5">
       <h2 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
-        <TrendingUp className="w-5 h-5 text-[#5AA9FF]" />
+        <TrendingUp className="w-5 h-5 text-[#F2F7FF]" />
         Activity Trend
       </h2>
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full" style={{ maxHeight: 140 }}>
         <defs>
           <linearGradient id="trendGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#1981EC" stopOpacity="0.3" />
-            <stop offset="100%" stopColor="#1981EC" stopOpacity="0.02" />
+            <stop offset="0%" stopColor="#1054AE" stopOpacity="0.3" />
+            <stop offset="100%" stopColor="#1054AE" stopOpacity="0.02" />
           </linearGradient>
         </defs>
         <polygon points={areaPoints.join(' ')} fill="url(#trendGrad)" />
-        <polyline points={points.join(' ')} fill="none" stroke="#1981EC" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+        <polyline points={points.join(' ')} fill="none" stroke="#1054AE" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
         {data.map((d, i) => {
           const x = padding + (i / (data.length - 1)) * usableW;
           const y = padding + usableH - (d.value / maxVal) * usableH;
-          return <circle key={i} cx={x} cy={y} r="3.5" fill="#1981EC" stroke="#040D18" strokeWidth="1.5" />;
+          return <circle key={i} cx={x} cy={y} r="3.5" fill="#1054AE" stroke="#040D18" strokeWidth="1.5" />;
         })}
       </svg>
       <div className="flex justify-between mt-2 gap-1">
@@ -274,7 +281,7 @@ function StatCard({ title, value, subtitle, change, href }) {
           {change === null ? (
             <p className="text-xs font-medium text-[#93A9C0] mt-1">No Prior Period Data</p>
           ) : hasChange ? (
-            <p className={`text-xs font-semibold mt-1 ${isPositive ? 'text-[#5AA9FF]' : 'text-[#EF4444]'}`}>
+            <p className={`text-xs font-semibold mt-1 ${isPositive ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`}>
               {isPositive ? 'Up' : 'Down'} {Math.abs(change)}% Vs Prior Period
             </p>
           ) : null}
@@ -346,14 +353,14 @@ function TopPlayersTable({ players }) {
               <td className="py-3 px-4">
                 <div className="flex items-center gap-3">
                   <div className="w-8 h-8 rounded-full bg-[#0C55C0]/20 flex items-center justify-center">
-                    <span className="text-sm font-medium text-[#86DAFF]">{index + 1}</span>
+                    <span className="text-sm font-medium text-[#F2F7FF]">{index + 1}</span>
                   </div>
                   <span className="font-medium text-white">{player.name}</span>
                 </div>
               </td>
               <td className="text-right py-3 px-4 text-sm text-white">{player.sessions}</td>
               <td className="text-right py-3 px-4 text-sm text-white">{player.hours}h</td>
-              <td className="text-right py-3 px-4 text-sm font-medium text-[#5AA9FF]">
+              <td className="text-right py-3 px-4 text-sm font-medium text-[#F2F7FF]">
                 {player.buyins === null ? 'Not Tracked' : `$${player.buyins.toLocaleString()}`}
               </td>
             </tr>
@@ -396,9 +403,12 @@ const SORT_OPTIONS = [
 export default function AnalyticsPage() {
   useEffect(() => { busEmit.sessionStart('commander-analytics'); }, []);
   const router = useRouter();
+  const venueTimeZone = useVenueTimeZone();
 
   const [staff, setStaff] = useState(null);
   const [venueId, setVenueId] = useState(null);
+  const [dataAsOf, setDataAsOf] = useState(null);
+  const [drillDown, setDrillDown] = useState(null);
   const [period, setPeriod] = useState('week');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
@@ -412,6 +422,7 @@ export default function AnalyticsPage() {
   const [showRoomEconomics, setShowRoomEconomics] = useState(false);
   const [venueToday, setVenueToday] = useState('');
   const [currentPeriodDays, setCurrentPeriodDays] = useState([]);
+  const analyticsSeqRef = useRef(0);
   const [stats, setStats] = useState({
     periodPlayerDays: 0,
     allTimeRoster: 0,
@@ -461,14 +472,18 @@ export default function AnalyticsPage() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  const fetchAnalytics = useCallback(async () => {
+  const fetchAnalytics = useCallback(async (signal = undefined) => {
     if (!venueId) return;
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
     if (period === 'custom' && (!isDateKey(customStart) || !isDateKey(customEnd) || customStart > customEnd)) {
       setLoadError('Please Select A Valid Custom Date Range');
       setLoading(false);
       return;
     }
 
+    const seq = ++analyticsSeqRef.current;
+    const isCurrent = () => !validSignal?.aborted && seq === analyticsSeqRef.current;
+    const fetchOpts = validSignal ? { signal: validSignal } : {};
     setLoading(true);
     setLoadError('');
 
@@ -485,12 +500,14 @@ export default function AnalyticsPage() {
       }
 
       const [dailyRes, playersRes] = await Promise.all([
-        commanderFetch(dailyUrl).catch(() => null),
-        commanderFetch(`/api/commander/analytics/players?venue_id=${venueId}&sort_by=${playerSort}&limit=10`).catch(() => null),
+        commanderFetch(dailyUrl, fetchOpts).catch((err) => { if (err?.name === 'AbortError') throw err; return null; }),
+        commanderFetch(`/api/commander/analytics/players?venue_id=${venueId}&sort_by=${playerSort}&limit=10`, fetchOpts).catch((err) => { if (err?.name === 'AbortError') throw err; return null; }),
       ]);
+      if (!isCurrent()) return;
 
       const dailyJson = dailyRes ? await readJson(dailyRes) : null;
       const playersJson = playersRes ? await readJson(playersRes) : null;
+      if (!isCurrent()) return;
 
       if (!dailyRes || apiFailed(dailyRes, dailyJson)) {
         setLoadError(apiError(dailyRes, dailyJson, 'Analytics'));
@@ -607,16 +624,21 @@ export default function AnalyticsPage() {
         gameTypeBreakdown,
         periodLabel: `${formatDateKey(currentStartKey, { month: 'short', day: 'numeric' })} - ${formatDateKey(currentEndKey, { month: 'short', day: 'numeric', year: 'numeric' })}`,
       });
+      setDataAsOf(new Date().toISOString());
     } catch (error) {
+      if (error?.name === 'AbortError' || !isCurrent()) return;
       console.warn('Fetch analytics failed:', error);
       setLoadError('Could Not Load Analytics');
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [venueId, period, customStart, customEnd, playerSort, venueToday]);
 
   useEffect(() => {
-    if (venueId) fetchAnalytics();
+    if (!venueId) return undefined;
+    const controller = new AbortController();
+    fetchAnalytics(controller.signal);
+    return () => controller.abort();
   }, [venueId, fetchAnalytics]);
 
   // Wrap callback so entity string from useCommanderSync is never passed as an argument
@@ -748,11 +770,40 @@ export default function AnalyticsPage() {
 
   const missingDays = missingRollupDays(periodRange, currentPeriodDays);
 
+  const handleApplyPreset = (filters) => {
+    const f = asObject(filters);
+    if (['week', 'month', 'quarter', 'year', 'custom'].includes(f.period)) setPeriod(f.period);
+    if (isDateKey(f.customStart)) setCustomStart(f.customStart);
+    if (isDateKey(f.customEnd)) setCustomEnd(f.customEnd);
+    if (['total_hours', 'total_visits', 'total_buyin'].includes(f.playerSort)) setPlayerSort(f.playerSort);
+  };
+
+  const openQuickStatDrillDown = (label, val) => {
+    const descDays = [...currentPeriodDays].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    setDrillDown({
+      title: `${label} Daily Breakdown`,
+      subtitle: `${stats.periodLabel || 'Selected Period'} (${descDays.length} Rolled-Up Days)`,
+      value: String(val),
+      columns: ['Date', 'Sessions', 'Player-Days', 'Play Hours', 'Buy-Ins', 'Room Revenue'],
+      rows: descDays.slice(0, 45).map((d) => {
+        const rev = (parseFloat(d.time_revenue) || 0) + (parseFloat(d.membership_revenue) || 0) + (parseFloat(d.tournament_fees) || 0);
+        return [
+          formatDateKey(d.date, { weekday: 'short', month: 'short', day: 'numeric' }),
+          String(Number(d.total_sessions) || 0),
+          String(Number(d.unique_players) || 0),
+          `${(parseFloat(d.total_play_hours) || 0).toFixed(1)}h`,
+          `$${Math.round(parseFloat(d.total_buyin) || 0).toLocaleString()}`,
+          `$${Math.round(rev).toLocaleString()}`,
+        ];
+      }),
+    });
+  };
+
   if (!staff) {
     return (
       <CommanderLayout title="Analytics" backHref="/commander/reports">
         <div className="cmd-page flex items-center justify-center py-20">
-          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+          <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
       </CommanderLayout>
     );
@@ -779,7 +830,7 @@ export default function AnalyticsPage() {
             onClick={() => setShowRoomEconomics((prev) => !prev)}
             className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
           >
-            <DollarSign className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+            <DollarSign className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
             Room Economics &amp; VIP Win-Back
           </SatinButton>
           <SatinButton
@@ -800,7 +851,7 @@ export default function AnalyticsPage() {
             className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
             aria-label="Export CSV"
           >
-            <Download className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+            <Download className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
             CSV
           </SatinButton>
           <SatinButton
@@ -810,7 +861,7 @@ export default function AnalyticsPage() {
             className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
             aria-label="Print Summary"
           >
-            <Printer className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+            <Printer className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
             Print
           </SatinButton>
           <SatinButton
@@ -828,7 +879,7 @@ export default function AnalyticsPage() {
           <div className="max-w-6xl mx-auto px-4 pt-3">
             <div className={`px-4 py-2.5 rounded-xl text-sm font-medium ${
               toast.type === 'success'
-                ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30'
+                ? 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30'
                 : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30'
             }`}>
               {toast.text}
@@ -839,7 +890,7 @@ export default function AnalyticsPage() {
         {/* Period selector + custom date range */}
         <div className="max-w-6xl mx-auto px-4 pt-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-sm text-[#BDD0E2]">
-            <Calendar className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+            <Calendar className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
             <span>{stats.periodLabel || 'Selected Period'}</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -892,6 +943,25 @@ export default function AnalyticsPage() {
         )}
 
         <main className="max-w-6xl mx-auto px-4 py-6 space-y-6">
+          <div className="space-y-2.5">
+            <ReportFreshnessBar
+              asOf={dataAsOf}
+              timeZone={venueTimeZone || ''}
+              onRefresh={() => fetchAnalytics()}
+              refreshing={loading || rollingUp}
+            />
+            <ReportPresetsBar
+              venueId={venueId}
+              reportKey="analytics"
+              currentFilters={{ period, customStart, customEnd, playerSort }}
+              onApplyPreset={handleApplyPreset}
+              boardPacketParams={{
+                range: period === 'year' ? 'quarter' : period,
+                start: period === 'custom' ? customStart : undefined,
+                end: period === 'custom' ? customEnd : undefined,
+              }}
+            />
+          </div>
           {showRoomEconomics && venueId && (
             <RoomEconomicsWinBackPanel
               venueId={venueId}
@@ -910,7 +980,7 @@ export default function AnalyticsPage() {
           {venueId && <MultiVenueRollupPanel />}
           {loading ? (
             <div className="flex justify-center py-12">
-              <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+              <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
             </div>
           ) : loadError ? (
             <LoadError message={loadError} onRetry={() => fetchAnalytics()} />
@@ -994,7 +1064,7 @@ export default function AnalyticsPage() {
               <div className="grid md:grid-cols-2 gap-6">
                 <div className="cmd-panel p-5">
                   <h2 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
-                    <BarChart3 className="w-5 h-5 text-[#86DAFF]" />
+                    <BarChart3 className="w-5 h-5 text-[#F2F7FF]" />
                     Sessions By Period
                   </h2>
                   <SimpleBarChart
@@ -1005,7 +1075,7 @@ export default function AnalyticsPage() {
 
                 <div className="cmd-panel p-5">
                   <h2 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
-                    <Trophy className="w-5 h-5 text-[#22D3EE]" />
+                    <Trophy className="w-5 h-5 text-[#F2F7FF]" />
                     Game Type Breakdown
                   </h2>
                   <SimpleBarChart
@@ -1018,33 +1088,37 @@ export default function AnalyticsPage() {
 
               {/* Quick Stats (period-consistent math) */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="cmd-panel p-4 text-center">
-                  <p className="text-2xl font-bold text-white">{stats.avgSessionLength}h</p>
-                  <p className="text-sm text-[#BDD0E2]">Avg Session</p>
-                </div>
-                <div className="cmd-panel p-4 text-center">
-                  <p className="text-2xl font-bold text-white">{stats.peakHour}</p>
-                  <p className="text-sm text-[#BDD0E2]">Peak Hour</p>
-                </div>
-                <div className="cmd-panel p-4 text-center">
-                  <p className="text-2xl font-bold text-white">
-                    ${stats.totalSessions > 0 ? Math.round(stats.totalBuyins / stats.totalSessions).toLocaleString() : 0}
-                  </p>
-                  <p className="text-sm text-[#BDD0E2]">Avg Buy-In</p>
-                </div>
-                <div className="cmd-panel p-4 text-center">
-                  <p className="text-2xl font-bold text-white">
-                    {stats.periodPlayerDays > 0 ? (stats.totalSessions / stats.periodPlayerDays).toFixed(1) : '0.0'}
-                  </p>
-                  <p className="text-sm text-[#BDD0E2]">Sessions Per Player-Day</p>
-                </div>
+                {[
+                  { label: 'Avg Session', value: `${stats.avgSessionLength}h` },
+                  { label: 'Peak Hour', value: stats.peakHour },
+                  { label: 'Avg Buy-In', value: `$${stats.totalSessions > 0 ? Math.round(stats.totalBuyins / stats.totalSessions).toLocaleString() : 0}` },
+                  { label: 'Sessions Per Player-Day', value: stats.periodPlayerDays > 0 ? (stats.totalSessions / stats.periodPlayerDays).toFixed(1) : '0.0' },
+                ].map((tile) => (
+                  <div
+                    key={tile.label}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Inspect ${tile.label} Breakdown`}
+                    onClick={() => openQuickStatDrillDown(tile.label, tile.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        openQuickStatDrillDown(tile.label, tile.value);
+                      }
+                    }}
+                    className="cmd-panel p-4 text-center cursor-pointer hover:border-[#1054AE] transition-colors"
+                  >
+                    <p className="text-2xl font-bold text-white">{tile.value}</p>
+                    <p className="text-sm text-[#BDD0E2]">{tile.label}</p>
+                  </div>
+                ))}
               </div>
 
               {/* Top Players with Sort Toggle */}
               <div className="cmd-panel">
                 <div className="p-4 border-b border-[#445E77] flex flex-wrap items-center justify-between gap-3">
                   <h2 className="text-base font-semibold text-white flex items-center gap-2">
-                    <Users className="w-5 h-5 text-[#86DAFF]" />
+                    <Users className="w-5 h-5 text-[#F2F7FF]" />
                     Top Players (All-Time Roster: {stats.allTimeRoster})
                   </h2>
                   <div className="flex items-center gap-1.5">
@@ -1071,6 +1145,17 @@ export default function AnalyticsPage() {
                 <ActivityTrendLine dailyData={stats.dailyData} />
               </div>
             </>
+          )}
+          {drillDown && (
+            <KpiDrillDownDialog
+              open={Boolean(drillDown)}
+              onClose={() => setDrillDown(null)}
+              title={drillDown?.title}
+              subtitle={drillDown?.subtitle}
+              value={drillDown?.value}
+              columns={drillDown?.columns}
+              rows={drillDown?.rows}
+            />
           )}
         </main>
       </div>

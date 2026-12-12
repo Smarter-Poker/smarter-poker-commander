@@ -224,7 +224,7 @@ test('registration restores the next heading below the header and keeps the veri
   await expect(title).toBeFocused();
   await expect.poll(() => title.evaluate(el => {
     const r = el.getBoundingClientRect();
-    const header = document.querySelector('[data-cobalt-global-header]')!.getBoundingClientRect();
+    const header = document.querySelector('[data-artwork="approved-global-header"], [data-cobalt-global-header]')!.getBoundingClientRect();
     return r.top >= header.bottom && r.bottom <= innerHeight && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
   })).toBe(true);
 });
@@ -243,7 +243,7 @@ for (const width of [390, 1440]) {
       const headings = page.locator('[class*="TableSessionHeading_heading"]');
       await expect(headings).toHaveCount(expected);
       for (const heading of await headings.all()) {
-        await expect(heading).toHaveCSS('background-image', /radial-gradient.*linear-gradient/);
+        await expect(heading).toHaveCSS('background-image', /satin-weave.*linear-gradient/);
         await expect(heading).toHaveCSS('box-shadow', /inset/);
         await expect(heading).toHaveCSS('box-shadow', /rgba?\([^)]+\) 0px [2-9]px/);
         expect(await heading.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -309,5 +309,23 @@ test('populated dealer cards fit the phone viewport and keep all actions accessi
           return action.left >= rect.left && action.right <= rect.right;
         });
     }), { message: 'Dealer actions fit at ' + width + 'px' }).toBe(true);
+    const badge = page.getByRole('heading', { name: /30-Minute Push Schedule/ });
+    await expect(badge).toBeVisible();
+    expect(await badge.evaluate(el => {
+      const { width, height } = el.parentElement!.previousElementSibling!.getBoundingClientRect();
+      return width === height && width > 0;
+    })).toBe(true);
+  }
+  await page.getByRole('button', { name: 'Fairness Optimizer', exact: true }).click();
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const label of ['Room Fairness Score', 'Overdue Breaks', 'Average Downs', 'Active Roster']) {
+      const metric = page.locator('.cmd-metric-card').filter({ has: page.getByText(label, { exact: true }) });
+      await expect(metric).toBeVisible();
+      await expect(metric).toHaveCSS('text-align', 'center');
+      await expect(metric).toHaveCSS('justify-content', 'center');
+      const size = await metric.locator('.cmd-metric-value').evaluate(el => getComputedStyle(el).fontSize);
+      await expect(metric.locator('.cmd-metric-label')).toHaveCSS('font-size', size);
+    }
   }
 });

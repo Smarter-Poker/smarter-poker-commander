@@ -32,6 +32,11 @@ export const VALID_REPORT_KEYS = Object.freeze([
   'player_activity',
   'churn_prediction',
   'group_summary',
+  'analytics_daily',
+  'daily_summary',
+  'staff_activity',
+  'tournament_results',
+  'analytics',
 ]);
 
 const MAX_FILTER_KEYS = 20;

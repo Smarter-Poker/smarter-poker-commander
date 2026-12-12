@@ -25,7 +25,6 @@ import { apiData, apiError, apiFailed, asNumber, asObject, readJson } from '../.
 import { addDaysToKey, isDateKey } from '../../../src/lib/commander/businessDate';
 import useVenueTimeZone, { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
 import useGroupSummary from '../../../src/hooks/useGroupSummary';
-import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
 import { comparisonRows, headlineFigures } from '../../../src/lib/commander/periodComparison';
 import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
 import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
@@ -59,7 +58,7 @@ const CORE_REPORTS = [
     icon: BarChart3,
     title: 'Daily Summary (Z-Report)',
     description: 'Cashier Drop, Cash-Outs, Floor Ops, Comps, And Voids',
-    color: '#1981EC',
+    color: '#F2F7FF',
     supportsRange: false,
   },
   {
@@ -68,7 +67,7 @@ const CORE_REPORTS = [
     icon: DollarSign,
     title: 'Revenue Report',
     description: 'Time Sales, Memberships, Tournament Fees, Payment Split, Comps',
-    color: '#5AA9FF',
+    color: '#F2F7FF',
     supportsRange: true,
   },
   {
@@ -77,7 +76,7 @@ const CORE_REPORTS = [
     icon: LayoutGrid,
     title: 'Table Utilization',
     description: 'Merged Table Hours, Seat Occupancy, 7x24 Venue Heatmap',
-    color: '#1981EC',
+    color: '#F2F7FF',
     supportsRange: true,
   },
   {
@@ -86,7 +85,7 @@ const CORE_REPORTS = [
     icon: Clock,
     title: 'Waitlist Metrics',
     description: 'Wait Times, Conversion, Abandonment, Pass Rate, Signup Channels',
-    color: '#22D3EE',
+    color: '#F2F7FF',
     supportsRange: true,
   },
   {
@@ -95,7 +94,7 @@ const CORE_REPORTS = [
     icon: Users,
     title: 'Player Activity',
     description: 'Active Cohorts, Visit Frequency, Session Length, Member Roster',
-    color: '#38BDF8',
+    color: '#F2F7FF',
     supportsRange: false,
   },
   {
@@ -104,7 +103,7 @@ const CORE_REPORTS = [
     icon: Trophy,
     title: 'Tournament Results',
     description: 'Completed Events, Prize Pools, Payouts, Hendon Mob Export',
-    color: '#5AA9FF',
+    color: '#F2F7FF',
     supportsRange: false,
   },
   {
@@ -113,7 +112,7 @@ const CORE_REPORTS = [
     icon: Activity,
     title: 'Staff Activity & Audit Log',
     description: 'Incidents, Venue Audit Trail, Shifts & Cashier Accountability',
-    color: '#5AA9FF',
+    color: '#F2F7FF',
     supportsRange: false,
   },
   {
@@ -123,7 +122,7 @@ const CORE_REPORTS = [
     icon: ClipboardList,
     title: 'End-Of-Shift Floor Report',
     description: 'Floor Call Claim Times, Dealer Pushes On Time, Must-Move Fills, Occupancy By Hour',
-    color: '#22D3EE',
+    color: '#F2F7FF',
     supportsRange: false,
   },
   {
@@ -141,7 +140,7 @@ const CORE_REPORTS = [
     icon: TrendingUp,
     title: 'Analytics Daily',
     description: 'Daily Rollup Trends, Day-Of-Week Averages, On-Demand Refresh',
-    color: '#3B82F6',
+    color: '#F2F7FF',
     supportsRange: false,
   },
 ];
@@ -153,7 +152,7 @@ const INTELLIGENCE_REPORTS = [
     icon: BarChart3,
     title: 'Analytics Dashboard',
     description: 'Executive Trends, Peak Hours, Top Players, And Room Growth',
-    color: '#22D3EE',
+    color: '#F2F7FF',
   },
   {
     id: 'activity',
@@ -161,7 +160,7 @@ const INTELLIGENCE_REPORTS = [
     icon: Radio,
     title: 'Live Activity Feed',
     description: 'Real-Time Room Events, Waitlist Joins, And Table Updates',
-    color: '#1981EC',
+    color: '#F2F7FF',
   },
   {
     id: 'churn-prediction',
@@ -177,7 +176,7 @@ const INTELLIGENCE_REPORTS = [
     icon: Database,
     title: 'Bulk Data Exports',
     description: 'Download Venue Tables, Members, Ledger, And Tournament Data',
-    color: '#5AA9FF',
+    color: '#F2F7FF',
   },
 ];
 
@@ -379,8 +378,9 @@ export default function ReportsHubPage() {
   // Comparisons live in the packet only; the hub boxes stay plain (owner, 2026-12-11).
   const comparison = () => comparisonRows(headlineFigures(summary, prev));
 
-  const handleExportPacketCsv = () => {
+  const handleExportPacketCsv = async () => {
     if (!canExport) return;
+    const { downloadCsv } = await import('../../../src/lib/commander/reportExport');
     downloadCsv({
       filename: `shift-summary-${dateRange}-${today || 'report'}.csv`,
       sections: [
@@ -393,8 +393,9 @@ export default function ReportsHubPage() {
     });
   };
 
-  const handlePrintPacket = () => {
+  const handlePrintPacket = async () => {
     if (!canExport) return;
+    const { openPrintReport } = await import('../../../src/lib/commander/reportExport');
     openPrintReport({
       title: 'Executive Shift Summary Packet',
       subtitle: `Period: ${rangeLabel}. Compared With: ${prevLabel}`,
@@ -452,7 +453,7 @@ export default function ReportsHubPage() {
                   disabled={!canExport}
                   className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                 >
-                  <Download className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" /> Shift Packet CSV
+                  <Download className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" /> Shift Packet CSV
                 </SatinButton>
                 <SatinButton
                   variant="secondary"
@@ -461,7 +462,7 @@ export default function ReportsHubPage() {
                   disabled={!canExport}
                   className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                 >
-                  <Printer className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" /> Print
+                  <Printer className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" /> Print
                 </SatinButton>
               </>
             )}
@@ -558,7 +559,7 @@ export default function ReportsHubPage() {
         <div className="px-4 pb-2">
           {loading ? (
             <div className="bg-[#0A1829] border border-[#445E77] rounded-xl py-8 flex items-center justify-center">
-              <Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin" />
+              <Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin" />
             </div>
           ) : loadError ? (
             <LoadError message={loadError} onRetry={() => fetchSummary()} />
@@ -617,7 +618,7 @@ export default function ReportsHubPage() {
         {/* Core Financial & Operational Reports */}
         <div className="px-4 py-3 space-y-4">
           <div>
-            <h2 className="text-xs font-bold uppercase tracking-wider text-[#86DAFF] mb-2">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF] mb-2">
               Core Operations & Compliance Reports ({CORE_REPORTS.length})
             </h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -649,7 +650,7 @@ export default function ReportsHubPage() {
 
           {/* Intelligence, Churn & Bulk Exports */}
           <div>
-            <h2 className="text-xs font-bold uppercase tracking-wider text-[#22D3EE] mb-2">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF] mb-2">
               Intelligence, Retention & Bulk Exports ({INTELLIGENCE_REPORTS.length})
             </h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -706,7 +707,7 @@ function QuickStat({ label, value, sub, onClick }) {
   return (
     <CommanderMetricCard
       label={label} value={value}
-      className={`text-xl p-3.5 ${onClick ? 'cursor-pointer hover:border-[#1981EC] transition-colors' : ''}`}
+      className={`text-xl p-3.5 ${onClick ? 'cursor-pointer hover:border-[#1054AE] transition-colors' : ''}`}
       role={onClick ? 'button' : undefined}
       tabIndex={onClick ? 0 : undefined}
       aria-label={onClick ? `Inspect ${label} Breakdown` : undefined}

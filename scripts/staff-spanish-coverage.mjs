@@ -64,6 +64,78 @@ export const SPANISH_COVERED_FILES = [
   'src/components/commander/reports/GroupScopeToggle.jsx',
   'src/components/commander/reports/AnomalyRadarPanel.jsx',
   'src/components/commander/reports/ReportEmptyState.jsx',
+  'pages/commander/dashboard.js',
+  'pages/commander/members.js',
+  'pages/commander/incidents.js',
+  'pages/commander/staff.js',
+  'pages/commander/announcements.js',
+  'pages/commander/shift-handoff.js',
+  'pages/commander/cashier.js',
+  'pages/commander/comps.js',
+  'pages/commander/waitlist/desk.js',
+  'pages/commander/promotions.js',
+  'pages/commander/high-hands.js',
+  'pages/commander/reports/analytics-daily.js',
+  // Promoted from SPANISH_COVERED_WHEN_PRESENT (now present on main)
+  'src/components/commander/settings/ScheduledReportsPanel.jsx',
+  'src/components/commander/exports/AccountingConnections.jsx',
+  'src/components/commander/reports/CurrencyReportsPanel.jsx',
+  // Round 6 (R6-5): 35 operational signed-in staff pages
+  'pages/commander/docs/index.js',
+  'pages/commander/table-vibes.js',
+  'pages/commander/qr-code.js',
+  'pages/commander/table/[id].js',
+  'pages/commander/arena-ledger.js',
+  'pages/commander/tournament-leaderboards.js',
+  'pages/commander/docs/troubleshooting.js',
+  'pages/commander/tournament-controls.js',
+  'pages/commander/tournament-maintenance.js',
+  'pages/commander/docs/staff-guide.js',
+  'pages/commander/admin/index.js',
+  'pages/commander/install.js',
+  'pages/commander/admin/leads.js',
+  'pages/commander/time-clock.js',
+  'pages/commander/docs/manager-guide.js',
+  'pages/commander/schedule.js',
+  'pages/commander/poker-room.js',
+  'pages/commander/admin/pilots.js',
+  'pages/commander/member-import.js',
+  'pages/commander/print-station.js',
+  'pages/commander/leagues.js',
+  'pages/commander/clock-setup.js',
+  'pages/commander/game-types.js',
+  'pages/commander/membership-plans.js',
+  'pages/commander/tournaments/index.js',
+  'pages/commander/notifications.js',
+  'pages/commander/time-billing.js',
+  'pages/commander/dealers.js',
+  'pages/commander/streaming.js',
+  'pages/commander/room-presets.js',
+  'pages/commander/leaderboard-builder.js',
+  'pages/commander/tournament-settings.js',
+  'pages/commander/tournaments/[id]/settings.js',
+  'pages/commander/table-tablets.js',
+  'pages/commander/displays/index.js',
+  // Round 6 (R6-5): child panels rendered inside covered staff screens
+  'src/components/commander/tablets/FloorReadinessDiagnosticModal.jsx',
+  'src/components/commander/promotions/PromotionsLedgerTab.jsx',
+  'src/components/commander/promotions/PromotionsNowPanel.jsx',
+  'src/components/commander/promotions/DrawingPanel.jsx',
+  'src/components/commander/promotions/PromotionComplianceSettingsModal.jsx',
+  'src/components/commander/ops/OpenRoomWizardModal.jsx',
+  'src/components/commander/analytics/RoomEconomicsWinBackPanel.jsx',
+  'src/components/commander/churn/WinBackOfferDialog.jsx',
+  'src/components/commander/reports/CloseDayTokePoolCard.jsx',
+  'src/components/commander/ops/SystemSecurityOpsPanel.jsx',
+  'src/components/commander/DistributionHealthCard.jsx',
+  'src/components/commander/reports/FloorShiftReport.jsx',
+  'src/components/commander/analytics/MultiVenueRollupPanel.jsx',
+  'src/components/commander/analytics/RoomIntelligencePanel.jsx',
+  'src/components/commander/system/DeviceActions.jsx',
+  'src/components/commander/system/GoLiveReadinessCard.jsx',
+  'src/components/commander/system/TestBatchReview.jsx',
+  'src/components/commander/ops/CloseoutChecklist.jsx',
+  'src/components/commander/SandboxPreviewModal.jsx',
 ];
 
 /**
@@ -89,7 +161,11 @@ export const SAME_IN_SPANISH = new Set([
   'Premium', 'Club', 'Pro', 'Enterprise', 'Starter', 'Venmo', 'Zelle', 'Apple', 'Google',
   'Commander', "No Limit Hold'em", 'Pot Limit Omaha', 'Omaha Hi-Lo', "Limit Hold'em",
   'Stud', 'Razz', 'Omaha', 'SHA-256',
+  'Color', 'Turbo', 'Texas', 'California', 'Nevada', 'Florida', 'Austin', 'Dallas',
+  'Jordan', 'Taylor', 'Morgan', 'Reed', 'Sam P',
 ]);
+
+const TW_CLASS_TOKEN = /^(?:(?:hover|focus|active|disabled|dark|sm|md|lg|xl|2xl):)*(?:bg|text|border|ring|outline|shadow|from|to|via|fill|stroke|divide|accent|decoration|placeholder|caret|p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|w|h|min-w|max-w|min-h|max-h|gap|space-x|space-y|rounded|font|tracking|leading|opacity|z|grid|flex|col|row|items|justify|self|order|inset|top|right|bottom|left)-(?:[a-z0-9./-]+|\[[^\]]+\](?:\/\d+)?)$/;
 
 const ENTITIES = { '&amp;': '&', '&apos;': "'", '&quot;': '"', '&lt;': '<', '&gt;': '>', '&nbsp;': ' ', '&middot;': '·', '&rsquo;': '’', '&hellip;': '…', '&mdash;': '—', '&ndash;': '–' };
 const decode = (s) => String(s).replace(/&[a-z]+;|&#(\d+);/g, (m, n) => (n ? String.fromCharCode(Number(n)) : (ENTITIES[m] ?? m)));
@@ -105,7 +181,12 @@ export function needsNoEntry(text) {
   if (!/[A-Za-z]{2}/.test(t)) return true;
   if (SAME_IN_SPANISH.has(t) || SAME_IN_SPANISH.has(splitCore(t).core)) return true;
   if (/^https?:\/\/|^\/[\w/[\]-]*$|^[\w.+-]+@[\w-]+\.[\w.]+$/.test(t)) return true; // url, path, email
+  if (/^[a-z0-9_-]+\.(?:png|jpe?g|webp|svg|gif|ico)$/i.test(t)) return true; // static image filename
   if (/^[A-Z0-9_]+$/.test(t) && t.length <= 6) return true; // acronym
+  if (/^[A-Z0-9_]{2,6}(?:,\s*[A-Z0-9_]{2,6})+$/.test(t)) return true; // acronym list (e.g. "NLH, PLO")
+  if (/^#[0-9a-fA-F]{3,8}$/.test(t)) return true; // hex color literal
+  if (t.split(' ').every((tok) => TW_CLASS_TOKEN.test(tok))) return true; // Tailwind utility class list
+  if (t.includes('/') && t.split(/\s*\/\s*/).every((p) => SAME_IN_SPANISH.has(p))) return true; // brand list (e.g. "iPad / iPhone")
   return false;
 }
 
@@ -118,7 +199,7 @@ export function templateKey(pieces) {
 /** A value that is a count or an amount: the translator carries a number at either end of a phrase. */
 const NUMERIC_EXPR = /(\.length|count|total|num|size|rows|qty|pct|percent|toFixed|toLocaleString|Number\(|formatCurrency|formatMoney|fmt|minutes|hours|days|\bn\b|\bi \+ 1\b|rank|position|version)/i;
 /** An element id, a CSS state or a stored value: never shown as words. */
-const ID_LIKE = /^[a-z][a-z0-9]*(?:[-_][a-z0-9{}]+)*$|^[a-z][a-z0-9]*-[\w{}-]*$/;
+const ID_LIKE = /^[a-z][a-z0-9]*(?:[-_][a-z0-9{}]+)*$|^[a-z][a-z0-9]*-[\w{}-]*$|^-(?:webkit|moz|ms|o)-[a-z0-9-]+$/;
 
 /** Visible strings of one file: [{ file, line, text, template, numeric }] */
 export function visibleStrings(rel) {
@@ -154,8 +235,11 @@ export function visibleStrings(rel) {
 
 /** True when the translator turns this template's string into Spanish. */
 export function templateCovered(s, dict) {
+  if (/^https?:\/\/|^\/[\w/[\]-]+(?:\?[^\s]*)?$/.test(s.text)) return true; // route/url template
   const { core } = splitCore(s.text);
   if (typeof dict[core] === 'string' && dict[core]) return true;
+  if (/^Bearer \{\{\d+\}\}$/.test(core)) return true; // HTTP Authorization header
+  if (/^[a-z0-9_{}-]+\.(?:csv|json|pdf|txt|html|zip)$/i.test(core)) return true; // export filename template
   if (!/[A-Za-z]{2}/.test(core.replace(/\{\{\d+\}\}/g, ''))) return true;
   // a count at the start or end ("{{1}} Rows", "Table {{1}}") is carried by the translator
   if (s.numeric && /^(?:\$?\{\{\d+\}\}[\s:]*)?[^{}]+?(?:[\s:(#-]*\{\{\d+\}\}\)?)?$/.test(core)) {
@@ -165,7 +249,7 @@ export function templateCovered(s, dict) {
 }
 
 /** Strings the translator would leave English: [{ file, line, text, template }] */
-export function missingSpanish(dict, files = [...SPANISH_COVERED_FILES, ...SPANISH_COVERED_WHEN_PRESENT.filter((f) => existsSync(join(ROOT, f)))]) {
+export function missingSpanish(dict, files = [...new Set([...SPANISH_COVERED_FILES, ...SPANISH_COVERED_WHEN_PRESENT.filter((f) => existsSync(join(ROOT, f)))])]) {
   const missing = [];
   const seen = new Set();
   for (const rel of files) {

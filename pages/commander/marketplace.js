@@ -28,6 +28,7 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import ReportEmptyState from '../../src/components/commander/reports/ReportEmptyState';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { busEmit } from '../../src/engine/EventBus';
@@ -224,7 +225,7 @@ function RentEquipmentModal({ isOpen, onClose, equipment, venueId, onSuccess }) 
 
         {success ? (
           <div className="p-8 text-center">
-            <CheckCircle className="w-12 h-12 text-[#5AA9FF] mx-auto mb-3" />
+            <CheckCircle className="w-12 h-12 text-[#F2F7FF] mx-auto mb-3" />
             <p className="font-semibold text-white">Rental Request Sent</p>
             <p className="text-sm text-[#BDD0E2] mt-1">The Equipment Owner Will Be Notified.</p>
           </div>
@@ -238,8 +239,8 @@ function RentEquipmentModal({ isOpen, onClose, equipment, venueId, onSuccess }) 
               )}
 
               <div className="flex items-center gap-3 p-3 bg-[#132A42] rounded-lg">
-                <div className="w-12 h-12 bg-[#5AA9FF]/15 rounded-lg flex items-center justify-center shrink-0">
-                  <Package className="w-6 h-6 text-[#5AA9FF]" />
+                <div className="w-12 h-12 bg-[#1054AE]/15 rounded-lg flex items-center justify-center shrink-0">
+                  <Package className="w-6 h-6 text-[#F2F7FF]" />
                 </div>
                 <div className="min-w-0">
                   <p className="font-semibold text-white truncate">{equipment.name}</p>
@@ -294,7 +295,7 @@ function RentEquipmentModal({ isOpen, onClose, equipment, venueId, onSuccess }) 
                 {quote.deposit > 0 && (
                   <div className="flex justify-between text-xs pt-1 border-t border-[#2A4560]">
                     <span className="text-[#93A9C0]">Refundable Deposit</span>
-                    <span className="font-semibold text-[#86DAFF]">${quote.deposit.toLocaleString()}</span>
+                    <span className="font-semibold text-[#F2F7FF]">${quote.deposit.toLocaleString()}</span>
                   </div>
                 )}
               </div>
@@ -429,7 +430,7 @@ function BookDealerModal({ isOpen, onClose, dealer, venueId, onSuccess }) {
 
         {success ? (
           <div className="p-8 text-center">
-            <CheckCircle className="w-12 h-12 text-[#5AA9FF] mx-auto mb-3" />
+            <CheckCircle className="w-12 h-12 text-[#F2F7FF] mx-auto mb-3" />
             <p className="font-semibold text-white">Booking Request Sent</p>
             <p className="text-sm text-[#BDD0E2] mt-1">{dealer.name} Will Be Notified.</p>
           </div>
@@ -444,7 +445,7 @@ function BookDealerModal({ isOpen, onClose, dealer, venueId, onSuccess }) {
 
               <div className="flex items-center gap-3 p-3 bg-[#132A42] rounded-lg">
                 <div className="w-12 h-12 bg-[#0C55C0]/20 rounded-full flex items-center justify-center shrink-0">
-                  <Users className="w-6 h-6 text-[#86DAFF]" />
+                  <Users className="w-6 h-6 text-[#F2F7FF]" />
                 </div>
                 <div>
                   <p className="font-semibold text-white">{dealer.name}</p>
@@ -741,16 +742,16 @@ function DealerCard({ dealer, onBook }) {
               {dealer.avatar_url ? (
                 <img src={dealer.avatar_url} alt={dealer.name} className="w-12 h-12 rounded-full object-cover" loading="lazy" />
               ) : (
-                <Users className="w-6 h-6 text-[#86DAFF]" />
+                <Users className="w-6 h-6 text-[#F2F7FF]" />
               )}
             </div>
             <div>
               <div className="flex items-center gap-1.5">
                 <h3 className="font-semibold text-white">{dealer.name}</h3>
-                {dealer.verified && <CheckCircle className="w-4 h-4 text-[#5AA9FF]" />}
+                {dealer.verified && <CheckCircle className="w-4 h-4 text-[#F2F7FF]" />}
               </div>
               {numericRating && (
-                <div className="flex items-center gap-1 text-sm text-[#00D4FF]">
+                <div className="flex items-center gap-1 text-sm text-[#F2F7FF]">
                   <Star className="w-4 h-4 fill-current" />
                   <span>{numericRating}</span>
                   {dealer.reviews_count ? (
@@ -786,13 +787,13 @@ function DealerCard({ dealer, onBook }) {
         <div className="flex items-center gap-4 text-xs text-[#BDD0E2] mb-4">
           {serviceAreaLabel && (
             <span className="flex items-center gap-1">
-              <MapPin className="w-3.5 h-3.5 text-[#38BDF8]" />
+              <MapPin className="w-3.5 h-3.5 text-[#F2F7FF]" />
               {serviceAreaLabel}
             </span>
           )}
           {dealer.available_days && (
             <span className="flex items-center gap-1">
-              <Calendar className="w-3.5 h-3.5 text-[#38BDF8]" />
+              <Calendar className="w-3.5 h-3.5 text-[#F2F7FF]" />
               {Array.isArray(dealer.available_days) ? dealer.available_days.length : 7} Days
             </span>
           )}
@@ -820,8 +821,8 @@ function EquipmentCard({ equipment, onRent }) {
     <div className="cmd-panel p-4 border border-[#2A4560] flex flex-col justify-between">
       <div>
         <div className="flex items-start gap-3 mb-3">
-          <div className="w-12 h-12 bg-[#5AA9FF]/15 rounded-lg flex items-center justify-center shrink-0">
-            <Package className="w-6 h-6 text-[#5AA9FF]" />
+          <div className="w-12 h-12 bg-[#1054AE]/15 rounded-lg flex items-center justify-center shrink-0">
+            <Package className="w-6 h-6 text-[#F2F7FF]" />
           </div>
           <div className="flex-1 min-w-0">
             <h3 className="font-semibold text-white truncate">{equipment.name}</h3>
@@ -830,7 +831,7 @@ function EquipmentCard({ equipment, onRent }) {
           <div className="text-right shrink-0">
             <p className="font-semibold text-white">${Number(equipment.daily_rate || 50)}/Day</p>
             {equipment.weekly_rate ? (
-              <p className="text-xs text-[#86DAFF]">${Number(equipment.weekly_rate)}/Wk</p>
+              <p className="text-xs text-[#F2F7FF]">${Number(equipment.weekly_rate)}/Wk</p>
             ) : null}
           </div>
         </div>
@@ -841,12 +842,12 @@ function EquipmentCard({ equipment, onRent }) {
 
         <div className="flex flex-wrap items-center gap-3 text-xs text-[#BDD0E2] mb-4">
           <span className="flex items-center gap-1">
-            <MapPin className="w-3.5 h-3.5 text-[#38BDF8]" />
+            <MapPin className="w-3.5 h-3.5 text-[#F2F7FF]" />
             {locationLabel}
           </span>
           <span
             className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
-              equipment.available ? 'bg-[#5AA9FF]/15 text-[#5AA9FF]' : 'bg-[#EF4444]/15 text-[#EF4444]'
+              equipment.available ? 'bg-[#1054AE]/15 text-[#F2F7FF]' : 'bg-[#EF4444]/15 text-[#EF4444]'
             }`}
           >
             {equipment.available ? 'Available' : 'Rented'}
@@ -1120,7 +1121,7 @@ export default function MarketplacePage() {
     return (
       <CommanderLayout title="Marketplace | Commander" backHref="/commander/dashboard?card=reports">
         <div className="cmd-page flex items-center justify-center">
-          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+          <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
       </CommanderLayout>
     );
@@ -1297,31 +1298,39 @@ export default function MarketplacePage() {
 
           {initialLoading ? (
             <div className="flex justify-center py-12">
-              <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+              <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
             </div>
           ) : loadError ? (
             <LoadError message={loadError} onRetry={() => fetchAll(null, false)} />
           ) : activeTab === 'dealers' ? (
             dealersDisabled ? (
               <div className="cmd-panel p-8 text-center border border-[#2A4560]">
-                <AlertTriangle className="w-10 h-10 text-[#38BDF8] mx-auto mb-3" />
+                <AlertTriangle className="w-10 h-10 text-[#F2F7FF] mx-auto mb-3" />
                 <p className="text-white font-semibold">Dealer Marketplace Not Yet Provisioned</p>
                 <p className="text-sm text-[#93A9C0] mt-1">
                   This Venue Environment Does Not Have Freelance Dealer Marketplace Tables Enabled Yet.
                 </p>
               </div>
             ) : filteredDealers.length === 0 ? (
-              <div className="cmd-panel p-8 text-center border border-[#2A4560]">
-                <Users className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
-                <p className="text-[#BDD0E2] font-semibold">
-                  {searchTerm || gameFilter !== 'all' || verifiedOnly ? 'No Dealers Match' : 'No Freelance Dealers Listed Yet'}
-                </p>
-                <p className="text-sm text-[#93A9C0] mt-1">
-                  {searchTerm || gameFilter !== 'all' || verifiedOnly
-                    ? 'Try Clearing Your Search Or Filter Chips.'
-                    : 'Dealer Listings Are Not Open Yet, So There Is Nobody To Book. Equipment Listings Work Today.'}
-                </p>
-              </div>
+              <ReportEmptyState
+                id="marketplace-dealers-empty"
+                icon={Users}
+                compact
+                title={searchTerm || gameFilter !== 'all' || verifiedOnly ? 'No Dealers Match' : 'No Freelance Dealers Listed Yet'}
+                description={searchTerm || gameFilter !== 'all' || verifiedOnly
+                  ? 'Try Clearing Your Search Or Filter Chips.'
+                  : 'Dealer Listings Are Not Open Yet, So There Is Nobody To Book. Equipment Listings Work Today.'}
+                actionLabel={searchTerm || gameFilter !== 'all' || verifiedOnly ? 'Clear Filters' : 'Browse Equipment'}
+                onAction={() => {
+                  if (searchTerm || gameFilter !== 'all' || verifiedOnly) {
+                    setSearchTerm('');
+                    setGameFilter('all');
+                    setVerifiedOnly(false);
+                  } else {
+                    setActiveTab('equipment');
+                  }
+                }}
+              />
             ) : (
               <div className="grid gap-4 md:grid-cols-2">
                 {filteredDealers.map((dealer) => (
@@ -1336,24 +1345,32 @@ export default function MarketplacePage() {
           ) : activeTab === 'equipment' ? (
             equipmentDisabled ? (
               <div className="cmd-panel p-8 text-center border border-[#2A4560]">
-                <AlertTriangle className="w-10 h-10 text-[#38BDF8] mx-auto mb-3" />
+                <AlertTriangle className="w-10 h-10 text-[#F2F7FF] mx-auto mb-3" />
                 <p className="text-white font-semibold">Equipment Marketplace Not Yet Provisioned</p>
                 <p className="text-sm text-[#93A9C0] mt-1">
                   This Venue Environment Does Not Have Equipment Rental Tables Enabled Yet.
                 </p>
               </div>
             ) : filteredEquipment.length === 0 ? (
-              <div className="cmd-panel p-8 text-center border border-[#2A4560]">
-                <Package className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
-                <p className="text-[#BDD0E2] font-semibold">
-                  {searchTerm || categoryFilter !== 'all' || maxDailyRate ? 'No Equipment Matches' : 'No Equipment Listed Yet'}
-                </p>
-                <p className="text-sm text-[#93A9C0] mt-1">
-                  {searchTerm || categoryFilter !== 'all' || maxDailyRate
-                    ? 'Try Clearing Your Search Or Category Filters.'
-                    : 'No Room Has Listed Gear Yet. Use List Equipment Above To Offer Your Spare Tables, Chips, Or Cards To Other Rooms.'}
-                </p>
-              </div>
+              <ReportEmptyState
+                id="marketplace-equipment-empty"
+                icon={Package}
+                compact
+                title={searchTerm || categoryFilter !== 'all' || maxDailyRate ? 'No Equipment Matches' : 'No Equipment Listed Yet'}
+                description={searchTerm || categoryFilter !== 'all' || maxDailyRate
+                  ? 'Try Clearing Your Search Or Category Filters.'
+                  : 'No Room Has Listed Gear Yet. Use List Equipment Above To Offer Your Spare Tables, Chips, Or Cards To Other Rooms.'}
+                actionLabel={searchTerm || categoryFilter !== 'all' || maxDailyRate ? 'Clear Filters' : 'List Equipment'}
+                onAction={() => {
+                  if (searchTerm || categoryFilter !== 'all' || maxDailyRate) {
+                    setSearchTerm('');
+                    setCategoryFilter('all');
+                    setMaxDailyRate('');
+                  } else {
+                    setShowListEquipmentModal(true);
+                  }
+                }}
+              />
             ) : (
               <div className="grid gap-4 md:grid-cols-2">
                 {filteredEquipment.map((item) => (
@@ -1371,13 +1388,19 @@ export default function MarketplacePage() {
               {/* Dealer Bookings */}
               <section className="space-y-3">
                 <h2 className="text-sm font-bold text-[#BDD0E2] uppercase tracking-wide flex items-center gap-2">
-                  <Users className="w-4 h-4 text-[#00D4FF]" />
+                  <Users className="w-4 h-4 text-[#F2F7FF]" />
                   Dealer Booking Requests ({myBookings.length})
                 </h2>
                 {myBookings.length === 0 ? (
-                  <div className="cmd-panel p-6 text-center border border-[#2A4560]">
-                    <p className="text-sm text-[#93A9C0]">No Dealer Bookings Requested Yet.</p>
-                  </div>
+                  <ReportEmptyState
+                    id="marketplace-bookings-empty"
+                    icon={Users}
+                    compact
+                    title="No Dealer Bookings Requested Yet."
+                    description="Browse Available Freelance Dealers To Request Shift Coverage For Your Room."
+                    actionLabel="Browse Dealers"
+                    onAction={() => setActiveTab('dealers')}
+                  />
                 ) : (
                   <div className="cmd-panel border border-[#2A4560] divide-y divide-[#2A4560]">
                     {myBookings.map(booking => {
@@ -1392,8 +1415,8 @@ export default function MarketplacePage() {
                                   booking.status === 'cancelled'
                                     ? 'bg-[#EF4444]/15 text-[#EF4444]'
                                     : booking.status === 'confirmed' || booking.status === 'completed'
-                                      ? 'bg-[#5AA9FF]/15 text-[#5AA9FF]'
-                                      : 'bg-[#38BDF8]/15 text-[#38BDF8]'
+                                      ? 'bg-[#1054AE]/15 text-[#F2F7FF]'
+                                      : 'bg-[#1054AE]/15 text-[#F2F7FF]'
                                 }`}
                               >
                                 {booking.status || 'Requested'}
@@ -1433,13 +1456,19 @@ export default function MarketplacePage() {
               {/* Equipment Rental Orders */}
               <section className="space-y-3">
                 <h2 className="text-sm font-bold text-[#BDD0E2] uppercase tracking-wide flex items-center gap-2">
-                  <Package className="w-4 h-4 text-[#5AA9FF]" />
+                  <Package className="w-4 h-4 text-[#F2F7FF]" />
                   Equipment Rental Orders ({myRentals.length})
                 </h2>
                 {myRentals.length === 0 ? (
-                  <div className="cmd-panel p-6 text-center border border-[#2A4560]">
-                    <p className="text-sm text-[#93A9C0]">No Equipment Rentals Requested Yet.</p>
-                  </div>
+                  <ReportEmptyState
+                    id="marketplace-rentals-empty"
+                    icon={Package}
+                    compact
+                    title="No Equipment Rentals Requested Yet."
+                    description="Explore Available Tables, Shufflers, And Chip Sets To Submit A Rental Request."
+                    actionLabel="Browse Equipment"
+                    onAction={() => setActiveTab('equipment')}
+                  />
                 ) : (
                   <div className="cmd-panel border border-[#2A4560] divide-y divide-[#2A4560]">
                     {myRentals.map(order => {
@@ -1454,8 +1483,8 @@ export default function MarketplacePage() {
                                   order.status === 'cancelled'
                                     ? 'bg-[#EF4444]/15 text-[#EF4444]'
                                     : order.status === 'confirmed' || order.status === 'completed'
-                                      ? 'bg-[#5AA9FF]/15 text-[#5AA9FF]'
-                                      : 'bg-[#38BDF8]/15 text-[#38BDF8]'
+                                      ? 'bg-[#1054AE]/15 text-[#F2F7FF]'
+                                      : 'bg-[#1054AE]/15 text-[#F2F7FF]'
                                 }`}
                               >
                                 {order.status || 'Requested'}

@@ -5,23 +5,33 @@
  * the tab's behaviour changed.
  */
 import {
-  ArrowDown, ArrowUp, Check, CheckSquare, Flame, Gift, GripVertical, Loader2, Plus, Search, Square, Trash2,
+  ArrowDown, ArrowUp, Check, CheckSquare, Flame, Gift, GripVertical, Loader2, Plus, RefreshCw, Search, Square, Trash2,
 } from 'lucide-react';
 import LoadError from '../../shared/LoadError';
+import { SatinButton } from '../../shared/Satin';
 import PromotionCard from '../PromotionCard';
 import { TYPE_FILTER_OPTIONS, isPromoActive } from './promotionsShared';
 
 export default function PromotionsTab({ ctx }) {
   const {
-    bulkBusy, bulkDelete, bulkToggle, clearSelection, dragOverId, draggedId,
+    backupJackpotMap = {}, bulkBusy, bulkDelete, bulkToggle, clearSelection, dragOverId, draggedId,
     dropInputs, fetchJackpots, filter, filteredPromos, handleAddJackpotDrop, handleCloseJackpot,
     handleCreateJackpot, handleDelete, handleDragEnd, handleDuplicate, handleEdit, handleMoveOrder,
     handleToggle, handleViewAwards, jackpotBusy, jackpots, jackpotsError, loading,
-    newJackpotForm, searchQuery, selectAll, selectedIds, selectedVisibleIds, setDragOverId,
+    newJackpotForm, openComplianceSettings, searchQuery, selectAll, selectedIds, selectedVisibleIds, setDragOverId,
     setDraggedId, setDropInputs, setFilter, setNewJackpotForm, setPayoutJackpot, setSearchQuery,
     setShowCreateJackpot, setShowCreateModal, setSplashForm, setSplashPromo, setTypeFilter, setUseWizard,
     showCreateJackpot, toggleSelect, typeFilter,
   } = ctx;
+
+  const describeBackupPool = (backupId) => {
+    if (!backupId) return '';
+    if (backupId === 'backup_bbj') return 'Backup Seed Pool';
+    if (backupId === 'high_hand_pool') return 'High Hand Fund';
+    if (backupId === 'splash_pot_pool') return 'Splash Pot Fund';
+    const found = jackpots.find((j) => String(j.id) === String(backupId));
+    return found ? found.name : String(backupId);
+  };
   return (
       <>
         {/* PR-P1-1: Progressive Bad Beat Jackpot (BBJ) Manager */}
@@ -47,19 +57,29 @@ export default function PromotionsTab({ ctx }) {
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowCreateJackpot(v => !v)}
-              style={{
-                display: 'inline-flex', alignItems: 'center', gap: 6,
-                padding: '8px 14px', borderRadius: 8, minHeight: 38,
-                background: '#132A42', color: '#86DAFF',
-                border: '1px solid #38BDF8', fontSize: 12, fontWeight: 700, cursor: 'pointer',
-              }}
-            >
-              <Plus size={14} />
-              New Jackpot Pool
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              {openComplianceSettings && (
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  onClick={openComplianceSettings}
+                  data-testid="configure-backup-seed-btn"
+                  className="min-h-[44px] px-3 text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <RefreshCw size={14} aria-hidden="true" />
+                  Backup Auto-Seed
+                </SatinButton>
+              )}
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={() => setShowCreateJackpot(v => !v)}
+                className="min-h-[44px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <Plus size={14} aria-hidden="true" />
+                New Jackpot Pool
+              </SatinButton>
+            </div>
           </div>
 
           {showCreateJackpot && (
@@ -125,9 +145,30 @@ export default function PromotionsTab({ ctx }) {
                       Seed: ${Number(jp.seed_amount || 0).toLocaleString()}
                     </span>
                   </div>
-                  <div style={{ fontSize: 26, fontWeight: 800, color: '#22D3EE', marginBottom: 10, fontFamily: 'monospace' }}>
+                  <div style={{ fontSize: 26, fontWeight: 800, color: '#F2F7FF', marginBottom: 6, fontFamily: 'monospace' }}>
                     ${Number(jp.current_amount || 0).toLocaleString()}
                   </div>
+                  {backupJackpotMap[String(jp.id)] && (
+                    <div
+                      data-testid={`backup-badge-${jp.id}`}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        fontSize: 11,
+                        fontWeight: 700,
+                        color: '#F2F7FF',
+                        background: 'rgba(16, 84, 174,0.14)',
+                        border: '1px solid rgba(16, 84, 174,0.35)',
+                        borderRadius: 999,
+                        padding: '2px 8px',
+                        marginBottom: 8,
+                      }}
+                    >
+                      <RefreshCw size={11} aria-hidden="true" />
+                      {`Auto-Seed: ${describeBackupPool(backupJackpotMap[String(jp.id)])}`}
+                    </div>
+                  )}
                   <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
                     <input
                       type="number"
@@ -161,7 +202,7 @@ export default function PromotionsTab({ ctx }) {
                         onClick={() => handleAddJackpotDrop(jp, preset)}
                         style={{
                           padding: '5px 10px', borderRadius: 6,
-                          background: '#132A42', color: '#86DAFF',
+                          background: '#132A42', color: '#F2F7FF',
                           border: '1px solid #2A4560', fontSize: 12, fontWeight: 600, cursor: 'pointer',
                         }}
                       >
@@ -225,9 +266,9 @@ export default function PromotionsTab({ ctx }) {
                   style={{
                     padding: '8px 16px', borderRadius: 8, minHeight: 40,
                     fontSize: 13, fontWeight: 600, cursor: 'pointer',
-                    background: isActive ? '#1981EC' : '#132A42',
+                    background: isActive ? '#1054AE' : '#132A42',
                     color: isActive ? '#fff' : '#BDD0E2',
-                    border: isActive ? '1px solid #1981EC' : '1px solid #2A4560',
+                    border: isActive ? '1px solid #1054AE' : '1px solid #2A4560',
                   }}
                 >
                   {f}
@@ -247,9 +288,9 @@ export default function PromotionsTab({ ctx }) {
                 onClick={() => setTypeFilter(opt.value)}
                 style={{
                   padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                  background: selected ? 'rgba(34,211,238,0.18)' : '#0A1829',
-                  color: selected ? '#22D3EE' : '#9FB3C8',
-                  border: `1px solid ${selected ? '#22D3EE' : '#2A4560'}`,
+                  background: selected ? 'rgba(16, 84, 174,0.18)' : '#0A1829',
+                  color: selected ? '#F2F7FF' : '#9FB3C8',
+                  border: `1px solid ${selected ? '#1054AE' : '#2A4560'}`,
                 }}
               >
                 {opt.label}
@@ -266,9 +307,9 @@ export default function PromotionsTab({ ctx }) {
             style={{
               display: 'flex', alignItems: 'center', gap: 6,
               padding: '7px 12px', borderRadius: 8, minHeight: 36,
-              background: selectedVisibleIds.length > 0 ? 'rgba(25, 129, 236,0.15)' : '#132A42',
-              color: selectedVisibleIds.length > 0 ? '#86DAFF' : '#BDD0E2',
-              border: `1px solid ${selectedVisibleIds.length > 0 ? 'rgba(56, 189, 248,0.4)' : '#2A4560'}`,
+              background: selectedVisibleIds.length > 0 ? 'rgba(16, 84, 174,0.15)' : '#132A42',
+              color: selectedVisibleIds.length > 0 ? '#F2F7FF' : '#BDD0E2',
+              border: `1px solid ${selectedVisibleIds.length > 0 ? 'rgba(16, 84, 174,0.4)' : '#2A4560'}`,
               fontSize: 12, fontWeight: 600, cursor: 'pointer',
             }}
           >
@@ -281,7 +322,7 @@ export default function PromotionsTab({ ctx }) {
                 type="button"
                 disabled={bulkBusy}
                 onClick={() => bulkToggle(true)}
-                style={{ padding: '7px 12px', borderRadius: 8, background: 'rgba(90, 169, 255,0.15)', color: '#5AA9FF', border: '1px solid rgba(90, 169, 255,0.35)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                style={{ padding: '7px 12px', borderRadius: 8, background: 'rgba(16, 84, 174,0.15)', color: '#F2F7FF', border: '1px solid rgba(16, 84, 174,0.35)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
               >
                 Activate Selected
               </button>
@@ -289,7 +330,7 @@ export default function PromotionsTab({ ctx }) {
                 type="button"
                 disabled={bulkBusy}
                 onClick={() => bulkToggle(false)}
-                style={{ padding: '7px 12px', borderRadius: 8, background: 'rgba(34,211,238,0.15)', color: '#22D3EE', border: '1px solid rgba(34,211,238,0.35)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                style={{ padding: '7px 12px', borderRadius: 8, background: 'rgba(16, 84, 174,0.15)', color: '#F2F7FF', border: '1px solid rgba(16, 84, 174,0.35)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
               >
                 Pause Selected
               </button>
@@ -315,7 +356,7 @@ export default function PromotionsTab({ ctx }) {
 
         {loading ? (
           <div style={{ display: 'flex', justifyContent: 'center', padding: '60px 0' }}>
-            <Loader2 size={32} color="#1981EC" className="animate-spin" />
+            <Loader2 size={32} color="#1054AE" className="animate-spin" />
           </div>
         ) : filteredPromos.length === 0 ? (
           <div style={{
@@ -344,7 +385,7 @@ export default function PromotionsTab({ ctx }) {
               onClick={() => { setUseWizard(false); setShowCreateModal(true); }}
               style={{
                 padding: '9px 20px', borderRadius: 8,
-                background: '#1981EC', color: '#fff',
+                background: '#1054AE', color: '#fff',
                 border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer',
               }}
             >
@@ -365,7 +406,7 @@ export default function PromotionsTab({ ctx }) {
                   style={{
                     position: 'relative',
                     opacity: draggedId === promo.id ? 0.4 : 1,
-                    border: dragOverId === promo.id ? '2px dashed #1981EC' : '1px solid #2A4560',
+                    border: dragOverId === promo.id ? '2px dashed #1054AE' : '1px solid #2A4560',
                     borderRadius: 14,
                     background: '#0A1829',
                     overflow: 'hidden',
@@ -392,7 +433,7 @@ export default function PromotionsTab({ ctx }) {
                         aria-label="Select Promotion"
                         title="Select For Bulk Pause, Resume Or Delete"
                         style={{
-                          background: selectedIds.has(promo.id) ? '#1981EC' : '#132A42',
+                          background: selectedIds.has(promo.id) ? '#1054AE' : '#132A42',
                           border: '1px solid #3A5873', borderRadius: 6, width: 24, height: 24,
                           display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
                         }}
@@ -445,8 +486,8 @@ export default function PromotionsTab({ ctx }) {
                           }}
                           style={{
                             padding: '4px 10px', borderRadius: 6,
-                            background: 'rgba(90, 169, 255,0.18)', color: '#5AA9FF',
-                            border: '1px solid rgba(90, 169, 255,0.4)',
+                            background: 'rgba(16, 84, 174,0.18)', color: '#F2F7FF',
+                            border: '1px solid rgba(16, 84, 174,0.4)',
                             fontSize: 12, fontWeight: 700, cursor: 'pointer',
                           }}
                         >
@@ -458,9 +499,9 @@ export default function PromotionsTab({ ctx }) {
                         onClick={() => handleToggle(promo)}
                         style={{
                           padding: '4px 10px', borderRadius: 6,
-                          background: active ? 'rgba(34,211,238,0.12)' : 'rgba(90, 169, 255,0.12)',
-                          color: active ? '#22D3EE' : '#5AA9FF',
-                          border: `1px solid ${active ? 'rgba(34,211,238,0.35)' : 'rgba(90, 169, 255,0.35)'}`,
+                          background: active ? 'rgba(16, 84, 174,0.12)' : 'rgba(16, 84, 174,0.12)',
+                          color: active ? '#F2F7FF' : '#F2F7FF',
+                          border: `1px solid ${active ? 'rgba(16, 84, 174,0.35)' : 'rgba(16, 84, 174,0.35)'}`,
                           fontSize: 12, fontWeight: 600, cursor: 'pointer',
                         }}
                       >

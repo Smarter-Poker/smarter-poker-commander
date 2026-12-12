@@ -10,6 +10,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { denyUnlessPermission } from '../../../src/lib/commander/roleGuard';
 import { logAction } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -53,10 +54,7 @@ export default async function handler(req, res) {
       if (!venue_id) {
           return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
       }
-      if (_auth && _auth !== true && _auth.venue_id !== undefined && _auth.venue_id !== null
-          && String(_auth.venue_id) !== String(venue_id)) {
-          return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
-      }
+      if (denyCrossVenue(res, _auth, { venue_id }, 'Tables')) return;
       if (!Number.isInteger(count) || count < 1 || count > 200) {
           return res.status(400).json({ success: false, error: 'Count Must Be Between 1 And 200' });
       }

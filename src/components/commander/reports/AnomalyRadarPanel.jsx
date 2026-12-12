@@ -69,24 +69,24 @@ function resolveRiskVisuals(level) {
       };
     case 'high':
       return {
-        accent: '#22D3EE',
-        border: '#22D3EE',
+        accent: '#F2F7FF',
+        border: '#1054AE',
         badgeBg: '#0D192E',
-        barColor: '#22D3EE',
+        barColor: '#F2F7FF',
       };
     case 'elevated':
       return {
-        accent: '#86DAFF',
-        border: '#1981EC',
+        accent: '#F2F7FF',
+        border: '#1054AE',
         badgeBg: '#0D192E',
-        barColor: '#1981EC',
+        barColor: '#F2F7FF',
       };
     default:
       return {
-        accent: '#5AA9FF',
-        border: '#5AA9FF',
+        accent: '#F2F7FF',
+        border: '#1054AE',
         badgeBg: '#0A1829',
-        barColor: '#5AA9FF',
+        barColor: '#F2F7FF',
       };
   }
 }
@@ -278,7 +278,7 @@ export default function AnomalyRadarPanel({
             aria-label="Refresh Anomaly Radar"
             className="min-h-[44px] px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5"
           >
-            <RefreshCw className={`w-3.5 h-3.5 text-[#86DAFF] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <RefreshCw className={`w-3.5 h-3.5 text-[#F2F7FF] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
             <span>Refresh</span>
           </SatinButton>
           <SatinButton
@@ -298,7 +298,7 @@ export default function AnomalyRadarPanel({
         <div className={`${compact ? 'p-3.5 space-y-3' : 'p-4 space-y-4'}`}>
           {loading ? (
             <div className="py-8 flex flex-col items-center justify-center gap-2 text-[#BDD0E2]">
-              <Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin" aria-hidden="true" />
+              <Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin" aria-hidden="true" />
               <span className="text-xs font-semibold">Evaluating Floor &amp; Cage Signals...</span>
             </div>
           ) : errorMsg ? (
@@ -323,7 +323,7 @@ export default function AnomalyRadarPanel({
                 <div className="flex-1 min-w-[200px] space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-[#BDD0E2] inline-flex items-center gap-1.5">
-                      <Activity className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
+                      <Activity className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
                       Live Risk Score
                     </span>
                     <span className="font-bold" style={{ color: visuals.accent }}>
@@ -374,8 +374,8 @@ export default function AnomalyRadarPanel({
 
               {/* Anomaly Cards */}
               {filteredAnomalies.length === 0 ? (
-                <div className="p-4 rounded-lg bg-[#040D18] border border-[#5AA9FF]/40 flex items-center gap-3">
-                  <ShieldCheck className="w-5 h-5 text-[#5AA9FF] shrink-0" aria-hidden="true" />
+                <div className="p-4 rounded-lg bg-[#040D18] border border-[#1054AE]/40 flex items-center gap-3">
+                  <ShieldCheck className="w-5 h-5 text-[#F2F7FF] shrink-0" aria-hidden="true" />
                   <div>
                     <p className="text-sm font-bold text-[#FFFFFF]">No Operational Anomalies Detected</p>
                     <p className="text-xs text-[#BDD0E2] mt-0.5">
@@ -399,9 +399,9 @@ export default function AnomalyRadarPanel({
                         data-alert-key={item.alert_key || item.category || ''}
                         data-highlighted-alert={isHighlighted ? 'true' : undefined}
                         className={`p-3.5 rounded-lg bg-[#040D18] border space-y-2 transition-shadow ${
-                          isHighlighted ? 'ring-2 ring-[#38BDF8] shadow-lg shadow-[#38BDF8]/20' : ''
+                          isHighlighted ? 'ring-2 ring-[#1054AE] shadow-lg shadow-[#1054AE]/20' : ''
                         }`}
-                        style={{ borderColor: isHighlighted ? '#38BDF8' : (isCritical ? '#DC2626' : '#22D3EE') }}
+                        style={{ borderColor: isHighlighted ? '#1054AE' : (isCritical ? '#DC2626' : '#1054AE') }}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2 flex-wrap">
@@ -409,16 +409,16 @@ export default function AnomalyRadarPanel({
                               className="text-xs font-bold px-2 py-0.5 rounded-full uppercase"
                               style={{
                                 backgroundColor: isCritical ? '#2A0A0A' : '#132A42',
-                                color: isCritical ? '#FCA5A5' : '#22D3EE',
+                                color: isCritical ? '#FCA5A5' : '#F2F7FF',
                               }}
                             >
                               {isCritical ? 'Critical' : item.severity === 'warning' ? 'Warning' : 'Info'}
                             </span>
-                            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[#132A42] text-[#86DAFF]">
+                            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[#132A42] text-[#F2F7FF]">
                               {catLabel}
                             </span>
                             {isHighlighted && (
-                              <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#0C55C0]/30 border border-[#38BDF8] text-[#86DAFF]">
+                              <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#0C55C0]/30 border border-[#1054AE] text-[#F2F7FF]">
                                 Highlighted Alert
                               </span>
                             )}
@@ -431,7 +431,7 @@ export default function AnomalyRadarPanel({
                         <p className="text-xs text-[#BDD0E2] leading-relaxed">{item.detail}</p>
                         {item.recommended_action && (
                           <div className="px-3 py-2 rounded-lg bg-[#0D192E] border border-[#445E77] text-xs">
-                            <span className="font-bold text-[#86DAFF]">Recommended Action: </span>
+                            <span className="font-bold text-[#F2F7FF]">Recommended Action: </span>
                             <span className="text-[#F2F7FF]">{item.recommended_action}</span>
                           </div>
                         )}

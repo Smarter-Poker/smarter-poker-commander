@@ -54,16 +54,28 @@ export function subscriptionPatch(sub) {
 
 /** Room owner to put on a new subscription row: the venue's claimant or its owner staff login. */
 async function ownerFor(sb, venueId) {
-  const { data: v } = await sb.from('poker_venues').select('claimed_by').eq('id', venueId).maybeSingle();
-  if (v?.claimed_by) return v.claimed_by;
-  const { data: s } = await sb
+  const { data: v, error: venueErr } = await sb
+    .from('poker_venues')
+    .select('claimed_by')
+    .eq('id', venueId)
+    .maybeSingle();
+  if (venueErr) {
+    console.error('[billingState] Venue owner lookup error:', venueErr.message || venueErr);
+    return { owner: null, error: venueErr.message || 'Failed To Look Up Venue Owner' };
+  }
+  if (v?.claimed_by) return { owner: v.claimed_by, error: null };
+  const { data: s, error: staffErr } = await sb
     .from('commander_staff')
     .select('linked_user_id, user_id')
     .eq('venue_id', venueId)
     .eq('role', 'owner')
     .limit(1)
     .maybeSingle();
-  return s?.linked_user_id || s?.user_id || null;
+  if (staffErr) {
+    console.error('[billingState] Staff owner lookup error:', staffErr.message || staffErr);
+    return { owner: null, error: staffErr.message || 'Failed To Look Up Owner Staff Account' };
+  }
+  return { owner: s?.linked_user_id || s?.user_id || null, error: null };
 }
 
 /**
@@ -92,7 +104,8 @@ export async function applySubscription(sb, venueId, sub, extra = {}) {
     if (upErr) return { ok: false, error: upErr.message };
     return { ok: true, status: patch.status };
   }
-  const owner = await ownerFor(sb, id);
+  const { owner, error: ownerErr } = await ownerFor(sb, id);
+  if (ownerErr) return { ok: false, error: ownerErr };
   if (!owner) return { ok: false, error: 'Room Has No Owner Account' };
   const { error: insErr } = await sb.from('commander_subscriptions').insert({ venue_id: id, owner_id: owner, ...patch });
   if (insErr) return { ok: false, error: insErr.message };

@@ -58,11 +58,11 @@ export default function KioskSelfSignup({ venueId, staffHeader, venueName, onClo
           You Are Registered At {venueName || 'This Room'}.
         </p>
         {done.member_number && (
-          <p className="text-base text-[#86DAFF] font-semibold mb-2">Player Number: {done.member_number}</p>
+          <p className="text-base text-[#F2F7FF] font-semibold mb-2">Player Number: {done.member_number}</p>
         )}
         <p className="text-sm text-[#BDD0E2] mb-6">Pick Up Your Player Card And Add A Membership At The Front Desk.</p>
         <button type="button" onClick={onClose}
-          className="px-10 py-4 rounded-xl bg-[#1981EC] text-white text-lg font-semibold">
+          className="px-10 py-4 rounded-xl bg-[#1054AE] text-white text-lg font-semibold">
           Done
         </button>
       </div>
@@ -92,7 +92,7 @@ export default function KioskSelfSignup({ venueId, staffHeader, venueName, onClo
           Cancel
         </button>
         <button type="submit" disabled={busy || !form.consent}
-          className="flex-1 py-4 rounded-xl bg-[#1981EC] text-white text-lg font-semibold disabled:opacity-50">
+          className="flex-1 py-4 rounded-xl bg-[#1054AE] text-white text-lg font-semibold disabled:opacity-50">
           {busy ? 'Registering' : 'Register'}
         </button>
       </div>

@@ -44,6 +44,7 @@ export const EXCLUDED_ROUTES = {
   '/commander/choose-club': 'Club Picker That Redirects To The Dashboard',
   '/commander/admin/pin-entry': 'The Admin PIN Gate, Asserted As The Gate Of Every Admin Route',
   '/commander/check-in/[code]': 'Public Player Check-In By QR Code',
+  '/commander/my-promos': 'Authenticated Player Promos, Comps & Rewards Portal, Not A Staff Page',
   '/commander/waitlist/status/[id]': 'Public Player Waitlist Status On The Player Phone',
   '/commander/kiosk': 'Lobby Kiosk Device With Its Own Device Materials',
   '/commander/lobby': 'Full-Screen Lobby TV Display',
@@ -97,6 +98,16 @@ export const SATIN_DIALOG_IDS = {
   'seat-waitlist-bridge': 'src/components/commander/tables/SeatWaitlistBridgeModal.jsx',
   'table-directive-modal': 'src/components/commander/tablets/TableDirectiveModal.jsx',
   'stream-configure': 'src/components/commander/streaming/StreamConfigureModal.jsx',
+  'churn-winback-offer': 'src/components/commander/churn/WinBackOfferDialog.jsx',
+  'add-member-modal': 'src/components/commander/members/AddMemberModal.jsx',
+  'promo-dual-custody': 'src/components/commander/promotions/PromoDualCustodyModal.jsx',
+  'promo-felt-photo-lightbox': 'src/components/commander/promotions/FeltPhotoLightboxModal.jsx',
+  'promo-compliance-settings': 'src/components/commander/promotions/PromotionComplianceSettingsModal.jsx',
+  'promo-record-high-hand': 'src/components/commander/promotions/RecordHighHandModal.jsx',
+  'promo-jackpot-payout': 'src/components/commander/promotions/JackpotPayoutModal.jsx',
+  'promo-awards-modal': 'src/components/commander/promotions/PromotionAwardsModal.jsx',
+  'promo-splash-pot': 'src/components/commander/promotions/PromoQuickModals.jsx',
+  'promo-edit-code': 'src/components/commander/promotions/PromoQuickModals.jsx',
 };
 
 /**
@@ -105,7 +116,6 @@ export const SATIN_DIALOG_IDS = {
  * shrink: migrate a file to SatinDialog, then lower or delete its entry.
  */
 export const LEGACY_POPUPS = [
-  { id: 'page-churn-prediction', file: 'pages/commander/churn-prediction.js', count: 2 },
   { id: 'page-dealer-table-number', file: 'pages/commander/dealer/[tableNumber].js', count: 13 },
   { id: 'page-dealers', file: 'pages/commander/dealers.js', count: 2 },
   { id: 'page-displays-announcements', file: 'pages/commander/displays/announcements.js', count: 1 },

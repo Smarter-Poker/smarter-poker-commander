@@ -12,7 +12,7 @@
  * - Waitlist joins & calls
  * - Cashier transactions (time purchases, buy-ins, cash-outs, voids)
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -24,6 +24,8 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import ReportEmptyState from '../../src/components/commander/reports/ReportEmptyState';
+import ReportFreshnessBar from '../../src/components/commander/reports/ReportFreshnessBar';
+import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffData } from '../../src/lib/commander/clientAuth';
@@ -33,30 +35,30 @@ import { businessDateKey } from '../../src/lib/commander/businessDate';
 import useClientNow from '../../src/hooks/useClientNow';
 
 const EVENT_TYPES = {
-  check_in: { icon: UserCheck, color: '#5AA9FF', label: 'Check-In' },
+  check_in: { icon: UserCheck, color: '#F2F7FF', label: 'Check-In' },
   check_out: { icon: LogOut, color: '#BDD0E2', label: 'Check-Out' },
-  seated: { icon: Users, color: '#1981EC', label: 'Seated' },
+  seated: { icon: Users, color: '#F2F7FF', label: 'Seated' },
   removed: { icon: XCircle, color: '#EF4444', label: 'Removed' },
-  time_purchased: { icon: DollarSign, color: '#22D3EE', label: 'Time Purchase' },
+  time_purchased: { icon: DollarSign, color: '#F2F7FF', label: 'Time Purchase' },
   time_expired: { icon: Timer, color: '#EF4444', label: 'Time Expired' },
-  time_low: { icon: Clock, color: '#22D3EE', label: 'Low Time' },
-  table_opened: { icon: Play, color: '#5AA9FF', label: 'Table Opened' },
+  time_low: { icon: Clock, color: '#F2F7FF', label: 'Low Time' },
+  table_opened: { icon: Play, color: '#F2F7FF', label: 'Table Opened' },
   table_closed: { icon: Pause, color: '#BDD0E2', label: 'Table Closed' },
-  waitlist_added: { icon: Clock, color: '#1981EC', label: 'Waitlist Join' },
-  waitlist_called: { icon: Bell, color: '#5AA9FF', label: 'Waitlist Call' },
-  buy_in: { icon: DollarSign, color: '#5AA9FF', label: 'Buy-In' },
-  cash_out: { icon: DollarSign, color: '#86DAFF', label: 'Cash-Out' },
+  waitlist_added: { icon: Clock, color: '#F2F7FF', label: 'Waitlist Join' },
+  waitlist_called: { icon: Bell, color: '#F2F7FF', label: 'Waitlist Call' },
+  buy_in: { icon: DollarSign, color: '#F2F7FF', label: 'Buy-In' },
+  cash_out: { icon: DollarSign, color: '#F2F7FF', label: 'Cash-Out' },
   cashier_void: { icon: XCircle, color: '#EF4444', label: 'Voided' },
   incident: { icon: AlertTriangle, color: '#EF4444', label: 'Incident' },
-  floor_call: { icon: AlertTriangle, color: '#22D3EE', label: 'Floor Call' },
-  announcement: { icon: Bell, color: '#1981EC', label: 'Announcement' },
-  win_back_outreach: { icon: Bell, color: '#5AA9FF', label: 'Win-Back' },
+  floor_call: { icon: AlertTriangle, color: '#F2F7FF', label: 'Floor Call' },
+  announcement: { icon: Bell, color: '#F2F7FF', label: 'Announcement' },
+  win_back_outreach: { icon: Bell, color: '#F2F7FF', label: 'Win-Back' },
   churn_snoozed: { icon: Clock, color: '#93A9C0', label: 'Snoozed' },
-  clock_in: { icon: LogIn, color: '#5AA9FF', label: 'Clock-In' },
+  clock_in: { icon: LogIn, color: '#F2F7FF', label: 'Clock-In' },
   clock_out: { icon: LogOut, color: '#BDD0E2', label: 'Clock-Out' },
   // Staff changes recorded by recordStaffAction (incidents, handoffs, schedule,
   // dealers, room presets, logo, claim links).
-  staff_action: { icon: ClipboardList, color: '#86DAFF', label: 'Staff Action' },
+  staff_action: { icon: ClipboardList, color: '#F2F7FF', label: 'Staff Action' },
 };
 
 const CATEGORY_TABS = [
@@ -314,7 +316,9 @@ export function normalizeActivitySources({
 export default function ActivityFeed() {
   useEffect(() => { busEmit.sessionStart('commander-activity'); }, []);
   const router = useRouter();
+  const venueTimeZone = useVenueTimeZone();
   const [venueId, setVenueId] = useState(null);
+  const [dataAsOf, setDataAsOf] = useState(null);
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -324,6 +328,7 @@ export default function ActivityFeed() {
   const [tableFilter, setTableFilter] = useState('all');
   const [paused, setPaused] = useState(false);
   const [now] = useClientNow({ intervalMs: 30000 });
+  const eventsSeqRef = useRef(0);
 
   useEffect(() => {
     const s = getStaffData();
@@ -335,18 +340,25 @@ export default function ActivityFeed() {
     setVenueId(s.venue_id);
   }, [router]);
 
-  const fetchEvents = useCallback(async () => {
+  const fetchEvents = useCallback(async (signal = undefined) => {
     if (!venueId) return;
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
+    const seq = ++eventsSeqRef.current;
+    const isCurrent = () => !validSignal?.aborted && seq === eventsSeqRef.current;
+    const fetchOpts = validSignal ? { signal: validSignal } : {};
+    const swallowNonAbort = (err) => {
+      if (err?.name === 'AbortError') throw err;
+      return null;
+    };
     try {
       const responses = await Promise.all([
-        commanderFetch(`/api/commander/activity?venue_id=${venueId}&limit=100&include_room=1`).catch(() => null),
-        commanderFetch(`/api/commander/incidents?venue_id=${venueId}&status=all&limit=30`).catch(() => null),
-        // Check-ins come with the activity response (room_events).
-        Promise.resolve(null),
-        commanderFetch(`/api/commander/time-billing/sessions?venue_id=${venueId}&limit=30`).catch(() => null),
-        commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`).catch(() => null),
-        commanderFetch(`/api/commander/cashier?venue_id=${venueId}&date=today&limit=40`).catch(() => null),
+        commanderFetch(`/api/commander/activity?venue_id=${venueId}&limit=100&include_room=1`, fetchOpts).catch(swallowNonAbort),
+        commanderFetch(`/api/commander/incidents?venue_id=${venueId}&status=all&limit=30`, fetchOpts).catch(swallowNonAbort),
+        commanderFetch(`/api/commander/time-billing/sessions?venue_id=${venueId}&limit=30`, fetchOpts).catch(swallowNonAbort),
+        commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, fetchOpts).catch(swallowNonAbort),
+        commanderFetch(`/api/commander/cashier?venue_id=${venueId}&date=today&limit=40`, fetchOpts).catch(swallowNonAbort),
       ]);
+      if (!isCurrent()) return;
 
       // The activity log is the feed itself. When it is refused (403) or fails,
       // say so; painting the other sources alone looked like a quiet room.
@@ -358,13 +370,14 @@ export default function ActivityFeed() {
           : (status ? `Could Not Load Activity Feed (${status})` : 'Could Not Load Activity Feed'));
         return;
       }
-      const [activityJson, incidentsJson, membersJson, sessionsJson, waitlistJson, cashierJson] = await Promise.all(
+      const [activityJson, incidentsJson, sessionsJson, waitlistJson, cashierJson] = await Promise.all(
         responses.map(async (res) => {
           if (!res?.ok) return null;
           const json = await readJson(res);
           return apiFailed(res, json) ? null : json;
         })
       );
+      if (!isCurrent()) return;
       if (!activityJson) {
         setLoadError('Could Not Read Activity Feed');
         return;
@@ -383,17 +396,19 @@ export default function ActivityFeed() {
       const merged = normalizeActivitySources({
         activityJson,
         incidentsJson,
-        membersJson,
+        membersJson: null,
         sessionsJson,
         waitlistJson,
         cashierJson,
       });
       setEvents(merged);
+      setDataAsOf(new Date().toISOString());
     } catch (err) {
+      if (err?.name === 'AbortError' || !isCurrent()) return;
       console.warn(err);
       setLoadError('Could Not Load Activity Feed');
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [venueId]);
 
@@ -404,7 +419,10 @@ export default function ActivityFeed() {
   );
 
   useEffect(() => {
-    if (venueId && !paused) fetchEvents();
+    if (!venueId || paused) return undefined;
+    const controller = new AbortController();
+    fetchEvents(controller.signal);
+    return () => controller.abort();
   }, [venueId, fetchEvents, paused]);
 
   const availableTables = useMemo(() => {
@@ -474,8 +492,8 @@ export default function ActivityFeed() {
               paused
                 ? 'bg-[#132A42] text-[#BDD0E2] border border-[#445E77]'
                 : syncState?.isLive
-                  ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30'
-                  : 'bg-[#0C55C0]/15 text-[#86DAFF] border border-[#1981EC]/30'
+                  ? 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30'
+                  : 'bg-[#0C55C0]/15 text-[#F2F7FF] border border-[#1054AE]/30'
             }`}
           >
             <Radio className="w-3.5 h-3.5" aria-hidden="true" />
@@ -488,7 +506,7 @@ export default function ActivityFeed() {
             className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
             aria-label={paused ? 'Resume Live Stream' : 'Pause Live Stream'}
           >
-            {paused ? <Play className="w-3.5 h-3.5 text-[#5AA9FF]" aria-hidden="true" /> : <Pause className="w-3.5 h-3.5 text-[#22D3EE]" aria-hidden="true" />}
+            {paused ? <Play className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" /> : <Pause className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />}
             {paused ? 'Resume' : 'Pause'}
           </SatinButton>
           <SatinButton
@@ -499,7 +517,7 @@ export default function ActivityFeed() {
             className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
             aria-label="Export CSV"
           >
-            <Download className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
+            <Download className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
             CSV
           </SatinButton>
           <SatinButton
@@ -513,6 +531,16 @@ export default function ActivityFeed() {
           </SatinButton>
         </PageBar>
 
+        {/* Freshness & Refresh Bar */}
+        <div className="px-4 pt-3">
+          <ReportFreshnessBar
+            asOf={dataAsOf}
+            timeZone={venueTimeZone || ''}
+            onRefresh={() => fetchEvents()}
+            refreshing={loading}
+          />
+        </div>
+
         {/* Search & Table Filter Row */}
         <div className="px-4 pt-3 flex flex-wrap items-center gap-2">
           <div className="relative flex-1 min-w-[200px]">
@@ -523,14 +551,14 @@ export default function ActivityFeed() {
               onChange={e => setSearchQuery(e.target.value)}
               placeholder="Search Player, Event, Or Staff..."
               aria-label="Search Activity Events"
-              className="w-full pl-9 pr-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#93A9C0] focus:border-[#1981EC] focus:outline-none"
+              className="w-full pl-9 pr-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#93A9C0] focus:border-[#1054AE] focus:outline-none"
             />
           </div>
           <select
             value={tableFilter}
             onChange={e => setTableFilter(e.target.value)}
             aria-label="Filter By Table"
-            className="px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none"
+            className="px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none"
           >
             <option value="all">All Tables</option>
             {availableTables.map(num => (
@@ -566,7 +594,7 @@ export default function ActivityFeed() {
         {/* Events List */}
         {loading ? (
           <div className="py-20 flex justify-center">
-            <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+            <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
           </div>
         ) : loadError ? (
           <div className="px-4 py-6">
@@ -628,7 +656,7 @@ export default function ActivityFeed() {
                     <div className="flex flex-wrap items-center gap-2 mt-0.5">
                       {event.detail && <p className="text-xs text-[#BDD0E2]">{event.detail}</p>}
                       {event.actor && (
-                        <span className="text-xs px-2 py-0.5 rounded bg-[#132A42] text-[#86DAFF]">
+                        <span className="text-xs px-2 py-0.5 rounded bg-[#132A42] text-[#F2F7FF]">
                           By {event.actor}
                         </span>
                       )}

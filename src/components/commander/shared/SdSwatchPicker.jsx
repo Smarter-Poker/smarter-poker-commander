@@ -50,7 +50,7 @@ export default function SdSwatchPicker({ label, value, onChange, size = 28, swat
                 style={{
                   width: size, height: size, borderRadius: '50%', background: s.hex,
                   boxShadow: on
-                    ? 'var(--sd-key-depth), 0 0 0 2px #040D18, 0 0 0 4px #86DAFF'
+                    ? 'var(--sd-key-depth), 0 0 0 2px #040D18, 0 0 0 4px #F2F7FF'
                     : 'var(--sd-key-depth)',
                 }}
               />

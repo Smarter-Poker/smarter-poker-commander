@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { verifyStaffSession } from '../../../src/lib/commander/auth';
+import { isSameVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -22,12 +23,6 @@ function getSupabase() {
 }
 
 const VALID_STATUSES = ['available', 'in_use', 'reserved', 'maintenance'];
-
-function venueMismatch(staff, venueId) {
-  if (!staff || staff === true) return false;
-  if (staff.venue_id === undefined || staff.venue_id === null) return false;
-  return String(staff.venue_id) !== String(venueId);
-}
 
 export default async function handler(req, res) {
   try {
@@ -108,7 +103,7 @@ async function handleGet(req, res, tableId) {
       });
     }
 
-    if (venueMismatch(authResult.staff, table.venue_id)) {
+    if (!isSameVenue(authResult.staff, table)) {
       return res.status(403).json({
         success: false,
         error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
@@ -177,7 +172,7 @@ async function handlePatch(req, res, tableId) {
       });
     }
 
-    if (venueMismatch(authResult.staff, existing.venue_id)) {
+    if (!isSameVenue(authResult.staff, existing)) {
       return res.status(403).json({
         success: false,
         error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
@@ -288,6 +283,7 @@ async function handlePatch(req, res, tableId) {
       .from('commander_tables')
       .update(updates)
       .eq('id', tableId)
+      .eq('venue_id', existing.venue_id)
       .select()
       .maybeSingle();
 
@@ -355,7 +351,7 @@ async function handleDelete(req, res, tableId) {
       });
     }
 
-    if (venueMismatch(authResult.staff, table.venue_id)) {
+    if (!isSameVenue(authResult.staff, table)) {
       return res.status(403).json({
         success: false,
         error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
@@ -372,7 +368,8 @@ async function handleDelete(req, res, tableId) {
     const { error: deleteError } = await getSupabase()
       .from('commander_tables')
       .delete()
-      .eq('id', tableId);
+      .eq('id', tableId)
+      .eq('venue_id', table.venue_id);
 
     if (deleteError) {
       console.warn('Commander table DELETE error:', deleteError);

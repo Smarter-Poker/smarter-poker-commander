@@ -13,10 +13,18 @@ import { businessDateKey } from '../../src/lib/commander/businessDate';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Users, UserPlus, ScanLine, Search, Filter, ChevronDown, User,
-  Clock, Loader2, DollarSign, CreditCard, Upload, Download,
-  ExternalLink, ArrowUpDown, ShieldAlert, Check, AlertCircle, X,
+  Clock, Loader2, DollarSign, Upload, Download,
+  ExternalLink, ArrowUpDown, ShieldAlert, Check, AlertCircle, X, Link2, Usb,
 } from 'lucide-react';
-import AddMemberModal from '../../src/components/commander/members/AddMemberModal';
+import { parseAamva, looksLikeAamva } from '@smarter-poker/commander-shared/lib/idscan/aamva.mjs';
+import {
+  DEFAULT_BAUD_RATE,
+  isWebSerialSupported,
+  normalizeBaudRate,
+  diagnoseRawScanPayload,
+  getSharedSerialScanner,
+} from '@smarter-poker/commander-shared/lib/idscan/serialScanner.mjs';
+const AddMemberModal = dynamic(() => import('../../src/components/commander/members/AddMemberModal'), { ssr: false });
 import ScanMemberModal from '../../src/components/commander/members/ScanMemberModal';
 import useDebounce from '../../src/hooks/useDebounce';
 import Pagination from '../../src/components/commander/shared/Pagination';
@@ -35,11 +43,11 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 
 const TIER_COLORS = {
-  daily: '#3B82F6',
-  weekly: '#22D3EE',
-  monthly: '#5AA9FF',
-  yearly: '#5AA9FF',
-  vip: '#86DAFF',
+  daily: '#1054AE',
+  weekly: '#1054AE',
+  monthly: '#1054AE',
+  yearly: '#1054AE',
+  vip: '#1054AE',
   standard: '#BDD0E2',
 };
 const TIER_LABELS = {
@@ -51,8 +59,8 @@ const TIER_LABELS = {
   standard: 'No Plan',
 };
 const STATUS_COLORS = {
-  active: '#5AA9FF',
-  suspended: '#22D3EE',
+  active: '#1054AE',
+  suspended: '#1054AE',
   expired: '#9FB3C8',
   banned: '#EF4444',
 };
@@ -74,6 +82,12 @@ const QUICK_CHIPS = [
   { id: 'has_comps', label: 'Has Comps' },
 ];
 
+const LINKED_CHIPS = [
+  { id: 'all', label: 'All' },
+  { id: 'linked', label: 'Linked' },
+  { id: 'unlinked', label: 'Unlinked' },
+];
+
 function extractErrText(json, fallback) {
   if (!json) return fallback;
   if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
@@ -86,6 +100,57 @@ function formatStatusLabel(status) {
   if (!status) return 'Unknown';
   const key = String(status).toLowerCase();
   return STATUS_LABELS[key] || key.replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+const SCANNER_BAUD_PREF_KEY = 'commander_id_scanner_baud';
+
+function readSavedBaudRate() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return DEFAULT_BAUD_RATE;
+    return normalizeBaudRate(window.localStorage.getItem(SCANNER_BAUD_PREF_KEY), DEFAULT_BAUD_RATE);
+  } catch (_err) {
+    return DEFAULT_BAUD_RATE;
+  }
+}
+
+function normalizeIdToken(value) {
+  return String(value || '').replace(/[\s-]+/g, '').toUpperCase();
+}
+
+function normalizeNameToken(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function findMatchingMemberByIdFields(candidates, fields) {
+  if (!Array.isArray(candidates) || !candidates.length || !fields) return null;
+  const targetId = normalizeIdToken(fields.id_number);
+  if (targetId) {
+    const byId = candidates.find((m) => normalizeIdToken(m.id_number) === targetId);
+    if (byId) return byId;
+  }
+  const targetFirst = normalizeNameToken(fields.first_name);
+  const targetLast = normalizeNameToken(fields.last_name);
+  if (!targetFirst || !targetLast) return null;
+  const nameMatches = candidates.filter(
+    (m) => normalizeNameToken(m.first_name) === targetFirst && normalizeNameToken(m.last_name) === targetLast
+  );
+  if (!nameMatches.length) return null;
+
+  const targetDob = String(fields.date_of_birth || '').slice(0, 10);
+  if (targetDob) {
+    const byDob = nameMatches.find((m) => String(m.date_of_birth || '').slice(0, 10) === targetDob);
+    if (byDob) return byDob;
+  }
+
+  if (nameMatches.length === 1) {
+    const only = nameMatches[0];
+    const rowId = normalizeIdToken(only.id_number);
+    const rowDob = String(only.date_of_birth || '').slice(0, 10);
+    if (targetId && rowId && rowId !== targetId) return null;
+    if (targetDob && rowDob && rowDob !== targetDob) return null;
+    return only;
+  }
+  return null;
 }
 
 function formatTierLabel(tier) {
@@ -114,6 +179,7 @@ export default function MembersPage() {
   const [searchInput, setSearchInput] = useState('');
   const [testData, setTestData] = useState('all');
   const [quickFilter, setQuickFilter] = useState('all');
+  const [linkedFilter, setLinkedFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('');
   const [tierFilter, setTierFilter] = useState('');
   const [sortBy, setSortBy] = useState('created_at');
@@ -126,11 +192,24 @@ export default function MembersPage() {
 
   // Actions / UI state
   const [showAddModal, setShowAddModal] = useState(false);
+  const [pendingScannedId, setPendingScannedId] = useState(null);
+  const [openAddWithScanner, setOpenAddWithScanner] = useState(false);
   const [showScanModal, setShowScanModal] = useState(false);
   const [selectedMember, setSelectedMember] = useState(null);
   const [exporting, setExporting] = useState(false);
   const [wedgeScanning, setWedgeScanning] = useState(false);
   const [toast, setToast] = useState(null);
+  const [serialSupported, setSerialSupported] = useState(false);
+  const [serialState, setSerialState] = useState({
+    status: 'disconnected',
+    deviceLabel: '',
+    baudRate: DEFAULT_BAUD_RATE,
+  });
+  const serialScannerRef = useRef(null);
+  const showAddModalRef = useRef(false);
+  const idLookupBusyRef = useRef(false);
+
+  useEffect(() => { showAddModalRef.current = showAddModal; }, [showAddModal]);
 
   useEffect(() => { busEmit.sessionStart('commander-members'); }, []);
 
@@ -158,6 +237,7 @@ export default function MembersPage() {
           setSearch(view.searchInput);
           setSearchInput(view.searchInput);
           setQuickFilter(view.quickFilter);
+          setLinkedFilter(view.linkedFilter || 'all');
           setStatusFilter(view.statusFilter);
           setTierFilter(view.tierFilter);
           setTestData(view.testData);
@@ -181,13 +261,13 @@ export default function MembersPage() {
     const remember = () => {
       previousDirectoryView = {
         key: entryKey.current, staffId: staff.id || staff.user_id, venueId: staff.venue_id,
-        searchInput, quickFilter, statusFilter, tierFilter, testData,
+        searchInput, quickFilter, linkedFilter, statusFilter, tierFilter, testData,
         sortBy, sortDir, showFilters, page, scrollY: window.scrollY,
       };
     };
     router.events.on('routeChangeStart', remember);
     return () => router.events.off('routeChangeStart', remember);
-  }, [router.events, staff, searchInput, quickFilter, statusFilter, tierFilter, testData, sortBy, sortDir, showFilters, page]);
+  }, [router.events, staff, searchInput, quickFilter, linkedFilter, statusFilter, tierFilter, testData, sortBy, sortDir, showFilters, page]);
 
   const buildMembersParams = useCallback((override = {}) => {
     const params = new URLSearchParams({
@@ -212,9 +292,10 @@ export default function MembersPage() {
     // Explicit dropdown overrides
     if (statusFilter) params.set('status', statusFilter);
     if (tierFilter) params.set('tier', tierFilter);
+    if (linkedFilter === 'linked' || linkedFilter === 'unlinked') params.set('linked', linkedFilter);
 
     return params;
-  }, [venueId, page, sortBy, sortDir, search, testData, quickFilter, statusFilter, tierFilter]);
+  }, [venueId, page, sortBy, sortDir, search, testData, quickFilter, linkedFilter, statusFilter, tierFilter]);
 
   const membersKey = venueId ? `/api/commander/members?${buildMembersParams().toString()}` : null;
 
@@ -274,6 +355,12 @@ export default function MembersPage() {
     setPage(1);
   }, [debouncedSearchInput, searchInput, search]);
 
+  const openMemberProfile = useCallback((m) => {
+    if (!m?.id) return;
+    if (typeof window !== 'undefined' && window.getSelection?.()?.toString().trim()) return;
+    router.push(`/commander/members/${m.id}`);
+  }, [router]);
+
   // Open MemberDetailPanel with fresh full record (ensures DOB / ID / Notes are present)
   const openMemberDetail = useCallback(async (m, trigger) => {
     if (!m) return;
@@ -299,11 +386,127 @@ export default function MembersPage() {
     }
   };
 
+  // Handle an AAMVA driver's license / state ID scan arriving on the Members page:
+  // open an existing member's profile if matched, or launch Add Member pre-filled.
+  const handleScannedIdRecord = useCallback(async (rawValue, diag) => {
+    if (!looksLikeAamva(rawValue)) {
+      const info = diag || diagnoseRawScanPayload(rawValue);
+      setToast({
+        type: 'error',
+        text: info.suggestion || 'Scanner Data Received But Not Recognized As An ID. Check Baud Rate Or Try Again.',
+      });
+      return false;
+    }
+    const record = parseAamva(rawValue);
+    if (!record.ok || !record.fields || !Object.keys(record.fields).length) {
+      setToast({ type: 'error', text: 'That Scan Could Not Be Read As An ID.' });
+      return false;
+    }
+    if (idLookupBusyRef.current) return false;
+    idLookupBusyRef.current = true;
+    try {
+      const lookupTerm = record.fields.last_name || record.fields.first_name || '';
+      if (venueId && lookupTerm) {
+        try {
+          const params = new URLSearchParams({
+            venue_id: String(venueId),
+            search: lookupTerm,
+            limit: '50',
+          });
+          const res = await commanderFetch(`/api/commander/members?${params.toString()}`);
+          const json = await readJson(res);
+          if (res.ok && json?.success) {
+            const rows = asArray(apiData(json).members);
+            const match = findMatchingMemberByIdFields(rows, record.fields);
+            if (match) {
+              setShowScanModal(false);
+              setToast({
+                type: 'success',
+                text: `Found Member: ${match.first_name || ''} ${match.last_name || ''}`.trim(),
+              });
+              openMemberDetail(match);
+              return true;
+            }
+          }
+        } catch {
+          // Fall through to Add Member pre-fill if lookup fails transiently
+        }
+      }
+
+      setSelectedMember(null);
+      setShowScanModal(false);
+      setOpenAddWithScanner(false);
+      setPendingScannedId({ fields: record.fields, meta: record.meta || {}, source: 'scanner' });
+      setShowAddModal(true);
+      const scannedName = `${record.fields.first_name || ''} ${record.fields.last_name || ''}`.trim();
+      setToast({
+        type: 'success',
+        text: scannedName ? `New ID Scanned: ${scannedName}` : 'New ID Scanned - Review Member Details',
+      });
+      return true;
+    } finally {
+      idLookupBusyRef.current = false;
+    }
+  }, [venueId, openMemberDetail]);
+
+  // Shared tab-wide Web Serial scanner session (priority 1; AddMemberModal takes priority 10).
+  useEffect(() => {
+    const supported = isWebSerialSupported();
+    setSerialSupported(supported);
+    if (!staff || !supported) return undefined;
+
+    const scanner = getSharedSerialScanner();
+    serialScannerRef.current = scanner;
+    const unsubscribe = scanner.subscribe({
+      priority: 1,
+      onPayload: (payload, diag) => {
+        handleScannedIdRecord(payload, diag);
+      },
+      onStatusChange: (next) => {
+        setSerialState(next);
+      },
+      onError: (msg) => {
+        if (msg && !showAddModalRef.current) {
+          setToast({ type: 'error', text: msg });
+        }
+      },
+    });
+    scanner.reconnectAuthorized({ baudRate: readSavedBaudRate() }).catch(() => {});
+
+    return () => {
+      unsubscribe();
+      serialScannerRef.current = null;
+    };
+  }, [staff, handleScannedIdRecord]);
+
+  const handleToolbarScannerClick = useCallback(async () => {
+    if (!serialSupported || serialState.status === 'connected') {
+      setPendingScannedId(null);
+      setOpenAddWithScanner(true);
+      setShowAddModal(true);
+      return;
+    }
+    const scanner = serialScannerRef.current || getSharedSerialScanner();
+    serialScannerRef.current = scanner;
+    const result = await scanner.connect({ baudRate: readSavedBaudRate() });
+    if (result?.ok) {
+      const label = result.state?.deviceLabel || 'USB ID Scanner';
+      setToast({ type: 'success', text: `Connected: ${label} - Ready To Scan IDs` });
+    }
+  }, [serialSupported, serialState.status]);
+
   // USB Barcode / QR Wedge auto-scan directly in the search input
   const handleSearchKeyDown = async (e) => {
     if (e.key !== 'Enter') return;
     const raw = searchInput.trim();
     if (!raw) return;
+    if (looksLikeAamva(raw)) {
+      e.preventDefault();
+      setSearchInput('');
+      setSearch('');
+      await handleScannedIdRecord(raw);
+      return;
+    }
     const looksLikeScan = /^CMD-/i.test(raw) || /\/check-in\//i.test(raw);
     if (!looksLikeScan || !venueId) return;
 
@@ -499,7 +702,7 @@ export default function MembersPage() {
 
         {!staff ? (
           <div style={{ minHeight: '80vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#040D18' }}>
-            <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+            <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
           </div>
         ) : (
           <div className="cmd-members min-h-screen bg-[#040D18]">
@@ -529,6 +732,26 @@ export default function MembersPage() {
                 </SatinButton>
                 <SatinButton
                   variant="secondary"
+                  pressed={serialState.status === 'connected'}
+                  disabled={serialState.status === 'connecting'}
+                  onClick={handleToolbarScannerClick}
+                  aria-label={serialState.status === 'connected' ? 'ID Scanner Connected' : 'Connect USB ID Scanner'}
+                  title={serialState.status === 'connected'
+                    ? `${serialState.deviceLabel} Connected (${serialState.baudRate} Baud) - Click For Scanner Controls`
+                    : 'Connect A USB ID Scanner (E-Seek / COM)'}
+                  className="gap-1.5 px-3 py-2 text-sm font-medium"
+                >
+                  {serialState.status === 'connecting'
+                    ? <Loader2 className="w-4 h-4 animate-spin" />
+                    : <Usb className="w-4 h-4" />}
+                  {serialState.status === 'connected'
+                    ? 'Scanner Ready'
+                    : serialState.status === 'connecting'
+                      ? 'Connecting...'
+                      : 'ID Scanner'}
+                </SatinButton>
+                <SatinButton
+                  variant="secondary"
                   onClick={() => setShowScanModal(true)}
                   className="gap-1.5 px-3 py-2 text-sm font-medium"
                 >
@@ -536,7 +759,11 @@ export default function MembersPage() {
                 </SatinButton>
                 <SatinButton
                   variant="primary"
-                  onClick={() => setShowAddModal(true)}
+                  onClick={() => {
+                    setPendingScannedId(null);
+                    setOpenAddWithScanner(false);
+                    setShowAddModal(true);
+                  }}
                   className="gap-1.5 px-4 py-2 text-sm font-medium"
                 >
                   <UserPlus className="w-4 h-4" /> Add Member
@@ -549,7 +776,7 @@ export default function MembersPage() {
               <div className="flex items-center gap-3">
                 <div className="flex-1 relative">
                   {wedgeScanning
-                    ? <Loader2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#86DAFF] animate-spin" />
+                    ? <Loader2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#F2F7FF] animate-spin" />
                     : <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9FB3C8]" />}
                   <input
                     type="text"
@@ -557,7 +784,7 @@ export default function MembersPage() {
                     onChange={(e) => setSearchInput(e.target.value)}
                     onKeyDown={handleSearchKeyDown}
                     placeholder="Search By Name, Number, Phone, Email, Or Scan QR Code..."
-                    className="w-full pl-10 pr-4 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none placeholder-[#9FB3C8]"
+                    className="w-full pl-10 pr-4 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none placeholder-[#9FB3C8]"
                   />
                 </div>
                 <SatinButton
@@ -596,6 +823,31 @@ export default function MembersPage() {
                 })}
               </div>
 
+              {/* Account Link Filter Chips */}
+              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Account Link Filters">
+                <span className="text-xs font-semibold text-[#9FB3C8] flex items-center gap-1 mr-1">
+                  <Link2 className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+                  Player Account:
+                </span>
+                {LINKED_CHIPS.map((chip) => {
+                  const active = linkedFilter === chip.id;
+                  return (
+                    <SatinChip
+                      key={`link-${chip.id}`}
+                      onClick={() => {
+                        setPage(1);
+                        setLinkedFilter(chip.id);
+                      }}
+                      selected={active}
+                      className="rounded-full px-3 py-1.5 text-xs font-semibold min-h-[44px]"
+                    >
+                      {active && <Check aria-hidden="true" className="inline-block w-3 h-3 mr-1" />}
+                      {chip.label}
+                    </SatinChip>
+                  );
+                })}
+              </div>
+
               {/* Advanced Filter Dropdowns */}
               {showFilters && (
                 <div className="flex flex-wrap items-center gap-3">
@@ -625,10 +877,10 @@ export default function MembersPage() {
                     <option value="yearly">Yearly</option>
                     <option value="vip">Legacy VIP Access</option>
                   </select>
-                  {(statusFilter || tierFilter || quickFilter !== 'all') && (
+                  {(statusFilter || tierFilter || quickFilter !== 'all' || linkedFilter !== 'all') && (
                     <SatinButton
                       variant="ghost"
-                      onClick={() => { setStatusFilter(''); setTierFilter(''); setQuickFilter('all'); setPage(1); }}
+                      onClick={() => { setStatusFilter(''); setTierFilter(''); setQuickFilter('all'); setLinkedFilter('all'); setPage(1); }}
                       className="px-3 py-2 text-sm font-medium"
                     >
                       Clear Filters
@@ -642,7 +894,7 @@ export default function MembersPage() {
             <div className="max-w-6xl mx-auto px-4 pb-8">
               {loading ? (
                 <div className="text-center py-16">
-                  <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin mx-auto mb-2" />
+                  <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin mx-auto mb-2" />
                   <p className="text-sm text-[#BDD0E2]">Loading Members...</p>
                 </div>
               ) : membersData !== undefined && apiFailed(null, membersData) ? (
@@ -651,17 +903,21 @@ export default function MembersPage() {
                 <div className="text-center py-16 bg-[#0A1829] rounded-xl border border-[#445E77]">
                   <Users className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
                   <h3 className="text-lg font-medium text-[#F2F7FF] mb-1">
-                    {search || quickFilter !== 'all' || statusFilter || tierFilter ? 'No Members Found' : 'No Members Yet'}
+                    {search || quickFilter !== 'all' || linkedFilter !== 'all' || statusFilter || tierFilter ? 'No Members Found' : 'No Members Yet'}
                   </h3>
                   <p className="text-sm text-[#BDD0E2] mb-4">
-                    {search || quickFilter !== 'all' || statusFilter || tierFilter
+                    {search || quickFilter !== 'all' || linkedFilter !== 'all' || statusFilter || tierFilter
                       ? 'Try A Different Search Term Or Clear Your Filters'
                       : 'Add Your First Club Member To Get Started'}
                   </p>
-                  {!search && quickFilter === 'all' && !statusFilter && !tierFilter && (
+                  {!search && quickFilter === 'all' && linkedFilter === 'all' && !statusFilter && !tierFilter && (
                     <SatinButton
                       variant="primary"
-                      onClick={() => setShowAddModal(true)}
+                      onClick={() => {
+                        setPendingScannedId(null);
+                        setOpenAddWithScanner(false);
+                        setShowAddModal(true);
+                      }}
                       className="px-6 py-2.5 text-sm font-medium"
                     >
                       Add First Member
@@ -717,8 +973,13 @@ export default function MembersPage() {
                           const isBannedOrSuspended = m.membership_status === 'banned' || m.membership_status === 'suspended';
 
                           return (
-                            <tr key={m.id} className="border-b border-[#445E77] last:border-0 hover:bg-[#132A42]/30 transition-colors">
-                              <td className="px-4 py-3 cursor-pointer" onClick={event => openMemberDetail(m, event.currentTarget)}>
+                            <tr
+                              key={m.id}
+                              data-member-row={m.id}
+                              onClick={() => openMemberProfile(m)}
+                              className="border-b border-[#445E77] last:border-0 hover:bg-[#132A42]/30 transition-colors cursor-pointer"
+                            >
+                              <td className="px-4 py-3">
                                 <div className="flex items-center gap-3">
                                   <div className="w-9 h-9 bg-[#132A42] rounded-full flex items-center justify-center flex-shrink-0 overflow-hidden">
                                     {m.photo_url
@@ -730,83 +991,63 @@ export default function MembersPage() {
                                       <span>{m.first_name} {m.last_name}</span>
                                       {isBannedOrSuspended && <ShieldAlert className="w-3.5 h-3.5 text-[#EF4444]" />}
                                     </div>
-                                    <div className="text-xs font-mono text-[#86DAFF]">{m.member_number}</div>
+                                    <div className="text-xs font-mono text-[#F2F7FF] flex items-center gap-1.5 mt-0.5">
+                                      <span>{m.member_number}</span>
+                                      <span
+                                        data-testid="member-link-badge"
+                                        className={`font-sans text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                                          m.user_id
+                                            ? 'bg-[#1054AE]/30 text-[#F2F7FF] border border-[#1054AE]/60'
+                                            : 'bg-[#132A42] text-[#9FB3C8] border border-[#445E77]'
+                                        }`}
+                                      >
+                                        {m.user_id ? 'Linked' : 'Unlinked'}
+                                      </span>
+                                    </div>
                                   </div>
                                 </div>
                               </td>
-                              {/* Membership tier - click to go to cashier membership */}
+                              {/* Membership tier */}
                               <td className="px-4 py-3">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    router.push(`/commander/cashier?action=membership&member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
-                                  }}
-                                  className="group flex items-center gap-1.5 hover:opacity-80 transition-opacity"
-                                  title="Click To Update Membership"
-                                >
+                                <div className="inline-flex items-center gap-1.5">
                                   <span
                                     className="text-xs px-2 py-0.5 rounded-full font-medium"
-                                    style={{ backgroundColor: `${tierColor}20`, color: tierColor }}
+                                    style={{ backgroundColor: tierColor === '#1054AE' ? '#1054AE' : `${tierColor}20`, color: tierColor === '#1054AE' ? '#FFFFFF' : tierColor }}
                                   >
                                     {formatTierLabel(m.membership_tier)}
                                   </span>
                                   <span
                                     className="text-xs px-1.5 py-0.5 rounded-full font-medium"
-                                    style={{ backgroundColor: `${statusColor}20`, color: statusColor }}
+                                    style={{ backgroundColor: statusColor === '#1054AE' ? '#1054AE' : `${statusColor}20`, color: statusColor === '#1054AE' ? '#FFFFFF' : statusColor }}
                                   >
                                     {formatStatusLabel(m.membership_status)}
                                   </span>
-                                  <CreditCard className="w-3 h-3 text-[#9FB3C8] opacity-0 group-hover:opacity-100 transition-opacity" />
-                                </button>
+                                </div>
                               </td>
                               {/* Expires */}
                               <td className="px-4 py-3">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    router.push(`/commander/cashier?action=membership&member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
-                                  }}
-                                  className="text-sm hover:underline transition-colors"
+                                <span
+                                  className="text-sm"
                                   style={{ color: isExpired ? '#EF4444' : '#BDD0E2' }}
-                                  title="Click To Renew Membership"
                                 >
                                   {expiresStr}
-                                </button>
+                                </span>
                               </td>
-                              {/* Time Balance - click to add time */}
+                              {/* Time Balance */}
                               <td className="px-4 py-3">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    router.push(`/commander/cashier?action=addtime&member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
-                                  }}
-                                  className="flex items-center gap-1.5 group hover:opacity-80 transition-opacity"
-                                  title="Click To Add Time"
-                                >
-                                  <Clock className="w-3.5 h-3.5 text-[#3B82F6]" />
-                                  <span className={`text-sm font-semibold ${timeMin > 0 ? 'text-[#3B82F6]' : 'text-[#9FB3C8]'}`}>{timeStr}</span>
-                                  <span className="text-[10px] text-[#9FB3C8] opacity-0 group-hover:opacity-100 transition-opacity">+ Add</span>
-                                </button>
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0D2136] border border-[#445E77]/70">
+                                  <Clock className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+                                  <span className={`text-sm font-semibold ${timeMin > 0 ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'}`}>{timeStr}</span>
+                                </span>
                               </td>
-                              {/* Comp Balance - click to open Comps */}
+                              {/* Comp Balance */}
                               <td className="px-4 py-3">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    router.push(`/commander/comps?member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
-                                  }}
-                                  className="flex items-center gap-1.5 hover:opacity-80 transition-opacity"
-                                  title="Click To Manage Comps"
-                                >
-                                  <DollarSign className="w-3.5 h-3.5 text-[#5AA9FF]" />
-                                  <span className={`text-sm font-semibold ${compBal > 0 ? 'text-[#5AA9FF]' : 'text-[#9FB3C8]'}`}>
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0D2136] border border-[#445E77]/70">
+                                  <DollarSign className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+                                  <span className={`text-sm font-semibold ${compBal > 0 ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'}`}>
                                     ${Number(compBal).toFixed(2)}
                                   </span>
-                                </button>
+                                </span>
                               </td>
                               {/* Full Profile Link */}
                               <td className="px-4 py-3 text-right">
@@ -815,9 +1056,9 @@ export default function MembersPage() {
                                   size="sm"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    router.push(`/commander/members/${m.id}`);
+                                    openMemberProfile(m);
                                   }}
-                                  className="gap-1 px-2.5 py-1.5 text-[#86DAFF] text-xs font-medium"
+                                  className="gap-1 px-2.5 py-1.5 text-[#F2F7FF] text-xs font-medium"
                                 >
                                   Full Profile <ExternalLink className="w-3 h-3" />
                                 </SatinButton>
@@ -847,9 +1088,14 @@ export default function MembersPage() {
                       const tierColor = TIER_COLORS[m.membership_tier] || '#BDD0E2';
 
                       return (
-                        <div key={m.id} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 hover:bg-[#132A42]/30 transition-colors">
+                        <div
+                          key={m.id}
+                          data-member-card={m.id}
+                          onClick={() => openMemberProfile(m)}
+                          className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 hover:bg-[#132A42]/30 transition-colors cursor-pointer"
+                        >
                           <div className="cmd-member-identity">
-                            <button type="button" onClick={event => openMemberDetail(m, event.currentTarget)} className="flex items-center gap-3 flex-1 min-w-0 text-left">
+                            <div className="flex items-center gap-3 flex-1 min-w-0 text-left">
                               <div className="cmd-member-avatar w-10 h-10 bg-[#132A42] rounded-full flex items-center justify-center flex-shrink-0 overflow-hidden">
                                 {m.photo_url
                                   ? <Image src={m.photo_url} alt="" width={40} height={40} className="w-10 h-10 rounded-full object-cover" />
@@ -860,24 +1106,37 @@ export default function MembersPage() {
                                 <div className="flex flex-wrap items-center gap-1 mt-0.5">
                                   <span
                                     className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
-                                    style={{ backgroundColor: `${tierColor}20`, color: tierColor }}
+                                    style={{ backgroundColor: tierColor === '#1054AE' ? '#1054AE' : `${tierColor}20`, color: tierColor === '#1054AE' ? '#FFFFFF' : tierColor }}
                                   >
                                     {formatTierLabel(m.membership_tier)}
                                   </span>
                                   <span
                                     className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
-                                    style={{ backgroundColor: `${statusColor}20`, color: statusColor }}
+                                    style={{ backgroundColor: statusColor === '#1054AE' ? '#1054AE' : `${statusColor}20`, color: statusColor === '#1054AE' ? '#FFFFFF' : statusColor }}
                                   >
                                     {formatStatusLabel(m.membership_status)}
                                   </span>
+                                  <span
+                                    data-testid="member-link-badge"
+                                    className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${
+                                      m.user_id
+                                        ? 'bg-[#1054AE]/20 text-[#F2F7FF] border border-[#1054AE]/40'
+                                        : 'bg-[#132A42] text-[#9FB3C8] border border-[#445E77]'
+                                    }`}
+                                  >
+                                    {m.user_id ? 'Linked' : 'Unlinked'}
+                                  </span>
                                 </div>
                               </div>
-                            </button>
+                            </div>
                             <SatinButton
                               variant="secondary"
                               size="sm"
-                              onClick={() => router.push(`/commander/members/${m.id}`)}
-                              className="gap-1 px-2.5 py-1.5 text-[#86DAFF] text-xs font-medium"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openMemberProfile(m);
+                              }}
+                              className="gap-1 px-2.5 py-1.5 text-[#F2F7FF] text-xs font-medium"
                               aria-label={`Full Profile For ${memberName}`}
                             >
                               Full Profile <ChevronDown className="w-3.5 h-3.5 -rotate-90" />
@@ -885,34 +1144,22 @@ export default function MembersPage() {
                           </div>
 
                           <div className="cmd-member-balances">
-                            <SatinButton
-                              variant="ghost"
-                              onClick={() => router.push(`/commander/cashier?action=membership&member=${encodeURIComponent(memberName)}&member_id=${m.id}`)}
-                              className="block min-h-0 p-2 text-center"
-                            >
-                              <div className="text-[10px] text-[#9FB3C8] mb-0.5">Expires</div>
-                              <div className={`text-xs font-bold ${isExpired ? 'text-[#EF4444]' : 'text-[#BDD0E2]'}`}>{expiresStr}</div>
-                            </SatinButton>
-                            <SatinButton
-                              variant="ghost"
-                              onClick={() => router.push(`/commander/cashier?action=addtime&member=${encodeURIComponent(memberName)}&member_id=${m.id}`)}
-                              className="block min-h-0 p-2 text-center"
-                            >
-                              <div className="text-[10px] text-[#9FB3C8] mb-0.5">Time</div>
-                              <div className={`text-xs font-bold flex items-center justify-center gap-1 ${timeMin > 0 ? 'text-[#3B82F6]' : 'text-[#9FB3C8]'}`}>
-                                <Clock className="w-3 h-3" />{timeStr}
+                            <div className="rounded-lg border border-[#445E77]/70 bg-[#0D2136]/70 p-2 text-center">
+                              <div className="text-[10px] text-[#BDD0E2] mb-0.5">Expires</div>
+                              <div className={`text-xs font-bold ${isExpired ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`}>{expiresStr}</div>
+                            </div>
+                            <div className="rounded-lg border border-[#445E77]/70 bg-[#0D2136]/70 p-2 text-center">
+                              <div className="text-[10px] text-[#BDD0E2] mb-0.5">Time</div>
+                              <div className={`text-xs font-bold flex items-center justify-center gap-1 ${timeMin > 0 ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'}`}>
+                                <Clock className="w-3 h-3" aria-hidden="true" />{timeStr}
                               </div>
-                            </SatinButton>
-                            <SatinButton
-                              variant="ghost"
-                              onClick={() => router.push(`/commander/comps?member=${encodeURIComponent(memberName)}&member_id=${m.id}`)}
-                              className="block min-h-0 p-2 text-center"
-                            >
-                              <div className="text-[10px] text-[#9FB3C8] mb-0.5">Comps</div>
-                              <div className={`text-xs font-bold flex items-center justify-center gap-0.5 ${compBal > 0 ? 'text-[#5AA9FF]' : 'text-[#9FB3C8]'}`}>
-                                <DollarSign className="w-3 h-3" />{Number(compBal).toFixed(2)}
+                            </div>
+                            <div className="rounded-lg border border-[#445E77]/70 bg-[#0D2136]/70 p-2 text-center">
+                              <div className="text-[10px] text-[#BDD0E2] mb-0.5">Comps</div>
+                              <div className={`text-xs font-bold flex items-center justify-center gap-0.5 ${compBal > 0 ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'}`}>
+                                <DollarSign className="w-3 h-3" aria-hidden="true" />{Number(compBal).toFixed(2)}
                               </div>
-                            </SatinButton>
+                            </div>
                           </div>
                         </div>
                       );
@@ -933,12 +1180,20 @@ export default function MembersPage() {
         )}
 
         {/* Modals */}
-        <AddMemberModal
-          isOpen={showAddModal}
-          onClose={() => setShowAddModal(false)}
-          onSubmit={handleMemberCreated}
-          venueId={venueId}
-        />
+        {showAddModal && (
+          <AddMemberModal
+            isOpen={showAddModal}
+            onClose={() => {
+              setShowAddModal(false);
+              setPendingScannedId(null);
+              setOpenAddWithScanner(false);
+            }}
+            onSubmit={handleMemberCreated}
+            venueId={venueId}
+            initialIdData={pendingScannedId}
+            initialOpenScanner={openAddWithScanner}
+          />
+        )}
         <ScanMemberModal
           isOpen={showScanModal}
           onClose={() => setShowScanModal(false)}
@@ -962,7 +1217,7 @@ export default function MembersPage() {
           <div
             role="status"
             className="fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl text-white text-sm font-semibold shadow-2xl flex items-center gap-2 max-w-sm"
-            style={{ background: toast.type === 'success' ? '#5AA9FF' : '#EF4444' }}
+            style={{ background: toast.type === 'success' ? '#1054AE' : '#EF4444' }}
           >
             {toast.type === 'success' ? <Check className="w-4 h-4 flex-shrink-0" /> : <AlertCircle className="w-4 h-4 flex-shrink-0" />}
             <span>{toast.text}</span>
@@ -977,13 +1232,13 @@ export default function MembersPage() {
             display: flex; flex-wrap: wrap;
             align-items: center; gap: .5rem; margin-bottom: .75rem;
           }
-          .cmd-member-identity button:first-child { flex: 1 1 7rem; }
+          .cmd-member-identity > :first-child { flex: 1 1 7rem; }
           .cmd-member-identity button { min-height: 44px; }
           .cmd-member-balances {
             display: grid; grid-template-columns: repeat(auto-fit, minmax(min(5.5rem, 100%), 1fr));
             gap: .5rem; overflow-wrap: anywhere;
           }
-          .cmd-member-balances button { min-width: 0; }
+          .cmd-member-balances > * { min-width: 0; }
           .cmd-members [aria-label="Quick Member Filters"] button:active {
             transform: translateY(1px);
             box-shadow: inset 0 2px 4px #020912;

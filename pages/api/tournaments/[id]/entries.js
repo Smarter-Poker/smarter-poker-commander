@@ -16,7 +16,8 @@ import { claimOpenSeat, promoteNextAlternate } from '../../../../src/lib/command
 import { seatConflictResponse, isUniqueViolation, conflictError } from '../../../../src/lib/commander/dbErrors';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { businessDayStartISO } from '../../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
+import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../../src/lib/commander/selfExclusionGuard';
 import { displayPlayLevelNumber } from '../../../../src/lib/parseBlindStructure';
 import { isPreStart, refundTournamentMoney, findTournamentRefundRows } from '../../../../src/lib/commander/tournamentRefunds';
 import { resolveApprovingStaff, refuseWithoutDualCustody } from '../../../../src/lib/commander/dualCustody';
@@ -308,40 +309,58 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
     // 2026-08-20 responsible-gaming parity: the staff register route checked
     // self-exclusions and daily spending limits, but this self-registration
     // path did not, so a self-excluded player could register from the hub.
-    if (effectivePlayerId) {
-      const [exclusionResult, limitsResult] = await Promise.all([
-        getSupabase()
-          .from('commander_self_exclusions')
-          .select('id, exclusion_type, expires_at')
-          .eq('player_id', effectivePlayerId)
-          .or(`venue_id.eq.${tournament.venue_id},scope.eq.network`)
-          .is('lifted_at', null)
-          .or('expires_at.is.null,expires_at.gt.now()')
-          .limit(1)
-          .maybeSingle(),
-        getSupabase()
-          .from('commander_spending_limits')
-          .select('daily_limit')
-          .eq('player_id', effectivePlayerId)
-          .maybeSingle()
+    // 2026-12-12 (R6-2): use checkPlayerSelfExclusion (avoiding broken PostgREST
+    // `.gt.now()` syntax) and fail closed (503) if either exclusion or spending
+    // limit verification is unavailable.
+    const requestedMemberId = req.body?.member_id || null;
+    if (effectivePlayerId || requestedMemberId || player_phone) {
+      const [exclusionVerdict, limitsResult] = await Promise.all([
+        checkPlayerSelfExclusion(getSupabase(), {
+          venueId: tournament.venue_id,
+          playerId: effectivePlayerId || null,
+          memberId: requestedMemberId,
+          playerPhone: player_phone || null,
+        }),
+        effectivePlayerId
+          ? getSupabase()
+              .from('commander_spending_limits')
+              .select('daily_limit')
+              .eq('player_id', effectivePlayerId)
+              .maybeSingle()
+          : Promise.resolve({ data: null, error: null })
       ]);
-      if (exclusionResult.data) {
+      if (exclusionVerdict.excluded) {
         return res.status(403).json({
           success: false,
           error: {
             code: 'SELF_EXCLUDED',
             message: 'You Have An Active Self-Exclusion And Cannot Register At This Time.',
-            exclusion_type: exclusionResult.data.exclusion_type,
-            expires_at: exclusionResult.data.expires_at
+            exclusion_type: exclusionVerdict.exclusion_type,
+            expires_at: exclusionVerdict.expires_at
           }
         });
       }
-      const dailyLimit = limitsResult.data?.daily_limit;
-      if (dailyLimit) {
-        // Responsible gaming: "today" is the venue's business day from its local
-        // midnight. The UTC date dropped everything spent before 6 PM Central
-        // from the total after 6 PM, so the daily limit could be exceeded.
-        const today = businessDayStartISO(new Date(), await fetchVenueTimeZone(getSupabase(), tournament.venue_id));
+      if (exclusionVerdict.unavailable || limitsResult?.error) {
+        console.error('[entries.js] responsible gaming check unavailable', {
+          tournamentId,
+          player_id: effectivePlayerId,
+          exclusionUnavailable: Boolean(exclusionVerdict.unavailable),
+          limitsError: limitsResult?.error?.message || null,
+        });
+        return res.status(503).json({
+          success: false,
+          error: {
+            code: 'EXCLUSION_CHECK_UNAVAILABLE',
+            message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+          }
+        });
+      }
+      const dailyLimit = limitsResult?.data?.daily_limit;
+      if (dailyLimit && effectivePlayerId) {
+        // Responsible gaming: "today" is the venue's business day honoring
+        // both the venue's timezone and configured rollover hour.
+        const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), tournament.venue_id);
+        const today = businessDayStartISO(new Date(), timeZone, rolloverHour);
         const { data: todayEntries, error: todayEntriesErr } = await getSupabase()
           .from('commander_tournament_entries')
           .select('total_invested')

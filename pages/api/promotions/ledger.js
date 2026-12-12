@@ -80,9 +80,9 @@ export default async function handler(req, res) {
         (r) => ({ data: sortKeys ? sortRows(r.rows, sortKeys) : r.rows, truncated: r.truncated, error: null }),
         (error) => ({ data: null, truncated: false, error })
       );
-    const awardCols = 'id, promotion_id, player_id, player_name, award_type, prize_value, prize_description, status, approved_by, approved_at, paid_at, created_at, metadata, notes';
+    const awardCols = 'id, promotion_id, player_id, player_name, award_type, prize_value, prize_description, status, approved_by, approved_at, paid_at, created_at, metadata, game_details, notes';
     const progressiveCols = 'id, pool_key, entry_type, amount_cents, balance_after_cents, notes, created_by, created_at';
-    const [awardsCreated, awardsPaid, awardsTouched, payoutsMade, payoutsVoided, hands, jackpots, promos, settings, progressiveRead, firstProgressive] = await Promise.all([
+    const [awardsCreated, awardsPaid, awardsTouched, payoutsMade, payoutsVoided, hands, jackpots, promos, settings, progressiveRead, firstProgressive, taxEventsRead] = await Promise.all([
       paged(() => sb.from('commander_promotion_awards').select(awardCols).eq('venue_id', venueId).gte('created_at', startIso).lt('created_at', endIso)),
       paged(() => sb.from('commander_promotion_awards').select(awardCols).eq('venue_id', venueId).gte('paid_at', startIso).lt('paid_at', endIso)),
       // A void stamps metadata.updated_at; void rows recorded before the range are found here.
@@ -91,7 +91,7 @@ export default async function handler(req, res) {
         .eq('venue_id', venueId).like('idempotency_key', 'promo-payout:%').gte('created_at', startIso).lt('created_at', endIso)),
       paged(() => sb.from('commander_cash_transactions').select('id, amount, player_name, notes, idempotency_key, processed_by, created_at, voided_at, voided_by, void_reason, table_number')
         .eq('venue_id', venueId).like('idempotency_key', 'promo-payout:%').gte('voided_at', startIso).lt('voided_at', endIso)),
-      paged(() => sb.from('commander_high_hands').select('id, player_name, prize_amount, status, verified_by, updated_at, created_at')
+      paged(() => sb.from('commander_high_hands').select('id, player_name, prize_amount, status, verified_by, updated_at, created_at, notes')
         .eq('venue_id', venueId).eq('status', 'paid').gte('updated_at', startIso).lt('updated_at', endIso)),
       sb.from('commander_progressive_jackpots').select('id, name, current_amount, status').eq('venue_id', venueId).limit(500),
       sb.from('commander_promotions').select('id, name').eq('venue_id', venueId).limit(1000),
@@ -102,6 +102,11 @@ export default async function handler(req, res) {
         .like('pool_key', `${PROGRESSIVE_POOL_PREFIX}%`).gte('created_at', startIso).lt('created_at', endIso), [['created_at', 'desc']]),
       sb.from('commander_jackpot_ledger').select('created_at').eq('venue_id', toVenueIdInt(venueId))
         .like('pool_key', `${PROGRESSIVE_POOL_PREFIX}%`).order('created_at', { ascending: true }).limit(1),
+      paged(() => sb.from('commander_tax_events')
+        .select('id, event_type, event_date, gross_amount, net_amount, w2g_generated, notes, created_at')
+        .eq('venue_id', toVenueIdInt(venueId))
+        .gte('event_date', from)
+        .lte('event_date', to)),
     ]);
 
     const byId = (lists) => {
@@ -168,6 +173,7 @@ export default async function handler(req, res) {
       staffNames,
       promoNames: new Map(okOrMissing(promos).map((p) => [p.id, p.name])),
       progressiveEntries: okOrMissing(progressiveRead),
+      taxEvents: okOrMissing(taxEventsRead),
       itemizedSince: (() => {
         const first = okOrMissing(firstProgressive)[0];
         return first?.created_at ? businessDateKey(new Date(first.created_at), timeZone, rolloverHour) : today;
@@ -182,7 +188,7 @@ export default async function handler(req, res) {
         time_zone: timeZone,
         range: { start: startIso, end: endIso },
         ...built,
-        capped: [awardsCreated, awardsPaid, awardsTouched, payoutsMade, payoutsVoided, hands, progressiveRead].some((r) => r.truncated),
+        capped: [awardsCreated, awardsPaid, awardsTouched, payoutsMade, payoutsVoided, hands, progressiveRead, taxEventsRead].some((r) => r.truncated),
       },
     });
   } catch (err) {

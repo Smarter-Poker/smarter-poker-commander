@@ -59,7 +59,7 @@ export default function CloseoutChecklist({ venueId, refreshKey = 0, onBlockingC
           type="button"
           onClick={() => load()}
           disabled={loading}
-          className="min-h-11 px-3 rounded-lg border border-[#445E77] text-[#86DAFF] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+          className="min-h-11 px-3 rounded-lg border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
         >
           {loading ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="w-4 h-4" aria-hidden="true" />}
           Recheck
@@ -73,7 +73,7 @@ export default function CloseoutChecklist({ venueId, refreshKey = 0, onBlockingC
       )}
 
       {!error && !loading && (
-        <p className={`text-sm font-semibold ${blocking.length > 0 ? 'text-[#EF4444]' : 'text-[#5AA9FF]'}`} role="status">
+        <p className={`text-sm font-semibold ${blocking.length > 0 ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`} role="status">
           {blocking.length > 0
             ? `${blocking.length} Required ${blocking.length === 1 ? 'Item Stops' : 'Items Stop'} The Close`
             : open.length > 0 ? 'Nothing Stops The Close. Review The Open Items Below.' : 'Everything Is Clear'}
@@ -86,8 +86,8 @@ export default function CloseoutChecklist({ venueId, refreshKey = 0, onBlockingC
           const Icon = tone === 'ok' ? CheckCircle2 : tone === 'block' ? XCircle : Info;
           const box = tone === 'ok'
             ? 'bg-[#0A1829] border-[#445E77]'
-            : tone === 'block' ? 'bg-[#EF4444]/10 border-[#EF4444]/35' : 'bg-[#22D3EE]/10 border-[#22D3EE]/35';
-          const color = tone === 'ok' ? 'text-[#5AA9FF]' : tone === 'block' ? 'text-[#EF4444]' : 'text-[#22D3EE]';
+            : tone === 'block' ? 'bg-[#EF4444]/10 border-[#EF4444]/35' : 'bg-[#1054AE]/10 border-[#1054AE]/35';
+          const color = tone === 'ok' ? 'text-[#F2F7FF]' : tone === 'block' ? 'text-[#EF4444]' : 'text-[#F2F7FF]';
           return (
             <li key={item.key} className={`px-4 py-3 rounded-xl border ${box}`} data-checklist-item={item.key} data-blocking={item.blocking ? 'true' : 'false'}>
               <div className="flex items-center justify-between gap-3">
@@ -110,7 +110,7 @@ export default function CloseoutChecklist({ venueId, refreshKey = 0, onBlockingC
               {item.open && asArray(item.entries).length > 0 && (
                 <div className="mt-2 flex flex-wrap gap-2 pl-8">
                   {asArray(item.entries).map((entry, i) => (
-                    <Link key={`${item.key}-${i}`} href={entry.href} className="min-h-11 inline-flex items-center px-3 rounded-lg border border-[#445E77] text-[#86DAFF] text-xs font-semibold">
+                    <Link key={`${item.key}-${i}`} href={entry.href} className="min-h-11 inline-flex items-center px-3 rounded-lg border border-[#445E77] text-[#F2F7FF] text-xs font-semibold">
                       {entry.label}
                     </Link>
                   ))}

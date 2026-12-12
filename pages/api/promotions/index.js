@@ -17,10 +17,25 @@ import { recomputePromotionTotals } from '../../../src/lib/commander/promotionTo
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { annotateRunningNow, onlyRunningWindowed } from '../../../src/lib/commander/promotionSchedule';
 import { canDo, reasonFor } from '../../../src/lib/commander/promotionRoles';
-import { announceBigWin, readBigWinsEnabled, BIG_WIN_SETTING_PATH } from '../../../src/lib/commander/bigWinTakeover';
+import { announceBigWin, BIG_WIN_SETTING_PATH } from '../../../src/lib/commander/bigWinTakeover';
 import { setDeskKey } from '../../../src/lib/commander/deskCustomizationWrite';
 import { recordProgressiveEntry, combineWarnings, cageKeyNote } from '../../../src/lib/commander/progressiveJackpotLedger';
 import { toCents, fromCents } from '../../../src/lib/commander/dedicatedLedgerAdapter';
+import {
+  DUAL_CUSTODY_THRESHOLD_PATH,
+  BIG_WIN_PLAYER_ALERTS_PATH,
+  BACKUP_JACKPOT_MAP_PATH,
+  readPromoComplianceSettings,
+  beginPromoIdempotency,
+  refuseIneligiblePromoPlayer,
+  enforcePromoDualCustody,
+  validateFeltPhotoProof,
+  draftPromoW2gTaxEvent,
+  enqueuePromoPayoutSlip,
+  sendWinnerDigitalReceipt,
+  sendOptedInBigWinRoomAlerts,
+  executeProgressiveBackupAutoSeed,
+} from '../../../src/lib/commander/promotionCompliance';
 
 let _supabase = null;
 function getSupabase() {
@@ -82,8 +97,17 @@ async function readPromotionSettings(req, res, staff) {
   const venueId = req.query.venue_id || (staff && staff !== true ? staff.venue_id : null);
   if (!venueId) return res.status(400).json({ success: false, error: 'Venue ID Required' });
   if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Promotion Settings')) return undefined;
-  const tvBigWins = await readBigWinsEnabled(getSupabase(), venueId);
-  return res.status(200).json({ success: true, data: { tv_big_wins: tvBigWins } });
+  const { data: settingsRow, error } = await getSupabase()
+    .from('commander_venue_settings')
+    .select('desk_customization')
+    .eq('venue_id', venueId)
+    .maybeSingle();
+  if (error && !['42P01', 'PGRST205'].includes(String(error.code || ''))) {
+    console.warn('[promotions] settings read failed:', error.message || error);
+    return res.status(500).json({ success: false, error: 'Could Not Read Promotion Settings' });
+  }
+  const settings = readPromoComplianceSettings(settingsRow?.desk_customization);
+  return res.status(200).json({ success: true, data: settings });
 }
 
 async function savePromotionSettings(req, res, staff) {
@@ -94,23 +118,79 @@ async function savePromotionSettings(req, res, staff) {
   if (!canDo(staff, 'promotion.settings')) {
     return res.status(403).json({ success: false, code: 'FORBIDDEN', error: reasonFor('promotion.settings') });
   }
-  if (typeof body.tv_big_wins !== 'boolean') {
+
+  const hasTvBigWins = body.tv_big_wins !== undefined;
+  const hasDualThreshold = body.dual_custody_promo_threshold !== undefined;
+  const hasBigWinAlerts = body.big_win_player_alerts_enabled !== undefined;
+  const hasBackupMap = body.backup_jackpot_map !== undefined;
+
+  if (!hasTvBigWins && !hasDualThreshold && !hasBigWinAlerts && !hasBackupMap) {
     return res.status(400).json({ success: false, error: 'TV Big Wins Must Be On Or Off' });
   }
-  const { error } = await setDeskKey(getSupabase(), {
-    venueId,
-    path: BIG_WIN_SETTING_PATH,
-    value: body.tv_big_wins,
-    updatedBy: staff && staff !== true ? staff.id || null : null,
-  });
-  if (error) {
-    console.warn('[promotions] settings save failed:', error.message || error);
-    return res.status(500).json({ success: false, error: 'Could Not Save The Setting' });
+
+  const patches = [];
+  if (hasTvBigWins) {
+    if (typeof body.tv_big_wins !== 'boolean') {
+      return res.status(400).json({ success: false, error: 'TV Big Wins Must Be On Or Off' });
+    }
+    patches.push({ path: BIG_WIN_SETTING_PATH, value: body.tv_big_wins });
   }
+  if (hasDualThreshold) {
+    const t = Number(body.dual_custody_promo_threshold);
+    if (!Number.isFinite(t) || t < 0 || t > 1000000) {
+      return res.status(400).json({ success: false, error: 'Dual Custody Threshold Must Be Between $0 And $1,000,000' });
+    }
+    patches.push({ path: DUAL_CUSTODY_THRESHOLD_PATH, value: Math.round(t * 100) / 100 });
+  }
+  if (hasBigWinAlerts) {
+    if (typeof body.big_win_player_alerts_enabled !== 'boolean') {
+      return res.status(400).json({ success: false, error: 'Big-Win Player Alerts Must Be On Or Off' });
+    }
+    patches.push({ path: BIG_WIN_PLAYER_ALERTS_PATH, value: body.big_win_player_alerts_enabled });
+  }
+  if (hasBackupMap) {
+    if (!body.backup_jackpot_map || typeof body.backup_jackpot_map !== 'object' || Array.isArray(body.backup_jackpot_map)) {
+      return res.status(400).json({ success: false, error: 'Backup Jackpot Map Must Be An Object' });
+    }
+    const cleanMap = {};
+    for (const [mainId, backupId] of Object.entries(body.backup_jackpot_map)) {
+      const k = String(mainId || '').trim();
+      const v = String(backupId || '').trim();
+      if (k && v && k !== v) cleanMap[k] = v;
+    }
+    patches.push({ path: BACKUP_JACKPOT_MAP_PATH, value: cleanMap });
+  }
+
+  const updatedBy = staff && staff !== true ? staff.id || null : null;
+  for (const patch of patches) {
+    const { error } = await setDeskKey(getSupabase(), {
+      venueId,
+      path: patch.path,
+      value: patch.value,
+      updatedBy,
+    });
+    if (error) {
+      console.warn('[promotions] settings save failed:', error.message || error);
+      return res.status(500).json({ success: false, error: 'Could Not Save The Setting' });
+    }
+  }
+
+  const { data: freshRow, error: freshErr } = await getSupabase()
+    .from('commander_venue_settings')
+    .select('desk_customization')
+    .eq('venue_id', venueId)
+    .maybeSingle();
+  if (freshErr && !['42P01', 'PGRST205'].includes(String(freshErr.code || ''))) {
+    console.warn('[promotions] settings refresh warning:', freshErr.message || freshErr);
+  }
+  const savedSettings = readPromoComplianceSettings(freshRow?.desk_customization);
+  const message = patches.length === 1 && hasTvBigWins
+    ? (body.tv_big_wins ? 'Big Wins Will Show On The TVs' : 'Big Wins Will Not Show On The TVs')
+    : 'Promotion Settings Saved';
   return res.status(200).json({
     success: true,
-    data: { tv_big_wins: body.tv_big_wins },
-    message: body.tv_big_wins ? 'Big Wins Will Show On The TVs' : 'Big Wins Will Not Show On The TVs',
+    data: savedSettings,
+    message,
   });
 }
 
@@ -429,161 +509,362 @@ async function handleJackpotMutation(req, res, staff) {
 
     if (action === 'payout_jackpot') {
       const totalPayout = Number(body.payout_amount ?? existing.current_amount ?? 0);
-      if (!Number.isFinite(totalPayout) || totalPayout <= 0) {
-        return res.status(400).json({ success: false, error: 'Positive Payout Amount Required' });
-      }
-      // 2026-12-10 route audit (CMD-B). The payout was whatever the request
-      // named: a 2,000 pool could be paid out as 200,000, which wrote a
-      // 200,000 cage payout row and a paid award. A jackpot pays what is in
-      // its pool and no more.
-      const poolAmount = Number(existing.current_amount || 0);
-      if (totalPayout > poolAmount) {
-        return res.status(400).json({
-          success: false,
-          error: `Payout Cannot Exceed The Jackpot Pool ($${poolAmount.toLocaleString()})`,
-        });
-      }
-      const loserPct = Number(body.loser_pct ?? 50);
-      const winnerPct = Number(body.winner_pct ?? 25);
-      const tablePct = Number(body.table_pct ?? 25);
-      if (!Number.isFinite(loserPct) || !Number.isFinite(winnerPct) || !Number.isFinite(tablePct)
-          || loserPct < 0 || winnerPct < 0 || tablePct < 0
-          || Math.round(loserPct + winnerPct + tablePct) !== 100) {
-        return res.status(400).json({ success: false, error: 'Payout Split Percentages Must Total 100%' });
-      }
-      const tableSeats = Math.max(1, parseInt(body.table_seats, 10) || 6);
-      const resetAmount = Math.max(0, Number(body.reset_amount ?? existing.seed_amount ?? 0));
+      const idem = await beginPromoIdempotency(getSupabase(), req, res, {
+        venueId: existing.venue_id,
+        operation: 'promo.jackpot.payout',
+        intent: {
+          jackpot_id: String(jackpot_id),
+          payout_amount: Number.isFinite(totalPayout) ? totalPayout : null,
+          promotion_id: body.promotion_id || null,
+        },
+      });
+      if (idem.handled) return;
 
-      // Validate linked promotion_id belongs to this venue before updating jackpot
-      if (body.promotion_id) {
-        const { data: promoRow, error: promoErr } = await getSupabase()
-          .from('commander_promotions')
-          .select('id, venue_id')
-          .eq('id', body.promotion_id)
-          .maybeSingle();
-        if (promoErr) throw promoErr;
-        if (!promoRow) {
-          return res.status(404).json({ success: false, error: 'Linked Promotion Not Found' });
+      try {
+        if (!Number.isFinite(totalPayout) || totalPayout <= 0) {
+          await idem.fail();
+          return res.status(400).json({ success: false, error: 'Positive Payout Amount Required' });
         }
-        if (denyCrossVenue(res, staff, promoRow, 'Promotion')) return;
-      }
-
-      const loserShare = Math.round((totalPayout * loserPct) / 100);
-      const winnerShare = Math.round((totalPayout * winnerPct) / 100);
-      const tableShareTotal = Math.max(0, totalPayout - loserShare - winnerShare);
-      const perSeatShare = Math.floor(tableShareTotal / tableSeats);
-
-      const { data: updated, error } = await getSupabase()
-        .from('commander_progressive_jackpots')
-        .update({ current_amount: resetAmount })
-        .eq('id', jackpot_id)
-        .eq('venue_id', existing.venue_id)
-        // Only the pool that was just read is paid: two payouts sent together
-        // both passed the check above and both wrote a cage payout row. The
-        // second now matches no row and is refused (same guard as add_drop).
-        .eq('current_amount', existing.current_amount)
-        .select('*')
-        .maybeSingle();
-      if (error) throw error;
-      if (!updated) {
-        return res.status(409).json({ success: false, error: 'Jackpot Changed Concurrently - Please Retry' });
-      }
-
-      // Optionally record award under verified venue bad_beat promotion
-      if (body.promotion_id) {
-        const nowIso = new Date().toISOString();
-        const { error: awardErr } = await getSupabase()
-          .from('commander_promotion_awards')
-          .insert({
-            promotion_id: body.promotion_id,
-            venue_id: resolvedVenueId,
-            player_name: String(body.loser_name || 'Bad Beat Table').trim(),
-            award_type: 'bad_beat',
-            prize_value: totalPayout,
-            prize_description: `BBJ Split: Loser $${loserShare.toLocaleString()} (${loserPct}%), Winner $${winnerShare.toLocaleString()} (${winnerPct}%), Table $${tableShareTotal.toLocaleString()} (${tablePct}% / ${tableSeats} Seats)`,
-            status: 'paid',
-            approved_by: staff.id || null,
-            approved_at: nowIso,
-            paid_at: nowIso,
-            notes: body.notes || `Winner: ${body.winner_name || 'TBD'} | Table ${body.table_number || 'N/A'}`,
+        // 2026-12-10 route audit (CMD-B). The payout was whatever the request
+        // named: a 2,000 pool could be paid out as 200,000, which wrote a
+        // 200,000 cage payout row and a paid award. A jackpot pays what is in
+        // its pool and no more.
+        const poolAmount = Number(existing.current_amount || 0);
+        if (totalPayout > poolAmount) {
+          await idem.fail();
+          return res.status(400).json({
+            success: false,
+            error: `Payout Cannot Exceed The Jackpot Pool ($${poolAmount.toLocaleString()})`,
           });
-        if (awardErr) {
-          console.warn('[promotions] BBJ award insert warning:', awardErr.message || awardErr);
-        } else {
-          await recomputePromotionTotals(getSupabase(), body.promotion_id, 'promotions:bbj', resolvedVenueId);
         }
-      }
+        const loserPct = Number(body.loser_pct ?? 50);
+        const winnerPct = Number(body.winner_pct ?? 25);
+        const tablePct = Number(body.table_pct ?? 25);
+        if (!Number.isFinite(loserPct) || !Number.isFinite(winnerPct) || !Number.isFinite(tablePct)
+            || loserPct < 0 || winnerPct < 0 || tablePct < 0
+            || Math.round(loserPct + winnerPct + tablePct) !== 100) {
+          await idem.fail();
+          return res.status(400).json({ success: false, error: 'Payout Split Percentages Must Total 100%' });
+        }
+        const tableSeats = Math.max(1, parseInt(body.table_seats, 10) || 6);
+        const resetAmount = Math.max(0, Number(body.reset_amount ?? existing.seed_amount ?? 0));
 
-      // The jackpot is paid out of the cage: one cage row for the payout so
-      // the drawer reconciles (QA 2026-12-07: BBJ payouts left no cage row).
-      const cageSourceKey = `bbj:${jackpot_id}:${Date.now()}`;
-      const cagePayout = await recordPromoPayout(getSupabase(), {
-        venueId: existing.venue_id,
-        amount: totalPayout,
-        playerName: String(body.loser_name || body.winner_name || 'Bad Beat Jackpot').trim(),
-        label: `Bad Beat Jackpot${body.table_number ? ` Table ${body.table_number}` : ''}`,
-        sourceKey: cageSourceKey,
-        staffId: staff.id || null,
-        tableNumber: body.table_number,
-      });
+        const photoCheck = validateFeltPhotoProof(body.photo_data_url ?? body.proof_photo_url);
+        if (!photoCheck.ok) {
+          await idem.fail();
+          return res.status(400).json({ success: false, code: 'INVALID_PROOF_PHOTO', error: photoCheck.error });
+        }
 
-      const split = {
-        total_payout: totalPayout,
-        loser_share: loserShare,
-        winner_share: winnerShare,
-        table_share_total: tableShareTotal,
-        per_seat_share: perSeatShare,
-        table_seats: tableSeats,
-        reset_amount: resetAmount,
-      };
+        // Self-Exclusion & Banned-Player Gate for named loser/winner IDs
+        const idsToCheck = [
+          { memberId: body.loser_member_id || body.member_id || null, playerId: body.loser_id || body.player_id || null },
+          { memberId: body.winner_member_id || null, playerId: body.winner_id || null },
+        ].filter((pair) => pair.memberId || pair.playerId);
+        let primaryWinnerUserId = null;
+        for (const pair of idsToCheck) {
+          const eligibility = await refuseIneligiblePromoPlayer(getSupabase(), res, {
+            venueId: existing.venue_id,
+            memberId: pair.memberId,
+            playerId: pair.playerId,
+          });
+          if (eligibility.refused) {
+            await idem.fail();
+            return;
+          }
+          if (!primaryWinnerUserId && eligibility.verdict?.resolved_user_id) {
+            primaryWinnerUserId = eligibility.verdict.resolved_user_id;
+          }
+        }
 
-      // One payout row with the split in its notes (one row per payout, not
-      // per recipient: the cage row and the award carry the people), then a
-      // reset row when the pool was set to anything but what was left.
-      const leftAfterPayout = fromCents(toCents(poolAmount) - toCents(totalPayout));
-      const ledgerResults = [await recordProgressiveEntry(getSupabase(), {
-        jackpot: updated,
-        entryType: 'payout',
-        amount: totalPayout,
-        balanceAfter: leftAfterPayout,
-        notes: [
-          `Split: Loser ${money(loserShare)} (${loserPct}%), Winner ${money(winnerShare)} (${winnerPct}%), Table ${money(tableShareTotal)} (${tablePct}% / ${tableSeats} Seats)`,
-          body.table_number ? `Table ${body.table_number}` : '',
-          cageKeyNote(cageSourceKey),
-        ].filter(Boolean).join(' | '),
-        staff,
-      })];
-      if (toCents(updated.current_amount || 0) !== toCents(leftAfterPayout)) {
-        ledgerResults.push(await recordProgressiveEntry(getSupabase(), {
+        // Dual-Custody Second-Staff PIN Check when payout meets/exceeds venue threshold
+        const dualCustody = await enforcePromoDualCustody(getSupabase(), req, res, {
+          venueId: existing.venue_id,
+          amount: totalPayout,
+          actorStaff: staff,
+          what: 'Bad Beat Jackpot Payout',
+        });
+        if (!dualCustody.ok) {
+          await idem.fail();
+          return;
+        }
+
+        // Validate linked promotion_id belongs to this venue before updating jackpot
+        if (body.promotion_id) {
+          const { data: promoRow, error: promoErr } = await getSupabase()
+            .from('commander_promotions')
+            .select('id, venue_id')
+            .eq('id', body.promotion_id)
+            .maybeSingle();
+          if (promoErr) throw promoErr;
+          if (!promoRow) {
+            await idem.fail();
+            return res.status(404).json({ success: false, error: 'Linked Promotion Not Found' });
+          }
+          if (denyCrossVenue(res, staff, promoRow, 'Promotion')) {
+            await idem.fail();
+            return;
+          }
+        }
+
+        const loserShare = Math.round((totalPayout * loserPct) / 100);
+        const winnerShare = Math.round((totalPayout * winnerPct) / 100);
+        const tableShareTotal = Math.max(0, totalPayout - loserShare - winnerShare);
+        const perSeatShare = Math.floor(tableShareTotal / tableSeats);
+
+        const { data: updated, error } = await getSupabase()
+          .from('commander_progressive_jackpots')
+          .update({ current_amount: resetAmount })
+          .eq('id', jackpot_id)
+          .eq('venue_id', existing.venue_id)
+          // Only the pool that was just read is paid: two payouts sent together
+          // both passed the check above and both wrote a cage payout row. The
+          // second now matches no row and is refused (same guard as add_drop).
+          .eq('current_amount', existing.current_amount)
+          .select('*')
+          .maybeSingle();
+        if (error) throw error;
+        if (!updated) {
+          await idem.fail();
+          return res.status(409).json({ success: false, error: 'Jackpot Changed Concurrently - Please Retry' });
+        }
+
+        const nowIso = new Date().toISOString();
+        const payoutStamp = Date.now();
+        const awardMetadata = {
+          jackpot_id: String(jackpot_id),
+          ...(photoCheck.url ? { proof_photo_url: photoCheck.url } : {}),
+          ...(dualCustody.approver ? { dual_custody: dualCustody.approver } : {}),
+        };
+
+        // Optionally record award under verified venue bad_beat promotion
+        if (body.promotion_id) {
+          const { error: awardErr } = await getSupabase()
+            .from('commander_promotion_awards')
+            .insert({
+              promotion_id: body.promotion_id,
+              venue_id: resolvedVenueId,
+              player_id: body.loser_id || body.player_id || null,
+              player_name: String(body.loser_name || 'Bad Beat Table').trim(),
+              award_type: 'bad_beat',
+              prize_value: totalPayout,
+              prize_description: `BBJ Split: Loser $${loserShare.toLocaleString()} (${loserPct}%), Winner $${winnerShare.toLocaleString()} (${winnerPct}%), Table $${tableShareTotal.toLocaleString()} (${tablePct}% / ${tableSeats} Seats)`,
+              game_details: photoCheck.url ? { proof_photo_url: photoCheck.url } : null,
+              metadata: awardMetadata,
+              status: 'paid',
+              approved_by: staff.id || null,
+              approved_at: nowIso,
+              paid_at: nowIso,
+              notes: body.notes || `Winner: ${body.winner_name || 'TBD'} | Table ${body.table_number || 'N/A'}`,
+            });
+          if (awardErr) {
+            console.warn('[promotions] BBJ award insert warning:', awardErr.message || awardErr);
+          } else {
+            await recomputePromotionTotals(getSupabase(), body.promotion_id, 'promotions:bbj', resolvedVenueId);
+          }
+        }
+
+        // The jackpot is paid out of the cage: one cage row for the payout so
+        // the drawer reconciles (QA 2026-12-07: BBJ payouts left no cage row).
+        const cageSourceKey = `bbj:${jackpot_id}:${payoutStamp}`;
+        const cagePayout = await recordPromoPayout(getSupabase(), {
+          venueId: existing.venue_id,
+          amount: totalPayout,
+          playerName: String(body.loser_name || body.winner_name || 'Bad Beat Jackpot').trim(),
+          label: `Bad Beat Jackpot${body.table_number ? ` Table ${body.table_number}` : ''}`,
+          sourceKey: cageSourceKey,
+          staffId: staff.id || null,
+          tableNumber: body.table_number,
+        });
+
+        const split = {
+          total_payout: totalPayout,
+          loser_share: loserShare,
+          winner_share: winnerShare,
+          table_share_total: tableShareTotal,
+          per_seat_share: perSeatShare,
+          table_seats: tableSeats,
+          reset_amount: resetAmount,
+        };
+
+        // One payout row with the split in its notes (one row per payout, not
+        // per recipient: the cage row and the award carry the people), then
+        // either a Backup Pool Auto-Seed transfer (transfer_out + seed_in) or
+        // a plain reset row when the pool was set to anything but what was left.
+        const leftAfterPayout = fromCents(toCents(poolAmount) - toCents(totalPayout));
+        const ledgerResults = [await recordProgressiveEntry(getSupabase(), {
           jackpot: updated,
-          entryType: 'reset',
-          amount: fromCents(toCents(updated.current_amount || 0) - toCents(leftAfterPayout)),
-          balanceAfter: updated.current_amount || 0,
-          notes: `Reset To ${money(updated.current_amount)} After Payout (${money(leftAfterPayout)} Was Left)`,
+          entryType: 'payout',
+          amount: totalPayout,
+          balanceAfter: leftAfterPayout,
+          notes: [
+            `Split: Loser ${money(loserShare)} (${loserPct}%), Winner ${money(winnerShare)} (${winnerPct}%), Table ${money(tableShareTotal)} (${tablePct}% / ${tableSeats} Seats)`,
+            body.table_number ? `Table ${body.table_number}` : '',
+            dualCustody.approver ? `Dual Custody: ${dualCustody.approver.display_name}` : '',
+            cageKeyNote(cageSourceKey),
+          ].filter(Boolean).join(' | '),
           staff,
-        }));
+        })];
+
+        let backupSeed = { seeded: false, transfer_amount: 0, backup_pool_id: null };
+        const resetDelta = fromCents(toCents(updated.current_amount || 0) - toCents(leftAfterPayout));
+        if (resetDelta > 0) {
+          backupSeed = await executeProgressiveBackupAutoSeed(getSupabase(), {
+            venueId: existing.venue_id,
+            mainJackpot: updated,
+            seedAmount: resetDelta,
+            staff,
+            nowIso,
+          });
+          if (backupSeed.seeded) {
+            if (!backupSeed.ledger_recorded) {
+              ledgerResults.push({ recorded: false, warning: backupSeed.ledger_warning });
+            }
+            const remainingHouseSeed = fromCents(toCents(resetDelta) - toCents(backupSeed.transfer_amount));
+            if (remainingHouseSeed > 0) {
+              ledgerResults.push(await recordProgressiveEntry(getSupabase(), {
+                jackpot: updated,
+                entryType: 'reset',
+                amount: remainingHouseSeed,
+                balanceAfter: updated.current_amount || 0,
+                notes: `House Seed Top-Up To ${money(updated.current_amount)} After Backup Transfer`,
+                staff,
+              }));
+            }
+          } else {
+            ledgerResults.push(await recordProgressiveEntry(getSupabase(), {
+              jackpot: updated,
+              entryType: 'reset',
+              amount: resetDelta,
+              balanceAfter: updated.current_amount || 0,
+              notes: `Reset To ${money(updated.current_amount)} After Payout (${money(leftAfterPayout)} Was Left)`,
+              staff,
+            }));
+          }
+        } else if (resetDelta < 0) {
+          ledgerResults.push(await recordProgressiveEntry(getSupabase(), {
+            jackpot: updated,
+            entryType: 'reset',
+            amount: resetDelta,
+            balanceAfter: updated.current_amount || 0,
+            notes: `Reset To ${money(updated.current_amount)} After Payout (${money(leftAfterPayout)} Was Left)`,
+            staff,
+          }));
+        }
+        const ledger = ledgerFields(ledgerResults);
+
+        // Auto-draft W-2G tax events for reportable shares (loser & winner shares, or total if single)
+        const w2gEvents = [];
+        const loserDraft = await draftPromoW2gTaxEvent(getSupabase(), {
+          venueId: existing.venue_id,
+          eventType: 'bad_beat_jackpot',
+          amount: loserShare > 0 ? loserShare : totalPayout,
+          playerId: body.loser_id || body.player_id || null,
+          memberId: body.loser_member_id || body.member_id || null,
+          playerName: String(body.loser_name || 'Bad Beat Loser').trim(),
+          sourceKey: `${cageSourceKey}:loser`,
+          description: `${existing.name || 'Bad Beat Jackpot'} Loser Share (${loserPct}%)`,
+          paidAt: nowIso,
+        });
+        if (loserDraft.event) w2gEvents.push(loserDraft.event);
+        if (winnerShare > 0 && body.winner_name) {
+          const winnerDraft = await draftPromoW2gTaxEvent(getSupabase(), {
+            venueId: existing.venue_id,
+            eventType: 'bad_beat_jackpot',
+            amount: winnerShare,
+            playerId: body.winner_id || null,
+            memberId: body.winner_member_id || null,
+            playerName: String(body.winner_name).trim(),
+            sourceKey: `${cageSourceKey}:winner`,
+            description: `${existing.name || 'Bad Beat Jackpot'} Winner Share (${winnerPct}%)`,
+            paidAt: nowIso,
+          });
+          if (winnerDraft.event) w2gEvents.push(winnerDraft.event);
+        }
+
+        // Queue thermal payout slip, digital winner receipt, and opted-in big-win alerts
+        const [printJob, winnerReceipt, roomAlert] = await Promise.all([
+          enqueuePromoPayoutSlip(getSupabase(), {
+            venueId: existing.venue_id,
+            kind: 'bad_beat',
+            winnerName: String(body.loser_name || body.winner_name || 'Bad Beat Table').trim(),
+            amount: totalPayout,
+            promotionName: existing.name || 'Bad Beat Jackpot',
+            tableNumber: body.table_number || null,
+            handDescription: `Loser ${money(loserShare)} / Winner ${money(winnerShare)} / Table ${money(tableShareTotal)}`,
+            paidAt: nowIso,
+            paidBy: staff.display_name || staff.name || 'Manager',
+            paidById: staff.id || null,
+            dualCustodyApprover: dualCustody.approver,
+            w2gRequired: Boolean(loserDraft.reportable || w2gEvents.length > 0),
+            referenceId: cageSourceKey,
+          }),
+          sendWinnerDigitalReceipt(getSupabase(), {
+            venueId: existing.venue_id,
+            playerId: body.loser_id || body.player_id || null,
+            memberId: body.loser_member_id || body.member_id || null,
+            winnerName: String(body.loser_name || body.winner_name || 'Bad Beat Winner').trim(),
+            kind: 'bad_beat',
+            amount: loserShare > 0 ? loserShare : totalPayout,
+            promotionName: existing.name || 'Bad Beat Jackpot',
+            referenceId: cageSourceKey,
+            paidAt: nowIso,
+          }),
+          sendOptedInBigWinRoomAlerts(getSupabase(), {
+            venueId: existing.venue_id,
+            winnerUserId: primaryWinnerUserId,
+            winnerName: String(body.loser_name || body.winner_name || '').trim(),
+            kind: 'bad_beat',
+            amount: totalPayout,
+            promotionName: existing.name || 'Bad Beat Jackpot',
+            referenceId: cageSourceKey,
+          }),
+        ]);
+
+        // The room's TVs show the hit (bigWinTakeover.js; per room, on by default).
+        const tvTakeover = await announceBigWin(req, getSupabase(), {
+          venueId: existing.venue_id,
+          kind: 'bbj',
+          winnerName: String(body.loser_name || body.winner_name || '').trim(),
+          amount: totalPayout,
+          detail: body.table_number ? `Table ${body.table_number}` : '',
+        });
+
+        const responsePayload = {
+          success: true,
+          jackpot: updated,
+          split,
+          cage_recorded: cagePayout.recorded,
+          tv_takeover: tvTakeover,
+          dual_custody: dualCustody.approver,
+          backup_auto_seed: backupSeed,
+          w2g_events: w2gEvents,
+          proof_photo_url: photoCheck.url,
+          print_job_id: printJob?.id || null,
+          winner_receipt: winnerReceipt,
+          room_alert: roomAlert,
+          ...ledger,
+          data: {
+            jackpot: updated,
+            split,
+            cage_recorded: cagePayout.recorded,
+            tv_takeover: tvTakeover,
+            dual_custody: dualCustody.approver,
+            backup_auto_seed: backupSeed,
+            w2g_events: w2gEvents,
+            proof_photo_url: photoCheck.url,
+            print_job_id: printJob?.id || null,
+            winner_receipt: winnerReceipt,
+            room_alert: roomAlert,
+            ...ledger,
+          },
+          message: `Jackpot Paid Out ($${totalPayout.toLocaleString()}) And Reset To $${resetAmount.toLocaleString()}`,
+        };
+        await idem.commit(200, responsePayload);
+        return res.status(200).json(responsePayload);
+      } catch (innerErr) {
+        await idem.fail().catch(() => {});
+        throw innerErr;
       }
-      const ledger = ledgerFields(ledgerResults);
-
-      // The room's TVs show the hit (bigWinTakeover.js; per room, on by default).
-      const tvTakeover = await announceBigWin(req, getSupabase(), {
-        venueId: existing.venue_id,
-        kind: 'bbj',
-        winnerName: String(body.loser_name || body.winner_name || '').trim(),
-        amount: totalPayout,
-        detail: body.table_number ? `Table ${body.table_number}` : '',
-      });
-
-      return res.status(200).json({
-        success: true,
-        jackpot: updated,
-        split,
-        cage_recorded: cagePayout.recorded,
-        tv_takeover: tvTakeover,
-        ...ledger,
-        data: { jackpot: updated, split, cage_recorded: cagePayout.recorded, tv_takeover: tvTakeover, ...ledger },
-        message: `Jackpot Paid Out ($${totalPayout.toLocaleString()}) And Reset To $${resetAmount.toLocaleString()}`,
-      });
     }
 
     return res.status(400).json({ success: false, error: 'Unsupported Jackpot Action' });

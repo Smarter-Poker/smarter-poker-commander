@@ -20,6 +20,7 @@ import { isDateKey, businessDateKey } from '../../../src/lib/commander/businessD
 import { startingMembershipTier } from '../../../src/lib/commander/memberDefaults';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import { runInBatches } from '../../../src/lib/commander/batchAsync';
 
 let _supabase = null;
 function getSupabase() {
@@ -397,8 +398,8 @@ export default async function handler(req, res) {
       if (!bulkErr) {
         imported = Array.isArray(insertedRows) ? insertedRows.length : toInsert.length;
       } else {
-        console.warn('[members/import] bulk insert failed, falling back to row-level:', bulkErr.message);
-        for (const item of toInsert) {
+        console.warn('[members/import] bulk insert failed, falling back to batched row-level:', bulkErr.message);
+        await runInBatches(toInsert, 10, async (item) => {
           const { error: rowErr } = await getSupabase()
             .from('commander_members')
             .insert(item.payload)
@@ -418,12 +419,12 @@ export default async function handler(req, res) {
           } else {
             imported++;
           }
-        }
+        });
       }
     }
 
-    // Apply updates for duplicate rows when on_duplicate === 'update'
-    for (const item of toUpdate) {
+    // Apply updates for duplicate rows when on_duplicate === 'update' (batched concurrency of 10)
+    await runInBatches(toUpdate, 10, async (item) => {
       const { error: updErr } = await getSupabase()
         .from('commander_members')
         .update(item.patch)
@@ -440,7 +441,7 @@ export default async function handler(req, res) {
       } else {
         updated++;
       }
-    }
+    });
 
     return res.status(200).json({
       success: true,

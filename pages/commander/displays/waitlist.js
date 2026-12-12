@@ -91,8 +91,8 @@ function gameLabel(type, stakes) {
 
 
 const DEFAULT_CUSTOM = {
-  headerColor: '#07377E',
-  accentColor: '#86DAFF',
+  headerColor: '#1054AE',
+  accentColor: '#1054AE',
   bgColor: '#040D18',
   cardBgColor: '#0A1829',
   textColor: '#F2F7FF',
@@ -493,7 +493,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         style={{
           '--board-bg': c.bgColor, '--card-bg': c.cardBgColor, '--edge': c.borderColor,
           '--ink': c.textColor, '--accent': c.accentColor,
-          '--header-fill': `linear-gradient(180deg, ${lighten(c.headerColor, 15)}, ${darken(c.headerColor, 25)})`,
+          '--header-fill': `linear-gradient(180deg, ${lighten(c.headerColor, 18)} 0%, ${c.headerColor} 12%, ${c.headerColor} 88%, ${darken(c.headerColor, 22)} 100%)`,
           '--type-scale': fontScale, '--player-size': playerFontPx + 'px', '--row-height': rowHeight + 'px',
           '--shift-x': pixelShift.x + 'px', '--shift-y': pixelShift.y + 'px',
         }}

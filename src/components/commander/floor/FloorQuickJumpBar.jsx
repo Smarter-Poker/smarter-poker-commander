@@ -189,7 +189,7 @@ export function buildQuickJumpActions(rawQuery = '', { tables = [] } = {}) {
 }
 
 function renderActionIcon(iconKey) {
-  const props = { size: 16, color: '#86DAFF', 'aria-hidden': true };
+  const props = { size: 16, color: '#F2F7FF', 'aria-hidden': true };
   switch (iconKey) {
     case 'map': return <Map {...props} />;
     case 'layers': return <Layers {...props} />;
@@ -309,7 +309,7 @@ export default function FloorQuickJumpBar({
     >
         {/* Search Header */}
         <div className="px-4 py-3 border-b border-[#2A4560] bg-[#0D192E] flex items-center gap-2.5">
-          <Search size={18} color="#86DAFF" aria-hidden="true" />
+          <Search size={18} color="#F2F7FF" aria-hidden="true" />
           <input
             ref={inputRef}
             type="text"
@@ -369,7 +369,7 @@ export default function FloorQuickJumpBar({
                       <p className="text-[11px] text-[#BDD0E2] truncate">{item.subtitle}</p>
                     </div>
                   </div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#86DAFF] shrink-0">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#F2F7FF] shrink-0">
                     {item.group}
                   </span>
                 </SatinButton>

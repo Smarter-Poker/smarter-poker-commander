@@ -129,4 +129,10 @@ describe('Commander summary tiles', () => {
     }
     expect(rule).toContain('overflow-wrap: anywhere');
   });
+
+  it('separates the section and page titles from bright photography without masking the scene', () => {
+    const css = read('styles/commander-smarterdesign.css');
+    expect(css).toMatch(/\.cmd-sd-header__parent\s*\{[^}]*text-shadow:[^;]*#020b18/);
+    expect(css).toMatch(/\.cmd-sd-header__title\s*\{[^}]*filter: drop-shadow\(0 0 1px #020b18\)/);
+  });
 });

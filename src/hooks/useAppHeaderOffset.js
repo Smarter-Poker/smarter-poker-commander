@@ -11,7 +11,7 @@ export default function useAppHeaderOffset() {
   const [offset, setOffset] = useState(0);
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
-    const selector = '[data-cobalt-global-header], [data-page-image-header]';
+    const selector = '[data-artwork="approved-global-header"], [data-cobalt-global-header], [data-page-image-header]';
     const measure = () => {
       let bottom = 0;
       document.querySelectorAll(selector).forEach((el) => {

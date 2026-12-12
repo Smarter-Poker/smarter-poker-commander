@@ -184,16 +184,16 @@ export function CashTableBalanceStrip({
       depth="inset"
       aria-label="Cash Table Balance Advisor"
       data-cash-balance-strip=""
-      className={`mb-4 rounded-xl border border-[#22D3EE]/60 p-3.5 space-y-2.5 ${className}`.trim()}
+      className={`mb-4 rounded-xl border border-[#1054AE]/60 p-3.5 space-y-2.5 ${className}`.trim()}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Scale size={16} color="#22D3EE" aria-hidden="true" />
+          <Scale size={16} color="#F2F7FF" aria-hidden="true" />
           <h3 className="text-sm font-bold text-white m-0">
             Cash Table Imbalance Detected ({recommendations.length})
           </h3>
         </div>
-        <span className="text-xs font-semibold text-[#86DAFF]">Same-Stakes Non-Must-Move Tables</span>
+        <span className="text-xs font-semibold text-[#F2F7FF]">Same-Stakes Non-Must-Move Tables</span>
       </div>
       <div className="space-y-2">
         {recommendations.map((rec) => (
@@ -383,28 +383,28 @@ export function TablesWave3OpsDeck({
           <SatinButton
             variant="secondary"
             onClick={() => setShowQuickJump(true)}
-            style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#86DAFF' }}
+            style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}
           >
             <Search size={14} aria-hidden="true" /> Quick Jump (Cmd+K)
           </SatinButton>
           <SatinButton
             variant="secondary"
             onClick={() => setShowAuditPanel(true)}
-            style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#86DAFF' }}
+            style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}
           >
             <ShieldCheck size={14} aria-hidden="true" /> Floor Audit Log
           </SatinButton>
           <SatinButton
             variant="secondary"
             onClick={handlePrintPitSheet}
-            style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#86DAFF' }}
+            style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}
           >
             <Printer size={14} aria-hidden="true" /> Print Pit Sheet
           </SatinButton>
           <SatinButton
             variant="secondary"
             onClick={() => router.push('/commander/displays/floor-wallboard').catch(() => {})}
-            style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#86DAFF' }}
+            style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}
           >
             <Monitor size={14} aria-hidden="true" /> Pit Boss Wallboard
           </SatinButton>
@@ -413,7 +413,7 @@ export function TablesWave3OpsDeck({
         {/* Pit Zone Filter Pills */}
         {zones.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter Tables By Pit Zone">
-            <Layers size={14} color="#86DAFF" aria-hidden="true" />
+            <Layers size={14} color="#F2F7FF" aria-hidden="true" />
             <SatinChip
               selected={activeZoneId === 'all'}
               onClick={() => onZoneChange?.('all')}
@@ -441,10 +441,10 @@ export function TablesWave3OpsDeck({
           as="section"
           depth="inset"
           aria-label="Open Game From Waitlist"
-          className="rounded-xl border border-[#5AA9FF]/50 p-3 space-y-2"
+          className="rounded-xl border border-[#1054AE]/50 p-3 space-y-2"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
+            <span className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF]">
               Open Game From Waitlist &amp; Auto-Notify
             </span>
           </div>
@@ -717,7 +717,7 @@ export default function SeatWaitlistBridgeModal({
             <h2 id="seat-waitlist-bridge-title" className="text-base font-bold text-white truncate">
               Fill Table {tableNum} Seat {chosenSeat}
             </h2>
-            <p className="text-xs text-[#86DAFF]">
+            <p className="text-xs text-[#F2F7FF]">
               {gameType} {stakes} · {matchingPlayers.length} Matching {matchingPlayers.length === 1 ? 'Player' : 'Players'} On Waitlist
             </p>
           </div>
@@ -729,7 +729,7 @@ export default function SeatWaitlistBridgeModal({
               aria-label="Refresh Waitlist"
               style={{ minWidth: 44, minHeight: 44, padding: 0 }}
             >
-              <RefreshCw size={16} className={loading ? 'animate-spin' : ''} color="#86DAFF" aria-hidden="true" />
+              <RefreshCw size={16} className={loading ? 'animate-spin' : ''} color="#F2F7FF" aria-hidden="true" />
             </SatinButton>
             <SatinButton
               variant="ghost"
@@ -792,7 +792,7 @@ export default function SeatWaitlistBridgeModal({
 
           {loading ? (
             <div className="py-10 flex flex-col items-center gap-2 text-[#BDD0E2]">
-              <Loader2 size={24} className="animate-spin text-[#86DAFF]" aria-hidden="true" />
+              <Loader2 size={24} className="animate-spin text-[#F2F7FF]" aria-hidden="true" />
               <span className="text-xs font-semibold">Loading Matching Waitlist...</span>
             </div>
           ) : matchingPlayers.length === 0 ? (
@@ -818,10 +818,10 @@ export default function SeatWaitlistBridgeModal({
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-[#86DAFF]">#{idx + 1}</span>
+                      <span className="text-xs font-bold text-[#F2F7FF]">#{idx + 1}</span>
                       <p className="text-sm font-bold text-white truncate">{entry.player_name || entry.name || 'Player'}</p>
                       {isCalled && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#22D3EE]/15 border border-[#22D3EE]/60 text-[#22D3EE]">
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#1054AE]/15 border border-[#1054AE]/60 text-[#F2F7FF]">
                           Called
                         </span>
                       )}
@@ -836,7 +836,7 @@ export default function SeatWaitlistBridgeModal({
                       variant="secondary"
                       disabled={Boolean(busyId)}
                       onClick={() => handleCallPlayer(entry)}
-                      style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#86DAFF' }}
+                      style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}
                     >
                       {calling ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <PhoneCall size={14} aria-hidden="true" />}
                       {isCalled ? 'Recall Player' : 'Call Player'}

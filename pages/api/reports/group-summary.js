@@ -20,6 +20,7 @@ import { addDaysToKey, businessDateKey, isDateKey } from '../../../src/lib/comma
 import { periodInstants, presetPeriodKeys } from '../../../src/lib/commander/periodComparison';
 import { computePeriodMetrics } from '../../../src/lib/commander/periodMetrics';
 import { isCompAwardReversal } from '../../../src/lib/commander/compVoids';
+import { denyExportPermission, logExportAudit } from '../../../src/lib/commander/exportPermissions';
 import {
   resolveAuthorizedGroupVenues,
   validateRequestedGroupVenues,
@@ -325,9 +326,41 @@ export default async function handler(req, res) {
     const selectedVenues = requestedCheck.venues;
     const now = new Date();
 
-    // Validate period parameters upfront against the primary venue's business context
     const primaryVenue = selectedVenues.find((v) => v.is_primary) || selectedVenues[0];
     const primaryCtx = await fetchVenueBusinessContext(supabase, primaryVenue.venue_id);
+
+    // Lightweight metadata-only discovery mode: zero transaction/session table scans
+    const metaOnlyParam = String(req.query?.meta_only || '').trim().toLowerCase();
+    if (metaOnlyParam === '1' || metaOnlyParam === 'true') {
+      return res.status(200).json({
+        success: true,
+        data: {
+          meta_only: true,
+          generated_at: now.toISOString(),
+          authorized_venue_count: authorizedVenues.length,
+          selected_venue_count: selectedVenues.length,
+          primary_timezone: primaryCtx.timeZone,
+          primary_rollover_hour: primaryCtx.rolloverHour,
+          venues: selectedVenues.map((v) => ({
+            venue_id: v.venue_id,
+            id: v.id,
+            name: v.name,
+            city: v.city,
+            state: v.state,
+            timezone: v.timezone,
+            venue_type: v.venue_type,
+            is_primary: Boolean(v.is_primary),
+          })),
+        },
+      });
+    }
+
+    const format = typeof req.query.format === 'string' ? req.query.format.trim().toLowerCase() : 'json';
+    if (format === 'accounting-csv') {
+      if (denyExportPermission(res, staff, 'accounting_journal', 'Group Accounting Journal Export')) return;
+    }
+
+    // Validate period parameters upfront against the primary venue's business context
     const primaryPeriod = resolveGroupPeriodKeys(req.query, primaryCtx.timeZone, primaryCtx.rolloverHour, now);
     if (!primaryPeriod) {
       return res.status(400).json({ success: false, error: 'Invalid Date Range' });
@@ -339,7 +372,6 @@ export default async function handler(req, res) {
     const validSummaries = perVenueSummaries.filter(Boolean);
     const consolidatedResult = consolidateVenueSummaries(validSummaries);
 
-    const format = typeof req.query.format === 'string' ? req.query.format.trim().toLowerCase() : 'json';
     if (format === 'accounting-csv') {
       const csv = buildGroupAccountingJournalCsv(consolidatedResult, {
         startKey: primaryPeriod.startKey,
@@ -347,6 +379,22 @@ export default async function handler(req, res) {
       });
       const safeStart = primaryPeriod.startKey.replace(/[^0-9-]/g, '');
       const safeEnd = primaryPeriod.endKey.replace(/[^0-9-]/g, '');
+      const rowCount = Math.max(0, csv.split('\n').length - 1);
+      await logExportAudit(supabase, {
+        venueId: primaryVenue.venue_id,
+        staff,
+        exportType: 'accounting_journal',
+        format: 'accounting-csv',
+        dateFrom: primaryPeriod.startKey,
+        dateTo: primaryPeriod.endKey,
+        rowCount,
+        action: 'export_group_accounting_journal',
+        targetType: 'group_summary',
+        targetId: selectedVenues.map((v) => v.venue_id).join(','),
+        metadata: { venue_count: selectedVenues.length },
+        req,
+      });
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="group-accounting-journal-${safeStart}-to-${safeEnd}.csv"`);
       return res.status(200).send(`\uFEFF${csv}`);

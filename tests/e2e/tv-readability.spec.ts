@@ -53,7 +53,7 @@ async function audit(page: Page): Promise<{ small: Finding[]; contrast: Finding[
       const el = node.parentElement;
       if (!el || !node.data.trim()) continue;
       // The approved global header is shared chrome owned outside the TV screens.
-      if (el.closest('script,style,noscript,title,[hidden],[data-cobalt-global-header]')) continue;
+      if (el.closest('script,style,noscript,title,[hidden],[data-artwork="approved-global-header"],[data-cobalt-global-header]')) continue;
       const range = document.createRange();
       range.selectNodeContents(node);
       const r = range.getBoundingClientRect();

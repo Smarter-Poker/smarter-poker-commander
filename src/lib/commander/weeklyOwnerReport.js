@@ -169,10 +169,10 @@ export function buildWeeklyOwnerEmail({ venueName, week, current, prev, fingerpr
   const line = ([k, v, p, c], bold) => `<tr><td style="${td}">${esc(k)}</td><td style="${td};${bold ? 'font-weight:700;' : ''}text-align:right">${esc(v)}</td><td style="${td};color:#6B7280;text-align:right">${esc(p)}</td><td style="${td};color:#6B7280;font-size:13px;text-align:right">${esc(c)}</td></tr>`;
   const html = `
 <div style="font-family:Inter,-apple-system,Segoe UI,sans-serif;max-width:600px;margin:0 auto;background:#FFFFFF">
-  <div style="background:#1981EC;padding:20px 24px">
+  <div style="background:#1054AE;padding:20px 24px">
     <div style="color:#FFFFFF;font-size:13px;letter-spacing:.04em">CLUB COMMANDER</div>
     <div style="color:#FFFFFF;font-size:22px;font-weight:700;margin-top:4px">${esc(name)}</div>
-    <div style="color:#DBEAFE;font-size:14px;margin-top:2px">Week Of ${esc(range)}</div>
+    <div style="color:#1054AE;font-size:14px;margin-top:2px">Week Of ${esc(range)}</div>
   </div>
   <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse">
     ${head}
@@ -189,7 +189,7 @@ export function buildWeeklyOwnerEmail({ venueName, week, current, prev, fingerpr
   </table>
   <div style="padding:8px 24px 0;font-size:12px;color:#6B7280;line-height:1.5">${esc(AUDIT_FINGERPRINT_NOTE)}</div>` : ''}
   <div style="padding:20px 24px">
-    <a href="https://commander.smarter.poker/commander/reports" style="display:inline-block;background:#1981EC;color:#FFFFFF;text-decoration:none;padding:12px 18px;border-radius:8px;font-weight:600;font-size:15px">Open Full Reports</a>
+    <a href="https://commander.smarter.poker/commander/reports" style="display:inline-block;background:#1054AE;color:#FFFFFF;text-decoration:none;padding:12px 18px;border-radius:8px;font-weight:600;font-size:15px">Open Full Reports</a>
   </div>
   <div style="padding:0 24px 24px;font-size:12px;color:#9CA3AF;line-height:1.5">
     House revenue is time charges, memberships and tournament fees. Chips bought and prize pools are player money and are not counted as revenue.<br/>

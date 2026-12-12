@@ -16,6 +16,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { occupyGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { ensureActivePlayerSession } from '../../../src/lib/commander/resolveMemberUserId';
 
 let _supabase = null;
 function getSupabase() {
@@ -233,8 +234,22 @@ export default async function handler(req, res) {
         venueId: member.venue_id,
         tableNumber: parseInt(table_number),
         seatNumber: parseInt(seat_number),
-        player: { player_name: `${member.first_name} ${member.last_name}`.trim() },
+        player: {
+          player_id: member.user_id || null,
+          player_name: `${member.first_name} ${member.last_name}`.trim(),
+        },
       }), 'dealer/seat:commander_seats.occupy', { venueId: member.venue_id });
+
+      // Propagate linked user_id to active player session so seated broadcasts reach their phone
+      if (member.user_id) {
+        await ensureActivePlayerSession(getSupabase(), {
+          venueId: member.venue_id,
+          playerId: member.user_id,
+          playerName: `${member.first_name} ${member.last_name}`.trim(),
+          nowIso: session.started_at || new Date().toISOString(),
+          incrementGames: true,
+        });
+      }
 
       // Log check-in
       noteWrite(await getSupabase()

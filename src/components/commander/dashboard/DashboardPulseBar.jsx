@@ -87,7 +87,8 @@ export default function DashboardPulseBar({
         const res = await commanderFetch(url, opts);
         if (!res.ok) return null;
         return await readJson(res);
-      } catch {
+      } catch (err) {
+        if (err?.name === 'AbortError') throw err;
         return null;
       }
     };
@@ -178,6 +179,8 @@ export default function DashboardPulseBar({
         }
         return next;
       });
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
     } finally {
       if (!signal?.aborted) setLoading(false);
     }

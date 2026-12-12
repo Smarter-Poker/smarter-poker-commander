@@ -218,12 +218,12 @@ export default function CommanderInstall() {
           <div className="absolute inset-0 bg-gradient-to-b from-[#0C55C0]/10 via-transparent to-transparent" />
           <div className="relative px-4 pt-8 pb-4 text-center">
             {isStandalone ? (
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#5AA9FF]/20 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-semibold mb-4">
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1054AE]/20 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold mb-4">
                 <CheckCircle2 className="w-4 h-4" />
                 Already Running In Full-Screen App Mode
               </div>
             ) : (
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/30 text-[#5AA9FF] text-xs font-medium mb-4">
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/30 text-[#F2F7FF] text-xs font-medium mb-4">
                 <Tablet className="w-3.5 h-3.5" />
                 Free - No App Store Required
               </div>
@@ -248,7 +248,7 @@ export default function CommanderInstall() {
               </div>
             )}
             {installOutcome && (
-              <p className="text-xs text-[#86DAFF] mt-3 font-medium">{installOutcome}</p>
+              <p className="text-xs text-[#F2F7FF] mt-3 font-medium">{installOutcome}</p>
             )}
           </div>
         </div>
@@ -293,17 +293,17 @@ export default function CommanderInstall() {
                 >
                   <div className="flex gap-3">
                     <div className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#445E77]/60 flex items-center justify-center shrink-0">
-                      <Icon className="w-5 h-5 text-[#86DAFF]" />
+                      <Icon className="w-5 h-5 text-[#F2F7FF]" />
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1 flex-wrap">
-                        <span className="text-xs font-bold text-[#86DAFF] bg-[#0C55C0]/15 px-2 py-0.5 rounded-full">
+                        <span className="text-xs font-bold text-[#F2F7FF] bg-[#0C55C0]/15 px-2 py-0.5 rounded-full">
                           Step {step.num}
                         </span>
                         <h3 className="text-white font-bold text-sm">{step.title}</h3>
                       </div>
                       <p className="text-[#BDD0E2] text-xs leading-relaxed mb-2">{step.desc}</p>
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#5AA9FF]/10 border border-[#5AA9FF]/25 text-[#5AA9FF] text-xs font-medium">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#1054AE]/10 border border-[#1054AE]/25 text-[#F2F7FF] text-xs font-medium">
                         <CheckCircle2 className="w-3 h-3" />
                         {step.highlight}
                       </span>
@@ -317,7 +317,7 @@ export default function CommanderInstall() {
           {/* P1 #2: Per-Station Kiosk/Tablet QR Launcher */}
           <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-5 mb-6">
             <div className="flex items-center gap-2.5 mb-2">
-              <QrCode className="w-5 h-5 text-[#86DAFF]" />
+              <QrCode className="w-5 h-5 text-[#F2F7FF]" />
               <h2 className="text-white font-bold text-base">Per-Station QR Launcher</h2>
             </div>
             <p className="text-xs text-[#BDD0E2] mb-4">
@@ -331,7 +331,7 @@ export default function CommanderInstall() {
                   onClick={() => setSelectedStation(station)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
                     selectedStation.id === station.id
-                      ? 'bg-[#0C55C0] border-[#38BDF8] text-white'
+                      ? 'bg-[#0C55C0] border-[#1054AE] text-white'
                       : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:text-white'
                   }`}
                 >
@@ -352,7 +352,7 @@ export default function CommanderInstall() {
               <div className="flex-1 text-center sm:text-left space-y-2 min-w-0">
                 <p className="text-sm font-bold text-white">{selectedStation.label}</p>
                 <p className="text-xs text-[#BDD0E2]">{selectedStation.desc}</p>
-                <p className="text-xs text-[#86DAFF] font-mono break-all">{stationUrl}</p>
+                <p className="text-xs text-[#F2F7FF] font-mono break-all">{stationUrl}</p>
                 <div className="flex flex-wrap justify-center sm:justify-start gap-2 pt-1">
                   <button
                     type="button"
@@ -363,7 +363,7 @@ export default function CommanderInstall() {
                     }}
                     className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-white text-xs font-semibold inline-flex items-center gap-1.5"
                   >
-                    {copiedStation ? <Check className="w-3.5 h-3.5 text-[#5AA9FF]" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedStation ? <Check className="w-3.5 h-3.5 text-[#F2F7FF]" /> : <Copy className="w-3.5 h-3.5" />}
                     {copiedStation ? 'Copied URL' : 'Copy Station URL'}
                   </button>
                   <Link
@@ -386,7 +386,7 @@ export default function CommanderInstall() {
                 return (
                   <div key={uc.title} className="bg-[#040D18] border border-[#445E77]/60 rounded-lg p-3 flex items-start gap-3">
                     <div className="w-9 h-9 rounded-lg bg-[#0C55C0]/15 flex items-center justify-center shrink-0">
-                      <Icon className="w-4 h-4 text-[#86DAFF]" />
+                      <Icon className="w-4 h-4 text-[#F2F7FF]" />
                     </div>
                     <div>
                       <p className="text-white text-sm font-bold">{uc.title}</p>
@@ -402,7 +402,7 @@ export default function CommanderInstall() {
           <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 mb-6">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-lg bg-[#0C55C0]/15 flex items-center justify-center shrink-0">
-                <Monitor className="w-5 h-5 text-[#86DAFF]" />
+                <Monitor className="w-5 h-5 text-[#F2F7FF]" />
               </div>
               <div className="flex-1 min-w-0">
                 <p className="text-white text-sm font-bold">Need The Desktop App?</p>

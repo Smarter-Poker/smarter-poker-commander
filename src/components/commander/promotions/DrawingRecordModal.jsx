@@ -83,7 +83,7 @@ export default function DrawingRecordModal({ draw, promotionName, onClose }) {
           </p>
         ) : (
           <>
-            <p className={`mt-3 text-sm font-semibold ${check.ok || check.trimmed ? 'text-[#86DAFF]' : 'text-[#FCA5A5]'}`} data-testid="drawing-record-check">
+            <p className={`mt-3 text-sm font-semibold ${check.ok || check.trimmed ? 'text-[#F2F7FF]' : 'text-[#FCA5A5]'}`} data-testid="drawing-record-check">
               {check.trimmed
                 ? 'Entrant List Not Kept For Older Draws. The Receipt Below Still Identifies It.'
                 : check.ok
@@ -104,7 +104,7 @@ export default function DrawingRecordModal({ draw, promotionName, onClose }) {
                 </thead>
                 <tbody>
                   {r.entrants.map((e) => (
-                    <tr key={e.key} className={`border-t border-[#2A4560] ${e.key === draw.winner?.key ? 'font-bold text-[#86DAFF]' : ''}`}>
+                    <tr key={e.key} className={`border-t border-[#2A4560] ${e.key === draw.winner?.key ? 'font-bold text-[#F2F7FF]' : ''}`}>
                       <td className="py-1.5 pr-2">{e.player_name}</td>
                       <td className="py-1.5 pr-2 tabular-nums">{e.tickets}</td>
                       <td className="py-1.5 tabular-nums">{`${e.first_ticket + 1} To ${e.last_ticket + 1}`}</td>

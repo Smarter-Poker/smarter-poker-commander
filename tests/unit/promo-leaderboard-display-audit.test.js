@@ -43,7 +43,7 @@ describe('Bad Beat Jackpot payout split', () => {
   });
 
   it('the page sends the plan it previewed and blocks an invalid one', () => {
-    const page = read('pages/commander/promotions.js');
+    const page = ['pages/commander/promotions.js', 'src/components/commander/promotions/JackpotPayoutModal.jsx'].map(read).join('\n');
     expect(page).not.toMatch(/Number\(payoutForm\.(loser|winner|table)_pct\) \|\| (50|25)/);
     expect(page).toContain('loser_pct: plan.loserPct');
     expect(page).toContain('disabled={jackpotBusy || Boolean(payoutPreview.error)}');
@@ -51,8 +51,8 @@ describe('Bad Beat Jackpot payout split', () => {
 });
 
 describe('Promotions page load failures and bulk actions', () => {
-  // The page and its tab components (split 2026-12-11).
-  const page = ['pages/commander/promotions.js', 'src/components/commander/promotions/tabs/PromotionsTab.jsx', 'src/components/commander/promotions/tabs/HighHandsTab.jsx', 'src/components/commander/promotions/tabs/PromoCodesTab.jsx', 'src/components/commander/promotions/tabs/AnalyticsTab.jsx'].map(read).join('\n');
+  // The page, its tab components, and extracted modals (split 2026-12-11/12).
+  const page = ['pages/commander/promotions.js', 'src/components/commander/promotions/tabs/PromotionsTab.jsx', 'src/components/commander/promotions/tabs/HighHandsTab.jsx', 'src/components/commander/promotions/tabs/PromoCodesTab.jsx', 'src/components/commander/promotions/tabs/AnalyticsTab.jsx', 'src/components/commander/promotions/PromotionAwardsModal.jsx'].map(read).join('\n');
 
   it('an awards list that failed to load is an error, not "No Awards Recorded Yet"', () => {
     expect(page).toContain("setAwardsError(error?.message || 'Could Not Load Awards')");

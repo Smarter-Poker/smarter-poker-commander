@@ -49,8 +49,8 @@ const QUICK_MESSAGES = [
 
 const PRIORITIES = [
   { value: 'urgent', label: 'Urgent', color: '#EF4444' },
-  { value: 'high', label: 'Important', color: '#00D4FF' },
-  { value: 'normal', label: 'Normal', color: '#1981EC' },
+  { value: 'high', label: 'Important', color: '#F2F7FF' },
+  { value: 'normal', label: 'Normal', color: '#F2F7FF' },
   { value: 'low', label: 'Low', color: '#93A9C0' }
 ];
 
@@ -454,7 +454,7 @@ export default function CommanderAnnouncementsPage() {
     return (
       <CommanderLayout title={`Announcements | ${venue?.name || 'Commander'}`} backHref="/commander/dashboard?card=displays">
         <div className="cmd-page flex items-center justify-center">
-          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+          <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
       </CommanderLayout>
     );
@@ -479,7 +479,7 @@ export default function CommanderAnnouncementsPage() {
             href="/commander/displays/announcements"
             target="_blank"
             rel="noopener noreferrer"
-            className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#00D4FF] text-[#86DAFF] text-xs font-semibold flex items-center gap-1.5 transition-colors"
+            className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#1054AE] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 transition-colors"
           >
             <Tv className="w-4 h-4" />
             Preview TV Display
@@ -499,9 +499,9 @@ export default function CommanderAnnouncementsPage() {
         <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
           {/* Alerts */}
           {success && (
-            <div role="status" className="p-4 bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 rounded-xl flex items-center gap-3">
-              <CheckCircle className="w-5 h-5 text-[#5AA9FF] shrink-0" />
-              <p className="text-sm text-[#5AA9FF] font-semibold">{success}</p>
+            <div role="status" className="p-4 bg-[#1054AE]/15 border border-[#1054AE]/40 rounded-xl flex items-center gap-3">
+              <CheckCircle className="w-5 h-5 text-[#F2F7FF] shrink-0" />
+              <p className="text-sm text-[#F2F7FF] font-semibold">{success}</p>
             </div>
           )}
           {error && (
@@ -518,11 +518,11 @@ export default function CommanderAnnouncementsPage() {
           <section className="cmd-panel p-5 border border-[#2A4560] space-y-5">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-base font-bold text-white flex items-center gap-2">
-                <Megaphone className="w-5 h-5 text-[#00D4FF]" />
+                <Megaphone className="w-5 h-5 text-[#F2F7FF]" />
                 Unified Broadcast Composer
               </h2>
               {targetPlayers && audiencePreview.count !== null && (
-                <span className="px-3 py-1 rounded-full bg-[#0C55C0]/25 border border-[#38BDF8]/40 text-xs font-semibold text-[#86DAFF]">
+                <span className="px-3 py-1 rounded-full bg-[#0C55C0]/25 border border-[#1054AE]/40 text-xs font-semibold text-[#F2F7FF]">
                   {audiencePreview.loading
                     ? 'Calculating Reach...'
                     : `Will Reach ~${audiencePreview.count} Player${audiencePreview.count === 1 ? '' : 's'}`}
@@ -542,7 +542,7 @@ export default function CommanderAnnouncementsPage() {
                   onClick={() => setTargetTvKiosk(prev => !prev)}
                   className="min-h-[48px] px-4 py-2.5 text-left flex items-center gap-3 w-full"
                 >
-                  <Tv className={`w-5 h-5 shrink-0 ${targetTvKiosk ? 'text-[#00D4FF]' : 'text-[#7F97B0]'}`} />
+                  <Tv className={`w-5 h-5 shrink-0 ${targetTvKiosk ? 'text-[#F2F7FF]' : 'text-[#7F97B0]'}`} />
                   <div>
                     <p className="text-sm font-semibold text-white">Room TVs, Kiosk & Dealer Tablets</p>
                     <p className="text-xs text-[#93A9C0]">Displays Live On Floor Screens</p>
@@ -554,7 +554,7 @@ export default function CommanderAnnouncementsPage() {
                   onClick={() => setTargetPlayers(prev => !prev)}
                   className="min-h-[48px] px-4 py-2.5 text-left flex items-center gap-3 w-full"
                 >
-                  <Users className={`w-5 h-5 shrink-0 ${targetPlayers ? 'text-[#00D4FF]' : 'text-[#7F97B0]'}`} />
+                  <Users className={`w-5 h-5 shrink-0 ${targetPlayers ? 'text-[#F2F7FF]' : 'text-[#7F97B0]'}`} />
                   <div>
                     <p className="text-sm font-semibold text-white">Player Alerts (SMS / Push / In-App)</p>
                     <p className="text-xs text-[#93A9C0]">Direct Reach To Active Players</p>
@@ -762,7 +762,7 @@ export default function CommanderAnnouncementsPage() {
           <section className="space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-[#BDD0E2] uppercase tracking-wide flex items-center gap-2">
-                <Tv className="w-4 h-4 text-[#00D4FF]" />
+                <Tv className="w-4 h-4 text-[#F2F7FF]" />
                 TV & Tablet Announcements ({nowMs == null ? tvAnnouncements.length : announcementCountLabel(tvAnnouncements, nowMs, 'Live On TVs')})
               </h2>
               <SatinButton
@@ -789,7 +789,7 @@ export default function CommanderAnnouncementsPage() {
                   <div key={ann.id} className="p-4 flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2 mb-1">
-                        <span className="px-2 py-0.5 rounded text-xs font-bold uppercase bg-[#0C55C0]/20 text-[#86DAFF]">
+                        <span className="px-2 py-0.5 rounded text-xs font-bold uppercase bg-[#0C55C0]/20 text-[#F2F7FF]">
                           {ann.priority || 'Normal'}
                         </span>
                         {ann.title && <p className="text-sm font-semibold text-white">{ann.title}</p>}
@@ -806,7 +806,7 @@ export default function CommanderAnnouncementsPage() {
                         size="sm"
                         onClick={() => handleReuse(ann)}
                         aria-label="Reuse Announcement"
-                        className="min-h-[44px] px-3 text-xs font-semibold text-[#86DAFF] flex items-center gap-1"
+                        className="min-h-[44px] px-3 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1"
                       >
                         <Copy className="w-3.5 h-3.5" />
                         Reuse
@@ -830,7 +830,7 @@ export default function CommanderAnnouncementsPage() {
           {/* Persistent Player Broadcast Delivery Log */}
           <section className="space-y-3">
             <h2 className="text-sm font-bold text-[#BDD0E2] uppercase tracking-wide flex items-center gap-2">
-              <Bell className="w-4 h-4 text-[#38BDF8]" />
+              <Bell className="w-4 h-4 text-[#F2F7FF]" />
               Recent Player Broadcast Deliveries ({playerBroadcasts.length})
             </h2>
 
@@ -847,7 +847,7 @@ export default function CommanderAnnouncementsPage() {
                     <div key={item.id} className="p-4 flex items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2 mb-1">
-                          <span className="px-2 py-0.5 rounded bg-[#132A42] text-xs font-semibold text-[#86DAFF] uppercase">
+                          <span className="px-2 py-0.5 rounded bg-[#132A42] text-xs font-semibold text-[#F2F7FF] uppercase">
                             {item.channel || 'in_app'}
                           </span>
                           <span
@@ -855,8 +855,8 @@ export default function CommanderAnnouncementsPage() {
                               isFailed
                                 ? 'bg-[#EF4444]/15 text-[#EF4444]'
                                 : item.status === 'pending'
-                                  ? 'bg-[#38BDF8]/15 text-[#38BDF8]'
-                                  : 'bg-[#5AA9FF]/15 text-[#5AA9FF]'
+                                  ? 'bg-[#1054AE]/15 text-[#F2F7FF]'
+                                  : 'bg-[#1054AE]/15 text-[#F2F7FF]'
                             }`}
                           >
                             {item.status || 'sent'}

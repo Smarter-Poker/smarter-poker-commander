@@ -31,6 +31,7 @@ import { Loader2, ShieldCheck, AlertTriangle } from 'lucide-react';
 import { supabase } from '../../src/lib/supabase';
 import SEOHead from '../../src/components/seo/SEOHead';
 import { completeCommanderLogin } from '../../src/lib/commander/staffSession';
+import { extractSafeRedirectParam } from '../../src/lib/commander/safeRedirectPath';
 import { reportLoginFailure } from '../../src/lib/authFlowMonitor';
 import CommanderEntryShell from '../../src/components/commander/auth/CommanderEntryShell';
 import entryStyles from '../../src/components/commander/auth/CommanderEntryShell.module.css';
@@ -45,6 +46,13 @@ export default function SSOPage() {
   useEffect(() => {
     if (!router.isReady) return;
     const { token, uid } = router.query;
+    const explicitReturn = extractSafeRedirectParam(router.query, null, {
+      allowedPrefixes: ['/commander'],
+      disallowPrefixes: ['/commander/login'],
+    });
+    if (explicitReturn) {
+      try { sessionStorage.setItem('commander_return_url', explicitReturn); } catch { /* Storage may be unavailable. */ }
+    }
 
     async function finish(user, accessToken) {
       const result = await loginWithDeviceClub(user, options => completeCommanderLogin(user, accessToken, options));

@@ -22,7 +22,7 @@ export default function StreamRosterPreview({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-bold text-white flex items-center gap-2">
-            <Tv className="w-5 h-5 text-[#00D4FF]" />
+            <Tv className="w-5 h-5 text-[#F2F7FF]" />
             Feature Table {stream.table_number} - OBS Overlay &amp; Live Roster
           </h2>
           <p className="text-xs text-[#93A9C0] mt-0.5">
@@ -66,7 +66,7 @@ export default function StreamRosterPreview({
                 key={`${stream.table_id}-seat-${seat.seat_number}`}
                 className="p-2.5 rounded-lg bg-[#040D18] border border-[#2A4560] flex items-center gap-2"
               >
-                <span className="w-7 h-7 rounded-full bg-[#0C55C0]/30 border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-bold flex items-center justify-center shrink-0">
+                <span className="w-7 h-7 rounded-full bg-[#0C55C0]/30 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center justify-center shrink-0">
                   S{seat.seat_number}
                 </span>
                 <span className="text-xs font-medium text-white truncate">

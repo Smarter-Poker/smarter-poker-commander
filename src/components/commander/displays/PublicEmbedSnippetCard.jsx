@@ -26,8 +26,8 @@ export default function PublicEmbedSnippetCard({ venueId, origin, copied, onCopy
       <SatinPanel depth="raised" className="rounded-xl p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-lg bg-[#132A42] border border-[#22D3EE]/40 flex items-center justify-center shrink-0">
-              <Code2 className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" />
+            <div className="w-9 h-9 rounded-lg bg-[#132A42] border border-[#1054AE]/40 flex items-center justify-center shrink-0">
+              <Code2 className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <h2 className="text-sm font-bold text-[#F2F7FF]">
@@ -58,7 +58,7 @@ export default function PublicEmbedSnippetCard({ venueId, origin, copied, onCopy
               className="min-h-[44px] px-3.5 text-xs font-semibold flex items-center gap-1.5"
             >
               {promoCopied
-                ? <CheckCircle2 className="w-4 h-4 text-[#5AA9FF]" aria-hidden="true" />
+                ? <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
                 : <Share2 className="w-4 h-4" aria-hidden="true" />}
               {promoCopied ? 'Copied Promo Link' : 'Copy Public Promo Link'}
             </SatinButton>
@@ -66,7 +66,7 @@ export default function PublicEmbedSnippetCard({ venueId, origin, copied, onCopy
               href={embedUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="min-h-[44px] px-3.5 rounded-lg border border-[#445E77] bg-[#132A42] text-[#86DAFF] text-xs font-semibold inline-flex items-center gap-1.5"
+              className="min-h-[44px] px-3.5 rounded-lg border border-[#445E77] bg-[#132A42] text-[#F2F7FF] text-xs font-semibold inline-flex items-center gap-1.5"
             >
               <ExternalLink className="w-4 h-4" aria-hidden="true" />
               Open Widget

@@ -220,7 +220,7 @@ export default function TableChangeTransferModal({
         {/* Header */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 16, fontWeight: 800, color: '#F2F7FF' }}>
-            <ArrowRightLeft size={18} color="#86DAFF" />
+            <ArrowRightLeft size={18} color="#F2F7FF" />
             <span>Table-Change Seat Transfer</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -263,9 +263,9 @@ export default function TableChangeTransferModal({
                 style={{
                   padding: '4px 10px',
                   borderRadius: 6,
-                  background: 'rgba(90,169,255,0.16)',
-                  border: '1px solid rgba(90,169,255,0.4)',
-                  color: '#86DAFF',
+                  background: 'rgba(16,84,174,0.16)',
+                  border: '1px solid rgba(16,84,174,0.4)',
+                  color: '#F2F7FF',
                   fontSize: 12,
                   fontWeight: 800,
                 }}
@@ -278,7 +278,7 @@ export default function TableChangeTransferModal({
 
         {/* Loading State */}
         {loading && !preview && (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '24px 0', color: '#86DAFF', fontSize: 13, fontWeight: 700 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '24px 0', color: '#F2F7FF', fontSize: 13, fontWeight: 700 }}>
             <Loader2 size={18} className="animate-spin" />
             <span>Checking Live Open Seats...</span>
           </div>
@@ -350,7 +350,7 @@ export default function TableChangeTransferModal({
             {/* Live Open Destination Seats */}
             <div>
               <div style={{ fontSize: 12, fontWeight: 700, color: '#BDD0E2', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Armchair size={14} color="#86DAFF" />
+                <Armchair size={14} color="#F2F7FF" />
                 <span>
                   {effectiveTargetNum != null
                     ? `Open Seats At Table ${effectiveTargetNum} (${openSeats.length})`
@@ -386,9 +386,9 @@ export default function TableChangeTransferModal({
                 style={{
                   padding: '10px 12px',
                   borderRadius: 10,
-                  background: 'rgba(34,211,238,0.1)',
-                  border: '1px solid rgba(34,211,238,0.4)',
-                  color: '#22D3EE',
+                  background: 'rgba(16,84,174,0.1)',
+                  border: '1px solid rgba(16,84,174,0.4)',
+                  color: '#F2F7FF',
                   fontSize: 12,
                   fontWeight: 600,
                 }}
@@ -406,8 +406,8 @@ export default function TableChangeTransferModal({
                 <div style={{ fontSize: 13, fontWeight: 800, color: '#F2F7FF', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <span>{requestItem.player_name}</span>
                   <span style={{ color: '#9FB3C8' }}>T{requestItem.from_table} S{preview.source_seat_number}</span>
-                  <ArrowRight size={14} color="#22D3EE" />
-                  <span style={{ color: '#86DAFF' }}>Table {effectiveTargetNum} Seat {selectedSeat}</span>
+                  <ArrowRight size={14} color="#F2F7FF" />
+                  <span style={{ color: '#F2F7FF' }}>Table {effectiveTargetNum} Seat {selectedSeat}</span>
                 </div>
               </SatinPanel>
             )}

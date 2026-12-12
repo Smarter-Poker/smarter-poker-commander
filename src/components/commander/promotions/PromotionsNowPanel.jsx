@@ -11,6 +11,7 @@
  * route as `permissions`).
  */
 import { useCallback, useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { Zap, Trophy, Flame, AlertCircle, Loader2, CheckCircle, Tv, Clock } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { readJson } from '../../../lib/commander/apiShape';
@@ -18,6 +19,16 @@ import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { useConfirmAction } from '../shared/ConfirmModal';
 import useClientNow from '../../../hooks/useClientNow';
 import { reasonFor } from '../../../lib/commander/promotionRoles';
+import {
+  extractDualCustodyThreshold,
+  isDualCustodyRequired,
+  makeIdempotencyKey,
+} from '../../../lib/commander/promoPayoutSlip';
+
+const PromoDualCustodyModal = dynamic(
+  () => import('./PromoDualCustodyModal'),
+  { ssr: false }
+);
 
 const POLL_MS = 20000;
 
@@ -73,6 +84,8 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
   const [error, setError] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [message, setMessage] = useState(null);
+  const [dualCustodyChallenge, setDualCustodyChallenge] = useState(null);
+  const [dualCustodyError, setDualCustodyError] = useState('');
   const [now] = useClientNow({ asNumber: true, intervalMs: 1000 });
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
@@ -109,13 +122,21 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
 
   const promoById = (id) => promotions.find((p) => p.id === id) || null;
 
-  async function send(url, method, body) {
+  async function send(url, method, body, { idempotencyKey } = {}) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
     const res = await commanderFetch(url, {
       method,
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: body ? JSON.stringify(body) : undefined,
     });
     const json = await readJson(res);
+    if (isDualCustodyRequired(res, json)) {
+      const err = new Error(errText(json, 'Second Staff Approval Required'));
+      err.dualCustody = true;
+      err.threshold = extractDualCustodyThreshold(json);
+      throw err;
+    }
     if (!res.ok || json?.success === false) throw new Error(errText(json, `Request Failed (${res.status})`));
     return json;
   }
@@ -129,6 +150,73 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
     await send(`/api/commander/promotions/${item.promotion_id}`, 'PATCH', {
       settings: { ...settings, current_rollover: 0, last_period_closed_at: startedAt, period_started_at: startedAt, ...extra },
     });
+  }
+
+  async function executeItem(item, { idempotencyKey, approverPin } = {}) {
+    const key = idempotencyKey || makeIdempotencyKey();
+    const withPin = (body) => (approverPin ? { ...body, approver_pin: approverPin } : body);
+    setBusyId(item.id);
+    setDualCustodyError('');
+    try {
+      if (item.kind === 'verify_hand') {
+        await send(`/api/commander/high-hands/${item.hand_id}`, 'PUT', { action: 'verify' }, { idempotencyKey: key });
+        setMessage({ ok: true, text: 'High Hand Verified' });
+      } else if (item.kind === 'pay_hand') {
+        await send(`/api/commander/high-hands/${item.hand_id}`, 'PUT', withPin({ action: 'pay' }), { idempotencyKey: key });
+        setMessage({ ok: true, text: 'High Hand Marked Paid' });
+      } else if (item.kind === 'approve_award' || item.kind === 'pay_award') {
+        const action = item.kind === 'approve_award' ? 'approve' : 'pay';
+        const json = await send(
+          `/api/commander/promotions/${item.promotion_id}/awards/${item.award_id}`,
+          'PUT',
+          withPin({ action }),
+          { idempotencyKey: key }
+        );
+        setMessage({ ok: true, text: json?.message || 'Award Updated' });
+      } else if (item.kind === 'ready_to_award') {
+        await send(`/api/commander/high-hands/${item.hand_id}`, 'PUT', withPin({
+          action: 'pay',
+          prize_amount: item.amount > 0 ? item.amount : undefined,
+          promotion_id: item.promotion_id,
+          close_period: true,
+        }), { idempotencyKey: key });
+        try {
+          await closePeriod(item);
+          setMessage({ ok: true, text: `Period Closed. Awarded ${money(item.amount)}.` });
+        } catch (err) {
+          setMessage({ ok: false, text: `Winner Paid, But The Period Did Not Reset: ${err.message}` });
+        }
+      } else if (item.kind === 'ready_to_close') {
+        await closePeriod(item);
+        setMessage({ ok: true, text: 'Period Closed. No Second Payout Was Made.' });
+      } else if (item.kind === 'ended_no_hand') {
+        const promo = promoById(item.promotion_id);
+        const settings = promo?.settings || {};
+        const step = Number(settings.rollover_amount || promo?.prize_value || 100);
+        await closePeriod(item, { current_rollover: Number(settings.current_rollover || 0) + step, last_rollover_at: new Date().toISOString() });
+        setMessage({ ok: true, text: `Prize Rolled Over By ${money(step)}` });
+      }
+      setDualCustodyChallenge(null);
+      setDualCustodyError('');
+      broadcastChange('settings');
+      onChanged?.();
+      await load();
+    } catch (err) {
+      if (err?.dualCustody) {
+        setDualCustodyChallenge({
+          item,
+          idempotencyKey: key,
+          threshold: err.threshold || 600,
+        });
+      } else if (approverPin) {
+        setDualCustodyError(err?.message || 'Second Staff PIN Rejected');
+      } else {
+        setMessage({ ok: false, text: err?.message || 'Action Failed' });
+        await load();
+      }
+    } finally {
+      setBusyId(null);
+    }
   }
 
   async function run(item) {
@@ -157,50 +245,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
       const ok = await requestConfirm(confirmOpts);
       if (!ok) return;
     }
-    setBusyId(item.id);
-    try {
-      if (item.kind === 'verify_hand') {
-        await send(`/api/commander/high-hands/${item.hand_id}`, 'PUT', { action: 'verify' });
-        setMessage({ ok: true, text: 'High Hand Verified' });
-      } else if (item.kind === 'pay_hand') {
-        await send(`/api/commander/high-hands/${item.hand_id}`, 'PUT', { action: 'pay' });
-        setMessage({ ok: true, text: 'High Hand Marked Paid' });
-      } else if (item.kind === 'approve_award' || item.kind === 'pay_award') {
-        const action = item.kind === 'approve_award' ? 'approve' : 'pay';
-        const json = await send(`/api/commander/promotions/${item.promotion_id}/awards/${item.award_id}`, 'PUT', { action });
-        setMessage({ ok: true, text: json?.message || 'Award Updated' });
-      } else if (item.kind === 'ready_to_award') {
-        await send(`/api/commander/high-hands/${item.hand_id}`, 'PUT', {
-          action: 'pay',
-          prize_amount: item.amount > 0 ? item.amount : undefined,
-          promotion_id: item.promotion_id,
-          close_period: true,
-        });
-        try {
-          await closePeriod(item);
-          setMessage({ ok: true, text: `Period Closed. Awarded ${money(item.amount)}.` });
-        } catch (err) {
-          setMessage({ ok: false, text: `Winner Paid, But The Period Did Not Reset: ${err.message}` });
-        }
-      } else if (item.kind === 'ready_to_close') {
-        await closePeriod(item);
-        setMessage({ ok: true, text: 'Period Closed. No Second Payout Was Made.' });
-      } else if (item.kind === 'ended_no_hand') {
-        const promo = promoById(item.promotion_id);
-        const settings = promo?.settings || {};
-        const step = Number(settings.rollover_amount || promo?.prize_value || 100);
-        await closePeriod(item, { current_rollover: Number(settings.current_rollover || 0) + step, last_rollover_at: new Date().toISOString() });
-        setMessage({ ok: true, text: `Prize Rolled Over By ${money(step)}` });
-      }
-      broadcastChange('settings');
-      onChanged?.();
-      await load();
-    } catch (err) {
-      setMessage({ ok: false, text: err?.message || 'Action Failed' });
-      await load();
-    } finally {
-      setBusyId(null);
-    }
+    await executeItem(item, { idempotencyKey: makeIdempotencyKey() });
   }
 
   async function toggleBigWins() {
@@ -225,7 +270,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
     <section aria-label="Promotions Now" data-testid="promotions-now" style={panelStyle}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
         <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Zap size={18} color="#86DAFF" aria-hidden="true" /> Promotions Now
+          <Zap size={18} color="#F2F7FF" aria-hidden="true" /> Promotions Now
         </h2>
         {data && (
           <button
@@ -244,7 +289,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
       </div>
 
       {message && (
-        <p role={message.ok ? 'status' : 'alert'} style={{ margin: '0 0 10px', fontSize: 13, fontWeight: 600, color: message.ok ? '#86DAFF' : '#FCA5A5' }}>{message.text}</p>
+        <p role={message.ok ? 'status' : 'alert'} style={{ margin: '0 0 10px', fontSize: 13, fontWeight: 600, color: message.ok ? '#F2F7FF' : '#FCA5A5' }}>{message.text}</p>
       )}
       {error && !data && (
         <p role="alert" style={{ margin: 0, fontSize: 13, color: '#FCA5A5', display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -266,7 +311,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
               {hh && (
                 <div style={rowStyle} data-testid="now-high-hand">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
-                    <Trophy size={16} color="#86DAFF" aria-hidden="true" /> High Hand {hh.prize_pool > 0 ? money(hh.prize_pool) : ''}
+                    <Trophy size={16} color="#F2F7FF" aria-hidden="true" /> High Hand {hh.prize_pool > 0 ? money(hh.prize_pool) : ''}
                   </div>
                   <div style={{ fontSize: 13, color: 'var(--sd-silver)', marginTop: 4 }}>
                     {hh.leader ? `${hh.state === 'running' ? 'Leader: ' : 'Winner: '}${hh.leader.player_name}${hh.leader.hand ? ` - ${hh.leader.hand}` : ''}` : 'No Verified Hand Yet'}
@@ -308,7 +353,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
             <h3 style={{ margin: '0 0 8px', fontSize: 13, letterSpacing: '.04em', color: 'var(--sd-silver)' }}>Needs Attention</h3>
             {attention.length === 0 ? (
               <p data-testid="now-empty" style={{ ...rowStyle, margin: 0, fontSize: 14, display: 'flex', alignItems: 'center', gap: 8 }}>
-                <CheckCircle size={16} color="#86DAFF" aria-hidden="true" /> Nothing Needs Attention
+                <CheckCircle size={16} color="#F2F7FF" aria-hidden="true" /> Nothing Needs Attention
               </p>
             ) : (
               <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 8 }}>
@@ -317,7 +362,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
                   const navOnly = item.kind === 'drawing_due' || item.kind === 'period_ending';
                   const busy = busyId === item.id;
                   return (
-                    <li key={item.id} data-kind={item.kind} style={{ ...rowStyle, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderLeft: item.kind.startsWith('ready') || item.kind === 'period_ending' ? '3px solid #EF4444' : '3px solid #1981EC' }}>
+                    <li key={item.id} data-kind={item.kind} style={{ ...rowStyle, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, borderLeft: item.kind.startsWith('ready') || item.kind === 'period_ending' ? '3px solid #EF4444' : '3px solid #1054AE' }}>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontWeight: 700, fontSize: 14 }}>{item.title}</div>
                         {item.detail && <div style={{ fontSize: 12, color: 'var(--sd-silver)', marginTop: 2 }}>{item.detail}</div>}
@@ -341,6 +386,22 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
             )}
           </div>
         </div>
+      )}
+      {dualCustodyChallenge && (
+        <PromoDualCustodyModal
+          open={Boolean(dualCustodyChallenge)}
+          title={dualCustodyChallenge.item?.title || 'Approve Promotion Payout'}
+          detail={dualCustodyChallenge.item?.detail || ''}
+          amount={dualCustodyChallenge.item?.amount || 0}
+          threshold={dualCustodyChallenge.threshold}
+          busy={Boolean(busyId)}
+          error={dualCustodyError}
+          onSubmitPin={(pin) => executeItem(dualCustodyChallenge.item, {
+            idempotencyKey: dualCustodyChallenge.idempotencyKey,
+            approverPin: pin,
+          })}
+          onCancel={() => { setDualCustodyChallenge(null); setDualCustodyError(''); }}
+        />
       )}
       <ConfirmDialog />
     </section>

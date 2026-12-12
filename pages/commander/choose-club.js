@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
 import { supabase } from '../../src/lib/supabase';
 import { completeCommanderLogin } from '../../src/lib/commander/staffSession';
+import { purgeSensitiveOperatorState } from '../../src/lib/commanderLogout';
 import { readDeviceClubPreference, saveDeviceClubPreference } from '../../src/lib/commander/deviceClub';
 import CommanderEntryShell from '../../src/components/commander/auth/CommanderEntryShell';
 import styles from '../../src/components/commander/auth/CommanderEntryShell.module.css';
@@ -58,6 +59,7 @@ export default function ChooseClub() {
         saveDeviceClubPreference(identity, choice);
         await router.replace('/commander/dashboard');
       } else {
+        await purgeSensitiveOperatorState({ preserveReturnUrl: true });
         const result = await completeCommanderLogin(session.user, session.access_token, {
           preferredVenueId: choice, requirePreferredVenue: true, expectedStoredStaff,
           remember: router.query.remember !== '0',

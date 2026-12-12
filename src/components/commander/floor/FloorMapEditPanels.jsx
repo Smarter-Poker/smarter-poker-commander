@@ -28,20 +28,20 @@ import {
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
 
 export const LANDMARK_KIND_OPTIONS = Object.freeze([
-  { kind: 'cage', label: 'Cage', defaultLabel: 'Cashier Cage', color: '#22D3EE' },
-  { kind: 'brush', label: 'Brush Desk', defaultLabel: 'Brush Desk', color: '#86DAFF' },
-  { kind: 'entrance', label: 'Entrance', defaultLabel: 'Main Entrance', color: '#5AA9FF' },
-  { kind: 'stage', label: 'Stage', defaultLabel: 'Feature Stage', color: '#1981EC' },
-  { kind: 'bar', label: 'Bar', defaultLabel: 'Bar', color: '#38BDF8' },
+  { kind: 'cage', label: 'Cage', defaultLabel: 'Cashier Cage', color: '#1054AE' },
+  { kind: 'brush', label: 'Brush Desk', defaultLabel: 'Brush Desk', color: '#0C55C0' },
+  { kind: 'entrance', label: 'Entrance', defaultLabel: 'Main Entrance', color: '#22558D' },
+  { kind: 'stage', label: 'Stage', defaultLabel: 'Feature Stage', color: '#445E77' },
+  { kind: 'bar', label: 'Bar', defaultLabel: 'Bar', color: '#BDD0E2' },
   { kind: 'restrooms', label: 'Restrooms', defaultLabel: 'Restrooms', color: '#BDD0E2' },
 ]);
 
 export const ZONE_COLOR_OPTIONS = Object.freeze([
-  { value: '#1981EC', label: 'Cobalt' },
-  { value: '#22D3EE', label: 'Cyan' },
-  { value: '#5AA9FF', label: 'Sky' },
-  { value: '#38BDF8', label: 'Azure' },
-  { value: '#86DAFF', label: 'Ice' },
+  { value: '#1054AE', label: 'Royal Blue' },
+  { value: '#0C55C0', label: 'Cobalt' },
+  { value: '#22558D', label: 'Steel Blue' },
+  { value: '#445E77', label: 'Slate' },
+  { value: '#BDD0E2', label: 'Silver' },
   { value: '#0C55C0', label: 'Deep Blue' },
 ]);
 
@@ -188,7 +188,7 @@ export default function FloorMapEditPanels({
 
   const [editingZoneId, setEditingZoneId] = useState(null);
   const [zoneName, setZoneName] = useState('');
-  const [zoneColor, setZoneColor] = useState('#1981EC');
+  const [zoneColor, setZoneColor] = useState('#1054AE');
   const [zoneTables, setZoneTables] = useState([]);
 
   const tableNumbers = Array.from(
@@ -243,14 +243,14 @@ export default function FloorMapEditPanels({
   const startEditZone = (zone) => {
     setEditingZoneId(zone.id);
     setZoneName(zone.name || '');
-    setZoneColor(zone.color || '#1981EC');
+    setZoneColor(zone.color || '#1054AE');
     setZoneTables(Array.isArray(zone.table_numbers) ? [...zone.table_numbers] : []);
   };
 
   const resetZoneForm = () => {
     setEditingZoneId(null);
     setZoneName('');
-    setZoneColor('#1981EC');
+    setZoneColor('#1054AE');
     setZoneTables([]);
   };
 
@@ -354,7 +354,7 @@ export default function FloorMapEditPanels({
                   variant="secondary"
                   onClick={onSelectAllTables}
                   disabled={!tables.length}
-                  style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700, color: '#86DAFF' }}
+                  style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}
                 >
                   Select All
                 </SatinButton>
@@ -367,7 +367,7 @@ export default function FloorMapEditPanels({
                   Clear Selection
                 </SatinButton>
               </div>
-              <span className="text-xs font-semibold text-[#86DAFF]">
+              <span className="text-xs font-semibold text-[#F2F7FF]">
                 {selectedCount >= 2
                   ? `${selectedCount} Tables Selected - Ready To Align Or Distribute`
                   : 'Select 2 Or More Tables (Shift+Click Or Toggle Select Multiple)'}
@@ -495,7 +495,7 @@ export default function FloorMapEditPanels({
                   <SatinPanel key={lm.id} depth="row" className="rounded-xl border border-[#2A4560] px-3 py-2 flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-white truncate">{lm.label}</p>
-                      <p className="text-[11px] text-[#86DAFF]">
+                      <p className="text-[11px] text-[#F2F7FF]">
                         {LANDMARK_KIND_OPTIONS.find((o) => o.kind === lm.kind)?.label || lm.kind} · X {lm.x}, Y {lm.y}
                       </p>
                     </div>
@@ -614,10 +614,10 @@ export default function FloorMapEditPanels({
                   <SatinPanel key={z.id} depth="row" className="rounded-xl border border-[#2A4560] px-3 py-2 flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: z.color || '#1981EC' }} />
+                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: z.color || '#1054AE' }} />
                         <p className="text-xs font-bold text-white truncate">{z.name}</p>
                       </div>
-                      <p className="text-[11px] text-[#86DAFF] mt-0.5 truncate">
+                      <p className="text-[11px] text-[#F2F7FF] mt-0.5 truncate">
                         {Array.isArray(z.table_numbers) && z.table_numbers.length > 0
                           ? `Tables: ${z.table_numbers.map((n) => `T${n}`).join(', ')}`
                           : 'No Tables Assigned'}
@@ -631,7 +631,7 @@ export default function FloorMapEditPanels({
                         aria-label={`Edit Zone ${z.name}`}
                         style={{ minWidth: 44, minHeight: 44, padding: 0 }}
                       >
-                        <Edit3 size={14} color="#86DAFF" aria-hidden="true" />
+                        <Edit3 size={14} color="#F2F7FF" aria-hidden="true" />
                       </SatinButton>
                       <SatinButton
                         variant="ghost"

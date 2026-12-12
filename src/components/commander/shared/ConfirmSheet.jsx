@@ -7,7 +7,7 @@ import { AlertTriangle } from 'lucide-react';
 import { SatinButton, SatinDialog } from './Satin';
 
 // Semantic icon colour; blue comes from the shared --sd-blue token.
-const ICON_COLOR = { danger: '#EF4444', warning: '#22D3EE', info: 'var(--sd-blue)' };
+const ICON_COLOR = { danger: '#EF4444', warning: '#1054AE', info: 'var(--sd-blue)' };
 
 export default function ConfirmSheet({ title, message, confirmLabel, cancelLabel, variant, onConfirm, onCancel }) {
   const tone = variant === 'danger' || variant === 'warning' ? variant : 'info';

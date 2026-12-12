@@ -11,6 +11,8 @@ import { useState, useEffect } from 'react';
 import { X, Mail, KeyRound, Loader2, CheckCircle2, Delete, ArrowRight } from 'lucide-react';
 import { supabase } from '../../../lib/supabase';
 import { storeCommanderSession, consumeReturnUrl } from '../../../lib/commander/staffSession';
+import { clearAdminPinSession, purgeSensitiveOperatorState } from '../../../lib/commanderLogout';
+import { safeRedirectPath } from '../../../lib/commander/safeRedirectPath';
 import { apiData } from '../../../lib/commander/apiShape';
 import { isEnterableStaffPin, STAFF_PIN_ENTRY_MESSAGE } from '../../../lib/commander/staffPinRules';
 
@@ -131,6 +133,12 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
         return;
       }
 
+      // Shared floor terminal PIN switch: revoke any prior HttpOnly admin PIN
+      // grant and purge previous operator's cage/player/EIN/IndexedDB/SW state
+      // before installing the new staff session.
+      await clearAdminPinSession();
+      await purgeSensitiveOperatorState({ preserveReturnUrl: true });
+
       const pinStaffSession = {
         ...payload.staff,
         auth_type: 'pin',
@@ -165,7 +173,11 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
       } catch {
         // Ignore unavailable storage
       }
-      window.location.href = consumeReturnUrl();
+      const safeDest = safeRedirectPath(consumeReturnUrl(), '/commander/dashboard', {
+        allowedPrefixes: ['/commander'],
+        disallowPrefixes: ['/commander/login'],
+      });
+      window.location.href = safeDest;
     } catch (err) {
       setPinError(err?.message || 'Network Error Verifying PIN.');
     } finally {
@@ -202,9 +214,9 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-lg bg-[#0C55C0]/20 flex items-center justify-center">
               {mode === 'forgot' ? (
-                <Mail className="w-5 h-5 text-[#86DAFF]" />
+                <Mail className="w-5 h-5 text-[#F2F7FF]" />
               ) : (
-                <KeyRound className="w-5 h-5 text-[#86DAFF]" />
+                <KeyRound className="w-5 h-5 text-[#F2F7FF]" />
               )}
             </div>
             <h2 className="text-lg font-bold text-[#F2F7FF]">
@@ -225,8 +237,8 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
           {mode === 'forgot' ? (
             resetSent ? (
               <div className="text-center py-4 space-y-4">
-                <div className="w-14 h-14 rounded-full bg-[#0C55C0]/15 border border-[#5AA9FF]/40 flex items-center justify-center mx-auto">
-                  <CheckCircle2 className="w-7 h-7 text-[#5AA9FF]" />
+                <div className="w-14 h-14 rounded-full bg-[#0C55C0]/15 border border-[#1054AE]/40 flex items-center justify-center mx-auto">
+                  <CheckCircle2 className="w-7 h-7 text-[#F2F7FF]" />
                 </div>
                 <div>
                   <p className="text-[#F2F7FF] font-semibold text-base mb-1">Reset Link Sent</p>
@@ -259,7 +271,7 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
                     placeholder="owner@pokerroom.com"
                     autoComplete="email"
                     required
-                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-white placeholder-[#9FB3C8] focus:outline-none focus:border-[#38BDF8] text-sm"
+                    className="w-full px-3.5 py-2.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-white placeholder-[#9FB3C8] focus:outline-none focus:border-[#1054AE] text-sm"
                   />
                 </div>
                 {resetError && (
@@ -304,7 +316,7 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
                   onChange={(e) => setVenueId(e.target.value)}
                   placeholder="Enter Venue ID"
                   required
-                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-white placeholder-[#9FB3C8] focus:outline-none focus:border-[#38BDF8] text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-white placeholder-[#9FB3C8] focus:outline-none focus:border-[#1054AE] text-sm"
                 />
               </div>
 
@@ -322,7 +334,7 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
                   placeholder="4-Digit PIN"
                   maxLength={6}
                   required
-                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-white text-center text-xl tracking-[0.4em] placeholder:tracking-normal placeholder:text-sm placeholder-[#9FB3C8] focus:outline-none focus:border-[#38BDF8]"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-white text-center text-xl tracking-[0.4em] placeholder:tracking-normal placeholder:text-sm placeholder-[#9FB3C8] focus:outline-none focus:border-[#1054AE]"
                 />
               </div>
 

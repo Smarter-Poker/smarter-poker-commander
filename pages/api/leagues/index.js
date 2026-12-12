@@ -9,6 +9,7 @@ import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/rol
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readAllPages } from '../../../src/lib/commander/pagedRead';
 
 let _supabase = null;
 function getSupabase() {
@@ -129,21 +130,35 @@ async function listLeagues(req, res, staff) {
     // Defense-in-depth venue membership check
     const leagues = (allLeagues || []).filter(l => leagueBelongsToVenue(l, staffVenueId));
 
-    // Get exact player counts per league (never truncated by a global .limit(100)
-    // across all leagues combined - P0-12).
-    const enrichedLeagues = await Promise.all((leagues || []).map(async (league) => {
-      const { count, error: countErr } = await getSupabase()
-        .from('commander_league_standings')
-        .select('id', { count: 'exact', head: true })
-        .eq('league_id', league.id);
-      if (countErr) {
-        console.error('[leagues] player count error:', countErr.message || countErr);
+    // Batch exact player counts across all matched leagues using paged reads
+    // (eliminates N+1 per-league queries while never truncating past 1,000 rows).
+    const countByLeague = new Map();
+    const leagueIds = (leagues || []).map((l) => l.id).filter(Boolean);
+    const LEAGUE_ID_CHUNK = 100;
+    for (let i = 0; i < leagueIds.length; i += LEAGUE_ID_CHUNK) {
+      const chunk = leagueIds.slice(i, i + LEAGUE_ID_CHUNK);
+      try {
+        const { rows: standingRows } = await readAllPages(
+          () => getSupabase()
+            .from('commander_league_standings')
+            .select('id, league_id')
+            .in('league_id', chunk),
+          { maxRows: 50000 }
+        );
+        for (const row of standingRows) {
+          if (!row?.league_id) continue;
+          const key = String(row.league_id);
+          countByLeague.set(key, (countByLeague.get(key) || 0) + 1);
+        }
+      } catch (countErr) {
+        console.error('[leagues] player count error:', countErr?.message || countErr);
       }
-      return {
-        ...league,
-        player_count: count || 0,
-        events_count: 0
-      };
+    }
+
+    const enrichedLeagues = (leagues || []).map((league) => ({
+      ...league,
+      player_count: countByLeague.get(String(league.id)) || 0,
+      events_count: 0,
     }));
 
     return res.status(200).json({

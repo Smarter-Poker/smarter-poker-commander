@@ -59,11 +59,11 @@ const MemberPlayRewards = dynamic(() => import('../../../src/components/commande
 const LoyaltyWalletPassCard = dynamic(() => import('../../../src/components/commander/members/LoyaltyWalletPassCard'), { ssr: false });
 
 const TIER_COLORS = {
-  daily: '#3B82F6',
-  weekly: '#22D3EE',
-  monthly: '#5AA9FF',
-  yearly: '#5AA9FF',
-  vip: '#86DAFF',
+  daily: '#1054AE',
+  weekly: '#1054AE',
+  monthly: '#1054AE',
+  yearly: '#1054AE',
+  vip: '#1054AE',
   standard: '#BDD0E2',
 };
 
@@ -77,8 +77,8 @@ const TIER_LABELS = {
 };
 
 const STATUS_COLORS = {
-  active: '#5AA9FF',
-  suspended: '#22D3EE',
+  active: '#1054AE',
+  suspended: '#1054AE',
   expired: '#9FB3C8',
   banned: '#EF4444',
 };
@@ -542,13 +542,13 @@ export default function MemberProfile() {
       body { margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
       .card { width: 3.375in; height: 2.125in; background: #0A1829; color: #F2F7FF; padding: 0.15in; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; border: 1px solid #445E77; }
       .header { display: flex; justify-content: space-between; align-items: flex-start; }
-      .venue { font-size: 9pt; font-weight: 700; color: #86DAFF; }
-      .tier { font-size: 6pt; text-transform: uppercase; letter-spacing: 1px; padding: 2px 6px; border: 1px solid #86DAFF; border-radius: 3px; color: #86DAFF; }
+      .venue { font-size: 9pt; font-weight: 700; color: #F2F7FF; }
+      .tier { font-size: 6pt; text-transform: uppercase; letter-spacing: 1px; padding: 2px 6px; border: 1px solid #1054AE; border-radius: 3px; color: #F2F7FF; }
       .body { display: flex; align-items: center; gap: 0.12in; }
       .qr { width: 0.85in; height: 0.85in; background: #fff; padding: 3px; border-radius: 4px; }
       .qr img { width: 100%; height: 100%; }
       .name { font-size: 11pt; font-weight: 700; line-height: 1.2; }
-      .member-number { font-size: 8pt; color: #86DAFF; font-family: monospace; margin-top: 3px; }
+      .member-number { font-size: 8pt; color: #F2F7FF; font-family: monospace; margin-top: 3px; }
       .footer { display: flex; justify-content: space-between; font-size: 6pt; color: #BDD0E2; }
     </style>
   </head>
@@ -609,7 +609,7 @@ export default function MemberProfile() {
 
         {loading ? (
           <div style={{ minHeight: '80vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#040D18' }}>
-            <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+            <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
           </div>
         ) : loadError ? (
           <div className="min-h-screen bg-[#040D18] p-4">
@@ -702,22 +702,22 @@ export default function MemberProfile() {
                     </div>
                   )}
                   {isSuspended && !isBanned && (
-                    <div className="bg-[#22D3EE]/15 border border-[#22D3EE]/40 rounded-xl p-3 flex items-center gap-2.5" role="alert">
-                      <AlertTriangle className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
-                      <p className="text-xs font-semibold text-[#22D3EE]">Member Account Is Currently Suspended</p>
+                    <div className="bg-[#1054AE]/15 border border-[#1054AE]/40 rounded-xl p-3 flex items-center gap-2.5" role="alert">
+                      <AlertTriangle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                      <p className="text-xs font-semibold text-[#F2F7FF]">Member Account Is Currently Suspended</p>
                     </div>
                   )}
                   {isLimitReached && (
-                    <div className="bg-[#22D3EE]/15 border border-[#22D3EE]/40 rounded-xl p-3 flex items-center gap-2.5" role="alert">
-                      <AlertTriangle className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
-                      <p className="text-xs font-semibold text-[#22D3EE]">
+                    <div className="bg-[#1054AE]/15 border border-[#1054AE]/40 rounded-xl p-3 flex items-center gap-2.5" role="alert">
+                      <AlertTriangle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                      <p className="text-xs font-semibold text-[#F2F7FF]">
                         Responsible Gaming Spending Limit Reached ({rgStatus?.limit_type || 'Daily'})
                       </p>
                     </div>
                   )}
                   {rgError && !isExcluded && (
                     <div className="bg-[#132A42] border border-[#445E77] rounded-xl p-2.5 flex items-center gap-2">
-                      <AlertTriangle className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
+                      <AlertTriangle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
                       <p className="text-xs text-[#BDD0E2]">Responsible Gaming Check Unavailable - Verify Manually Before Seating</p>
                     </div>
                   )}
@@ -732,12 +732,12 @@ export default function MemberProfile() {
                       {m.photo_url ? (
                         <img src={m.photo_url} alt={memberName} className="w-16 h-16 rounded-full object-cover" />
                       ) : (
-                        <Users className="w-8 h-8 text-[#86DAFF]" />
+                        <Users className="w-8 h-8 text-[#F2F7FF]" />
                       )}
                     </div>
                     <div className="flex-1 min-w-0">
                       <h2 className="text-lg font-bold text-[#F2F7FF] truncate">{memberName}</h2>
-                      <p className="text-xs font-mono text-[#86DAFF]">
+                      <p className="text-xs font-mono text-[#F2F7FF]">
                         Member #{m.member_number || '--'}
                         {m.user_id ? ' · Player Account Linked' : ''}
                       </p>
@@ -754,17 +754,17 @@ export default function MemberProfile() {
                   {/* Balances */}
                   <div className="grid grid-cols-3 gap-3 mt-5">
                     <div className="bg-black/20 rounded-xl p-3 text-center">
-                      <Clock className="w-5 h-5 text-[#86DAFF] mx-auto mb-1" />
+                      <Clock className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
                       <p className="text-lg font-bold text-white">{timeHours}h {timeMin}m</p>
                       <p className="text-[10px] text-[#BDD0E2]">Time Balance</p>
                     </div>
                     <div className="bg-black/20 rounded-xl p-3 text-center">
-                      <DollarSign className="w-5 h-5 text-[#5AA9FF] mx-auto mb-1" />
+                      <DollarSign className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
                       <p className="text-lg font-bold text-white">${Number(m.comp_balance || 0).toFixed(2)}</p>
                       <p className="text-[10px] text-[#BDD0E2]">Comp Balance</p>
                     </div>
                     <div className="bg-black/20 rounded-xl p-3 text-center">
-                      <Calendar className="w-5 h-5 text-[#22D3EE] mx-auto mb-1" />
+                      <Calendar className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
                       <p className="text-lg font-bold text-white">{m.total_visits || 0}</p>
                       <p className="text-[10px] text-[#BDD0E2]">Total Visits</p>
                     </div>
@@ -804,7 +804,7 @@ export default function MemberProfile() {
                   <button
                     type="button"
                     onClick={() => requestStatusChange('active')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#5AA9FF]/20 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-semibold hover:bg-[#5AA9FF]/30"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1054AE]/20 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold hover:bg-[#1054AE]/30"
                   >
                     <Check className="w-3.5 h-3.5" /> Reinstate Active
                   </button>
@@ -813,7 +813,7 @@ export default function MemberProfile() {
                   <button
                     type="button"
                     onClick={() => requestStatusChange('suspended')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE] text-xs font-semibold hover:bg-[#22D3EE]/25"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold hover:bg-[#1054AE]/25"
                   >
                     <AlertTriangle className="w-3.5 h-3.5" /> Suspend
                   </button>
@@ -835,7 +835,7 @@ export default function MemberProfile() {
                   <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4">
                     <div className="flex items-center justify-between mb-2">
                       <p className="text-sm font-semibold text-white">Add Time (Minutes)</p>
-                      <span className="inline-flex items-center gap-1 text-[11px] text-[#86DAFF]">
+                      <span className="inline-flex items-center gap-1 text-[11px] text-[#F2F7FF]">
                         <Lock className="w-3 h-3" /> Staff PIN Required
                       </span>
                     </div>
@@ -861,7 +861,7 @@ export default function MemberProfile() {
                         value={addTimeAmount}
                         onChange={(e) => setAddTimeAmount(e.target.value)}
                         placeholder="Custom Minutes"
-                        className="flex-1 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1981EC]"
+                        className="flex-1 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1054AE]"
                       />
                       <button
                         type="button"
@@ -898,7 +898,7 @@ export default function MemberProfile() {
                     type="button"
                     onClick={() => setTab(t.id)}
                     className={`px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 -mb-px transition-colors ${
-                      tab === t.id ? 'text-[#86DAFF] border-[#1981EC]' : 'text-[#BDD0E2] border-transparent hover:text-[#F2F7FF]'
+                      tab === t.id ? 'text-[#F2F7FF] border-[#1054AE]' : 'text-[#BDD0E2] border-transparent hover:text-[#F2F7FF]'
                     }`}
                   >
                     {t.label}
@@ -989,7 +989,7 @@ export default function MemberProfile() {
                               </p>
                             </div>
                             <div className="text-right">
-                              <span className={`text-xs font-bold ${s.status === 'active' ? 'text-[#5AA9FF]' : 'text-[#BDD0E2]'}`}>
+                              <span className={`text-xs font-bold ${s.status === 'active' ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'}`}>
                                 {formatStatus(s.status)}
                               </span>
                               <p className="text-[11px] text-[#BDD0E2]">{mins}m</p>
@@ -1033,7 +1033,7 @@ export default function MemberProfile() {
                                 {displayTxNotes(tx.notes) ? ` - ${displayTxNotes(tx.notes)}` : ''}
                               </p>
                             </div>
-                            <span className={`text-sm font-bold flex-shrink-0 ${isVoided ? 'line-through text-[#7F97B0]' : isCashOut ? 'text-[#22D3EE]' : 'text-[#5AA9FF]'}`}>
+                            <span className={`text-sm font-bold flex-shrink-0 ${isVoided ? 'line-through text-[#7F97B0]' : isCashOut ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                               ${Number(tx.amount || 0).toFixed(2)}
                             </span>
                           </div>
@@ -1073,7 +1073,7 @@ export default function MemberProfile() {
                                 {entry.created_at ? new Date(entry.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''}
                               </p>
                             </div>
-                            <span className={`text-sm font-bold ${isNegative ? 'text-[#EF4444]' : 'text-[#5AA9FF]'}`}>
+                            <span className={`text-sm font-bold ${isNegative ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`}>
                               {isNegative ? '-' : '+'}${Math.abs(amount).toFixed(2)}
                             </span>
                           </div>
@@ -1090,18 +1090,18 @@ export default function MemberProfile() {
                     {tournamentSummary && (
                       <div className="grid grid-cols-3 gap-2">
                         <StatTile label="Events" value={(tournamentSummary.events_played || 0).toLocaleString()} />
-                        <StatTile label="Cashes" value={(tournamentSummary.cashes || 0).toLocaleString()} color="#5AA9FF" />
-                        <StatTile label="ITM Rate" value={`${tournamentSummary.itm_rate || 0}%`} color="#1981EC" />
-                        <StatTile label="Winnings" value={`$${(tournamentSummary.total_winnings || 0).toLocaleString()}`} color="#5AA9FF" />
+                        <StatTile label="Cashes" value={(tournamentSummary.cashes || 0).toLocaleString()} color="#F2F7FF" />
+                        <StatTile label="ITM Rate" value={`${tournamentSummary.itm_rate || 0}%`} color="#F2F7FF" />
+                        <StatTile label="Winnings" value={`$${(tournamentSummary.total_winnings || 0).toLocaleString()}`} color="#F2F7FF" />
                         <StatTile
                           label="Net"
                           value={`${(tournamentSummary.net || 0) < 0 ? '-$' : '$'}${Math.abs(tournamentSummary.net || 0).toLocaleString()}`}
-                          color={(tournamentSummary.net || 0) < 0 ? '#EF4444' : '#5AA9FF'}
+                          color={(tournamentSummary.net || 0) < 0 ? '#EF4444' : '#1054AE'}
                         />
                         <StatTile
                           label="Best Finish"
                           value={tournamentSummary.best_finish ? ordinalPlace(tournamentSummary.best_finish) : '--'}
-                          color="#22D3EE"
+                          color="#F2F7FF"
                         />
                       </div>
                     )}
@@ -1123,7 +1123,7 @@ export default function MemberProfile() {
                             </div>
                             <div className="text-right flex-shrink-0">
                               {t.finish_position ? (
-                                <span className={`text-sm font-bold ${t.finish_position <= 3 ? 'text-[#22D3EE]' : 'text-[#BDD0E2]'}`}>
+                                <span className={`text-sm font-bold ${t.finish_position <= 3 ? 'text-[#F2F7FF]' : 'text-[#BDD0E2]'}`}>
                                   {ordinalPlace(t.finish_position)}
                                   {t.field_size ? ` Of ${Number(t.field_size).toLocaleString()}` : ''}
                                 </span>
@@ -1131,7 +1131,7 @@ export default function MemberProfile() {
                                 <span className="text-xs text-[#BDD0E2]">{formatStatus(t.status || 'Entered')}</span>
                               )}
                               {t.payout > 0 && (
-                                <p className="text-xs text-[#5AA9FF] font-medium">${Number(t.payout).toLocaleString()}</p>
+                                <p className="text-xs text-[#F2F7FF] font-medium">${Number(t.payout).toLocaleString()}</p>
                               )}
                             </div>
                           </div>
@@ -1165,7 +1165,7 @@ export default function MemberProfile() {
                       value={notesDraft}
                       onChange={(e) => setNotesDraft(e.target.value)}
                       placeholder="Enter Internal Staff Notes About This Member..."
-                      className="w-full px-3 py-2.5 bg-[#040D18] border border-[#5A7590] rounded-lg text-sm text-[#F2F7FF] focus:outline-none focus:border-[#1981EC] resize-y"
+                      className="w-full px-3 py-2.5 bg-[#040D18] border border-[#5A7590] rounded-lg text-sm text-[#F2F7FF] focus:outline-none focus:border-[#1054AE] resize-y"
                     />
                     <div className="flex items-center justify-between">
                       <span className="text-xs text-[#9FB3C8] inline-flex items-center gap-1">
@@ -1244,7 +1244,7 @@ export default function MemberProfile() {
             />
             <div className="relative bg-[#0A1829] rounded-xl w-full max-w-xs p-6 border border-[#445E77] shadow-2xl text-center">
               <div className="w-12 h-12 bg-[#0C55C0]/20 rounded-full flex items-center justify-center mx-auto mb-3">
-                <Lock className="w-6 h-6 text-[#86DAFF]" />
+                <Lock className="w-6 h-6 text-[#F2F7FF]" />
               </div>
               <h3 className="text-base font-bold text-[#F2F7FF] mb-1">{pinModal.title}</h3>
               <p className="text-xs text-[#9FB3C8] mb-4">{pinModal.subtitle}</p>
@@ -1257,7 +1257,7 @@ export default function MemberProfile() {
                 onChange={(e) => { setPinValue(e.target.value.replace(/\D/g, '')); setPinError(''); }}
                 onKeyDown={(e) => { if (e.key === 'Enter') handlePinConfirm(); }}
                 placeholder="Enter PIN"
-                className="w-full px-4 py-3 bg-[#040D18] border-2 border-[#445E77] rounded-xl text-center text-2xl font-mono text-[#F2F7FF] tracking-[0.5em] focus:border-[#1981EC] focus:outline-none mb-3"
+                className="w-full px-4 py-3 bg-[#040D18] border-2 border-[#445E77] rounded-xl text-center text-2xl font-mono text-[#F2F7FF] tracking-[0.5em] focus:border-[#1054AE] focus:outline-none mb-3"
               />
               {pinError && (
                 <div className="flex items-center justify-center gap-1.5 text-xs text-[#EF4444] mb-3" role="alert">
@@ -1299,7 +1299,7 @@ export default function MemberProfile() {
           style={{
             position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
             padding: '12px 20px', borderRadius: 12,
-            background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+            background: toast.type === 'success' ? '#1054AE' : '#EF4444',
             color: '#fff', fontSize: 13, fontWeight: 600,
             boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
             display: 'flex', alignItems: 'center', gap: 8,

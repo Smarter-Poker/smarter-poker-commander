@@ -12,6 +12,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { resolveMemberUserId } from '../../../src/lib/commander/resolveMemberUserId';
 
 let _supabase = null;
 function getSupabase() {
@@ -121,7 +122,7 @@ async function handleGet(req, res, staff, user) {
 async function handlePost(req, res, staff, user) {
   try {
     const safeBody = req.body && typeof req.body === 'object' ? req.body : {};
-    let { venue_id, player_id, player_name } = safeBody;
+    let { venue_id, player_id, member_id, player_name } = safeBody;
     // 2026-07-25 audit fix: allow authenticated player self-check-in when there
     // is no staff session (World Hub posts {venue_id, check_in_type:'self_service'}
     // with a Bearer token). Player identity comes from the verified token only.
@@ -154,6 +155,19 @@ async function handlePost(req, res, staff, user) {
           success: false,
           error: { code: 'NOT_FOUND', message: 'Venue Not Found' }
         });
+      }
+    } else if (!player_id && (member_id || player_name)) {
+      // Staff seating/check-in by member_id or unambiguous roster name: propagate linked user_id
+      const resolvedMember = await resolveMemberUserId(getSupabase(), {
+        venueId: venue_id,
+        memberId: member_id || null,
+        playerName: player_name || null,
+      });
+      if (resolvedMember.playerId) {
+        player_id = resolvedMember.playerId;
+      }
+      if (!player_name && resolvedMember.member) {
+        player_name = `${resolvedMember.member.first_name || ''} ${resolvedMember.member.last_name || ''}`.trim() || null;
       }
     }
 

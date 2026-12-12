@@ -167,7 +167,7 @@ export default function TableDirectiveModal({
     >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <MessageSquare size={18} color="#22D3EE" aria-hidden="true" />
+            <MessageSquare size={18} color="#F2F7FF" aria-hidden="true" />
             <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#F2F7FF' }}>
               Send Floor-To-Table Directive
             </h3>
@@ -348,7 +348,7 @@ export default function TableDirectiveModal({
 
         {/* Live Per-Table Acknowledgment Status List */}
         <div style={{ marginTop: 18, borderTop: '1px solid #2A4560', paddingTop: 14 }}>
-          <div style={{ fontSize: 12, fontWeight: 800, color: '#86DAFF', textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 10 }}>
+          <div style={{ fontSize: 12, fontWeight: 800, color: '#F2F7FF', textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 10 }}>
             Active Directives ({directivesList.length})
           </div>
           {directivesList.length === 0 ? (
@@ -381,9 +381,9 @@ export default function TableDirectiveModal({
                               fontSize: 10,
                               fontWeight: 800,
                               textTransform: 'uppercase',
-                              background: isUrgent ? 'rgba(239,68,68,0.2)' : 'rgba(34,211,238,0.15)',
-                              border: `1px solid ${isUrgent ? 'rgba(248,113,113,0.6)' : 'rgba(34,211,238,0.45)'}`,
-                              color: isUrgent ? '#FCA5A5' : '#22D3EE',
+                              background: isUrgent ? 'rgba(239,68,68,0.2)' : 'rgba(16,84,174,0.15)',
+                              border: `1px solid ${isUrgent ? 'rgba(248,113,113,0.6)' : 'rgba(16,84,174,0.45)'}`,
+                              color: isUrgent ? '#FCA5A5' : '#F2F7FF',
                             }}
                           >
                             {isUrgent ? 'Urgent' : 'Normal'}
@@ -429,9 +429,9 @@ export default function TableDirectiveModal({
                                 borderRadius: 999,
                                 fontSize: 11,
                                 fontWeight: 700,
-                                background: isAcked ? 'rgba(90,169,255,0.16)' : 'rgba(34,211,238,0.12)',
-                                border: `1px solid ${isAcked ? 'rgba(134,218,255,0.5)' : 'rgba(34,211,238,0.4)'}`,
-                                color: isAcked ? '#86DAFF' : '#22D3EE',
+                                background: isAcked ? 'rgba(16,84,174,0.16)' : 'rgba(16,84,174,0.12)',
+                                border: `1px solid ${isAcked ? 'rgba(16,84,174,0.5)' : 'rgba(16,84,174,0.4)'}`,
+                                color: isAcked ? '#F2F7FF' : '#1054AE',
                               }}
                             >
                               {isAcked ? <CheckCircle2 size={12} aria-hidden="true" /> : <Clock size={12} aria-hidden="true" />}

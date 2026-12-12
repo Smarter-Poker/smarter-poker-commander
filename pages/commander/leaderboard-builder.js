@@ -637,7 +637,7 @@ export default function LeaderboardBuilder() {
           <div className={`fixed top-20 right-5 z-50 px-5 py-3 rounded-xl font-semibold text-sm shadow-2xl border ${
             toast.type === 'error'
               ? 'bg-[#EF4444] text-white border-[#EF4444]'
-              : 'bg-[#0C55C0] text-[#040D18] border-[#5AA9FF]'
+              : 'bg-[#0C55C0] text-[#040D18] border-[#1054AE]'
           }`}>
             {toast.msg}
           </div>
@@ -667,7 +667,7 @@ export default function LeaderboardBuilder() {
                 rel="noopener noreferrer"
                 className="min-h-[44px] px-3.5 rounded-xl bg-[#132A42] border border-[#2A4560] text-[#BDD0E2] hover:text-white text-sm font-semibold flex items-center gap-1.5"
               >
-                <Tv className="w-4 h-4 text-[#22D3EE]" />
+                <Tv className="w-4 h-4 text-[#F2F7FF]" />
                 Preview Display
               </a>
               <button
@@ -675,17 +675,17 @@ export default function LeaderboardBuilder() {
                 onClick={() => setShowPoyEngine(prev => !prev)}
                 className={`min-h-[44px] px-3.5 rounded-xl border text-sm font-bold flex items-center gap-1.5 ${
                   showPoyEngine
-                    ? 'bg-[#0C55C0] border-[#38BDF8] text-[#FFFFFF]'
-                    : 'bg-[#132A42] border-[#2A4560] text-[#86DAFF] hover:text-[#FFFFFF]'
+                    ? 'bg-[#0C55C0] border-[#1054AE] text-[#FFFFFF]'
+                    : 'bg-[#132A42] border-[#2A4560] text-[#F2F7FF] hover:text-[#FFFFFF]'
                 }`}
               >
-                <Trophy className="w-4 h-4 text-[#22D3EE]" />
+                <Trophy className="w-4 h-4 text-[#F2F7FF]" />
                 Series POY Engine
               </button>
               <button
                 type="button"
                 onClick={openCreateForm}
-                className="min-h-[44px] px-4 rounded-xl bg-[#1981EC] text-white text-sm font-bold flex items-center gap-1.5 hover:bg-[#0C55C0]"
+                className="min-h-[44px] px-4 rounded-xl bg-[#1054AE] text-white text-sm font-bold flex items-center gap-1.5 hover:bg-[#0C55C0]"
               >
                 <Plus className="w-4 h-4" />
                 Create Board
@@ -713,7 +713,7 @@ export default function LeaderboardBuilder() {
                 value={boardSearch}
                 onChange={e => setBoardSearch(e.target.value)}
                 placeholder="Search Leaderboards..."
-                className="w-full min-h-[44px] pl-10 pr-3 rounded-xl bg-[#0A1829] border border-[#2A4560] text-sm text-white placeholder-[#93A9C0] focus:border-[#22D3EE] focus:outline-none"
+                className="w-full min-h-[44px] pl-10 pr-3 rounded-xl bg-[#0A1829] border border-[#2A4560] text-sm text-white placeholder-[#93A9C0] focus:border-[#1054AE] focus:outline-none"
               />
             </div>
             <div className="flex flex-wrap gap-2">
@@ -729,7 +729,7 @@ export default function LeaderboardBuilder() {
                   onClick={() => setStatusFilter(pill.key)}
                   className={`min-h-[40px] px-4 rounded-xl text-xs font-bold border transition-colors ${
                     statusFilter === pill.key
-                      ? 'bg-[#1981EC] text-white border-[#1981EC]'
+                      ? 'bg-[#1054AE] text-white border-[#1054AE]'
                       : 'bg-[#0A1829] text-[#BDD0E2] border-[#2A4560] hover:border-[#445E77]'
                   }`}
                 >
@@ -769,7 +769,7 @@ export default function LeaderboardBuilder() {
                         value={boardForm.name}
                         onChange={e => setBoardForm({ ...boardForm, name: e.target.value })}
                         placeholder="E.g., Monthly Hours Race"
-                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#1054AE] focus:outline-none"
                       />
                     </div>
                     <div>
@@ -777,7 +777,7 @@ export default function LeaderboardBuilder() {
                       <select
                         value={boardForm.leaderboard_type}
                         onChange={e => setBoardForm({ ...boardForm, leaderboard_type: e.target.value })}
-                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#1054AE] focus:outline-none"
                       >
                         {BOARD_TYPES.map(t => (
                           <option key={t.value} value={t.value}>{t.label}</option>
@@ -791,7 +791,7 @@ export default function LeaderboardBuilder() {
                         value={boardForm.description}
                         onChange={e => setBoardForm({ ...boardForm, description: e.target.value })}
                         placeholder="What Does This Leaderboard Track?"
-                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#1054AE] focus:outline-none"
                       />
                     </div>
                     <div>
@@ -799,7 +799,7 @@ export default function LeaderboardBuilder() {
                       <select
                         value={boardForm.period_type}
                         onChange={e => setBoardForm({ ...boardForm, period_type: e.target.value })}
-                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#1054AE] focus:outline-none"
                       >
                         {PERIOD_TYPES.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
                       </select>
@@ -809,7 +809,7 @@ export default function LeaderboardBuilder() {
                       <select
                         value={boardForm.status}
                         onChange={e => setBoardForm({ ...boardForm, status: e.target.value })}
-                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#1054AE] focus:outline-none"
                       >
                         <option value="active">Active (Shows On Display)</option>
                         <option value="upcoming">Upcoming (Hidden)</option>
@@ -822,7 +822,7 @@ export default function LeaderboardBuilder() {
                         type="date"
                         value={boardForm.start_date}
                         onChange={e => setBoardForm({ ...boardForm, start_date: e.target.value })}
-                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#1054AE] focus:outline-none"
                       />
                     </div>
                     <div>
@@ -831,14 +831,14 @@ export default function LeaderboardBuilder() {
                         type="date"
                         value={boardForm.end_date}
                         onChange={e => setBoardForm({ ...boardForm, end_date: e.target.value })}
-                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#1054AE] focus:outline-none"
                       />
                     </div>
                   </div>
 
                   {/* LB-P1-1: Qualification Rules */}
                   <div className="p-4 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-3">
-                    <h3 className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider">Qualification Rules</h3>
+                    <h3 className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">Qualification Rules</h3>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-xs text-[#BDD0E2] mb-1">Minimum Hours Played</label>
@@ -876,7 +876,7 @@ export default function LeaderboardBuilder() {
                               onClick={() => toggleEligibleGame(game)}
                               className={`min-h-[36px] px-3 rounded-lg text-xs font-bold border ${
                                 selected
-                                  ? 'bg-[#22D3EE] text-[#040D18] border-[#22D3EE]'
+                                  ? 'bg-[#1054AE] text-white border-[#1054AE]'
                                   : 'bg-[#0A1829] text-[#BDD0E2] border-[#2A4560]'
                               }`}
                             >
@@ -901,14 +901,14 @@ export default function LeaderboardBuilder() {
                   {/* LB-P1-1: Structured Prize Payout Table */}
                   <div className="p-4 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-3">
                     <div className="flex items-center justify-between">
-                      <h3 className="text-xs font-bold text-[#5AA9FF] uppercase tracking-wider">Prize Payout Structure</h3>
+                      <h3 className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">Prize Payout Structure</h3>
                       <button
                         type="button"
                         onClick={() => setBoardForm(prev => ({
                           ...prev,
                           prizes: [...prev.prizes, { place: `Place ${prev.prizes.length + 1}`, amount: '' }],
                         }))}
-                        className="px-2.5 py-1 rounded-lg bg-[#132A42] border border-[#2A4560] text-[#86DAFF] text-xs font-bold flex items-center gap-1"
+                        className="px-2.5 py-1 rounded-lg bg-[#132A42] border border-[#2A4560] text-[#F2F7FF] text-xs font-bold flex items-center gap-1"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         Add Place
@@ -969,7 +969,7 @@ export default function LeaderboardBuilder() {
                       type="button"
                       disabled={savingBoard}
                       onClick={handleSaveBoard}
-                      className="min-h-[44px] px-6 rounded-xl bg-[#1981EC] text-white text-sm font-bold flex items-center gap-2 disabled:opacity-50"
+                      className="min-h-[44px] px-6 rounded-xl bg-[#1054AE] text-white text-sm font-bold flex items-center gap-2 disabled:opacity-50"
                     >
                       {savingBoard && <Loader2 className="w-4 h-4 animate-spin" />}
                       {editingBoardId ? 'Save Changes' : 'Create Board'}
@@ -983,11 +983,11 @@ export default function LeaderboardBuilder() {
           {/* BOARD LIST */}
           {loading ? (
             <div className="flex items-center justify-center py-20">
-              <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+              <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
             </div>
           ) : filteredBoards.length === 0 ? (
             <div className="bg-[#0A1829] border border-[#2A4560] rounded-2xl text-center p-12 space-y-3">
-              <Trophy className="w-12 h-12 text-[#38BDF8] mx-auto opacity-60" />
+              <Trophy className="w-12 h-12 text-[#F2F7FF] mx-auto opacity-60" />
               <p className="text-lg font-bold text-[#F2F7FF]">
                 {boards.length === 0 ? 'No Custom Boards Yet' : 'No Matching Leaderboards Found'}
               </p>
@@ -1014,7 +1014,7 @@ export default function LeaderboardBuilder() {
                   <div
                     key={board.id}
                     className={`bg-[#0A1829] border border-[#2A4560] rounded-2xl overflow-hidden border-l-4 ${
-                      isActive ? 'border-l-[#5AA9FF]' : isCompleted ? 'border-l-[#38BDF8]' : 'border-l-[#9FB3C8]'
+                      isActive ? 'border-l-[#1054AE]' : isCompleted ? 'border-l-[#1054AE]' : 'border-l-[#9FB3C8]'
                     }`}
                   >
                     {/* Board Header */}
@@ -1024,20 +1024,20 @@ export default function LeaderboardBuilder() {
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         <div className="w-11 h-11 rounded-xl bg-[#132A42] border border-[#2A4560] flex items-center justify-center shrink-0">
-                          <TypeIcon className="w-5 h-5 text-[#22D3EE]" />
+                          <TypeIcon className="w-5 h-5 text-[#F2F7FF]" />
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <h3 className="text-base font-bold text-white break-words">{board.name}</h3>
                             <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
                               isActive
-                                ? 'bg-[#5AA9FF]/15 text-[#5AA9FF] border border-[#5AA9FF]/30'
+                                ? 'bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30'
                                 : 'bg-[#132A42] text-[#9FB3C8] border border-[#2A4560]'
                             }`}>
                               {isActive ? 'On Display' : (board.status ? board.status.charAt(0).toUpperCase() + board.status.slice(1) : 'Draft')}
                             </span>
                             {prizesPaidAt && (
-                              <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#38BDF8]/15 text-[#86DAFF] border border-[#38BDF8]/30">
+                              <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#1054AE]/15 text-[#F2F7FF] border border-[#1054AE]/30">
                                 <ShieldCheck className="w-3.5 h-3.5" />
                                 Prizes Paid
                               </span>
@@ -1057,7 +1057,7 @@ export default function LeaderboardBuilder() {
                           type="button"
                           disabled={isBusy}
                           onClick={() => openEditForm(board)}
-                          className="min-w-[44px] min-h-[44px] rounded-xl bg-[#132A42] border border-[#2A4560] text-[#86DAFF] flex items-center justify-center hover:border-[#38BDF8] disabled:opacity-50"
+                          className="min-w-[44px] min-h-[44px] rounded-xl bg-[#132A42] border border-[#2A4560] text-[#F2F7FF] flex items-center justify-center hover:border-[#1054AE] disabled:opacity-50"
                           aria-label={`Edit ${board.name}`}
                         >
                           <Edit3 className="w-4 h-4" />
@@ -1069,7 +1069,7 @@ export default function LeaderboardBuilder() {
                           className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold border disabled:opacity-50 ${
                             isActive
                               ? 'bg-[#EF4444]/15 text-[#EF4444] border-[#EF4444]/35'
-                              : 'bg-[#5AA9FF]/15 text-[#5AA9FF] border-[#5AA9FF]/35'
+                              : 'bg-[#1054AE]/15 text-[#F2F7FF] border-[#1054AE]/35'
                           }`}
                         >
                           {isActive ? 'Complete' : 'Activate'}
@@ -1102,12 +1102,12 @@ export default function LeaderboardBuilder() {
                         {(prizesList.length > 0 || board.rules_description || asArray(board.eligible_games).length > 0) && (
                           <div className="flex flex-wrap items-center gap-2 text-xs">
                             {asArray(board.eligible_games).map(g => (
-                              <span key={g} className="px-2.5 py-1 rounded-full bg-[#132A42] border border-[#2A4560] text-[#86DAFF] font-semibold">
+                              <span key={g} className="px-2.5 py-1 rounded-full bg-[#132A42] border border-[#2A4560] text-[#F2F7FF] font-semibold">
                                 {g}
                               </span>
                             ))}
                             {prizesList.map((p, i) => (
-                              <span key={i} className="px-2.5 py-1 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/30 text-[#5AA9FF] font-semibold">
+                              <span key={i} className="px-2.5 py-1 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/30 text-[#F2F7FF] font-semibold">
                                 {p.description || `${p.place || `Place ${i + 1}`}: $${p.amount}`}
                               </span>
                             ))}
@@ -1124,7 +1124,7 @@ export default function LeaderboardBuilder() {
                               type="button"
                               disabled={calculatingId === board.id}
                               onClick={() => autoCalculate(board.id)}
-                              className="min-h-[44px] px-4 rounded-xl bg-[#0C55C0]/25 border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-bold flex items-center gap-2 disabled:opacity-50"
+                              className="min-h-[44px] px-4 rounded-xl bg-[#0C55C0]/25 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center gap-2 disabled:opacity-50"
                             >
                               {calculatingId === board.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Calculator className="w-4 h-4" />}
                               Auto-Calculate Standings
@@ -1137,7 +1137,7 @@ export default function LeaderboardBuilder() {
                             onClick={() => exportBoardCsv(board)}
                             className="min-h-[44px] px-3.5 rounded-xl bg-[#132A42] border border-[#2A4560] text-[#BDD0E2] hover:text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
                           >
-                            <Download className="w-4 h-4 text-[#22D3EE]" />
+                            <Download className="w-4 h-4 text-[#F2F7FF]" />
                             Export CSV
                           </button>
                           {!prizesPaidAt && (
@@ -1146,7 +1146,7 @@ export default function LeaderboardBuilder() {
                               disabled={isBusy || !canEditEntries}
                               title={canEditEntries ? undefined : LEADERBOARD_ENTRY_ROLE_REASON}
                               onClick={() => handleFinalizeBoard(board)}
-                              className="min-h-[44px] px-3.5 rounded-xl bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-bold flex items-center gap-1.5 ml-auto disabled:opacity-50"
+                              className="min-h-[44px] px-3.5 rounded-xl bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 ml-auto disabled:opacity-50"
                             >
                               <CheckCircle2 className="w-4 h-4" />
                               Finalize And Mark Prizes Paid
@@ -1181,13 +1181,13 @@ export default function LeaderboardBuilder() {
                                   const rowBusy = busyEntryId === (entry.id || entry.player_id);
                                   return (
                                     <tr key={entry.id || entry.player_id || idx} className="hover:bg-[#132A42]/40">
-                                      <td className={`py-2.5 px-3 font-bold ${idx < 3 ? 'text-[#22D3EE]' : 'text-[#9FB3C8]'}`}>
+                                      <td className={`py-2.5 px-3 font-bold ${idx < 3 ? 'text-[#F2F7FF]' : 'text-[#9FB3C8]'}`}>
                                         #{entry.rank || idx + 1}
                                       </td>
                                       <td className="py-2.5 px-3 font-semibold text-white">
                                         {entry.player_name || entry.profiles?.display_name || 'Player'}
                                       </td>
-                                      <td className="py-2.5 px-3 text-right font-mono font-bold text-[#38BDF8]">
+                                      <td className="py-2.5 px-3 text-right font-mono font-bold text-[#F2F7FF]">
                                         {Number(entry.score || 0).toLocaleString()}
                                       </td>
                                       <td className="py-2.5 px-3 text-right font-mono text-[#BDD0E2]">
@@ -1204,7 +1204,7 @@ export default function LeaderboardBuilder() {
                                               disabled={rowBusy || !canEditEntries}
                                               title={canEditEntries ? undefined : LEADERBOARD_ENTRY_ROLE_REASON}
                                               onClick={() => handleAdjustEntry(board.id, entry, 10)}
-                                              className="min-w-[36px] min-h-[36px] px-2 rounded-lg bg-[#5AA9FF]/15 border border-[#5AA9FF]/35 text-[#5AA9FF] text-xs font-bold inline-flex items-center justify-center disabled:opacity-50"
+                                              className="min-w-[36px] min-h-[36px] px-2 rounded-lg bg-[#1054AE]/15 border border-[#1054AE]/35 text-[#F2F7FF] text-xs font-bold inline-flex items-center justify-center disabled:opacity-50"
                                               aria-label="Add 10 Points"
                                             >
                                               <Plus className="w-3.5 h-3.5" />10
@@ -1253,7 +1253,7 @@ export default function LeaderboardBuilder() {
                         {/* Searchable Add / Update Player Entry Panel (LB-P0-7 + LB-P1-3) */}
                         {!isCompleted && (
                           <div className="p-4 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-3">
-                            <p className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider">
+                            <p className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
                               Add Or Update Player Entry
                             </p>
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
@@ -1270,7 +1270,7 @@ export default function LeaderboardBuilder() {
                                       setMemberQuery(e.target.value);
                                     }}
                                     placeholder="Type Player Name Or Member #..."
-                                    className="w-full min-h-[44px] pl-9 pr-8 rounded-xl bg-[#0A1829] border border-[#2A4560] text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                                    className="w-full min-h-[44px] pl-9 pr-8 rounded-xl bg-[#0A1829] border border-[#2A4560] text-sm text-white focus:border-[#1054AE] focus:outline-none"
                                   />
                                   {(selectedMember || memberQuery) && (
                                     <button
@@ -1351,7 +1351,7 @@ export default function LeaderboardBuilder() {
                                     disabled={addingEntry || !addEntry.player_id || !canEditEntries}
                                     title={canEditEntries ? undefined : LEADERBOARD_ENTRY_ROLE_REASON}
                                     onClick={() => handleAddEntry(board.id)}
-                                    className="min-h-[44px] px-4 rounded-xl bg-[#1981EC] text-white text-sm font-bold whitespace-nowrap disabled:opacity-50"
+                                    className="min-h-[44px] px-4 rounded-xl bg-[#1054AE] text-white text-sm font-bold whitespace-nowrap disabled:opacity-50"
                                   >
                                     {addingEntry ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Add'}
                                   </button>

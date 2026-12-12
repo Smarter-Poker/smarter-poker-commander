@@ -26,7 +26,7 @@ import { useConfirmAction } from "../../src/components/commander/shared/ConfirmM
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../src/components/commander/shared/ClubArenaTable';
-import { apiData, asArray } from '../../src/lib/commander/apiShape';
+import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
 import { playSuccess, playClockWarning } from '../../src/lib/commander/soundEngine';
 import { floorAttentionRows, floorFeeds } from '../../src/lib/commander/floorAttention';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
@@ -64,9 +64,9 @@ const TableDirectiveModal = dynamic(
 );
 
 const STATUS_BADGE = {
-    in_use: { bg: '#5AA9FF', label: 'Active' },
-    available: { bg: '#1981EC', label: 'Open' },
-    reserved: { bg: '#22D3EE', label: 'Reserved' },
+    in_use: { bg: '#1054AE', label: 'Active' },
+    available: { bg: '#1054AE', label: 'Open' },
+    reserved: { bg: '#1054AE', label: 'Reserved' },
     maintenance: { bg: '#6B7280', label: 'Maint.' } };
 
 // Full game type name mapping - never show abbreviations to dealers
@@ -130,8 +130,8 @@ function formatTime(seconds) {
 function getTimerColor(seconds) {
     if (seconds <= 0) return '#EF4444';
     if (seconds <= 300) return '#EF4444';   // < 5 min - red
-    if (seconds <= 900) return '#22D3EE';   // < 15 min - yellow
-    return '#5AA9FF';                       // ice blue
+    if (seconds <= 900) return '#1054AE';   // < 15 min - yellow
+    return '#1054AE';                       // ice blue
 }
 
 // ── Haptic feedback for tablet buttons ──
@@ -510,14 +510,17 @@ export default function TableTabletsPage() {
 
     const fetchAll = useCallback(async (signal) => {
         if (!venueId) return;
-const headers = { };
+        const validSignal = signal instanceof AbortSignal ? signal : undefined;
+        const headers = { };
+        const reqOpts = validSignal ? { headers, signal: validSignal } : { headers };
 
         // Fetch tables - API already joins commander_games + commander_table_seats
         try {
-            const json = await commanderFetchJSON(`/api/commander/tables?venue_id=${venueId}`, { headers, signal });
+            const json = await commanderFetchJSON(`/api/commander/tables?venue_id=${venueId}`, reqOpts);
+            if (validSignal?.aborted) return;
             if (json.success) {
-                let tablesArr = Array.isArray(json.data) ? json.data
-                    : Array.isArray(json.data?.tables) ? apiData(json).tables : [];
+                const payload = apiData(json);
+                let tablesArr = Array.isArray(json.data) ? json.data : asArray(payload.tables);
 
                 // For active tables, fetch sessions to get time_remaining for countdown clocks
                 const activeTbls = tablesArr.filter(t => t.status === 'in_use');
@@ -533,15 +536,19 @@ const headers = { };
                     const cashTableNums = cashTbls.map(t => t.table_number || t.number);
                     if (cashTableNums.length > 0) {
                         try {
-                            const batchRes = await commanderFetch(`/api/commander/dealer/sessions-batch?tables=${cashTableNums.join(',')}&venue_id=${venueId}`, { headers });
+                            const batchRes = await commanderFetch(`/api/commander/dealer/sessions-batch?tables=${cashTableNums.join(',')}&venue_id=${venueId}`, reqOpts);
                             if (!batchRes.ok) throw new Error(`Request Failed (${batchRes.status})`);
-                            const batchJson = await batchRes.json();
-                            if (batchJson.success && batchJson.data) {
-                                Object.entries(batchJson.data || {}).forEach(([tNum, sessions]) => {
-                                    if (sessions.length > 0) sessionsByTable[parseInt(tNum)] = sessions;
+                            const batchJson = await readJson(batchRes);
+                            if (validSignal?.aborted) return;
+                            if (batchJson?.success) {
+                                Object.entries(apiData(batchJson)).forEach(([tNum, sessions]) => {
+                                    if (Array.isArray(sessions) && sessions.length > 0) sessionsByTable[parseInt(tNum)] = sessions;
                                 });
                             }
-                        } catch (e) { console.warn("[table-tablets.js]", e); }
+                        } catch (e) {
+                            if (e?.name === 'AbortError') throw e;
+                            console.warn("[table-tablets.js]", e);
+                        }
                     }
 
                     // Fetch tournament entries - one floor-view call per unique tournament_id
@@ -554,21 +561,27 @@ const headers = { };
                             // clock, the alternates or the eliminated feed.
                             const fRes = await commanderFetch(
                                 `/api/commander/tournaments/${tid}/floor-view?include=tournament,tables,stats`,
-                                { headers }
+                                reqOpts
                             );
                             if (!fRes.ok) throw new Error(`Request Failed (${fRes.status})`);
-                            const fJson = await fRes.json();
-                            if (fJson.success && fJson.data?.tables) {
-                                apiData(fJson).tables.forEach(ft => {
+                            const fJson = await readJson(fRes);
+                            if (validSignal?.aborted) return;
+                            const fPayload = apiData(fJson);
+                            if (fJson?.success && Array.isArray(fPayload.tables)) {
+                                fPayload.tables.forEach(ft => {
                                     tournamentEntriesByTable[ft.table_number] = {
                                         tournament_id: tid,
-                                        tournament: apiData(fJson).tournament,
-                                        stats: apiData(fJson).stats,
+                                        tournament: fPayload.tournament,
+                                        stats: fPayload.stats,
                                         players: ft.players || [] };
                                 });
                             }
-                        } catch (e) { console.warn("[table-tablets.js]", e); }
+                        } catch (e) {
+                            if (e?.name === 'AbortError') throw e;
+                            console.warn("[table-tablets.js]", e);
+                        }
                     }));
+                    if (validSignal?.aborted) return;
 
                     // Merge session data for cash tables
                     tablesArr = tablesArr.map(t => {
@@ -626,21 +639,22 @@ const headers = { };
                 if (!keepLastGood()) setLoadError(json.error?.message || (typeof json.error === 'string' ? json.error : null) || 'Could Not Load Table Tablets');
             }
         } catch (err) {
-            if (err?.name !== 'AbortError') {
-                console.warn('Failed to fetch tables:', err);
-                if (!keepLastGood()) setLoadError(err?.message || 'Could Not Load Table Tablets');
-            }
+            if (err?.name === 'AbortError') return;
+            console.warn('Failed to fetch tables:', err);
+            if (!keepLastGood()) setLoadError(err?.message || 'Could Not Load Table Tablets');
         }
 
+        if (validSignal?.aborted) return;
         lastFetchAt.current = Date.now();
         setLoading(false);
 
         // Fetch active dealer rotations - maps table_number to dealer_name
         try {
-            const rotRes = await commanderFetch(`/api/commander/dealers/rotations?venue_id=${venueId}`, { headers });
+            const rotRes = await commanderFetch(`/api/commander/dealers/rotations?venue_id=${venueId}`, reqOpts);
             if (!rotRes.ok) throw new Error(`Request Failed (${rotRes.status})`);
-            const rotData = await rotRes.json();
-            if (rotData.success) {
+            const rotData = await readJson(rotRes);
+            if (validSignal?.aborted) return;
+            if (rotData?.success) {
                 const rotPayload = apiData(rotData);
                 const rots = asArray(rotPayload.rotations).length > 0 ? asArray(rotPayload.rotations) : asArray(rotData.data);
                 const map = {};
@@ -654,7 +668,9 @@ const headers = { };
                 });
                 setDealerMap(map);
             }
-        } catch (err) { console.warn('Failed to fetch dealer rotations:', err); }
+        } catch (err) {
+            if (err?.name !== 'AbortError') console.warn('Failed to fetch dealer rotations:', err);
+        }
     }, [venueId, markLoaded, keepLastGood]);
 
     // Fetch tablet online status from commander_table_displays
@@ -1797,7 +1813,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                             {venueName || ''}{venueName ? ' · ' : ''}TABLE {tNum}
                         </div>
                         {isTournamentTable(table) && (table.tournament?.name || table._tournamentData?.name) && (
-                            <div style={{ fontSize: sp(isFullscreen ? 16 : 12, 9), fontWeight: 900, color: '#22D3EE', letterSpacing: 0.5, marginBottom: 4, textShadow: '0 0 12px rgba(34, 211, 238,0.3)' }}>
+                            <div style={{ fontSize: sp(isFullscreen ? 16 : 12, 9), fontWeight: 900, color: '#F2F7FF', letterSpacing: 0.5, marginBottom: 4, textShadow: '0 0 12px rgba(16, 84, 174,0.3)' }}>
                                 {table.tournament?.name || table._tournamentData?.name}
                             </div>
                         )}
@@ -1808,7 +1824,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                             {formatStakes(game?.stakes || table.stakes)}
                         </div>
                         {table.table_purpose && (
-                            <div style={{ fontSize: sp(isFullscreen ? 11 : 9, 8), fontWeight: 800, marginTop: 6, padding: '2px 10px', borderRadius: 4, display: 'inline-block', letterSpacing: 1.5, textTransform: 'uppercase', background: isTournamentTable(table) ? 'rgba(34, 211, 238,0.25)' : table.table_purpose === 'must_move' ? 'rgba(34, 211, 238,0.3)' : 'rgba(25, 129, 236,0.25)', color: isTournamentTable(table) ? '#22D3EE' : table.table_purpose === 'must_move' ? '#22D3EE' : '#1981EC', border: `1px solid ${isTournamentTable(table) ? 'rgba(34, 211, 238,0.5)' : table.table_purpose === 'must_move' ? 'rgba(34, 211, 238,0.5)' : 'rgba(25, 129, 236,0.4)'}` }}>
+                            <div style={{ fontSize: sp(isFullscreen ? 11 : 9, 8), fontWeight: 800, marginTop: 6, padding: '2px 10px', borderRadius: 4, display: 'inline-block', letterSpacing: 1.5, textTransform: 'uppercase', background: isTournamentTable(table) ? 'rgba(16, 84, 174,0.25)' : table.table_purpose === 'must_move' ? 'rgba(16, 84, 174,0.3)' : 'rgba(16, 84, 174,0.25)', color: isTournamentTable(table) ? '#1054AE' : table.table_purpose === 'must_move' ? '#1054AE' : '#1054AE', border: `1px solid ${isTournamentTable(table) ? 'rgba(16, 84, 174,0.5)' : table.table_purpose === 'must_move' ? 'rgba(16, 84, 174,0.5)' : 'rgba(16, 84, 174,0.4)'}` }}>
                                 {isTournamentTable(table) ? 'Tournament' : table.table_purpose === 'must_move' ? 'Must Move' : 'Main Game'}
                             </div>
                         )}
@@ -1832,7 +1848,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                     background: 'rgba(36,37,38,0.9)',
                                     borderRadius: sp(12, 6),
                                     padding: `${sp(5, 2)} ${sp(10, 4)} ${sp(5, 2)} ${sp(5, 2)}`,
-                                    border: `2px solid ${isFullscreen ? 'rgba(25, 129, 236,0.8)' : 'rgba(25, 129, 236,0.6)'}`,
+                                    border: `2px solid ${isFullscreen ? 'rgba(16, 84, 174,0.8)' : 'rgba(16, 84, 174,0.6)'}`,
                                     backdropFilter: 'blur(6px)',
                                     minWidth: sp(isFullscreen ? 80 : 70, 30) }}>
                                     {/* D avatar circle */}
@@ -1848,7 +1864,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                             maxWidth: nameMaxWidth }}>
                                             {dealerName}
                                         </div>
-                                        <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), fontWeight: 700, color: '#1981EC', lineHeight: 1.2, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                                        <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), fontWeight: 700, color: '#F2F7FF', lineHeight: 1.2, textTransform: 'uppercase', letterSpacing: 0.5 }}>
                                             {isFullscreen ? 'Tap To Scan' : 'Dealer'}
                                         </div>
                                     </div>
@@ -1934,7 +1950,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                     borderRadius: sp(12, 6),
                                     padding: `${sp(5, 2)} ${sp(10, 4)} ${sp(5, 2)} ${sp(5, 2)}`,
                                     border: `2px solid ${isOccupied
-                                        ? (memberActive ? 'rgba(90, 169, 255,0.7)' : seat.taken?.membership_status ? 'rgba(239,68,68,0.5)' : 'rgba(25, 129, 236,0.5)')
+                                        ? (memberActive ? 'rgba(16, 84, 174,0.7)' : seat.taken?.membership_status ? 'rgba(239,68,68,0.5)' : 'rgba(16, 84, 174,0.5)')
                                         : 'rgba(62,64,66,0.6)'}`,
                                     backdropFilter: 'blur(6px)',
                                     minWidth: sp(isFullscreen ? 80 : 70, 30) }}>
@@ -1943,16 +1959,16 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                     width: avatarSize, height: avatarSize, borderRadius: '50%', flexShrink: 0,
                                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                                     background: isOccupied
-                                        ? 'linear-gradient(135deg, #1981EC 0%, #1565c0 100%)'
+                                        ? 'var(--sd-cobalt, #1054AE)'
                                         : 'rgba(255,255,255,0.06)',
                                     border: `2px solid ${isOccupied
-                                        ? (memberActive ? '#5AA9FF' : seat.taken?.membership_status ? '#EF4444' : '#1981EC')
+                                        ? (memberActive ? '#1054AE' : seat.taken?.membership_status ? '#EF4444' : '#1054AE')
                                         : 'rgba(62,64,66,0.5)'}`,
                                     overflow: 'hidden' }}>
                                     {isOccupied ? (
                                         <span style={{ fontSize: sp(isFullscreen ? 24 : 20, 9), fontWeight: 800, color: '#fff' }}>{firstName.charAt(0).toUpperCase()}</span>
                                     ) : (
-                                        <span style={{ fontSize: sp(isFullscreen ? 18 : 16, 8), fontWeight: 600, color: movingPlayer && isFullscreen ? '#5AA9FF' : '#BDD0E2' }}>{seat.number}</span>
+                                        <span style={{ fontSize: sp(isFullscreen ? 18 : 16, 8), fontWeight: 600, color: movingPlayer && isFullscreen ? '#F2F7FF' : '#BDD0E2' }}>{seat.number}</span>
                                     )}
                                     {/* Missed Blinds Sticker - overlays top-right of avatar */}
                                     {isOccupied && (seat.taken?.missed_blinds || 0) > 0 && (
@@ -1960,7 +1976,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                             position: 'absolute', top: -4, right: -4,
                                             width: sp(isFullscreen ? 22 : 18, 10), height: sp(isFullscreen ? 22 : 18, 10),
                                             borderRadius: '50%',
-                                            background: (seat.taken.missed_blinds >= 2) ? '#EF4444' : '#22D3EE',
+                                            background: (seat.taken.missed_blinds >= 2) ? '#EF4444' : '#1054AE',
                                             border: '2px solid #0A1829',
                                             display: 'flex', alignItems: 'center', justifyContent: 'center',
                                             fontSize: sp(isFullscreen ? 10 : 8, 6), fontWeight: 900, color: '#fff',
@@ -1974,7 +1990,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                 <div className="ca-seat__text" style={{ overflow: 'hidden', textAlign: isRightSide ? 'right' : 'left' }}>
                                     <div className="ca-seat__name" style={{
                                         fontSize, fontWeight: 600, lineHeight: 1.2,
-                                        color: isOccupied ? '#F2F7FF' : (movingPlayer && isFullscreen ? '#5AA9FF' : '#BDD0E2'),
+                                        color: isOccupied ? '#F2F7FF' : (movingPlayer && isFullscreen ? '#F2F7FF' : '#BDD0E2'),
                                         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                                         maxWidth: nameMaxWidth, position: 'relative' }}>
                                         {isOccupied ? fullName : (movingPlayer && isFullscreen ? 'Move Here' : 'Open')}
@@ -1982,12 +1998,12 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                     </div>
                                     {/* Session Status (Paused / Meal Break) */}
                                     {isOccupied && seat.taken?.session_status && seat.taken.session_status !== 'active' && (
-                                        <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), fontWeight: 700, color: seat.taken.session_status === 'meal_break' ? '#5AA9FF' : '#22D3EE', lineHeight: 1.2 }}>
+                                        <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), fontWeight: 700, color: seat.taken.session_status === 'meal_break' ? '#F2F7FF' : '#F2F7FF', lineHeight: 1.2 }}>
                                             {seat.taken.session_status === 'paused' ? 'Paused' : 'Meal Break'}
                                         </div>
                                     )}
                                     {!isOccupied && isFullscreen && (
-                                        <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), color: movingPlayer ? 'rgba(90, 169, 255,0.6)' : 'rgba(255,255,255,0.25)' }}>{movingPlayer ? 'Tap To Confirm' : 'Tap To Seat'}</div>
+                                        <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), color: movingPlayer ? 'rgba(16, 84, 174,0.6)' : 'rgba(255,255,255,0.25)' }}>{movingPlayer ? 'Tap To Confirm' : 'Tap To Seat'}</div>
                                     )}
                                     {timerText && (
                                         <div className="ca-seat__meta" style={{
@@ -1997,7 +2013,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                         </div>
                                     )}
                                     {isOccupied && seat.taken?.time_balance_minutes > 0 && (
-                                        <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), color: '#1981EC', fontWeight: 600 }}>
+                                        <div className="ca-seat__meta" style={{ fontSize: sp(isFullscreen ? 11 : 10, 8), color: '#F2F7FF', fontWeight: 600 }}>
                                             {Math.floor(seat.taken.time_balance_minutes / 60)}h Balance
                                         </div>
                                     )}
@@ -2034,8 +2050,8 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                 {totalPendingDirectiveAcks > 0 && (
                                     <span style={{
                                         marginLeft: 4, padding: '1px 7px', borderRadius: 999,
-                                        background: '#061321', border: '1px solid #86DAFF',
-                                        color: '#86DAFF', fontSize: 11, fontWeight: 800,
+                                        background: '#061321', border: '1px solid #1054AE',
+                                        color: '#F2F7FF', fontSize: 11, fontWeight: 800,
                                     }}>
                                         {totalPendingDirectiveAcks}
                                     </span>
@@ -2061,9 +2077,9 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                 borderRadius: 10,
                                 fontSize: 13,
                                 fontWeight: 700,
-                                background: toast.type === 'success' ? 'rgba(90, 169, 255, 0.16)' : 'rgba(239, 68, 68, 0.18)',
-                                border: `1px solid ${toast.type === 'success' ? 'rgba(134, 218, 255, 0.5)' : 'rgba(248, 113, 113, 0.55)'}`,
-                                color: toast.type === 'success' ? '#86DAFF' : '#FCA5A5',
+                                background: toast.type === 'success' ? 'rgba(16, 84, 174, 0.16)' : 'rgba(239, 68, 68, 0.18)',
+                                border: `1px solid ${toast.type === 'success' ? 'rgba(16, 84, 174, 0.5)' : 'rgba(248, 113, 113, 0.55)'}`,
+                                color: toast.type === 'success' ? '#F2F7FF' : '#FCA5A5',
                             }}
                         >
                             {toast.text}
@@ -2091,7 +2107,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                 background: 'transparent', border: 'none', cursor: 'pointer', color: '#F2F7FF' }}
                         >
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                <Link2 size={16} color="#1981EC" aria-hidden="true" />
+                                <Link2 size={16} color="#1054AE" aria-hidden="true" />
                                 <span style={{ fontSize: 14, fontWeight: 700 }}>Tablet Assignment</span>
                             </div>
                             {showAssignPanel ? <ChevronUp size={16} color="#BDD0E2" aria-hidden="true" /> : <ChevronDown size={16} color="#BDD0E2" aria-hidden="true" />}
@@ -2124,7 +2140,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
 
                     {loading ? (
                         <div style={{ padding: '80px 0', textAlign: 'center' }}>
-                            <Loader2 size={32} color="#1981EC" style={{ animation: 'spin 1s linear infinite' }} />
+                            <Loader2 size={32} color="#1054AE" style={{ animation: 'spin 1s linear infinite' }} />
                         </div>
                     ) : tables.length === 0 ? (
                         <SatinPanel depth="raised" style={{ padding: 40, textAlign: 'center' }}>
@@ -2144,7 +2160,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                             {/* ACTIVE TOURNAMENT TABLES - amber section */}
                             {activeTournamentTables.length > 0 && (
                                 <>
-                                    <h2 style={{ fontSize: 15, fontWeight: 700, color: '#22D3EE', textTransform: 'uppercase', letterSpacing: 1, margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <h2 style={{ fontSize: 15, fontWeight: 700, color: '#F2F7FF', textTransform: 'uppercase', letterSpacing: 1, margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: 8 }}>
                                         <Trophy size={20} /> Tournament Tables ({activeTournamentTables.length})
                                     </h2>
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(400px, 100%), 1fr))', gap: 8, marginBottom: 16 }}>
@@ -2158,7 +2174,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                 <div key={table.id || tNum}
                                                     onClick={() => setFullscreenTable(table)}
                                                     style={{
-                                                        background: '#1a1a2e', border: '2px solid rgba(34, 211, 238,0.5)', borderRadius: 16,
+                                                        background: '#1a1a2e', border: '2px solid rgba(16, 84, 174,0.5)', borderRadius: 16,
                                                         cursor: 'pointer', overflow: 'hidden', transition: 'border-color 0.2s, transform 0.2s' }}>
 
                                                     {/* Tournament table heading */}
@@ -2183,8 +2199,8 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                             {pendingDirectivesByTable[tNum] > 0 && (
                                                                 <span style={{
                                                                     marginTop: 2, padding: '2px 7px', borderRadius: 999,
-                                                                    background: '#061321', border: '1px solid #86DAFF',
-                                                                    color: '#86DAFF', fontSize: 10, fontWeight: 800,
+                                                                    background: '#061321', border: '1px solid #1054AE',
+                                                                    color: '#F2F7FF', fontSize: 10, fontWeight: 800,
                                                                     display: 'inline-flex', alignItems: 'center', gap: 4,
                                                                 }}>
                                                                     <MessageSquare size={10} aria-hidden="true" /> {pendingDirectivesByTable[tNum]} Pending
@@ -2221,7 +2237,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                 <div key={table.id || tNum}
                                                     onClick={() => setFullscreenTable(table)}
                                                     style={{
-                                                        background: '#1a1a2e', border: '2px solid rgba(25, 129, 236,0.3)', borderRadius: 16,
+                                                        background: '#1a1a2e', border: '2px solid rgba(16, 84, 174,0.3)', borderRadius: 16,
                                                         cursor: 'pointer', overflow: 'hidden', transition: 'border-color 0.2s, transform 0.2s' }}>
 
                                                     {/* Table header - game info bar */}
@@ -2238,7 +2254,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                             {pendingDirectivesByTable[tNum] > 0 && (
                                                                 <span style={{
                                                                     padding: '3px 8px', borderRadius: 999, fontSize: 11, fontWeight: 800,
-                                                                    background: '#061321', border: '1px solid #86DAFF', color: '#86DAFF',
+                                                                    background: '#061321', border: '1px solid #1054AE', color: '#F2F7FF',
                                                                     display: 'inline-flex', alignItems: 'center', gap: 4,
                                                                 }}>
                                                                     <MessageSquare size={11} aria-hidden="true" /> {pendingDirectivesByTable[tNum]} Pending
@@ -2307,7 +2323,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                             <span>- {table.table_name}</span>
                                                         )}
                                                     </div>
-                                                    <span style={{ color: '#9bd8ff', fontSize: 12, fontWeight: 650 }}>Open Tablet Controls ›</span>
+                                                    <span style={{ color: '#F2F7FF', fontSize: 12, fontWeight: 650 }}>Open Tablet Controls ›</span>
                                                 </SatinButton>
                                             );
                                         })}
@@ -2321,7 +2337,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
 
             <InlineStyle css={`
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-        button:hover { border-color: rgba(25, 129, 236,0.4) !important; }
+        button:hover { border-color: rgba(16, 84, 174,0.4) !important; }
         @keyframes fullscreenIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
         @keyframes pulse { from { transform: scale(1); opacity: 1; } to { transform: scale(1.08); opacity: 0.85; } }
       `} />

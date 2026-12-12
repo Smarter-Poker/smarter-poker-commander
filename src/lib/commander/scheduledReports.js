@@ -267,7 +267,7 @@ export function buildScheduledReportEmail({ venueName, period, sections }) {
   const th = 'padding:8px 12px;border-bottom:1px solid #E5E7EB;font-size:12px;color:#6B7280;text-align:right;font-weight:600';
   const rowsOf = (s) => s.figures.map((x) => [x.label, formatFigure(x.current, x.kind), formatFigure(x.previous, x.kind), compareFigure(x.current, x.previous, x.kind).text]);
   const htmlSections = sections.map((s) => `
-  <div style="padding:18px 24px 6px;font-size:13px;color:#1981EC;font-weight:700;letter-spacing:.04em">${esc(s.title.toUpperCase())}</div>
+  <div style="padding:18px 24px 6px;font-size:13px;color:#F2F7FF;font-weight:700;letter-spacing:.04em">${esc(s.title.toUpperCase())}</div>
   ${s.unavailable ? `<div style="padding:0 24px 8px;font-size:14px;color:#B91C1C">Unavailable: This Report Could Not Be Read. Open It In Club Commander.</div>` : ''}
   <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse">
     <tr><td style="${th};text-align:left"></td><td style="${th}">${nowLabel}</td><td style="${th}">${prevLabel}</td><td style="${th}">Change</td></tr>
@@ -275,14 +275,14 @@ export function buildScheduledReportEmail({ venueName, period, sections }) {
   </table>`).join('');
   const html = `
 <div style="font-family:Inter,-apple-system,Segoe UI,sans-serif;max-width:640px;margin:0 auto;background:#FFFFFF">
-  <div style="background:#1981EC;padding:20px 24px">
+  <div style="background:#1054AE;padding:20px 24px">
     <div style="color:#FFFFFF;font-size:13px;letter-spacing:.04em">CLUB COMMANDER</div>
     <div style="color:#FFFFFF;font-size:22px;font-weight:700;margin-top:4px">${esc(name)}</div>
-    <div style="color:#DBEAFE;font-size:14px;margin-top:2px">${daily ? 'Day' : 'Week'} Of ${esc(range)}, Compared With ${esc(prevRange)}</div>
+    <div style="color:#1054AE;font-size:14px;margin-top:2px">${daily ? 'Day' : 'Week'} Of ${esc(range)}, Compared With ${esc(prevRange)}</div>
   </div>
   ${htmlSections}
   <div style="padding:20px 24px">
-    <a href="https://commander.smarter.poker/commander/reports" style="display:inline-block;background:#1981EC;color:#FFFFFF;text-decoration:none;padding:12px 18px;border-radius:8px;font-weight:600;font-size:15px">Open Full Reports</a>
+    <a href="https://commander.smarter.poker/commander/reports" style="display:inline-block;background:#1054AE;color:#FFFFFF;text-decoration:none;padding:12px 18px;border-radius:8px;font-weight:600;font-size:15px">Open Full Reports</a>
   </div>
   <div style="padding:0 24px 24px;font-size:12px;color:#9CA3AF;line-height:1.5">
     House revenue is time charges, memberships and tournament fees. Chips bought and prize pools are player money and are not counted as revenue.<br/>

@@ -49,11 +49,11 @@ export default function WaitlistThemeSwatchPreview({ venueId }) {
     >
       <div className="flex flex-wrap items-center gap-3 min-w-0">
         <div className="flex items-center gap-2">
-          <Palette className="w-4 h-4 text-[#86DAFF] shrink-0" aria-hidden="true" />
+          <Palette className="w-4 h-4 text-[#F2F7FF] shrink-0" aria-hidden="true" />
           <span className="text-xs font-bold text-[#F2F7FF]">
             Waitlist TV Palette:
           </span>
-          <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[#132A42] border border-[#445E77] text-[#86DAFF]">
+          <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[#132A42] border border-[#445E77] text-[#F2F7FF]">
             {theme.isDefault ? 'SmarterDesign Standard' : 'Custom Room Theme'}
           </span>
         </div>
@@ -74,7 +74,7 @@ export default function WaitlistThemeSwatchPreview({ venueId }) {
 
       <Link
         href="/commander/waitlist/desk"
-        className="text-xs font-semibold text-[#86DAFF] hover:underline shrink-0"
+        className="text-xs font-semibold text-[#F2F7FF] hover:underline shrink-0"
       >
         Customize On Waitlist Desk
       </Link>

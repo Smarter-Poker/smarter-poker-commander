@@ -11,13 +11,15 @@
  *  - Full #SMARTERDESIGN dark card UI, noindex SEOHead, touch-friendly keypad,
  *    show/hide PIN toggle, and lockout remaining-minutes messaging.
  */
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { returnToPreviousPage } from '../../../src/lib/commander/returnToPreviousPage';
+import { extractSafeRedirectParam } from '../../../src/lib/commander/safeRedirectPath';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
 import { Shield, Eye, EyeOff, Delete, ArrowLeft, Loader2, Lock } from 'lucide-react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { supabase } from '../../../src/lib/supabase';
+import { extractErrorMessage } from '../../../src/lib/commander/apiShape';
 
 const KEYPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'clear', '0', 'back'];
 
@@ -45,6 +47,7 @@ export default function PinEntry() {
   const [notice, setNotice] = useState<string | null>(null);
   const [lockedMinutes, setLockedMinutes] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
+  const loadingRef = useRef(false);
 
   function handleKeypadPress(key: string) {
     if (loading) return;
@@ -62,6 +65,8 @@ export default function PinEntry() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (loading || loadingRef.current) return;
+    loadingRef.current = true;
     setError(null);
     setNeedsSignIn(false);
     setLockedMinutes(null);
@@ -91,7 +96,7 @@ export default function PinEntry() {
         });
         if (!s.ok) {
           const j = await s.json().catch(() => ({}));
-          setError(j.error || `PIN Setup Failed (${s.status})`);
+          setError(extractErrorMessage(j, `PIN Setup Failed (${s.status})`));
           return;
         }
         setConfirmPin('');
@@ -110,32 +115,35 @@ export default function PinEntry() {
       });
 
       if (r.ok) {
-        const rawNext = router.isReady ? (router.query.next as string) : '';
-        const next =
-          rawNext && rawNext.startsWith('/') && !rawNext.startsWith('//')
-            ? rawNext
-            : '/commander/admin';
+        const next = router.isReady
+          ? extractSafeRedirectParam(router.query, '/commander/admin', {
+              allowedPrefixes: ['/commander'],
+              disallowPrefixes: ['/commander/admin/pin-entry', '/commander/login'],
+            })
+          : '/commander/admin';
         router.replace(next);
         return;
       }
 
       const j = await r.json().catch(() => ({}));
-      if (r.status === 409 || j.code === 'PIN_NOT_SET') {
+      const errCode = j?.code || (j?.error && typeof j.error === 'object' ? j.error.code : undefined);
+      if (r.status === 409 || errCode === 'PIN_NOT_SET') {
         setMode('setup');
         setActiveField('pin');
         setNotice('No Admin PIN Exists For This Account Yet. Create One Now.');
         setError(null);
         return;
       }
-      if (r.status === 429 || j.code === 'LOCKED') {
-        setLockedMinutes(Number(j.retry_after_minutes) || 15);
-        setError(j.error || 'Too Many Failed Attempts. Try Again In 15 Minutes.');
+      if (r.status === 429 || errCode === 'LOCKED') {
+        setLockedMinutes(Number(j?.retry_after_minutes) || 15);
+        setError(extractErrorMessage(j, 'Too Many Failed Attempts. Try Again In 15 Minutes.'));
         return;
       }
-      setError(j.error || `Verification Failed (${r.status})`);
+      setError(extractErrorMessage(j, `Verification Failed (${r.status})`));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Network Error');
     } finally {
+      loadingRef.current = false;
       setLoading(false);
     }
   }
@@ -154,11 +162,11 @@ export default function PinEntry() {
       <main data-admin-pin-gate className="min-h-screen bg-[#040D18] text-[#F2F7FF] flex items-center justify-center p-4 font-sans">
         <div className="w-full max-w-md cmd-panel p-6 sm:p-8 border border-[#445E77] rounded-2xl shadow-2xl">
           <div className="flex flex-col items-center text-center mb-6">
-            <div className="w-14 h-14 rounded-2xl bg-[#0C55C0]/15 border border-[#1981EC]/40 flex items-center justify-center mb-3">
+            <div className="w-14 h-14 rounded-2xl bg-[#0C55C0]/15 border border-[#1054AE]/40 flex items-center justify-center mb-3">
               {lockedMinutes ? (
                 <Lock className="w-7 h-7 text-[#EF4444]" />
               ) : (
-                <Shield className="w-7 h-7 text-[#86DAFF]" />
+                <Shield className="w-7 h-7 text-[#F2F7FF]" />
               )}
             </div>
             <h1 className="text-2xl font-bold text-[#F2F7FF]">
@@ -248,7 +256,7 @@ export default function PinEntry() {
             </div>
 
             {notice && (
-              <div className="p-3 rounded-lg bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 text-[#5AA9FF] text-sm text-center">
+              <div className="p-3 rounded-lg bg-[#1054AE]/10 border border-[#1054AE]/30 text-[#F2F7FF] text-sm text-center">
                 {notice}
               </div>
             )}
@@ -290,7 +298,7 @@ export default function PinEntry() {
               <ArrowLeft className="w-4 h-4" />
               Back
             </button>
-            <Link href="/commander/login" className="text-[#86DAFF] hover:underline">
+            <Link href="/commander/login" className="text-[#F2F7FF] hover:underline">
               Switch Account
             </Link>
           </div>

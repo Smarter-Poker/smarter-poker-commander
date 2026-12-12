@@ -178,7 +178,7 @@ export default function DocumentationIndexPage() {
                     <button
                       type="button"
                       onClick={() => setSearchQuery('')}
-                      className="text-xs text-[#86DAFF] hover:underline"
+                      className="text-xs text-[#F2F7FF] hover:underline"
                     >
                       Clear Search
                     </button>
@@ -191,7 +191,7 @@ export default function DocumentationIndexPage() {
                       className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] transition-colors"
                     >
                       <div>
-                        <span className="text-xs text-[#86DAFF] font-semibold block">{item.guide}</span>
+                        <span className="text-xs text-[#F2F7FF] font-semibold block">{item.guide}</span>
                         <span className="text-sm text-white font-medium">{item.title}</span>
                       </div>
                       <ArrowRight className="w-4 h-4 text-[#BDD0E2] shrink-0" />
@@ -210,14 +210,14 @@ export default function DocumentationIndexPage() {
                 <Link
                   key={doc.id}
                   href={doc.href}
-                  className="cmd-panel p-6 hover:border-[#1981EC]/50 transition-colors group"
+                  className="cmd-panel p-6 hover:border-[#1054AE]/50 transition-colors group"
                 >
                   <div className="flex items-start gap-4">
                     <div className="w-12 h-12 bg-[#0C55C0]/15 rounded-lg flex items-center justify-center group-hover:bg-[#0C55C0]/25 transition-colors shrink-0">
-                      <Icon className="w-6 h-6 text-[#86DAFF]" />
+                      <Icon className="w-6 h-6 text-[#F2F7FF]" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <h3 className="text-lg font-semibold text-white mb-1 group-hover:text-[#86DAFF] transition-colors">
+                      <h3 className="text-lg font-semibold text-white mb-1 group-hover:text-[#F2F7FF] transition-colors">
                         {doc.title}
                       </h3>
                       <p className="text-[#BDD0E2] text-sm mb-3">{doc.description}</p>
@@ -233,7 +233,7 @@ export default function DocumentationIndexPage() {
                           </span>
                         ))}
                         {doc.sections.length > 4 && (
-                          <span className="text-xs text-[#86DAFF]">+{doc.sections.length - 4} More</span>
+                          <span className="text-xs text-[#F2F7FF]">+{doc.sections.length - 4} More</span>
                         )}
                       </div>
                     </div>
@@ -272,13 +272,13 @@ export default function DocumentationIndexPage() {
                 <Link
                   key={item.text}
                   href={item.href}
-                  className="flex items-center justify-between gap-3 p-3 rounded-lg bg-[#040D18] border border-[#445E77]/60 hover:border-[#38BDF8] transition-colors"
+                  className="flex items-center justify-between gap-3 p-3 rounded-lg bg-[#040D18] border border-[#445E77]/60 hover:border-[#1054AE] transition-colors"
                 >
                   <div className="flex items-center gap-3">
-                    <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] shrink-0" />
+                    <CheckCircle2 className="w-4 h-4 text-[#F2F7FF] shrink-0" />
                     <span className="text-sm text-[#F2F7FF]">{item.text}</span>
                   </div>
-                  <ArrowRight className="w-4 h-4 text-[#86DAFF] shrink-0" />
+                  <ArrowRight className="w-4 h-4 text-[#F2F7FF] shrink-0" />
                 </Link>
               ))}
             </div>
@@ -299,7 +299,7 @@ export default function DocumentationIndexPage() {
                       rel="noopener noreferrer"
                       className="flex items-center gap-3 p-3 bg-[#132A42] rounded-lg hover:bg-[#1B3753] transition-colors"
                     >
-                      <Icon className="w-5 h-5 text-[#86DAFF]" />
+                      <Icon className="w-5 h-5 text-[#F2F7FF]" />
                       <span className="text-sm text-[#F2F7FF] font-medium">{link.label}</span>
                       <ExternalLink className="w-4 h-4 text-[#BDD0E2] ml-auto" />
                     </a>
@@ -311,7 +311,7 @@ export default function DocumentationIndexPage() {
                     href={link.href}
                     className="flex items-center gap-3 p-3 bg-[#132A42] rounded-lg hover:bg-[#1B3753] transition-colors"
                   >
-                    <Icon className="w-5 h-5 text-[#86DAFF]" />
+                    <Icon className="w-5 h-5 text-[#F2F7FF]" />
                     <span className="text-sm text-[#F2F7FF] font-medium">{link.label}</span>
                     <ArrowRight className="w-4 h-4 text-[#BDD0E2] ml-auto" />
                   </Link>

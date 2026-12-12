@@ -13,11 +13,11 @@ export default function UnfinishedEventsBanner({ tournaments, onOpen, nowMs }) {
     <div
       role="alert"
       style={{
-        border: '1px solid #22D3EE77', background: '#22D3EE14', borderRadius: 12,
+        border: '1px solid #1054AE77', background: '#1054AE14', borderRadius: 12,
         padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8,
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#67E8F9', fontWeight: 800, fontSize: 14 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#F2F7FF', fontWeight: 800, fontSize: 14 }}>
         <AlertTriangle size={16} aria-hidden="true" />
         {stale.length === 1 ? '1 Event Was Never Finished' : `${stale.length} Events Were Never Finished`}
       </div>
@@ -33,8 +33,8 @@ export default function UnfinishedEventsBanner({ tournaments, onOpen, nowMs }) {
             type="button"
             onClick={() => onOpen(t.id)}
             style={{
-              flex: '0 0 auto', minHeight: 44, padding: '0 14px', borderRadius: 8, border: '1px solid #22D3EE',
-              background: 'transparent', color: '#67E8F9', fontWeight: 700, fontSize: 13, cursor: 'pointer',
+              flex: '0 0 auto', minHeight: 44, padding: '0 14px', borderRadius: 8, border: '1px solid #1054AE',
+              background: 'transparent', color: '#F2F7FF', fontWeight: 700, fontSize: 13, cursor: 'pointer',
             }}
           >
             Review

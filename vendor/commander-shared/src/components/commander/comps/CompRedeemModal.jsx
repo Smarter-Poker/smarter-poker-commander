@@ -7,11 +7,11 @@ import React, { useState } from 'react';
 import { X, DollarSign, UtensilsCrossed, ShoppingBag, Trophy, Banknote, Hotel, Gift } from 'lucide-react';
 
 const REDEMPTION_TYPES = [
-  { value: 'food', label: 'Food & Beverage', icon: UtensilsCrossed, color: '#22D3EE' },
-  { value: 'merchandise', label: 'Merchandise', icon: ShoppingBag, color: '#5AA9FF' },
-  { value: 'tournament', label: 'Tournament Entry', icon: Trophy, color: '#3B82F6' },
-  { value: 'cash', label: 'Cash Out', icon: Banknote, color: '#86DAFF' },
-  { value: 'hotel', label: 'Hotel', icon: Hotel, color: '#38BDF8' },
+  { value: 'food', label: 'Food & Beverage', icon: UtensilsCrossed, color: '#F2F7FF' },
+  { value: 'merchandise', label: 'Merchandise', icon: ShoppingBag, color: '#F2F7FF' },
+  { value: 'tournament', label: 'Tournament Entry', icon: Trophy, color: '#F2F7FF' },
+  { value: 'cash', label: 'Cash Out', icon: Banknote, color: '#F2F7FF' },
+  { value: 'hotel', label: 'Hotel', icon: Hotel, color: '#F2F7FF' },
   { value: 'other', label: 'Other', icon: Gift, color: '#6B7280' }
 ];
 
@@ -58,7 +58,7 @@ export default function CompRedeemModal({
           {/* Balance Display */}
           <div className="p-4 rounded-lg text-center bg-[#0B1426]">
             <div className="text-sm text-[#9FB3C8] mb-1">Available Balance</div>
-            <div className="text-3xl font-bold text-[#86DAFF]">
+            <div className="text-3xl font-bold text-[#F2F7FF]">
               ${currentBalance.toFixed(2)}
             </div>
             {player?.display_name && (
@@ -158,7 +158,7 @@ export default function CompRedeemModal({
               </div>
               <div className="flex justify-between text-sm">
                 <span className="text-[#9FB3C8]">Remaining Balance</span>
-                <span className="text-[#86DAFF] font-medium">
+                <span className="text-[#F2F7FF] font-medium">
                   ${(currentBalance - parseFloat(amount)).toFixed(2)}
                 </span>
               </div>

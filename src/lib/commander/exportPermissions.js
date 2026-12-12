@@ -73,10 +73,11 @@ export const EXPORT_ROLE_POLICY = Object.freeze({
   accounting_journal: FINANCIAL_EXPORT_ROLES,
   full_backup: FINANCIAL_EXPORT_ROLES,
 
-  // Sensitive Analytics, Title 31, Tax & Regulatory Audit tier (blocks floor, supervisor, dualrate, cashier, cage, dealer, brush, staff)
+  // Sensitive Analytics, Title 31, Board Packet, Tax & Regulatory Audit tier (blocks floor, supervisor, dualrate, cashier, cage, dealer, brush, staff)
   analytics: COMPLIANCE_EXPORT_ROLES,
   title31: COMPLIANCE_EXPORT_ROLES,
   ctr_filings: COMPLIANCE_EXPORT_ROLES,
+  board_packet: COMPLIANCE_EXPORT_ROLES,
   tax_compliance: COMPLIANCE_EXPORT_ROLES,
   w2g: COMPLIANCE_EXPORT_ROLES,
   tax_w2g: COMPLIANCE_EXPORT_ROLES,

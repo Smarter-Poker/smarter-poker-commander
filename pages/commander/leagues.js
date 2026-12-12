@@ -24,16 +24,15 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import { formatDateKey, isDateKey } from '../../src/lib/commander/businessDate';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { parseVenueLocalStart } from '../../src/lib/commander/tournamentSchedule';
-import { downloadCsv } from '../../src/lib/commander/reportExport';
 import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 
 const STATUS_COLORS = {
-  active: { bg: 'bg-[#5AA9FF]/10', text: 'text-[#5AA9FF]' },
+  active: { bg: 'bg-[#1054AE]/10', text: 'text-[#F2F7FF]' },
   completed: { bg: 'bg-[#9FB3C8]/10', text: 'text-[#9FB3C8]' },
-  upcoming: { bg: 'bg-[#0C55C0]/10', text: 'text-[#86DAFF]' },
-  qualifying: { bg: 'bg-[#0C55C0]/10', text: 'text-[#86DAFF]' },
+  upcoming: { bg: 'bg-[#0C55C0]/10', text: 'text-[#F2F7FF]' },
+  qualifying: { bg: 'bg-[#0C55C0]/10', text: 'text-[#F2F7FF]' },
   closed: { bg: 'bg-[#EF4444]/10', text: 'text-[#EF4444]' },
-  running: { bg: 'bg-[#5AA9FF]/10', text: 'text-[#5AA9FF]' },
+  running: { bg: 'bg-[#1054AE]/10', text: 'text-[#F2F7FF]' },
   cancelled: { bg: 'bg-[#9FB3C8]/10', text: 'text-[#9FB3C8]' }
 };
 
@@ -80,7 +79,8 @@ function extractError(json, fallback) {
   return fallback;
 }
 
-function triggerCsvDownload(filename, headers, rows) {
+async function triggerCsvDownload(filename, headers, rows) {
+  const { downloadCsv } = await import('../../src/lib/commander/reportExport');
   downloadCsv({ filename, headers, rows });
 }
 
@@ -139,6 +139,12 @@ export default function LeaguesAndFreerollsManagement() {
   const [standingsError, setStandingsError] = useState(null);
   const standingsRequest = useRef(null);
   const [leagueSubmitting, setLeagueSubmitting] = useState(false);
+  const leagueSubmitRef = useRef(false);
+  const closeLeagueRef = useRef(false);
+  const freerollSubmitRef = useRef(false);
+  const addPlayerRef = useRef(false);
+  const syncFreerollRef = useRef(null);
+  const removePlayerRef = useRef(false);
   const [leagueForm, setLeagueForm] = useState({
     name: '', description: '', scoring_system: 'points',
     season_start: '', season_end: '', prize_pool: '', status: 'active'
@@ -190,6 +196,7 @@ export default function LeaguesAndFreerollsManagement() {
     try {
       const res = await commanderFetch('/api/commander/leagues?limit=100', signal ? { signal } : {});
       const json = await readJson(res);
+      if (signal?.aborted) return;
       if (apiFailed(res, json)) {
         setLeaguesError(extractError(json, 'Could Not Load Leagues'));
         return;
@@ -201,7 +208,7 @@ export default function LeaguesAndFreerollsManagement() {
       console.warn(err);
       setLeaguesError('Could Not Load Leagues');
     } finally {
-      setLeaguesLoading(false);
+      if (!signal?.aborted) setLeaguesLoading(false);
     }
   }, []);
 
@@ -211,6 +218,7 @@ export default function LeaguesAndFreerollsManagement() {
     try {
       const res = await commanderFetch('/api/commander/freerolls?limit=100', signal ? { signal } : {});
       const json = await readJson(res);
+      if (signal?.aborted) return;
       if (apiFailed(res, json)) {
         setFreerollsError(extractError(json, 'Could Not Load Freerolls'));
         return;
@@ -223,7 +231,7 @@ export default function LeaguesAndFreerollsManagement() {
       console.warn(err);
       setFreerollsError('Could Not Load Freerolls');
     } finally {
-      setFreerollsLoading(false);
+      if (!signal?.aborted) setFreerollsLoading(false);
     }
   }, []);
 
@@ -336,11 +344,13 @@ export default function LeaguesAndFreerollsManagement() {
   };
 
   const handleSaveLeague = async () => {
+    if (leagueSubmitting || leagueSubmitRef.current) return;
     if (!leagueForm.name.trim()) { showToast('error', 'League Name Required'); return; }
     if (leagueForm.season_start && leagueForm.season_end && new Date(leagueForm.season_end) < new Date(leagueForm.season_start)) {
       showToast('error', 'Season End Must Not Be Before Season Start');
       return;
     }
+    leagueSubmitRef.current = true;
     setLeagueSubmitting(true);
     try {
       const isEdit = Boolean(editingLeagueId);
@@ -375,14 +385,18 @@ export default function LeaguesAndFreerollsManagement() {
     } catch {
       showToast('error', 'Network Error');
     } finally {
+      leagueSubmitRef.current = false;
       setLeagueSubmitting(false);
     }
   };
 
   const handleCloseLeague = (league) => {
+    if (closeLeagueRef.current) return;
     requestConfirm(
       `Mark "${league.name}" As Completed? Standings Will Remain Viewable.`,
       async () => {
+        if (closeLeagueRef.current) return;
+        closeLeagueRef.current = true;
         try {
           const res = await commanderFetch(`/api/commander/leagues/${league.id}`, {
             method: 'PUT',
@@ -399,6 +413,8 @@ export default function LeaguesAndFreerollsManagement() {
           broadcastChange('settings');
         } catch {
           showToast('error', 'Network Error');
+        } finally {
+          closeLeagueRef.current = false;
         }
       },
       { confirmLabel: 'Complete League', variant: 'warning' }
@@ -448,6 +464,7 @@ export default function LeaguesAndFreerollsManagement() {
 
   /* ── Create freeroll (P0-12: parse JSON before status check) ── */
   const handleCreateFreeroll = async () => {
+    if (freerollSubmitting || freerollSubmitRef.current) return;
     if (freerollsDisabled) { showToast('info', 'Freerolls Are Not Enabled For This Venue.'); return; }
     if (!freerollForm.name.trim()) { showToast('error', 'Freeroll Name Required'); return; }
     const scheduledDate = freerollForm.scheduled_date ? parseVenueLocalStart(freerollForm.scheduled_date, venueTz) : null;
@@ -455,6 +472,7 @@ export default function LeaguesAndFreerollsManagement() {
       showToast('error', 'Enter A Valid Event Date And Time At The Venue.');
       return;
     }
+    freerollSubmitRef.current = true;
     setFreerollSubmitting(true);
     try {
       const body = {
@@ -495,13 +513,16 @@ export default function LeaguesAndFreerollsManagement() {
     } catch {
       showToast('error', 'Network Error');
     } finally {
+      freerollSubmitRef.current = false;
       setFreerollSubmitting(false);
     }
   };
 
   /* ── Add player qualification (with optional linked player_id from autocomplete) ── */
   const handleAddPlayer = async (freerollId) => {
+    if (addPlayerRef.current) return;
     if (!addPlayerForm.player_name.trim()) { showToast('error', 'Player Name Required'); return; }
+    addPlayerRef.current = true;
     try {
       const body = {
         ...(addPlayerForm.player_id ? { player_id: addPlayerForm.player_id } : {}),
@@ -529,11 +550,15 @@ export default function LeaguesAndFreerollsManagement() {
       broadcastChange('settings');
     } catch {
       showToast('error', 'Network Error');
+    } finally {
+      addPlayerRef.current = false;
     }
   };
 
   /* ── Sync qualifications snapshot ── */
   const handleSyncQualifications = async (freerollId) => {
+    if (syncingFreeroll || syncFreerollRef.current) return;
+    syncFreerollRef.current = freerollId;
     setSyncingFreeroll(freerollId);
     try {
       await fetchQualifications(freerollId);
@@ -541,12 +566,14 @@ export default function LeaguesAndFreerollsManagement() {
     } catch {
       showToast('error', 'Network Error During Refresh');
     } finally {
+      syncFreerollRef.current = null;
       setSyncingFreeroll(null);
     }
   };
 
   /* ── Remove player qualification (uses ConfirmDialog instead of native confirm) ── */
   const handleRemovePlayer = (freerollId, q) => {
+    if (removePlayerRef.current) return;
     const queryParam = q.player_id
       ? `player_id=${encodeURIComponent(q.player_id)}`
       : (q.id ? `qualification_id=${encodeURIComponent(q.id)}` : '');
@@ -554,6 +581,8 @@ export default function LeaguesAndFreerollsManagement() {
     requestConfirm(
       `Remove ${q.player_name || 'This Player'} From Qualifications?`,
       async () => {
+        if (removePlayerRef.current) return;
+        removePlayerRef.current = true;
         try {
           const res = await commanderFetch(`/api/commander/freerolls/${freerollId}/qualifications?${queryParam}`, {
             method: 'DELETE'
@@ -568,6 +597,8 @@ export default function LeaguesAndFreerollsManagement() {
           broadcastChange('settings');
         } catch {
           showToast('error', 'Network Error');
+        } finally {
+          removePlayerRef.current = false;
         }
       },
       { confirmLabel: 'Remove', variant: 'danger' }
@@ -575,12 +606,12 @@ export default function LeaguesAndFreerollsManagement() {
   };
 
   /* ── CSV Exports (P1-08) ── */
-  const exportLeagueStandingsCsv = (league, rows) => {
+  const exportLeagueStandingsCsv = async (league, rows) => {
     if (!rows || rows.length === 0) {
       showToast('info', 'No Standings To Export Yet.');
       return;
     }
-    triggerCsvDownload(
+    await triggerCsvDownload(
       `${String(league.name || 'league').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-standings.csv`,
       ['Rank', 'Player Name', 'Points', 'Events Played', 'Cashes', 'Wins', 'Earnings'],
       rows.map((s, idx) => [
@@ -596,12 +627,12 @@ export default function LeaguesAndFreerollsManagement() {
     showToast('success', 'League Standings CSV Exported');
   };
 
-  const exportFreerollQualifiersCsv = (fr, rows) => {
+  const exportFreerollQualifiersCsv = async (fr, rows) => {
     if (!rows || rows.length === 0) {
       showToast('info', 'No Qualifiers To Export Yet.');
       return;
     }
-    triggerCsvDownload(
+    await triggerCsvDownload(
       `${String(fr.name || 'freeroll').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-qualifiers.csv`,
       ['Player Name', 'Linked Account', 'Hours Logged', 'Custom Value', 'Status', 'Qualification Reason', 'Manual Override'],
       rows.map(q => [
@@ -622,7 +653,7 @@ export default function LeaguesAndFreerollsManagement() {
       <CommanderLayout title={activeTab === 'freerolls' ? 'Free Rolls | Commander' : 'Leagues | Commander'} backHref="/commander/dashboard?card=tournaments">
         <SEOHead title="Commander - Leagues & Free Rolls" description="Club Commander Poker Room Management Tool." noindex={true} />
         <div className="cmd-page flex items-center justify-center">
-          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+          <Loader2 className="w-8 h-8 animate-spin text-[#F2F7FF]" />
         </div>
       </CommanderLayout>
     );
@@ -643,7 +674,7 @@ export default function LeaguesAndFreerollsManagement() {
               <button
                 onClick={() => setActiveTab('leagues')}
                 className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-all ${activeTab === 'leagues'
-                  ? 'bg-[#0C55C0] text-white shadow-lg shadow-[#1981EC]/20'
+                  ? 'bg-[#0C55C0] text-white shadow-lg shadow-[#1054AE]/20'
                   : 'text-[#9FB3C8] hover:text-white hover:bg-[#132240]'
                   }`}
               >
@@ -652,7 +683,7 @@ export default function LeaguesAndFreerollsManagement() {
               <button
                 onClick={() => setActiveTab('freerolls')}
                 className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-all ${activeTab === 'freerolls'
-                  ? 'bg-[#0C55C0] text-white shadow-lg shadow-[#1981EC]/20'
+                  ? 'bg-[#0C55C0] text-white shadow-lg shadow-[#1054AE]/20'
                   : 'text-[#9FB3C8] hover:text-white hover:bg-[#132240]'
                   }`}
               >
@@ -664,9 +695,9 @@ export default function LeaguesAndFreerollsManagement() {
           {/* Toast (P0-12: proper info cyan styling vs success blue vs error red) */}
           {toast && (
             <div className={`p-3 rounded-lg text-sm font-medium flex items-center justify-between gap-2 ${toast.type === 'success'
-              ? 'bg-[#5AA9FF]/10 border border-[#5AA9FF]/30 text-[#5AA9FF]'
+              ? 'bg-[#1054AE]/10 border border-[#1054AE]/30 text-[#F2F7FF]'
               : toast.type === 'info'
-                ? 'bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-[#86DAFF]'
+                ? 'bg-[#1054AE]/10 border border-[#1054AE]/30 text-[#F2F7FF]'
                 : 'bg-[#EF4444]/10 border border-[#EF4444]/30 text-[#EF4444]'
               }`}>
               <span>{toast.msg}</span>
@@ -690,26 +721,26 @@ export default function LeaguesAndFreerollsManagement() {
               </div>
 
               {showCreateLeague && (
-                <div className="cmd-panel p-4 border-[#1981EC]/30 space-y-3">
+                <div className="cmd-panel p-4 border-[#1054AE]/30 space-y-3">
                   <h2 className="font-semibold text-white">{editingLeagueId ? 'Edit League' : 'Create New League'}</h2>
                   <input
                     value={leagueForm.name}
                     onChange={e => setLeagueForm({ ...leagueForm, name: e.target.value })}
                     placeholder="League Name *"
-                    className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1981EC] focus:outline-none"
+                    className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1054AE] focus:outline-none"
                   />
                   <textarea
                     value={leagueForm.description}
                     onChange={e => setLeagueForm({ ...leagueForm, description: e.target.value })}
                     placeholder="Description (Optional)"
                     rows={2}
-                    className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1981EC] focus:outline-none resize-vertical font-[inherit]"
+                    className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1054AE] focus:outline-none resize-vertical font-[inherit]"
                   />
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                     <select
                       value={leagueForm.scoring_system}
                       onChange={e => setLeagueForm({ ...leagueForm, scoring_system: e.target.value })}
-                      className="px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white focus:border-[#1981EC] focus:outline-none"
+                      className="px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white focus:border-[#1054AE] focus:outline-none"
                     >
                       <option value="points">Points System</option>
                       <option value="bounty">Bounty System</option>
@@ -722,13 +753,13 @@ export default function LeaguesAndFreerollsManagement() {
                       placeholder="Prize Pool $"
                       type="number"
                       min="0"
-                      className="px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1981EC] focus:outline-none"
+                      className="px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1054AE] focus:outline-none"
                     />
                     {editingLeagueId && (
                       <select
                         value={leagueForm.status}
                         onChange={e => setLeagueForm({ ...leagueForm, status: e.target.value })}
-                        className="px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white focus:border-[#1981EC] focus:outline-none"
+                        className="px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white focus:border-[#1054AE] focus:outline-none"
                       >
                         <option value="upcoming">Upcoming</option>
                         <option value="active">Active</option>
@@ -744,7 +775,7 @@ export default function LeaguesAndFreerollsManagement() {
                         type="date"
                         value={leagueForm.season_start}
                         onChange={e => setLeagueForm({ ...leagueForm, season_start: e.target.value })}
-                        className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white focus:border-[#1981EC] focus:outline-none"
+                        className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white focus:border-[#1054AE] focus:outline-none"
                       />
                     </div>
                     <div>
@@ -753,7 +784,7 @@ export default function LeaguesAndFreerollsManagement() {
                         type="date"
                         value={leagueForm.season_end}
                         onChange={e => setLeagueForm({ ...leagueForm, season_end: e.target.value })}
-                        className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white focus:border-[#1981EC] focus:outline-none"
+                        className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white focus:border-[#1054AE] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -780,7 +811,7 @@ export default function LeaguesAndFreerollsManagement() {
 
               {leaguesLoading ? (
                 <div className="flex items-center justify-center py-12">
-                  <Loader2 className="w-6 h-6 animate-spin text-[#86DAFF]" />
+                  <Loader2 className="w-6 h-6 animate-spin text-[#F2F7FF]" />
                 </div>
               ) : !leaguesError && leagues.length === 0 ? (
                 <div className="cmd-panel p-8 text-center">
@@ -842,7 +873,7 @@ export default function LeaguesAndFreerollsManagement() {
                               <div className="flex items-center gap-2">
                                 <button
                                   onClick={() => openEditLeagueForm(league)}
-                                  className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#86DAFF] text-xs font-semibold flex items-center gap-1.5"
+                                  className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
                                 >
                                   <Edit2 className="w-3.5 h-3.5" /> Edit League
                                 </button>
@@ -858,7 +889,7 @@ export default function LeaguesAndFreerollsManagement() {
                               <button
                                 onClick={() => exportLeagueStandingsCsv(league, leagueStandings)}
                                 disabled={standingsLoadingId === league.id || standingsError?.leagueId === league.id}
-                                className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#86DAFF] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                                className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
                               >
                                 <Download className="w-3.5 h-3.5" /> Export CSV
                               </button>
@@ -866,7 +897,7 @@ export default function LeaguesAndFreerollsManagement() {
 
                             {standingsLoadingId === league.id ? (
                               <div className="mt-3 p-6 flex items-center justify-center bg-[#0D192E] rounded-lg">
-                                <Loader2 className="w-5 h-5 animate-spin text-[#86DAFF]" />
+                                <Loader2 className="w-5 h-5 animate-spin text-[#F2F7FF]" />
                               </div>
                             ) : standingsError?.leagueId === league.id ? (
                               <LoadError message={standingsError.message} onRetry={() => fetchStandings(league.id)} />
@@ -875,13 +906,13 @@ export default function LeaguesAndFreerollsManagement() {
                                 <p className="text-xs text-[#9FB3C8] font-semibold uppercase tracking-wider mb-2">Standings</p>
                                 <div className="space-y-1">
                                   {leagueStandings.slice(0, 25).map((s, i) => (
-                                    <div key={s.player_key || s.player_id || i} className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm ${i < 3 ? 'bg-[#0C55C0]/10 border border-[#1981EC]/25' : 'bg-[#0D192E]'}`}>
-                                      <span className={`font-bold text-base min-w-[24px] ${i === 0 ? 'text-[#22D3EE]' : i === 1 ? 'text-[#86DAFF]' : i === 2 ? 'text-[#38BDF8]' : 'text-[#9FB3C8]'}`}>
+                                    <div key={s.player_key || s.player_id || i} className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm ${i < 3 ? 'bg-[#0C55C0]/10 border border-[#1054AE]/25' : 'bg-[#0D192E]'}`}>
+                                      <span className={`font-bold text-base min-w-[24px] ${i === 0 ? 'text-[#F2F7FF]' : i === 1 ? 'text-[#F2F7FF]' : i === 2 ? 'text-[#F2F7FF]' : 'text-[#9FB3C8]'}`}>
                                         {s.rank ?? i + 1}
                                       </span>
                                       <span className="flex-1 font-medium text-white">{s.player_name || s.display_name || 'Player'}</span>
                                       <span className="text-xs text-[#9FB3C8]">{Number(s.events_played || 0)} Event{Number(s.events_played || 0) === 1 ? '' : 's'}</span>
-                                      <span className="font-bold text-[#86DAFF]">{s.points || s.total_points || 0} Pts</span>
+                                      <span className="font-bold text-[#F2F7FF]">{s.points || s.total_points || 0} Pts</span>
                                     </div>
                                   ))}
                                 </div>
@@ -905,7 +936,7 @@ export default function LeaguesAndFreerollsManagement() {
           {activeTab === 'freerolls' && (
             <>
               {freerollsDisabled && (
-                <div className="p-4 rounded-xl bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-sm text-[#86DAFF]">
+                <div className="p-4 rounded-xl bg-[#1054AE]/10 border border-[#1054AE]/30 text-sm text-[#F2F7FF]">
                   Freeroll Tracking Is Not Provisioned For This Venue Yet. Contact Support To Enable Freeroll Qualification Tables.
                 </div>
               )}
@@ -913,25 +944,25 @@ export default function LeaguesAndFreerollsManagement() {
               <div className="grid grid-cols-3 gap-3" data-tour="lg-stats">
                 <button
                   onClick={() => setFreerollFilter(freerollFilter === 'active' ? null : 'active')}
-                  className={`cmd-panel p-3 text-center transition-all cursor-pointer hover:bg-[#132240] ${freerollFilter === 'active' ? 'ring-2 ring-[#1981EC] bg-[#0C55C0]/10' : ''}`}
+                  className={`cmd-panel p-3 text-center transition-all cursor-pointer hover:bg-[#132240] ${freerollFilter === 'active' ? 'ring-2 ring-[#1054AE] bg-[#0C55C0]/10' : ''}`}
                 >
-                  <Gift className="w-5 h-5 text-[#86DAFF] mx-auto mb-1" />
+                  <Gift className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
                   <p className="text-2xl font-bold text-white">{freerolls.filter(f => ['qualifying', 'running'].includes(f.status)).length}</p>
                   <p className="text-xs text-[#9FB3C8] font-semibold uppercase">Active</p>
                 </button>
                 <button
                   onClick={() => setFreerollFilter(freerollFilter === 'qualified' ? null : 'qualified')}
-                  className={`cmd-panel p-3 text-center transition-all cursor-pointer hover:bg-[#132240] ${freerollFilter === 'qualified' ? 'ring-2 ring-[#5AA9FF] bg-[#5AA9FF]/10' : ''}`}
+                  className={`cmd-panel p-3 text-center transition-all cursor-pointer hover:bg-[#132240] ${freerollFilter === 'qualified' ? 'ring-2 ring-[#1054AE] bg-[#1054AE]/10' : ''}`}
                 >
-                  <Users className="w-5 h-5 text-[#5AA9FF] mx-auto mb-1" />
+                  <Users className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
                   <p className="text-2xl font-bold text-white">{freerolls.reduce((s, f) => s + (f.qualified_count || 0), 0)}</p>
                   <p className="text-xs text-[#9FB3C8] font-semibold uppercase">Qualified</p>
                 </button>
                 <button
                   onClick={() => setFreerollFilter(freerollFilter === 'upcoming' ? null : 'upcoming')}
-                  className={`cmd-panel p-3 text-center transition-all cursor-pointer hover:bg-[#132240] ${freerollFilter === 'upcoming' ? 'ring-2 ring-[#1981EC] bg-[#0C55C0]/10' : ''}`}
+                  className={`cmd-panel p-3 text-center transition-all cursor-pointer hover:bg-[#132240] ${freerollFilter === 'upcoming' ? 'ring-2 ring-[#1054AE] bg-[#0C55C0]/10' : ''}`}
                 >
-                  <Calendar className="w-5 h-5 text-[#86DAFF] mx-auto mb-1" />
+                  <Calendar className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
                   <p className="text-2xl font-bold text-white">{freerolls.filter(f => f.status === 'upcoming').length}</p>
                   <p className="text-xs text-[#9FB3C8] font-semibold uppercase">Upcoming</p>
                 </button>
@@ -956,31 +987,31 @@ export default function LeaguesAndFreerollsManagement() {
               </div>
 
               {showCreateFreeroll && !freerollsDisabled && (
-                <div className="cmd-panel p-4 border-[#1981EC]/30 space-y-3">
+                <div className="cmd-panel p-4 border-[#1054AE]/30 space-y-3">
                   <h2 className="font-semibold text-white">Create New Free Roll</h2>
                   <input
                     value={freerollForm.name}
                     onChange={e => setFreerollForm({ ...freerollForm, name: e.target.value })}
                     placeholder="Free Roll Name *"
-                    className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1981EC] focus:outline-none"
+                    className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1054AE] focus:outline-none"
                   />
                   <textarea
                     value={freerollForm.description}
                     onChange={e => setFreerollForm({ ...freerollForm, description: e.target.value })}
                     placeholder="Description (Optional)"
                     rows={2}
-                    className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1981EC] focus:outline-none resize-vertical font-[inherit]"
+                    className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1054AE] focus:outline-none resize-vertical font-[inherit]"
                   />
 
                   <div className="p-3 bg-[#0D192E] rounded-lg border border-[#1E3A5F] space-y-3">
-                    <p className="text-xs text-[#86DAFF] font-semibold uppercase tracking-wider">Qualification Rules</p>
+                    <p className="text-xs text-[#F2F7FF] font-semibold uppercase tracking-wider">Qualification Rules</p>
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <label className="text-xs text-[#9FB3C8] font-semibold block mb-1">Qualification Type</label>
                         <select
                           value={freerollForm.qualification_type}
                           onChange={e => setFreerollForm({ ...freerollForm, qualification_type: e.target.value })}
-                          className="w-full px-3 py-2.5 bg-[#0A1628] border border-[#1E3A5F] rounded-lg text-white focus:border-[#1981EC] focus:outline-none"
+                          className="w-full px-3 py-2.5 bg-[#0A1628] border border-[#1E3A5F] rounded-lg text-white focus:border-[#1054AE] focus:outline-none"
                         >
                           {QUAL_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
                         </select>
@@ -990,7 +1021,7 @@ export default function LeaguesAndFreerollsManagement() {
                         <select
                           value={freerollForm.qualification_period}
                           onChange={e => setFreerollForm({ ...freerollForm, qualification_period: e.target.value })}
-                          className="w-full px-3 py-2.5 bg-[#0A1628] border border-[#1E3A5F] rounded-lg text-white focus:border-[#1981EC] focus:outline-none"
+                          className="w-full px-3 py-2.5 bg-[#0A1628] border border-[#1E3A5F] rounded-lg text-white focus:border-[#1054AE] focus:outline-none"
                         >
                           {QUAL_PERIODS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
                         </select>
@@ -1008,7 +1039,7 @@ export default function LeaguesAndFreerollsManagement() {
                             value={freerollForm.qualification_threshold}
                             onChange={e => setFreerollForm({ ...freerollForm, qualification_threshold: e.target.value })}
                             placeholder={freerollForm.qualification_type === 'cash_hours' ? '20' : '100'}
-                            className="w-full px-3 py-2.5 bg-[#0A1628] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1981EC] focus:outline-none"
+                            className="w-full px-3 py-2.5 bg-[#0A1628] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1054AE] focus:outline-none"
                           />
                         </div>
                         <div>
@@ -1017,7 +1048,7 @@ export default function LeaguesAndFreerollsManagement() {
                             value={freerollForm.qualification_min_stakes}
                             onChange={e => setFreerollForm({ ...freerollForm, qualification_min_stakes: e.target.value })}
                             placeholder="1/3"
-                            className="w-full px-3 py-2.5 bg-[#0A1628] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1981EC] focus:outline-none"
+                            className="w-full px-3 py-2.5 bg-[#0A1628] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1054AE] focus:outline-none"
                           />
                         </div>
                       </div>
@@ -1029,7 +1060,7 @@ export default function LeaguesAndFreerollsManagement() {
                         onChange={e => setFreerollForm({ ...freerollForm, qualification_rules_text: e.target.value })}
                         placeholder="Describe Custom Qualification Rules..."
                         rows={2}
-                        className="w-full px-3 py-2.5 bg-[#0A1628] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1981EC] focus:outline-none resize-vertical font-[inherit]"
+                        className="w-full px-3 py-2.5 bg-[#0A1628] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1054AE] focus:outline-none resize-vertical font-[inherit]"
                       />
                     )}
                   </div>
@@ -1042,7 +1073,7 @@ export default function LeaguesAndFreerollsManagement() {
                         type="datetime-local"
                         value={freerollForm.scheduled_date}
                         onChange={e => setFreerollForm({ ...freerollForm, scheduled_date: e.target.value })}
-                        className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white focus:border-[#1981EC] focus:outline-none"
+                        className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white focus:border-[#1054AE] focus:outline-none"
                       />
                     </div>
                     <div>
@@ -1052,7 +1083,7 @@ export default function LeaguesAndFreerollsManagement() {
                         value={freerollForm.prize_pool}
                         onChange={e => setFreerollForm({ ...freerollForm, prize_pool: e.target.value })}
                         placeholder="500"
-                        className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1981EC] focus:outline-none"
+                        className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1054AE] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -1062,14 +1093,14 @@ export default function LeaguesAndFreerollsManagement() {
                       value={freerollForm.prize_description}
                       onChange={e => setFreerollForm({ ...freerollForm, prize_description: e.target.value })}
                       placeholder="Prize Description (Optional)"
-                      className="px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1981EC] focus:outline-none"
+                      className="px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1054AE] focus:outline-none"
                     />
                     <input
                       type="number"
                       value={freerollForm.max_qualifiers}
                       onChange={e => setFreerollForm({ ...freerollForm, max_qualifiers: e.target.value })}
                       placeholder="Max Qualifiers"
-                      className="px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1981EC] focus:outline-none"
+                      className="px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white placeholder-[#8FA6BE] focus:border-[#1054AE] focus:outline-none"
                     />
                   </div>
 
@@ -1095,7 +1126,7 @@ export default function LeaguesAndFreerollsManagement() {
 
               {freerollsLoading ? (
                 <div className="flex items-center justify-center py-12">
-                  <Loader2 className="w-6 h-6 animate-spin text-[#86DAFF]" />
+                  <Loader2 className="w-6 h-6 animate-spin text-[#F2F7FF]" />
                 </div>
               ) : !freerollsError && freerolls.length === 0 ? (
                 <div className="cmd-panel p-8 text-center">
@@ -1116,7 +1147,7 @@ export default function LeaguesAndFreerollsManagement() {
                   <div className="cmd-panel p-8 text-center">
                     <Gift className="w-12 h-12 text-[#8FA6BE] mx-auto mb-3" />
                     <p className="text-[#9FB3C8] mb-2">No Matching Freerolls Found.</p>
-                    <button onClick={() => setFreerollFilter(null)} className="text-xs text-[#86DAFF] hover:underline">Show All</button>
+                    <button onClick={() => setFreerollFilter(null)} className="text-xs text-[#F2F7FF] hover:underline">Show All</button>
                   </div>
                 ) : (
                   <div className="space-y-3">
@@ -1158,7 +1189,7 @@ export default function LeaguesAndFreerollsManagement() {
                               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3">
                                 <div className="bg-[#0D192E] rounded-lg p-3 text-center">
                                   <p className="text-xs text-[#9FB3C8] font-semibold uppercase">Type</p>
-                                  <p className="text-xs font-bold text-[#86DAFF]">{qualLabel}</p>
+                                  <p className="text-xs font-bold text-[#F2F7FF]">{qualLabel}</p>
                                 </div>
                                 <div className="bg-[#0D192E] rounded-lg p-3 text-center">
                                   <p className="text-xs text-[#9FB3C8] font-semibold uppercase">Threshold</p>
@@ -1198,7 +1229,7 @@ export default function LeaguesAndFreerollsManagement() {
                                       <button
                                         onClick={() => handleSyncQualifications(fr.id)}
                                         disabled={syncingFreeroll === fr.id}
-                                        className="flex items-center gap-1 px-3 py-1.5 bg-[#0C55C0]/10 text-[#86DAFF] text-xs font-semibold rounded-lg hover:bg-[#0C55C0]/20 transition-colors disabled:opacity-50"
+                                        className="flex items-center gap-1 px-3 py-1.5 bg-[#0C55C0]/10 text-[#F2F7FF] text-xs font-semibold rounded-lg hover:bg-[#0C55C0]/20 transition-colors disabled:opacity-50"
                                       >
                                         <RefreshCw className={`w-3.5 h-3.5 ${syncingFreeroll === fr.id ? 'animate-spin' : ''}`} />
                                         {syncingFreeroll === fr.id ? 'Refreshing...' : 'Refresh Qualifications'}
@@ -1217,7 +1248,7 @@ export default function LeaguesAndFreerollsManagement() {
                                         setAddPlayerForm({ player_id: null, player_name: '', hours_logged: '', custom_value: '', manually_added: true });
                                         setMemberResults([]);
                                       }}
-                                      className="flex items-center gap-1 px-3 py-1.5 bg-[#0C55C0]/10 text-[#86DAFF] text-xs font-semibold rounded-lg hover:bg-[#0C55C0]/20 transition-colors disabled:opacity-40"
+                                      className="flex items-center gap-1 px-3 py-1.5 bg-[#0C55C0]/10 text-[#F2F7FF] text-xs font-semibold rounded-lg hover:bg-[#0C55C0]/20 transition-colors disabled:opacity-40"
                                     >
                                       <UserPlus className="w-3.5 h-3.5" /> Add Player
                                     </button>
@@ -1226,17 +1257,17 @@ export default function LeaguesAndFreerollsManagement() {
 
                                 {/* Add Player Form with Member Autocomplete (P1-08) */}
                                 {showAddPlayer === fr.id && (
-                                  <div className="mb-3 p-3 bg-[#0A1628] rounded-lg border border-[#1981EC]/25 space-y-2">
+                                  <div className="mb-3 p-3 bg-[#0A1628] rounded-lg border border-[#1054AE]/25 space-y-2">
                                     <div className="relative">
                                       <Search className="w-4 h-4 text-[#8FA6BE] absolute left-3 top-2.5" />
                                       <input
                                         value={addPlayerForm.player_name}
                                         onChange={e => setAddPlayerForm({ ...addPlayerForm, player_name: e.target.value, player_id: null })}
                                         placeholder="Search Club Member Or Enter Walk-In Name *"
-                                        className="w-full pl-9 pr-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE] focus:border-[#1981EC] focus:outline-none"
+                                        className="w-full pl-9 pr-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE] focus:border-[#1054AE] focus:outline-none"
                                       />
                                       {addPlayerForm.player_id && (
-                                        <span className="absolute right-2 top-2 px-2 py-0.5 rounded bg-[#5AA9FF]/20 text-[#5AA9FF] text-xs font-semibold">
+                                        <span className="absolute right-2 top-2 px-2 py-0.5 rounded bg-[#1054AE]/20 text-[#F2F7FF] text-xs font-semibold">
                                           Linked Member
                                         </span>
                                       )}
@@ -1260,7 +1291,7 @@ export default function LeaguesAndFreerollsManagement() {
                                               className="w-full px-3 py-2 text-left hover:bg-[#132A42] flex items-center justify-between text-xs"
                                             >
                                               <span className="text-white font-medium">{mName}</span>
-                                              <span className="text-[#86DAFF]">{m.member_number ? `#${m.member_number}` : 'Select'}</span>
+                                              <span className="text-[#F2F7FF]">{m.member_number ? `#${m.member_number}` : 'Select'}</span>
                                             </button>
                                           );
                                         })}
@@ -1275,7 +1306,7 @@ export default function LeaguesAndFreerollsManagement() {
                                           value={addPlayerForm.hours_logged}
                                           onChange={e => setAddPlayerForm({ ...addPlayerForm, hours_logged: e.target.value })}
                                           placeholder="Hours Logged"
-                                          className="px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE] focus:border-[#1981EC] focus:outline-none"
+                                          className="px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE] focus:border-[#1054AE] focus:outline-none"
                                         />
                                       )}
                                     </div>
@@ -1284,7 +1315,7 @@ export default function LeaguesAndFreerollsManagement() {
                                         value={addPlayerForm.custom_value}
                                         onChange={e => setAddPlayerForm({ ...addPlayerForm, custom_value: e.target.value })}
                                         placeholder="Custom Qualification Value"
-                                        className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE] focus:border-[#1981EC] focus:outline-none"
+                                        className="w-full px-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm placeholder-[#8FA6BE] focus:border-[#1054AE] focus:outline-none"
                                       />
                                     )}
                                     <div className="flex items-center gap-2">
@@ -1293,7 +1324,7 @@ export default function LeaguesAndFreerollsManagement() {
                                           type="checkbox"
                                           checked={addPlayerForm.manually_added}
                                           onChange={e => setAddPlayerForm({ ...addPlayerForm, manually_added: e.target.checked })}
-                                          className="w-4 h-4 rounded border-[#1E3A5F] bg-[#0D192E] text-[#86DAFF] focus:ring-[#1981EC]"
+                                          className="w-4 h-4 rounded border-[#1E3A5F] bg-[#0D192E] text-[#F2F7FF] focus:ring-[#1054AE]"
                                         />
                                         Auto-Qualify (Skip Threshold)
                                       </label>
@@ -1317,7 +1348,7 @@ export default function LeaguesAndFreerollsManagement() {
 
                                 {qualsLoadingId === fr.id ? (
                                   <div className="p-6 flex items-center justify-center bg-[#0D192E] rounded-lg">
-                                    <Loader2 className="w-5 h-5 animate-spin text-[#86DAFF]" />
+                                    <Loader2 className="w-5 h-5 animate-spin text-[#F2F7FF]" />
                                   </div>
                                 ) : rosterErrors[fr.id] ? (
                                   <LoadError message={rosterErrors[fr.id]} onRetry={() => fetchQualifications(fr.id)} />

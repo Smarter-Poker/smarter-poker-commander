@@ -12,6 +12,7 @@ import { logAction, AuditActions } from '../../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { resolveMemberUserId } from '../../../../src/lib/commander/resolveMemberUserId';
 
 let _supabase = null;
 function getSupabase() {
@@ -54,7 +55,7 @@ export default async function handler(req, res) {
 
     try {
       const staff = _staff;
-      const { game_id, seat_number, buyin_amount } = req.body || {};
+      const { game_id, seat_number, buyin_amount, member_id } = req.body || {};
       const seatNum = parseInt(seat_number, 10);
 
       if (!game_id || !Number.isInteger(seatNum) || seatNum < 1) {
@@ -180,6 +181,28 @@ export default async function handler(req, res) {
             success: false,
             error: seatTakenError(resolvedTableNumber, seatNum)
           });
+        }
+      }
+
+      // Resolve linked commander_members.user_id if waitlist entry has no player_id yet
+      if (!entry.player_id) {
+        const resolvedMember = await resolveMemberUserId(getSupabase(), {
+          venueId: entry.venue_id,
+          memberId: member_id || null,
+          playerName: entry.player_name || null,
+          playerPhone: entry.player_phone || null,
+        });
+        if (resolvedMember.playerId) {
+          const { error: linkBackfillErr } = await getSupabase()
+            .from('commander_waitlist')
+            .update({ player_id: resolvedMember.playerId })
+            .eq('id', entry.id)
+            .eq('venue_id', entry.venue_id);
+          if (linkBackfillErr) {
+            console.warn('[waitlist/[id]/seat] player_id backfill warning:', linkBackfillErr.message || linkBackfillErr);
+          } else {
+            entry.player_id = resolvedMember.playerId;
+          }
         }
       }
 

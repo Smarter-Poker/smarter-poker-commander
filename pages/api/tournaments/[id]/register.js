@@ -23,7 +23,7 @@ import {
 } from '../../../../src/lib/commander/paymentMethods';
 import { denyCrossVenue, isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { businessDayStartISO } from '../../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../../src/lib/commander/venueTimeZone';
 import { displayPlayLevelNumber } from '../../../../src/lib/parseBlindStructure';
 import { checkPlayerSelfExclusion, EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } from '../../../../src/lib/commander/selfExclusionGuard';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
@@ -315,7 +315,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     // Parallel validation: existing registration, capacity, exclusions, and spending limits.
     // Walk-in players without a linked player_id still undergo the capacity check
     // while skipping account-scoped lookups (existing/exclusions/spending limits).
-    const [existingResult, capacityResult, exclusionResult, limitsResult] = await Promise.all([
+    const [existingResult, capacityResult, exclusionVerdict, limitsResult] = await Promise.all([
       player_id
         ? getSupabase()
             .from('commander_tournament_entries')
@@ -335,16 +335,11 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         .in('status', LIVE_ENTRY_STATUSES)
         .limit(100),
       player_id
-        ? getSupabase()
-            .from('commander_self_exclusions')
-            .select('id, exclusion_type, expires_at')
-            .eq('player_id', player_id)
-            .or(`venue_id.eq.${tournament.venue_id},scope.eq.network`)
-            .is('lifted_at', null)
-            .or('expires_at.is.null,expires_at.gt.now()')
-            .limit(1)
-            .maybeSingle()
-        : Promise.resolve({ data: null, error: null }),
+        ? checkPlayerSelfExclusion(getSupabase(), {
+            venueId: tournament.venue_id,
+            playerId: player_id,
+          })
+        : Promise.resolve({ excluded: false, unavailable: false, exclusion_type: null, expires_at: null }),
       player_id
         ? getSupabase()
             .from('commander_spending_limits')
@@ -363,10 +358,9 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     //   capacity  -> count undefined; `undefined >= max_entries` is false, so
     //                the field cap was bypassed and the room oversold.
     //   exclusion -> undefined, so A SELF-EXCLUDED PLAYER WAS REGISTERED AND
-    //                CHARGED. The .or() filter is built by interpolating
-    //                tournament.venue_id, and a null there produces the literal
-    //                `venue_id.eq.null`, which is exactly the malformed filter
-    //                that errors here.
+    //                CHARGED. checkPlayerSelfExclusion avoids broken PostgREST
+    //                `.gt.now()` syntax and signals `unavailable: true` on any
+    //                lookup failure so this gate stays fail-closed.
     //   limits    -> undefined, so the daily spend limit was skipped entirely.
     //   existing  -> undefined, so a duplicate registration and a duplicate
     //                cash-drawer row both went through.
@@ -375,7 +369,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     const gateFailure = [
       ['existing registration', existingResult?.error],
       ['field capacity', capacityResult?.error],
-      ['self-exclusion', exclusionResult?.error],
+      ['self-exclusion', exclusionVerdict?.unavailable ? { code: 'EXCLUSION_CHECK_UNAVAILABLE', message: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE } : null],
       ['spending limits', limitsResult?.error]
     ].find(([, err]) => !!err);
 
@@ -418,15 +412,14 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       registerAsAlternate = true;
     }
 
-    const { data: exclusion } = exclusionResult;
-    if (exclusion) {
+    if (exclusionVerdict?.excluded) {
       return _result(403, {
         success: false,
         error: {
           code: 'SELF_EXCLUDED',
           message: 'You Have An Active Self-Exclusion And Cannot Register At This Time.',
-          exclusion_type: exclusion.exclusion_type,
-          expires_at: exclusion.expires_at
+          exclusion_type: exclusionVerdict.exclusion_type,
+          expires_at: exclusionVerdict.expires_at
         }
       });
     }
@@ -480,7 +473,8 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       // Responsible gaming: "today" is the venue's business day from its local
       // midnight. The UTC date dropped everything spent before 6 PM Central
       // from the total after 6 PM, so the daily limit could be exceeded.
-      const today = businessDayStartISO(new Date(), await fetchVenueTimeZone(getSupabase(), tournament.venue_id));
+      const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), tournament.venue_id);
+      const today = businessDayStartISO(new Date(), timeZone, rolloverHour);
       const { data: todayEntries, error: todayEntriesErr } = await getSupabase()
         .from('commander_tournament_entries')
         .select('total_invested')
@@ -734,7 +728,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
             author_id: player_id,
             content: `Just Registered For ${tournament.name}! Let's Go!`,
             media_type: 'text',
-            background_color: 'linear-gradient(135deg, #1981EC 0%, #0A5DC2 100%)'
+            background_color: 'var(--sd-cobalt, #1054AE)'
           }), 'tournaments/[id]/register:social_stories.insert');
       } catch (err) {
         console.warn('[register.js] Auto-story failed:', err.message);

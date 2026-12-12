@@ -16,10 +16,10 @@ import { Printer } from 'lucide-react';
 import { legibleText } from '../../../lib/commander/sdBlue';
 
 const TIER_COLORS = {
-    standard: { bg: '#2A4560', text: '#F2F7FF', accent: '#2D53D3' },
-    gold: { bg: '#78350F', text: '#E0F2FE', accent: '#2D53D3' },
+    standard: { bg: '#2A4560', text: '#F2F7FF', accent: '#1054AE' },
+    gold: { bg: '#78350F', text: '#E0F2FE', accent: '#1054AE' },
     platinum: { bg: '#1E293B', text: '#F1F5F9', accent: '#A9BDD1' },
-    vip: { bg: '#0B1E3A', text: '#F3E8FF', accent: '#2D53D3' },
+    vip: { bg: '#0B1E3A', text: '#F3E8FF', accent: '#1054AE' },
 };
 
 function escapeHtml(value) {

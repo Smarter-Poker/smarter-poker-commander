@@ -1,12 +1,17 @@
 import dynamic from 'next/dynamic';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
-import { supabase } from '../../../lib/supabase';
 import { commanderSignOut } from '../../../lib/commanderLogout';
 import { useHeaderPortrait } from '../../../lib/commander/headerPortrait';
-import GlobalHeader from '../dashboard/CobaltDashboardHeader';
+import GlobalHeader from './ApprovedWorldHubHeader';
 
 const AccountSwitcher = dynamic(() => import('@smarter-poker/commander-shared/components/commander/shared/AccountSwitcher'));
+const PENDING_SUPABASE = {
+  auth: {
+    getSession: () => Promise.reject(new Error('pending')),
+    onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+  },
+};
 const MENU_ITEMS = [
   ['Dashboard', '/commander/dashboard'],
   ['Waitlist Desk', '/commander/waitlist/desk'],
@@ -20,6 +25,14 @@ const MENU_ITEMS = [
 export default function StandaloneGlobalHeader() {
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [supabase, setSupabase] = useState(PENDING_SUPABASE);
+  useEffect(() => {
+    let alive = true;
+    import('../../../lib/supabase')
+      .then((m) => { if (alive && m?.supabase) setSupabase(m.supabase); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
   // Same profile row and rule as the hub header (2026-11-27) - see
   // lib/commander/headerPortrait.js for why the storage guesses were wrong.
   const profileAvatar = useHeaderPortrait(supabase);
@@ -29,7 +42,10 @@ export default function StandaloneGlobalHeader() {
     if (signingOutRef.current) return;
     signingOutRef.current = true;
     setMenuOpen(false);
-    await commanderSignOut(supabase);
+    const client = supabase !== PENDING_SUPABASE
+      ? supabase
+      : (await import('../../../lib/supabase').then((m) => m?.supabase).catch(() => null));
+    await commanderSignOut(client);
   };
 
 
@@ -58,23 +74,25 @@ export default function StandaloneGlobalHeader() {
           box-sizing: border-box;
           padding: max(18px, env(safe-area-inset-top, 0px)) 12px 18px;
           overflow-y: auto;
-          border-right: 1px solid #a9afb5;
-          background: linear-gradient(145deg, #22282e, #050607 10% 90%, #171b20);
-          box-shadow: 16px 0 38px rgba(0,0,0,.7);
+          border-right: 1px solid #46627d;
+          background: var(--sd-navy);
+          box-shadow: var(--sd-panel-depth), 16px 0 38px rgba(0,0,0,.7);
         }
         .standalone-approved-menu__close,
         .standalone-approved-menu__item {
           width: 100%;
           min-height: 48px;
           margin: 3px 0;
-          border: 1px solid rgba(215,219,223,.32);
-          background: linear-gradient(180deg, #181c21, #07090c);
+          border: 1px solid #46627d;
+          border-radius: 7px;
+          background: var(--sd-control);
+          box-shadow: var(--sd-key-depth);
           color: #eef2f5;
           font: 700 14px/1.2 system-ui, sans-serif;
           text-align: left;
           cursor: pointer;
         }
-        .standalone-approved-menu__close { padding: 0 16px; color: #56bdff; }
+        .standalone-approved-menu__close { padding: 0 16px; color: #f2f7ff; }
         .standalone-approved-menu__item { padding: 0 18px; }
         .standalone-approved-menu__signout { color: #ff8a8a; border-color: rgba(255,138,138,.42); }
       `}</style>

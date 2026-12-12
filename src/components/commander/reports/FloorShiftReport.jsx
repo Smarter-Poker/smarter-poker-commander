@@ -84,7 +84,7 @@ function Section({ title, icon: Icon = null, children }) {
   return (
     <section className="cmd-panel rounded-xl border border-[#445E77] bg-[#0A1829] p-4">
       <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-white">
-        {Icon && <Icon className="h-4 w-4 text-[#86DAFF]" aria-hidden="true" />}
+        {Icon && <Icon className="h-4 w-4 text-[#F2F7FF]" aria-hidden="true" />}
         <span>{title}</span>
       </h3>
       {children}
@@ -210,17 +210,17 @@ export default function FloorShiftReport({ venueId, venueName = '', refreshKey =
           {loading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : 'Run Report'}
         </button>
         <button type="button" onClick={exportCsv} disabled={!report} className="min-h-11 rounded-lg border border-[#5A7590] bg-[#132A42] px-3 text-sm font-semibold text-white disabled:opacity-50 flex items-center gap-1.5">
-          <Download className="h-4 w-4 text-[#86DAFF]" aria-hidden="true" /> CSV
+          <Download className="h-4 w-4 text-[#F2F7FF]" aria-hidden="true" /> CSV
         </button>
         <button type="button" onClick={print} disabled={!report} className="min-h-11 rounded-lg border border-[#5A7590] bg-[#132A42] px-3 text-sm font-semibold text-white disabled:opacity-50 flex items-center gap-1.5">
-          <Printer className="h-4 w-4 text-[#86DAFF]" aria-hidden="true" /> Print
+          <Printer className="h-4 w-4 text-[#F2F7FF]" aria-hidden="true" /> Print
         </button>
       </form>
       <p className="text-xs text-[#9FB3C8]">Leave Shift Start And End Empty For The Whole Business Day.</p>
 
       {error && <p role="alert" className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/15 p-3 text-sm font-semibold text-[#EF4444]">{error}</p>}
       {asArray(report?.unavailable).length > 0 && (
-        <p className="text-xs font-semibold text-[#22D3EE]">Not Included, Could Not Be Read: {asArray(report.unavailable).join(', ')}</p>
+        <p className="text-xs font-semibold text-[#F2F7FF]">Not Included, Could Not Be Read: {asArray(report.unavailable).join(', ')}</p>
       )}
 
       {report && (
@@ -259,7 +259,7 @@ export default function FloorShiftReport({ venueId, venueName = '', refreshKey =
                 const hasDelta = m.delta !== null && m.delta !== undefined && Number.isFinite(Number(m.delta));
                 const improved = hasDelta && (def.lowerIsBetter ? Number(m.delta) < 0 : Number(m.delta) > 0);
                 const regressed = hasDelta && (def.lowerIsBetter ? Number(m.delta) > 0 : Number(m.delta) < 0);
-                const deltaColor = improved ? 'text-[#5AA9FF]' : regressed ? 'text-[#EF4444]' : 'text-[#BDD0E2]';
+                const deltaColor = improved ? 'text-[#F2F7FF]' : regressed ? 'text-[#EF4444]' : 'text-[#BDD0E2]';
                 return (
                   <div key={def.key} className="rounded-xl border border-[#2A4560] bg-[#040D18] p-3 space-y-1">
                     <p className="text-[11px] font-semibold uppercase tracking-wide text-[#9FB3C8]">{def.label}</p>

@@ -11,7 +11,8 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Plus, Trophy, CheckCircle2, Loader2, RefreshCw, Trash2, Star, X, Crown,
   Clock, DollarSign, Tv, Download, Search, Calendar, AlertTriangle, RotateCcw,
-  Spade, Heart, Diamond, Club, ShieldCheck, Vault, ChevronDown, ChevronUp, Ban
+  Spade, Heart, Diamond, Club, ShieldCheck, Vault, ChevronDown, ChevronUp, Ban,
+  Camera, Printer
 } from 'lucide-react';
 import { readDisplayHighHand } from '../../src/lib/commander/displayHighHand';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -29,14 +30,31 @@ import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import { minimumReportingAmount } from '../../src/lib/commander/w2gRules';
 import useClientNow from '../../src/hooks/useClientNow';
 import { apiData, asArray, readJson, apiFailed, apiError } from '../../src/lib/commander/apiShape';
-import { downloadCsv } from '../../src/lib/commander/reportExport';
 import { canDo, reasonFor } from '../../src/lib/commander/promotionRoles';
+import {
+  extractDualCustodyThreshold,
+  isDualCustodyRequired,
+  makeIdempotencyKey,
+  printPromoPayoutSlip,
+} from '../../src/lib/commander/promoPayoutSlip';
 import VisualFiveCardPicker, {
   evaluateFiveCardHandDetails,
 } from '../../src/components/commander/promotions/VisualFiveCardPicker';
 
 const JackpotPoolLedgerPanel = dynamic(
   () => import('../../src/components/commander/promotions/JackpotPoolLedgerPanel'),
+  { ssr: false }
+);
+const PromoDualCustodyModal = dynamic(
+  () => import('../../src/components/commander/promotions/PromoDualCustodyModal'),
+  { ssr: false }
+);
+const FeltPhotoLightboxModal = dynamic(
+  () => import('../../src/components/commander/promotions/FeltPhotoLightboxModal'),
+  { ssr: false }
+);
+const FeltPhotoPickerField = dynamic(
+  () => import('../../src/components/commander/promotions/FeltPhotoPickerField'),
   { ssr: false }
 );
 
@@ -253,8 +271,8 @@ export function evaluatePokerHand(holeCardCodes = [], boardCardCodes = [], requi
 
 function getSuitColor(suit, fourColor) {
   if (suit === 'h') return '#EF4444';
-  if (suit === 'd') return fourColor ? '#38BDF8' : '#EF4444';
-  if (suit === 'c') return fourColor ? '#5AA9FF' : '#F2F7FF';
+  if (suit === 'd') return fourColor ? '#1054AE' : '#EF4444';
+  if (suit === 'c') return fourColor ? '#1054AE' : '#F2F7FF';
   return '#F2F7FF';
 }
 
@@ -346,9 +364,14 @@ export default function HighHands() {
   const [busyId, setBusyId] = useState(null);
   const [periodBusy, setPeriodBusy] = useState(false);
   const [venueId, setVenueId] = useState(null);
+  const [venueName, setVenueName] = useState('Poker Room');
   const [staffRole, setStaffRole] = useState('');
   const [message, setMessage] = useState(null);
   const [showLedger, setShowLedger] = useState(false);
+  const [lightboxPhoto, setLightboxPhoto] = useState(null);
+  const [dualCustodyChallenge, setDualCustodyChallenge] = useState(null);
+  const [dualCustodyError, setDualCustodyError] = useState('');
+  const [dualCustodyBusy, setDualCustodyBusy] = useState(false);
   const canSupervise = canDo(staffRole, 'highhand.prize');
   const canPayOut = canDo(staffRole, 'highhand.pay');
 
@@ -372,6 +395,7 @@ export default function HighHands() {
     table_number: '',
     prize_amount: '',
     auto_verify: false,
+    photo_data_url: '',
   });
 
   // Auth guard: redirect if no staff session or venue_id
@@ -390,6 +414,7 @@ export default function HighHands() {
         return;
       }
       setVenueId(s.venue_id);
+      if (s.venue_name) setVenueName(s.venue_name);
       const role = String(s.role || '').toLowerCase();
       setStaffRole(role);
       setForm(prev => ({ ...prev, auto_verify: canDo(role, 'highhand.auto_verify') }));
@@ -408,8 +433,10 @@ export default function HighHands() {
       const dateParam = selectedDate ? `&date=${encodeURIComponent(selectedDate)}` : '';
       const [hhJson, promoJson] = await Promise.all([
         commanderFetchJSON(`/api/commander/high-hands?venue_id=${encodeURIComponent(venueId)}&limit=100${dateParam}`, opts),
-        commanderFetchJSON(`/api/commander/promotions?venue_id=${encodeURIComponent(venueId)}&promotion_type=high_hand&status=active`, opts).catch(() => null),
+        commanderFetchJSON(`/api/commander/promotions?venue_id=${encodeURIComponent(venueId)}&promotion_type=high_hand&status=active`, opts)
+          .catch((err) => { if (err?.name === 'AbortError') throw err; return null; }),
       ]);
+      if (validSignal?.aborted) return;
 
       if (apiFailed(null, hhJson)) {
         setLoadError(apiError(null, hhJson, 'High Hands'));
@@ -437,7 +464,7 @@ export default function HighHands() {
         setLoadError('Could Not Load High Hands');
       }
     } finally {
-      setLoading(false);
+      if (!validSignal?.aborted) setLoading(false);
     }
   }, [venueId, selectedDate]);
 
@@ -523,6 +550,7 @@ export default function HighHands() {
       // the form honest if that list ever widens.
       prize_amount: canSupervise && activePrizePool > 0 ? String(activePrizePool) : '',
       auto_verify: canDo(staffRole, 'highhand.auto_verify'),
+      photo_data_url: '',
     });
     setShowForm(true);
   };
@@ -539,6 +567,7 @@ export default function HighHands() {
       table_number: '',
       prize_amount: '',
       auto_verify: canDo(staffRole, 'highhand.auto_verify'),
+      photo_data_url: '',
     });
   };
 
@@ -601,7 +630,10 @@ export default function HighHands() {
       const parsedPrize = form.prize_amount !== '' ? parseFloat(form.prize_amount) : null;
       const res = await commanderFetch('/api/commander/high-hands', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': makeIdempotencyKey(),
+        },
         body: JSON.stringify({
           venue_id: venueId,
           promotion_id: activePromo?.id || null,
@@ -613,6 +645,7 @@ export default function HighHands() {
           table_number: form.table_number ? parseInt(form.table_number, 10) : null,
           prize_amount: canSupervise && Number.isFinite(parsedPrize) ? parsedPrize : null,
           auto_verify: canSupervise && (publishToAllTvs ? true : Boolean(form.auto_verify)),
+          photo_data_url: form.photo_data_url?.trim() || undefined,
         }),
       });
       const json = await readJson(res);
@@ -717,6 +750,59 @@ export default function HighHands() {
     }
   };
 
+  const executePayHand = async (hand, payoutAmt, { idempotencyKey, approverPin } = {}) => {
+    const key = idempotencyKey || makeIdempotencyKey();
+    setBusyId(hand.id);
+    if (approverPin) setDualCustodyBusy(true);
+    setDualCustodyError('');
+    try {
+      const payload = {
+        action: 'pay',
+        prize_amount: payoutAmt > 0 ? payoutAmt : undefined,
+        promotion_id: hand.promotion_id || activePromo?.id || null,
+      };
+      if (approverPin) payload.approver_pin = approverPin;
+      const res = await commanderFetch(`/api/commander/high-hands/${hand.id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': key,
+        },
+        body: JSON.stringify(payload),
+      });
+      const json = await readJson(res);
+      if (isDualCustodyRequired(res, json)) {
+        setDualCustodyChallenge({
+          title: 'Approve High Hand Payout',
+          detail: `Pay ${hand.player_name || 'Winner'} ($${payoutAmt.toLocaleString()})`,
+          amount: payoutAmt,
+          threshold: extractDualCustodyThreshold(json),
+          onApprove: (pin) => executePayHand(hand, payoutAmt, { idempotencyKey: key, approverPin: pin }),
+        });
+        return;
+      }
+      if (!res.ok) {
+        const errMsg = extractError(json, `Payout Failed (${res.status})`);
+        if (approverPin) {
+          setDualCustodyError(errMsg);
+          return;
+        }
+        setMessage({ type: 'error', text: errMsg });
+        return;
+      }
+      setDualCustodyChallenge(null);
+      setDualCustodyError('');
+      setMessage({ type: 'success', text: 'Payout Logged Successfully!' });
+      broadcastChange('settings');
+      fetchData();
+    } catch (err) {
+      setMessage({ type: 'error', text: err?.message || 'Payout Failed. Please Try Again.' });
+    } finally {
+      setBusyId(null);
+      setDualCustodyBusy(false);
+    }
+  };
+
   const handlePay = async (hand) => {
     const payoutAmt = Number(hand.prize_amount || activePrizePool || 0);
     const ok = await requestConfirm({
@@ -725,31 +811,7 @@ export default function HighHands() {
       confirmLabel: 'Mark Paid',
     });
     if (!ok) return;
-
-    setBusyId(hand.id);
-    try {
-      const res = await commanderFetch(`/api/commander/high-hands/${hand.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'pay',
-          prize_amount: payoutAmt > 0 ? payoutAmt : undefined,
-          promotion_id: hand.promotion_id || activePromo?.id || null,
-        }),
-      });
-      const json = await readJson(res);
-      if (!res.ok) {
-        setMessage({ type: 'error', text: extractError(json, `Payout Failed (${res.status})`) });
-        return;
-      }
-      setMessage({ type: 'success', text: 'Payout Logged Successfully!' });
-      broadcastChange('settings');
-      fetchData();
-    } catch (err) {
-      setMessage({ type: 'error', text: err?.message || 'Payout Failed. Please Try Again.' });
-    } finally {
-      setBusyId(null);
-    }
+    await executePayHand(hand, payoutAmt, { idempotencyKey: makeIdempotencyKey() });
   };
 
   // Void Hand: a verified hand that was verified by mistake and is not paid
@@ -812,6 +874,86 @@ export default function HighHands() {
     }
   };
 
+  const executeClosePeriodAward = async (awardAmount, { idempotencyKey, approverPin } = {}) => {
+    if (!activePromo || !currentHigh) return;
+    const key = idempotencyKey || makeIdempotencyKey();
+    setPeriodBusy(true);
+    if (approverPin) setDualCustodyBusy(true);
+    setDualCustodyError('');
+    try {
+      const payload = {
+        action: 'pay',
+        prize_amount: awardAmount > 0 ? awardAmount : undefined,
+        promotion_id: activePromo.id,
+        close_period: true,
+      };
+      if (approverPin) payload.approver_pin = approverPin;
+      const payRes = await commanderFetch(`/api/commander/high-hands/${currentHigh.id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': key,
+        },
+        body: JSON.stringify(payload),
+      });
+      const payJson = await readJson(payRes);
+      if (isDualCustodyRequired(payRes, payJson)) {
+        setDualCustodyChallenge({
+          title: 'Approve Period High Hand Payout',
+          detail: `Award $${awardAmount.toLocaleString()} To ${currentHigh.player_name || 'Current Leader'}`,
+          amount: awardAmount,
+          threshold: extractDualCustodyThreshold(payJson),
+          onApprove: (pin) => executeClosePeriodAward(awardAmount, { idempotencyKey: key, approverPin: pin }),
+        });
+        return;
+      }
+      if (!payRes.ok) {
+        const errMsg = extractError(payJson, `Award Failed (${payRes.status})`);
+        if (approverPin) {
+          setDualCustodyError(errMsg);
+          return;
+        }
+        setMessage({ type: 'error', text: errMsg });
+        return;
+      }
+
+      setDualCustodyChallenge(null);
+      setDualCustodyError('');
+
+      // Unconditionally stamp last_period_closed_at + reset rollover to 0 so Interval N+1 starts clean
+      const closedAt = new Date().toISOString();
+      const promoRes = await commanderFetch(`/api/commander/promotions/${activePromo.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          settings: {
+            ...promoSettings,
+            current_rollover: 0,
+            last_period_closed_at: closedAt,
+            period_started_at: closedAt,
+          },
+        }),
+      });
+      if (!promoRes.ok) {
+        const pJson = await readJson(promoRes);
+        setMessage({ type: 'error', text: extractError(pJson, 'Winner Paid, But Failed To Reset Period Cutoff') });
+        broadcastChange('settings');
+        fetchData();
+        return;
+      }
+
+      setMessage({ type: 'success', text: `Period Closed! Awarded $${awardAmount.toLocaleString()} To ${currentHigh.player_name || 'Winner'}.` });
+      busEmit.celebration('confetti');
+      broadcastChange('settings');
+      fetchData();
+    } catch (err) {
+      setMessage({ type: 'error', text: err?.message || 'Failed To Close Period' });
+    } finally {
+      setPeriodBusy(false);
+      setDualCustodyBusy(false);
+    }
+  };
+
   // P1 Rollover Engine: Close Period & Award Winner OR Rollover Prize
   const handleClosePeriodAward = async () => {
     if (!activePromo) return;
@@ -857,58 +999,7 @@ export default function HighHands() {
       confirmLabel: 'Award Winner',
     });
     if (!ok) return;
-
-    setPeriodBusy(true);
-    try {
-      // Mark currentHigh paid atomically AND log the single linked award in commander_promotion_awards
-      // (prevents duplicate award rows when Close Period & Mark Paid are used).
-      const payRes = await commanderFetch(`/api/commander/high-hands/${currentHigh.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'pay',
-          prize_amount: awardAmount > 0 ? awardAmount : undefined,
-          promotion_id: activePromo.id,
-          close_period: true,
-        }),
-      });
-      const payJson = await readJson(payRes);
-      if (!payRes.ok) {
-        setMessage({ type: 'error', text: extractError(payJson, `Award Failed (${payRes.status})`) });
-        return;
-      }
-
-      // Unconditionally stamp last_period_closed_at + reset rollover to 0 so Interval N+1 starts clean
-      const closedAt = new Date().toISOString();
-      const promoRes = await commanderFetch(`/api/commander/promotions/${activePromo.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          settings: {
-            ...promoSettings,
-            current_rollover: 0,
-            last_period_closed_at: closedAt,
-            period_started_at: closedAt,
-          },
-        }),
-      });
-      if (!promoRes.ok) {
-        const pJson = await readJson(promoRes);
-        setMessage({ type: 'error', text: extractError(pJson, 'Winner Paid, But Failed To Reset Period Cutoff') });
-        broadcastChange('settings');
-        fetchData();
-        return;
-      }
-
-      setMessage({ type: 'success', text: `Period Closed! Awarded $${awardAmount.toLocaleString()} To ${currentHigh.player_name || 'Winner'}.` });
-      busEmit.celebration('confetti');
-      broadcastChange('settings');
-      fetchData();
-    } catch (err) {
-      setMessage({ type: 'error', text: err?.message || 'Failed To Close Period' });
-    } finally {
-      setPeriodBusy(false);
-    }
+    await executeClosePeriodAward(awardAmount, { idempotencyKey: makeIdempotencyKey() });
   };
 
   const handleRolloverPeriod = async () => {
@@ -978,7 +1069,8 @@ export default function HighHands() {
   }, [filteredHands, activeDateKey, selectedDate, venueTimeZone]);
 
   // CSV Export for payout reconciliation (formula-injection safe via reportExport.downloadCsv)
-  const exportCsv = () => {
+  const exportCsv = async () => {
+    const { downloadCsv } = await import('../../src/lib/commander/reportExport');
     downloadCsv({
       filename: `high-hands-${activeDateKey || 'all'}.csv`,
       headers: ['Date', 'Player', 'Hand', 'Rank', 'Hole Cards', 'Board Cards', 'Table', 'Prize', 'Verified', 'Paid', 'W-2G'],
@@ -1008,8 +1100,8 @@ export default function HighHands() {
 
     return (
       <div key={h.id} className="px-4 py-3 flex flex-wrap sm:flex-nowrap items-center gap-3">
-        <div className="w-10 h-10 rounded-full bg-[#22D3EE]/15 flex items-center justify-center shrink-0">
-          <Star className="w-5 h-5 text-[#22D3EE]" />
+        <div className="w-10 h-10 rounded-full bg-[#1054AE]/15 flex items-center justify-center shrink-0">
+          <Star className="w-5 h-5 text-[#F2F7FF]" />
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
@@ -1023,7 +1115,7 @@ export default function HighHands() {
               </span>
             )}
             {h.is_paid && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-bold">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-bold">
                 Paid
               </span>
             )}
@@ -1048,15 +1140,34 @@ export default function HighHands() {
               {board.map(c => <CardPill key={`b-${c}`} code={c} fourColor={fourColorDeck} />)}
             </div>
           )}
+          {h.proof_photo_url && (
+            <div className="mt-1.5">
+              <SatinButton
+                variant="ghost"
+                size="sm"
+                data-testid="hh-row-photo-thumb"
+                onClick={() => setLightboxPhoto({
+                  url: h.proof_photo_url,
+                  title: `Felt Photo Proof - ${h.player_name || 'Player'}`,
+                  subtitle: h.hand_description || h.notes || formatRankBadge(h.hand_rank) || 'High Hand',
+                })}
+                className="min-h-[36px] px-2 text-xs inline-flex items-center gap-1.5"
+              >
+                <img src={h.proof_photo_url} alt="Felt Proof" className="w-7 h-5 object-cover rounded" />
+                <Camera className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+                View Felt Photo
+              </SatinButton>
+            </div>
+          )}
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
           {!h.verified_at && !isVoided && canSupervise && (
             <SatinButton
               variant="secondary"
               size="sm"
               onClick={() => handleVerify(h.id)}
               disabled={isBusy}
-              className="min-w-[44px] min-h-[44px] px-3 text-[#5AA9FF] text-xs font-semibold flex items-center justify-center gap-1"
+              className="min-w-[44px] min-h-[44px] px-3 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1"
               aria-label="Verify High Hand"
             >
               <CheckCircle2 className="w-4 h-4" />
@@ -1078,10 +1189,28 @@ export default function HighHands() {
             </SatinButton>
           )}
           {h.verified_at && h.is_paid && (
-            <span className="inline-flex items-center gap-1 text-xs text-[#5AA9FF] font-semibold px-2.5 py-1 bg-[#5AA9FF]/10 rounded-full">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              Verified
-            </span>
+            <>
+              <span className="inline-flex items-center gap-1 text-xs text-[#F2F7FF] font-semibold px-2.5 py-1 bg-[#1054AE]/10 rounded-full">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                Verified
+              </span>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={() => printPromoPayoutSlip({
+                  title: 'High Hand Payout Slip',
+                  playerName: h.player_name || h.profiles?.display_name || 'Player',
+                  amount: prize,
+                  tableNumber: h.table_number,
+                  prizeDescription: h.hand_description || h.notes || formatRankBadge(h.hand_rank) || 'High Hand',
+                  venueName,
+                })}
+                className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1"
+              >
+                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                Print Slip
+              </SatinButton>
+            </>
           )}
           {h.verified_at && !h.is_paid && (
             <SatinButton
@@ -1144,7 +1273,7 @@ export default function HighHands() {
             rel="noopener noreferrer"
             className="px-3 min-h-[44px] rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-sm font-medium flex items-center gap-1.5 hover:text-white ml-auto"
           >
-            <Tv className="w-4 h-4 text-[#22D3EE]" />
+            <Tv className="w-4 h-4 text-[#F2F7FF]" />
             <span className="hidden sm:inline">TV Display</span>
           </a>
           <SatinButton
@@ -1156,7 +1285,7 @@ export default function HighHands() {
             className="px-3 min-h-[44px] text-sm font-medium flex items-center gap-1.5"
             aria-label="Export CSV"
           >
-            <Download className="w-4 h-4 text-[#38BDF8]" />
+            <Download className="w-4 h-4 text-[#F2F7FF]" />
             <span className="hidden sm:inline">Export CSV</span>
           </SatinButton>
           <button
@@ -1181,7 +1310,7 @@ export default function HighHands() {
         {message && (
           <div className={`mx-4 mt-3 px-4 py-2.5 rounded-xl text-sm font-medium border ${
             message.type === 'success'
-              ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
+              ? 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'
               : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
           }`}>
             {message.text}
@@ -1190,7 +1319,7 @@ export default function HighHands() {
 
         {loading ? (
           <div className="flex items-center justify-center py-20">
-            <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+            <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
           </div>
         ) : (
           <div className="px-4 py-4 space-y-4 max-w-5xl mx-auto">
@@ -1205,7 +1334,7 @@ export default function HighHands() {
                     <div className={`w-12 h-12 rounded-xl flex items-center justify-center border ${
                       countdown?.urgent
                         ? 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
-                        : 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
+                        : 'bg-[#1054AE]/15 border-[#1054AE]/40 text-[#F2F7FF]'
                     }`}>
                       <Clock className="w-6 h-6" />
                     </div>
@@ -1215,11 +1344,11 @@ export default function HighHands() {
                       </p>
                       <div className="flex items-center gap-3 flex-wrap mt-0.5">
                         <span className={`text-2xl font-extrabold font-mono ${
-                          countdown?.urgent ? 'text-[#EF4444]' : 'text-[#22D3EE]'
+                          countdown?.urgent ? 'text-[#EF4444]' : 'text-[#F2F7FF]'
                         }`}>
                           {countdown ? countdown.display : '--:--'}
                         </span>
-                        <span className="text-xs px-2.5 py-1 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/30 text-[#5AA9FF] font-bold">
+                        <span className="text-xs px-2.5 py-1 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/30 text-[#F2F7FF] font-bold">
                           Pool: ${activePrizePool.toLocaleString()}
                           {currentRollover > 0 ? ` (+$${currentRollover.toLocaleString()} Rollover)` : ''}
                         </span>
@@ -1251,7 +1380,7 @@ export default function HighHands() {
                       onClick={handleRolloverPeriod}
                       disabled={periodBusy || !canPayOut}
                       title={canPayOut ? undefined : PAYOUT_ROLE_REASON}
-                      className="min-h-[44px] px-3.5 text-[#86DAFF] text-xs font-bold flex items-center gap-1.5"
+                      className="min-h-[44px] px-3.5 text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5"
                     >
                       <RotateCcw className="w-4 h-4" />
                       No Qualifier - Rollover Prize
@@ -1276,8 +1405,8 @@ export default function HighHands() {
             )}
 
             {/* Current Leader Hero Card */}
-            <div className="bg-gradient-to-br from-[#22D3EE]/20 to-[#0C55C0]/10 border border-[#22D3EE]/40 rounded-2xl p-5 text-center">
-              <Crown className="w-8 h-8 text-[#22D3EE] mx-auto mb-2" />
+            <div className="bg-gradient-to-br from-[#1054AE]/20 to-[#0C55C0]/10 border border-[#1054AE]/40 rounded-2xl p-5 text-center">
+              <Crown className="w-8 h-8 text-[#F2F7FF] mx-auto mb-2" />
               <p className="text-xs text-[#BDD0E2] uppercase tracking-wider font-semibold mb-1">
                 Current High Hand
               </p>
@@ -1286,7 +1415,7 @@ export default function HighHands() {
                   <p className="text-2xl font-bold text-white">
                     {currentHigh.hand_description || currentHigh.notes || formatRankBadge(currentHigh.hand_rank)}
                   </p>
-                  <p className="text-sm text-[#86DAFF] font-semibold mt-1">
+                  <p className="text-sm text-[#F2F7FF] font-semibold mt-1">
                     {currentHigh.player_name || currentHigh.profiles?.display_name || 'Unknown'}
                     {currentHigh.table_number ? ` · Table ${currentHigh.table_number}` : ''}
                     {Number(currentHigh.prize_amount || 0) > 0 ? ` · $${Number(currentHigh.prize_amount).toLocaleString()}` : ''}
@@ -1314,7 +1443,7 @@ export default function HighHands() {
                       disabled={publishingTv}
                       className="min-h-[40px] px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5"
                     >
-                      {publishingTv ? <Loader2 className="w-4 h-4 animate-spin" /> : <Tv className="w-4 h-4 text-[#22D3EE]" />}
+                      {publishingTv ? <Loader2 className="w-4 h-4 animate-spin" /> : <Tv className="w-4 h-4 text-[#F2F7FF]" />}
                       1-Tap Publish To All TVs
                     </SatinButton>
                   </div>
@@ -1333,7 +1462,7 @@ export default function HighHands() {
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
                   placeholder="Search Player, Hand, Or Table..."
-                  className="w-full min-h-[44px] pl-9 pr-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-sm text-white placeholder-[#93A9C0] focus:border-[#22D3EE] focus:outline-none"
+                  className="w-full min-h-[44px] pl-9 pr-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-sm text-white placeholder-[#93A9C0] focus:border-[#1054AE] focus:outline-none"
                 />
               </div>
               <div className="flex items-center gap-2">
@@ -1343,7 +1472,7 @@ export default function HighHands() {
                   value={selectedDate}
                   onChange={e => setSelectedDate(e.target.value)}
                   aria-label="Filter By Date"
-                  className="min-h-[44px] px-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                  className="min-h-[44px] px-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-sm text-white focus:border-[#1054AE] focus:outline-none"
                 />
                 {selectedDate && (
                   <SatinButton
@@ -1399,8 +1528,8 @@ export default function HighHands() {
                 className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#132A42]/60 transition-colors"
               >
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-[#22D3EE]/15 border border-[#22D3EE]/40 flex items-center justify-center shrink-0">
-                    <Vault className="w-5 h-5 text-[#22D3EE]" />
+                  <div className="w-10 h-10 rounded-xl bg-[#1054AE]/15 border border-[#1054AE]/40 flex items-center justify-center shrink-0">
+                    <Vault className="w-5 h-5 text-[#F2F7FF]" />
                   </div>
                   <div>
                     <h3 className="text-sm font-bold text-[#F2F7FF]">Promo & BBJ Pool Ledger</h3>
@@ -1409,7 +1538,7 @@ export default function HighHands() {
                     </p>
                   </div>
                 </div>
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF] shrink-0">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] shrink-0">
                   {showLedger ? 'Hide Ledger' : 'Open Ledger'}
                   {showLedger ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                 </span>
@@ -1451,7 +1580,7 @@ export default function HighHands() {
                       type="text"
                       value={form.player_name}
                       onChange={e => setForm({ ...form, player_name: e.target.value })}
-                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1054AE] focus:outline-none"
                       placeholder="Player Name"
                     />
                   </div>
@@ -1461,7 +1590,7 @@ export default function HighHands() {
                       type="number"
                       value={form.table_number}
                       onChange={e => setForm({ ...form, table_number: e.target.value })}
-                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1054AE] focus:outline-none"
                       placeholder="Table"
                     />
                   </div>
@@ -1474,7 +1603,7 @@ export default function HighHands() {
                       onChange={e => setForm({ ...form, prize_amount: e.target.value })}
                       disabled={!canSupervise}
                       title={canSupervise ? undefined : 'The Floor Sets The Prize'}
-                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#22D3EE] focus:outline-none disabled:opacity-50"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1054AE] focus:outline-none disabled:opacity-50"
                       placeholder="0.00"
                     />
                   </div>
@@ -1581,16 +1710,16 @@ export default function HighHands() {
 
                   {/* Auto-Evaluated Result Banner */}
                   {evaluatedHand && (
-                    <div className="px-3 py-2 rounded-lg bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 flex items-center justify-between gap-2">
+                    <div className="px-3 py-2 rounded-lg bg-[#1054AE]/15 border border-[#1054AE]/40 flex items-center justify-between gap-2">
                       <div>
-                        <p className="text-xs text-[#5AA9FF] font-bold uppercase tracking-wider">
+                        <p className="text-xs text-[#F2F7FF] font-bold uppercase tracking-wider">
                           Auto-Evaluated Hand
                         </p>
                         <p className="text-sm font-bold text-white">
                           {displayHandRank(evaluatedHand.rankName)} - {evaluatedHand.description}
                         </p>
                       </div>
-                      <span className="text-xs font-mono text-[#86DAFF] font-bold">
+                      <span className="text-xs font-mono text-[#F2F7FF] font-bold">
                         Score {evaluatedHand.exactScore}
                       </span>
                     </div>
@@ -1657,10 +1786,16 @@ export default function HighHands() {
                     type="text"
                     value={form.hand_description}
                     onChange={e => setForm({ ...form, hand_description: e.target.value })}
-                    className="w-full min-h-[44px] px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                    className="w-full min-h-[44px] px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1054AE] focus:outline-none"
                     placeholder="E.g., Aces Full Of Kings, Quad Jacks"
                   />
                 </div>
+
+                <FeltPhotoPickerField
+                  value={form.photo_data_url}
+                  onChange={(url) => setForm((prev) => ({ ...prev, photo_data_url: url }))}
+                  disabled={submitting}
+                />
 
                 {/* P1-3: Verification Toggle */}
                 {!canSupervise && (
@@ -1698,7 +1833,7 @@ export default function HighHands() {
                     disabled={submitting || !form.player_name.trim() || (!form.hand_rank && !evaluatedHand)}
                     className="w-full min-h-[48px] py-3.5 px-4 font-bold text-sm flex items-center justify-center gap-2"
                   >
-                    {submitting && !publishingTv ? <Loader2 className="w-5 h-5 animate-spin" /> : <Trophy className="w-5 h-5 text-[#22D3EE]" />}
+                    {submitting && !publishingTv ? <Loader2 className="w-5 h-5 animate-spin" /> : <Trophy className="w-5 h-5 text-[#F2F7FF]" />}
                     Record High Hand
                   </SatinButton>
                   <SatinButton
@@ -1718,6 +1853,28 @@ export default function HighHands() {
           </div>
         )}
       </div>
+      {dualCustodyChallenge && (
+        <PromoDualCustodyModal
+          open={Boolean(dualCustodyChallenge)}
+          title={dualCustodyChallenge.title}
+          detail={dualCustodyChallenge.detail}
+          amount={dualCustodyChallenge.amount}
+          threshold={dualCustodyChallenge.threshold}
+          busy={dualCustodyBusy}
+          error={dualCustodyError}
+          onSubmitPin={(pin) => dualCustodyChallenge.onApprove?.(pin)}
+          onCancel={() => { setDualCustodyChallenge(null); setDualCustodyError(''); }}
+        />
+      )}
+      {lightboxPhoto && (
+        <FeltPhotoLightboxModal
+          open={Boolean(lightboxPhoto)}
+          photoUrl={lightboxPhoto.url}
+          title={lightboxPhoto.title}
+          subtitle={lightboxPhoto.subtitle}
+          onClose={() => setLightboxPhoto(null)}
+        />
+      )}
       <ConfirmDialog />
     </CommanderLayout>
   );

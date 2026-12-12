@@ -49,7 +49,7 @@ const minutesAgo = (m) => new Date(Date.now() - m * 60000).toISOString();
 function seed(extra = {}) {
   const db = resetWithExtras({
     commander_staff: [MANAGER, MANAGER_CAPS, FLOOR],
-    commander_venue_settings: [{ venue_id: VENUE, desk_customization: {}, updated_at: minutesAgo(1000) }],
+    commander_venue_settings: [{ venue_id: VENUE, desk_customization: { dual_custody_promo_threshold: 0 }, updated_at: minutesAgo(1000) }],
     commander_promotions: [],
     commander_high_hands: [],
     commander_promotion_awards: [],
@@ -116,7 +116,7 @@ describe('Promotions Now with nothing to do', () => {
 
 describe('big wins on the TVs through the existing takeover route', () => {
   const bbjSeed = (desk = {}) => seed({
-    commander_venue_settings: [{ venue_id: VENUE, desk_customization: desk, updated_at: minutesAgo(1000) }],
+    commander_venue_settings: [{ venue_id: VENUE, desk_customization: { dual_custody_promo_threshold: 0, ...desk }, updated_at: minutesAgo(1000) }],
     commander_progressive_jackpots: [{ id: 'jp', venue_id: VENUE, name: 'Bad Beat Jackpot', current_amount: 10000, seed_amount: 2000, status: 'active' }],
   });
   const payout = async () => call(promotions, {

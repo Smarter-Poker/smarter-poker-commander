@@ -28,26 +28,32 @@ const AuditLogViewer = dynamic(
   () => import('../../../src/components/commander/admin/AuditLogViewer'),
   { ssr: false }
 );
+const KpiDrillDownDialog = dynamic(
+  () => import('../../../src/components/commander/reports/KpiDrillDownDialog'),
+  { ssr: false }
+);
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
 import ReportEmptyState from '../../../src/components/commander/reports/ReportEmptyState';
+import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
+import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
 import { addDaysToKey, isDateKey } from '../../../src/lib/commander/businessDate';
-import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
+import useVenueTimeZone, { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
 import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
 
 const TYPE_COLORS = {
-  floor_call: '#22D3EE',
+  floor_call: '#1054AE',
   dispute: '#EF4444',
   incident: '#EF4444',
   maintenance: '#BDD0E2',
-  general: '#1981EC',
+  general: '#1054AE',
 };
 
 function extractTableFromIncident(item) {
@@ -91,9 +97,9 @@ function fmtPct(value) {
 }
 
 const SLA_GRADE_STYLES = {
-  A: { bg: 'rgba(90, 169, 255, 0.16)', border: 'rgba(90, 169, 255, 0.45)', color: '#5AA9FF', label: 'Grade A' },
-  B: { bg: 'rgba(34, 211, 238, 0.16)', border: 'rgba(34, 211, 238, 0.45)', color: '#22D3EE', label: 'Grade B' },
-  C: { bg: 'rgba(90, 169, 255, 0.16)', border: 'rgba(90, 169, 255, 0.45)', color: '#5AA9FF', label: 'Grade C' },
+  A: { bg: 'rgba(16, 84, 174, 0.16)', border: 'rgba(16, 84, 174, 0.45)', color: '#F2F7FF', label: 'Grade A' },
+  B: { bg: 'rgba(16, 84, 174, 0.16)', border: 'rgba(16, 84, 174, 0.45)', color: '#F2F7FF', label: 'Grade B' },
+  C: { bg: 'rgba(16, 84, 174, 0.16)', border: 'rgba(16, 84, 174, 0.45)', color: '#F2F7FF', label: 'Grade C' },
   D: { bg: 'rgba(239, 68, 68, 0.16)', border: 'rgba(239, 68, 68, 0.45)', color: '#EF4444', label: 'Grade D' },
   'N/A': { bg: 'rgba(68, 94, 119, 0.25)', border: 'rgba(68, 94, 119, 0.55)', color: '#9FB3C8', label: 'No Grade' },
 };
@@ -107,10 +113,13 @@ const SLA_WINDOW_OPTIONS = [
 export default function StaffActivity() {
   useEffect(() => { busEmit.sessionStart('commander-reports-staff-activity'); }, []);
   const today = useBusinessToday();
+  const venueTimeZone = useVenueTimeZone();
 
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [staffChecked, setStaffChecked] = useState(false);
+  const [dataAsOf, setDataAsOf] = useState(null);
+  const [drillDown, setDrillDown] = useState(null);
 
   const [activeTab, setActiveTab] = useState('incidents');
   const [floorRefresh, setFloorRefresh] = useState(0);
@@ -188,6 +197,7 @@ export default function StaffActivity() {
       const list = asArray(apiData(json).incidents);
       setActivities(list.length > 0 ? list : asArray(json?.data));
       setIncidentsError('');
+      setDataAsOf(new Date().toISOString());
     } catch (err) {
       if (err?.name === 'AbortError') return;
       setIncidentsError('Could Not Load Staff Incidents');
@@ -299,6 +309,7 @@ export default function StaffActivity() {
       setSlaSummary(asObject(payload.summary));
       setSlaUnavailable(asArray(payload.unavailable_sources).map(String));
       setSlaError('');
+      setDataAsOf(new Date().toISOString());
     } catch (err) {
       if (err?.name === 'AbortError') return;
       setSlaError('Could Not Load Staff SLA Scorecards');
@@ -367,6 +378,47 @@ export default function StaffActivity() {
     else if (activeTab === 'audit') fetchAuditLogs(auditFilters, 1, false);
     else fetchShiftSummary();
     fetchSlaScorecards();
+  };
+
+  const handleApplyPreset = (filters) => {
+    const f = asObject(filters);
+    if (['incidents', 'audit', 'shifts', 'floor'].includes(f.activeTab)) setActiveTab(f.activeTab);
+    if (['all', 'open', 'resolved'].includes(f.incidentStatusFilter)) setIncidentStatusFilter(f.incidentStatusFilter);
+    if ([7, 30, 90].includes(Number(f.slaWindowDays))) setSlaWindowDays(Number(f.slaWindowDays));
+  };
+
+  const openShiftDrillDown = (label, val) => {
+    setDrillDown({
+      title: `${label} By Staff Member`,
+      subtitle: `${shiftStart || '--'} To ${shiftEnd || '--'} (${shiftStaff.length} Staff)`,
+      value: String(val),
+      columns: ['Staff Member', 'Role', 'Hours', 'Txns', 'Volume', 'Voids'],
+      rows: shiftStaff.slice(0, 40).map((s) => [
+        s.display_name || 'Staff',
+        s.role || '--',
+        `${asNumber(s.hours_clocked, 0)}h`,
+        String(asNumber(s.transactions_processed, 0)),
+        fmtMoney(s.volume_processed),
+        String(asNumber(s.voids_processed, 0)),
+      ]),
+    });
+  };
+
+  const openSlaDrillDown = (label, val) => {
+    setDrillDown({
+      title: `${label} Breakdown`,
+      subtitle: `Last ${slaWindowDays} Days (${slaScorecards.length} Staff Members)`,
+      value: String(val),
+      columns: ['Staff Member', 'Role', 'Avg Response', 'Grade', 'Downs', 'Cage Accuracy'],
+      rows: slaScorecards.slice(0, 40).map((row) => [
+        row.display_name || 'Staff',
+        row.role || '--',
+        fmtSlaDuration(row.avg_floor_call_sla_sec),
+        (SLA_GRADE_STYLES[row.sla_grade] || SLA_GRADE_STYLES['N/A']).label,
+        String(asNumber(row.downs_dealt, 0)),
+        fmtPct(row.cage_accuracy_pct),
+      ]),
+    });
   };
 
   const slaCsvSection = () => ({
@@ -532,7 +584,7 @@ export default function StaffActivity() {
                 onClick={handleExportCsv}
                 className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
               >
-                <Download className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" /> CSV
+                <Download className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" /> CSV
               </SatinButton>
               <SatinButton
                 variant="primary"
@@ -587,7 +639,20 @@ export default function StaffActivity() {
           </div>
         </div>
 
-        <div className="p-4">
+        <div className="p-4 space-y-4">
+          <ReportFreshnessBar
+            asOf={dataAsOf}
+            timeZone={venueTimeZone || ''}
+            onRefresh={handleRefreshActive}
+            refreshing={incidentsLoading || auditLoading || shiftLoading || slaLoading}
+          />
+          <ReportPresetsBar
+            venueId={venueId}
+            reportKey="staff_activity"
+            currentFilters={{ activeTab, incidentStatusFilter, slaWindowDays }}
+            onApplyPreset={handleApplyPreset}
+            boardPacketParams={{ range: 'week' }}
+          />
           {activeTab === 'floor' && venueId && (
             <FloorShiftReport venueId={venueId} venueName={venueName} refreshKey={floorRefresh} />
           )}
@@ -620,7 +685,7 @@ export default function StaffActivity() {
               </div>
 
               {incidentsLoading ? (
-                <div className="py-12 text-center"><Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin mx-auto" /></div>
+                <div className="py-12 text-center"><Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin mx-auto" /></div>
               ) : incidentsError ? (
                 <LoadError message={incidentsError} onRetry={() => fetchIncidents()} />
               ) : filteredIncidents.length === 0 ? (
@@ -651,7 +716,7 @@ export default function StaffActivity() {
                         />
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap mb-1">
-                            <span className="text-xs font-semibold text-[#86DAFF] uppercase">
+                            <span className="text-xs font-semibold text-[#F2F7FF] uppercase">
                               {String(a.incident_type || 'general').replace(/_/g, ' ')}
                             </span>
                             {tableNum && (
@@ -674,9 +739,9 @@ export default function StaffActivity() {
                         </div>
                         <span className={`text-xs px-2.5 py-1 rounded-full capitalize shrink-0 ${
                           a.incident_status === 'open'
-                            ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
+                            ? 'bg-[#1054AE]/20 text-[#F2F7FF]'
                             : a.incident_status === 'resolved'
-                              ? 'bg-[#5AA9FF]/20 text-[#5AA9FF]'
+                              ? 'bg-[#1054AE]/20 text-[#F2F7FF]'
                               : 'bg-[#132A42] text-[#BDD0E2]'
                         }`}>
                           {a.incident_status || 'logged'}
@@ -732,43 +797,46 @@ export default function StaffActivity() {
               </div>
 
               {shiftLoading ? (
-                <div className="py-16 text-center"><Loader2 className="w-7 h-7 text-[#86DAFF] animate-spin mx-auto" /></div>
+                <div className="py-16 text-center"><Loader2 className="w-7 h-7 text-[#F2F7FF] animate-spin mx-auto" /></div>
               ) : shiftError ? (
                 <LoadError message={shiftError} onRetry={() => fetchShiftSummary()} />
               ) : (
                 <>
                   <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-                    <CommanderMetricCard
-                      className="p-3.5 text-xl"
-                      label="Staff Roster"
-                      value={asNumber(shiftTotals.staff_count)}
-                    />
-                    <CommanderMetricCard
-                      className="p-3.5 text-xl"
-                      label="Hours Clocked"
-                      value={<>{asNumber(shiftTotals.total_hours)}h</>}
-                    />
-                    <CommanderMetricCard
-                      className="p-3.5 text-xl"
-                      label="Cashier Txns"
-                      value={asNumber(shiftTotals.total_transactions)}
-                    />
-                    <CommanderMetricCard
-                      className="p-3.5 text-xl"
-                      label="Volume Processed"
-                      value={fmtMoney(shiftTotals.total_volume)}
-                      color="#5AA9FF"
-                    />
-                    <CommanderMetricCard
-                      className="p-3.5 text-xl"
-                      label="Voids Processed"
-                      value={asNumber(shiftTotals.total_voids)}
-                      color="#EF4444"
-                    />
+                    {[
+                      { label: 'Staff Roster', value: asNumber(shiftTotals.staff_count), displayVal: String(asNumber(shiftTotals.staff_count)) },
+                      { label: 'Hours Clocked', value: <>{asNumber(shiftTotals.total_hours)}h</>, displayVal: `${asNumber(shiftTotals.total_hours)}h` },
+                      { label: 'Cashier Txns', value: asNumber(shiftTotals.total_transactions), displayVal: String(asNumber(shiftTotals.total_transactions)) },
+                      { label: 'Volume Processed', value: fmtMoney(shiftTotals.total_volume), displayVal: fmtMoney(shiftTotals.total_volume), color: '#F2F7FF' },
+                      { label: 'Voids Processed', value: asNumber(shiftTotals.total_voids), displayVal: String(asNumber(shiftTotals.total_voids)), color: '#EF4444' },
+                    ].map((card) => (
+                      <CommanderMetricCard
+                        key={card.label}
+                        className="p-3.5 text-xl cursor-pointer hover:border-[#1054AE] transition-colors"
+                        label={card.label}
+                        value={card.value}
+                        color={card.color}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Inspect ${card.label} Breakdown`}
+                        onClick={() => openShiftDrillDown(card.label, card.displayVal)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openShiftDrillDown(card.label, card.displayVal);
+                          }
+                        }}
+                      />
+                    ))}
                   </div>
 
                   <div className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden">
-                    <div className="overflow-x-auto">
+                    <div
+                      className="overflow-x-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1054AE]"
+                      tabIndex={0}
+                      role="region"
+                      aria-label="Staff Shift Summary"
+                    >
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
                           <tr className="bg-[#132A42] text-[#BDD0E2] uppercase">
@@ -786,13 +854,13 @@ export default function StaffActivity() {
                           {shiftStaff.map((s) => (
                             <tr key={s.staff_id} className="hover:bg-[#132A42]/30">
                               <td className="p-3 font-semibold text-white">{s.display_name}</td>
-                              <td className="p-3 text-[#86DAFF] capitalize">{s.role}</td>
+                              <td className="p-3 text-[#F2F7FF] capitalize">{s.role}</td>
                               <td className="p-3 text-right text-[#F2F7FF]">{s.shifts_count}</td>
                               <td className="p-3 text-right text-white font-semibold">{s.hours_clocked}h</td>
                               <td className="p-3 text-right text-[#F2F7FF]">{s.transactions_processed}</td>
-                              <td className="p-3 text-right text-[#5AA9FF] font-semibold">{fmtMoney(s.volume_processed)}</td>
+                              <td className="p-3 text-right text-[#F2F7FF] font-semibold">{fmtMoney(s.volume_processed)}</td>
                               <td className="p-3 text-right text-[#EF4444] font-semibold">{s.voids_processed}</td>
-                              <td className="p-3 text-right text-[#22D3EE]">{s.incidents_resolved}</td>
+                              <td className="p-3 text-right text-[#F2F7FF]">{s.incidents_resolved}</td>
                             </tr>
                           ))}
                           {shiftStaff.length === 0 && (
@@ -817,7 +885,7 @@ export default function StaffActivity() {
             <div className="px-4 py-3.5 bg-[#0D192E] border-b border-[#445E77] flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-[#132240] border border-[#1E3A5F] flex items-center justify-center shrink-0">
-                  <Award className="w-5 h-5 text-[#22D3EE]" />
+                  <Award className="w-5 h-5 text-[#F2F7FF]" />
                 </div>
                 <div>
                   <h2 className="text-sm font-bold text-white">Staff And Floor SLA Scorecards</h2>
@@ -843,7 +911,7 @@ export default function StaffActivity() {
             <div className="p-4 space-y-4">
               {slaLoading ? (
                 <div className="py-10 text-center">
-                  <Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin mx-auto" />
+                  <Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin mx-auto" />
                 </div>
               ) : slaError ? (
                 <LoadError message={slaError} onRetry={() => fetchSlaScorecards()} />
@@ -855,38 +923,40 @@ export default function StaffActivity() {
                     </p>
                   )}
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                    <CommanderMetricCard
-                      className="p-3.5 text-xl"
-                      label="Avg Response Time"
-                      value={fmtSlaDuration(slaSummary?.avg_floor_call_sla_sec)}
-                      color="#22D3EE"
-                      labelFirst
-                    />
-                    <CommanderMetricCard
-                      className="p-3.5 text-xl"
-                      label="Venue SLA Grade"
-                      value={venueSlaGrade.label}
-                      color={venueSlaGrade.color}
-                      labelFirst
-                    />
-                    <CommanderMetricCard
-                      className="p-3.5 text-xl"
-                      label="Total Downs Dealt"
-                      value={asNumber(slaSummary?.total_downs_dealt, 0)}
-                      color="#86DAFF"
-                      labelFirst
-                    />
-                    <CommanderMetricCard
-                      className="p-3.5 text-xl"
-                      label="Avg Cage Accuracy"
-                      value={fmtPct(slaSummary?.avg_cage_accuracy_pct)}
-                      color="#5AA9FF"
-                      labelFirst
-                    />
+                    {[
+                      { label: 'Avg Response Time', value: fmtSlaDuration(slaSummary?.avg_floor_call_sla_sec), color: '#F2F7FF' },
+                      { label: 'Venue SLA Grade', value: venueSlaGrade.label, color: venueSlaGrade.color },
+                      { label: 'Total Downs Dealt', value: String(asNumber(slaSummary?.total_downs_dealt, 0)), color: '#F2F7FF' },
+                      { label: 'Avg Cage Accuracy', value: fmtPct(slaSummary?.avg_cage_accuracy_pct), color: '#F2F7FF' },
+                    ].map((card) => (
+                      <CommanderMetricCard
+                        key={card.label}
+                        className="p-3.5 text-xl cursor-pointer hover:border-[#1054AE] transition-colors"
+                        label={card.label}
+                        value={card.value}
+                        color={card.color}
+                        labelFirst
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Inspect ${card.label} Breakdown`}
+                        onClick={() => openSlaDrillDown(card.label, card.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openSlaDrillDown(card.label, card.value);
+                          }
+                        }}
+                      />
+                    ))}
                   </div>
 
                   <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl overflow-hidden">
-                    <div className="overflow-x-auto">
+                    <div
+                      className="overflow-x-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1054AE]"
+                      tabIndex={0}
+                      role="region"
+                      aria-label="Staff SLA Scorecards"
+                    >
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
                           <tr className="bg-[#132240] text-[#A9BDD1]">
@@ -905,11 +975,11 @@ export default function StaffActivity() {
                             const gradeMeta = SLA_GRADE_STYLES[row.sla_grade] || SLA_GRADE_STYLES['N/A'];
                             const hasAcc = row.cage_accuracy_pct !== null && row.cage_accuracy_pct !== undefined;
                             const acc = asNumber(row.cage_accuracy_pct, 0);
-                            const accColor = !hasAcc ? '#9FB3C8' : acc >= 98 ? '#5AA9FF' : acc >= 90 ? '#22D3EE' : '#EF4444';
+                            const accColor = !hasAcc ? '#9FB3C8' : acc >= 98 ? '#1054AE' : acc >= 90 ? '#1054AE' : '#EF4444';
                             return (
                               <tr key={row.staff_id} className="hover:bg-[#132240]/60">
                                 <td className="p-3 font-semibold text-white">{row.display_name}</td>
-                                <td className="p-3 text-[#86DAFF] capitalize">{row.role}</td>
+                                <td className="p-3 text-[#F2F7FF] capitalize">{row.role}</td>
                                 <td className="p-3 text-right font-mono text-[#F2F7FF]">
                                   {fmtSlaDuration(row.avg_floor_call_sla_sec)}
                                 </td>
@@ -925,7 +995,7 @@ export default function StaffActivity() {
                                     {gradeMeta.label}
                                   </span>
                                 </td>
-                                <td className="p-3 text-right font-semibold text-[#86DAFF]">
+                                <td className="p-3 text-right font-semibold text-[#F2F7FF]">
                                   {asNumber(row.downs_dealt, 0)}
                                 </td>
                                 <td className="p-3 text-right text-[#A9BDD1]">
@@ -956,6 +1026,17 @@ export default function StaffActivity() {
             </div>
           </section>
         </div>
+        {drillDown && (
+          <KpiDrillDownDialog
+            open={Boolean(drillDown)}
+            onClose={() => setDrillDown(null)}
+            title={drillDown?.title}
+            subtitle={drillDown?.subtitle}
+            value={drillDown?.value}
+            columns={drillDown?.columns}
+            rows={drillDown?.rows}
+          />
+        )}
       </main>
     </CommanderLayout>
   );

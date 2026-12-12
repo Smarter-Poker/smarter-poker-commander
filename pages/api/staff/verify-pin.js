@@ -35,6 +35,7 @@ import { OVERRIDE_TTL_MS } from '../../../src/lib/commander/staffOverride';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { redactErrorForLog } from '../../../src/lib/commander/logRedaction';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import {
   VENUE_FAILURE_TIERS, KNOWN_CALLER_TIERS, pinBudgetFor, pinLockoutSeconds, recordPinFailure, pinWaitText,
@@ -316,13 +317,12 @@ export default async function handler(req, res) {
         }
       });
     } catch (error) {
-      console.warn('Commander verify PIN error:', error);
+      console.warn('Commander verify PIN error:', redactErrorForLog(error));
       return res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' } });
     }
 
   } catch (err) {
       try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
-    console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }

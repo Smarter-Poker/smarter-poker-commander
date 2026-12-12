@@ -8,14 +8,11 @@
  * symbol below so existing callers remain unchanged.
  */
 
+// Approved replacement ladder for banned colours (owner direction 2026-12-12:
+// zero baby blue; bright/sky/cyan/baby-blue values normalise to Add Player blue #1054AE).
 const REPLACEMENT_HEXES = Object.freeze([
-  '#86DAFF',
-  '#22D3EE',
-  '#38BDF8',
-  '#5AA9FF',
-  '#3A8FC0',
-  '#1981EC',
-  '#0C55C0',
+  '#1054AE',
+  '#0B4391',
   '#07377E',
   '#122B46',
   '#132A42',
@@ -112,6 +109,10 @@ export function isBannedColor(value) {
   const { h, s, l } = rgbToHsl(c);
   if (s < 0.2 || l < 0.05 || l > 0.97) return false;
   if (h >= 33 && h < 180) return true;
+  // Ban unauthorized cyan / sky / ice / baby blue hues (owner direction 2026-12-12).
+  if (h >= 180 && h < 212 && s >= 0.45 && l >= 0.24) return true;
+  if (h >= 180 && h <= 216 && s >= 0.45 && l >= 0.44 && l < 0.94) return true;
+  if (h > 216 && h <= 228 && s >= 0.45 && l >= 0.56 && l < 0.94) return true;
   if (h >= 250 && h < 345) return true;
   if (h >= 235 && h < 250 && l >= 0.8) return true;
   if (h >= 345 && l >= 0.7) return true;

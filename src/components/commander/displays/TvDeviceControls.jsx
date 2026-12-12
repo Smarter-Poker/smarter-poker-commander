@@ -36,8 +36,8 @@ export function SendToTvControl({ controlId, title, screen, tvs, state, busy, on
       
       <div className="relative flex items-center">
         {sending
-          ? <Loader2 className="w-4 h-4 absolute left-2.5 text-[#86DAFF] animate-spin pointer-events-none" aria-hidden="true" />
-          : <Send className="w-4 h-4 absolute left-2.5 text-[#86DAFF] pointer-events-none" aria-hidden="true" />}
+          ? <Loader2 className="w-4 h-4 absolute left-2.5 text-[#F2F7FF] animate-spin pointer-events-none" aria-hidden="true" />
+          : <Send className="w-4 h-4 absolute left-2.5 text-[#F2F7FF] pointer-events-none" aria-hidden="true" />}
         <select
           id={htmlId}
           aria-label={`Send ${title} To TV`}
@@ -56,7 +56,7 @@ export function SendToTvControl({ controlId, title, screen, tvs, state, busy, on
         </select>
       </div>
       {state?.status === 'sent' && (
-        <span role="status" className="text-[11px] font-semibold text-[#5AA9FF] flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" />Sent To {state.deviceName}</span>
+        <span role="status" className="text-[11px] font-semibold text-[#F2F7FF] flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" />Sent To {state.deviceName}</span>
       )}
       {state?.status === 'failed' && (
         <span role="alert" className="text-[11px] font-semibold text-[#EF4444] flex items-center gap-1"><XCircle className="w-3.5 h-3.5" />Not Sent: {state.message}</span>
@@ -138,11 +138,11 @@ export function TvScheduleEditor({ device, timeZone, disabled, onSave }) {
   return (
     <details className="pt-2 border-t border-[#445E77]/40">
       <summary className="cursor-pointer text-xs font-semibold text-[#BDD0E2] flex items-center gap-1.5">
-        <CalendarClock className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
+        <CalendarClock className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
         Time-Of-Day Schedule{device?.config?.tv_schedule ? (device.config.tv_schedule.enabled === false ? ' (Off)' : ' (On)') : ''}
       </summary>
       <form onSubmit={save} className="mt-2 space-y-2.5" aria-label={`Time-Of-Day Schedule For ${name}`}>
-        {nowLine && <p className="text-xs text-[#86DAFF]" role="status">{nowLine}</p>}
+        {nowLine && <p className="text-xs text-[#F2F7FF]" role="status">{nowLine}</p>}
         <p className="text-[11px] text-[#9FB3C8]">Times Are The Room&apos;s Local Time{timeZone ? ` (${timeZone.replace(/_/g, ' ')})` : ''}. Outside Every Time Range The TV Shows Its Current Screen. The First Matching Range Wins.</p>
         <label className="flex items-center gap-2 text-xs text-[#F2F7FF]">
           <input type="checkbox" checked={draft.enabled} onChange={(e) => setDraft((d) => ({ ...d, enabled: e.target.checked }))} />
@@ -175,7 +175,7 @@ export function TvScheduleEditor({ device, timeZone, disabled, onSave }) {
                   const on = s.rotation_screens.includes(opt.value);
                   return (
                     <button key={opt.value} type="button" aria-pressed={on} onClick={() => toggleScreen(i, opt.value)}
-                      className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${on ? 'bg-[#0C55C0]/30 border-[#1981EC] text-[#86DAFF]' : 'bg-[#040D18] border-[#445E77]/60 text-[#7F97B0]'}`}>
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${on ? 'bg-[#0C55C0]/30 border-[#1054AE] text-[#F2F7FF]' : 'bg-[#040D18] border-[#445E77]/60 text-[#7F97B0]'}`}>
                       {opt.label}
                     </button>
                   );
@@ -206,7 +206,7 @@ export function TvScheduleEditor({ device, timeZone, disabled, onSave }) {
           </div>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {state?.status === 'saved' && <span role="status" className="text-xs font-semibold text-[#5AA9FF]">{state.text}</span>}
+          {state?.status === 'saved' && <span role="status" className="text-xs font-semibold text-[#F2F7FF]">{state.text}</span>}
           {state?.status === 'failed' && <span role="alert" className="text-xs font-semibold text-[#EF4444]">{state.text}</span>}
           {device?.config?.tv_schedule && (
             <button type="button" disabled={disabled || saving} onClick={() => submit(null)}

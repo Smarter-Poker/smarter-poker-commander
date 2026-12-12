@@ -8,7 +8,7 @@
  * - PIN-gated Stop & idempotent Payment recording with Cash/Card/Time Balance/Comp tender
  * - Clean HTML-escaped 80mm thermal receipts
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -42,6 +42,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import { autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
 import useClientNow from '../../src/hooks/useClientNow';
 import useDebounce from '../../src/hooks/useDebounce';
 import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/apiShape';
@@ -186,6 +187,14 @@ export default function TimeBilling() {
 
   // Memoized venueId for Supabase sync
   const [syncVenueId] = useState(() => getVenueId());
+  const fetchSeqRef = useRef(0);
+  const pricingSavingRef = useRef(false);
+  const pinVerifyingRef = useRef(false);
+  const actionBusyRef = useRef(null);
+  const stoppingRef = useRef(null);
+  const startingRef = useRef(false);
+  const payingRef = useRef(false);
+  const memberSavingRef = useRef(null);
 
   // Auth guard on mount (never return router.replace from useEffect)
   useEffect(() => {
@@ -205,30 +214,37 @@ export default function TimeBilling() {
   const isPinCached = () => verifiedStaff && Date.now() < pinCacheExpiry;
   const lockPin = () => { setVerifiedStaff(null); setPinCacheExpiry(0); };
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (signal = undefined) => {
     const venueId = getVenueId();
     if (!venueId) {
       setLoading(false);
       return;
     }
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
+    const seq = ++fetchSeqRef.current;
+    const isCurrent = () => !validSignal?.aborted && seq === fetchSeqRef.current;
+    const fetchOpts = validSignal ? { signal: validSignal } : {};
     try {
       // Fetch tables for the live Table/Seat picker (non-fatal)
       try {
-        const tabRes = await commanderFetch(`/api/commander/tables?venue_id=${venueId}`);
+        const tabRes = await commanderFetch(`/api/commander/tables?venue_id=${venueId}`, fetchOpts);
         if (tabRes.ok) {
           const tabJson = await readJson(tabRes);
+          if (!isCurrent()) return;
           if (tabJson?.success) {
             const tabObj = apiData(tabJson);
             const tablesArr = Array.isArray(tabJson.data) ? tabJson.data : asArray(tabObj.tables);
             setTables(tablesArr);
           }
         }
-      } catch {
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
         /* non-fatal */
       }
 
-      const sRes = await commanderFetch(`/api/commander/time-billing/sessions?venue_id=${venueId}`);
+      const sRes = await commanderFetch(`/api/commander/time-billing/sessions?venue_id=${venueId}`, fetchOpts);
       const sJson = await readJson(sRes);
+      if (!isCurrent()) return;
       if (!sRes.ok || sJson?.success === false) {
         setLoadError(extractError(sJson, `Failed To Load Time Billing Sessions (${sRes.status})`));
         return;
@@ -236,17 +252,22 @@ export default function TimeBilling() {
       setLoadError('');
       setSessions(asArray(sJson?.data));
     } catch (err) {
+      if (err?.name === 'AbortError' || !isCurrent()) return;
       console.warn('Time billing load error:', err);
       setLoadError('Unable To Load Time Billing Sessions. Check Your Connection.');
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchData();
-    const i = setInterval(() => { fetchData(); }, 30000);
-    return () => clearInterval(i);
+    const controller = new AbortController();
+    fetchData(controller.signal);
+    const i = setInterval(() => { fetchData(controller.signal); }, 30000);
+    return () => {
+      controller.abort();
+      clearInterval(i);
+    };
   }, [fetchData]);
 
   // Cross-tab + cross-device real-time sync (wrapped so AbortSignal is never passed as arg)
@@ -261,13 +282,14 @@ export default function TimeBilling() {
   // Load pricing settings & membership plans
   useEffect(() => {
     if (!getStaffSession()) return undefined;
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
 
     const loadPricing = async () => {
       try {
-        const res = await commanderFetch('/api/commander/settings');
+        const res = await commanderFetch('/api/commander/settings', { signal });
         const json = await readJson(res);
-        if (!cancelled && res.ok && json?.success) {
+        if (!signal.aborted && res.ok && json?.success) {
           const d = apiData(json);
           const rate = asNumber(d.time_billing_rate, 0);
           const comp = asNumber(d.auto_comp_rate, 0);
@@ -279,7 +301,8 @@ export default function TimeBilling() {
           setRateInput(String(rate));
           setAutoCompInput(String(comp));
         }
-      } catch {
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
         /* non-fatal */
       }
     };
@@ -288,19 +311,20 @@ export default function TimeBilling() {
       try {
         const venueId = getVenueId();
         if (!venueId) return;
-        const res = await commanderFetch(`/api/commander/membership-plans?venue_id=${venueId}&include_inactive=true`);
+        const res = await commanderFetch(`/api/commander/membership-plans?venue_id=${venueId}&include_inactive=true`, { signal });
         const json = await readJson(res);
-        if (!cancelled && res.ok && json?.success) {
+        if (!signal.aborted && res.ok && json?.success) {
           setMemberPlans(asArray(apiData(json).plans));
         }
-      } catch {
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
         /* non-fatal */
       }
     };
 
     loadPricing();
     loadMemberPlans();
-    return () => { cancelled = true; };
+    return () => { controller.abort(); };
   }, []);
 
   // Debounced member search for Start Session picker
@@ -314,30 +338,34 @@ export default function TimeBilling() {
       setMemberResults([]);
       return undefined;
     }
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     const runSearch = async () => {
       setMemberSearching(true);
       try {
         const venueId = getVenueId();
         const res = await commanderFetch(
-          `/api/commander/members/search?q=${encodeURIComponent(q)}&limit=6${venueId ? `&venue_id=${venueId}` : ''}`
+          `/api/commander/members/search?q=${encodeURIComponent(q)}&limit=6${venueId ? `&venue_id=${venueId}` : ''}`,
+          { signal }
         );
         const json = await readJson(res);
-        if (!cancelled && res.ok && json?.success) {
+        if (!signal.aborted && res.ok && json?.success) {
           setMemberResults(asArray(json.data));
         }
-      } catch {
-        if (!cancelled) setMemberResults([]);
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        if (!signal.aborted) setMemberResults([]);
       } finally {
-        if (!cancelled) setMemberSearching(false);
+        if (!signal.aborted) setMemberSearching(false);
       }
     };
     runSearch();
-    return () => { cancelled = true; };
+    return () => { controller.abort(); };
   }, [debouncedPlayerQuery, startForm.member_id]);
 
   // Save pricing settings
   const savePricing = async () => {
+    if (pricingSaving || pricingSavingRef.current) return;
     const parsedRate = parseFloat(rateInput);
     const parsedComp = parseFloat(autoCompInput);
     if (!Number.isFinite(parsedRate) || parsedRate < 0 || parsedRate > 500) {
@@ -348,6 +376,7 @@ export default function TimeBilling() {
       setToast({ type: 'error', text: 'Enter A Valid Auto-Comp Rate.' });
       return;
     }
+    pricingSavingRef.current = true;
     setPricingSaving(true);
     try {
       const res = await commanderFetch('/api/commander/settings', {
@@ -372,6 +401,7 @@ export default function TimeBilling() {
       console.warn(err);
       setToast({ type: 'error', text: 'Failed To Save Pricing. Check Your Connection.' });
     } finally {
+      pricingSavingRef.current = false;
       setPricingSaving(false);
     }
   };
@@ -379,7 +409,7 @@ export default function TimeBilling() {
   // PIN gate: request PIN before a financial action
   const requestPinFor = (type, session = null) => {
     if (type === 'payment') {
-      if (paying) return;
+      if (paying || payingRef.current) return;
       if (!payAmount || parseFloat(payAmount) <= 0) {
         setToast({ type: 'error', text: 'Enter A Valid Payment Amount' });
         return;
@@ -402,7 +432,8 @@ export default function TimeBilling() {
 
   // PIN gate: verify then execute pending action (always reads JSON before checking res.ok)
   const verifyPinAndExecute = async (digits) => {
-    if (digits.length !== 4) return;
+    if (digits.length !== 4 || pinVerifying || pinVerifyingRef.current) return;
+    pinVerifyingRef.current = true;
     setPinVerifying(true);
     setPinError('');
     try {
@@ -438,12 +469,13 @@ export default function TimeBilling() {
       setPinError('Network Error. Please Try Again.');
       setPinDigits('');
     } finally {
+      pinVerifyingRef.current = false;
       setPinVerifying(false);
     }
   };
 
   const handlePinDigit = (d) => {
-    if (pinVerifying || pinDigits.length >= 4) return;
+    if (pinVerifying || pinVerifyingRef.current || pinDigits.length >= 4) return;
     const next = pinDigits + d;
     setPinDigits(next);
     setPinError('');
@@ -452,7 +484,8 @@ export default function TimeBilling() {
 
   // Pause / Resume / Meal Break / Add Time action handler
   const handleSessionAction = async (session, action, extraBody = {}) => {
-    if (!session?.id || actionBusyId === session.id) return;
+    if (!session?.id || actionBusyId === session.id || actionBusyRef.current) return;
+    actionBusyRef.current = session.id;
     setActionBusyId(session.id);
     try {
       const res = await commanderFetch(`/api/commander/time-billing/sessions/${session.id}`, {
@@ -478,13 +511,15 @@ export default function TimeBilling() {
       console.warn('Session action error:', err);
       setToast({ type: 'error', text: 'Session Action Failed. Check Your Connection.' });
     } finally {
+      actionBusyRef.current = null;
       setActionBusyId(null);
     }
   };
 
   // Atomic stop session — closes clock and calculates charge; does NOT double-post to cashier
   const doStopSession = async (sessionId, staff) => {
-    if (!sessionId) return;
+    if (!sessionId || stopping || stoppingRef.current) return;
+    stoppingRef.current = sessionId;
     setStopping(sessionId);
     try {
       const res = await commanderFetch(`/api/commander/time-billing/sessions/${sessionId}/stop`, {
@@ -531,12 +566,14 @@ export default function TimeBilling() {
       console.warn('Stop session error:', err);
       setToast({ type: 'error', text: 'Failed To Stop Session. Check Your Connection.' });
     } finally {
+      stoppingRef.current = null;
       setStopping(null);
     }
   };
 
   // Start a new time-billing session
   const handleStartSession = async () => {
+    if (starting || startingRef.current) return;
     if (!startForm.player_name.trim()) {
       setToast({ type: 'error', text: 'Player Name Required' });
       return;
@@ -549,6 +586,7 @@ export default function TimeBilling() {
       setToast({ type: 'error', text: 'Select A Seat' });
       return;
     }
+    startingRef.current = true;
     setStarting(true);
     try {
       const payload = {
@@ -587,17 +625,13 @@ export default function TimeBilling() {
       console.warn('Start session error:', err);
       setToast({ type: 'error', text: 'Failed To Start Session. Check Your Connection.' });
     } finally {
+      startingRef.current = false;
       setStarting(false);
     }
   };
 
-  // Clean, HTML-escaped 80mm thermal receipt print
-  const printTimeBillingReceipt = (receipt) => {
-    const printWindow = window.open('', '_blank', 'width=400,height=600');
-    if (!printWindow) {
-      setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print Receipts.' });
-      return;
-    }
+  // Clean, HTML-escaped 80mm thermal receipt auto-print (Star TSP100III direct -> hidden iframe)
+  const printTimeBillingReceipt = async (receipt) => {
     const isPayment = receipt.type === 'time_payment';
     const mins = Number(receipt.duration_minutes) || 0;
     const durationText = mins > 0 ? formatMinutesLabel(mins) : '0m';
@@ -641,27 +675,39 @@ export default function TimeBilling() {
   <div class="sm center" style="opacity:0.7">${escapeHtml(new Date().toLocaleString())}</div>
   <div class="sm center" style="opacity:0.5;margin-top:1mm">Smarter.Poker Club Commander</div>
 </div></body></html>`;
-    printWindow.document.write(html);
-    printWindow.document.close();
-    setTimeout(() => {
-      try {
-        printWindow.print();
-        printWindow.close();
-      } catch {
-        /* ignore close errors */
-      }
-    }, 350);
+
+    const thermalReceipts = [{
+      venueName: 'Smarter.Poker',
+      title: isPayment ? 'TIME BILLING PAYMENT RECEIPT' : 'TIME BILLING SESSION SUMMARY',
+      lines: [
+        { label: 'Player', value: receipt.player_name || 'Guest' },
+        { label: 'Table / Seat', value: `T${receipt.table_number || '-'} S${receipt.seat_number || '-'}` },
+        { label: 'Duration', value: durationText },
+        { label: 'Rate', value: `$${rateVal.toFixed(2)}/hr` },
+        ...(isPayment ? [{ label: 'Method', value: methodLabel }] : []),
+        ...(receipt.staff_name ? [{ label: 'Processed By', value: receipt.staff_name }] : []),
+        { label: 'Time', value: new Date().toLocaleString() },
+      ],
+      total: `$${amountVal.toFixed(2)}`,
+      footer: [isPayment ? 'AMOUNT PAID' : 'AMOUNT DUE', 'Club Commander'],
+    }];
+
+    const res = await autoPrintReceipt({ html, thermalReceipts, title: 'Time Billing Receipt' });
+    if (!res.printed) {
+      setToast({ type: 'error', text: 'Could Not Auto-Print Receipt. Check Printer Settings.' });
+    }
   };
 
   // Record payment with double-submit lock + server idempotency + cashier reconciliation
   const doRecordPayment = async (staff) => {
-    if (!payModal || !payAmount || paying) return;
+    if (!payModal || !payAmount || paying || payingRef.current) return;
     const numericAmount = parseFloat(payAmount);
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
       setToast({ type: 'error', text: 'Valid Payment Amount Required' });
       return;
     }
 
+    payingRef.current = true;
     setPaying(true);
     try {
       const idemKey = payIdemKey || makeIdempotencyKey('tb_pay', payModal.id);
@@ -719,6 +765,7 @@ export default function TimeBilling() {
       console.warn('Record payment error:', err);
       setToast({ type: 'error', text: 'Payment Failed. Check Your Connection.' });
     } finally {
+      payingRef.current = false;
       setPaying(false);
     }
   };
@@ -795,6 +842,8 @@ export default function TimeBilling() {
 
   // Save membership plan price (empty string saves null instead of $0)
   const saveMemberPrice = async (plan, field, value) => {
+    if (!plan?.id || memberSaving || memberSavingRef.current) return;
+    memberSavingRef.current = plan.id;
     setMemberSaving(plan.id);
     try {
       const venueId = getVenueId();
@@ -819,6 +868,7 @@ export default function TimeBilling() {
       console.warn(err);
       setToast({ type: 'error', text: 'Failed To Save Plan. Check Your Connection.' });
     } finally {
+      memberSavingRef.current = null;
       setMemberSaving(null);
     }
   };
@@ -827,7 +877,7 @@ export default function TimeBilling() {
     return (
       <CommanderLayout title="Time Billing" backHref="/commander/dashboard">
         <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
-          <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+          <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" />
         </div>
       </CommanderLayout>
     );
@@ -861,7 +911,7 @@ export default function TimeBilling() {
               variant="secondary"
               size="sm"
               onClick={lockPin}
-              className="px-2.5 py-1.5 text-xs text-[#86DAFF] flex items-center gap-1"
+              className="px-2.5 py-1.5 text-xs text-[#F2F7FF] flex items-center gap-1"
               title="Lock Cached Staff PIN"
             >
               <Lock className="w-3.5 h-3.5" />
@@ -899,10 +949,10 @@ export default function TimeBilling() {
           {/* Start a new session with Live Table/Seat Picker + Searchable Member Picker */}
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
             <div className="flex items-center gap-2 mb-3">
-              <Play className="w-5 h-5 text-[#5AA9FF]" />
+              <Play className="w-5 h-5 text-[#F2F7FF]" />
               <h3 className="text-sm font-bold text-white">Start Session</h3>
               <div className="flex-1" />
-              <span className="text-xs text-[#86DAFF] font-mono">{formatMoney(pricing.time_billing_rate)}/hr</span>
+              <span className="text-xs text-[#F2F7FF] font-mono">{formatMoney(pricing.time_billing_rate)}/hr</span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
@@ -921,10 +971,10 @@ export default function TimeBilling() {
                     member_time_balance: 0,
                   }))}
                   onKeyDown={e => { if (e.key === 'Enter') handleStartSession(); }}
-                  className="w-full pl-9 pr-8 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm placeholder:text-[#93A9C0] focus:outline-none focus:border-[#1981EC]"
+                  className="w-full pl-9 pr-8 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm placeholder:text-[#93A9C0] focus:outline-none focus:border-[#1054AE]"
                 />
                 {memberSearching && (
-                  <Loader2 className="w-4 h-4 text-[#86DAFF] animate-spin absolute right-2.5 top-1/2 -translate-y-1/2" />
+                  <Loader2 className="w-4 h-4 text-[#F2F7FF] animate-spin absolute right-2.5 top-1/2 -translate-y-1/2" />
                 )}
                 {startForm.member_id && (
                   <button
@@ -965,7 +1015,7 @@ export default function TimeBilling() {
                             {m.member_number || m.phone || 'Registered Member'}
                           </p>
                         </div>
-                        <span className="text-[11px] font-mono text-[#86DAFF] shrink-0">
+                        <span className="text-[11px] font-mono text-[#F2F7FF] shrink-0">
                           {formatMinutesLabel(m.time_balance_minutes || 0)} Prepaid
                         </span>
                       </button>
@@ -980,7 +1030,7 @@ export default function TimeBilling() {
                   aria-label="Select Table"
                   value={startForm.table_number}
                   onChange={e => setStartForm(f => ({ ...f, table_number: e.target.value, seat_number: '' }))}
-                  className="sm:col-span-3 px-2.5 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1981EC]"
+                  className="sm:col-span-3 px-2.5 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1054AE]"
                 >
                   <option value="">Select Table</option>
                   {tables.map(t => (
@@ -996,7 +1046,7 @@ export default function TimeBilling() {
                   placeholder="Table"
                   min={1}
                   onChange={e => setStartForm(f => ({ ...f, table_number: e.target.value }))}
-                  className="sm:col-span-3 px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm text-center focus:outline-none focus:border-[#1981EC]"
+                  className="sm:col-span-3 px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm text-center focus:outline-none focus:border-[#1054AE]"
                 />
               )}
 
@@ -1006,7 +1056,7 @@ export default function TimeBilling() {
                   aria-label="Select Seat"
                   value={startForm.seat_number}
                   onChange={e => setStartForm(f => ({ ...f, seat_number: e.target.value }))}
-                  className="sm:col-span-2 px-2.5 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1981EC]"
+                  className="sm:col-span-2 px-2.5 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1054AE]"
                 >
                   <option value="">Seat</option>
                   {seatChoices.map(seatNum => {
@@ -1026,7 +1076,7 @@ export default function TimeBilling() {
                   min={1}
                   max={10}
                   onChange={e => setStartForm(f => ({ ...f, seat_number: e.target.value }))}
-                  className="sm:col-span-2 px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm text-center focus:outline-none focus:border-[#1981EC]"
+                  className="sm:col-span-2 px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm text-center focus:outline-none focus:border-[#1054AE]"
                 />
               )}
 
@@ -1043,11 +1093,11 @@ export default function TimeBilling() {
             {/* Selected Member Prepaid Indicator & Optional Time Allocation */}
             {startForm.member_id && (
               <div className="mt-2.5 flex flex-wrap items-center gap-2 pt-2 border-t border-[#445E77]/50">
-                <span className="inline-flex items-center gap-1 text-xs text-[#5AA9FF] font-semibold">
+                <span className="inline-flex items-center gap-1 text-xs text-[#F2F7FF] font-semibold">
                   <UserCheck className="w-3.5 h-3.5" />
                   Linked Member
                 </span>
-                <span className="text-xs px-2 py-0.5 rounded-full bg-[#132A42] text-[#86DAFF] font-mono">
+                <span className="text-xs px-2 py-0.5 rounded-full bg-[#132A42] text-[#F2F7FF] font-mono">
                   Prepaid Balance: {formatMinutesLabel(startForm.member_time_balance)}
                 </span>
                 <div className="flex items-center gap-1.5 ml-auto">
@@ -1109,17 +1159,17 @@ export default function TimeBilling() {
                 const isBusy = actionBusyId === s.id || stopping === s.id;
 
                 const statusBadge = isMealBreak
-                  ? { label: 'Meal Break', cls: 'bg-[#0C55C0]/20 text-[#86DAFF] border-[#1981EC]/40' }
+                  ? { label: 'Meal Break', cls: 'bg-[#0C55C0]/20 text-[#F2F7FF] border-[#1054AE]/40' }
                   : isPaused
-                    ? { label: 'Paused', cls: 'bg-[#22D3EE]/15 text-[#22D3EE] border-[#22D3EE]/40' }
+                    ? { label: 'Paused', cls: 'bg-[#1054AE]/15 text-[#F2F7FF] border-[#1054AE]/40' }
                     : isActiveGroup
-                      ? { label: 'Active', cls: 'bg-[#5AA9FF]/15 text-[#5AA9FF] border-[#5AA9FF]/40' }
+                      ? { label: 'Active', cls: 'bg-[#1054AE]/15 text-[#F2F7FF] border-[#1054AE]/40' }
                       : { label: 'Completed', cls: 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]' };
 
                 const cardBorder = isExpiredPrepaid
                   ? 'border-[#EF4444]'
                   : isLowPrepaid
-                    ? 'border-[#22D3EE]'
+                    ? 'border-[#1054AE]'
                     : 'border-[#445E77]';
 
                 return (
@@ -1137,7 +1187,7 @@ export default function TimeBilling() {
                             </span>
                           )}
                           {isLowPrepaid && (
-                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#22D3EE]/20 text-[#22D3EE] font-bold flex items-center gap-1">
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#1054AE]/20 text-[#F2F7FF] font-bold flex items-center gap-1">
                               <Clock className="w-3 h-3" /> {prepaidRemaining}m Left
                             </span>
                           )}
@@ -1152,12 +1202,12 @@ export default function TimeBilling() {
                         {(prepaidRemaining !== null || Number(s.member_time_balance_minutes) > 0) && (
                           <div className="flex items-center gap-2 mt-1 flex-wrap">
                             {prepaidRemaining !== null && (
-                              <span className="text-[10px] px-2 py-0.5 rounded bg-[#132A42] text-[#86DAFF] font-mono">
+                              <span className="text-[10px] px-2 py-0.5 rounded bg-[#132A42] text-[#F2F7FF] font-mono">
                                 Clock Remaining: {formatMinutesLabel(prepaidRemaining)}
                               </span>
                             )}
                             {Number(s.member_time_balance_minutes) > 0 && (
-                              <span className="text-[10px] px-2 py-0.5 rounded bg-[#132A42] text-[#5AA9FF] font-mono">
+                              <span className="text-[10px] px-2 py-0.5 rounded bg-[#132A42] text-[#F2F7FF] font-mono">
                                 Prepaid Bank: {formatMinutesLabel(s.member_time_balance_minutes)}
                               </span>
                             )}
@@ -1167,10 +1217,10 @@ export default function TimeBilling() {
                       <div className="text-right shrink-0">
                         <p className="text-sm font-mono font-bold text-white">{formatMoney(charge)}</p>
                         {paid > 0 && (
-                          <p className="text-[10px] text-[#5AA9FF] font-medium">Paid {formatMoney(paid)}</p>
+                          <p className="text-[10px] text-[#F2F7FF] font-medium">Paid {formatMoney(paid)}</p>
                         )}
                         {balanceDue > 0 && paid > 0 && (
-                          <p className="text-[10px] text-[#22D3EE] font-mono">Due {formatMoney(balanceDue)}</p>
+                          <p className="text-[10px] text-[#F2F7FF] font-mono">Due {formatMoney(balanceDue)}</p>
                         )}
                       </div>
                     </div>
@@ -1185,7 +1235,7 @@ export default function TimeBilling() {
                                 size="sm"
                                 onClick={() => handleSessionAction(s, 'pause')}
                                 disabled={isBusy}
-                                className="flex items-center justify-center gap-1 px-2.5 py-2 text-[#86DAFF] text-xs font-medium"
+                                className="flex items-center justify-center gap-1 px-2.5 py-2 text-[#F2F7FF] text-xs font-medium"
                               >
                                 <Pause className="w-3.5 h-3.5" />
                                 Pause
@@ -1222,7 +1272,7 @@ export default function TimeBilling() {
                               deduct_prepaid: Boolean(s.member_id && (Number(s.time_allocated_minutes) > 0 || Number(s.member_time_balance_minutes) > 0)),
                             })}
                             disabled={isBusy}
-                            className="flex items-center justify-center gap-1 px-2.5 py-2 text-[#22D3EE] text-xs font-medium"
+                            className="flex items-center justify-center gap-1 px-2.5 py-2 text-[#F2F7FF] text-xs font-medium"
                           >
                             <PlusCircle className="w-3.5 h-3.5" />
                             +1 Hr
@@ -1284,7 +1334,7 @@ export default function TimeBilling() {
           {/* Hourly Rate + Auto-Comp */}
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
             <div className="flex items-center gap-2 mb-4">
-              <DollarSign className="w-5 h-5 text-[#86DAFF]" />
+              <DollarSign className="w-5 h-5 text-[#F2F7FF]" />
               <h3 className="text-sm font-bold text-white">Pricing</h3>
               <div className="flex-1" />
               {pricingDirty && (
@@ -1319,7 +1369,7 @@ export default function TimeBilling() {
                     }
                     setPricingDirty(true);
                   }}
-                  className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-lg font-mono text-center focus:outline-none focus:border-[#1981EC]"
+                  className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-lg font-mono text-center focus:outline-none focus:border-[#1054AE]"
                 />
               </div>
               <div>
@@ -1340,7 +1390,7 @@ export default function TimeBilling() {
                     }
                     setPricingDirty(true);
                   }}
-                  className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-lg font-mono text-center focus:outline-none focus:border-[#1981EC]"
+                  className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-lg font-mono text-center focus:outline-none focus:border-[#1054AE]"
                 />
               </div>
             </div>
@@ -1349,7 +1399,7 @@ export default function TimeBilling() {
           {/* Bulk Time Packages */}
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
             <div className="flex items-center gap-2 mb-3">
-              <Package className="w-5 h-5 text-[#22D3EE]" />
+              <Package className="w-5 h-5 text-[#F2F7FF]" />
               <h3 className="text-sm font-bold text-white">Bulk Time Packages</h3>
               <p className="text-[10px] text-[#BDD0E2]">(Deals For Bulk Purchases)</p>
               <div className="flex-1" />
@@ -1375,7 +1425,7 @@ export default function TimeBilling() {
                   }));
                   setPricingDirty(true);
                 }}
-                className="px-2.5 py-1 text-[#86DAFF] text-xs font-medium"
+                className="px-2.5 py-1 text-[#F2F7FF] text-xs font-medium"
               >
                 + Add
               </SatinButton>
@@ -1401,7 +1451,7 @@ export default function TimeBilling() {
                             setPricing(p => ({ ...p, bulk_time_packages: pkgs }));
                             setPricingDirty(true);
                           }}
-                          className="flex-1 px-2 py-1.5 bg-[#132A42] border border-[#5A7590] rounded text-white text-sm focus:outline-none focus:border-[#1981EC]"
+                          className="flex-1 px-2 py-1.5 bg-[#132A42] border border-[#5A7590] rounded text-white text-sm focus:outline-none focus:border-[#1054AE]"
                         />
                         <button
                           onClick={() => {
@@ -1431,7 +1481,7 @@ export default function TimeBilling() {
                               setPricing(p => ({ ...p, bulk_time_packages: pkgs }));
                               setPricingDirty(true);
                             }}
-                            className="w-full px-2 py-1.5 bg-[#132A42] border border-[#5A7590] rounded text-white text-sm text-center focus:outline-none focus:border-[#1981EC]"
+                            className="w-full px-2 py-1.5 bg-[#132A42] border border-[#5A7590] rounded text-white text-sm text-center focus:outline-none focus:border-[#1054AE]"
                           />
                         </div>
                         <div>
@@ -1447,18 +1497,18 @@ export default function TimeBilling() {
                               setPricing(p => ({ ...p, bulk_time_packages: pkgs }));
                               setPricingDirty(true);
                             }}
-                            className="w-full px-2 py-1.5 bg-[#132A42] border border-[#5A7590] rounded text-white text-sm text-center focus:outline-none focus:border-[#1981EC]"
+                            className="w-full px-2 py-1.5 bg-[#132A42] border border-[#5A7590] rounded text-white text-sm text-center focus:outline-none focus:border-[#1054AE]"
                           />
                         </div>
                         <div>
                           <label className="text-[9px] text-[#9FB3C8] block mb-0.5">Eff. Rate</label>
-                          <div className={`cmd-status-chip px-2 py-1.5 rounded text-sm text-center font-mono ${isDiscount ? 'bg-[#5AA9FF]/10 text-[#5AA9FF] font-bold' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
+                          <div className={`cmd-status-chip px-2 py-1.5 rounded text-sm text-center font-mono ${isDiscount ? 'bg-[#1054AE]/10 text-[#F2F7FF] font-bold' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
                             ${perHr.toFixed(2)}/hr
                           </div>
                         </div>
                       </div>
                       {isDiscount && (
-                        <p className="text-[10px] text-[#5AA9FF] mt-1.5">
+                        <p className="text-[10px] text-[#F2F7FF] mt-1.5">
                           Save ${((pricing.time_billing_rate - perHr) * pkg.hours).toFixed(2)} Vs Standard Rate
                         </p>
                       )}
@@ -1474,7 +1524,7 @@ export default function TimeBilling() {
         <div className="px-4 py-3 max-w-4xl mx-auto">
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
             <div className="flex items-center gap-2 mb-4">
-              <Clock className="w-5 h-5 text-[#5AA9FF]" />
+              <Clock className="w-5 h-5 text-[#F2F7FF]" />
               <h3 className="text-sm font-bold text-white">Membership Pricing</h3>
               <p className="text-[10px] text-[#BDD0E2]">(Saved To Venue Settings)</p>
             </div>
@@ -1484,7 +1534,7 @@ export default function TimeBilling() {
               <div className="space-y-3">
                 {sortedMemberPlans.map(plan => {
                   const tierLabels = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
-                  const tierColors = { daily: '#22D3EE', weekly: '#5AA9FF', monthly: '#22D3EE', yearly: '#5AA9FF' };
+                  const tierColors = { daily: '#1054AE', weekly: '#1054AE', monthly: '#1054AE', yearly: '#1054AE' };
                   const priceField = plan.tier === 'daily'
                     ? 'price_daily'
                     : plan.tier === 'weekly'
@@ -1507,7 +1557,7 @@ export default function TimeBilling() {
                   return (
                     <div key={plan.id} className="bg-[#040D18] rounded-lg p-3">
                       <div className="flex items-center gap-3">
-                        <div className="w-3 h-3 rounded-full" style={{ background: tierColors[plan.tier] || '#1981EC' }} />
+                        <div className="w-3 h-3 rounded-full" style={{ background: tierColors[plan.tier] || '#1054AE' }} />
                         <span className="text-sm font-bold text-white flex-1">{tierLabels[plan.tier] || plan.name}</span>
                         <div className="flex items-center gap-2">
                           <span className="text-xs text-[#BDD0E2]">$</span>
@@ -1521,7 +1571,7 @@ export default function TimeBilling() {
                               setMemberPlans(prev => prev.map(p => p.id === plan.id ? { ...p, [priceField]: v === '' ? null : parseFloat(v) } : p));
                               setMemberDirty(prev => ({ ...prev, [plan.id]: true }));
                             }}
-                            className="w-24 px-2 py-1.5 bg-[#132A42] border border-[#5A7590] rounded text-white text-lg font-mono text-center focus:outline-none focus:border-[#1981EC]"
+                            className="w-24 px-2 py-1.5 bg-[#132A42] border border-[#5A7590] rounded text-white text-lg font-mono text-center focus:outline-none focus:border-[#1054AE]"
                           />
                           {isDirty && (
                             <SatinButton
@@ -1556,7 +1606,7 @@ export default function TimeBilling() {
         >
           <div role="dialog" aria-modal="true" aria-labelledby="time-payment-title" className="bg-[#0A1829] rounded-2xl border border-[#445E77] p-5 w-full max-w-sm" onClick={e => e.stopPropagation()}>
             <div className="flex items-center gap-2 mb-4">
-              <CreditCard className="w-5 h-5 text-[#5AA9FF]" />
+              <CreditCard className="w-5 h-5 text-[#F2F7FF]" />
               <h3 id="time-payment-title" className="text-base font-bold text-white flex-1">Record Payment</h3>
               <button
                 onClick={() => { if (!paying) { setPayModal(null); setPayAmount(''); } }}
@@ -1597,7 +1647,7 @@ export default function TimeBilling() {
               value={payAmount}
               autoFocus
               onChange={e => setPayAmount(e.target.value)}
-              className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-2xl font-mono text-center focus:outline-none focus:border-[#1981EC] mb-4"
+              className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-2xl font-mono text-center focus:outline-none focus:border-[#1054AE] mb-4"
             />
             <SatinButton
               variant="primary"
@@ -1672,7 +1722,7 @@ export default function TimeBilling() {
                 Del
               </SatinButton>
             </div>
-            {pinVerifying && <div className="flex justify-center mt-4"><Loader2 className="w-5 h-5 text-[#86DAFF] animate-spin" /></div>}
+            {pinVerifying && <div className="flex justify-center mt-4"><Loader2 className="w-5 h-5 text-[#F2F7FF] animate-spin" /></div>}
           </div>
         </div>
       )}
@@ -1682,7 +1732,7 @@ export default function TimeBilling() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+          background: toast.type === 'success' ? '#1054AE' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

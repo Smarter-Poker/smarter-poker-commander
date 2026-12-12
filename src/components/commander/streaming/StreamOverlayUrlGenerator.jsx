@@ -25,7 +25,7 @@ export default function StreamOverlayUrlGenerator({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-bold text-[#FFFFFF] flex items-center gap-2">
-            <Monitor className="w-5 h-5 text-[#22D3EE]" />
+            <Monitor className="w-5 h-5 text-[#F2F7FF]" />
             {title}
           </h2>
           <p className="text-xs text-[#93A9C0] mt-0.5">
@@ -36,7 +36,7 @@ export default function StreamOverlayUrlGenerator({
           href={tournamentOverlayPath}
           target="_blank"
           rel="noopener noreferrer"
-          className="min-h-[44px] px-4 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#38BDF8] text-[#86DAFF] hover:text-[#FFFFFF] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+          className="min-h-[44px] px-4 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#1054AE] text-[#F2F7FF] hover:text-[#FFFFFF] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
         >
           <ExternalLink className="w-4 h-4" />
           Open Live Overlay
@@ -124,8 +124,8 @@ export default function StreamOverlayUrlGenerator({
 
       <SatinPanel depth="inset" className="p-3.5 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-[#86DAFF] uppercase tracking-wide flex items-center gap-1.5">
-            <Trophy className="w-3.5 h-3.5 text-[#22D3EE]" />
+          <span className="text-xs font-semibold text-[#F2F7FF] uppercase tracking-wide flex items-center gap-1.5">
+            <Trophy className="w-3.5 h-3.5 text-[#F2F7FF]" />
             Generated Browser Source URL (1920x1080)
           </span>
           <SatinButton

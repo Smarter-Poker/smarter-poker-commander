@@ -13,7 +13,7 @@ import {
   getTxDisplayMeta,
   resolveTxType,
   formatCurrency,
-  printThermalReceipt,
+  autoPrintThermalReceipt,
   displayTxNotes,
 } from './cashierUtils';
 
@@ -66,8 +66,8 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
   const timestamp = new Date(merged.created_at || merged.timestamp || Date.now()).toLocaleString();
   const receiptRef = merged.id ? String(merged.id).slice(0, 8).toUpperCase() : null;
 
-  const handlePrint = () => {
-    const ok = printThermalReceipt(merged, { venueName });
+  const handlePrint = async () => {
+    const ok = await autoPrintThermalReceipt(merged, { venueName });
     if (!ok && onPrintBlocked) {
       onPrintBlocked();
     }
@@ -82,7 +82,7 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
         {/* Header */}
         <div className="px-4 py-3 border-b border-[#445E77] flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Receipt className="w-4 h-4 text-[#00D4FF]" aria-hidden="true" />
+            <Receipt className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
             <h3 className="text-base font-bold text-[#F2F7FF]">Thermal Receipt Preview</h3>
           </div>
           <button type="button" onClick={onClose} aria-label="Close Receipt Preview" className="text-[#BDD0E2] text-2xl leading-none">
@@ -94,7 +94,7 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
         <div className="p-4">
           {loading ? (
             <div className="flex items-center justify-center py-8">
-              <Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin" aria-hidden="true" />
+              <Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin" aria-hidden="true" />
             </div>
           ) : (
             <div className="bg-[#F2F7FF] text-[#040D18] rounded-xl p-4 font-mono text-xs shadow-inner">

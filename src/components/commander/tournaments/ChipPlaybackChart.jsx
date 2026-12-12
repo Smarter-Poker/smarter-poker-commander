@@ -9,7 +9,7 @@ import { Activity, Play, Pause } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { stacksAt } from '../../../lib/commander/chipPlaybackView';
 
-const COLORS = ['#22D3EE', '#F2F7FF', '#5AA9FF', '#EF4444', '#86DAFF', '#86DAFF', '#60A5FA', '#BDD0E2', '#93C5FD', '#7DD3FC'];
+const COLORS = ['#1054AE', '#F2F7FF', '#1054AE', '#EF4444', '#1054AE', '#1054AE', '#1054AE', '#BDD0E2', '#1054AE', '#1054AE'];
 const W = 640;
 const H = 220;
 const PAD = { l: 48, r: 12, t: 10, b: 22 };
@@ -77,10 +77,10 @@ export default function ChipPlaybackChart({ tournamentId, refreshKey = 0, top = 
     <div className="bg-[#0A1829] border border-[#2A4560] rounded-xl overflow-hidden" data-testid="chip-playback">
       <div className="px-4 py-3 border-b border-[#2A4560] flex items-center justify-between bg-[#132A42]/50">
         <div className="flex items-center gap-2">
-          <Activity className="w-4 h-4 text-[#22D3EE]" />
+          <Activity className="w-4 h-4 text-[#F2F7FF]" />
           <h2 className="text-sm font-bold text-[#F2F7FF]">{title}</h2>
         </div>
-        <span className="text-xs text-[#86DAFF] font-semibold">
+        <span className="text-xs text-[#F2F7FF] font-semibold">
           {new Date(view.cursorMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
         </span>
       </div>
@@ -124,7 +124,7 @@ export default function ChipPlaybackChart({ tournamentId, refreshKey = 0, top = 
                 <span className="inline-block w-2 h-2 rounded-full" style={{ background: COLORS[i % COLORS.length] }} />
                 {s.name}
               </span>
-              <span className="text-[#86DAFF] font-semibold">{s.chips.toLocaleString()}</span>
+              <span className="text-[#F2F7FF] font-semibold">{s.chips.toLocaleString()}</span>
             </div>
           );
         })}

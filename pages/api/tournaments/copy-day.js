@@ -16,6 +16,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { logAction } from '../../../src/lib/commander/audit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -64,12 +65,14 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'private, no-store');
     if (denyNonDirector(res, staff)) return;
 
+    const requestedVenueId = req.body && typeof req.body === 'object' ? req.body.venue_id : undefined;
+    const venueId = requestedVenueId ?? staff.venue_id;
+    if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Tournament')) return;
     const parsed = parseCopyDayBody(req.body || {});
     if (parsed.error) {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: parsed.error } });
     }
     const { sourceDate, targets } = parsed;
-    const venueId = staff.venue_id;
     const supabase = getSupabase();
     const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
 

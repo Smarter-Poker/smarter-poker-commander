@@ -73,14 +73,14 @@ function OnlineAutoReconcileBanner({ onReconnect }) {
       data-online-reconcile-banner={status}
       className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-sm"
       style={{
-        borderColor: isOffline ? 'rgba(239,68,68,0.55)' : 'rgba(34,211,238,0.55)',
+        borderColor: isOffline ? 'rgba(239,68,68,0.55)' : 'rgba(16, 84, 174,0.55)',
       }}
     >
       <div className="flex items-center gap-2 font-semibold text-white">
         {isOffline ? (
           <WifiOff className="h-4 w-4 shrink-0 text-[#EF4444]" aria-hidden="true" />
         ) : (
-          <Wifi className="h-4 w-4 shrink-0 text-[#22D3EE]" aria-hidden="true" />
+          <Wifi className="h-4 w-4 shrink-0 text-[#F2F7FF]" aria-hidden="true" />
         )}
         <span>
           {isOffline
@@ -94,7 +94,7 @@ function OnlineAutoReconcileBanner({ onReconnect }) {
         <SatinButton
           variant="secondary"
           onClick={() => { if (typeof onReconnect === 'function') onReconnect(); }}
-          style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#86DAFF' }}
+          style={{ minHeight: 44, padding: '0 12px', gap: 6, fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}
         >
           <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /> Reconcile Now
         </SatinButton>
@@ -125,7 +125,7 @@ function MaintenanceSummaryBanner({ tables, onOpenMaintenance, onFilterMaintenan
         <SatinButton
           variant="secondary"
           onClick={onFilterMaintenance}
-          style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700, color: '#86DAFF' }}
+          style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}
         >
           Filter Maintenance
         </SatinButton>
@@ -197,7 +197,7 @@ function FilterAndSearchBar({
       <TestDataFilter value={testData} onChange={onTestData} />
       <Link
         href="/commander/must-move?tab=changes"
-        className="inline-flex items-center gap-1.5 rounded-lg border border-[#38BDF8]/40 bg-[#0A1829] px-3 text-xs font-bold text-[#86DAFF] hover:border-[#38BDF8]"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-[#1054AE]/40 bg-[#0A1829] px-3 text-xs font-bold text-[#F2F7FF] hover:border-[#1054AE]"
         style={{ minHeight: 44 }}
       >
         <ArrowRightLeft size={14} aria-hidden="true" />
@@ -264,7 +264,7 @@ function IdleTablesGrid({
               depth="raised"
               className="rounded-xl p-3 flex flex-col gap-2"
               style={{
-                border: `2px solid ${openIssue || table.status === 'maintenance' ? '#EF4444' : isSelected ? '#1981EC' : '#2A4560'}`,
+                border: `2px solid ${openIssue || table.status === 'maintenance' ? '#EF4444' : isSelected ? '#1054AE' : '#2A4560'}`,
               }}
             >
               <SatinButton
@@ -322,7 +322,7 @@ function IdleTablesGrid({
                   aria-label={`History For Table ${table.table_number}`}
                   style={{ minWidth: 44, minHeight: 44, padding: '0 10px' }}
                 >
-                  <History className="h-4 w-4 text-[#86DAFF]" aria-hidden="true" />
+                  <History className="h-4 w-4 text-[#F2F7FF]" aria-hidden="true" />
                 </SatinButton>
               </div>
             </SatinPanel>
@@ -362,7 +362,7 @@ function TableHistoryDrawerOverlay({ table, venueName, onClose }) {
       >
         <div className="mb-4 flex items-center justify-between gap-3 border-b border-[#2A4560] pb-3">
           <div className="flex items-center gap-2">
-            <History className="h-5 w-5 text-[#86DAFF]" aria-hidden="true" />
+            <History className="h-5 w-5 text-[#F2F7FF]" aria-hidden="true" />
             <h2 className="text-base font-bold text-white">Table {table.table_number} History &amp; Dispute Log</h2>
           </div>
           <SatinButton
@@ -433,7 +433,7 @@ function TablesConfirmAndModalsHost({
           style={{
             position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
             padding: '12px 20px', borderRadius: 12,
-            background: toast.type === 'success' ? '#5AA9FF' : '#EF4444',
+            background: toast.type === 'success' ? '#1054AE' : '#EF4444',
             color: '#fff', fontSize: 13, fontWeight: 600,
             boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
             display: 'flex', alignItems: 'center', gap: 8,

@@ -13,7 +13,7 @@ import { openTableSuggestions } from '../../../lib/commander/waitlistSuggestions
 import { nextFeederLine } from '../../../lib/commander/mustMoveChain';
 
 const BUTTON = {
-  minHeight: 44, padding: '0 12px', borderRadius: 8, background: '#0D192E', color: '#86DAFF',
+  minHeight: 44, padding: '0 12px', borderRadius: 8, background: '#0D192E', color: '#F2F7FF',
   border: '1px solid #445E77', fontSize: 12, fontWeight: 700, cursor: 'pointer', flexShrink: 0,
 };
 
@@ -57,9 +57,9 @@ export default function FloorSuggestions({ venueId, games = [], onMoveGames }) {
   return (
     <section aria-label="Floor Suggestions" style={{
       marginBottom: 16, padding: '12px 16px', borderRadius: 12, background: '#0A1829',
-      border: '1px solid #22D3EE', display: 'flex', flexDirection: 'column', gap: 8,
+      border: '1px solid #1054AE', display: 'flex', flexDirection: 'column', gap: 8,
     }}>
-      <div style={{ fontSize: 12, fontWeight: 800, color: '#22D3EE' }}>Floor Suggestions: Staff Confirm Every Action</div>
+      <div style={{ fontSize: 12, fontWeight: 800, color: '#F2F7FF' }}>Floor Suggestions: Staff Confirm Every Action</div>
       {tables.map(row => (
         <div key={row.key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
           <span style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}>{row.label}</span>
