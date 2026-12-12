@@ -20,12 +20,13 @@ import {
   RefreshCw, Clock, Users, ArrowRightLeft, Coffee,
   CheckCircle2, AlertTriangle, RotateCcw, ChevronDown, ChevronUp,
   History, Play, ArrowRight, Power, ShieldAlert, X, Scale,
-  Volume2, VolumeX, Undo2, Trophy, WifiOff
+  Volume2, VolumeX, Undo2, Trophy
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 const SkeletonDark = dynamic(() => import('../../src/components/ui/SkeletonDark'), { ssr: false });
 const PushStringPanel = dynamic(() => import('../../src/components/commander/dealers/PushStringPanel'), { ssr: false });
 const DealerFairnessOptimizerPanel = dynamic(() => import('../../src/components/commander/dealers/DealerFairnessOptimizerPanel'), { ssr: false });
+const DealerRotationModals = dynamic(() => import('../../src/components/commander/dealers/DealerRotationModals'), { ssr: false });
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -44,6 +45,18 @@ import { DEALER_PUSH_DUE_MINUTES } from '../../src/lib/commander/floorAttention'
 import { playToneSequence } from '../../src/lib/commander/soundEngine';
 import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 import FloorDataStatus from '../../src/components/commander/shared/FloorDataStatus';
+import {
+  computeDealerWorkload,
+  evaluatePushStringCertifications,
+  buildCertifiedPushAdjustment,
+  isDealerCertifiedForGame,
+  formatDealerGameLabel,
+} from '../../src/lib/commander/dealerPushPreview';
+import {
+  useFloorWriteRecovery,
+  FloorWriteRecoveryBanner,
+  isNetworkInterruptionError,
+} from '../../src/lib/commander/floorReconnectRecovery';
 
 // Shared with Needs Attention so both screens call a dealer Push Due at the same point.
 const PUSH_THRESHOLD = DEALER_PUSH_DUE_MINUTES;
@@ -71,36 +84,7 @@ function isTournamentTable(table) {
 
 /* ─── Pure Helpers ───────────────────────────────────────────── */
 
-function normalizeGameFamily(gameType) {
-  const raw = String(gameType || '').trim().toLowerCase();
-  if (!raw) return '';
-  if (raw === 'nlh' || raw === 'nlhe' || raw.includes('no limit') || raw.includes('hold')) {
-    if (raw.includes('limit') && !raw.includes('no limit')) return 'limit';
-    return 'nlh';
-  }
-  if (raw.startsWith('plo') || raw === 'o8' || raw === 'omaha' || raw === 'bigo' || raw.includes('omaha')) {
-    return 'plo';
-  }
-  if (raw.includes('mix') || raw === 'horse' || raw === '8game' || raw === '8-game') return 'mixed';
-  if (raw.includes('stud') || raw === 'razz') return 'stud';
-  if (raw === 'limit' || raw === 'lhe' || raw === 'flhe') return 'limit';
-  return raw;
-}
-
-function isDealerCertifiedForGame(dealer, gameType) {
-  const family = normalizeGameFamily(gameType);
-  if (!family) return true; // no active game type to check against
-  const certs = Array.isArray(dealer?.certified_games) ? dealer.certified_games : [];
-  if (certs.length === 0) return true; // unset certs treated as unconfigured
-  const normalizedCerts = new Set(certs.map(normalizeGameFamily));
-  return normalizedCerts.has(family);
-}
-
-function formatGameLabel(gameType) {
-  const raw = String(gameType || '').trim();
-  if (!raw) return '';
-  return raw.toUpperCase();
-}
+const formatGameLabel = formatDealerGameLabel;
 
 function minutesSince(dateStr, nowMs) {
   if (!dateStr || !nowMs) return 0;
@@ -168,10 +152,11 @@ export default function DealerRotation() {
   const [swapOverrideCert, setSwapOverrideCert] = useState(false);
   const [swapCertWarnings, setSwapCertWarnings] = useState([]);
   const [swapLoading, setSwapLoading] = useState(false);
+  const [showCertPreview, setShowCertPreview] = useState(false);
+  const [certActionLoading, setCertActionLoading] = useState(false);
   const [chimeEnabled, setChimeEnabled] = useState(false);
   const [roomPushInterval, setRoomPushInterval] = useState(PUSH_THRESHOLD);
   const chimedRotationsRef = useRef(new Set());
-  const [reconcileState, setReconcileState] = useState(null); // null | { status: 'interrupted' | 'reconciling' | 'confirmed', actionLabel }
 
   useEffect(() => {
     if (!toast) return;
@@ -316,20 +301,20 @@ export default function DealerRotation() {
 
   useCommanderSync(venueId, () => fetchData(), { entities: ['dealers', 'tables', 'games'] });
 
-  // Online event auto-reconcile when a push/swap/break write drops mid-network
-  useEffect(() => {
-    if (typeof window === 'undefined' || !reconcileState || reconcileState.status === 'confirmed') return;
-    const handleOnline = async () => {
-      setReconcileState((prev) => (prev ? { ...prev, status: 'reconciling' } : null));
+  // Shared write-recovery hook for interrupted push / swap / undo network writes
+  const writeRecovery = useFloorWriteRecovery({
+    onReconcile: async () => {
       const ok = await fetchData();
       setPanelRefreshKey((k) => k + 1);
       if (ok) {
-        setReconcileState((prev) => (prev ? { ...prev, status: 'confirmed' } : null));
+        return {
+          confirmed: false,
+          message: 'Connection Restored - Review Rotation Or Tap Retry Action',
+        };
       }
-    };
-    window.addEventListener('online', handleOnline);
-    return () => window.removeEventListener('online', handleOnline);
-  }, [reconcileState, fetchData]);
+      return { confirmed: false };
+    },
+  });
 
   // Opt-in 30-min down audio chime: triggers once per rotation crossing the room's push interval
   useEffect(() => {
@@ -532,11 +517,74 @@ export default function DealerRotation() {
     return getDealerOnTable(orderedStringTables[orderedStringTables.length - 1]);
   }, [orderedStringTables, getDealerOnTable]);
 
+  // Wave 3: Per-dealer workload metrics + pre-push certification evaluation & one-tap adjustments
+  const dealerWorkload = useMemo(
+    () => computeDealerWorkload([...rotations, ...history], dealers, now || Date.now()),
+    [rotations, history, dealers, now]
+  );
+
+  const tableGameMap = useMemo(() => {
+    const map = {};
+    for (const tbl of allPoolTables) {
+      if (!tbl) continue;
+      const gInfo = getTableGameInfo(tbl);
+      if (tbl.id != null) map[String(tbl.id)] = gInfo.gameType;
+      if (tbl.table_number != null) map[String(tbl.table_number)] = gInfo.gameType;
+    }
+    return map;
+  }, [allPoolTables, getTableGameInfo]);
+
+  const dealersById = useMemo(() => {
+    const map = {};
+    for (const d of dealers) {
+      if (d && d.id != null) map[String(d.id)] = d;
+    }
+    return map;
+  }, [dealers]);
+
+  const previewStringSlots = useMemo(() => (
+    orderedStringTables.map((tbl) => {
+      const rot = rotations.find((r) => (
+        (r.table_id && String(r.table_id) === String(tbl.id))
+        || (r.commander_tables?.id && String(r.commander_tables.id) === String(tbl.id))
+        || ((r.commander_tables?.table_number ?? r.table_number) != null
+          && String(r.commander_tables?.table_number ?? r.table_number) === String(tbl.table_number))
+      ));
+      const d = getDealerOnTable(tbl);
+      const gInfo = getTableGameInfo(tbl);
+      return {
+        table_id: tbl.id,
+        table_number: tbl.table_number,
+        rotation_id: rot?.id || null,
+        dealer_id: d?.id || null,
+        dealer_name: d?.name || d?.display_name || null,
+        game_type: gInfo.gameType,
+      };
+    })
+  ), [orderedStringTables, rotations, getDealerOnTable, getTableGameInfo]);
+
+  const pushCertEvaluation = useMemo(
+    () => evaluatePushStringCertifications(previewStringSlots, nextIncomingDealer, tableGameMap, dealersById),
+    [previewStringSlots, nextIncomingDealer, tableGameMap, dealersById]
+  );
+
+  const pushCertAdjustments = useMemo(
+    () => buildCertifiedPushAdjustment(
+      pushCertEvaluation.mismatches,
+      previewStringSlots,
+      availableDealers,
+      tableGameMap,
+      dealersById
+    ),
+    [pushCertEvaluation, previewStringSlots, availableDealers, tableGameMap, dealersById]
+  );
+
   /* ─── Actions ──────────────────────────────────────────────── */
 
   const callAction = async (action, dealerId, tableId = null, extraPayload = {}) => {
-    if (actionLoading) return;
+    if (actionLoading) return false;
     setActionLoading(dealerId);
+    let opKey = null;
     try {
       const body = { venue_id: venueId, dealer_id: dealerId || undefined, table_id: tableId || undefined,
         action: action || undefined, ...extraPayload };
@@ -548,7 +596,8 @@ export default function DealerRotation() {
       }
       const dealer = dealers.find(row => String(row.id) === String(dealerId));
       if (dealer) body.expected_status = dealer.current_status ?? null;
-      body.request_id = floorOperationKey(venueId, 'dealer', body);
+      opKey = floorOperationKey(venueId, 'dealer', body);
+      body.request_id = opKey;
       const res = await commanderFetch('/api/commander/dealers/rotations', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       });
@@ -556,7 +605,7 @@ export default function DealerRotation() {
       if (!res.ok || json?.success === false) {
         const msg = extractErrorMsg(json, `Action Failed (${res.status})`);
         setToast({ type: 'error', text: msg });
-        return;
+        return false;
       }
       finishFloorOperation(venueId, 'dealer');
       setPushTarget(null);
@@ -566,12 +615,21 @@ export default function DealerRotation() {
       broadcastChange('dealers');
       broadcastChange('tables');
       const payload = apiData(json);
-      setReconcileState(null);
+      writeRecovery.clear();
       setToast({ type: 'success', text: payload.message || 'Rotation Updated' });
+      return true;
     } catch (err) {
       console.warn(`[DealerRotation] ${action} error:`, err);
-      setReconcileState({ status: 'interrupted', actionLabel: 'Dealer Rotation Update' });
+      if (isNetworkInterruptionError(err) || err) {
+        writeRecovery.recordInterrupted({
+          actionLabel: 'Dealer Rotation Update',
+          operationKey: opKey,
+          message: 'Connection Interrupted - Confirming Whether Action Landed...',
+          meta: { kind: 'rotation', action, dealerId, tableId, extraPayload },
+        });
+      }
       setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' });
+      return false;
     } finally {
       setActionLoading(null);
     }
@@ -607,10 +665,14 @@ export default function DealerRotation() {
   const swapEntryA = swappableTables.find((x) => String(x.table.id) === String(swapTableA)) || null;
   const swapEntryB = swappableTables.find((x) => String(x.table.id) === String(swapTableB)) || null;
 
-  const openSwapModal = () => {
+  const openSwapModal = (prefillA = '', prefillB = '') => {
+    const validPrefill = typeof prefillA === 'string' && prefillA && typeof prefillB === 'string' && prefillB;
     setSwapCertWarnings([]);
     setSwapOverrideCert(false);
-    if (swappableTables.length >= 2) {
+    if (validPrefill) {
+      setSwapTableA(prefillA);
+      setSwapTableB(prefillB);
+    } else if (swappableTables.length >= 2) {
       setSwapTableA(String(swappableTables[0].table.id));
       setSwapTableB(String(swappableTables[1].table.id));
     } else {
@@ -620,91 +682,168 @@ export default function DealerRotation() {
     setShowSwapPanel(true);
   };
 
-  const executeSwapDealers = async () => {
-    if (!swapEntryA || !swapEntryB || swapEntryA.table.id === swapEntryB.table.id || swapLoading) return;
+  const executeSwapDealers = async (overrideParams = null) => {
+    const tAId = overrideParams?.tableAId || swapEntryA?.table?.id || null;
+    const tBId = overrideParams?.tableBId || swapEntryB?.table?.id || null;
+    const rotAId = overrideParams?.rotationAId ?? swapEntryA?.rotation?.id ?? null;
+    const rotBId = overrideParams?.rotationBId ?? swapEntryB?.rotation?.id ?? null;
+    const useOverrideCert = typeof overrideParams?.overrideCert === 'boolean'
+      ? overrideParams.overrideCert
+      : swapOverrideCert;
+
+    if (!tAId || !tBId || String(tAId) === String(tBId) || swapLoading) return false;
     setSwapLoading(true);
     setSwapCertWarnings([]);
+    let opKey = null;
     try {
       const intent = {
-        table_a: swapEntryA.table.id,
-        table_b: swapEntryB.table.id,
-        override_certification: swapOverrideCert,
+        table_a: tAId,
+        table_b: tBId,
+        override_certification: useOverrideCert,
       };
-      const operation_key = floorOperationKey(venueId, 'swap', intent);
+      opKey = floorOperationKey(venueId, 'swap', intent);
       const res = await commanderFetch('/api/commander/dealers/swap', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           venue_id: venueId,
-          table_a: swapEntryA.table.id,
-          table_b: swapEntryB.table.id,
-          expected_rotation_a: swapEntryA.rotation.id,
-          expected_rotation_b: swapEntryB.rotation.id,
-          override_certification: swapOverrideCert,
-          operation_key,
+          table_a: tAId,
+          table_b: tBId,
+          ...(rotAId ? { expected_rotation_a: rotAId } : {}),
+          ...(rotBId ? { expected_rotation_b: rotBId } : {}),
+          override_certification: useOverrideCert,
+          operation_key: opKey,
         }),
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
         const warnings = asArray(apiData(json)?.certification_warnings);
         if (warnings.length > 0) {
+          setSwapTableA(String(tAId));
+          setSwapTableB(String(tBId));
           setSwapCertWarnings(warnings);
+          setShowSwapPanel(true);
         }
         setToast({ type: 'error', text: extractErrorMsg(json, `Swap Failed (${res.status})`) });
-        return;
+        return false;
       }
       finishFloorOperation(venueId, 'swap');
       setShowSwapPanel(false);
+      setShowCertPreview(false);
       setSwapOverrideCert(false);
       setSwapCertWarnings([]);
-      setReconcileState(null);
+      writeRecovery.clear();
       await fetchData();
       setPanelRefreshKey((k) => k + 1);
       broadcastChange('dealers');
       broadcastChange('tables');
       setToast({ type: 'success', text: apiData(json)?.message || 'Dealers Swapped Successfully' });
+      return true;
     } catch (err) {
       console.warn('[DealerRotation] swap error:', err);
-      setReconcileState({ status: 'interrupted', actionLabel: 'Dealer Swap' });
+      if (isNetworkInterruptionError(err) || err) {
+        writeRecovery.recordInterrupted({
+          actionLabel: 'Dealer Swap',
+          operationKey: opKey,
+          message: 'Connection Interrupted - Confirming Whether Action Landed...',
+          meta: {
+            kind: 'swap',
+            tableAId: tAId,
+            tableBId: tBId,
+            rotationAId: rotAId,
+            rotationBId: rotBId,
+            overrideCert: useOverrideCert,
+          },
+        });
+      }
       setToast({ type: 'error', text: 'Swap Connection Interrupted. Checking Room State.' });
+      return false;
     } finally {
       setSwapLoading(false);
     }
   };
 
-  const executeUndoPush = async () => {
-    if (!undoInfo?.eligible || undoLoading) return;
-    setUndoLoading(true);
+  const applyCertAdjustment = async (adjustment) => {
+    if (!adjustment || certActionLoading) return;
+    setCertActionLoading(true);
     try {
-      const operation_key = floorOperationKey(venueId, 'undo_push', { pushed_at: undoInfo.pushed_at });
+      if (adjustment.type === 'swap_tables') {
+        await executeSwapDealers({
+          tableAId: adjustment.tableAId,
+          tableBId: adjustment.tableBId,
+          rotationAId: adjustment.rotationAId,
+          rotationBId: adjustment.rotationBId,
+          overrideCert: false,
+        });
+      } else if (adjustment.type === 'assign_relief') {
+        const ok = await callAction('push', adjustment.reliefDealerId, adjustment.targetTableId);
+        if (ok) setShowCertPreview(false);
+      }
+    } finally {
+      setCertActionLoading(false);
+    }
+  };
+
+  const executeUndoPush = async () => {
+    if (!undoInfo?.eligible || undoLoading) return false;
+    setUndoLoading(true);
+    let opKey = null;
+    try {
+      opKey = floorOperationKey(venueId, 'undo_push', { pushed_at: undoInfo.pushed_at });
       const res = await commanderFetch('/api/commander/dealers/undo-push', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           venue_id: venueId,
-          operation_key,
+          operation_key: opKey,
         }),
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
         await fetchData();
         setToast({ type: 'error', text: extractErrorMsg(json, `Undo Push Failed (${res.status})`) });
-        return;
+        return false;
       }
       finishFloorOperation(venueId, 'undo_push');
       setShowUndoPreview(false);
-      setReconcileState(null);
+      writeRecovery.clear();
       await fetchData();
       setPanelRefreshKey((k) => k + 1);
       broadcastChange('dealers');
       broadcastChange('tables');
       setToast({ type: 'success', text: apiData(json)?.message || 'Last Push Undone' });
+      return true;
     } catch (err) {
       console.warn('[DealerRotation] undo push error:', err);
-      setReconcileState({ status: 'interrupted', actionLabel: 'Undo Push' });
+      if (isNetworkInterruptionError(err) || err) {
+        writeRecovery.recordInterrupted({
+          actionLabel: 'Undo Last Push',
+          operationKey: opKey,
+          message: 'Connection Interrupted - Confirming Whether Action Landed...',
+          meta: { kind: 'undo_push' },
+        });
+      }
       setToast({ type: 'error', text: 'Undo Push Connection Interrupted. Checking Room State.' });
+      return false;
     } finally {
       setUndoLoading(false);
+    }
+  };
+
+  const handleRetryInterruptedWrite = async (pending) => {
+    const meta = pending?.meta;
+    if (!meta) {
+      await writeRecovery.reconcileNow();
+      return;
+    }
+    if (meta.kind === 'swap') {
+      await executeSwapDealers(meta);
+    } else if (meta.kind === 'undo_push') {
+      await executeUndoPush();
+    } else if (meta.kind === 'rotation') {
+      await callAction(meta.action, meta.dealerId, meta.tableId, meta.extraPayload || {});
+    } else {
+      await writeRecovery.reconcileNow();
     }
   };
 
@@ -917,7 +1056,7 @@ export default function DealerRotation() {
           <div className="flex items-center gap-2 ml-auto flex-wrap">
             <SatinButton
               variant="secondary"
-              onClick={openSwapModal}
+              onClick={() => openSwapModal()}
               disabled={swappableTables.length < 2}
               className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
             >
@@ -985,55 +1124,13 @@ export default function DealerRotation() {
         </PageBar>
 
         <FloorDataStatus lastGood={lastGood} onRetry={() => fetchData()} />
-        {reconcileState && (
-          <div
-            role="status"
-            style={{
-              margin: '12px 16px 0',
-              padding: '12px 16px',
-              borderRadius: 12,
-              background: reconcileState.status === 'confirmed' ? 'rgba(90,169,255,0.14)' : 'rgba(34,211,238,0.12)',
-              border: `1px solid ${reconcileState.status === 'confirmed' ? 'rgba(90,169,255,0.45)' : 'rgba(34,211,238,0.45)'}`,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12,
-              flexWrap: 'wrap',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, color: reconcileState.status === 'confirmed' ? '#86DAFF' : '#22D3EE' }}>
-              {reconcileState.status === 'confirmed' ? <CheckCircle2 size={16} /> : <WifiOff size={16} />}
-              <span>
-                {reconcileState.status === 'confirmed'
-                  ? 'Connection Restored - Rotation State Confirmed'
-                  : 'Connection Interrupted - Confirming Whether Action Landed...'}
-              </span>
-            </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <SatinButton
-                variant="secondary"
-                size="sm"
-                onClick={async () => {
-                  setReconcileState((prev) => (prev ? { ...prev, status: 'reconciling' } : null));
-                  const ok = await fetchData();
-                  setPanelRefreshKey((k) => k + 1);
-                  if (ok) setReconcileState(null);
-                }}
-                className="min-h-[44px] px-3 text-xs font-bold"
-              >
-                Reconcile Now
-              </SatinButton>
-              {reconcileState.status === 'confirmed' && (
-                <SatinButton
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setReconcileState(null)}
-                  className="min-h-[44px] px-3 text-xs font-bold"
-                >
-                  Dismiss
-                </SatinButton>
-              )}
-            </div>
+        {writeRecovery.state && (
+          <div style={{ padding: '12px 16px 0' }}>
+            <FloorWriteRecoveryBanner
+              state={writeRecovery.state}
+              onRetry={handleRetryInterruptedWrite}
+              onDismiss={writeRecovery.dismiss}
+            />
           </div>
         )}
         {loadError ? (
@@ -1061,54 +1158,46 @@ export default function DealerRotation() {
                 }}
               />
             </div>
-            {showUndoPreview && undoInfo?.eligible && (
-              <div style={{ padding: '16px 16px 0 16px' }}>
-                <SatinPanel as="section" depth="raised" aria-label="Undo Last Push Preview" style={{ padding: 16 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 800, color: '#86DAFF' }}>
-                      <Undo2 size={16} />
-                      <span>Undo Last Push Preview</span>
-                      <span style={{ fontSize: 12, fontWeight: 700, color: '#22D3EE' }}>
-                        ({Math.max(1, Math.ceil((undoInfo.seconds_remaining || 0) / 60))}m Left In 5-Min Window)
-                      </span>
-                    </div>
-                    <SatinButton variant="ghost" size="sm" onClick={() => setShowUndoPreview(false)} className="min-h-[44px] px-3 text-xs font-bold">
-                      Cancel
-                    </SatinButton>
-                  </div>
-                  <p style={{ fontSize: 12, color: '#BDD0E2', margin: '0 0 10px' }}>
-                    Reverting The Last Push Will Restore These Exact Dealer Assignments:
-                  </p>
-                  {asArray(undoInfo.preview_moves).length > 0 ? (
-                    <ul style={{ margin: '0 0 12px', paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, color: '#F2F7FF', fontWeight: 600 }}>
-                      {asArray(undoInfo.preview_moves).map((mv, idx) => (
-                        <li key={`${mv.dealer_id || idx}-${mv.table_number || idx}`}>{mv.label}</li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p style={{ fontSize: 12, color: '#9FB3C8', margin: '0 0 12px' }}>No Assignments Listed To Restore.</p>
-                  )}
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <SatinButton
-                      variant="danger"
-                      onClick={executeUndoPush}
-                      disabled={undoLoading}
-                      className="min-h-[44px] px-4 text-xs font-bold inline-flex items-center gap-1.5"
-                    >
-                      <Undo2 size={14} />
-                      {undoLoading ? 'Undoing Push...' : 'Confirm Undo Push'}
-                    </SatinButton>
-                    <SatinButton
-                      variant="secondary"
-                      onClick={() => setShowUndoPreview(false)}
-                      disabled={undoLoading}
-                      className="min-h-[44px] px-4 text-xs font-bold"
-                    >
-                      Keep Current Rotation
-                    </SatinButton>
-                  </div>
-                </SatinPanel>
-              </div>
+            {(showSwapPanel || (showUndoPreview && undoInfo?.eligible) || showCertPreview) && (
+              <DealerRotationModals
+                showUndoPreview={showUndoPreview}
+                undoInfo={undoInfo}
+                undoLoading={undoLoading}
+                onCloseUndoPreview={() => setShowUndoPreview(false)}
+                onExecuteUndoPush={executeUndoPush}
+                showSwapPanel={showSwapPanel}
+                swappableTables={swappableTables}
+                swapTableA={swapTableA}
+                swapTableB={swapTableB}
+                swapEntryA={swapEntryA}
+                swapEntryB={swapEntryB}
+                swapOverrideCert={swapOverrideCert}
+                swapCertWarnings={swapCertWarnings}
+                swapLoading={swapLoading}
+                onChangeSwapTableA={(val) => {
+                  setSwapTableA(val);
+                  setSwapCertWarnings([]);
+                  setSwapOverrideCert(false);
+                }}
+                onChangeSwapTableB={(val) => {
+                  setSwapTableB(val);
+                  setSwapCertWarnings([]);
+                  setSwapOverrideCert(false);
+                }}
+                onChangeSwapOverrideCert={setSwapOverrideCert}
+                onExecuteSwapDealers={() => executeSwapDealers()}
+                onCloseSwapPanel={() => setShowSwapPanel(false)}
+                showCertPreview={showCertPreview}
+                pushCertEvaluation={pushCertEvaluation}
+                pushCertAdjustments={pushCertAdjustments}
+                certActionLoading={certActionLoading || swapLoading || Boolean(actionLoading)}
+                onApplyCertAdjustment={applyCertAdjustment}
+                onOpenPrefilledSwap={(adj) => {
+                  setShowCertPreview(false);
+                  openSwapModal(adj.tableAId, adj.tableBId);
+                }}
+                onCloseCertPreview={() => setShowCertPreview(false)}
+              />
             )}
             {showFairnessOptimizer && (
               <div style={{ padding: '16px 16px 0 16px' }}>
@@ -1217,16 +1306,81 @@ export default function DealerRotation() {
                     </div>
                   )}
 
+                  {/* Pre-Push Certification Warning Banner */}
+                  {pushCertEvaluation.hasMismatches && (
+                    <SatinPanel
+                      depth="inset"
+                      role="alert"
+                      aria-label="Pre-Push Certification Warning"
+                      style={{
+                        padding: '12px 14px',
+                        marginBottom: 12,
+                        border: '1px solid rgba(239,68,68,0.5)',
+                        background: 'rgba(239,68,68,0.1)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 800, color: '#FCA5A5', textTransform: 'uppercase', letterSpacing: 0.4 }}>
+                            <ShieldAlert size={14} />
+                            <span>Pre-Push Certification Warning ({pushCertEvaluation.mismatchCount})</span>
+                          </div>
+                          <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                            {pushCertEvaluation.mismatches.map((m, idx) => (
+                              <div key={`${m.targetTableId || idx}-${m.dealerId || idx}`} style={{ fontSize: 12, fontWeight: 600, color: '#F2F7FF' }}>
+                                {m.message}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', flexShrink: 0 }}>
+                          {pushCertAdjustments[0] ? (
+                            <SatinButton
+                              variant="primary"
+                              size="sm"
+                              disabled={certActionLoading || swapLoading || Boolean(actionLoading)}
+                              onClick={() => applyCertAdjustment(pushCertAdjustments[0])}
+                              className="min-h-[44px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
+                            >
+                              <ArrowRightLeft size={14} />
+                              <span>{certActionLoading || swapLoading ? 'Swapping...' : pushCertAdjustments[0].buttonLabel}</span>
+                            </SatinButton>
+                          ) : (
+                            <SatinButton
+                              variant="primary"
+                              size="sm"
+                              disabled={swappableTables.length < 2}
+                              onClick={() => openSwapModal()}
+                              className="min-h-[44px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
+                            >
+                              <ArrowRightLeft size={14} />
+                              <span>Swap To Certified Dealer</span>
+                            </SatinButton>
+                          )}
+                          <SatinButton
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setShowCertPreview(true)}
+                            className="min-h-[44px] px-3 text-xs font-bold"
+                          >
+                            Preview Certs
+                          </SatinButton>
+                        </div>
+                      </div>
+                    </SatinPanel>
+                  )}
+
                   <div className="dr-string-pills">
                     <span className="dr-string-pill incoming">
                       In: {nextIncomingDealer ? nextIncomingDealer.name.split(' ')[0] : 'Open'}
                     </span>
                     {orderedStringTables.map((tbl) => {
                       const d = getDealerOnTable(tbl);
+                      const wl = d ? dealerWorkload[String(d.id)] : null;
                       return (
                         <div key={tbl.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                           <ArrowRight style={{ width: 12, height: 12, color: '#9FB3C8' }} />
-                          <span className="dr-string-pill">
+                          <span className="dr-string-pill" style={{ flexWrap: 'wrap' }}>
                             <span>T{tbl.table_number}</span>
                             {isTournamentTable(tbl) && (
                               <span style={{ color: '#22D3EE', fontSize: 10, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 2 }}>
@@ -1236,6 +1390,36 @@ export default function DealerRotation() {
                             <span style={{ color: '#86DAFF', fontWeight: 500 }}>
                               {d ? `(${d.name.split(' ')[0]})` : '(Open)'}
                             </span>
+                            {d && wl && (
+                              <>
+                                <span
+                                  style={{
+                                    padding: '2px 6px',
+                                    borderRadius: 5,
+                                    background: '#132A42',
+                                    border: '1px solid #2A4560',
+                                    color: '#BDD0E2',
+                                    fontSize: 10,
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  {wl.downsToday} {wl.downsToday === 1 ? 'Down' : 'Downs'} Today
+                                </span>
+                                <span
+                                  style={{
+                                    padding: '2px 6px',
+                                    borderRadius: 5,
+                                    background: wl.overdueForBreak ? 'rgba(239,68,68,0.18)' : 'rgba(34,211,238,0.12)',
+                                    border: `1px solid ${wl.overdueForBreak ? 'rgba(239,68,68,0.45)' : 'rgba(34,211,238,0.35)'}`,
+                                    color: wl.overdueForBreak ? '#FCA5A5' : '#22D3EE',
+                                    fontSize: 10,
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  {wl.minutesSinceLastBreak}m Since Break
+                                </span>
+                              </>
+                            )}
                           </span>
                         </div>
                       );
@@ -1279,7 +1463,8 @@ export default function DealerRotation() {
                   const isWarning = mins >= PUSH_WARNING && mins < PUSH_THRESHOLD;
                   const isOverdue = mins >= PUSH_THRESHOLD;
                   const isLoading = actionLoading === dealer.id;
-                  const downsCount = shiftStatsByDealer[String(dealer.id)]?.downs || 1;
+                  const downsCount = dealerWorkload[String(dealer.id)]?.downsToday ?? shiftStatsByDealer[String(dealer.id)]?.downs ?? 1;
+                  const sinceBreakMins = dealerWorkload[String(dealer.id)]?.minutesSinceLastBreak ?? mins;
                   const cardClass = `dr-card ${isOverdue ? 'overdue' : isWarning ? 'warning' : ''}`;
                   const avatarClass = `dr-avatar ${isOverdue ? 'overdue' : isWarning ? 'warning' : 'dealing'}`;
                   const certMismatch = !isDealerCertifiedForGame(dealer, tableInfo.gameType);
@@ -1297,6 +1482,9 @@ export default function DealerRotation() {
                               {mins}m Down
                             </span>
                             <span>· {downsCount} {downsCount === 1 ? 'Down' : 'Downs'} Today</span>
+                            <span style={{ color: sinceBreakMins >= 120 ? '#FCA5A5' : '#22D3EE', fontWeight: 600 }}>
+                              · {sinceBreakMins}m Since Break
+                            </span>
                             {rotation?.started_at && (
                               <span>· Since {formatClientTime(rotation.started_at, { hour: 'numeric', minute: '2-digit' })}</span>
                             )}
@@ -1691,169 +1879,6 @@ export default function DealerRotation() {
           </>
         )}
       </div>
-
-      {/* Swap Two Dealers Modal Sheet */}
-      {showSwapPanel && (
-        <div
-          onClick={() => !swapLoading && setShowSwapPanel(false)}
-          style={{
-            position: 'fixed', inset: 0, zIndex: 9000,
-            background: 'rgba(4, 13, 24, 0.78)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            padding: 16,
-          }}
-        >
-          <SatinPanel
-            as="section"
-            depth="raised"
-            role="region"
-            aria-label="Swap Two Dealers"
-            onClick={(e) => e.stopPropagation()}
-            style={{ width: '100%', maxWidth: 480, padding: 20 }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 16, fontWeight: 800, color: '#F2F7FF' }}>
-                <ArrowRightLeft size={18} color="#86DAFF" />
-                <span>Swap Two Dealers</span>
-              </div>
-              <SatinButton
-                variant="ghost"
-                size="sm"
-                onClick={() => setShowSwapPanel(false)}
-                disabled={swapLoading}
-                aria-label="Close Swap Dealers Modal"
-                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center"
-              >
-                <X size={16} />
-              </SatinButton>
-            </div>
-
-            {swappableTables.length < 2 ? (
-              <p style={{ fontSize: 13, color: '#9FB3C8', margin: '0 0 14px' }}>
-                At Least Two Active Tables With Assigned Dealers Are Needed To Swap.
-              </p>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div>
-                  <label htmlFor="swap-table-a" style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#BDD0E2', marginBottom: 6 }}>
-                    Table A
-                  </label>
-                  <select
-                    id="swap-table-a"
-                    value={swapTableA}
-                    onChange={(e) => {
-                      setSwapTableA(e.target.value);
-                      setSwapCertWarnings([]);
-                      setSwapOverrideCert(false);
-                    }}
-                    style={{
-                      width: '100%', minHeight: 44, padding: '0 12px', borderRadius: 8,
-                      background: '#040D18', border: '1px solid #3A5873', color: '#F2F7FF',
-                      fontSize: 13, fontWeight: 600,
-                    }}
-                  >
-                    {swappableTables.map((item) => (
-                      <option key={item.table.id} value={item.table.id}>
-                        Table {item.table.table_number} - {item.dealer.name}{item.gameType ? ` (${formatGameLabel(item.gameType)})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label htmlFor="swap-table-b" style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#BDD0E2', marginBottom: 6 }}>
-                    Table B
-                  </label>
-                  <select
-                    id="swap-table-b"
-                    value={swapTableB}
-                    onChange={(e) => {
-                      setSwapTableB(e.target.value);
-                      setSwapCertWarnings([]);
-                      setSwapOverrideCert(false);
-                    }}
-                    style={{
-                      width: '100%', minHeight: 44, padding: '0 12px', borderRadius: 8,
-                      background: '#040D18', border: '1px solid #3A5873', color: '#F2F7FF',
-                      fontSize: 13, fontWeight: 600,
-                    }}
-                  >
-                    {swappableTables.map((item) => (
-                      <option key={item.table.id} value={item.table.id}>
-                        Table {item.table.table_number} - {item.dealer.name}{item.gameType ? ` (${formatGameLabel(item.gameType)})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {swapEntryA && swapEntryB && swapEntryA.table.id !== swapEntryB.table.id && (
-                  <SatinPanel depth="inset" style={{ padding: 12 }}>
-                    <div style={{ fontSize: 11, fontWeight: 700, color: '#9FB3C8', marginBottom: 6, textTransform: 'uppercase' }}>
-                      Swap Preview
-                    </div>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF', lineHeight: 1.7 }}>
-                      <div>{swapEntryA.dealer.name} (T{swapEntryA.table.table_number}) → Table {swapEntryB.table.table_number}</div>
-                      <div>{swapEntryB.dealer.name} (T{swapEntryB.table.table_number}) → Table {swapEntryA.table.table_number}</div>
-                    </div>
-                  </SatinPanel>
-                )}
-
-                {swapEntryA && swapEntryB && swapEntryA.table.id === swapEntryB.table.id && (
-                  <div style={{ fontSize: 12, fontWeight: 600, color: '#F87171' }}>
-                    Choose Two Different Tables To Swap.
-                  </div>
-                )}
-
-                {swapCertWarnings.length > 0 && (
-                  <div role="alert" style={{
-                    padding: 12, borderRadius: 10,
-                    background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.45)',
-                    fontSize: 12, color: '#FCA5A5',
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 800, marginBottom: 6 }}>
-                      <ShieldAlert size={14} /> Certification Warning
-                    </div>
-                    <ul style={{ margin: '0 0 8px', paddingLeft: 18 }}>
-                      {swapCertWarnings.map((w, idx) => (
-                        <li key={idx}>{w.message}</li>
-                      ))}
-                    </ul>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 44, color: '#F2F7FF', fontWeight: 700 }}>
-                      <input
-                        type="checkbox"
-                        checked={swapOverrideCert}
-                        onChange={(e) => setSwapOverrideCert(e.target.checked)}
-                        style={{ width: 18, height: 18 }}
-                      />
-                      <span>Override Game Certification As Supervisor</span>
-                    </label>
-                  </div>
-                )}
-
-                <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-                  <SatinButton
-                    variant="primary"
-                    onClick={executeSwapDealers}
-                    disabled={swapLoading || !swapEntryA || !swapEntryB || swapEntryA.table.id === swapEntryB.table.id || (swapCertWarnings.length > 0 && !swapOverrideCert)}
-                    className="flex-1 min-h-[44px] px-4 text-xs font-bold inline-flex items-center justify-center gap-1.5"
-                  >
-                    <ArrowRightLeft size={14} />
-                    {swapLoading ? 'Swapping...' : 'Confirm Dealer Swap'}
-                  </SatinButton>
-                  <SatinButton
-                    variant="secondary"
-                    onClick={() => setShowSwapPanel(false)}
-                    disabled={swapLoading}
-                    className="min-h-[44px] px-4 text-xs font-bold"
-                  >
-                    Cancel
-                  </SatinButton>
-                </div>
-              </div>
-            )}
-          </SatinPanel>
-        </div>
-      )}
 
       <ConfirmDialog />
 

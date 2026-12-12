@@ -181,8 +181,39 @@ describe('POST /api/dealers/swap', () => {
     expect(rSame.res.statusCode).toBe(400);
 
     const audits = [];
-    let insertedRotations = [];
-    const closedIds = [];
+    const rpcCalls = [];
+
+    mockState.rpcImpl = async (fn, args) => {
+      rpcCalls.push({ fn, args });
+      if (fn === 'commander_floor_swap_dealers') {
+        return {
+          data: {
+            swapped_at: '2026-12-12T00:10:00Z',
+            table_a: {
+              id: UUID_T1,
+              table_number: 1,
+              previous_dealer_id: UUID_D1,
+              previous_dealer_name: 'Alice',
+              new_dealer_id: UUID_D2,
+              new_dealer_name: 'Bob',
+              new_rotation_id: 'new-rot-a',
+            },
+            table_b: {
+              id: UUID_T2,
+              table_number: 2,
+              previous_dealer_id: UUID_D2,
+              previous_dealer_name: 'Bob',
+              new_dealer_id: UUID_D1,
+              new_dealer_name: 'Alice',
+              new_rotation_id: 'new-rot-b',
+            },
+            message: 'Swapped Alice To Table 2 And Bob To Table 1',
+          },
+          error: null,
+        };
+      }
+      return { data: true, error: null };
+    };
 
     mockState.fromImpl = (table) => {
       if (table === 'commander_seats') {
@@ -218,38 +249,22 @@ describe('POST /api/dealers/swap', () => {
         });
       }
       if (table === 'commander_dealers') {
-        return makeBuilder((calls) => {
-          if (calls.some((c) => c[0] === 'update')) return { data: [], error: null };
-          return {
-            data: [
-              // Alice is only certified for NLH — moving her onto PLO Table 2 must warn unless overridden
-              { id: UUID_D1, venue_id: 42, name: 'Alice', certified_games: ['nlh'], current_status: 'dealing', is_active: true },
-              { id: UUID_D2, venue_id: 42, name: 'Bob', certified_games: ['nlh', 'plo'], current_status: 'dealing', is_active: true },
-            ],
-            error: null,
-          };
+        return makeBuilder({
+          data: [
+            // Alice is only certified for NLH - moving her onto PLO Table 2 must warn unless overridden
+            { id: UUID_D1, venue_id: 42, name: 'Alice', certified_games: ['nlh'], current_status: 'dealing', is_active: true },
+            { id: UUID_D2, venue_id: 42, name: 'Bob', certified_games: ['nlh', 'plo'], current_status: 'dealing', is_active: true },
+          ],
+          error: null,
         });
       }
       if (table === 'commander_dealer_rotations') {
-        return makeBuilder((calls) => {
-          const upd = calls.find((c) => c[0] === 'update');
-          if (upd) {
-            const idEq = calls.find((c) => c[0] === 'eq' && c[1] === 'id');
-            if (idEq) closedIds.push(idEq[2]);
-            return { data: { id: idEq?.[2] || UUID_R1 }, error: null };
-          }
-          const ins = calls.find((c) => c[0] === 'insert');
-          if (ins) {
-            insertedRotations = ins[1].map((row, idx) => ({ id: `new-rot-${idx + 1}`, ...row }));
-            return { data: insertedRotations, error: null };
-          }
-          return {
-            data: [
-              { id: UUID_R1, venue_id: 42, dealer_id: UUID_D1, dealer_name: 'Alice', table_id: UUID_T1, table_number: 1, started_at: new Date(Date.now() - 600_000).toISOString(), ended_at: null },
-              { id: UUID_R2, venue_id: 42, dealer_id: UUID_D2, dealer_name: 'Bob', table_id: UUID_T2, table_number: 2, started_at: new Date(Date.now() - 600_000).toISOString(), ended_at: null },
-            ],
-            error: null,
-          };
+        return makeBuilder({
+          data: [
+            { id: UUID_R1, venue_id: 42, dealer_id: UUID_D1, dealer_name: 'Alice', table_id: UUID_T1, table_number: 1, started_at: new Date(Date.now() - 600_000).toISOString(), ended_at: null },
+            { id: UUID_R2, venue_id: 42, dealer_id: UUID_D2, dealer_name: 'Bob', table_id: UUID_T2, table_number: 2, started_at: new Date(Date.now() - 600_000).toISOString(), ended_at: null },
+          ],
+          error: null,
         });
       }
       if (table === 'commander_audit_logs') {
@@ -268,9 +283,9 @@ describe('POST /api/dealers/swap', () => {
     expect(rCert.res.statusCode).toBe(409);
     expect(rCert.res.body.error.code).toBe('CERTIFICATION_REQUIRED');
     expect(rCert.res.body.data.certification_warnings).toHaveLength(1);
-    expect(insertedRotations).toHaveLength(0);
+    expect(rpcCalls).toHaveLength(0);
 
-    // With override_certification: true -> 200 clean swap + audit log
+    // With override_certification: true -> 200 atomic RPC swap + audit log
     const rOk = mockReqRes({
       method: 'POST',
       body: { table_a: UUID_T1, table_b: UUID_T2, override_certification: true },
@@ -278,32 +293,37 @@ describe('POST /api/dealers/swap', () => {
     await handler(rOk.req, rOk.res);
     expect(rOk.res.statusCode).toBe(200);
     expect(rOk.res.headers['cache-control']).toBe('private, no-store');
-    expect(closedIds).toEqual(expect.arrayContaining([UUID_R1, UUID_R2]));
-    expect(insertedRotations).toHaveLength(2);
-    expect(insertedRotations.find((r) => r.dealer_id === UUID_D1)?.table_number).toBe(2);
-    expect(insertedRotations.find((r) => r.dealer_id === UUID_D2)?.table_number).toBe(1);
+    expect(rpcCalls).toHaveLength(1);
+    expect(rpcCalls[0].fn).toBe('commander_floor_swap_dealers');
+    expect(rpcCalls[0].args.p_venue).toBe(42);
+    expect(rpcCalls[0].args.p_change.table_a_id).toBe(UUID_T1);
+    expect(rpcCalls[0].args.p_change.table_b_id).toBe(UUID_T2);
+    expect(rOk.res.body.data.table_a.new_dealer_id).toBe(UUID_D2);
+    expect(rOk.res.body.data.table_b.new_dealer_id).toBe(UUID_D1);
     expect(audits).toHaveLength(1);
     expect(audits[0].action).toBe('dealer_swap');
     expect(audits[0].action_category).toBe('staff');
   });
 
-  it('supports operation_key idempotent replay and rolls back original rotations if insert fails', async () => {
+  it('supports operation_key idempotent replay and surfaces atomic RPC failures cleanly', async () => {
     const { default: handler } = await import('../../pages/api/dealers/swap.js');
 
-    // Idempotent replay via floor receipts
+    // Idempotent replay via floor receipts + atomic RPC
+    mockState.rpcImpl = async (fn) => {
+      if (fn === 'commander_floor_swap_dealers') {
+        return { data: { message: 'Replayed Swap', swapped_at: '2026-12-12T00:00:00Z' }, error: null };
+      }
+      return { data: true, error: null };
+    };
     mockState.fromImpl = (table) => {
       if (table === 'commander_floor_operation_receipts') {
-        return makeBuilder((calls) => {
-          if (calls.some((c) => c[0] === 'insert')) return { data: null, error: { code: '23505', message: 'duplicate' } };
-          return {
-            data: {
-              operation: 'dealer_swap',
-              intent: { table_a: UUID_T1, table_b: UUID_T2, override_certification: false },
-              result: { message: 'Replayed Swap', swapped_at: '2026-12-12T00:00:00Z' },
-              created_at: new Date().toISOString(),
-            },
-            error: null,
-          };
+        return makeBuilder({
+          data: {
+            operation: 'swap_dealers',
+            intent: { table_a_id: UUID_T1, table_b_id: UUID_T2 },
+            result: { message: 'Replayed Swap', swapped_at: '2026-12-12T00:00:00Z' },
+          },
+          error: null,
         });
       }
       return makeBuilder({ data: [], error: null });
@@ -318,23 +338,14 @@ describe('POST /api/dealers/swap', () => {
     expect(rReplay.res.headers['x-idempotent-replay']).toBe('true');
     expect(rReplay.res.body.data.message).toBe('Replayed Swap');
 
-    // Rollback on insert failure reopens original rows
-    let reopenedOriginal = false;
-    mockState.fromImpl = (table) => {
-      if (table === 'commander_seats') {
-        return makeBuilder({
-          data: [{
-            id: '77777777-7777-4777-8777-777777777703',
-            game_id: UUID_G_F1,
-            seat_number: 3,
-            player_id: UUID_MEM1,
-            player_name: 'Phil Ivey',
-            status: 'occupied',
-            seated_at: '2026-12-12T00:00:00Z',
-          }],
-          error: null,
-        });
+    // Atomic RPC database failure returns clean 500 without leaking raw SQL text
+    mockState.rpcImpl = async (fn) => {
+      if (fn === 'commander_floor_swap_dealers') {
+        return { data: null, error: { message: 'Simulated DB swap failure' } };
       }
+      return { data: true, error: null };
+    };
+    mockState.fromImpl = (table) => {
       if (table === 'commander_tables') {
         return makeBuilder({
           data: [
@@ -355,25 +366,12 @@ describe('POST /api/dealers/swap', () => {
         });
       }
       if (table === 'commander_dealer_rotations') {
-        return makeBuilder((calls) => {
-          const ins = calls.find((c) => c[0] === 'insert');
-          if (ins) return { data: null, error: { message: 'Simulated DB insert failure' } };
-          const upd = calls.find((c) => c[0] === 'update');
-          if (upd) {
-            if (upd[1]?.ended_at === null) {
-              reopenedOriginal = true;
-              return { data: [], error: null };
-            }
-            const idEq = calls.find((c) => c[0] === 'eq' && c[1] === 'id');
-            return { data: { id: idEq?.[2] }, error: null };
-          }
-          return {
-            data: [
-              { id: UUID_R1, venue_id: 42, dealer_id: UUID_D1, dealer_name: 'Alice', table_id: UUID_T1, table_number: 1, started_at: new Date().toISOString(), ended_at: null },
-              { id: UUID_R2, venue_id: 42, dealer_id: UUID_D2, dealer_name: 'Bob', table_id: UUID_T2, table_number: 2, started_at: new Date().toISOString(), ended_at: null },
-            ],
-            error: null,
-          };
+        return makeBuilder({
+          data: [
+            { id: UUID_R1, venue_id: 42, dealer_id: UUID_D1, dealer_name: 'Alice', table_id: UUID_T1, table_number: 1, started_at: new Date().toISOString(), ended_at: null },
+            { id: UUID_R2, venue_id: 42, dealer_id: UUID_D2, dealer_name: 'Bob', table_id: UUID_T2, table_number: 2, started_at: new Date().toISOString(), ended_at: null },
+          ],
+          error: null,
         });
       }
       return makeBuilder({ data: [], error: null });
@@ -382,8 +380,7 @@ describe('POST /api/dealers/swap', () => {
     const rFail = mockReqRes({ method: 'POST', body: { table_a: UUID_T1, table_b: UUID_T2 } });
     await handler(rFail.req, rFail.res);
     expect(rFail.res.statusCode).toBe(500);
-    expect(rFail.res.body.error.code).toBe('SWAP_INSERT_FAILED');
-    expect(reopenedOriginal).toBe(true);
+    expect(rFail.res.body.error.code).toBe('DATABASE_ERROR');
   });
 });
 
@@ -424,22 +421,32 @@ describe('GET/POST /api/dealers/undo-push', () => {
     expect(drifted.code).toBe('ASSIGNMENTS_CHANGED_SINCE_PUSH');
     expect(drifted.changed_tables).toContain(2);
 
-    // Full HTTP POST undo within 5 min restores Alice->T1, Bob->T2, sets Charlie->available, logs dealer_push_undo
+    // Full HTTP POST undo within 5 min invokes commander_floor_undo_push atomically and logs dealer_push_undo
     const audits = [];
-    const dealerStatusUpdates = [];
-    let restoredInserts = [];
+    const undoRpcCalls = [];
+
+    mockState.rpcImpl = async (fn, args) => {
+      undoRpcCalls.push({ fn, args });
+      if (fn === 'commander_floor_undo_push') {
+        return {
+          data: {
+            message: 'Last Push Undone. Restored 2 Dealer Assignments.',
+            undone_at: '2026-12-12T00:15:00Z',
+            restored_count: 2,
+            restored: [
+              { table_id: UUID_T1, table_number: 1, dealer_id: UUID_D1, dealer_name: 'Alice', rotation_id: 'restored-1' },
+              { table_id: UUID_T2, table_number: 2, dealer_id: UUID_D2, dealer_name: 'Bob', rotation_id: 'restored-2' },
+            ],
+          },
+          error: null,
+        };
+      }
+      return { data: true, error: null };
+    };
 
     mockState.fromImpl = (table) => {
       if (table === 'commander_dealer_rotations') {
         return makeBuilder((calls) => {
-          const ins = calls.find((c) => c[0] === 'insert');
-          if (ins) {
-            restoredInserts = ins[1].map((row, idx) => ({ id: `restored-${idx + 1}`, ...row }));
-            return { data: restoredInserts, error: null };
-          }
-          if (calls.some((c) => c[0] === 'update')) {
-            return { data: [{ id: UUID_R3 }, { id: UUID_R4 }], error: null };
-          }
           if (calls.some((c) => c[0] === 'is' && c[1] === 'ended_at')) {
             return {
               data: [
@@ -459,21 +466,13 @@ describe('GET/POST /api/dealers/undo-push', () => {
         });
       }
       if (table === 'commander_dealers') {
-        return makeBuilder((calls) => {
-          const upd = calls.find((c) => c[0] === 'update');
-          if (upd) {
-            const inCall = calls.find((c) => c[0] === 'in');
-            dealerStatusUpdates.push({ status: upd[1].current_status, ids: inCall?.[2] || [] });
-            return { data: [], error: null };
-          }
-          return {
-            data: [
-              { id: UUID_D1, venue_id: 42, name: 'Alice', current_status: 'dealing', is_active: true },
-              { id: UUID_D2, venue_id: 42, name: 'Bob', current_status: 'on_break', is_active: true },
-              { id: UUID_D3, venue_id: 42, name: 'Charlie', current_status: 'dealing', is_active: true },
-            ],
-            error: null,
-          };
+        return makeBuilder({
+          data: [
+            { id: UUID_D1, venue_id: 42, name: 'Alice', current_status: 'dealing', is_active: true },
+            { id: UUID_D2, venue_id: 42, name: 'Bob', current_status: 'on_break', is_active: true },
+            { id: UUID_D3, venue_id: 42, name: 'Charlie', current_status: 'dealing', is_active: true },
+          ],
+          error: null,
         });
       }
       if (table === 'commander_audit_logs') {
@@ -490,10 +489,15 @@ describe('GET/POST /api/dealers/undo-push', () => {
     await handler(rPost.req, rPost.res);
     expect(rPost.res.statusCode).toBe(200);
     expect(rPost.res.body.data.restored_count).toBe(2);
-    expect(restoredInserts.find((r) => r.dealer_id === UUID_D1)?.table_number).toBe(1);
-    expect(restoredInserts.find((r) => r.dealer_id === UUID_D1)?.started_at).toBe(origStartIso);
-    expect(restoredInserts.find((r) => r.dealer_id === UUID_D2)?.table_number).toBe(2);
-    expect(dealerStatusUpdates.find((u) => u.status === 'available')?.ids).toEqual([UUID_D3]);
+    expect(undoRpcCalls).toHaveLength(1);
+    expect(undoRpcCalls[0].fn).toBe('commander_floor_undo_push');
+    expect(undoRpcCalls[0].args.p_change.current_rotation_ids).toEqual([UUID_R3, UUID_R4]);
+    expect(undoRpcCalls[0].args.p_change.restore_assignments).toEqual([
+      { table_id: UUID_T1, dealer_id: UUID_D1 },
+      { table_id: UUID_T2, dealer_id: UUID_D2 },
+    ]);
+    expect(undoRpcCalls[0].args.p_change.break_dealer_id).toBe(UUID_D2);
+    expect(undoRpcCalls[0].args.p_change.entered_dealer_id).toBe(UUID_D3);
     expect(audits).toHaveLength(1);
     expect(audits[0].action).toBe('dealer_push_undo');
   });
@@ -961,7 +965,8 @@ describe('Wave 2 Lane 4 UI & Hygiene Contracts', () => {
     expect(src).toContain('Swap Relief');
     expect(src).toContain('Tournament Pool');
     expect(src).toContain('Combined Pool');
-    expect(src).toContain("addEventListener('online'");
+    expect(src).toContain('useFloorWriteRecovery');
+    expect(src).toContain('FloorWriteRecoveryBanner');
     expect(src).toContain('Connection Interrupted - Confirming Whether Action Landed...');
     expect(src).toContain("from '../../src/components/commander/shared/Satin'");
   });
@@ -977,7 +982,8 @@ describe('Wave 2 Lane 4 UI & Hygiene Contracts', () => {
     expect(src).toContain('Move Down');
     expect(src).toContain('Table-Change Requests');
     expect(src).toContain('Mark Moved');
-    expect(src).toContain("addEventListener('online'");
+    expect(src).toContain('useFloorWriteRecovery');
+    expect(src).toContain('FloorWriteRecoveryBanner');
     expect(src).toContain('Connection Interrupted - Confirming Whether Action Landed...');
     expect(src).toContain("from '../../src/components/commander/shared/Satin'");
   });
