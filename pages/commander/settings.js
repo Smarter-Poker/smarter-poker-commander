@@ -3,6 +3,7 @@
  * Wave 5E: P0 security/resilience fixes + Table Captain 1:1+ parity sections
  */
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -12,15 +13,29 @@ import { getEffectivePermissions } from '@smarter-poker/commander-shared/lib/com
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { broadcastChange, useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
-import PlanBillingPanel from '../../src/components/commander/settings/PlanBillingPanel';
-import ScheduledReportsPanel from '../../src/components/commander/settings/ScheduledReportsPanel';
 import { normalizeScheduledReports } from '../../src/lib/commander/scheduledReportsConfig';
-import StaffTwoFactorPanel from '../../src/components/commander/security/StaffTwoFactorPanel';
-import { VenueRewardRules } from '../../src/components/commander/members/VenueRewards';
+
+const PlanBillingPanel = dynamic(
+  () => import('../../src/components/commander/settings/PlanBillingPanel'),
+  { ssr: false }
+);
+const ScheduledReportsPanel = dynamic(
+  () => import('../../src/components/commander/settings/ScheduledReportsPanel'),
+  { ssr: false }
+);
+const StaffTwoFactorPanel = dynamic(
+  () => import('../../src/components/commander/security/StaffTwoFactorPanel'),
+  { ssr: false }
+);
+const VenueRewardRules = dynamic(
+  () => import('../../src/components/commander/members/VenueRewards').then((m) => m.VenueRewardRules),
+  { ssr: false }
+);
 import { apiData, apiFailed, apiError, asArray, isPlainObject } from '../../src/lib/commander/apiShape';
 import s from '../../src/components/commander/settings/SettingsPage.module.css';
 import { FLOOR_ALERT_SWITCHES, floorAlertSwitches } from '../../src/lib/commander/floorAttention';
@@ -868,13 +883,14 @@ export default function CommanderSettingsPage() {
                   <RefreshCw className="w-4 h-4 shrink-0" />
                   <span>Settings Were Updated On Another Device.</span>
                 </div>
-                <button
-                  type="button"
+                <SatinButton
+                  variant="primary"
+                  size="sm"
                   onClick={() => fetchSettings()}
-                  className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-semibold transition-colors"
+                  className="min-h-[44px] px-3 text-xs font-semibold"
                 >
                   Reload Latest
-                </button>
+                </SatinButton>
               </div>
             )}
 
@@ -1499,15 +1515,16 @@ export default function CommanderSettingsPage() {
                           id="test-sms-phone"
                           className="cmd-input flex-1 text-sm"
                         />
-                        <button
-                          type="button"
+                        <SatinButton
+                          variant="primary"
+                          size="sm"
                           onClick={handleSendTestSms}
                           disabled={sendingTestSms || !testSmsPhone.trim() || !settings.twilio_configured}
-                          className="px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50 transition-colors"
+                          className="min-h-[44px] px-4 text-sm font-semibold flex items-center justify-center gap-2"
                         >
                           {sendingTestSms ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                           Send Test SMS
-                        </button>
+                        </SatinButton>
                       </div>
                     </div>
                   )}
@@ -1677,14 +1694,15 @@ export default function CommanderSettingsPage() {
                         aria-label="New Floor Call Category"
                         maxLength={40}
                       />
-                      <button
-                        type="button"
+                      <SatinButton
+                        variant="primary"
+                        size="sm"
                         onClick={addFloorCallType}
-                        className="px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-semibold flex items-center gap-1.5"
+                        className="min-h-[44px] px-4 text-xs font-semibold flex items-center gap-1.5"
                       >
                         <Plus className="w-4 h-4" />
                         Add Category
-                      </button>
+                      </SatinButton>
                     </div>
                   )}
                 </div>
@@ -1734,20 +1752,18 @@ export default function CommanderSettingsPage() {
                     <p className="font-medium text-white">Venue Type</p>
                     <p className="text-sm text-[#BDD0E2]">Texas = Prepaid Time, Charity = No Time Billing</p>
                   </div>
-                  <div className="flex rounded-lg overflow-hidden border border-[#445E77]">
+                  <div className="flex gap-1.5">
                     {['texas', 'charity'].map((t) => (
-                      <button
-                        type="button"
+                      <SatinChip
                         key={t}
+                        selected={settings.venue_type === t}
                         onClick={() => handleChange('venue_type', t)}
                         disabled={controlsDisabled}
                         aria-pressed={settings.venue_type === t}
-                        className={`px-4 py-2 text-sm font-medium capitalize ${
-                          settings.venue_type === t ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
-                        } disabled:opacity-50`}
+                        className="min-h-[44px] px-4 text-sm font-medium capitalize"
                       >
                         {t}
-                      </button>
+                      </SatinChip>
                     ))}
                   </div>
                 </div>
@@ -1779,8 +1795,9 @@ export default function CommanderSettingsPage() {
                       <p className="text-xs text-[#BDD0E2]">Override Flat Room Rates For Specific Games Or Stakes</p>
                     </div>
                     {canManageSettings && (
-                      <button
-                        type="button"
+                      <SatinButton
+                        variant="primary"
+                        size="sm"
                         disabled={!settingsLoaded}
                         onClick={() => {
                           const next = [
@@ -1795,11 +1812,11 @@ export default function CommanderSettingsPage() {
                           ];
                           handleChange('game_rate_overrides', next);
                         }}
-                        className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold flex items-center gap-1"
+                        className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         Add Override
-                      </button>
+                      </SatinButton>
                     )}
                   </div>
                   {settings.game_rate_overrides.length === 0 ? (
@@ -1908,8 +1925,9 @@ export default function CommanderSettingsPage() {
                     <p className="text-xs text-[#BDD0E2]">Deals For Players Who Buy Time In Bulk</p>
                   </div>
                   {canManageSettings && (
-                    <button
-                      type="button"
+                    <SatinButton
+                      variant="primary"
+                      size="sm"
                       disabled={!settingsLoaded}
                       onClick={() => {
                         const pkgs = [...(settings.bulk_time_packages || [])];
@@ -1922,10 +1940,10 @@ export default function CommanderSettingsPage() {
                         });
                         handleChange('bulk_time_packages', pkgs);
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-medium disabled:opacity-50"
+                      className="min-h-[44px] px-3 text-xs font-medium"
                     >
                       + Add Package
-                    </button>
+                    </SatinButton>
                   )}
                 </div>
               </div>
@@ -2073,11 +2091,12 @@ export default function CommanderSettingsPage() {
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant="primary"
+                    size="sm"
                     disabled={downloadingAuditPack || !venueId}
                     onClick={handleDownloadRegulatoryAuditPack}
-                    className="min-h-[38px] px-3.5 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                    className="min-h-[44px] px-3.5 text-xs font-bold inline-flex items-center gap-1.5"
                   >
                     {downloadingAuditPack ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-[#86DAFF]" aria-hidden="true" />
@@ -2085,7 +2104,7 @@ export default function CommanderSettingsPage() {
                       <Shield className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
                     )}
                     Download Regulatory Audit Pack
-                  </button>
+                  </SatinButton>
                 </div>
               </div>
               <div className="divide-y divide-[#445E77]">
@@ -2214,32 +2233,35 @@ export default function CommanderSettingsPage() {
     </div>
     <div className="flex flex-wrap items-center gap-2">
       {validationList.length > 0 && validationList[0].tab !== activeTab && (
-        <button
-          type="button"
+        <SatinButton
+          variant="secondary"
+          size="sm"
           onClick={() => selectTab(validationList[0].tab)}
-          className="min-h-[40px] px-3.5 rounded-lg bg-white/10 text-white border border-white/30 text-xs font-semibold"
+          className="min-h-[44px] px-3.5 text-xs font-semibold"
         >
           Show Me
-        </button>
+        </SatinButton>
       )}
-      <button
-        type="button"
+      <SatinButton
+        variant="secondary"
+        size="sm"
         onClick={handleDiscardChanges}
         disabled={saving || toggleSaving}
-        className="min-h-[40px] flex items-center gap-1.5 px-3.5 rounded-lg bg-white/10 text-white border border-white/30 text-xs font-semibold disabled:opacity-50"
+        className="min-h-[44px] flex items-center gap-1.5 px-3.5 text-xs font-semibold"
       >
         <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
         Discard Changes
-      </button>
-      <button
-        type="button"
+      </SatinButton>
+      <SatinButton
+        variant="primary"
+        size="sm"
         onClick={handleSave}
         disabled={saving || toggleSaving || validationList.length > 0}
-        className="min-h-[40px] flex items-center gap-1.5 px-5 rounded-lg bg-white text-[#040D18] text-xs font-bold disabled:opacity-60"
+        className="min-h-[44px] flex items-center gap-1.5 px-5 text-xs font-bold"
       >
         {saving ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Save className="w-4 h-4" aria-hidden="true" />}
         {saving ? 'Saving...' : 'Save Changes'}
-      </button>
+      </SatinButton>
     </div>
   </div>
 )}

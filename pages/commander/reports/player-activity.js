@@ -7,15 +7,17 @@
  */
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
   Star, Loader2, BarChart3, Repeat, ChevronDown, Search, RefreshCw, Download, Printer,
-  ExternalLink,
+  ExternalLink, Users,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
@@ -26,8 +28,13 @@ import useVenueTimeZone, { useBusinessToday } from '../../../src/hooks/useVenueT
 import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
 import { computeCompToRevenueRatio } from '../../../src/lib/commander/churnOutreach';
 import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
-import KpiDrillDownDialog from '../../../src/components/commander/reports/KpiDrillDownDialog';
 import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
+import ReportEmptyState from '../../../src/components/commander/reports/ReportEmptyState';
+
+const KpiDrillDownDialog = dynamic(
+  () => import('../../../src/components/commander/reports/KpiDrillDownDialog'),
+  { ssr: false }
+);
 
 const RANGES = [
   { value: '7d', label: '7 Days', days: 7 },
@@ -483,30 +490,33 @@ export default function PlayerActivityReport() {
           <div className="flex items-center gap-2 ml-auto">
             {players.length > 0 && (
               <>
-                <button
-                  type="button"
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
                   onClick={handleExportCsv}
-                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
+                  className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                 >
-                  <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
-                </button>
-                <button
-                  type="button"
+                  <Download className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" /> CSV
+                </SatinButton>
+                <SatinButton
+                  variant="primary"
+                  size="sm"
                   onClick={handlePrint}
-                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold hover:bg-[#0A4AA8] flex items-center gap-1.5"
+                  className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                 >
-                  <Printer className="w-4 h-4" /> Print
-                </button>
+                  <Printer className="w-4 h-4" aria-hidden="true" /> Print
+                </SatinButton>
               </>
             )}
-            <button
-              type="button"
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={() => fetchData()}
-              className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#5A7590] flex items-center justify-center hover:bg-[#1B3753]"
+              className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
               aria-label="Refresh Player Activity"
             >
-              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
-            </button>
+              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            </SatinButton>
           </div>
         </PageBar>
 
@@ -514,16 +524,14 @@ export default function PlayerActivityReport() {
         <div className="px-4 py-3 space-y-2">
           <div className="flex gap-2 overflow-x-auto pb-1">
             {RANGES.map((r) => (
-              <button
-                type="button"
+              <SatinChip
                 key={r.value}
+                selected={dateRange === r.value}
                 onClick={() => setDateRange(r.value)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
-                  dateRange === r.value ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
-                }`}
+                className="min-h-[44px] px-3.5 py-2 text-xs font-semibold whitespace-nowrap"
               >
                 {r.label}
-              </button>
+              </SatinChip>
             ))}
           </div>
           {dateRange === 'custom' && (
@@ -715,15 +723,16 @@ export default function PlayerActivityReport() {
 
                     return (
                       <div key={p.id}>
-                        <button
-                          type="button"
+                        <SatinButton
+                          variant="ghost"
                           onClick={() => setExpandedPlayer(isExpanded ? null : p.id)}
-                          className="w-full px-4 py-3 grid grid-cols-12 items-center hover:bg-[#040D18]/70 transition-colors text-left"
+                          aria-expanded={isExpanded}
+                          className="w-full px-4 py-3 grid grid-cols-12 items-center text-left rounded-none border-0"
                         >
                           <span className="col-span-1 text-xs text-[#BDD0E2]">{rank}</span>
                           <span className="col-span-3 text-sm text-[#F2F7FF] font-medium truncate flex items-center gap-2 pr-2">
                             <span className="truncate">{name}</span>
-                            {visits >= 20 && <Star className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" />}
+                            {visits >= 20 && <Star className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" aria-hidden="true" />}
                           </span>
                           <span className="col-span-2 text-center text-sm font-bold text-white">{visits}</span>
                           <span className="col-span-2 text-center">
@@ -736,9 +745,9 @@ export default function PlayerActivityReport() {
                           </span>
                           <span className="col-span-2 text-right text-xs text-[#BDD0E2] flex items-center justify-end gap-1.5">
                             {fmtVenueDate(p.last_visit, { month: 'short', day: 'numeric' })}
-                            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`} aria-hidden="true" />
                           </span>
-                        </button>
+                        </SatinButton>
 
                         {isExpanded && (
                           <div className="px-4 pb-4 pt-2 bg-[#040D18] space-y-3">
@@ -794,7 +803,27 @@ export default function PlayerActivityReport() {
                   })}
 
                   {paginatedPlayers.length === 0 && (
-                    <div className="py-10 text-center text-[#BDD0E2] text-sm">No Players Found</div>
+                    players.length === 0 ? (
+                      <div className="p-4">
+                        <ReportEmptyState
+                          id="player-activity-empty"
+                          icon={Users}
+                          headingAs="h3"
+                          compact
+                          title="No Players Found"
+                          description="Enroll Members Or Check In Walk-In Players To Unlock Cohort Analytics, Visit Frequency, And Comp-To-Revenue Ratios."
+                          steps={[
+                            'Register Your First Players In The Member Directory Or Import A CSV Roster.',
+                            'Check Players In At The Desk Or Self-Check-In Kiosk When They Arrive.',
+                            'Start Timed Seat Sessions To Measure Average Session Length And Game Preferences.',
+                          ]}
+                          actionLabel="Open Member Directory"
+                          actionHref="/commander/members"
+                        />
+                      </div>
+                    ) : (
+                      <div className="py-10 text-center text-[#BDD0E2] text-sm">No Players Found</div>
+                    )
                   )}
                 </div>
 
@@ -805,22 +834,24 @@ export default function PlayerActivityReport() {
                       Page {page} Of {totalPages} ({sortedFilteredPlayers.length} Members)
                     </span>
                     <div className="flex gap-2">
-                      <button
-                        type="button"
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
                         disabled={page <= 1}
                         onClick={() => setPage((p) => Math.max(1, p - 1))}
-                        className="px-3 py-1.5 rounded-lg bg-[#132A42] text-white disabled:opacity-40"
+                        className="min-h-[44px] px-3 py-1.5 text-xs font-semibold"
                       >
                         Previous
-                      </button>
-                      <button
-                        type="button"
+                      </SatinButton>
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
                         disabled={page >= totalPages}
                         onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                        className="px-3 py-1.5 rounded-lg bg-[#132A42] text-white disabled:opacity-40"
+                        className="min-h-[44px] px-3 py-1.5 text-xs font-semibold"
                       >
                         Next
-                      </button>
+                      </SatinButton>
                     </div>
                   </div>
                 )}
@@ -829,15 +860,17 @@ export default function PlayerActivityReport() {
           )}
         </main>
 
-        <KpiDrillDownDialog
-          open={Boolean(drillDown)}
-          onClose={() => setDrillDown(null)}
-          title={drillDown?.title}
-          subtitle={drillDown?.subtitle}
-          value={drillDown?.value}
-          columns={drillDown?.columns}
-          rows={drillDown?.rows}
-        />
+        {drillDown && (
+          <KpiDrillDownDialog
+            open={Boolean(drillDown)}
+            onClose={() => setDrillDown(null)}
+            title={drillDown?.title}
+            subtitle={drillDown?.subtitle}
+            value={drillDown?.value}
+            columns={drillDown?.columns}
+            rows={drillDown?.rows}
+          />
+        )}
       </div>
     </CommanderLayout>
   );

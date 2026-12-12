@@ -11,6 +11,7 @@ import {
   Check, Tablet, Copy, ExternalLink, Download, ShieldCheck, RefreshCw, Loader2,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 import { busEmit } from '../../src/engine/EventBus';
 import {
   PLATFORMS, RELEASES_PAGE_URL, platformFromUserAgent, isMobileUserAgent,
@@ -241,14 +242,15 @@ export default function DownloadsPage() {
                   The Latest Release Could Not Be Loaded. Every Installer Is Also On The Releases Page.
                 </p>
                 <div className="flex flex-col sm:flex-row gap-3 justify-center">
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant="primary"
+                    size="lg"
                     onClick={load}
-                    className="min-h-[48px] px-6 py-3 rounded-xl bg-[#0C55C0] text-white font-bold flex items-center justify-center gap-2"
+                    className="min-h-[48px] px-6 py-3 font-bold flex items-center justify-center gap-2"
                   >
                     <RefreshCw className="w-4 h-4" aria-hidden="true" />
                     Try Again
-                  </button>
+                  </SatinButton>
                   <a
                     href={RELEASES_PAGE_URL}
                     target="_blank"
@@ -353,14 +355,15 @@ export default function DownloadsPage() {
                         <div className={styles.foldBody}>
                           <div className={styles.altRow}>
                             <code className={styles.mono}>SHA-256: {String(primary.sha256)}</code>
-                            <button
-                              type="button"
+                            <SatinButton
+                              variant="secondary"
+                              size="sm"
                               onClick={() => copyText('sha', String(primary.sha256))}
-                              className="min-h-[40px] px-3 py-1.5 rounded-lg bg-[#132A42] text-white text-xs font-semibold flex items-center gap-1 shrink-0"
+                              className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1 shrink-0"
                             >
                               {copiedId === 'sha' ? <Check className="w-3.5 h-3.5 text-[#5AA9FF]" /> : <Copy className="w-3.5 h-3.5" />}
                               {copiedId === 'sha' ? 'Copied' : 'Copy Checksum'}
-                            </button>
+                            </SatinButton>
                           </div>
                         </div>
                       </details>
@@ -392,14 +395,15 @@ export default function DownloadsPage() {
                       </p>
                       <div className={styles.altRow}>
                         <code className={styles.mono}>{MAC_XATTR_CMD}</code>
-                        <button
-                          type="button"
+                        <SatinButton
+                          variant="secondary"
+                          size="sm"
                           onClick={() => copyText('mac-cmd', MAC_XATTR_CMD)}
-                          className="min-h-[40px] px-3 py-1.5 rounded-lg bg-[#132A42] text-white text-xs font-semibold flex items-center gap-1 shrink-0"
+                          className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1 shrink-0"
                         >
                           {copiedId === 'mac-cmd' ? <Check className="w-3.5 h-3.5 text-[#5AA9FF]" /> : <Copy className="w-3.5 h-3.5" />}
                           {copiedId === 'mac-cmd' ? 'Copied' : 'Copy Command'}
-                        </button>
+                        </SatinButton>
                       </div>
                     </div>
                   </details>
@@ -457,18 +461,19 @@ export default function DownloadsPage() {
                     <p className={styles.stationDesc}>{station.desc}</p>
                   </div>
                   <div className={styles.stationActions}>
-                    <button
-                      type="button"
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
                       onClick={() => {
                         const origin = typeof window !== 'undefined' ? window.location.origin : 'https://commander.smarter.poker';
                         copyText(station.path, `${origin}${station.path}`);
                       }}
                       aria-label={copiedId === station.path ? `Copied ${station.label} URL` : `Copy URL For ${station.label}`}
-                      className="min-h-[44px] px-2.5 py-1.5 rounded-lg bg-[#132A42] text-sm font-semibold text-[#F2F7FF] flex items-center justify-center gap-1.5"
+                      className="min-h-[44px] px-2.5 text-sm font-semibold flex items-center justify-center gap-1.5"
                     >
                       {copiedId === station.path ? <Check className="w-4 h-4 text-[#5AA9FF]" /> : <Copy className="w-4 h-4" />}
                       {copiedId === station.path ? 'Copied' : 'Copy URL'}
-                    </button>
+                    </SatinButton>
                     <Link
                       href={station.path}
                       aria-label={`Open ${station.label}`}

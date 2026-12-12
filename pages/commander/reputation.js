@@ -15,6 +15,7 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton } from '../../src/components/commander/shared/Satin';
 import { busEmit } from '../../src/engine/EventBus';
 import { broadcastChange, useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -299,15 +300,16 @@ function ReviewDialog({ venueId, lockedPlayer, onClose, onSaved }) {
           <h2 id="reputation-dialog-title" className={styles.dialogTitle}>
             {lockedPlayer ? `Add Review For ${name}` : 'New Player Review'}
           </h2>
-          <button
-            type="button"
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={onClose}
             disabled={submitting}
-            className="w-11 h-11 shrink-0 rounded-lg bg-[#132A42] flex items-center justify-center text-[#BDD0E2]"
+            className="w-11 h-11 min-w-[44px] min-h-[44px] p-0 shrink-0 flex items-center justify-center text-[#BDD0E2]"
             aria-label="Close Review"
           >
             <X className="w-5 h-5" />
-          </button>
+          </SatinButton>
         </div>
 
         {!lockedPlayer && (
@@ -321,13 +323,14 @@ function ReviewDialog({ venueId, lockedPlayer, onClose, onSaved }) {
                     {member.member_number ? `Member #${member.member_number}` : 'Club Member'}
                   </p>
                 </div>
-                <button
-                  type="button"
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
                   onClick={() => setMember(null)}
-                  className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] text-sm font-semibold text-[#F2F7FF]"
+                  className="min-h-[44px] px-3.5 text-sm font-semibold"
                 >
                   Change
-                </button>
+                </SatinButton>
               </div>
             ) : (
               <>
@@ -359,11 +362,11 @@ function ReviewDialog({ venueId, lockedPlayer, onClose, onSaved }) {
                     </p>
                   ) : (
                     results.map((m) => (
-                      <button
+                      <SatinButton
                         key={m.id}
-                        type="button"
+                        variant="card"
                         onClick={() => setMember(m)}
-                        className={`rounded-lg bg-[#132A42] ${styles.result}`}
+                        className={styles.result}
                       >
                         <span className="min-w-0">
                           <span className="block text-sm font-semibold text-white truncate">{memberDisplayName(m)}</span>
@@ -373,7 +376,7 @@ function ReviewDialog({ venueId, lockedPlayer, onClose, onSaved }) {
                           </span>
                         </span>
                         <span className="text-xs font-bold text-[#86DAFF] shrink-0">Select</span>
-                      </button>
+                      </SatinButton>
                     ))
                   )}
                 </div>
@@ -434,22 +437,25 @@ function ReviewDialog({ venueId, lockedPlayer, onClose, onSaved }) {
         {error && <p className={styles.alert} role="alert">{error}</p>}
 
         <div className={styles.actions}>
-          <button
-            type="button"
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={onClose}
             disabled={submitting}
-            className="min-h-[44px] px-4 rounded-lg bg-[#132A42] text-[#F2F7FF] text-sm font-semibold"
+            className="min-h-[44px] px-4 text-sm font-semibold"
           >
             Cancel
-          </button>
-          <button
+          </SatinButton>
+          <SatinButton
             type="submit"
+            variant="primary"
+            size="sm"
             disabled={!member || rated === 0 || submitting}
-            className="min-h-[44px] px-5 rounded-lg bg-[#0C55C0] text-white text-sm font-bold inline-flex items-center gap-2"
+            className="min-h-[44px] px-5 text-sm font-bold inline-flex items-center gap-2"
           >
             {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
             Save Review
-          </button>
+          </SatinButton>
         </div>
       </form>
     </div>
@@ -625,23 +631,25 @@ export default function PlayerReputation() {
           status={loadError ? 'Reputation Unavailable' : pending ? 'Loading Reputation...' : `${kpis.totalPlayers} Reviewed ${kpis.totalPlayers === 1 ? 'Player' : 'Players'}`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
-          <button
-            type="button"
+          <SatinButton
+            variant="primary"
+            size="sm"
             onClick={() => setDialog({ lockedPlayer: null })}
             disabled={Boolean(loadError)}
-            className="min-h-[44px] px-4 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold inline-flex items-center gap-1.5"
+            className="min-h-[44px] px-4 text-sm font-semibold inline-flex items-center gap-1.5"
           >
             <Plus className="w-4 h-4" />
             New Review
-          </button>
-          <button
-            type="button"
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={() => fetchScores()}
-            className="w-11 h-11 rounded-xl bg-[#132A42] border border-[#445E77] flex items-center justify-center"
+            className="w-11 h-11 min-w-[44px] min-h-[44px] p-0 flex items-center justify-center"
             aria-label="Refresh Reputation"
           >
             <RefreshCw className={`w-5 h-5 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
-          </button>
+          </SatinButton>
         </PageBar>
 
         <div className={styles.wrap}>
@@ -668,14 +676,15 @@ export default function PlayerReputation() {
                   </li>
                 ))}
               </ol>
-              <button
-                type="button"
+              <SatinButton
+                variant="primary"
+                size="lg"
                 onClick={() => setDialog({ lockedPlayer: null })}
-                className="min-h-[48px] px-6 rounded-xl bg-[#0C55C0] text-white text-base font-bold inline-flex items-center gap-2"
+                className="min-h-[48px] px-6 text-base font-bold inline-flex items-center gap-2"
               >
                 <Plus className="w-5 h-5" />
                 Log First Player Review
-              </button>
+              </SatinButton>
             </section>
           ) : (
             <>
@@ -752,13 +761,14 @@ export default function PlayerReputation() {
                 <div className="cmd-panel p-8 text-center space-y-3">
                   <p className="text-lg font-bold text-white">No Matching Players</p>
                   <p className="text-sm text-[#BDD0E2]">No Reviewed Player Matches This Search Or Filter.</p>
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
                     onClick={() => { setSearchQuery(''); setContextFilter('all'); }}
-                    className="min-h-[44px] px-5 rounded-lg bg-[#132A42] text-[#F2F7FF] text-sm font-semibold"
+                    className="min-h-[44px] px-5 text-sm font-semibold"
                   >
                     Clear Search And Filters
-                  </button>
+                  </SatinButton>
                 </div>
               ) : (
                 <ul className="space-y-3" aria-label="Reviewed Players">
@@ -833,13 +843,14 @@ export default function PlayerReputation() {
                               ) : revErr ? (
                                 <div className="flex flex-wrap items-center gap-3" role="alert">
                                   <span className={styles.alert}>{revErr}</span>
-                                  <button
-                                    type="button"
+                                  <SatinButton
+                                    variant="secondary"
+                                    size="sm"
                                     onClick={() => fetchReviews(pid)}
-                                    className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] text-sm font-semibold text-[#F2F7FF]"
+                                    className="min-h-[44px] px-3.5 text-sm font-semibold"
                                   >
                                     Try Again
-                                  </button>
+                                  </SatinButton>
                                 </div>
                               ) : reviews.length === 0 ? (
                                 <p className="text-sm text-[#9FB3C8]">No Reviews To Show.</p>
@@ -860,13 +871,14 @@ export default function PlayerReputation() {
                                     </div>
                                   ))}
                                   {reviews.length > HISTORY_PREVIEW && (
-                                    <button
-                                      type="button"
+                                    <SatinButton
+                                      variant="secondary"
+                                      size="sm"
                                       onClick={() => setShowAllFor(showAllFor === pid ? null : pid)}
-                                      className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] text-sm font-semibold text-[#F2F7FF]"
+                                      className="min-h-[44px] px-3.5 text-sm font-semibold"
                                     >
                                       {showAllFor === pid ? 'Show Fewer' : `Show All ${reviews.length} Reviews`}
-                                    </button>
+                                    </SatinButton>
                                   )}
                                   {reviewCount > reviews.length && showAllFor === pid && (
                                     <p className={styles.note}>Showing The {reviews.length} Most Recent Of {reviewCount} Reviews.</p>
@@ -876,14 +888,14 @@ export default function PlayerReputation() {
                             </div>
 
                             {rosterId ? (
-                              <button
-                                type="button"
+                              <SatinButton
+                                variant="primary"
                                 onClick={() => setDialog({ lockedPlayer: { id: rosterId, name: s.player_name, member_number: s.member_number } })}
-                                className="w-full min-h-[46px] rounded-lg bg-[#0C55C0] text-white text-sm font-bold inline-flex items-center justify-center gap-2"
+                                className="w-full min-h-[46px] text-sm font-bold inline-flex items-center justify-center gap-2"
                               >
                                 <Plus className="w-4 h-4" />
                                 Add Review
-                              </button>
+                              </SatinButton>
                             ) : (
                               <p className={styles.note}>This Player Is No Longer On Your Member Roster, So New Reviews Cannot Be Added.</p>
                             )}

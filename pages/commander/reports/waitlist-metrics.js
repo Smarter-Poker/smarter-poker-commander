@@ -6,6 +6,7 @@
  */
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
 import { useState, useEffect, useCallback, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
@@ -14,6 +15,7 @@ import {
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
@@ -23,8 +25,13 @@ import { addDaysToKey, isDateKey } from '../../../src/lib/commander/businessDate
 import useVenueTimeZone, { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
 import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
 import ReportFreshnessBar from '../../../src/components/commander/reports/ReportFreshnessBar';
-import KpiDrillDownDialog from '../../../src/components/commander/reports/KpiDrillDownDialog';
 import ReportPresetsBar from '../../../src/components/commander/reports/ReportPresetsBar';
+import ReportEmptyState from '../../../src/components/commander/reports/ReportEmptyState';
+
+const KpiDrillDownDialog = dynamic(
+  () => import('../../../src/components/commander/reports/KpiDrillDownDialog'),
+  { ssr: false }
+);
 
 const RANGES = [
   { value: 'today', label: 'Today' },
@@ -252,7 +259,7 @@ export default function WaitlistMetrics() {
         description="Club Commander Waitlist Conversion, Abandonment, And 24-Hour Demand Metrics."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
+      <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Waitlist Metrics"
           summary="Track Wait Times, Conversion, And Demand By Signup Date. Entries Removed From Storage Are Excluded."
@@ -262,30 +269,33 @@ export default function WaitlistMetrics() {
           <div className="flex items-center gap-2 ml-auto">
             {data && (
               <>
-                <button
-                  type="button"
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
                   onClick={handleExportCsv}
-                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
+                  className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                 >
-                  <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
-                </button>
-                <button
-                  type="button"
+                  <Download className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" /> CSV
+                </SatinButton>
+                <SatinButton
+                  variant="primary"
+                  size="sm"
                   onClick={handlePrint}
-                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold hover:bg-[#0A4AA8] flex items-center gap-1.5"
+                  className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                 >
-                  <Printer className="w-4 h-4" /> Print
-                </button>
+                  <Printer className="w-4 h-4" aria-hidden="true" /> Print
+                </SatinButton>
               </>
             )}
-            <button
-              type="button"
+            <SatinButton
+              variant="secondary"
+              size="sm"
               onClick={() => fetchData()}
-              className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#5A7590] flex items-center justify-center hover:bg-[#1B3753]"
+              className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
               aria-label="Refresh Waitlist Metrics"
             >
-              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
-            </button>
+              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            </SatinButton>
           </div>
         </PageBar>
 
@@ -293,16 +303,14 @@ export default function WaitlistMetrics() {
         <div className="px-4 py-3 space-y-2">
           <div className="flex gap-2 overflow-x-auto pb-1">
             {RANGES.map((r) => (
-              <button
-                type="button"
+              <SatinChip
                 key={r.value}
+                selected={range === r.value}
                 onClick={() => setRange(r.value)}
-                className={`flex-1 min-w-[76px] py-2.5 px-3 rounded-xl text-xs font-semibold whitespace-nowrap ${
-                  range === r.value ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
-                }`}
+                className="flex-1 justify-center min-w-[76px] min-h-[44px] py-2.5 px-3 text-xs font-semibold whitespace-nowrap"
               >
                 {r.label}
-              </button>
+              </SatinChip>
             ))}
           </div>
           {range === 'custom' && (
@@ -340,21 +348,33 @@ export default function WaitlistMetrics() {
         ) : loadError ? (
           <LoadError message={loadError} onRetry={() => fetchData()} />
         ) : asNumber(summary.total_entries) === 0 ? (
-          <div className="mx-4 cmd-panel p-10 text-center">
-            <p className="text-base font-semibold text-white">No Waitlist Entries For This Period</p>
-            <p className="text-xs text-[#BDD0E2] mt-1">Wait Times, Conversion, And Demand Appear Here Once Players Join The Waitlist.</p>
+          <div className="px-4 pb-8 space-y-3">
+            <ReportEmptyState
+              id="waitlist-metrics-empty"
+              icon={Clock}
+              title="No Waitlist Entries For This Period"
+              description="Wait Times, Conversion, And Demand Appear Here Once Players Join The Waitlist."
+              steps={[
+                'Add Walk-In Players Or Call-Ins At The Waitlist Desk.',
+                'Call And Seat Waiting Players To Measure Call-To-Seat Response And Conversion.',
+                'Display Your Lobby QR Code Or Kiosk To Track Self-Signup Channels.',
+              ]}
+              actionLabel="Open Waitlist Desk"
+              actionHref="/commander/waitlist/desk"
+            />
             {widerRanges.length > 0 && (
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                 <span className="text-xs text-[#93A9C0]">Look Further Back:</span>
                 {widerRanges.map((r) => (
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
                     key={r.value}
                     onClick={() => setRange(r.value)}
-                    className="cmd-btn-secondary min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold"
+                    className="min-h-[44px] px-4 py-2 text-xs font-semibold"
                   >
                     {r.label}
-                  </button>
+                  </SatinButton>
                 ))}
               </div>
             )}
@@ -504,17 +524,19 @@ export default function WaitlistMetrics() {
           </div>
         )}
 
-        <KpiDrillDownDialog
-          open={Boolean(drillDown)}
-          onClose={() => setDrillDown(null)}
-          title={drillDown?.title}
-          subtitle={drillDown?.subtitle}
-          value={drillDown?.value}
-          columns={drillDown?.columns}
-          rows={drillDown?.rows}
-          footnote={drillDown?.footnote}
-        />
-      </div>
+        {drillDown && (
+          <KpiDrillDownDialog
+            open={Boolean(drillDown)}
+            onClose={() => setDrillDown(null)}
+            title={drillDown?.title}
+            subtitle={drillDown?.subtitle}
+            value={drillDown?.value}
+            columns={drillDown?.columns}
+            rows={drillDown?.rows}
+            footnote={drillDown?.footnote}
+          />
+        )}
+      </main>
     </CommanderLayout>
   );
 }

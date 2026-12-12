@@ -21,6 +21,8 @@ import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAut
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import ReportEmptyState from '../../src/components/commander/reports/ReportEmptyState';
 import {
   apiData, asArray, asNumber, asObject, apiFailed, apiError, readJson
 } from '../../src/lib/commander/apiShape';
@@ -731,29 +733,31 @@ export default function ResponsibleGaming() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
+      <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Responsible Gaming"
           summary="Player Protection And Compliance. Verify Exclusion And Spending Limit Status Before Seating; Self-Excluded Players Must Not Be Allowed To Play."
           status={loading ? 'Syncing Registry...' : `${summary.active_exclusions} Active ${Number(summary.active_exclusions) === 1 ? 'Exclusion' : 'Exclusions'}`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
-          <button
-            type="button"
+          <SatinButton
+            variant="primary"
+            size="sm"
             onClick={() => setActiveTab('enroll')}
-            className="min-h-[44px] px-3.5 rounded-xl bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-sm font-semibold inline-flex items-center gap-1.5"
+            className="min-h-[44px] px-3.5 text-sm font-semibold inline-flex items-center gap-1.5"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-4 h-4" aria-hidden="true" />
             Enroll Exclusion Or Limit
-          </button>
-          <button
-            type="button"
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={() => { fetchRegistry(); fetchCoalitionAlerts(); }}
-            className="w-11 h-11 rounded-xl bg-[#132A42] border border-[#445E77] flex items-center justify-center active:bg-[#1B3753]"
+            className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
             aria-label="Refresh Registry"
           >
-            <RefreshCw className={`w-5 h-5 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
-          </button>
+            <RefreshCw className={`w-5 h-5 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          </SatinButton>
         </PageBar>
 
         <div className="max-w-5xl mx-auto px-4 py-4 space-y-4">
@@ -800,21 +804,17 @@ export default function ResponsibleGaming() {
                   const Icon = tab.icon;
                   const active = activeTab === tab.id;
                   return (
-                    <button
+                    <SatinButton
                       key={tab.id}
-                      type="button"
+                      variant={active ? 'primary' : 'secondary'}
                       role="tab"
                       aria-selected={active}
                       onClick={() => setActiveTab(tab.id)}
-                      className={`min-h-[44px] px-4 rounded-xl text-sm font-semibold inline-flex items-center gap-2 transition-colors ${
-                        active
-                          ? 'bg-[#0C55C0] text-white border border-[#1981EC]'
-                          : 'bg-[#0A1829] text-[#BDD0E2] border border-[#445E77] hover:bg-[#132A42]'
-                      }`}
+                      className="min-h-[44px] px-4 text-sm font-semibold inline-flex items-center gap-2"
                     >
-                      <Icon className="w-4 h-4" />
+                      <Icon className="w-4 h-4" aria-hidden="true" />
                       {tab.label}
-                    </button>
+                    </SatinButton>
                   );
                 })}
               </div>
@@ -836,26 +836,27 @@ export default function ResponsibleGaming() {
                           aria-label="Search Player For Exclusion Check"
                         />
                         {searchQuery && (
-                          <button
-                            type="button"
+                          <SatinButton
+                            variant="ghost"
+                            size="sm"
                             onClick={() => { setSearchQuery(''); setSearchResult(null); }}
-                            className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-[#BDD0E2] hover:bg-[#1B3753]"
+                            className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] p-1 flex items-center justify-center"
                             aria-label="Clear Search"
                           >
-                            <X className="w-4 h-4" />
-                          </button>
+                            <X className="w-4 h-4" aria-hidden="true" />
+                          </SatinButton>
                         )}
                       </div>
-                      <button
-                        type="button"
+                      <SatinButton
+                        variant="primary"
                         onClick={() => executeSearch(searchQuery)}
                         disabled={searching || !searchQuery.trim()}
-                        className="min-h-[44px] px-4 py-3 rounded-xl bg-[#0C55C0] text-white font-semibold flex items-center gap-1.5 active:bg-[#0A4AA8] disabled:opacity-50"
+                        className="min-h-[44px] px-4 py-3 font-semibold flex items-center gap-1.5"
                         aria-label="Run Compliance Check"
                       >
-                        {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+                        {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" aria-hidden="true" />}
                         <span>Check</span>
-                      </button>
+                      </SatinButton>
                     </div>
 
                     {/* Search Results */}
@@ -867,7 +868,7 @@ export default function ResponsibleGaming() {
                             className="rounded-xl p-4 bg-[#EF4444]/15 border border-[#EF4444]/50 flex items-center justify-between gap-3"
                           >
                             <div className="flex items-start gap-3">
-                              <ShieldAlert className="w-6 h-6 text-[#EF4444] shrink-0 mt-0.5" />
+                              <ShieldAlert className="w-6 h-6 text-[#EF4444] shrink-0 mt-0.5" aria-hidden="true" />
                               <div>
                                 <p className="text-sm font-bold text-[#EF4444]">
                                   Check Failed - Verify Manually Before Seating
@@ -877,14 +878,15 @@ export default function ResponsibleGaming() {
                                 </p>
                               </div>
                             </div>
-                            <button
-                              type="button"
+                            <SatinButton
+                              variant="danger"
+                              size="sm"
                               onClick={() => executeSearch(searchResult.query)}
-                              className="min-h-[40px] px-3 rounded-lg bg-[#EF4444] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                              className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
                             >
-                              <RotateCcw className="w-3.5 h-3.5" />
+                              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                               Retry
-                            </button>
+                            </SatinButton>
                           </div>
                         ) : !searchResult.found ? (
                           <div className="py-5 text-center text-[#9FB3C8] text-sm">
@@ -985,29 +987,31 @@ export default function ResponsibleGaming() {
 
                                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                                   {isFailed && (
-                                    <button
-                                      type="button"
+                                    <SatinButton
+                                      variant="danger"
+                                      size="sm"
                                       onClick={() => retrySingleCheck(i)}
-                                      className="min-h-[38px] px-3 rounded-lg bg-[#EF4444] text-white text-xs font-semibold inline-flex items-center gap-1"
+                                      className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1"
                                     >
-                                      <RotateCcw className="w-3.5 h-3.5" />
+                                      <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                                       Retry
-                                    </button>
+                                    </SatinButton>
                                   )}
-                                  <button
-                                    type="button"
+                                  <SatinButton
+                                    variant="secondary"
+                                    size="sm"
                                     onClick={() => openEnrollForPlayer(p)}
-                                    className="min-h-[38px] px-3 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#86DAFF] text-xs font-semibold hover:bg-[#1B3753]"
+                                    className="min-h-[44px] px-3 text-xs font-semibold"
                                   >
                                     Manage RG
-                                  </button>
+                                  </SatinButton>
                                   {p.id && (
                                     <Link
                                       href={`/commander/members/${p.id}`}
-                                      className="min-h-[38px] px-3 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-semibold inline-flex items-center gap-1 hover:bg-[#1B3753]"
+                                      className="min-h-[44px] px-3 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-semibold inline-flex items-center gap-1 hover:bg-[#1B3753]"
                                     >
                                       Profile
-                                      <ExternalLink className="w-3.5 h-3.5" />
+                                      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                                     </Link>
                                   )}
                                 </div>
@@ -1018,6 +1022,26 @@ export default function ResponsibleGaming() {
                       </div>
                     )}
                   </div>
+
+                  {!loading && summary.total_members === 0 && exclusions.length === 0 && !searchResult && (
+                    <ReportEmptyState
+                      id="responsible-gaming-empty"
+                      icon={Shield}
+                      headingAs="h3"
+                      compact
+                      title="Compliance Registry Ready"
+                      description="No Exclusions Or Members Are On File Yet. Verify Any Player Before Seating Or Enroll Self-Exclusions And Spending Limits Anytime."
+                      steps={[
+                        'Register Players In The Member Directory To Enable Instant Exclusion Lookups.',
+                        'Use Status Check Above Before Seating Walk-In Or Returning Players.',
+                        'Enroll Self-Exclusions, Venue Bans, Or Spending Caps Under Enroll & Limits.',
+                      ]}
+                      actionLabel="Enroll Exclusion Or Limit"
+                      onAction={() => setActiveTab('enroll')}
+                      secondaryActionLabel="Open Member Directory"
+                      secondaryActionHref="/commander/members"
+                    />
+                  )}
 
                   {/* Staff Guidelines & Resources */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1064,40 +1088,37 @@ export default function ResponsibleGaming() {
                         { id: 'lifted', label: `Lifted (${summary.lifted_count})` },
                         { id: 'all', label: `All (${exclusions.length})` }
                       ].map((f) => (
-                        <button
+                        <SatinChip
                           key={f.id}
-                          type="button"
+                          selected={registryFilter === f.id}
                           onClick={() => setRegistryFilter(f.id)}
-                          className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold border transition-colors ${
-                            registryFilter === f.id
-                              ? 'bg-[#0C55C0] border-[#1981EC] text-white'
-                              : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:bg-[#1B3753]'
-                          }`}
+                          className="min-h-[44px] px-3.5 text-xs font-semibold"
                         >
                           {f.label}
-                        </button>
+                        </SatinChip>
                       ))}
                     </div>
 
                     <div className="relative sm:w-64">
-                      <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
                       <input
                         type="text"
                         value={registrySearch}
                         onChange={(e) => setRegistrySearch(e.target.value)}
                         placeholder="Filter Registry..."
                         aria-label="Filter Exclusions Registry"
-                        className="w-full pl-9 pr-8 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#9FB3C8] focus:border-[#1981EC] focus:outline-none"
+                        className="w-full pl-9 pr-10 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#9FB3C8] focus:border-[#1981EC] focus:outline-none"
                       />
                       {registrySearch && (
-                        <button
-                          type="button"
+                        <SatinButton
+                          variant="ghost"
+                          size="sm"
                           onClick={() => setRegistrySearch('')}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[#BDD0E2]"
+                          className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] p-1 flex items-center justify-center"
                           aria-label="Clear Registry Filter"
                         >
-                          <X className="w-4 h-4" />
-                        </button>
+                          <X className="w-4 h-4" aria-hidden="true" />
+                        </SatinButton>
                       )}
                     </div>
                   </div>
@@ -1108,13 +1129,16 @@ export default function ResponsibleGaming() {
                       <span className="text-sm">Loading Exclusions Registry...</span>
                     </div>
                   ) : filteredRegistry.length === 0 ? (
-                    <div className="py-12 text-center space-y-2">
-                      <Shield className="w-10 h-10 text-[#445E77] mx-auto" />
-                      <p className="text-sm text-[#BDD0E2] font-medium">No Matching Exclusion Records Found</p>
-                      <p className="text-xs text-[#9FB3C8]">
-                        Use Enroll &amp; Limits To Record A Self-Exclusion, Cooling-Off Period, Or Venue Ban.
-                      </p>
-                    </div>
+                    <ReportEmptyState
+                      id="responsible-gaming-registry-empty"
+                      icon={Shield}
+                      headingAs="h3"
+                      compact
+                      title="No Matching Exclusion Records Found"
+                      description="Use Enroll & Limits To Record A Self-Exclusion, Cooling-Off Period, Or Venue Ban."
+                      actionLabel="Enroll Exclusion Or Limit"
+                      onAction={() => setActiveTab('enroll')}
+                    />
                   ) : (
                     <div className="space-y-2.5">
                       {filteredRegistry.map((item) => {
@@ -1168,24 +1192,26 @@ export default function ResponsibleGaming() {
                                 ) : isManager ? (
                                   <>
                                     {item.source !== 'member_ban' && (
-                                      <button
-                                        type="button"
+                                      <SatinButton
+                                        variant="secondary"
+                                        size="sm"
                                         disabled={mutatingId === item.id}
                                         onClick={() => { setExtendTarget(item); setExtendDays(30); }}
-                                        className="min-h-[40px] px-3 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#86DAFF] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#1B3753] disabled:opacity-50"
+                                        className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
                                       >
-                                        <CalendarClock className="w-3.5 h-3.5" />
+                                        <CalendarClock className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
                                         Extend
-                                      </button>
+                                      </SatinButton>
                                     )}
-                                    <button
-                                      type="button"
+                                    <SatinButton
+                                      variant="danger"
+                                      size="sm"
                                       disabled={mutatingId === item.id}
                                       onClick={() => setLiftTarget(item)}
-                                      className="min-h-[40px] px-3 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444] text-xs font-semibold hover:bg-[#EF4444]/25 disabled:opacity-50"
+                                      className="min-h-[44px] px-3 text-xs font-semibold"
                                     >
                                       Lift Exclusion
-                                    </button>
+                                    </SatinButton>
                                   </>
                                 ) : (
                                   <span className="text-xs text-[#9FB3C8] italic">Manager Required To Modify</span>
@@ -1217,14 +1243,15 @@ export default function ResponsibleGaming() {
                         className="w-full pl-10 pr-10 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#9FB3C8] focus:border-[#1981EC] focus:outline-none"
                       />
                       {enrollQuery && (
-                        <button
-                          type="button"
+                        <SatinButton
+                          variant="ghost"
+                          size="sm"
                           onClick={() => setEnrollQuery('')}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#BDD0E2]"
+                          className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] p-1 flex items-center justify-center"
                           aria-label="Clear Member Search"
                         >
-                          <X className="w-4 h-4" />
-                        </button>
+                          <X className="w-4 h-4" aria-hidden="true" />
+                        </SatinButton>
                       )}
                     </div>
 
@@ -1237,13 +1264,14 @@ export default function ResponsibleGaming() {
                             {selectedMember.phone ? ` • ${selectedMember.phone}` : ''}
                           </p>
                         </div>
-                        <button
-                          type="button"
+                        <SatinButton
+                          variant="secondary"
+                          size="sm"
                           onClick={() => setSelectedMember(null)}
-                          className="min-h-[38px] px-3 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#BDD0E2]"
+                          className="min-h-[44px] px-3 text-xs font-semibold"
                         >
                           Change Member
-                        </button>
+                        </SatinButton>
                       </div>
                     ) : (
                       <div className="space-y-1.5 max-h-56 overflow-y-auto">
@@ -1258,11 +1286,11 @@ export default function ResponsibleGaming() {
                           </p>
                         ) : (
                           enrollMatches.map((m) => (
-                            <button
+                            <SatinButton
                               key={m.id}
-                              type="button"
+                              variant="card"
                               onClick={() => selectMemberForEnrollment(m)}
-                              className="w-full text-left p-3 rounded-xl bg-[#0F2236] hover:bg-[#132A42] border border-[#445E77]/70 flex items-center justify-between gap-2 transition-colors"
+                              className="w-full text-left p-3 flex items-center justify-between gap-2"
                             >
                               <div>
                                 <p className="text-sm font-semibold text-white">{memberDisplayName(m)}</p>
@@ -1272,7 +1300,7 @@ export default function ResponsibleGaming() {
                                 </p>
                               </div>
                               <span className="text-xs font-semibold text-[#86DAFF]">Select</span>
-                            </button>
+                            </SatinButton>
                           ))
                         )}
                       </div>
@@ -1323,25 +1351,24 @@ export default function ResponsibleGaming() {
                           <label className="block text-xs font-semibold text-[#BDD0E2] mb-1.5">Duration</label>
                           <div className="grid grid-cols-3 gap-2">
                             {DURATION_PRESETS.map((preset) => (
-                              <button
+                              <SatinButton
                                 key={preset.label}
-                                type="button"
+                                variant={exclusionForm.duration_days === preset.days ? 'danger' : 'secondary'}
+                                size="sm"
+                                pressed={exclusionForm.duration_days === preset.days}
                                 onClick={() => setExclusionForm((f) => ({ ...f, duration_days: preset.days }))}
-                                className={`min-h-[40px] px-2.5 rounded-xl text-xs font-semibold border transition-colors ${
-                                  exclusionForm.duration_days === preset.days
-                                    ? 'bg-[#EF4444]/20 border-[#EF4444] text-white'
-                                    : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:bg-[#1B3753]'
-                                }`}
+                                className="min-h-[44px] px-2.5 text-xs font-semibold"
                               >
                                 {preset.label}
-                              </button>
+                              </SatinButton>
                             ))}
                           </div>
                         </div>
 
                         <div>
-                          <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Reason Or Compliance Notes</label>
+                          <label htmlFor="rg-exclusion-reason" className="block text-xs font-semibold text-[#BDD0E2] mb-1">Reason Or Compliance Notes</label>
                           <textarea
+                            id="rg-exclusion-reason"
                             rows={2}
                             value={exclusionForm.reason}
                             onChange={(e) => setExclusionForm((f) => ({ ...f, reason: e.target.value }))}
@@ -1350,14 +1377,15 @@ export default function ResponsibleGaming() {
                           />
                         </div>
 
-                        <button
+                        <SatinButton
+                          variant="danger"
                           type="submit"
                           disabled={submittingExclusion}
-                          className="w-full min-h-[44px] rounded-xl bg-[#EF4444] hover:bg-[#DC2626] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+                          className="w-full min-h-[44px] text-sm font-bold flex items-center justify-center gap-2"
                         >
-                          {submittingExclusion ? <Loader2 className="w-4 h-4 animate-spin" /> : <Ban className="w-4 h-4" />}
+                          {submittingExclusion ? <Loader2 className="w-4 h-4 animate-spin" /> : <Ban className="w-4 h-4" aria-hidden="true" />}
                           Confirm Exclusion Enrollment
-                        </button>
+                        </SatinButton>
                       </form>
 
                       {/* Spending & Time Limits Form */}
@@ -1410,14 +1438,15 @@ export default function ResponsibleGaming() {
                           Enforce Active Spending &amp; Time Limits For This Player
                         </label>
 
-                        <button
+                        <SatinButton
+                          variant="primary"
                           type="submit"
                           disabled={savingLimits || limitsLoading || Boolean(limitsLoadError)}
-                          className="w-full min-h-[44px] rounded-xl bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+                          className="w-full min-h-[44px] text-sm font-bold flex items-center justify-center gap-2"
                         >
-                          {savingLimits ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                          {savingLimits ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" aria-hidden="true" />}
                           Save Player Limits
-                        </button>
+                        </SatinButton>
                       </form>
                     </div>
                   )}
@@ -1454,21 +1483,18 @@ export default function ResponsibleGaming() {
                     </div>
                   </div>
 
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant={coalitionOptedIn ? 'secondary' : 'primary'}
+                    size="sm"
                     role="switch"
                     aria-checked={coalitionOptedIn}
                     disabled={coalitionToggling}
                     onClick={handleToggleCoalitionOptIn}
-                    className={`min-h-[40px] px-4 rounded-xl text-xs font-bold border inline-flex items-center gap-2 transition-colors disabled:opacity-50 ${
-                      coalitionOptedIn
-                        ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/50 text-[#5AA9FF] hover:bg-[#5AA9FF]/25'
-                        : 'bg-[#1981EC] border-[#5AA9FF] text-white hover:bg-[#1981EC]/90'
-                    }`}
+                    className="min-h-[44px] px-4 text-xs font-bold inline-flex items-center gap-2"
                   >
                     {coalitionToggling && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                     {coalitionOptedIn ? 'Disable Coalition Opt-In' : 'Enable Coalition Opt-In'}
-                  </button>
+                  </SatinButton>
                 </div>
 
                 <div className="p-4 space-y-4">
@@ -1503,18 +1529,14 @@ export default function ResponsibleGaming() {
                           <label className="block text-xs font-semibold text-[#A9BDD1] mb-1.5">Alert Category</label>
                           <div className="flex flex-wrap gap-1.5">
                             {COALITION_CATEGORY_OPTIONS.map((cat) => (
-                              <button
+                              <SatinChip
                                 key={cat.value}
-                                type="button"
+                                selected={coalitionForm.category === cat.value}
                                 onClick={() => setCoalitionForm((f) => ({ ...f, category: cat.value }))}
-                                className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold border transition-colors ${
-                                  coalitionForm.category === cat.value
-                                    ? 'bg-[#1981EC] border-[#5AA9FF] text-white'
-                                    : 'bg-[#132240] border-[#445E77] text-[#A9BDD1] hover:text-white'
-                                }`}
+                                className="min-h-[44px] px-3 text-xs font-semibold"
                               >
                                 {cat.label}
-                              </button>
+                              </SatinChip>
                             ))}
                           </div>
                         </div>
@@ -1523,28 +1545,25 @@ export default function ResponsibleGaming() {
                           <label className="block text-xs font-semibold text-[#A9BDD1] mb-1.5">Severity Level</label>
                           <div className="grid grid-cols-4 gap-1.5">
                             {COALITION_SEVERITY_OPTIONS.map((sev) => (
-                              <button
+                              <SatinChip
                                 key={sev.value}
-                                type="button"
+                                selected={coalitionForm.severity === sev.value}
+                                tone={sev.value === 'critical' ? 'danger' : 'default'}
                                 onClick={() => setCoalitionForm((f) => ({ ...f, severity: sev.value }))}
-                                className="min-h-[34px] px-2 rounded-lg text-xs font-bold border transition-colors"
-                                style={
-                                  coalitionForm.severity === sev.value
-                                    ? { background: sev.bg, borderColor: sev.color, color: sev.color }
-                                    : { background: '#132240', borderColor: '#445E77', color: '#A9BDD1' }
-                                }
+                                className="min-h-[44px] justify-center px-2 text-xs font-bold"
                               >
                                 {sev.label}
-                              </button>
+                              </SatinChip>
                             ))}
                           </div>
                         </div>
 
                         <div>
-                          <label className="block text-xs font-semibold text-[#A9BDD1] mb-1">
+                          <label htmlFor="rg-coalition-summary" className="block text-xs font-semibold text-[#A9BDD1] mb-1">
                             Incident Summary (Non-PII Descriptor)
                           </label>
                           <textarea
+                            id="rg-coalition-summary"
                             rows={2}
                             value={coalitionForm.summary}
                             onChange={(e) => setCoalitionForm((f) => ({ ...f, summary: e.target.value }))}
@@ -1553,14 +1572,15 @@ export default function ResponsibleGaming() {
                           />
                         </div>
 
-                        <button
+                        <SatinButton
+                          variant="primary"
                           type="submit"
                           disabled={coalitionBroadcasting || coalitionForm.summary.trim().length < 5}
-                          className="w-full min-h-[42px] rounded-xl bg-[#1981EC] hover:bg-[#5AA9FF] text-white text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                          className="w-full min-h-[44px] text-xs font-bold inline-flex items-center justify-center gap-2"
                         >
-                          {coalitionBroadcasting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                          {coalitionBroadcasting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" aria-hidden="true" />}
                           Broadcast Coalition Alert
-                        </button>
+                        </SatinButton>
                       </form>
 
                       {/* Live Coalition Alert List */}
@@ -1636,51 +1656,50 @@ export default function ResponsibleGaming() {
             <div className="w-full max-w-md bg-[#0A1829] border border-[#445E77] rounded-2xl p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-base font-bold text-white">Extend Exclusion</h3>
-                <button
-                  type="button"
+                <SatinButton
+                  variant="ghost"
+                  size="sm"
                   onClick={() => setExtendTarget(null)}
-                  className="w-9 h-9 rounded-lg flex items-center justify-center text-[#BDD0E2] hover:bg-[#132A42]"
+                  className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
                   aria-label="Close Extend Dialog"
                 >
-                  <X className="w-5 h-5" />
-                </button>
+                  <X className="w-5 h-5" aria-hidden="true" />
+                </SatinButton>
               </div>
               <p className="text-sm text-[#BDD0E2]">
                 Select Additional Exclusion Duration For <span className="text-white font-semibold">{extendTarget.player_name}</span>.
               </p>
               <div className="grid grid-cols-2 gap-2">
                 {EXTEND_PRESETS.map((p) => (
-                  <button
+                  <SatinButton
                     key={p.label}
-                    type="button"
+                    variant={extendDays === p.days ? 'primary' : 'secondary'}
+                    size="sm"
+                    pressed={extendDays === p.days}
                     onClick={() => setExtendDays(p.days)}
-                    className={`min-h-[42px] px-3 rounded-xl text-xs font-semibold border ${
-                      extendDays === p.days
-                        ? 'bg-[#0C55C0] border-[#1981EC] text-white'
-                        : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
-                    }`}
+                    className="min-h-[44px] px-3 text-xs font-semibold"
                   >
                     {p.label}
-                  </button>
+                  </SatinButton>
                 ))}
               </div>
               <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
+                <SatinButton
+                  variant="secondary"
                   onClick={() => setExtendTarget(null)}
-                  className="min-h-[42px] px-4 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-semibold"
+                  className="min-h-[44px] px-4 text-sm font-semibold"
                 >
                   Cancel
-                </button>
-                <button
-                  type="button"
+                </SatinButton>
+                <SatinButton
+                  variant="primary"
                   disabled={mutatingId === extendTarget.id}
                   onClick={handleConfirmExtend}
-                  className="min-h-[42px] px-4 rounded-xl bg-[#0C55C0] text-white text-sm font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  className="min-h-[44px] px-4 text-sm font-bold inline-flex items-center gap-1.5"
                 >
                   {mutatingId === extendTarget.id && <Loader2 className="w-4 h-4 animate-spin" />}
                   Apply Extension
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>
@@ -1697,35 +1716,36 @@ export default function ResponsibleGaming() {
             <div className="w-full max-w-md bg-[#0A1829] border border-[#EF4444]/50 rounded-2xl p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-base font-bold text-white">Confirm Lift Exclusion</h3>
-                <button
-                  type="button"
+                <SatinButton
+                  variant="ghost"
+                  size="sm"
                   onClick={() => setLiftTarget(null)}
-                  className="w-9 h-9 rounded-lg flex items-center justify-center text-[#BDD0E2] hover:bg-[#132A42]"
+                  className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
                   aria-label="Close Lift Dialog"
                 >
-                  <X className="w-5 h-5" />
-                </button>
+                  <X className="w-5 h-5" aria-hidden="true" />
+                </SatinButton>
               </div>
               <p className="text-sm text-[#BDD0E2]">
                 Lift The Active Exclusion For <span className="text-white font-semibold">{liftTarget.player_name}</span>? Self-Exclusions Within The 7-Day Cooling-Off Period Cannot Be Lifted Early.
               </p>
               <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
+                <SatinButton
+                  variant="secondary"
                   onClick={() => setLiftTarget(null)}
-                  className="min-h-[42px] px-4 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-semibold"
+                  className="min-h-[44px] px-4 text-sm font-semibold"
                 >
                   Cancel
-                </button>
-                <button
-                  type="button"
+                </SatinButton>
+                <SatinButton
+                  variant="danger"
                   disabled={mutatingId === liftTarget.id}
                   onClick={handleConfirmLift}
-                  className="min-h-[42px] px-4 rounded-xl bg-[#EF4444] text-white text-sm font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  className="min-h-[44px] px-4 text-sm font-bold inline-flex items-center gap-1.5"
                 >
                   {mutatingId === liftTarget.id && <Loader2 className="w-4 h-4 animate-spin" />}
                   Confirm Lift
-                </button>
+                </SatinButton>
               </div>
             </div>
           </div>
@@ -1742,22 +1762,23 @@ export default function ResponsibleGaming() {
             }`}
           >
             {toast.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-[#5AA9FF] shrink-0" aria-hidden="true" />
             ) : (
-              <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" />
+              <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" aria-hidden="true" />
             )}
             <span className="flex-1">{toast.text}</span>
-            <button
-              type="button"
+            <SatinButton
+              variant="ghost"
+              size="sm"
               onClick={() => setToast(null)}
-              className="text-[#BDD0E2] hover:text-white"
+              className="min-h-[36px] min-w-[36px] p-1 flex items-center justify-center"
               aria-label="Dismiss Notification"
             >
-              <X className="w-4 h-4" />
-            </button>
+              <X className="w-4 h-4" aria-hidden="true" />
+            </SatinButton>
           </div>
         )}
-      </div>
+      </main>
     </CommanderLayout>
   );
 }

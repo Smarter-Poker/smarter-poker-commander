@@ -18,8 +18,8 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import ReportFreshnessBar from '../../src/components/commander/reports/ReportFreshnessBar';
-import KpiDrillDownDialog from '../../src/components/commander/reports/KpiDrillDownDialog';
 import ReportPresetsBar from '../../src/components/commander/reports/ReportPresetsBar';
+import ReportEmptyState from '../../src/components/commander/reports/ReportEmptyState';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -30,6 +30,10 @@ import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 
 const RoomEconomicsWinBackPanel = dynamic(
   () => import('../../src/components/commander/analytics/RoomEconomicsWinBackPanel'),
+  { ssr: false }
+);
+const KpiDrillDownDialog = dynamic(
+  () => import('../../src/components/commander/reports/KpiDrillDownDialog'),
   { ssr: false }
 );
 
@@ -58,21 +62,21 @@ const COME_BACK_AMOUNTS = [15, 25, 50];
 const RISK_STYLES = {
   high: {
     badgeBg: 'bg-[#EF4444]/15',
-    badgeText: 'text-[#EF4444]',
+    badgeTextClass: 'text-[#EF4444]',
     border: 'border-[#EF4444]/40',
     bar: '#EF4444',
     label: 'High Risk',
   },
   medium: {
     badgeBg: 'bg-[#22D3EE]/15',
-    badgeText: 'text-[#22D3EE]',
+    badgeTextClass: 'text-[#22D3EE]',
     border: 'border-[#22D3EE]/40',
     bar: '#22D3EE',
     label: 'Medium Risk',
   },
   low: {
     badgeBg: 'bg-[#5AA9FF]/15',
-    badgeText: 'text-[#5AA9FF]',
+    badgeTextClass: 'text-[#5AA9FF]',
     border: 'border-[#445E77]',
     bar: '#5AA9FF',
     label: 'Low Risk',
@@ -658,42 +662,42 @@ export default function ChurnPrediction() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
+      <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-sans">
         <PageBar
           title="Player Churn Prediction"
           summary="AI Analysis Of At-Risk Players. Each Player Gets A Risk Level From Their Recent Visit Pattern, With Direct Win-Back Outreach And Welcome-Back Comps."
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
-          <button
-            type="button"
+          <SatinButton
+            variant={showRoomEconomics ? 'primary' : 'secondary'}
+            size="sm"
+            pressed={showRoomEconomics}
             onClick={() => setShowRoomEconomics((prev) => !prev)}
-            className={`px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
-              showRoomEconomics
-                ? 'bg-[#0C55C0] border-[#1981EC] text-white'
-                : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF] hover:border-[#1981EC]'
-            }`}
+            className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
           >
-            <Gift className="w-4 h-4 text-[#86DAFF]" />
+            <Gift className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
             Room Economics &amp; VIP Win-Back
-          </button>
-          <button
-            type="button"
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={handleExportCSV}
             disabled={filtered.length === 0}
-            className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
+            className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
             aria-label="Export CSV"
           >
-            <Download className="w-4 h-4 text-[#86DAFF]" />
+            <Download className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
             CSV
-          </button>
-          <button
-            type="button"
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={() => fetchPredictions()}
-            className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#445E77] flex items-center justify-center"
+            className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
             aria-label="Refresh Predictions"
           >
-            <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
-          </button>
+            <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          </SatinButton>
         </PageBar>
 
         {toast && (
@@ -877,18 +881,15 @@ export default function ChurnPrediction() {
               { v: 'low', l: 'Low Risk' },
               { v: 'needs_outreach', l: 'Needs Outreach' },
             ].map(f => (
-              <button
+              <SatinChip
                 key={f.v}
-                type="button"
+                selected={filter === f.v}
+                tone={f.v === 'high' ? 'danger' : 'default'}
                 onClick={() => setFilter(f.v)}
-                className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap border ${
-                  filter === f.v
-                    ? 'bg-[#0C55C0] text-white border-[#1981EC]'
-                    : 'bg-[#0A1829] text-[#BDD0E2] border-[#445E77] hover:bg-[#132A42]'
-                }`}
+                className="min-h-[44px] px-3.5 py-2 text-xs font-semibold whitespace-nowrap"
               >
                 {f.l}
-              </button>
+              </SatinChip>
             ))}
           </div>
 
@@ -900,11 +901,31 @@ export default function ChurnPrediction() {
           ) : loadError ? (
             <LoadError message={loadError} onRetry={() => fetchPredictions()} />
           ) : filtered.length === 0 ? (
-            <div className="text-center py-14 px-4 bg-[#0A1829] border border-[#445E77] rounded-2xl text-sm text-[#BDD0E2]">
-              {predictions.length === 0
-                ? 'No Player Has Two Or More Sessions In The Last 12 Months Yet.'
-                : 'No Players Match The Search Or Filter.'}
-            </div>
+            predictions.length === 0 ? (
+              <ReportEmptyState
+                id="churn-prediction-empty"
+                icon={AlertTriangle}
+                title="No Player Has Two Or More Sessions In The Last 12 Months Yet."
+                description="Churn Risk Scoring Begins Automatically Once Club Members Record Multiple Visits So The Model Can Compare Each Regular's Cadence."
+                steps={[
+                  'Enroll Players In The Member Directory And Check Them In On Each Visit.',
+                  'Track Table Sessions Or Buy-Ins Over Time To Establish Visit Gaps.',
+                  'Return Here To Launch 1-Tap Win-Back Offers With 14-Day Return Attribution.',
+                ]}
+                actionLabel="Open Member Directory"
+                actionHref="/commander/members"
+              />
+            ) : (
+              <ReportEmptyState
+                id="churn-prediction-filtered-empty"
+                icon={Search}
+                compact
+                title="No Players Match The Search Or Filter."
+                description="Try Clearing Your Search Query Or Selecting All Players."
+                actionLabel="Clear Filters"
+                onAction={() => { setFilter('all'); setSearchQuery(''); }}
+              />
+            )
           ) : (
             <div className="space-y-2.5">
               {filtered.map(p => {
@@ -919,20 +940,20 @@ export default function ChurnPrediction() {
                     className={`bg-[#0A1829] rounded-xl border ${rc.border} overflow-hidden`}
                   >
                     <div className="p-3.5 flex flex-wrap sm:flex-nowrap items-center gap-3 hover:bg-[#132A42]/40 transition-colors">
-                      <button
-                        type="button"
+                      <SatinButton
+                        variant="ghost"
                         onClick={() => setExpandedId(isExpanded ? null : p.player_id)}
-                        className="w-full sm:w-auto sm:flex-1 min-w-0 flex items-center gap-3 text-left"
+                        className="w-full sm:w-auto sm:flex-1 min-w-0 flex items-center justify-start gap-3 text-left border-0"
                       >
                         <div className={`w-11 h-11 rounded-full ${rc.badgeBg} flex items-center justify-center shrink-0`}>
-                          <span className={`text-sm font-extrabold ${rc.badgeText}`}>{p.risk_score}</span>
+                          <span className={`text-sm font-extrabold ${rc.badgeTextClass}`}>{p.risk_score}</span>
                         </div>
                         <div className="flex-1 min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-bold text-sm text-white truncate">{p.player_name}</span>
                             {offerSentAmt !== undefined && (
                               <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] font-semibold">
-                                <CheckCircle2 className="w-3 h-3" />
+                                <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
                                 Offer Sent (${offerSentAmt})
                               </span>
                             )}
@@ -953,36 +974,34 @@ export default function ChurnPrediction() {
                             {p.membership_tier && <span className="text-[#86DAFF] capitalize">{p.membership_tier}</span>}
                           </div>
                         </div>
-                      </button>
+                      </SatinButton>
 
                       <div className="flex items-center gap-2 shrink-0 ml-auto">
                         {isAtRisk && (
-                          <button
-                            type="button"
+                          <SatinButton
+                            variant={offerSentAmt !== undefined ? 'secondary' : 'primary'}
+                            size="sm"
                             onClick={() => openComeBackDrawer(p)}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
-                              offerSentAmt !== undefined
-                                ? 'bg-[#5AA9FF]/15 border-[#5AA9FF]/40 text-[#5AA9FF]'
-                                : 'bg-[#0C55C0] hover:bg-[#1981EC] border-[#1981EC] text-[#F2F7FF]'
-                            }`}
+                            className="min-h-[44px] px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5"
                           >
-                            <Gift className="w-3.5 h-3.5" />
+                            <Gift className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>{offerSentAmt !== undefined ? 'Offer Sent' : 'Send Come-Back Offer'}</span>
-                          </button>
+                          </SatinButton>
                         )}
-                        <span className={`text-xs font-bold px-2.5 py-1 rounded-lg ${rc.badgeBg} ${rc.badgeText}`}>
+                        <span className={`text-xs font-bold px-2.5 py-1 rounded-lg ${rc.badgeBg} ${rc.badgeTextClass}`}>
                           {rc.label}
                         </span>
-                        <button
-                          type="button"
+                        <SatinButton
+                          variant="ghost"
+                          size="sm"
                           onClick={() => setExpandedId(isExpanded ? null : p.player_id)}
                           aria-label={isExpanded ? 'Collapse Player Details' : 'Expand Player Details'}
-                          className="p-1.5 rounded-lg hover:bg-[#132A42] text-[#BDD0E2]"
+                          className="min-h-[44px] min-w-[44px] p-1.5 flex items-center justify-center"
                         >
                           {isExpanded
-                            ? <ChevronUp className="w-4 h-4 shrink-0" />
-                            : <ChevronDown className="w-4 h-4 shrink-0" />}
-                        </button>
+                            ? <ChevronUp className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            : <ChevronDown className="w-4 h-4 shrink-0" aria-hidden="true" />}
+                        </SatinButton>
                       </div>
                     </div>
 
@@ -1046,46 +1065,51 @@ export default function ChurnPrediction() {
 
                         {/* Actionable Win-Back Bar */}
                         <div className="pt-2 border-t border-[#445E77]/50 flex flex-wrap gap-2">
-                          <button
-                            type="button"
+                          <SatinButton
+                            variant="primary"
+                            size="sm"
                             onClick={() => openComeBackDrawer(p)}
-                            className="px-3.5 py-2 rounded-lg bg-[#1981EC] hover:bg-[#0C55C0] text-white text-xs font-semibold flex items-center gap-1.5"
+                            className="min-h-[44px] px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
                           >
-                            <Gift className="w-3.5 h-3.5" />
+                            <Gift className="w-3.5 h-3.5" aria-hidden="true" />
                             Send Come-Back Offer
-                          </button>
-                          <button
-                            type="button"
+                          </SatinButton>
+                          <SatinButton
+                            variant="primary"
+                            size="sm"
                             onClick={() => openOutreachModal(p, 'message')}
-                            className="px-3.5 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-semibold flex items-center gap-1.5"
+                            className="min-h-[44px] px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
                           >
-                            <Send className="w-3.5 h-3.5" />
+                            <Send className="w-3.5 h-3.5" aria-hidden="true" />
                             Send Win-Back Message
-                          </button>
-                          <button
-                            type="button"
+                          </SatinButton>
+                          <SatinButton
+                            variant="secondary"
+                            size="sm"
                             onClick={() => openOutreachModal(p, 'comp')}
-                            className="px-3.5 py-2 rounded-lg bg-[#5AA9FF]/15 border border-[#5AA9FF]/40 text-[#5AA9FF] text-xs font-semibold flex items-center gap-1.5"
+                            className="min-h-[44px] px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
                           >
-                            <Gift className="w-3.5 h-3.5" />
+                            <Gift className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
                             Issue Welcome-Back Comp
-                          </button>
-                          <button
-                            type="button"
+                          </SatinButton>
+                          <SatinButton
+                            variant="secondary"
+                            size="sm"
                             onClick={() => handleMarkStatus(p, 'contacted')}
-                            className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5"
+                            className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                           >
-                            <CheckCircle2 className="w-3.5 h-3.5 text-[#5AA9FF]" />
+                            <CheckCircle2 className="w-3.5 h-3.5 text-[#5AA9FF]" aria-hidden="true" />
                             Mark Contacted
-                          </button>
-                          <button
-                            type="button"
+                          </SatinButton>
+                          <SatinButton
+                            variant="ghost"
+                            size="sm"
                             onClick={() => handleMarkStatus(p, 'snoozed')}
-                            className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
+                            className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
                           >
-                            <BellOff className="w-3.5 h-3.5" />
+                            <BellOff className="w-3.5 h-3.5" aria-hidden="true" />
                             Snooze
-                          </button>
+                          </SatinButton>
                           <SatinButton
                             variant="primary"
                             size="sm"
@@ -1188,38 +1212,39 @@ export default function ChurnPrediction() {
                     {outreachPlayer.player_name} • Risk Score {outreachPlayer.risk_score}
                   </p>
                 </div>
-                <button
-                  type="button"
+                <SatinButton
+                  variant="ghost"
+                  size="sm"
                   onClick={() => setOutreachPlayer(null)}
-                  className="p-2 rounded-lg hover:bg-[#132A42]"
+                  className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
                   aria-label="Close Modal"
                 >
-                  <X className="w-5 h-5 text-[#BDD0E2]" />
-                </button>
+                  <X className="w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
+                </SatinButton>
               </div>
 
               {/* Tabs */}
               <div className="px-4 pt-3 flex gap-2">
-                <button
-                  type="button"
+                <SatinButton
+                  variant={outreachTab === 'message' ? 'primary' : 'secondary'}
+                  size="sm"
+                  pressed={outreachTab === 'message'}
                   onClick={() => setOutreachTab('message')}
-                  className={`flex-1 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 ${
-                    outreachTab === 'message' ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
-                  }`}
+                  className="flex-1 min-h-[44px] py-2 text-xs font-semibold flex items-center justify-center gap-1.5"
                 >
-                  <Send className="w-3.5 h-3.5" />
+                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
                   SMS & Push Message
-                </button>
-                <button
-                  type="button"
+                </SatinButton>
+                <SatinButton
+                  variant={outreachTab === 'comp' ? 'primary' : 'secondary'}
+                  size="sm"
+                  pressed={outreachTab === 'comp'}
                   onClick={() => setOutreachTab('comp')}
-                  className={`flex-1 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 ${
-                    outreachTab === 'comp' ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
-                  }`}
+                  className="flex-1 min-h-[44px] py-2 text-xs font-semibold flex items-center justify-center gap-1.5"
                 >
-                  <Gift className="w-3.5 h-3.5" />
+                  <Gift className="w-3.5 h-3.5" aria-hidden="true" />
                   Welcome-Back Comp
-                </button>
+                </SatinButton>
               </div>
 
               {outreachTab === 'message' ? (
@@ -1279,15 +1304,15 @@ export default function ChurnPrediction() {
                     />
                   </div>
 
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant="primary"
                     onClick={handleSendOutreach}
                     disabled={submittingOutreach}
-                    className="w-full py-3 rounded-xl bg-[#0C55C0] hover:bg-[#0A4AA8] text-white font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-50"
+                    className="w-full min-h-[44px] py-3 font-semibold text-sm flex items-center justify-center gap-2"
                   >
-                    {submittingOutreach ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                    {submittingOutreach ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" aria-hidden="true" />}
                     Send Win-Back Outreach
-                  </button>
+                  </SatinButton>
                 </div>
               ) : (
                 <div className="p-4 space-y-3">
@@ -1323,15 +1348,15 @@ export default function ChurnPrediction() {
                           className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1981EC] focus:outline-none"
                         />
                       </div>
-                      <button
-                        type="button"
+                      <SatinButton
+                        variant="primary"
                         onClick={handleIssueComp}
                         disabled={submittingOutreach}
-                        className="w-full py-3 rounded-xl bg-[#0C55C0] hover:bg-[#0C55C0] text-[#040D18] font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50"
+                        className="w-full min-h-[44px] py-3 font-bold text-sm flex items-center justify-center gap-2"
                       >
-                        {submittingOutreach ? <Loader2 className="w-4 h-4 animate-spin" /> : <Gift className="w-4 h-4" />}
+                        {submittingOutreach ? <Loader2 className="w-4 h-4 animate-spin" /> : <Gift className="w-4 h-4" aria-hidden="true" />}
                         Issue Welcome-Back Comp
-                      </button>
+                      </SatinButton>
                     </>
                   )}
                 </div>
@@ -1355,14 +1380,15 @@ export default function ChurnPrediction() {
                     {comeBackPlayer.player_name} • Risk Score {comeBackPlayer.risk_score}
                   </p>
                 </div>
-                <button
-                  type="button"
+                <SatinButton
+                  variant="ghost"
+                  size="sm"
                   onClick={() => setComeBackPlayer(null)}
-                  className="p-2 rounded-lg hover:bg-[#132A42]"
+                  className="min-h-[44px] min-w-[44px] p-2 flex items-center justify-center"
                   aria-label="Close Offer Drawer"
                 >
-                  <X className="w-5 h-5 text-[#BDD0E2]" />
-                </button>
+                  <X className="w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
+                </SatinButton>
               </div>
 
               <div className="p-4 space-y-4">
@@ -1372,18 +1398,15 @@ export default function ChurnPrediction() {
                   </label>
                   <div className="grid grid-cols-3 gap-2">
                     {COME_BACK_AMOUNTS.map((amt) => (
-                      <button
+                      <SatinButton
                         key={amt}
-                        type="button"
+                        variant={comeBackAmount === amt ? 'primary' : 'secondary'}
+                        pressed={comeBackAmount === amt}
                         onClick={() => selectComeBackAmount(amt)}
-                        className={`py-3 rounded-xl text-sm font-bold border transition-colors ${
-                          comeBackAmount === amt
-                            ? 'bg-[#1981EC] border-[#86DAFF] text-[#F2F7FF]'
-                            : 'bg-[#132A42] border-[#2A4560] text-[#BDD0E2] hover:text-[#F2F7FF]'
-                        }`}
+                        className="min-h-[44px] py-3 text-sm font-bold"
                       >
                         ${amt}
-                      </button>
+                      </SatinButton>
                     ))}
                   </div>
                 </div>
@@ -1428,38 +1451,40 @@ export default function ChurnPrediction() {
                 )}
 
                 <div className="flex gap-2 pt-1">
-                  <button
-                    type="button"
+                  <SatinButton
+                    variant="secondary"
                     onClick={() => setComeBackPlayer(null)}
                     disabled={submittingComeBack}
-                    className="px-4 py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-semibold disabled:opacity-50"
+                    className="min-h-[44px] px-4 py-3 text-sm font-semibold"
                   >
                     Cancel
-                  </button>
-                  <button
-                    type="button"
+                  </SatinButton>
+                  <SatinButton
+                    variant="primary"
                     onClick={handleSendComeBackOffer}
                     disabled={submittingComeBack}
-                    className="flex-1 py-3 rounded-xl bg-[#0C55C0] hover:bg-[#0C55C0] text-[#040D18] font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50"
+                    className="flex-1 min-h-[44px] py-3 font-bold text-sm flex items-center justify-center gap-2"
                   >
-                    {submittingComeBack ? <Loader2 className="w-4 h-4 animate-spin" /> : <Gift className="w-4 h-4" />}
+                    {submittingComeBack ? <Loader2 className="w-4 h-4 animate-spin" /> : <Gift className="w-4 h-4" aria-hidden="true" />}
                     <span>Send ${comeBackAmount} Come-Back Offer</span>
-                  </button>
+                  </SatinButton>
                 </div>
               </div>
             </div>
           </div>
         )}
-        <KpiDrillDownDialog
-          open={Boolean(drillDown)}
-          onClose={() => setDrillDown(null)}
-          title={drillDown?.title}
-          subtitle={drillDown?.subtitle}
-          value={drillDown?.value}
-          columns={drillDown?.columns}
-          rows={drillDown?.rows}
-        />
-      </div>
+        {drillDown && (
+          <KpiDrillDownDialog
+            open={Boolean(drillDown)}
+            onClose={() => setDrillDown(null)}
+            title={drillDown?.title}
+            subtitle={drillDown?.subtitle}
+            value={drillDown?.value}
+            columns={drillDown?.columns}
+            rows={drillDown?.rows}
+          />
+        )}
+      </main>
     </CommanderLayout>
   );
 }
