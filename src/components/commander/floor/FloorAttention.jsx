@@ -27,7 +27,14 @@ function actionKeyFor(row, action) {
   if (!action) return '';
   if (action.type === 'claim_call') return `claim:${action.callId || row.href}`;
   if (action.type === 'advance_push') return `push:${action.tableId || action.tableNumber || row.href}`;
+  if (action.type === 'extend_seat_hold') return `extend-hold:${action.tableNumber}:${action.seatNumber}`;
+  if (action.type === 'pickup_seat_hold') return `pickup-hold:${action.tableNumber}:${action.seatNumber}`;
   return `${action.type}:${action.href || row.href}`;
+}
+
+function rowActionsFor(row) {
+  if (Array.isArray(row?.inlineActions) && row.inlineActions.length > 0) return row.inlineActions;
+  return row?.inlineAction ? [row.inlineAction] : [];
 }
 
 export default function FloorAttention({ staff, tier, handoff = false, venueOverrides = null }) {
@@ -39,6 +46,7 @@ export default function FloorAttention({ staff, tier, handoff = false, venueOver
   const [result, setResult] = useState(null);
   const [serverVenueOverrides, setServerVenueOverrides] = useState(null);
   const [busyActionKey, setBusyActionKey] = useState('');
+  const [confirmPickupKey, setConfirmPickupKey] = useState('');
   const [actionFeedback, setActionFeedback] = useState(null);
   const request = useRef(null);
 
@@ -69,6 +77,20 @@ export default function FloorAttention({ staff, tier, handoff = false, venueOver
         !json.maintenance_alerts.unavailable && Array.isArray(json.maintenance_alerts.rows)
           ? { rows: json.maintenance_alerts.rows }
           : { unavailable: 'Table Maintenance' }
+      );
+    }
+    if (json?.overdue_hold_alerts) {
+      extraItems.push(
+        !json.overdue_hold_alerts.unavailable && Array.isArray(json.overdue_hold_alerts.rows)
+          ? { rows: json.overdue_hold_alerts.rows }
+          : { unavailable: 'Overdue Seat Holds' }
+      );
+    }
+    if (json?.overdue_fill_alerts) {
+      extraItems.push(
+        !json.overdue_fill_alerts.unavailable && Array.isArray(json.overdue_fill_alerts.rows)
+          ? { rows: json.overdue_fill_alerts.rows }
+          : { unavailable: 'Overdue Chip Fills' }
       );
     }
     if (json?.anomaly_alerts) {
@@ -157,8 +179,30 @@ export default function FloorAttention({ staff, tier, handoff = false, venueOver
       return { confirmed: false, message: 'Push Not Confirmed Yet - Tap Retry Action To Resend Safely' };
     }
 
+    if (action.type === 'extend_seat_hold' || action.type === 'pickup_seat_hold') {
+      const qs = new URLSearchParams({ venue_id: String(venue) });
+      if (handoff) qs.set('handoff', '1');
+      const res = await commanderFetch('/api/commander/floor/attention?' + qs);
+      const json = await readJson(res);
+      if (apiFailed(res, json)) return { confirmed: false };
+      const holds = asArray(json?.overdue_hold_alerts?.rows);
+      const stillOverdue = holds.some(
+        (h) => Number(h?.tableNumber) === Number(action.tableNumber)
+          && Number(h?.seatNumber) === Number(action.seatNumber)
+      );
+      if (!stillOverdue) {
+        const slotPrefix = action.type === 'extend_seat_hold' ? 'attention-extend-hold-' : 'attention-pickup-hold-';
+        finishFloorOperation(venue, `${slotPrefix}${action.tableNumber}-${action.seatNumber}`);
+        broadcastChange('tables');
+        broadcastChange('games');
+        await refresh();
+        return { confirmed: true, message: 'Seat Hold Update Confirmed After Reconnect' };
+      }
+      return { confirmed: false, message: 'Seat Hold Is Still Overdue - Tap Retry Action To Resend Safely' };
+    }
+
     return { confirmed: false };
-  }, [venue, refresh]);
+  }, [venue, handoff, refresh]);
 
   const recovery = useFloorWriteRecovery({ onReconcile: handleReconcile });
 
@@ -173,6 +217,9 @@ export default function FloorAttention({ staff, tier, handoff = false, venueOver
     }
     if (action.type === 'open_transfer') {
       return canPerformFloorAction(staff, 'manage_must_move', effectiveVenueOverrides);
+    }
+    if (action.type === 'extend_seat_hold' || action.type === 'pickup_seat_hold') {
+      return canPerformFloorAction(staff, 'seat_waitlist', effectiveVenueOverrides);
     }
     return false;
   }, [staff, effectiveVenueOverrides]);
@@ -312,6 +359,86 @@ export default function FloorAttention({ staff, tier, handoff = false, venueOver
       } finally {
         setBusyActionKey('');
       }
+      return;
+    }
+
+    if (action.type === 'extend_seat_hold' || action.type === 'pickup_seat_hold') {
+      const isPickup = action.type === 'pickup_seat_hold';
+      const seatLabel = `Table ${action.tableNumber} Seat ${action.seatNumber}`;
+      const opSlot = `${isPickup ? 'attention-pickup-hold-' : 'attention-extend-hold-'}${action.tableNumber}-${action.seatNumber}`;
+      const opKey = preservedOperationKey || floorOperationKey(venue, opSlot, {
+        action: isPickup ? 'pickup' : 'extend',
+        venue_id: venue,
+        table_number: action.tableNumber,
+        seat_number: action.seatNumber,
+      });
+      setConfirmPickupKey('');
+      try {
+        const res = await commanderFetch('/api/commander/floor/seat-hold-action', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Idempotency-Key': opKey,
+          },
+          body: JSON.stringify({
+            action: isPickup ? 'pickup' : 'extend',
+            venue_id: venue,
+            table_number: action.tableNumber,
+            seat_number: action.seatNumber,
+            ...(action.seatId ? { seat_id: action.seatId } : {}),
+            ...(action.gameId ? { game_id: action.gameId } : {}),
+            ...(action.sessionId ? { session_id: action.sessionId } : {}),
+            ...(!isPickup ? { extend_minutes: action.extendMinutes || 15 } : {}),
+            request_id: opKey,
+          }),
+        });
+        if (res.status === 502 || res.status === 503 || res.status === 504) {
+          recovery.recordInterrupted({
+            actionLabel: `${isPickup ? 'Pick Up Seat' : 'Extend Seat Hold'} · ${seatLabel}`,
+            operationKey: opKey,
+            meta: { row, action },
+          });
+          return;
+        }
+        const json = await readJson(res);
+        if (apiFailed(res, json)) {
+          finishFloorOperation(venue, opSlot);
+          if (res.status === 409) await refresh();
+          setActionFeedback({
+            tone: 'error',
+            text: apiError(json, isPickup ? 'Could Not Pick Up Seat' : 'Could Not Extend Seat Hold'),
+          });
+          return;
+        }
+        finishFloorOperation(venue, opSlot);
+        recovery.clear();
+        broadcastChange('tables');
+        broadcastChange('games');
+        if (isPickup) broadcastChange('waitlist');
+        const nextPlayer = json?.next_waitlist_player?.player_name || null;
+        setActionFeedback({
+          tone: 'ok',
+          text: isPickup
+            ? (nextPlayer ? `${seatLabel} Released - Next Waitlist: ${nextPlayer}` : `${seatLabel} Released`)
+            : `${seatLabel} Extended ${action.extendMinutes || 15} Min`,
+        });
+        await refresh();
+      } catch (err) {
+        if (isNetworkInterruptionError(err)) {
+          recovery.recordInterrupted({
+            actionLabel: `${isPickup ? 'Pick Up Seat' : 'Extend Seat Hold'} · ${seatLabel}`,
+            operationKey: opKey,
+            meta: { row, action },
+          });
+        } else {
+          setActionFeedback({
+            tone: 'error',
+            text: isPickup ? 'Could Not Pick Up Seat' : 'Could Not Extend Seat Hold',
+          });
+        }
+      } finally {
+        setBusyActionKey('');
+      }
     }
   }, [venue, busyActionKey, canRunInlineAction, recovery, refresh]);
 
@@ -326,15 +453,7 @@ export default function FloorAttention({ staff, tier, handoff = false, venueOver
   const missing = current ? current.flatMap(item => item.unavailable || []) : [];
 
   const renderRow = row => {
-    const action = row.inlineAction;
-    const showAction = Boolean(action && canRunInlineAction(action));
-    const rowActionKey = showAction ? actionKeyFor(row, action) : '';
-    const isBusy = Boolean(rowActionKey && busyActionKey === rowActionKey);
-    const busyText = action?.type === 'claim_call'
-      ? 'Claiming...'
-      : action?.type === 'advance_push'
-        ? 'Advancing...'
-        : 'Working...';
+    const actions = rowActionsFor(row).filter(canRunInlineAction);
 
     return (
       <li key={row.id || row.href} className="flex flex-wrap items-center justify-between gap-2 py-2">
@@ -354,21 +473,84 @@ export default function FloorAttention({ staff, tier, handoff = false, venueOver
           </span>
           <span>{row.detail}</span>
         </Link>
-        {showAction && (
-          <SatinButton
-            variant={action.type === 'open_transfer' ? 'secondary' : 'primary'}
-            size="sm"
-            disabled={Boolean(busyActionKey)}
-            aria-busy={isBusy ? 'true' : undefined}
-            className="min-h-[44px] shrink-0 px-3 text-xs font-bold inline-flex items-center gap-1.5"
-            onClick={(e) => {
-              e.stopPropagation();
-              executeInlineAction(row, action);
-            }}
-          >
-            {isBusy && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />}
-            <span>{isBusy ? busyText : action.label}</span>
-          </SatinButton>
+        {actions.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {actions.map((action) => {
+              const rowActionKey = actionKeyFor(row, action);
+              const isBusy = Boolean(rowActionKey && busyActionKey === rowActionKey);
+              const isConfirmingPickup = action.type === 'pickup_seat_hold' && confirmPickupKey === rowActionKey;
+              const busyText = action.type === 'claim_call'
+                ? 'Claiming...'
+                : action.type === 'advance_push'
+                  ? 'Advancing...'
+                  : action.type === 'extend_seat_hold'
+                    ? 'Extending...'
+                    : action.type === 'pickup_seat_hold'
+                      ? 'Releasing...'
+                      : 'Working...';
+
+              if (isConfirmingPickup) {
+                return (
+                  <span key={rowActionKey} className="inline-flex items-center gap-1.5">
+                    <SatinButton
+                      variant="danger"
+                      size="sm"
+                      disabled={Boolean(busyActionKey)}
+                      aria-busy={isBusy ? 'true' : undefined}
+                      className="min-h-[44px] shrink-0 px-3 text-xs font-bold inline-flex items-center gap-1.5"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        executeInlineAction(row, action);
+                      }}
+                    >
+                      {isBusy && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />}
+                      <span>{isBusy ? busyText : 'Confirm Pick Up'}</span>
+                    </SatinButton>
+                    <SatinButton
+                      variant="ghost"
+                      size="sm"
+                      disabled={Boolean(busyActionKey)}
+                      className="min-h-[44px] shrink-0 px-3 text-xs font-semibold"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setConfirmPickupKey('');
+                      }}
+                    >
+                      Cancel
+                    </SatinButton>
+                  </span>
+                );
+              }
+
+              const variant = action.type === 'open_transfer' || action.type === 'extend_seat_hold'
+                ? 'secondary'
+                : action.type === 'pickup_seat_hold'
+                  ? 'danger'
+                  : 'primary';
+
+              return (
+                <SatinButton
+                  key={rowActionKey}
+                  variant={variant}
+                  size="sm"
+                  disabled={Boolean(busyActionKey)}
+                  aria-busy={isBusy ? 'true' : undefined}
+                  className="min-h-[44px] shrink-0 px-3 text-xs font-bold inline-flex items-center gap-1.5"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (action.type === 'pickup_seat_hold') {
+                      setConfirmPickupKey(rowActionKey);
+                      return;
+                    }
+                    executeInlineAction(row, action);
+                  }}
+                >
+                  {isBusy && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />}
+                  <span>{isBusy ? busyText : action.label}</span>
+                </SatinButton>
+              );
+            })}
+          </div>
         )}
       </li>
     );

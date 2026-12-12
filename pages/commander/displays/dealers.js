@@ -8,7 +8,8 @@
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
-import { Loader2, AlertTriangle, ArrowRight, Coffee, Users, Clock } from 'lucide-react';
+import { Loader2, AlertTriangle, ArrowRight, Coffee, Users, Clock, Monitor } from 'lucide-react';
+import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
@@ -83,6 +84,7 @@ export default function DealerRotationDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-displays-dealers'); }, []);
   const router = useRouter();
   const isPreview = router.query.preview === '1';
+  const isTvMode = router.query.tv === '1' || router.query.tv === 'true';
 
   const [venueId, setVenueId] = useState(null);
   const [dealers, setDealers] = useState([]);
@@ -238,17 +240,35 @@ export default function DealerRotationDisplay() {
               <strong className="text-[#F2F7FF]">{onDutyCount}</strong> Dealers On Duty
             </span>
           </div>
-          <div className="text-right text-[#F2F7FF]">
-            <p className="text-2xl sm:text-4xl font-mono font-black tabular-nums">
-              {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
-            </p>
-            {minutesUntilNextPush !== null && (
-              <p className="text-lg font-extrabold">
-                {minutesUntilNextPush === 0
-                  ? 'PUSH DUE NOW'
-                  : `Next Push In ${minutesUntilNextPush} Min`}
-              </p>
+          <div className="flex items-center gap-4 text-right text-[#F2F7FF]">
+            {!isTvMode && (
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const href = venueId
+                    ? `/commander/displays/floor-wallboard?venue_id=${encodeURIComponent(venueId)}`
+                    : '/commander/displays/floor-wallboard';
+                  router.push(href).catch(() => {});
+                }}
+                style={{ minHeight: 44, padding: '0 14px', gap: 6, fontSize: 13, fontWeight: 700, color: '#86DAFF' }}
+              >
+                <Monitor className="w-4 h-4" aria-hidden="true" /> Pit Boss Wallboard
+              </SatinButton>
             )}
+            <div>
+              <p className="text-2xl sm:text-4xl font-mono font-black tabular-nums">
+                {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
+              </p>
+              {minutesUntilNextPush !== null && (
+                <p className="text-lg font-extrabold">
+                  {minutesUntilNextPush === 0
+                    ? 'PUSH DUE NOW'
+                    : `Next Push In ${minutesUntilNextPush} Min`}
+                </p>
+              )}
+            </div>
           </div>
         </div>
 
