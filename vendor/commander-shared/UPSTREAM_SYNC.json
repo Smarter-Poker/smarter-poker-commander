@@ -22,7 +22,7 @@
     "components/commander/leaderboards/LeaderboardDisplay.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/members/AddMemberModal.jsx": "4253eba250296fda69e2842b2fa5ac9aa2d48019",
     "components/commander/members/IdCaptureModal.jsx": "05a0c623343a1bb8da76fbf51aff1fd77ec547be",
-    "components/commander/members/MemberCard.jsx": "8c61a9eb2709870c415d777981ce9802a122a15a",
+    "components/commander/members/MemberCard.jsx": "90d01bd729e69da98234127eb53515edd1f730ed",
     "components/commander/members/MemberDetailPanel.jsx": "0264f5b05617587e4a6e2e398726f64355988a0c",
     "components/commander/members/ScanMemberModal.jsx": "61fce69caba1b9ed653344556a2d5ac17e83c7e1",
     "components/commander/modals/AddBuyinModal.jsx": "53ef479614de9a6ff78d075e2a396e3dc0572120",

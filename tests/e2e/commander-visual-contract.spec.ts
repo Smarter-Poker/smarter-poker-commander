@@ -36,11 +36,23 @@ test.use({ video: 'off', viewport: { width: 1440, height: 900 } });
 const FULL_AUDIT = process.env.FULL_AUDIT === '1';
 const AUDIT_SHOTS_DIR = process.env.AUDIT_SHOTS_DIR || '';
 
-// Routes that intentionally omit the global header (transparent broadcast/chroma overlays)
+// Routes that intentionally omit the global header (transparent broadcast/chroma overlays
+// plus display and TV-connected pages per PR #452, pages/_app.js isDisplayOrTvRoute).
 const OUTPUT_ONLY_ROUTES = new Set([
   '/commander/displays/embed',
   '/commander/displays/stream-overlay',
+  '/commander/lobby',
+  '/commander/player/[tableNumber]',
+  '/commander/tablet/[tableNumber]',
+  '/commander/dealer/[tableNumber]',
+  '/commander/tournaments/[id]/clock-display',
+  '/commander/tournaments/[id]/seating-display',
+  '/commander/tournaments/[id]/structure-display',
 ]);
+
+function omitsGlobalHeader(route: string): boolean {
+  return OUTPUT_ONLY_ROUTES.has(route) || route.startsWith('/commander/displays/');
+}
 
 // Routes that redirect immediately to another route when signed in as staff
 const REDIRECTING_ROUTES = new Set([
@@ -485,7 +497,7 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
       }
 
       const expectsPageImageHeader = Boolean(PAGE_HEADERS[route]) && !page.url().includes('/pin-entry');
-      const isOutputOnly = OUTPUT_ONLY_ROUTES.has(route);
+      const isOutputOnly = omitsGlobalHeader(route);
       const res = await runVisualAuditOnPage(page, route, expectsPageImageHeader, isOutputOnly);
       report.push(res);
 

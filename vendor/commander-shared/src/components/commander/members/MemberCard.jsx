@@ -266,7 +266,7 @@ export default function MemberCard({
                 <div className="my-3 w-[176px] h-[176px] bg-white rounded-lg p-2 flex items-center justify-center shadow-inner">
                     <img
                         src={resolvedQrUrl}
-                        alt="Member QR Code"
+                        alt="QR Code"
                         className="w-full h-full block"
                         style={{ imageRendering: 'pixelated' }}
                     />
