@@ -1032,14 +1032,14 @@ test('6. Close Day & Tax Compliance: Variance, Lock & W-2G Flows Render Cleanly 
   await installWorkflowFixtures(page, baseURL, state);
 
   await gotoAndUnlock(page, '/commander/close-day');
-  await page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
+  await expect(page.locator('main').first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('main h1, main h2, main [role="heading"]').first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('main .animate-spin')).toHaveCount(0, { timeout: 15_000 });
   await expect(page.getByText(/Application error/i)).toHaveCount(0);
-  await expect(page.locator('h1, h2, [role="heading"]').first()).toBeVisible({ timeout: 15_000 });
 
   await gotoAndUnlock(page, '/commander/reports/tax-compliance');
-  await page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
-  await expect(page.getByText(/Application error/i)).toHaveCount(0);
   await expect(page.getByText('Claire Winner')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(/Application error/i)).toHaveCount(0);
 
   expect(pageErrors).toEqual([]);
   expect(consoleErrors.filter((c) => !/favicon|404/i.test(c))).toEqual([]);

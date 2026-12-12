@@ -10,7 +10,7 @@
  *  - Manual Jackpot / High Hand Tax Event Entry + YTD Per-Player Summary + Annual 1096/W-2G CSV
  */
 import CommanderMetricCard from '../../../src/components/commander/shared/CommanderMetricCard';
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
@@ -20,7 +20,7 @@ import {
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../src/components/commander/shared/LoadError';
-import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../../../src/components/commander/shared/Satin';
 import ReportEmptyState from '../../../src/components/commander/reports/ReportEmptyState';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
@@ -29,7 +29,6 @@ import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
 import { yearOfKey } from '../../../src/lib/commander/businessDate';
 import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
-import { buildW2GPrintHtml, downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
 import { stripW2gInternalTags } from '../../../src/lib/commander/irsEfileExport';
 
 const EVENT_TYPE_OPTIONS = [
@@ -83,6 +82,9 @@ export default function TaxCompliance() {
   const [generating, setGenerating] = useState(null);
   const [updatingId, setUpdatingId] = useState(null);
   const [notesDraft, setNotesDraft] = useState({});
+  const generatingRef = useRef(false);
+  const patchingRef = useRef(false);
+  const creatingEventRef = useRef(false);
 
   // Manual Tax Event Modal
   const [showAddModal, setShowAddModal] = useState(false);
@@ -256,17 +258,23 @@ export default function TaxCompliance() {
     entities: ['tables', 'waitlist', 'cashier', 'tournaments'],
   });
 
-  const printW2G = (w2g) => {
-    const win = window.open('', '_blank', 'width=820,height=1000');
-    if (!win) return false;
-    win.document.open();
-    win.document.write(buildW2GPrintHtml(w2g));
-    win.document.close();
-    win.focus();
-    setTimeout(() => {
-      try { win.print(); } catch { /* ignore */ }
-    }, 300);
-    return true;
+  const printW2G = async (w2g) => {
+    try {
+      const { buildW2GPrintHtml } = await import('../../../src/lib/commander/reportExport');
+      const html = buildW2GPrintHtml(w2g);
+      const win = window.open('', '_blank', 'width=820,height=1000');
+      if (!win) return false;
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+      win.focus();
+      setTimeout(() => {
+        try { win.print(); } catch { /* ignore */ }
+      }, 300);
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   const handleSavePayer = async () => {
@@ -307,6 +315,8 @@ export default function TaxCompliance() {
   };
 
   const handleGenerate = async (eventId) => {
+    if (!eventId || generatingRef.current) return;
+    generatingRef.current = true;
     setGenerating(eventId);
     try {
       const res = await commanderFetch('/api/commander/tax/w2g', {
@@ -327,7 +337,7 @@ export default function TaxCompliance() {
       }
       // The print window opens after the server answers; a browser that blocks
       // it used to leave the operator with a success message and no form.
-      const opened = printW2G(apiData(json).w2g);
+      const opened = await printW2G(apiData(json).w2g);
       setToast(opened
         ? { type: 'success', msg: 'W-2G Generated Successfully' }
         : { type: 'error', msg: 'W-2G Generated. Allow Pop-Ups For This Site, Then Use Reprint W-2G.' });
@@ -335,11 +345,14 @@ export default function TaxCompliance() {
     } catch {
       setToast({ type: 'error', msg: 'Could Not Connect To Server' });
     } finally {
+      generatingRef.current = false;
       setGenerating(null);
     }
   };
 
   const handlePatchEvent = async (eventId, patchBody, successMessage) => {
+    if (!eventId || patchingRef.current) return;
+    patchingRef.current = true;
     setUpdatingId(eventId);
     try {
       const res = await commanderFetch('/api/commander/tax/w2g', {
@@ -357,6 +370,7 @@ export default function TaxCompliance() {
     } catch {
       setToast({ type: 'error', msg: 'Could Not Update Tax Event' });
     } finally {
+      patchingRef.current = false;
       setUpdatingId(null);
     }
   };
@@ -504,6 +518,8 @@ export default function TaxCompliance() {
 
   const handleCreateManualEvent = async (e) => {
     e.preventDefault();
+    if (!staff?.venue_id || creatingEventRef.current || creatingEvent) return;
+    creatingEventRef.current = true;
     setCreatingEvent(true);
     try {
       const res = await commanderFetch('/api/commander/tax/w2g', {
@@ -548,18 +564,19 @@ export default function TaxCompliance() {
     } catch {
       setToast({ type: 'error', msg: 'Failed To Record Tax Event' });
     } finally {
+      creatingEventRef.current = false;
       setCreatingEvent(false);
     }
   };
 
-  const reprintW2G = (evt) => {
+  const reprintW2G = async (evt) => {
     const gross = asNumber(evt.gross_amount, 0);
     const wager = asNumber(evt.buy_in, 0);
     const net = evt.net_amount === null || evt.net_amount === undefined
       ? gross - wager
       : asNumber(evt.net_amount, 0);
     const wagerLabel = EVENT_TYPE_OPTIONS.find((o) => o.value === evt.event_type)?.label || 'Poker Tournament';
-    const opened = printW2G({
+    const opened = await printW2G({
       box1_gross_winnings: net,
       box1_reportable_winnings: net,
       box2_date_won: evt.event_date,
@@ -597,7 +614,8 @@ export default function TaxCompliance() {
     return ytdPlayers.filter((p) => String(p.player_name || '').toLowerCase().includes(q));
   }, [ytdPlayers, search]);
 
-  const handleExport1096Csv = () => {
+  const handleExport1096Csv = async () => {
+    const { downloadCsv } = await import('../../../src/lib/commander/reportExport');
     downloadCsv({
       filename: `w2g-1096-summary-${year}.csv`,
       sections: [
@@ -809,7 +827,8 @@ export default function TaxCompliance() {
     }
   };
 
-  const handlePrintLedger = () => {
+  const handlePrintLedger = async () => {
+    const { openPrintReport } = await import('../../../src/lib/commander/reportExport');
     openPrintReport({
       title: `Annual W-2G / 1096 Tax Ledger - ${year}`,
       subtitle: `Payer EIN: ${payerEin || 'Not Set'}${filter !== 'all' || search.trim() ? ` - Showing ${filteredEvents.length} Of ${events.length} Events (Filtered)` : ''}`,
@@ -1521,62 +1540,67 @@ export default function TaxCompliance() {
         </div>
 
         {/* Manual Tax Event Modal */}
-        {showAddModal && (
-          <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Log Reportable Tax Event">
-            <form onSubmit={handleCreateManualEvent} className="w-full max-w-md bg-[#0A1829] border border-[#445E77] rounded-2xl p-5 space-y-3">
-              <div className="flex items-center justify-between border-b border-[#445E77] pb-3">
-                <h2 className="text-base font-bold text-white">Log Reportable Tax Event</h2>
-                <SatinButton variant="ghost" size="sm" onClick={() => setShowAddModal(false)} className="min-h-[44px] min-w-[44px] p-2" aria-label="Close Modal">
-                  <X className="w-5 h-5" aria-hidden="true" />
-                </SatinButton>
-              </div>
+        <SatinDialog
+          id="tax-manual-event"
+          open={showAddModal}
+          onDismiss={() => { if (!creatingEvent) setShowAddModal(false); }}
+          disableEscape={creatingEvent}
+          labelledBy="tax-manual-event-title"
+          sheetClassName="w-full max-w-md p-5"
+        >
+          <form onSubmit={handleCreateManualEvent} className="space-y-3">
+            <div className="flex items-center justify-between border-b border-[#445E77] pb-3">
+              <h2 id="tax-manual-event-title" className="text-base font-bold text-white">Log Reportable Tax Event</h2>
+              <SatinButton variant="ghost" size="sm" disabled={creatingEvent} onClick={() => setShowAddModal(false)} className="min-h-[44px] min-w-[44px] p-2" aria-label="Close Modal">
+                <X className="w-5 h-5" aria-hidden="true" />
+              </SatinButton>
+            </div>
+            <label className="block text-xs text-[#BDD0E2] space-y-1">
+              <span>Winner Full Name</span>
+              <input required value={newEvent.player_name} onChange={(e) => setNewEvent({ ...newEvent, player_name: e.target.value })} placeholder="Player Legal Name" className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
+            </label>
+            <div className="grid grid-cols-2 gap-3">
               <label className="block text-xs text-[#BDD0E2] space-y-1">
-                <span>Winner Full Name</span>
-                <input required value={newEvent.player_name} onChange={(e) => setNewEvent({ ...newEvent, player_name: e.target.value })} placeholder="Player Legal Name" className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
-              </label>
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block text-xs text-[#BDD0E2] space-y-1">
-                  <span>Event Type</span>
-                  <select value={newEvent.event_type} onChange={(e) => setNewEvent({ ...newEvent, event_type: e.target.value })} className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white">
-                    {EVENT_TYPE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                  </select>
-                </label>
-                <label className="block text-xs text-[#BDD0E2] space-y-1">
-                  <span>Date Won</span>
-                  <input type="date" required value={newEvent.event_date} onChange={(e) => setNewEvent({ ...newEvent, event_date: e.target.value })} className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
-                </label>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block text-xs text-[#BDD0E2] space-y-1">
-                  <span>Gross Proceeds ($)</span>
-                  <input type="number" step="0.01" min="1" required value={newEvent.gross_amount} onChange={(e) => setNewEvent({ ...newEvent, gross_amount: e.target.value })} placeholder="5000.00" className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
-                </label>
-                <label className="block text-xs text-[#BDD0E2] space-y-1">
-                  <span>Buy-In / Wager ($)</span>
-                  <input type="number" step="0.01" min="0" value={newEvent.buy_in} onChange={(e) => setNewEvent({ ...newEvent, buy_in: e.target.value })} placeholder="0.00" className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
-                </label>
-              </div>
-              <label className="block text-xs text-[#BDD0E2] space-y-1">
-                <span>Taxpayer ID At The Window</span>
-                <select value={newEvent.tin_status} onChange={(e) => setNewEvent({ ...newEvent, tin_status: e.target.value })} className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white">
-                  <option value="">Not Recorded Yet</option>
-                  <option value="on_file">Furnished (On File)</option>
-                  <option value="refused">Refused: 24% Backup Withholding</option>
+                <span>Event Type</span>
+                <select value={newEvent.event_type} onChange={(e) => setNewEvent({ ...newEvent, event_type: e.target.value })} className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white">
+                  {EVENT_TYPE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </select>
               </label>
               <label className="block text-xs text-[#BDD0E2] space-y-1">
-                <span>Notes</span>
-                <input value={newEvent.notes} onChange={(e) => setNewEvent({ ...newEvent, notes: e.target.value })} placeholder="Promo Name, Table, Or Payout Details" className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
+                <span>Date Won</span>
+                <input type="date" required value={newEvent.event_date} onChange={(e) => setNewEvent({ ...newEvent, event_date: e.target.value })} className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
               </label>
-              <div className="flex gap-2 pt-2">
-                <SatinButton variant="secondary" onClick={() => setShowAddModal(false)} className="flex-1 min-h-[44px] py-2.5 text-xs font-semibold">Cancel</SatinButton>
-                <SatinButton variant="primary" type="submit" disabled={creatingEvent} className="flex-1 min-h-[44px] py-2.5 text-xs font-bold">
-                  {creatingEvent ? 'Saving...' : 'Save Tax Event'}
-                </SatinButton>
-              </div>
-            </form>
-          </div>
-        )}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block text-xs text-[#BDD0E2] space-y-1">
+                <span>Gross Proceeds ($)</span>
+                <input type="number" step="0.01" min="1" required value={newEvent.gross_amount} onChange={(e) => setNewEvent({ ...newEvent, gross_amount: e.target.value })} placeholder="5000.00" className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
+              </label>
+              <label className="block text-xs text-[#BDD0E2] space-y-1">
+                <span>Buy-In / Wager ($)</span>
+                <input type="number" step="0.01" min="0" value={newEvent.buy_in} onChange={(e) => setNewEvent({ ...newEvent, buy_in: e.target.value })} placeholder="0.00" className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
+              </label>
+            </div>
+            <label className="block text-xs text-[#BDD0E2] space-y-1">
+              <span>Taxpayer ID At The Window</span>
+              <select value={newEvent.tin_status} onChange={(e) => setNewEvent({ ...newEvent, tin_status: e.target.value })} className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white">
+                <option value="">Not Recorded Yet</option>
+                <option value="on_file">Furnished (On File)</option>
+                <option value="refused">Refused: 24% Backup Withholding</option>
+              </select>
+            </label>
+            <label className="block text-xs text-[#BDD0E2] space-y-1">
+              <span>Notes</span>
+              <input value={newEvent.notes} onChange={(e) => setNewEvent({ ...newEvent, notes: e.target.value })} placeholder="Promo Name, Table, Or Payout Details" className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
+            </label>
+            <div className="flex gap-2 pt-2">
+              <SatinButton variant="secondary" disabled={creatingEvent} onClick={() => setShowAddModal(false)} className="flex-1 min-h-[44px] py-2.5 text-xs font-semibold">Cancel</SatinButton>
+              <SatinButton variant="primary" type="submit" disabled={creatingEvent} className="flex-1 min-h-[44px] py-2.5 text-xs font-bold">
+                {creatingEvent ? 'Saving...' : 'Save Tax Event'}
+              </SatinButton>
+            </div>
+          </form>
+        </SatinDialog>
       </main>
     </CommanderLayout>
   );
