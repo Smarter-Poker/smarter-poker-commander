@@ -1,5 +1,5 @@
 import dynamic from 'next/dynamic';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import { supabase } from '../../../lib/supabase';
 import { commanderSignOut } from '../../../lib/commanderLogout';
@@ -25,13 +25,19 @@ export default function StandaloneGlobalHeader() {
   const profileAvatar = useHeaderPortrait(supabase);
   const signingOutRef = useRef(false);
 
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const onKeyDown = (e) => { if (e.key === 'Escape') setMenuOpen(false); };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [menuOpen]);
+
   const handleSignOut = async () => {
     if (signingOutRef.current) return;
     signingOutRef.current = true;
     setMenuOpen(false);
     await commanderSignOut(supabase);
   };
-
 
   const go = (path) => {
     setMenuOpen(false);
@@ -40,47 +46,6 @@ export default function StandaloneGlobalHeader() {
 
   return (
     <>
-      <style jsx global>{`
-        .standalone-approved-menu-backdrop {
-          position: fixed;
-          inset: 0;
-          z-index: 1090;
-          border: 0;
-          background: rgba(0,0,0,.62);
-        }
-        .standalone-approved-menu {
-          position: fixed;
-          top: 0;
-          bottom: 0;
-          left: 0;
-          z-index: 1100;
-          width: min(320px, 88vw);
-          box-sizing: border-box;
-          padding: max(18px, env(safe-area-inset-top, 0px)) 12px 18px;
-          overflow-y: auto;
-          border-right: 1px solid #46627d;
-          background: var(--sd-navy);
-          box-shadow: var(--sd-panel-depth), 16px 0 38px rgba(0,0,0,.7);
-        }
-        .standalone-approved-menu__close,
-        .standalone-approved-menu__item {
-          width: 100%;
-          min-height: 48px;
-          margin: 3px 0;
-          border: 1px solid #46627d;
-          border-radius: 7px;
-          background: var(--sd-control);
-          box-shadow: var(--sd-key-depth);
-          color: #eef2f5;
-          font: 700 14px/1.2 system-ui, sans-serif;
-          text-align: left;
-          cursor: pointer;
-        }
-        .standalone-approved-menu__close { padding: 0 16px; color: #f2f7ff; }
-        .standalone-approved-menu__item { padding: 0 18px; }
-        .standalone-approved-menu__signout { color: #ff8a8a; border-color: rgba(255,138,138,.42); }
-      `}</style>
-
       <GlobalHeader profileAvatar={profileAvatar} onOpenMenu={() => setMenuOpen(true)} />
 
       {menuOpen && (

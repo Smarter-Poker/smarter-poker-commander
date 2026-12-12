@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
 import { supabase } from '../../../lib/supabase';
-import { approvedHeaderAssets, approvedHeaderCss, HEADER_DEFAULT_AVATAR } from './approvedHeaderSkin';
+import { approvedHeaderAssets, approvedHeaderAssetVars, HEADER_DEFAULT_AVATAR } from './approvedHeaderSkin';
 
 const HUB = 'https://smarter.poker';
 
@@ -57,11 +57,11 @@ export default function ApprovedWorldHubHeader({
         className="approved-global-header"
         data-artwork="approved-global-header"
         data-public-commander-header=""
+        style={approvedHeaderAssetVars}
       >
         {Object.entries(approvedHeaderAssets).map(([name, asset]) => (
           <link key={name} rel="preload" as="image" href={asset.avif} type="image/avif" fetchpriority="high" />
         ))}
-        <style dangerouslySetInnerHTML={{ __html: approvedHeaderCss }} />
         <div className="sp-header-frame sp-header-frame--public" data-membership="standard">
           <div className="sp-header-brand" role="img" aria-label="Smarter.Poker">
             <span className="sp-header-brand-art" aria-hidden="true" />
@@ -72,11 +72,14 @@ export default function ApprovedWorldHubHeader({
   }
 
   return (
-    <header className="approved-global-header" data-artwork="approved-global-header">
+    <header
+      className="approved-global-header"
+      data-artwork="approved-global-header"
+      style={approvedHeaderAssetVars}
+    >
       {Object.entries(approvedHeaderAssets).map(([name, asset]) => (
         <link key={name} rel="preload" as="image" href={asset.avif} type="image/avif" fetchpriority="high" />
       ))}
-      <style dangerouslySetInnerHTML={{ __html: approvedHeaderCss }} />
       <div className="sp-header-frame" data-membership={isVip ? 'vip' : 'standard'}>
         <div className="sp-header-left">
           <button
