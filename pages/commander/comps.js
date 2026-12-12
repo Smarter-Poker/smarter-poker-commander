@@ -666,7 +666,7 @@ export default function CompSystem() {
           { label: 'Authorized By', value: data.authorizedBy || 'Staff' },
         ],
         total: `$${Number(data.amount || 0).toFixed(2)}`,
-        footer: ['STAFF PIN VERIFIED', 'Smarter.Poker Club Commander'],
+        footer: ['STAFF PIN VERIFIED', 'Club Commander'],
       }];
 
       const res = await autoPrintReceipt({ html, thermalReceipts, title: 'Comp Receipt' });
@@ -743,7 +743,7 @@ export default function CompSystem() {
           { label: 'Processed By', value: v.authorized_by || 'Staff' },
         ],
         total: `$${Number(v.amount || 0).toFixed(2)}`,
-        footer: ['Present This Voucher At Point Of Service.', 'Smarter.Poker Club Commander'],
+        footer: ['Present This Voucher At Point Of Service.', 'Club Commander'],
       }];
 
       const res = await autoPrintReceipt({ html, thermalReceipts, title: 'Comp Redemption Voucher' });
