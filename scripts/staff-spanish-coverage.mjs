@@ -64,6 +64,18 @@ export const SPANISH_COVERED_FILES = [
   'src/components/commander/reports/GroupScopeToggle.jsx',
   'src/components/commander/reports/AnomalyRadarPanel.jsx',
   'src/components/commander/reports/ReportEmptyState.jsx',
+  'pages/commander/dashboard.js',
+  'pages/commander/members.js',
+  'pages/commander/incidents.js',
+  'pages/commander/staff.js',
+  'pages/commander/announcements.js',
+  'pages/commander/shift-handoff.js',
+  'pages/commander/cashier.js',
+  'pages/commander/comps.js',
+  'pages/commander/waitlist/desk.js',
+  'pages/commander/promotions.js',
+  'pages/commander/high-hands.js',
+  'pages/commander/reports/analytics-daily.js',
 ];
 
 /**
@@ -105,7 +117,9 @@ export function needsNoEntry(text) {
   if (!/[A-Za-z]{2}/.test(t)) return true;
   if (SAME_IN_SPANISH.has(t) || SAME_IN_SPANISH.has(splitCore(t).core)) return true;
   if (/^https?:\/\/|^\/[\w/[\]-]*$|^[\w.+-]+@[\w-]+\.[\w.]+$/.test(t)) return true; // url, path, email
+  if (/^[a-z0-9_-]+\.(?:png|jpe?g|webp|svg|gif|ico)$/i.test(t)) return true; // static image filename
   if (/^[A-Z0-9_]+$/.test(t) && t.length <= 6) return true; // acronym
+  if (/^[A-Z0-9_]{2,6}(?:,\s*[A-Z0-9_]{2,6})+$/.test(t)) return true; // acronym list (e.g. "NLH, PLO")
   return false;
 }
 
@@ -118,7 +132,7 @@ export function templateKey(pieces) {
 /** A value that is a count or an amount: the translator carries a number at either end of a phrase. */
 const NUMERIC_EXPR = /(\.length|count|total|num|size|rows|qty|pct|percent|toFixed|toLocaleString|Number\(|formatCurrency|formatMoney|fmt|minutes|hours|days|\bn\b|\bi \+ 1\b|rank|position|version)/i;
 /** An element id, a CSS state or a stored value: never shown as words. */
-const ID_LIKE = /^[a-z][a-z0-9]*(?:[-_][a-z0-9{}]+)*$|^[a-z][a-z0-9]*-[\w{}-]*$/;
+const ID_LIKE = /^[a-z][a-z0-9]*(?:[-_][a-z0-9{}]+)*$|^[a-z][a-z0-9]*-[\w{}-]*$|^-(?:webkit|moz|ms|o)-[a-z0-9-]+$/;
 
 /** Visible strings of one file: [{ file, line, text, template, numeric }] */
 export function visibleStrings(rel) {
@@ -154,8 +168,10 @@ export function visibleStrings(rel) {
 
 /** True when the translator turns this template's string into Spanish. */
 export function templateCovered(s, dict) {
+  if (/^https?:\/\/|^\/[\w/[\]-]+(?:\?[^\s]*)?$/.test(s.text)) return true; // route/url template
   const { core } = splitCore(s.text);
   if (typeof dict[core] === 'string' && dict[core]) return true;
+  if (/^Bearer \{\{\d+\}\}$/.test(core)) return true; // HTTP Authorization header
   if (!/[A-Za-z]{2}/.test(core.replace(/\{\{\d+\}\}/g, ''))) return true;
   // a count at the start or end ("{{1}} Rows", "Table {{1}}") is carried by the translator
   if (s.numeric && /^(?:\$?\{\{\d+\}\}[\s:]*)?[^{}]+?(?:[\s:(#-]*\{\{\d+\}\}\)?)?$/.test(core)) {

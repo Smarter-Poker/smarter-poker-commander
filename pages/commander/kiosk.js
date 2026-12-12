@@ -2505,7 +2505,7 @@ export default function MembershipKiosk() {
 
         {/* Branding */}
         <div className="fixed bottom-4 right-6">
-          <p className="text-white/15 text-xs">Powered By Smarter.Poker</p>
+          <p className="text-[#93A9C0] text-xs">Powered By Smarter.Poker</p>
         </div>
       </div>
 

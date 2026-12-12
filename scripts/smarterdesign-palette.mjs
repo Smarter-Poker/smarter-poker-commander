@@ -47,6 +47,7 @@ const MAP = {
   'FBBF24': { all: '22D3EE' },
   'FCD34D': { all: '22D3EE' },
   'F6C760': { all: '22D3EE' },
+  'F5B942': { all: '22D3EE' },
   'FFD700': { all: '22D3EE' },
   'EAB308': { all: '22D3EE' },
   'FACC15': { all: '22D3EE' },
