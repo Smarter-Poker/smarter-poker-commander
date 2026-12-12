@@ -16,7 +16,8 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { businessDateKey, businessDayRange, isDateKey, diffDaysKeys } from '../../../src/lib/commander/businessDate';
-import { readDedicatedRows, fromCents } from '../../../src/lib/commander/dedicatedLedgerAdapter';
+import { readDedicatedRows, fromCents, toVenueIdInt } from '../../../src/lib/commander/dedicatedLedgerAdapter';
+import { PROGRESSIVE_POOL_PREFIX } from '../../../src/lib/commander/progressiveJackpotLedger';
 import { canDo, reasonFor } from '../../../src/lib/commander/promotionRoles';
 import { buildPromotionsLedger } from '../../../src/lib/commander/promotionsLedger';
 
@@ -74,7 +75,8 @@ export default async function handler(req, res) {
     const endIso = businessDayRange(to, timeZone).end;
 
     const awardCols = 'id, promotion_id, player_id, player_name, award_type, prize_value, prize_description, status, approved_by, approved_at, paid_at, created_at, metadata, notes';
-    const [awardsCreated, awardsPaid, awardsTouched, payoutsMade, payoutsVoided, hands, jackpots, promos, settings] = await Promise.all([
+    const progressiveCols = 'id, pool_key, entry_type, amount_cents, balance_after_cents, notes, created_by, created_at';
+    const [awardsCreated, awardsPaid, awardsTouched, payoutsMade, payoutsVoided, hands, jackpots, promos, settings, progressiveRead, firstProgressive] = await Promise.all([
       sb.from('commander_promotion_awards').select(awardCols).eq('venue_id', venueId).gte('created_at', startIso).lt('created_at', endIso).limit(ROW_CAP),
       sb.from('commander_promotion_awards').select(awardCols).eq('venue_id', venueId).gte('paid_at', startIso).lt('paid_at', endIso).limit(ROW_CAP),
       // A void stamps metadata.updated_at; void rows recorded before the range are found here.
@@ -85,9 +87,16 @@ export default async function handler(req, res) {
         .eq('venue_id', venueId).like('idempotency_key', 'promo-payout:%').gte('voided_at', startIso).lt('voided_at', endIso).limit(ROW_CAP),
       sb.from('commander_high_hands').select('id, player_name, prize_amount, status, verified_by, updated_at, created_at')
         .eq('venue_id', venueId).eq('status', 'paid').gte('updated_at', startIso).lt('updated_at', endIso).limit(ROW_CAP),
-      sb.from('commander_progressive_jackpots').select('id, name, current_amount, status').eq('venue_id', venueId).limit(50),
+      sb.from('commander_progressive_jackpots').select('id, name, current_amount, status').eq('venue_id', venueId).limit(500),
       sb.from('commander_promotions').select('id, name').eq('venue_id', venueId).limit(1000),
       sb.from('commander_venue_settings').select('desk_customization').eq('venue_id', venueId).maybeSingle(),
+      // The progressive jackpot cards' money rows in the range, and the
+      // first one ever (drops before it were never itemized).
+      sb.from('commander_jackpot_ledger').select(progressiveCols).eq('venue_id', toVenueIdInt(venueId))
+        .like('pool_key', `${PROGRESSIVE_POOL_PREFIX}%`).gte('created_at', startIso).lt('created_at', endIso)
+        .order('created_at', { ascending: false }).limit(ROW_CAP),
+      sb.from('commander_jackpot_ledger').select('created_at').eq('venue_id', toVenueIdInt(venueId))
+        .like('pool_key', `${PROGRESSIVE_POOL_PREFIX}%`).order('created_at', { ascending: true }).limit(1),
     ]);
 
     const byId = (lists) => {
@@ -107,7 +116,8 @@ export default async function handler(req, res) {
       const v = Number((jsonPools.pools || jsonPools)[key]);
       pools[key] = Number.isFinite(v) && v > 0 ? v : 0;
     }
-    const dedicated = await readDedicatedRows(sb, 'jackpot_ledger', venueId, { limit: 1000 });
+    // Reserve pools only: progressive:<id> rows are read above.
+    const dedicated = await readDedicatedRows(sb, 'jackpot_ledger', venueId, { limit: 1000, in: { pool_key: Object.keys(POOL_LABELS) } });
     let poolEntries = jsonEntries;
     if (dedicated.available && dedicated.rows.length > 0) {
       const seen = new Set();
@@ -152,6 +162,11 @@ export default async function handler(req, res) {
       pools,
       staffNames,
       promoNames: new Map(okOrMissing(promos).map((p) => [p.id, p.name])),
+      progressiveEntries: okOrMissing(progressiveRead),
+      itemizedSince: (() => {
+        const first = okOrMissing(firstProgressive)[0];
+        return first?.created_at ? businessDateKey(new Date(first.created_at), timeZone) : today;
+      })(),
     });
 
     return res.status(200).json({
@@ -162,7 +177,7 @@ export default async function handler(req, res) {
         time_zone: timeZone,
         range: { start: startIso, end: endIso },
         ...built,
-        capped: [awardsCreated, awardsPaid, payoutsMade].some((r) => (r.data || []).length >= ROW_CAP),
+        capped: [awardsCreated, awardsPaid, payoutsMade, progressiveRead].some((r) => (r.data || []).length >= ROW_CAP),
       },
     });
   } catch (err) {

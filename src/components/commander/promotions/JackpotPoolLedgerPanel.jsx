@@ -73,6 +73,18 @@ function formatMoney(value) {
 }
 
 /**
+ * Pure helper: only this panel's reserve pool rows. The ledger table also
+ * holds the progressive jackpot cards' rows (pool_key progressive:<id>,
+ * src/lib/commander/progressiveJackpotLedger.js); they are listed on the
+ * Promotions Ledger tab, never here as extra pools.
+ */
+export function reservePoolEntries(entries) {
+  return (Array.isArray(entries) ? entries : []).filter(
+    (row) => row && VALID_POOL_KEYS.includes(row.pool)
+  );
+}
+
+/**
  * Pure helper: apply a jackpot/promo ledger entry without mutating input pools.
  * Validates pool, entry_type ('drop' | 'seed' | 'payout' | 'transfer'), finite positive amount,
  * target_pool on transfer, and overdraft protection.
@@ -210,7 +222,7 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
           )
         )
       );
-      setEntries(asArray(payload.entries));
+      setEntries(reservePoolEntries(asArray(payload.entries)));
     } catch (err) {
       if (err?.name !== 'AbortError') {
         setLoadError('Could Not Load Jackpot Pool Ledger');
