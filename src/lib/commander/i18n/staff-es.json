@@ -13931,5 +13931,7 @@
   "Overscan Inset": "Margen De Sobreescaneo",
   "Overscan Safe Area For {{1}}": "Área Segura De Sobreescaneo Para {{1}}",
   "{{1}} Overscan Set To {{2}}%": "Sobreescaneo De {{1}} Configurado En {{2}}%",
-  "0% Default": "0% Predeterminado"
+  "0% Default": "0% Predeterminado",
+  "High Hand Winner QR Pre-Fill: {{1}}": "Ganador De Mano Alta Por QR: {{1}}",
+  "Loaded {{1}} For High Hand Entry": "Cargado {{1}} Para Registro De Mano Alta"
 }

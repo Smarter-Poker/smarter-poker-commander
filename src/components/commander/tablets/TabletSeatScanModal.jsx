@@ -3,26 +3,39 @@
  * Lazy-loaded via next/dynamic({ ssr: false }) on /commander/tablet/[tableNumber]
  * so the table tablet First-Load JS stays strictly under budget.
  *
- * Opens the tablet camera immediately (cross-browser BarcodeDetector + zxing-wasm
- * fallback for iPad Safari), reads the player's member QR card, and seats them
- * at the chosen open seat via POST /api/commander/dealer/player-scan-in using the
- * tablet's paired device credential (or signed-in staff session).
- *
- * Also supports Flip Camera (front/back), Bluetooth/USB keyboard-wedge scanners,
- * and manual card code entry.
+ * Features:
+ *  - Cross-browser camera QR decode (BarcodeDetector + zxing-wasm fallback for iPad Safari)
+ *  - Preferred Camera Memory (front/rear persisted in localStorage per tablet)
+ *  - Low-Light Torch Toggle (when supported by tablet camera) + high-contrast corner reticle
+ *  - Screen Wake Lock + visibilitychange safe camera reclaim so iOS Safari never freezes
+ *  - Continuous Rapid-Seat Mode: auto-advances to next open seat and keeps camera live
+ *  - 1-Tap Table-to-Table Transfer (Move From Table X Seat Y -> Here) preserving time clock
+ *  - Seated-Player Quick Actions when scanning an already-seated player at this table
+ *  - Dealer Badge QR (STAFF-...) scan logs dealer down via POST /api/commander/tables/dealer-scan
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Camera, X, RefreshCw, CheckCircle2, AlertTriangle, Loader2, QrCode, Lock,
+  ArrowRightLeft, Flashlight, Zap, Clock, LogOut,
 } from 'lucide-react';
-import { SatinButton, SatinDialog } from '../shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../shared/Satin';
 import { deviceCredentialFetch, getDeviceCredential } from '../../../lib/commander/deviceCredentialClient';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
-import { playSuccess } from '../../../lib/commander/soundEngine';
-import { attachWindowHardwareWedge, classifyHardwareScan, isMemberCardScan } from '../../../lib/commander/hardwareWedge';
+import {
+  attachWindowHardwareWedge,
+  classifyHardwareScan,
+  isMemberCardScan,
+  isStaffBadgeScan,
+} from '../../../lib/commander/hardwareWedge';
+import {
+  getPreferredTabletCameraFacing,
+  playScanTone,
+  recordScanTelemetry,
+  setPreferredTabletCameraFacing,
+} from '../../../lib/commander/scanFeedback';
 import { parseCardPayload } from '../../../lib/commander/nfcReader';
 
 function extractErr(json, fallback) {
@@ -46,20 +59,30 @@ export default function TabletSeatScanModal({
   onClose,
 }) {
   const [selectedSeat, setSelectedSeat] = useState(initialSeat || openSeats[0] || null);
-  const [facingMode, setFacingMode] = useState('user');
+  const [facingMode, setFacingMode] = useState(() => getPreferredTabletCameraFacing('user'));
+  const [rapidMode, setRapidMode] = useState(false);
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [manualCode, setManualCode] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [needsPair, setNeedsPair] = useState(false);
   const [seatedBanner, setSeatedBanner] = useState(null);
+  const [transferPrompt, setTransferPrompt] = useState(null);
 
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const scanTimerRef = useRef(null);
+  const rapidTimerRef = useRef(null);
+  const wakeLockRef = useRef(null);
   const decoderRef = useRef(null);
   const busyRef = useRef(false);
   const seatByCodeRef = useRef(null);
+  const openSeatsRef = useRef(openSeats);
+  openSeatsRef.current = openSeats;
+  const rapidModeRef = useRef(rapidMode);
+  rapidModeRef.current = rapidMode;
   const lastAutoSeatRef = useRef('');
 
   const stopCamera = useCallback(() => {
@@ -67,71 +90,26 @@ export default function TabletSeatScanModal({
       clearTimeout(scanTimerRef.current);
       scanTimerRef.current = null;
     }
+    if (rapidTimerRef.current) {
+      clearTimeout(rapidTimerRef.current);
+      rapidTimerRef.current = null;
+    }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
+    setTorchOn(false);
+    setTorchSupported(false);
     setScanning(false);
   }, []);
 
-  const seatByCode = useCallback(async (rawCode) => {
-    const normalized = parseCardPayload(rawCode) || String(rawCode || '').trim();
-    if (!normalized || busyRef.current) return;
-    busyRef.current = true;
-    stopCamera();
-    setSubmitting(true);
-    setErrorMsg('');
-    setNeedsPair(false);
-    setSeatedBanner(null);
-
-    try {
-      const hasStaff = Boolean(getStaffSession());
-      const hasDeviceCred = Boolean(getDeviceCredential(venueId, tableNumber));
-      const fetchImpl = (!hasDeviceCred && hasStaff)
-        ? commanderFetch
-        : deviceCredentialFetch(venueId, tableNumber);
-
-      const res = await fetchImpl('/api/commander/dealer/player-scan-in', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          qr_code: normalized,
-          table_number: parseInt(tableNumber, 10),
-          ...(selectedSeat ? { seat_number: parseInt(selectedSeat, 10) } : {}),
-          ...(venueId ? { venue_id: venueId } : {}),
-        }),
-      });
-      const json = await readJson(res);
-      if (res.status === 401 || json?.error?.code === 'AUTH_REQUIRED') {
-        setNeedsPair(true);
-        setErrorMsg('Pair This Tablet With A Staff PIN To Sit Players By QR Code.');
-        return;
-      }
-      if (!res.ok || !json?.success) {
-        setErrorMsg(extractErr(json, 'Could Not Seat Player'));
-        return;
-      }
-      const d = apiData(json);
-      const seatNum = d.seat_number || selectedSeat;
-      const playerName = d.player_name || 'Player';
-      playSuccess();
-      setSeatedBanner({
-        playerName,
-        seatNumber: seatNum,
-        timeMinutes: d.time_minutes ?? null,
-      });
-      setManualCode('');
-      broadcastChange('tables');
-      broadcastChange('members');
-      onSeated?.(d);
-    } catch {
-      setErrorMsg('Network Error Seating Player. Please Try Again.');
-    } finally {
-      setSubmitting(false);
-      busyRef.current = false;
-    }
-  }, [venueId, tableNumber, selectedSeat, stopCamera, onSeated]);
-  seatByCodeRef.current = seatByCode;
+  const getFetchImpl = useCallback(() => {
+    const hasStaff = Boolean(getStaffSession());
+    const hasDeviceCred = Boolean(getDeviceCredential(venueId, tableNumber));
+    return (!hasDeviceCred && hasStaff)
+      ? commanderFetch
+      : deviceCredentialFetch(venueId, tableNumber);
+  }, [venueId, tableNumber]);
 
   const scheduleDetect = useCallback(() => {
     if (!streamRef.current) return;
@@ -167,6 +145,7 @@ export default function TabletSeatScanModal({
     stopCamera();
     setErrorMsg('');
     setSeatedBanner(null);
+    setTransferPrompt(null);
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       setErrorMsg('Camera Is Unavailable On This Device. Use QR Scanner Or Enter Card Code Below.');
       return;
@@ -182,6 +161,11 @@ export default function TabletSeatScanModal({
           video: { width: { ideal: 640 }, height: { ideal: 480 } },
         });
       }
+      const videoTrack = stream.getVideoTracks?.()[0];
+      const caps = typeof videoTrack?.getCapabilities === 'function' ? videoTrack.getCapabilities() : null;
+      setTorchSupported(Boolean(caps && caps.torch));
+      setTorchOn(false);
+
       const [{ ensureQrFallbackInstalled }, { decodeQrFromSource }] = await Promise.all([
         import('../../../lib/commander/registerQrFallback'),
         import('../../../lib/commander/qrDecode'),
@@ -195,6 +179,205 @@ export default function TabletSeatScanModal({
       setErrorMsg('Camera Access Denied. Allow Camera Access Or Enter Card Code Below.');
     }
   }, [facingMode, stopCamera]);
+
+  const handleToggleTorch = async () => {
+    const track = streamRef.current?.getVideoTracks?.()[0];
+    if (!track || !torchSupported) return;
+    const next = !torchOn;
+    try {
+      await track.applyConstraints({ advanced: [{ torch: next }] });
+      setTorchOn(next);
+    } catch {
+      setTorchSupported(false);
+    }
+  };
+
+  const seatByCode = useCallback(async (rawCode, { moveExisting = false } = {}) => {
+    const normalized = parseCardPayload(rawCode) || String(rawCode || '').trim();
+    if (!normalized || busyRef.current) return;
+    busyRef.current = true;
+    stopCamera();
+    setSubmitting(true);
+    setErrorMsg('');
+    setNeedsPair(false);
+    setSeatedBanner(null);
+    setTransferPrompt(null);
+
+    try {
+      const fetchImpl = getFetchImpl();
+
+      // Dealer Badge QR Scan (STAFF-...) logs dealer down cleanly at this table
+      const classified = classifyHardwareScan(normalized);
+      if (isStaffBadgeScan(classified) && !moveExisting) {
+        const res = await fetchImpl('/api/commander/tables/dealer-scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            qr_code: normalized,
+            table_number: parseInt(tableNumber, 10),
+            ...(venueId ? { venue_id: venueId } : {}),
+          }),
+        });
+        const json = await readJson(res);
+        if (!res.ok || !json?.success) {
+          playScanTone('error');
+          setErrorMsg(extractErr(json, 'Could Not Scan Dealer Badge'));
+          return;
+        }
+        const d = apiData(json);
+        playScanTone('success');
+        setSeatedBanner({
+          isDealer: true,
+          playerName: d.dealer_name || 'Dealer',
+          seatNumber: null,
+          subtitle: `Dealer Scanned Into Table ${d.table_number || tableNumber}`,
+        });
+        setManualCode('');
+        broadcastChange('dealers');
+        broadcastChange('tables');
+        onSeated?.(d);
+        return;
+      }
+
+      const res = await fetchImpl('/api/commander/dealer/player-scan-in', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          qr_code: normalized,
+          table_number: parseInt(tableNumber, 10),
+          ...(selectedSeat ? { seat_number: parseInt(selectedSeat, 10) } : {}),
+          ...(venueId ? { venue_id: venueId } : {}),
+          ...(moveExisting ? { move_existing: true } : {}),
+        }),
+      });
+      const json = await readJson(res);
+      if (res.status === 401 || json?.error?.code === 'AUTH_REQUIRED') {
+        playScanTone('error');
+        setNeedsPair(true);
+        setErrorMsg('Pair This Tablet With A Staff PIN To Sit Players By QR Code.');
+        return;
+      }
+
+      // Already seated elsewhere or at this table -> surface 1-Tap Transfer or Seated Quick Actions
+      if (res.status === 400 && json?.error_code === 'ALREADY_SEATED') {
+        playScanTone('alert');
+        setTransferPrompt({
+          qrCode: normalized,
+          playerName: json.member_name || 'Player',
+          photoUrl: json.photo_url || null,
+          sessionId: json.current_session_id || null,
+          fromTable: json.current_table_number || null,
+          fromSeat: json.current_seat_number || null,
+          sameTable: Boolean(json.same_table),
+        });
+        return;
+      }
+
+      if (!res.ok || !json?.success) {
+        playScanTone('error');
+        setErrorMsg(extractErr(json, 'Could Not Seat Player'));
+        return;
+      }
+      const d = apiData(json);
+      const seatNum = d.seat_number || selectedSeat;
+      const playerName = d.player_name || 'Player';
+      playScanTone('success');
+      recordScanTelemetry({
+        venueId,
+        eventType: d.moved ? 'tablet_qr_transfer' : 'tablet_qr_seat',
+        message: d.moved
+          ? `Moved ${playerName} From Table ${d.from_table} Seat ${d.from_seat} To Table ${tableNumber} Seat ${seatNum}`
+          : `Seated ${playerName} At Table ${tableNumber} Seat ${seatNum}`,
+        memberId: d.member_id || null,
+        tableNumber,
+      });
+      setSeatedBanner({
+        playerName,
+        photoUrl: d.photo_url || null,
+        seatNumber: seatNum,
+        timeMinutes: d.time_allocated_minutes ?? d.time_minutes ?? null,
+        subtitle: d.moved
+          ? `Moved From Table ${d.from_table} Seat ${d.from_seat} To Table ${tableNumber} Seat ${seatNum}`
+          : null,
+      });
+      setManualCode('');
+      broadcastChange('tables');
+      broadcastChange('members');
+      onSeated?.(d);
+
+      // Continuous Rapid-Seat Mode: auto-advance to next open seat & reopen camera after 1.4s
+      if (rapidModeRef.current) {
+        const remaining = openSeatsRef.current.filter((s) => Number(s) !== Number(seatNum));
+        if (remaining.length > 0) {
+          rapidTimerRef.current = setTimeout(() => {
+            setSelectedSeat(remaining[0]);
+            startCamera();
+          }, 1400);
+        }
+      }
+    } catch {
+      playScanTone('error');
+      setErrorMsg('Network Error Seating Player. Please Try Again.');
+    } finally {
+      setSubmitting(false);
+      busyRef.current = false;
+    }
+  }, [venueId, tableNumber, selectedSeat, stopCamera, getFetchImpl, onSeated, startCamera]);
+  seatByCodeRef.current = seatByCode;
+
+  const handleSeatedQuickAction = async (kind) => {
+    if (!transferPrompt || submitting) return;
+    if (kind === 'move') {
+      await seatByCode(transferPrompt.qrCode, { moveExisting: true });
+      return;
+    }
+    setSubmitting(true);
+    setErrorMsg('');
+    try {
+      const endpoint = kind === 'unseat'
+        ? '/api/commander/dealer/player-unseat'
+        : '/api/commander/dealer/session-action';
+      const body = kind === 'unseat'
+        ? (transferPrompt.sessionId
+            ? { session_id: transferPrompt.sessionId }
+            : { table_number: parseInt(tableNumber, 10), seat_number: transferPrompt.fromSeat, venue_id: venueId })
+        : {
+            table_number: parseInt(tableNumber, 10),
+            seat_number: transferPrompt.fromSeat,
+            venue_id: venueId,
+            action: 'add_time',
+            minutes: 60,
+          };
+      const res = await commanderFetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        playScanTone('error');
+        setErrorMsg(extractErr(json, kind === 'unseat' ? 'Could Not Unseat Player' : 'Could Not Add Time'));
+        return;
+      }
+      playScanTone('success');
+      setSeatedBanner({
+        playerName: transferPrompt.playerName,
+        photoUrl: transferPrompt.photoUrl,
+        seatNumber: transferPrompt.fromSeat,
+        subtitle: kind === 'unseat'
+          ? `Cashed Out & Unseated From Table ${tableNumber} Seat ${transferPrompt.fromSeat}`
+          : `Added 60 Minutes At Table ${tableNumber} Seat ${transferPrompt.fromSeat}`,
+      });
+      setTransferPrompt(null);
+      broadcastChange('tables');
+      onSeated?.(apiData(json));
+    } catch {
+      playScanTone('error');
+      setErrorMsg('Network Error Updating Seated Player');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   // Attach MediaStream reliably once <video> mounts
   useEffect(() => {
@@ -210,11 +393,44 @@ export default function TabletSeatScanModal({
     };
   }, [scanning, scheduleDetect]);
 
+  // Screen Wake Lock + visibilitychange safe camera reclaim for iOS/Android tablets
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') return undefined;
+    let active = true;
+    const acquireWakeLock = async () => {
+      try {
+        if (navigator?.wakeLock?.request && active) {
+          wakeLockRef.current = await navigator.wakeLock.request('screen');
+        }
+      } catch {
+        // unsupported or denied
+      }
+    };
+    acquireWakeLock();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        stopCamera();
+      } else if (document.visibilityState === 'visible' && open && !busyRef.current && !seatedBanner && !transferPrompt) {
+        acquireWakeLock();
+        startCamera();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+      wakeLockRef.current?.release?.().catch?.(() => {});
+      wakeLockRef.current = null;
+    };
+  }, [open, stopCamera, startCamera, seatedBanner, transferPrompt]);
+
   // Sync seat selection & auto-start camera on open
   useEffect(() => {
     if (!open) {
       stopCamera();
       setSeatedBanner(null);
+      setTransferPrompt(null);
       setErrorMsg('');
       setNeedsPair(false);
       return undefined;
@@ -234,7 +450,7 @@ export default function TabletSeatScanModal({
 
   // Auto-seat when a Bluetooth/USB scanner without Enter suffix types a structured QR code
   useEffect(() => {
-    if (!open || submitting || seatedBanner) return undefined;
+    if (!open || submitting || seatedBanner || transferPrompt) return undefined;
     const trimmed = manualCode.trim();
     if (!trimmed) {
       lastAutoSeatRef.current = '';
@@ -248,14 +464,14 @@ export default function TabletSeatScanModal({
       seatByCodeRef.current?.(parsed.code);
     }, 260);
     return () => clearTimeout(t);
-  }, [open, submitting, seatedBanner, manualCode]);
+  }, [open, submitting, seatedBanner, transferPrompt, manualCode]);
 
   // Capture Bluetooth / USB hardware-wedge scans directly on the table tablet
   useEffect(() => {
     if (!open) return undefined;
     const detach = attachWindowHardwareWedge({
       onScan: (parsed) => {
-        if (!isMemberCardScan(parsed)) return;
+        if (!isMemberCardScan(parsed) && !isStaffBadgeScan(parsed)) return;
         const code = parsed.code || parsed.raw;
         if (code) seatByCodeRef.current?.(code);
       },
@@ -264,6 +480,8 @@ export default function TabletSeatScanModal({
   }, [open]);
 
   if (!open) return null;
+
+  const hasStaffSession = Boolean(getStaffSession());
 
   return (
     <SatinDialog
@@ -283,18 +501,27 @@ export default function TabletSeatScanModal({
             {selectedSeat ? `Sit Player · Seat ${selectedSeat}` : `Sit Player · Table ${tableNumber}`}
           </h3>
         </div>
-        <SatinButton
-          variant="secondary"
-          size="sm"
-          onClick={() => {
-            stopCamera();
-            onClose?.();
-          }}
-          aria-label="Close Sit Player Scanner"
-          className="p-1.5"
-        >
-          <X className="w-4 h-4" />
-        </SatinButton>
+        <div className="flex items-center gap-1.5">
+          <SatinChip
+            selected={rapidMode}
+            onClick={() => setRapidMode((prev) => !prev)}
+            className="text-[11px] px-2.5 py-1"
+          >
+            <Zap className="w-3 h-3 mr-1 inline" /> Rapid-Seat
+          </SatinChip>
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              stopCamera();
+              onClose?.();
+            }}
+            aria-label="Close Sit Player Scanner"
+            className="p-1.5"
+          >
+            <X className="w-4 h-4" />
+          </SatinButton>
+        </div>
       </div>
 
       {/* Seat Picker Pills */}
@@ -347,15 +574,108 @@ export default function TabletSeatScanModal({
         </div>
       )}
 
+      {/* 1-Tap Table-to-Table Transfer & Seated-Player Quick Actions */}
+      {transferPrompt && !submitting && (
+        <div
+          role="region"
+          aria-label="Seated Player Transfer Actions"
+          data-testid="tablet-transfer-prompt"
+          className="mb-4 p-4 rounded-xl bg-[#040D18] border border-[#1054AE] space-y-3"
+        >
+          <div className="flex items-center gap-3">
+            {transferPrompt.photoUrl ? (
+              <img
+                src={transferPrompt.photoUrl}
+                alt={transferPrompt.playerName}
+                className="w-12 h-12 rounded-xl object-cover border border-[#2A4560] shrink-0"
+              />
+            ) : (
+              <div className="w-12 h-12 rounded-xl bg-[#132A42] border border-[#2A4560] flex items-center justify-center shrink-0">
+                <ArrowRightLeft className="w-5 h-5 text-[#F2F7FF]" />
+              </div>
+            )}
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-[#F2F7FF] truncate">{transferPrompt.playerName}</p>
+              <p className="text-xs text-[#BDD0E2]">
+                Currently Seated At Table {transferPrompt.fromTable} Seat {transferPrompt.fromSeat}
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            {selectedSeat && (
+              <SatinButton
+                variant="primary"
+                size="sm"
+                onClick={() => handleSeatedQuickAction('move')}
+                className="w-full py-2.5 inline-flex items-center justify-center gap-1.5 text-xs font-bold"
+              >
+                <ArrowRightLeft className="w-3.5 h-3.5" />
+                {transferPrompt.sameTable
+                  ? `Move To Seat ${selectedSeat} (Keep Clock)`
+                  : `Move From Table ${transferPrompt.fromTable} Seat ${transferPrompt.fromSeat} To Seat ${selectedSeat}`}
+              </SatinButton>
+            )}
+            {transferPrompt.sameTable && hasStaffSession && (
+              <div className="grid grid-cols-2 gap-2">
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => handleSeatedQuickAction('add_time')}
+                  className="inline-flex items-center justify-center gap-1.5 text-xs"
+                >
+                  <Clock className="w-3.5 h-3.5" /> Add 60m
+                </SatinButton>
+                <SatinButton
+                  variant="danger"
+                  size="sm"
+                  onClick={() => handleSeatedQuickAction('unseat')}
+                  className="inline-flex items-center justify-center gap-1.5 text-xs"
+                >
+                  <LogOut className="w-3.5 h-3.5" /> Cash Out / Unseat
+                </SatinButton>
+              </div>
+            )}
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              onClick={() => startCamera()}
+              className="w-full text-xs"
+            >
+              Scan Another Card
+            </SatinButton>
+          </div>
+        </div>
+      )}
+
       {seatedBanner && !submitting && (
         <div role="status" className="mb-4 p-4 rounded-xl bg-[#0C55C0]/20 border border-[#1054AE] text-center space-y-3">
-          <CheckCircle2 className="w-10 h-10 text-[#F2F7FF] mx-auto" aria-hidden="true" />
+          {seatedBanner.photoUrl ? (
+            <img
+              src={seatedBanner.photoUrl}
+              alt={seatedBanner.playerName}
+              className="w-16 h-16 rounded-2xl object-cover border-2 border-[#1054AE] mx-auto"
+            />
+          ) : (
+            <CheckCircle2 className="w-10 h-10 text-[#F2F7FF] mx-auto" aria-hidden="true" />
+          )}
           <div>
-            <p className="text-base font-bold text-[#F2F7FF]">{seatedBanner.playerName} Seated</p>
-            <p className="text-xs text-[#BDD0E2]">
-              Table {tableNumber}{seatedBanner.seatNumber ? ` · Seat ${seatedBanner.seatNumber}` : ''}
-              {seatedBanner.timeMinutes ? ` · ${seatedBanner.timeMinutes} Min` : ''}
+            <p className="text-base font-bold text-[#F2F7FF]">
+              {seatedBanner.isDealer ? `${seatedBanner.playerName} Signed In` : `${seatedBanner.playerName} Seated`}
             </p>
+            <p className="text-xs text-[#BDD0E2]">
+              {seatedBanner.subtitle || (
+                <>
+                  Table {tableNumber}{seatedBanner.seatNumber ? ` · Seat ${seatedBanner.seatNumber}` : ''}
+                  {seatedBanner.timeMinutes ? ` · ${seatedBanner.timeMinutes} Min` : ''}
+                </>
+              )}
+            </p>
+            {rapidMode && openSeats.filter((s) => Number(s) !== Number(seatedBanner.seatNumber)).length > 0 && (
+              <p className="text-[11px] font-semibold text-[#F2F7FF] mt-1">
+                Rapid-Seat Active - Advancing To Next Open Seat...
+              </p>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-2">
             <SatinButton
@@ -385,32 +705,49 @@ export default function TabletSeatScanModal({
         </div>
       )}
 
-      {!submitting && !seatedBanner && (
+      {!submitting && !seatedBanner && !transferPrompt && (
         <div className="space-y-3">
           {scanning ? (
             <div className="space-y-2.5">
               <div className="relative rounded-xl overflow-hidden bg-black border border-[#445E77]">
                 <video ref={videoRef} autoPlay playsInline muted className="w-full aspect-[4/3] object-cover" />
+                {/* High-contrast dim-room targeting reticle */}
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                  <div className="w-44 h-44 border-2 border-[#1054AE] rounded-xl" />
+                  <div className="relative w-44 h-44">
+                    <span className="absolute top-0 left-0 w-7 h-7 border-t-4 border-l-4 border-[#F2F7FF] rounded-tl-lg" />
+                    <span className="absolute top-0 right-0 w-7 h-7 border-t-4 border-r-4 border-[#F2F7FF] rounded-tr-lg" />
+                    <span className="absolute bottom-0 left-0 w-7 h-7 border-b-4 border-l-4 border-[#F2F7FF] rounded-bl-lg" />
+                    <span className="absolute bottom-0 right-0 w-7 h-7 border-b-4 border-r-4 border-[#F2F7FF] rounded-br-lg" />
+                  </div>
                 </div>
               </div>
               <p className="text-center text-xs text-[#BDD0E2]">
-                Hold Player Member QR Code In Front Of The Tablet Camera
+                Hold Player QR Card Or Dealer Badge In Front Of The Tablet Camera
               </p>
-              <div className="grid grid-cols-2 gap-2">
+              <div className={`grid ${torchSupported ? 'grid-cols-3' : 'grid-cols-2'} gap-2`}>
                 <SatinButton
                   variant="secondary"
                   size="sm"
                   onClick={() => {
                     const next = facingMode === 'user' ? 'environment' : 'user';
                     setFacingMode(next);
+                    setPreferredTabletCameraFacing(next);
                     startCamera(next);
                   }}
                   className="inline-flex items-center justify-center gap-1.5 text-xs"
                 >
                   <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" /> Flip Camera
                 </SatinButton>
+                {torchSupported && (
+                  <SatinButton
+                    variant={torchOn ? 'primary' : 'secondary'}
+                    size="sm"
+                    onClick={handleToggleTorch}
+                    className="inline-flex items-center justify-center gap-1.5 text-xs"
+                  >
+                    <Flashlight className="w-3.5 h-3.5" aria-hidden="true" /> {torchOn ? 'Light On' : 'Light'}
+                  </SatinButton>
+                )}
                 <SatinButton
                   variant="secondary"
                   size="sm"
@@ -445,7 +782,7 @@ export default function TabletSeatScanModal({
                     seatByCode((e.currentTarget?.value ?? manualCode).trim());
                   }
                 }}
-                placeholder="CMD-1996-ABC12345 Or Member #"
+                placeholder="CMD-1996-ABC12345 Or STAFF Badge"
                 className="flex-1 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
               />
               <SatinButton

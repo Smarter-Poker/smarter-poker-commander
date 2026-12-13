@@ -25,6 +25,10 @@ import {
   classifyHardwareScan,
   isMemberCardScan,
 } from '../../../src/lib/commander/hardwareWedge';
+import {
+  getPreferredTabletCameraFacing,
+  setPreferredTabletCameraFacing,
+} from '../../../src/lib/commander/scanFeedback';
 import useWakeLock from '../../../src/hooks/useWakeLock';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../../src/engine/EventBus';
@@ -668,7 +672,7 @@ export default function DealerTablet() {
     setNfcListening(false);
   };
 
-  const [cameraFacingMode, setCameraFacingMode] = useState('user');
+  const [cameraFacingMode, setCameraFacingMode] = useState(() => getPreferredTabletCameraFacing('user'));
 
   const openScanner = (seatNum) => {
     setTargetSeat(seatNum); setScannerOpen(true); setScanError(''); setScannedMember(null); setManualCode('');
@@ -2402,6 +2406,7 @@ export default function DealerTablet() {
                             onClick={() => {
                               const next = cameraFacingMode === 'user' ? 'environment' : 'user';
                               setCameraFacingMode(next);
+                              setPreferredTabletCameraFacing(next);
                               startCamera(next);
                             }}
                             className="w-full py-2.5 text-[#F2F7FF] rounded-lg text-sm font-medium active:bg-[#1B3753]"

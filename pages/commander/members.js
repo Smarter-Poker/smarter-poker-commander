@@ -50,7 +50,8 @@ import { apiData, apiError, apiFailed, asArray, readJson } from '../../src/lib/c
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
-import { HARDWARE_SCAN_EVENT, classifyHardwareScan } from '../../src/lib/commander/hardwareWedge';
+import { HARDWARE_SCAN_EVENT, classifyHardwareScan, isDriverLicenseScan } from '../../src/lib/commander/hardwareWedge';
+import { consumePendingAamvaMember, playScanTone } from '../../src/lib/commander/scanFeedback';
 
 const TIER_COLORS = {
   daily: '#1054AE',
@@ -657,13 +658,34 @@ export default function MembersPage() {
     }
   }, [venueId, fetchMembers, router]);
 
-  // Scan-anywhere hardware wedge listener on Members Desk (pulls up account info directly)
+  // Consume ephemeral AAMVA walk-in handoff when navigated via ?add_from_id=1 from another page
+  useEffect(() => {
+    if (!router.isReady || String(router.query?.add_from_id || '') !== '1') return;
+    const fields = consumePendingAamvaMember();
+    if (fields) {
+      setSelectedMember(null);
+      setShowScanModal(false);
+      setOpenAddWithScanner(false);
+      setPendingScannedId({ fields, meta: {}, source: 'scanner' });
+      setShowAddModal(true);
+    }
+    router.replace('/commander/members', undefined, { shallow: true }).catch(() => {});
+  }, [router.isReady, router.query?.add_from_id, router]);
+
+  // Scan-anywhere hardware wedge listener on Members Desk (pulls up account info directly or parses AAMVA ID)
   useEffect(() => {
     if (!venueId) return undefined;
     const onHardwareScan = (event) => {
       if (event?.defaultPrevented) return;
       const parsed = event?.detail;
-      if (!parsed || (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id')) return;
+      if (!parsed) return;
+      if (isDriverLicenseScan(parsed) && parsed.raw) {
+        event.preventDefault();
+        playScanTone('success');
+        handleScannedIdRecordRef.current?.(parsed.raw);
+        return;
+      }
+      if (parsed.kind !== 'member_card' && parsed.kind !== 'barcode_id') return;
       const code = parsed.code || parsed.raw;
       if (!code) return;
       event.preventDefault();

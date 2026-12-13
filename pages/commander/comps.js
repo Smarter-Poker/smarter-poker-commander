@@ -59,6 +59,8 @@ import { autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import { playSuccess } from '../../src/lib/commander/soundEngine';
 import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
+import dynamic from 'next/dynamic';
+const CompQuickRedeemBar = dynamic(() => import('../../src/components/commander/comps/CompQuickRedeemBar'), { ssr: false });
 import { cashTimeMinutes, compLogSign, unitLabelForRateType } from '../../src/lib/commander/compRules';
 import {
   describeRate,
@@ -2118,6 +2120,18 @@ export default function CompSystem() {
                   <>
                     <SelectedMemberBanner member={selectedMember} onClear={clearSelectedMember} />
 
+                    <CompQuickRedeemBar
+                      venueId={getVenueId()}
+                      member={selectedMember}
+                      onPrintVoucher={(voucher) => printRedemptionVoucher(voucher)}
+                      onRedeemed={(voucher) => {
+                        setRedeemedVoucher(voucher);
+                        setSelectedMember((prev) => prev ? { ...prev, comp_balance: voucher.new_balance ?? prev.comp_balance } : prev);
+                        fetchData?.();
+                      }}
+                      onNotify={setToast}
+                    />
+
                     {!selectedCategory ? (
                       <>
                         <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Step 2: Comp Type</p>
@@ -2361,6 +2375,18 @@ export default function CompSystem() {
                 ) : (
                   <>
                     <SelectedMemberBanner member={selectedMember} onClear={clearSelectedMember} />
+
+                    <CompQuickRedeemBar
+                      venueId={getVenueId()}
+                      member={selectedMember}
+                      onPrintVoucher={(voucher) => printRedemptionVoucher(voucher)}
+                      onRedeemed={(voucher) => {
+                        setRedeemedVoucher(voucher);
+                        setSelectedMember((prev) => prev ? { ...prev, comp_balance: voucher.new_balance ?? prev.comp_balance } : prev);
+                        fetchData?.();
+                      }}
+                      onNotify={setToast}
+                    />
 
                     {memberCompBalance <= 0 && (
                       <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-3 text-xs text-[#EF4444] font-medium">

@@ -45,6 +45,10 @@ const ConflictResolutionDrawer = dynamic(
   () => import('../ConflictResolutionDrawer'),
   { ssr: false }
 );
+const ScanResultHud = dynamic(
+  () => import('../scanner/ScanResultHud'),
+  { ssr: false }
+);
 import {
   currentClubOfflineActions,
 
@@ -55,8 +59,16 @@ import { UNDO_EVENT } from '../../../lib/commander/undoBus';
 import {
   attachWindowHardwareWedge,
   HARDWARE_SCAN_EVENT,
+  isDriverLicenseScan,
+  isHardwareWedgeBurstActive,
   isMemberCardScan,
 } from '../../../lib/commander/hardwareWedge';
+import {
+  evaluateMemberScanAlerts,
+  playScanTone,
+  recordScanTelemetry,
+  stashPendingAamvaMember,
+} from '../../../lib/commander/scanFeedback';
 import { startFirstPartyVitalsObserver } from '../../../lib/commander/perfTelemetry';
 import {
   isAudioMuted,
@@ -394,6 +406,7 @@ export default function CommanderPowerHost() {
   const [undoToast, setUndoToast] = useState(null);
   const [undoBusy, setUndoBusy] = useState(false);
   const [wedgeScan, setWedgeScan] = useState(null);
+  const [scanHud, setScanHud] = useState(null);
 
   const venueId = staff?.venue_id || null;
   const staffRole = staff?.role || 'staff';
@@ -548,6 +561,92 @@ export default function CommanderPowerHost() {
   useEffect(() => {
     if (!venueId) return undefined;
     let active = true;
+
+    const showMemberHud = (scannedMember, actionText) => {
+      const fullName = `${scannedMember.first_name || ''} ${scannedMember.last_name || ''}`.trim() || 'Member';
+      const alerts = evaluateMemberScanAlerts(scannedMember);
+      const hasDanger = alerts.some((a) => a.severity === 'danger');
+      const hasWarn = alerts.some((a) => a.severity === 'warn');
+      playScanTone(hasDanger ? 'error' : hasWarn ? 'alert' : 'success');
+      setScanHud({
+        tone: hasDanger ? 'error' : 'success',
+        title: fullName,
+        subtitle: actionText,
+        member: scannedMember,
+        alerts,
+      });
+      return { fullName, alerts };
+    };
+
+    const resolveDriverLicenseScan = async (parsed) => {
+      try {
+        const { parseAamva } = await import('../../../../vendor/commander-shared/src/lib/idscan/aamva.mjs');
+        const record = parseAamva(parsed.raw);
+        if (!active || !record?.ok || !record.fields) return false;
+        const fields = record.fields;
+        const lookupTerm = String(fields.id_number || `${fields.first_name || ''} ${fields.last_name || ''}`).trim();
+        if (lookupTerm) {
+          const params = new URLSearchParams({ venue_id: String(venueId), search: lookupTerm, limit: '25' });
+          const res = await commanderFetch(`/api/commander/members?${params.toString()}`);
+          const json = await res.json().catch(() => null);
+          if (!active) return true;
+          if (res.ok && json?.success) {
+            const rows = asArray(apiData(json).members);
+            const normId = String(fields.id_number || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+            const normFirst = String(fields.first_name || '').trim().toLowerCase();
+            const normLast = String(fields.last_name || '').trim().toLowerCase();
+            const match = rows.find((m) => {
+              const mId = String(m.id_number || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+              if (normId && mId && mId === normId) return true;
+              return Boolean(
+                normFirst && normLast &&
+                String(m.first_name || '').trim().toLowerCase() === normFirst &&
+                String(m.last_name || '').trim().toLowerCase() === normLast &&
+                (!fields.date_of_birth || !m.date_of_birth || String(m.date_of_birth).slice(0, 10) === String(fields.date_of_birth).slice(0, 10))
+              );
+            });
+            if (match?.id) {
+              setPaletteOpen(false);
+              setShortcutsOpen(false);
+              setRulebookOpen(false);
+              const { fullName } = showMemberHud(match, 'Driver License Matched - Opening Profile');
+              recordScanTelemetry({
+                venueId,
+                eventType: 'id_scan',
+                message: `ID Scan Matched: ${fullName}`,
+                detail: routerRef.current.pathname,
+                memberId: match.id,
+                metadata: { kind: parsed.kind, source: 's740_wedge' },
+              });
+              routerRef.current.push(`/commander/members/${encodeURIComponent(match.id)}`);
+              return true;
+            }
+          }
+        }
+        // Walk-in player not in directory -> pre-fill Add Member modal
+        stashPendingAamvaMember(fields);
+        playScanTone('success');
+        const scannedName = `${fields.first_name || ''} ${fields.last_name || ''}`.trim() || 'New Player';
+        setScanHud({
+          tone: 'success',
+          title: scannedName,
+          subtitle: 'New Walk-In Driver License - Opening Registration Form',
+          alerts: [],
+        });
+        recordScanTelemetry({
+          venueId,
+          eventType: 'id_scan_walkin',
+          message: `Walk-In ID Scanned: ${scannedName}`,
+          detail: routerRef.current.pathname,
+          metadata: { kind: parsed.kind, source: 's740_wedge' },
+        });
+        routerRef.current.push('/commander/members?add_from_id=1');
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
     const resolveAndSnapToMember = async (parsed) => {
       const code = parsed.code || parsed.raw;
       if (!code) return;
@@ -561,12 +660,22 @@ export default function CommanderPowerHost() {
         if (!active) return;
         const scannedMember = apiData(json).member;
         if (res.ok && json?.success && scannedMember?.id) {
-          const fullName = `${scannedMember.first_name || ''} ${scannedMember.last_name || ''}`.trim() || 'Member';
           setPaletteOpen(false);
           setShortcutsOpen(false);
           setRulebookOpen(false);
-          playSuccess();
-          setBannerToast({ type: 'success', text: `Opening ${fullName}` });
+          const { fullName, alerts } = showMemberHud(scannedMember, 'Opening Member Profile');
+          recordScanTelemetry({
+            venueId,
+            eventType: 'qr_scan',
+            message: `QR Scan: ${fullName}`,
+            detail: routerRef.current.pathname,
+            memberId: scannedMember.id,
+            metadata: {
+              kind: parsed.kind,
+              alerts: alerts.map((a) => a.code),
+              avg_interkey_ms: parsed.stats?.avgInterKeyMs ?? null,
+            },
+          });
           routerRef.current.push(`/commander/members/${encodeURIComponent(scannedMember.id)}`);
           return;
         }
@@ -576,11 +685,21 @@ export default function CommanderPowerHost() {
           (typeof json?.message === 'string' && json.message.trim()) ||
           '';
         if (res.status === 403) {
-          setBannerToast({ type: 'error', text: errMsg || 'Card Belongs To A Different Club Or Member Is Restricted' });
+          playScanTone('error');
+          const msg = errMsg || 'Card Belongs To A Different Club Or Member Is Restricted';
+          setScanHud({ tone: 'error', title: 'Member Access Blocked', subtitle: msg, alerts: [{ code: 'RESTRICTED', severity: 'danger', label: 'Compliance Block' }] });
+          recordScanTelemetry({
+            venueId,
+            eventType: 'qr_scan_blocked',
+            message: 'Blocked Member QR Scan',
+            detail: msg,
+            metadata: { kind: parsed.kind, status: 403 },
+          });
           return;
         }
         if (parsed.kind === 'member_card') {
-          setBannerToast({ type: 'error', text: errMsg || 'Member Card Not Found At This Club' });
+          playScanTone('error');
+          setScanHud({ tone: 'error', title: 'Member Card Not Found', subtitle: errMsg || 'Member Card Not Found At This Club', alerts: [] });
           return;
         }
       } catch {
@@ -592,8 +711,18 @@ export default function CommanderPowerHost() {
       }
     };
 
+    if (typeof window !== 'undefined') window.__commanderPowerHostActive = true;
     const detach = attachWindowHardwareWedge({
       shouldIgnoreTarget: isTypingTarget,
+      onDuplicate: () => {
+        playScanTone('duplicate');
+        setScanHud({
+          tone: 'duplicate',
+          title: 'Duplicate Scan Ignored',
+          subtitle: 'Same Card Scanned Twice Within 1.5 Seconds',
+          alerts: [],
+        });
+      },
       onScan: (parsed) => {
         setWedgeScan(parsed);
         let handledByActivePage = false;
@@ -605,6 +734,10 @@ export default function CommanderPowerHost() {
           // ignore
         }
         if (handledByActivePage) return;
+        if (isDriverLicenseScan(parsed)) {
+          resolveDriverLicenseScan(parsed);
+          return;
+        }
         if (isMemberCardScan(parsed)) {
           resolveAndSnapToMember(parsed);
           return;
@@ -617,9 +750,16 @@ export default function CommanderPowerHost() {
     });
     return () => {
       active = false;
+      if (typeof window !== 'undefined') window.__commanderPowerHostActive = false;
       detach();
     };
   }, [venueId]);
+
+  useEffect(() => {
+    if (!scanHud) return undefined;
+    const t = setTimeout(() => setScanHud(null), 5500);
+    return () => clearTimeout(t);
+  }, [scanHud]);
 
   useEffect(() => {
     if (!wedgeScan) return undefined;
@@ -669,7 +809,7 @@ export default function CommanderPowerHost() {
           return;
         }
       }
-      if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey && !isTypingTarget(e.target)) {
+      if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey && !isTypingTarget(e.target) && !isHardwareWedgeBurstActive()) {
         e.preventDefault();
         setPaletteOpen(false);
         setRulebookOpen(false);
@@ -1531,8 +1671,16 @@ export default function CommanderPowerHost() {
         </div>
       )}
 
+      {/* Global Face-Match & Compliance Alert HUD */}
+      {scanHud && (
+        <ScanResultHud
+          hud={scanHud}
+          onDismiss={() => setScanHud(null)}
+        />
+      )}
+
       {/* Global Scan-Anywhere Hardware Wedge Badge */}
-      {wedgeScan && (
+      {wedgeScan && !scanHud && (
         <div
           role="status"
           className="fixed top-4 right-4 z-[86] rounded-xl bg-[#0A1829] border border-[#1054AE]/70 px-3.5 py-2 shadow-xl flex items-center gap-2 print:hidden"

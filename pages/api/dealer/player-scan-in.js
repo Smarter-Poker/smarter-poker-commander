@@ -16,7 +16,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { resolveFloorCaller, DEVICE_CREDENTIAL_HEADER } from '../../../src/lib/commander/deviceCredential';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
-import { occupyGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
+import { occupyGameSeatForTableSeat, releaseGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { ensureActivePlayerSession } from '../../../src/lib/commander/resolveMemberUserId';
 import {
@@ -63,6 +63,7 @@ export default async function handler(req, res) {
       const scopeActor = caller.kind === 'staff' ? caller.staff : { venue_id: caller.venue_id };
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const { qr_code, seat_number, venue_id } = body;
+      const moveExisting = body.move_existing === true;
       let { table_number } = body;
 
       if (caller.kind === 'device' && caller.device?.kind === 'tablet') {
@@ -188,28 +189,37 @@ export default async function handler(req, res) {
               }
           }
 
-          // ── 4. Check if already seated ──
-          try {
-              const { data: existing, error: existingErr } = await getSupabase()
-                  .from('commander_table_sessions')
-                  .select('id, table_number, seat_number')
-                  .eq('member_id', member.id)
-                  .in('status', ['active', 'paused', 'meal_break'])
-                  .limit(1);
-              if (existingErr) {
-                  console.error('[dealer/player-scan-in] existing session check failed:', existingErr.message || existingErr);
-                  return res.status(500).json({ success: false, error: 'Failed To Check Existing Session' });
-              }
+          // ── 4. Check if already seated (supports optional 1-tap table-to-table transfer via move_existing: true) ──
+          let existingSession = null;
+          const { data: existing, error: existingErr } = await getSupabase()
+              .from('commander_table_sessions')
+              .select('id, venue_id, table_number, seat_number, time_allocated_minutes, started_at')
+              .eq('member_id', member.id)
+              .in('status', ['active', 'paused', 'meal_break'])
+              .limit(1);
+          if (existingErr) {
+              console.error('[dealer/player-scan-in] existing session check failed:', existingErr.message || existingErr);
+              return res.status(500).json({ success: false, error: 'Failed To Check Existing Session' });
+          }
 
-              if (existing?.length > 0) {
+          if (existing?.length > 0) {
+              existingSession = existing[0];
+              if (denyCrossVenue(res, scopeActor, existingSession, 'Existing Session')) return;
+              if (!moveExisting) {
                   return res.status(400).json({
                       success: false,
-                      error: `Already Seated At Table ${existing[0].table_number} Seat ${existing[0].seat_number}`,
+                      error: `Already Seated At Table ${existingSession.table_number} Seat ${existingSession.seat_number}`,
                       error_code: 'ALREADY_SEATED',
-                      member_name: `${member.first_name} ${member.last_name}`.trim()
+                      member_name: `${member.first_name || ''} ${member.last_name || ''}`.trim(),
+                      member_id: member.id,
+                      photo_url: member.photo_url || null,
+                      current_session_id: existingSession.id,
+                      current_table_number: existingSession.table_number,
+                      current_seat_number: existingSession.seat_number,
+                      same_table: Number(existingSession.table_number) === tableNum,
                   });
               }
-          } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+          }
 
           // ── 5. Determine seat number (strictly venue-scoped) ──
           const maxSeats = tableRow.max_seats || 9;
@@ -252,12 +262,89 @@ export default async function handler(req, res) {
                   .limit(1);
               if (seatErr) throw seatErr;
 
-              if (seatTaken?.length > 0) {
+              if (seatTaken?.length > 0 && (!existingSession || seatTaken[0].id !== existingSession.id)) {
                   return res.status(400).json({
                       success: false,
                       error: `Seat ${seatNum} Is Occupied By ${seatTaken[0].player_name}`
                   });
               }
+          }
+
+          // ── 5b. 1-Tap Table-to-Table Move / Seat Change (preserves active time session) ──
+          if (existingSession && moveExisting) {
+              const fromTable = existingSession.table_number;
+              const fromSeat = existingSession.seat_number;
+              const { data: movedSession, error: moveErr } = await getSupabase()
+                  .from('commander_table_sessions')
+                  .update({
+                      table_number: tableNum,
+                      seat_number: seatNum,
+                  })
+                  .eq('id', existingSession.id)
+                  .eq('venue_id', resolvedVenueId)
+                  .select('id, player_name, member_id, table_number, seat_number, time_allocated_minutes, started_at')
+                  .maybeSingle();
+              if (moveErr) throw moveErr;
+              if (!movedSession) {
+                  return res.status(409).json({ success: false, error: 'Existing Session Could Not Be Moved' });
+              }
+
+              // Sync seat mirrors atomically: release old seat & occupy new seat (prevents ghost occupancy)
+              const movedPlayerName = movedSession.player_name || `${member.first_name || ''} ${member.last_name || ''}`.trim();
+              try {
+                  noteWrite(await releaseGameSeatForTableSeat(getSupabase(), {
+                      venueId: resolvedVenueId,
+                      tableNumber: fromTable,
+                      seatNumber: fromSeat,
+                  }), 'dealer/player-scan-in:move:commander_seats.release', { venueId: resolvedVenueId });
+                  noteWrite(await getSupabase()
+                      .from('commander_table_seats')
+                      .update({ status: 'empty', player_name: null, member_id: null, seated_at: null })
+                      .eq('venue_id', resolvedVenueId)
+                      .eq('table_number', fromTable)
+                      .eq('seat_number', fromSeat), 'dealer/player-scan-in:move:commander_table_seats.release');
+                  noteWrite(await getSupabase()
+                      .from('commander_table_seats')
+                      .upsert({
+                          venue_id: resolvedVenueId,
+                          table_number: tableNum,
+                          seat_number: seatNum,
+                          status: 'occupied',
+                          player_name: movedPlayerName,
+                          member_id: member.id,
+                          seated_at: new Date().toISOString(),
+                      }, { onConflict: 'venue_id,table_number,seat_number' }), 'dealer/player-scan-in:move:commander_table_seats.occupy');
+                  noteWrite(await occupyGameSeatForTableSeat(getSupabase(), {
+                      venueId: resolvedVenueId,
+                      tableNumber: tableNum,
+                      seatNumber: seatNum,
+                      player: {
+                          player_id: member.user_id || null,
+                          player_name: movedPlayerName,
+                      },
+                  }), 'dealer/player-scan-in:move:commander_seats.occupy', { venueId: resolvedVenueId });
+              } catch (seatSyncErr) {
+                  console.warn('[dealer/player-scan-in] move seat mirror sync error:', seatSyncErr?.message || seatSyncErr);
+              }
+
+              return res.status(200).json({
+                  success: true,
+                  data: {
+                      moved: true,
+                      from_table: fromTable,
+                      from_seat: fromSeat,
+                      session_id: movedSession.id,
+                      player_name: movedPlayerName,
+                      member_id: member.id,
+                      table_number: movedSession.table_number,
+                      seat_number: movedSession.seat_number,
+                      time_allocated_minutes: movedSession.time_allocated_minutes || 0,
+                      venue_type: venueType,
+                      membership_tier: member.membership_tier || null,
+                      photo_url: member.photo_url || null,
+                      started_at: movedSession.started_at || null,
+                  },
+              });
           }
 
           // ── 6. Create session ──
