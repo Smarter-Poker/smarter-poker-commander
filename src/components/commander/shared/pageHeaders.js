@@ -95,7 +95,7 @@ export const PAGE_HEADERS = {
   '/commander/tournaments/[id]/settings': { title: 'Tournament Settings', art: 'training-tournament-prep', toolSeal: 'tournament-settings', parent: 'Tournament' },
   '/commander/tournament-controls': { title: 'Tournament Director', art: 'training-tournaments', toolSeal: 'tournament-controls' },
   '/commander/tournament-maintenance': { title: 'Tournament Calendar', art: 'training-drill-builder', sceneByTitle: { 'Tournament Calendar': 'tournament-week' }, toolSeal: 'tournament-maintenance' },
-  '/commander/tournament-settings': { title: 'Tournament Settings', art: 'training-tournament-prep', toolSeal: 'tournament-settings', useLayoutTitle: true },
+  '/commander/tournament-settings': { title: 'Tournament Templates', art: 'tournament-gallery', toolSeal: 'tournament-settings', useLayoutTitle: true },
   '/commander/td/[tournamentId]': { title: 'Control Center', art: 'commander-td-control', toolSeal: 'tournament-controls', parent: 'Tournament Director' },
   '/commander/td/[tournamentId]/chips': { title: 'Chip Counts', art: 'commander-chip-counts', parent: 'Tournament Director' },
   '/commander/td/[tournamentId]/clock': { title: 'Clock', art: 'tournament-calendar', toolSeal: 'displays-filter-clock', parent: 'Tournament Director' },
