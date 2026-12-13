@@ -13,6 +13,8 @@ import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { releaseGameSeatForTableSeat, occupyGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { denyTableStaff } from '../../../src/lib/commander/tournamentRoles';
+import { refuseIfDayClosed } from '../../../src/lib/commander/closedDayGuard';
+import { beginPromoIdempotency } from '../../../src/lib/commander/promotionCompliance';
 import { LIVE_SEAT_STATUSES } from '../../../src/lib/commander/tournamentSeating';
 import {
   resolveTableTabletCaller,
@@ -48,6 +50,7 @@ export default async function handler(req, res) {
       // Auth: STAFF - requires valid signed staff session (financial/destructive).
       const caller = await resolveTableTabletCaller(req, res, getSupabase(), { allowDevice: false });
       if (!caller.ok) return;
+      if (caller.access === 'staff' && denyTableStaff(res, caller.staff)) return;
 
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const { table_number, seat_number, action: rawAction, target_seat, target_table, venue_id } = body;
@@ -413,7 +416,7 @@ export default async function handler(req, res) {
                   });
               }
 
-              /* --- ADD TIME (atomic RPC + member prepaid deduction + rollback on failure + ledger log) --- */
+              /* --- ADD TIME (closed-day guard + idempotency + atomic RPC + member prepaid deduction + rollback on failure + ledger log) --- */
               case 'add_time': {
                   const rawMinutes = Number(body.minutes);
                   if (!Number.isInteger(rawMinutes) || rawMinutes < 1 || rawMinutes > 720) {
@@ -421,159 +424,190 @@ export default async function handler(req, res) {
                   }
                   const addMinutes = rawMinutes;
 
-                  // Atomic session clock increment (never read-modify-write)
-                  const { data: newAddedMinutes, error: rpcErr } = await getSupabase()
-                      .rpc('commander_adjust_session_added_minutes', {
-                          p_session_id: session.id,
-                          p_delta: addMinutes
-                      });
-                  if (rpcErr) throw rpcErr;
+                  if (await refuseIfDayClosed(getSupabase(), res, session.venue_id)) return;
 
-                  // Deduct from member's prepaid balance if available; require explicit staff opt-in for cash_at_table on P0001 and roll back on any failure.
                   const allowCashAtTable =
                       body.allow_cash_at_table === true || body.payment_method === 'cash_at_table';
-                  const rollbackAddedMinutes = async () => {
-                      let rollbackFailed = false;
-                      try {
-                          const { error: rollbackErr } = await getSupabase()
-                              .rpc('commander_adjust_session_added_minutes', {
-                                  p_session_id: session.id,
-                                  p_delta: -addMinutes,
-                              });
-                          if (rollbackErr) {
+
+                  let idem = { active: false, handled: false, commit: async () => {}, fail: async () => {} };
+                  try {
+                      idem = await beginPromoIdempotency(getSupabase(), req, res, {
+                          venueId: session.venue_id,
+                          operation: 'dealer_session_add_time',
+                          intent: {
+                              session_id: String(session.id),
+                              table_number: tableNum,
+                              seat_number: seatNum,
+                              minutes: addMinutes,
+                              allow_cash_at_table: allowCashAtTable,
+                          },
+                      });
+                  } catch (idemErr) {
+                      console.warn('[dealer/session-action] add_time idempotency init warning:', idemErr?.message || idemErr);
+                  }
+                  if (idem.handled) return;
+
+                  try {
+                      // Atomic session clock increment (never read-modify-write)
+                      const { data: newAddedMinutes, error: rpcErr } = await getSupabase()
+                          .rpc('commander_adjust_session_added_minutes', {
+                              p_session_id: session.id,
+                              p_delta: addMinutes
+                          });
+                      if (rpcErr) throw rpcErr;
+
+                      // Deduct from member's prepaid balance if available; require explicit staff opt-in for cash_at_table on P0001 and roll back on any failure.
+                      const rollbackAddedMinutes = async () => {
+                          let rollbackFailed = false;
+                          try {
+                              const { error: rollbackErr } = await getSupabase()
+                                  .rpc('commander_adjust_session_added_minutes', {
+                                      p_session_id: session.id,
+                                      p_delta: -addMinutes,
+                                  });
+                              if (rollbackErr) {
+                                  rollbackFailed = true;
+                                  console.error('[CRITICAL][dealer/session-action] balance deduction failed AND session minutes rollback failed:', {
+                                      session_id: session.id,
+                                      member_id: session.member_id,
+                                      minutes: addMinutes,
+                                      rollback_error: rollbackErr.message || rollbackErr,
+                                  });
+                              }
+                          } catch (rbThrown) {
                               rollbackFailed = true;
-                              console.error('[CRITICAL][dealer/session-action] balance deduction failed AND session minutes rollback failed:', {
-                                  session_id: session.id,
-                                  member_id: session.member_id,
-                                  minutes: addMinutes,
-                                  rollback_error: rollbackErr.message || rollbackErr,
-                              });
+                              console.error('[CRITICAL][dealer/session-action] session minutes rollback threw:', rbThrown?.message || rbThrown);
                           }
-                      } catch (rbThrown) {
-                          rollbackFailed = true;
-                          console.error('[CRITICAL][dealer/session-action] session minutes rollback threw:', rbThrown?.message || rbThrown);
-                      }
-                      return rollbackFailed;
-                  };
+                          return rollbackFailed;
+                      };
 
-                  let paymentMethod = 'cash_at_table';
-                  if (session.member_id) {
-                      let deductError = null;
-                      try {
-                          const deductRes = await getSupabase()
-                              .rpc('commander_adjust_member_balances', {
-                                  p_member_id: session.member_id,
-                                  p_comp_delta: 0,
-                                  p_time_delta: -addMinutes,
-                                  p_earned_delta: 0,
-                                  p_redeemed_delta: 0
-                              });
-                          deductError = deductRes?.error || null;
-                      } catch (thrownDeductErr) {
-                          deductError = thrownDeductErr;
-                      }
+                      let paymentMethod = 'cash_at_table';
+                      if (session.member_id) {
+                          let deductError = null;
+                          try {
+                              const deductRes = await getSupabase()
+                                  .rpc('commander_adjust_member_balances', {
+                                      p_member_id: session.member_id,
+                                      p_comp_delta: 0,
+                                      p_time_delta: -addMinutes,
+                                      p_earned_delta: 0,
+                                      p_redeemed_delta: 0
+                                  });
+                              deductError = deductRes?.error || null;
+                          } catch (thrownDeductErr) {
+                              deductError = thrownDeductErr;
+                          }
 
-                      if (!deductError) {
-                          paymentMethod = 'from_balance';
-                      } else if (deductError.code === 'P0001') {
-                          if (!allowCashAtTable) {
+                          if (!deductError) {
+                              paymentMethod = 'from_balance';
+                          } else if (deductError.code === 'P0001') {
+                              if (!allowCashAtTable) {
+                                  const rollbackFailed = await rollbackAddedMinutes();
+                                  await idem.fail();
+                                  return res.status(400).json({
+                                      success: false,
+                                      code: 'INSUFFICIENT_TIME_BALANCE',
+                                      error: 'Insufficient Prepaid Time Balance',
+                                      ...(rollbackFailed ? { rollback_failed: true } : {}),
+                                  });
+                              }
+                              paymentMethod = 'cash_at_table';
+                              try {
+                                  let safeStaffId = null;
+                                  let safeUserId = caller.staff?.user_id || caller.staff?.linked_user_id || null;
+                                  if (caller.staffId) {
+                                      const { data: staffRow, error: staffLookupErr } = await getSupabase()
+                                          .from('commander_staff')
+                                          .select('id')
+                                          .eq('id', caller.staffId)
+                                          .maybeSingle();
+                                      if (!staffLookupErr && staffRow?.id) safeStaffId = staffRow.id;
+                                      else if (!safeUserId) safeUserId = caller.staffId;
+                                  }
+                                  const { error: auditErr } = await getSupabase().from('commander_audit_logs').insert({
+                                      venue_id: session.venue_id,
+                                      staff_id: safeStaffId,
+                                      user_id: safeUserId,
+                                      actor_type: 'staff',
+                                      actor_name: caller.label,
+                                      action: 'time_added_cash_at_table',
+                                      action_category: 'table',
+                                      target_type: 'commander_table_sessions',
+                                      target_id: String(session.id),
+                                      target_name: session.player_name || null,
+                                      metadata: {
+                                          category_detail: 'billing',
+                                          member_id: session.member_id,
+                                          minutes: addMinutes,
+                                          table_number: session.table_number,
+                                          seat_number: session.seat_number,
+                                          payment_method: 'cash_at_table',
+                                      },
+                                  });
+                                  if (auditErr) {
+                                      console.warn('[dealer/session-action] cash_at_table audit warning:', auditErr.message || auditErr);
+                                  }
+                              } catch (auditThrown) {
+                                  console.warn('[dealer/session-action] cash_at_table audit exception:', auditThrown?.message || auditThrown);
+                              }
+                          } else if (deductError.code === 'P0002') {
                               const rollbackFailed = await rollbackAddedMinutes();
-                              return res.status(400).json({
+                              await idem.fail();
+                              return res.status(404).json({
                                   success: false,
-                                  code: 'INSUFFICIENT_TIME_BALANCE',
-                                  error: 'Insufficient Prepaid Time Balance',
+                                  code: 'MEMBER_NOT_FOUND',
+                                  error: 'Member Not Found For Time Deduction',
+                                  ...(rollbackFailed ? { rollback_failed: true } : {}),
+                              });
+                          } else {
+                              const rollbackFailed = await rollbackAddedMinutes();
+                              await idem.fail();
+                              return res.status(500).json({
+                                  success: false,
+                                  error: 'Failed To Charge Member Balance For Added Time',
                                   ...(rollbackFailed ? { rollback_failed: true } : {}),
                               });
                           }
-                          paymentMethod = 'cash_at_table';
-                          try {
-                              let safeStaffId = null;
-                              let safeUserId = caller.staff?.user_id || caller.staff?.linked_user_id || null;
-                              if (caller.staffId) {
-                                  const { data: staffRow, error: staffLookupErr } = await getSupabase()
-                                      .from('commander_staff')
-                                      .select('id')
-                                      .eq('id', caller.staffId)
-                                      .maybeSingle();
-                                  if (!staffLookupErr && staffRow?.id) safeStaffId = staffRow.id;
-                                  else if (!safeUserId) safeUserId = caller.staffId;
-                              }
-                              const { error: auditErr } = await getSupabase().from('commander_audit_logs').insert({
+
+                          const { error: purchaseLogError } = await getSupabase()
+                              .from('commander_time_purchases')
+                              .insert({
                                   venue_id: session.venue_id,
-                                  staff_id: safeStaffId,
-                                  user_id: safeUserId,
-                                  actor_type: 'staff',
-                                  actor_name: caller.label,
-                                  action: 'time_added_cash_at_table',
-                                  action_category: 'table',
-                                  target_type: 'commander_table_sessions',
-                                  target_id: String(session.id),
-                                  target_name: session.player_name || null,
-                                  metadata: {
-                                      category_detail: 'billing',
-                                      member_id: session.member_id,
-                                      minutes: addMinutes,
-                                      table_number: session.table_number,
-                                      seat_number: session.seat_number,
-                                      payment_method: 'cash_at_table',
-                                  },
+                                  member_id: session.member_id,
+                                  minutes_purchased: addMinutes,
+                                  payment_method: paymentMethod,
+                                  purchased_by: 'dealer',
+                                  created_at: new Date().toISOString(),
                               });
-                              if (auditErr) {
-                                  console.warn('[dealer/session-action] cash_at_table audit warning:', auditErr.message || auditErr);
-                              }
-                          } catch (auditThrown) {
-                              console.warn('[dealer/session-action] cash_at_table audit exception:', auditThrown?.message || auditThrown);
+                          if (purchaseLogError) {
+                              console.error('[dealer/session-action] FAILED to record time purchase ledger row:', {
+                                  session_id: session.id,
+                                  member_id: session.member_id,
+                                  minutes_purchased: addMinutes,
+                                  error: purchaseLogError.message || purchaseLogError
+                              });
                           }
-                      } else if (deductError.code === 'P0002') {
-                          const rollbackFailed = await rollbackAddedMinutes();
-                          return res.status(404).json({
-                              success: false,
-                              code: 'MEMBER_NOT_FOUND',
-                              error: 'Member Not Found For Time Deduction',
-                              ...(rollbackFailed ? { rollback_failed: true } : {}),
-                          });
-                      } else {
-                          const rollbackFailed = await rollbackAddedMinutes();
-                          return res.status(500).json({
-                              success: false,
-                              error: 'Failed To Charge Member Balance For Added Time',
-                              ...(rollbackFailed ? { rollback_failed: true } : {}),
-                          });
                       }
 
-                      const { error: purchaseLogError } = await getSupabase()
-                          .from('commander_time_purchases')
-                          .insert({
-                              venue_id: session.venue_id,
-                              member_id: session.member_id,
-                              minutes_purchased: addMinutes,
-                              payment_method: paymentMethod,
-                              purchased_by: 'dealer',
-                              created_at: new Date().toISOString(),
-                          });
-                      if (purchaseLogError) {
-                          console.error('[dealer/session-action] FAILED to record time purchase ledger row:', {
+                      broadcastTableSync({ venueId: session.venue_id, tableNumber: tableNum, reason: 'session_add_time' });
+
+                      const responsePayload = {
+                          success: true,
+                          data: {
+                              action: 'add_time',
+                              player_name: session.player_name,
                               session_id: session.id,
-                              member_id: session.member_id,
-                              minutes_purchased: addMinutes,
-                              error: purchaseLogError.message || purchaseLogError
-                          });
-                      }
+                              minutes_added: addMinutes,
+                              time_added_minutes: newAddedMinutes,
+                              payment_method: paymentMethod
+                          }
+                      };
+                      await idem.commit(200, responsePayload);
+                      return res.status(200).json(responsePayload);
+                  } catch (addTimeErr) {
+                      await idem.fail().catch(() => {});
+                      throw addTimeErr;
                   }
-
-                  broadcastTableSync({ venueId: session.venue_id, tableNumber: tableNum, reason: 'session_add_time' });
-
-                  return res.status(200).json({
-                      success: true,
-                      data: {
-                          action: 'add_time',
-                          player_name: session.player_name,
-                          session_id: session.id,
-                          minutes_added: addMinutes,
-                          time_added_minutes: newAddedMinutes,
-                          payment_method: paymentMethod
-                      }
-                  });
               }
 
               /* ─── MOVE PLAYER (same-table OR cross-table) ─────────────── */

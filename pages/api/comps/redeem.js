@@ -11,6 +11,7 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { cashTimeMinutes } from '../../../src/lib/commander/compRules';
 import { checkCompRedemptionEligibility } from '../../../src/lib/commander/compRedemptionGuard';
 import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
+import { canDo, denyUnless } from '../../../src/lib/commander/promotionRoles';
 
 let _supabase = null;
 function getSupabase() {
@@ -105,6 +106,7 @@ async function redeemComps(req, res) {
       if (!staff) {
         return res.status(401).json({ success: false, error: 'Staff Authentication Required' });
       }
+      if (denyUnless(res, staff, 'comp.view')) return;
 
       if (!redemption_type || !VALID_DESK_TYPES[redemption_type]) {
         return res.status(400).json({ success: false, error: 'Valid Redemption Category Required' });
@@ -337,6 +339,7 @@ async function redeemComps(req, res) {
     let staffId = null;
     const sessionResult = await verifyStaffSession(req);
     if (sessionResult.staff) {
+      if (denyUnless(res, sessionResult.staff, 'comp.view')) return;
       if (String(sessionResult.staff.venue_id) !== String(venue_id)) {
         return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
       }
@@ -469,6 +472,7 @@ async function listRedemptions(req, res) {
       .range(parsedOffset, parsedOffset + parsedLimit - 1);
 
     if (verifiedStaff) {
+      if (denyUnless(res, verifiedStaff, 'comp.view')) return;
       const scopedVenueId = verifiedStaff.venue_id;
       if (venue_id && String(venue_id) !== String(scopedVenueId)) {
         return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
@@ -486,7 +490,7 @@ async function listRedemptions(req, res) {
         .maybeSingle();
       if (staffErr) throw staffErr;
 
-      if (staff) {
+      if (staff && canDo(staff, 'comp.view')) {
         query = query.eq('venue_id', venue_id);
         if (player_id) query = query.eq('player_id', player_id);
       } else {

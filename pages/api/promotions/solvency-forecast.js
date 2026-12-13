@@ -399,10 +399,17 @@ export default async function handler(req, res) {
         .select('desk_customization')
         .eq('venue_id', venueId)
         .maybeSingle(),
-      readDedicatedRows(supabase, 'jackpot_ledger', venueId, {
-        limit: 1000,
-        in: { pool_key: RESERVE_POOL_KEYS },
-      }).catch(() => ({ available: false, rows: [] })),
+      // Read the latest balance row per reserve pool independently (indexed on
+      // venue_id, pool_key, created_at DESC) so high drop volume in one pool can
+      // never evict quiet reserve pools out of a combined row limit.
+      Promise.all(
+        RESERVE_POOL_KEYS.map((poolKey) =>
+          readDedicatedRows(supabase, 'jackpot_ledger', venueId, {
+            filters: { pool_key: poolKey },
+            limit: 1,
+          }).catch(() => ({ available: false, rows: [] }))
+        )
+      ),
       paged(() => supabase
         .from('commander_member_comp_log')
         .select('id, type, amount, created_at')
@@ -454,12 +461,13 @@ export default async function handler(req, res) {
       const v = Number(reserveSource[key]);
       reservePools[key] = Number.isFinite(v) && v > 0 ? roundMoney(v) : 0;
     }
-    if (dedicatedReservesRes?.available && Array.isArray(dedicatedReservesRes.rows) && dedicatedReservesRes.rows.length > 0) {
-      const seen = new Set();
-      for (const row of dedicatedReservesRes.rows) {
-        if (RESERVE_POOL_KEYS.includes(row.pool_key) && !seen.has(row.pool_key)) {
-          reservePools[row.pool_key] = roundMoney(Math.max(0, fromCents(row.balance_after_cents)));
-          seen.add(row.pool_key);
+    if (Array.isArray(dedicatedReservesRes)) {
+      for (let i = 0; i < RESERVE_POOL_KEYS.length; i += 1) {
+        const poolKey = RESERVE_POOL_KEYS[i];
+        const poolRead = dedicatedReservesRes[i];
+        const latestRow = poolRead?.available && Array.isArray(poolRead.rows) ? poolRead.rows[0] : null;
+        if (latestRow && latestRow.pool_key === poolKey) {
+          reservePools[poolKey] = roundMoney(Math.max(0, fromCents(latestRow.balance_after_cents)));
         }
       }
     }
