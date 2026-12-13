@@ -142,6 +142,25 @@ export default function TvAudioProfileEditor({ device, disabled, onSave }) {
           })}
         </div>
 
+        <div className="rounded-lg border border-[#2A4560] bg-[#040D18] p-2.5 space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#F2F7FF]">Voice PA Volume</span>
+            <span className="text-[11px] font-mono text-[#BDD0E2]">
+              {Math.round((Number(draft.voice_volume ?? 1)) * 100)}%
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            value={Math.round((Number(draft.voice_volume ?? 1)) * 100)}
+            aria-label={`Voice PA Volume For ${name}`}
+            onChange={(e) => setDraft((prev) => ({ ...prev, voice_volume: Number(e.target.value) / 100 }))}
+            className="w-full accent-[#1054AE]"
+          />
+        </div>
+
         <div className="rounded-lg border border-[#2A4560] bg-[#040D18] p-2.5 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="flex items-center gap-2 text-xs font-semibold text-[#F2F7FF]">
@@ -153,15 +172,26 @@ export default function TvAudioProfileEditor({ device, disabled, onSave }) {
               <Moon className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
               Mute Chimes During Quiet Hours
             </label>
-            <label className="flex items-center gap-1.5 text-[11px] text-[#BDD0E2]">
-              <input
-                type="checkbox"
-                checked={Boolean(draft.quiet_hours.mute_emergency)}
-                disabled={!draft.quiet_hours.enabled}
-                onChange={(e) => updateQuiet({ mute_emergency: e.target.checked })}
-              />
-              Also Mute Emergency Chime
-            </label>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-1.5 text-[11px] text-[#BDD0E2]">
+                <input
+                  type="checkbox"
+                  checked={draft.quiet_hours.mute_voice !== false}
+                  disabled={!draft.quiet_hours.enabled}
+                  onChange={(e) => updateQuiet({ mute_voice: e.target.checked })}
+                />
+                Mute Voice PA
+              </label>
+              <label className="flex items-center gap-1.5 text-[11px] text-[#BDD0E2]">
+                <input
+                  type="checkbox"
+                  checked={Boolean(draft.quiet_hours.mute_emergency)}
+                  disabled={!draft.quiet_hours.enabled}
+                  onChange={(e) => updateQuiet({ mute_emergency: e.target.checked })}
+                />
+                Also Mute Emergency Chime
+              </label>
+            </div>
           </div>
           <div className="flex flex-wrap items-end gap-2">
             <label className="text-[11px] text-[#BDD0E2] flex flex-col">

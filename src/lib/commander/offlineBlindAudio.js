@@ -87,21 +87,22 @@ export function speakOfflineAnnouncement(text, { rate = 0.96, pitch = 1.0, lang 
   }
 }
 
-export function announceBlindLevelChange(level, { packId = 'classic_bell', voiceEnabled = true, muted = false, voiceId } = {}) {
+export function announceBlindLevelChange(level, { packId = 'classic_bell', voiceEnabled = true, muted = false, voiceId, volume = 1.0, dedupeKey } = {}) {
   if (muted) return { playedChime: false, spokeText: '' };
   const playedChime = playLocalChimePack(packId);
   const text = formatBlindAnnouncementText(level);
   const clipKey = level?.is_break ? 'break_started' : 'level_up';
   if (voiceEnabled && text) {
-    setTimeout(() => {
-      const played = playAnnouncementClip(clipKey, {
-        voiceId: voiceId || getSelectedAnnouncerVoice(),
-        onError: () => speakOfflineAnnouncement(text),
-      });
-      if (!played) {
-        speakOfflineAnnouncement(text);
-      }
-    }, 450);
+    const played = playAnnouncementClip(clipKey, {
+      voiceId: voiceId || getSelectedAnnouncerVoice(),
+      volume,
+      delayMs: 450,
+      dedupeKey,
+      onError: () => speakOfflineAnnouncement(text),
+    });
+    if (!played) {
+      setTimeout(() => speakOfflineAnnouncement(text), 450);
+    }
   }
   return { playedChime, spokeText: text, clipKey };
 }
