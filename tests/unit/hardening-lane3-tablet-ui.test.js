@@ -651,4 +651,32 @@ describe('9. Cross-page hardening contracts across /tablet, /dealer, and /player
     expect(player).toContain("table: 'commander_tournaments'");
     expect(player.match(/data-dark-surface="true"/g)?.length || 0).toBeGreaterThanOrEqual(2);
   });
+
+  it('MEDIUM-1 & MEDIUM-2 & LOW-4: revoked lockout never auto-dismisses on public 200 polls, clears pending offline queues, and /dealer PIN modal sits above SatinDialog scrim', () => {
+    const tablet = read('pages/commander/tablet/[tableNumber].js');
+    const dealer = read('pages/commander/dealer/[tableNumber].js');
+    const player = read('pages/commander/player/[tableNumber].js');
+
+    // MEDIUM-1: all 3 pages hold synchronous lockout ref and refuse to clear revoked lockout on public 200 polls
+    expect(tablet).toContain('if (!preview && isRevokedRef.current && !getDeviceCredential(credentialVenue, tableNumber))');
+    expect(tablet).toContain("if (!preview && isRevokedRef.current && d.access === 'public')");
+    expect(tablet).toContain("if (d.access === 'device' || d.access === 'staff')");
+
+    expect(player).toContain('if (isRevokedRef.current && !getDeviceCredential(vid, tableNumber))');
+    expect(player).toContain("if (isRevokedRef.current && d.access === 'public')");
+    expect(player).toContain("if (d.access === 'device' || d.access === 'staff')");
+
+    expect(dealer).toContain("if (!isPreview && (revokedSyncRef.current || revokedStateRef.current?.revoked) && d.access === 'public')");
+    expect(dealer).toContain("if (d.access === 'device' || d.access === 'staff')");
+
+    // LOW-4: all 3 pages wipe commander_pending_actions_v1 and legacy offlineQueue on revocation
+    for (const src of [tablet, dealer, player]) {
+      expect(src).toContain("k.startsWith('commander_pending_actions_v1')");
+      expect(src).toContain('clearOfflineQueue');
+    }
+
+    // MEDIUM-2: /dealer SatinDialog yields while pinModalOpen is true, and PIN modal zIndex exceeds .cmd-satin-scrim (99999)
+    expect(dealer).toContain('{revokedState.revoked && !isPreview && !pinModalOpen && (');
+    expect(dealer).toContain('data-testid="dealer-pin-modal" style={{ zIndex: 100010 }}');
+  });
 });

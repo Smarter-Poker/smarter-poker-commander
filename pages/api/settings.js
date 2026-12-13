@@ -1034,15 +1034,24 @@ export default async function handler(req, res) {
               currentDesk.tablet_ops && typeof currentDesk.tablet_ops === 'object' && !Array.isArray(currentDesk.tablet_ops)
                 ? currentDesk.tablet_ops
                 : {};
-            const normalizedIncomingTabletOps = { ...incomingTabletOps };
-            if (normalizedIncomingTabletOps.default_tablet_language !== undefined) {
-              normalizedIncomingTabletOps.default_tablet_language = String(normalizedIncomingTabletOps.default_tablet_language).trim().toLowerCase();
+            const normalizedIncomingTabletOps = {};
+            if (incomingTabletOps.allow_freeroll_tablet_walkup_reg !== undefined) {
+              normalizedIncomingTabletOps.allow_freeroll_tablet_walkup_reg = Boolean(incomingTabletOps.allow_freeroll_tablet_walkup_reg);
             }
-            if (normalizedIncomingTabletOps.unverified_alert_minutes !== undefined) {
-              normalizedIncomingTabletOps.unverified_alert_minutes = Number(normalizedIncomingTabletOps.unverified_alert_minutes);
+            if (incomingTabletOps.auto_print_seat_ticket !== undefined) {
+              normalizedIncomingTabletOps.auto_print_seat_ticket = Boolean(incomingTabletOps.auto_print_seat_ticket);
             }
-            if (normalizedIncomingTabletOps.idle_tablet_dim_minutes !== undefined) {
-              normalizedIncomingTabletOps.idle_tablet_dim_minutes = Number(normalizedIncomingTabletOps.idle_tablet_dim_minutes);
+            if (incomingTabletOps.floor_alert_unverified_seats !== undefined) {
+              normalizedIncomingTabletOps.floor_alert_unverified_seats = Boolean(incomingTabletOps.floor_alert_unverified_seats);
+            }
+            if (incomingTabletOps.default_tablet_language !== undefined) {
+              normalizedIncomingTabletOps.default_tablet_language = String(incomingTabletOps.default_tablet_language).trim().toLowerCase();
+            }
+            if (incomingTabletOps.unverified_alert_minutes !== undefined) {
+              normalizedIncomingTabletOps.unverified_alert_minutes = Number(incomingTabletOps.unverified_alert_minutes);
+            }
+            if (incomingTabletOps.idle_tablet_dim_minutes !== undefined) {
+              normalizedIncomingTabletOps.idle_tablet_dim_minutes = Number(incomingTabletOps.idle_tablet_dim_minutes);
             }
             incomingDeskColors.tablet_ops = {
               ...existingTabletOps,

@@ -215,13 +215,21 @@ export default function PlayerTableDisplay() {
     return () => { mountedRef.current = false; };
   }, []);
 
+  // Synchronous lockout ref so a revoked player kiosk NEVER auto-dismisses
+  // its zero-PII lockout overlay or re-hydrates table data on public 200 polls.
+  const isRevokedRef = useRef(false);
+
   // Shared Zero-PII wipe invoked by BOTH Realtime device_revoked AND HTTP 401/403 revocation responses.
   const wipeLocalPlayerState = useCallback(({ reason = '' } = {}) => {
+    isRevokedRef.current = true;
     const activeVid = venueIdRef.current || lastKnownVenueIdRef.current || queryVenue || '';
     if (activeVid) lastKnownVenueIdRef.current = activeVid;
     clearDeviceCredential(activeVid, tableNumber);
     if (activeVid && tableNumber) clearTabletOfflineQueue(activeVid, tableNumber);
     clearTabletOfflineQueue();
+    import('../../../src/lib/commander/offlineQueue')
+      .then((m) => m.clearOfflineQueue?.())
+      .catch(() => {});
     if (typeof window !== 'undefined') {
       try {
         window.localStorage.removeItem('commander_staff');
@@ -232,7 +240,11 @@ export default function PlayerTableDisplay() {
         const keysToRemove = [];
         for (let i = 0; i < window.localStorage.length; i += 1) {
           const k = window.localStorage.key(i);
-          if (k && (k.startsWith('commander_device_credential') || k.startsWith('commander_seat_timers_'))) {
+          if (k && (
+            k.startsWith('commander_device_credential')
+            || k.startsWith('commander_seat_timers_')
+            || k.startsWith('commander_pending_actions_v1')
+          )) {
             keysToRemove.push(k);
           }
         }
@@ -270,8 +282,12 @@ export default function PlayerTableDisplay() {
   const fetchDataRef = useRef(null);
   const fetchData = useCallback(async (signal) => {
     if (!router.isReady || !tableNumber) return;
+    const vid = queryVenue || venueIdRef.current || lastKnownVenueIdRef.current || '';
+    if (isRevokedRef.current && !getDeviceCredential(vid, tableNumber)) {
+      setLoading(false);
+      return;
+    }
     try {
-      const vid = queryVenue || venueIdRef.current || lastKnownVenueIdRef.current || '';
       const venueParam = vid ? `&venue_id=${encodeURIComponent(vid)}` : '';
       const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
       const baseUrl = `/api/commander/dealer/tablet-data?table=${tableNumber}${venueParam}`;
@@ -309,8 +325,15 @@ export default function PlayerTableDisplay() {
         return;
       }
       const d = apiData(json);
+      if (isRevokedRef.current && d.access === 'public') {
+        setLoading(false);
+        return;
+      }
       if (d.table?.venue_id) lastKnownVenueIdRef.current = d.table.venue_id;
-      setRemoteRevoked(null);
+      if (d.access === 'device' || d.access === 'staff') {
+        isRevokedRef.current = false;
+        setRemoteRevoked(null);
+      }
       setPlayers(asArray(d.players));
       setTable(d.table || null);
       setDealer(d.dealer || null);
@@ -377,6 +400,7 @@ export default function PlayerTableDisplay() {
         if (res.ok && json?.success && mintedToken && targetVenue) {
           const stored = storeDeviceCredential(targetVenue, mintedToken, payload?.expires_at || null, targetTable);
           if (stored) {
+            isRevokedRef.current = false;
             lastKnownVenueIdRef.current = targetVenue;
             venueIdRef.current = targetVenue;
             setRemoteRevoked(null);
@@ -668,6 +692,7 @@ export default function PlayerTableDisplay() {
   const fetchConciergeQueue = useCallback(async (signal) => {
     const vid = queryVenue || venueIdRef.current || '';
     if (!router.isReady || !tableNumber || !vid) return;
+    if (isRevokedRef.current && !getDeviceCredential(vid, tableNumber)) return;
     try {
       const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
       const res = await fetch(
@@ -842,6 +867,7 @@ export default function PlayerTableDisplay() {
           setPinModalOpen(false);
           setPinValue('');
           if (paired) {
+            isRevokedRef.current = false;
             setRemoteRevoked(null);
             setStatusToast({ type: 'success', text: 'Tablet Paired With This Table' });
             fetchData();

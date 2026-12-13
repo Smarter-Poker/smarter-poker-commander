@@ -1069,6 +1069,14 @@ test.describe('Table Tablets Wave 4 Workflows & Two-Device Concurrency', () => {
     expect(wipeCheck.seatTimersRemaining).toBeNull();
     expect(wipeCheck.staffRemaining).toBeNull();
 
+    // MEDIUM-1 regression: even if revoked state clears on server and an online/poll
+    // fires with 200 public data, the revoked lockout stays locked & zero PII re-hydrates!
+    state.revokedTables.delete(2);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.waitForTimeout(400);
+    await expect(revokedScreen).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByText(/Taylor Rapid One/i)).toHaveCount(0);
+
     // 4B. /commander/dealer/4: Break Chip Count keypad (25.5 + K -> 25,500)
     await page.goto('/commander/dealer/4');
     await expect(page.getByText(/Dana/i).first()).toBeVisible({ timeout: 25_000 });

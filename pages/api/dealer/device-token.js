@@ -1731,6 +1731,23 @@ async function handlePatch(req, res) {
     // 1. Resolve prior table before revoking/deleting display rows so broadcast carries table_number
     //    and same-table reassignment is rejected even when only device_id was supplied.
     const parsedOldHb = rawDeviceId ? parseHeartbeatDeviceId(rawDeviceId) : null;
+    if (
+      parsedOldHb?.table_number != null
+      && (
+        parsedOldHb.table_number === toTable
+        || (fromTable !== null && parsedOldHb.table_number !== fromTable)
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: parsedOldHb.table_number === toTable
+            ? 'Source And Destination Tables Must Differ'
+            : 'Device Table Does Not Match Source Table',
+        },
+      });
+    }
     let revokeTargetTable = fromTable !== null ? fromTable : (parsedOldHb?.table_number ?? null);
     if (revokeTargetTable === null && pairingId) {
       revokeTargetTable = await resolveDeviceTableNumber(sb, staff.venue_id, {

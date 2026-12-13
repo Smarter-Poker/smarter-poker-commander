@@ -451,8 +451,13 @@ export default function TabletDisplay() {
         }
     }, [preview, tableNumber, buildGuardedFetch, refreshOfflineQueueState]);
 
+    // Synchronous lockout ref so a revoked tablet NEVER re-hydrates live room
+    // data or auto-dismisses the zero-PII lockout on subsequent public 200 polls.
+    const isRevokedRef = useRef(false);
+
     // Complete Zero-PII local wipe when this tablet is revoked/unpaired remotely or via 401
     const wipeLocalTabletState = useCallback(({ reason = '', reassignedToTable = null, setRemoteBanner = true } = {}) => {
+        isRevokedRef.current = true;
         const activeVid = venueIdRef.current || venue || fallbackVenueId || '';
         clearDeviceCredential(activeVid, tableNumber);
         loadTabletOfflineQueue()
@@ -460,6 +465,9 @@ export default function TabletDisplay() {
                 if (activeVid && tableNumber) q.clearTabletOfflineQueue(activeVid, tableNumber);
                 q.clearTabletOfflineQueue();
             })
+            .catch(() => {});
+        import('../../../src/lib/commander/offlineQueue')
+            .then((m) => m.clearOfflineQueue?.())
             .catch(() => {});
         if (typeof window !== 'undefined') {
             try {
@@ -471,7 +479,11 @@ export default function TabletDisplay() {
                 const keysToRemove = [];
                 for (let i = 0; i < window.localStorage.length; i += 1) {
                     const k = window.localStorage.key(i);
-                    if (k && (k.startsWith('commander_device_credential') || k.startsWith('commander_seat_timers_'))) {
+                    if (k && (
+                        k.startsWith('commander_device_credential')
+                        || k.startsWith('commander_seat_timers_')
+                        || k.startsWith('commander_pending_actions_v1')
+                    )) {
                         keysToRemove.push(k);
                     }
                 }
@@ -586,6 +598,7 @@ export default function TabletDisplay() {
                 if (res.ok && json?.success && mintedToken && targetVenue) {
                     const stored = storeDeviceCredential(targetVenue, mintedToken, payload?.expires_at || null, targetTable);
                     if (stored) {
+                        isRevokedRef.current = false;
                         lastKnownVenueIdRef.current = String(targetVenue);
                         venueIdRef.current = targetVenue;
                         clearRevokedState();
@@ -762,6 +775,7 @@ export default function TabletDisplay() {
     // Lightweight table-scoped poll for incoming QR Table Concierge count badge
     const fetchConciergeCount = useCallback(async (signal) => {
         if (!router.isReady || !venueId || !tableNumber) return;
+        if (!preview && isRevokedRef.current && !getDeviceCredential(venueId, tableNumber)) return;
         try {
             const opts = signal instanceof AbortSignal ? { signal } : {};
             const res = await fetch(
@@ -796,13 +810,17 @@ export default function TabletDisplay() {
     /* ─── Data Fetching (plain fetch w/ AbortController - never commanderFetch!) ─── */
     const fetchData = useCallback(async (signal) => {
         if (!router.isReady || !tableNumber) return;
+        const vidParam = venue || fallbackVenueId || '';
+        const credentialVenue = vidParam || venueIdRef.current || '';
+        if (!preview && isRevokedRef.current && !getDeviceCredential(credentialVenue, tableNumber)) {
+            setLoading(false);
+            return;
+        }
         try {
-            const vidParam = venue || fallbackVenueId || '';
             const baseUrl = `/api/commander/dealer/tablet-data?table=${tableNumber}${vidParam ? `&venue_id=${encodeURIComponent(vidParam)}` : ''}${preview ? '&preview=1' : ''}`;
             const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
             // A paired tablet proves its room and table with its device
             // credential and reports battery telemetry; preview mode skips both.
-            const credentialVenue = vidParam || venueIdRef.current || '';
             let res;
             let sentStoredCredential = false;
             let revocationTriggered = false;
@@ -853,8 +871,15 @@ export default function TabletDisplay() {
                 return;
             }
             const d = apiData(json);
-            clearRevokedState();
-            setRemoteRevoked(null);
+            if (!preview && isRevokedRef.current && d.access === 'public') {
+                setLoading(false);
+                return;
+            }
+            if (d.access === 'device' || d.access === 'staff') {
+                isRevokedRef.current = false;
+                clearRevokedState();
+                setRemoteRevoked(null);
+            }
             setData(d);
             if (d.venue_name) setVenueName(d.venue_name);
             setPromotions(asArray(d.promotions));
@@ -1284,6 +1309,7 @@ export default function TabletDisplay() {
                 // Any staff PIN entered on this tablet pairs it with its table.
                 const paired = await pairDevice({ venueId, tableNumber: Number(tableNumber), staffSession: verifiedStaff });
                 if (paired) {
+                    isRevokedRef.current = false;
                     clearRevokedState();
                     setRemoteRevoked(null);
                 }

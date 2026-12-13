@@ -476,8 +476,9 @@ export function isDeviceCredentialRevoked(credential, revocationState, now = Dat
         || (tvDid && pid === tvDid)
       )
     );
-    const sessionRevoked = (!isReusableTvPid && pid && revokedDevices[pid])
-      || (fullHeartbeatId && revokedDevices[fullHeartbeatId])
+    const ownRevoked = (k) => (k && Object.prototype.hasOwnProperty.call(revokedDevices, k) ? revokedDevices[k] : null);
+    const sessionRevoked = (!isReusableTvPid && ownRevoked(pid))
+      || ownRevoked(fullHeartbeatId)
       || null;
     if (sessionRevoked) {
       const revokedTs = typeof sessionRevoked === 'number' ? sessionRevoked : Date.parse(String(sessionRevoked));
@@ -485,8 +486,8 @@ export function isDeviceCredentialRevoked(credential, revocationState, now = Dat
         return { revoked: true, reason: 'device' };
       }
     }
-    const reusableRevoked = (tvDid && revokedDevices[tvDid])
-      || (isReusableTvPid && revokedDevices[pid])
+    const reusableRevoked = ownRevoked(tvDid)
+      || (isReusableTvPid && ownRevoked(pid))
       || null;
     if (reusableRevoked) {
       const revokedTs = typeof reusableRevoked === 'number' ? reusableRevoked : Date.parse(String(reusableRevoked));

@@ -1188,4 +1188,95 @@ describe('Lane 1.7: resolveAuditActor, broadcastTableSync parity & push-string T
     expect(staffPushGet.body.data.on_deck[0].employee_id).toBe('EMP-1001');
     expect(staffPushGet.body.data.on_break[0].employee_id).toBe('EMP-1002');
   });
+
+  it('Security Audit LOW-1, LOW-2, LOW-3 & INFO-5: reassign contradicts device table -> 400, own-property revoked lookup, settings allowlists tablet_ops keys, and rotations GET strips employee_id for TVs', async () => {
+    // LOW-1: contradictory from_table vs device_id embedded table rejected with 400
+    const badReassignSame = await call(deviceTokenHandler, {
+      method: 'PATCH',
+      body: {
+        action: 'reassign',
+        venue_id: VENUE_A,
+        from_table: 1,
+        to_table: 2,
+        device_id: `paired-${VENUE_A}-table-2-v1-pairabc-${Date.now()}`,
+      },
+      headers: await staffHeader(MANAGER_A),
+    });
+    expect(badReassignSame.statusCode).toBe(400);
+
+    const badReassignMismatch = await call(deviceTokenHandler, {
+      method: 'PATCH',
+      body: {
+        action: 'reassign',
+        venue_id: VENUE_A,
+        from_table: 1,
+        to_table: 3,
+        device_id: `paired-${VENUE_A}-table-2-v1-pairdef-${Date.now()}`,
+      },
+      headers: await staffHeader(MANAGER_A),
+    });
+    expect(badReassignMismatch.statusCode).toBe(400);
+
+    // LOW-2: Object.prototype keys like toString do not trigger false revocation
+    const cred = {
+      venue_id: VENUE_A,
+      table_number: 2,
+      version: 1,
+      pairing_id: 'toString',
+      issued_at: Date.now(),
+      kind: 'tablet',
+    };
+    const revResult = isDeviceCredentialRevoked(cred, {
+      version: 1,
+      revoked_table_versions: {},
+      revoked_device_ids: {},
+    });
+    expect(revResult.revoked).toBe(false);
+
+    // LOW-3: PUT /api/settings allowlist-picks only known tablet_ops keys
+    const putExtra = await call(settingsHandler, {
+      method: 'PUT',
+      body: {
+        venue_id: VENUE_A,
+        desk_customization: {
+          tablet_ops: {
+            unverified_alert_minutes: 15,
+            injected_arbitrary_key: 'should-not-persist',
+          },
+        },
+      },
+      headers: await staffHeader(MANAGER_A),
+    });
+    expect(putExtra.statusCode).toBe(200);
+    const savedOps = db.tables.commander_venue_settings[0].desk_customization.tablet_ops;
+    expect(savedOps.unverified_alert_minutes).toBe(15);
+    expect(savedOps).not.toHaveProperty('injected_arbitrary_key');
+
+    // INFO-5: GET /api/dealers/rotations strips employee_id for paired TV callers
+    db.tables.commander_dealer_rotations = [{
+      id: 'rot-tv-1',
+      venue_id: VENUE_A,
+      table_id: TABLE_1_UUID,
+      table_number: 1,
+      dealer_id: DEALER_1_UUID,
+      dealer_name: 'Alice Dealer',
+      started_at: new Date().toISOString(),
+      ended_at: null,
+      commander_dealers: {
+        id: DEALER_1_UUID,
+        name: 'Alice Dealer',
+        employee_id: 'EMP-SECRET-99',
+        certified_games: ['NLH'],
+        current_status: 'dealing',
+      },
+    }];
+    const tvRots = await call(rotationsHandler, {
+      method: 'GET',
+      query: { venue_id: String(VENUE_A) },
+      headers: { 'x-device-credential': mintTv(VENUE_A, 'tv.rotation:2', 2) },
+    });
+    expect(tvRots.statusCode).toBe(200);
+    expect(tvRots.body.data.rotations[0].commander_dealers).not.toHaveProperty('employee_id');
+    expect(JSON.stringify(tvRots.body)).not.toContain('EMP-SECRET-99');
+  });
 });

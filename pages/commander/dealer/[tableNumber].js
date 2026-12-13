@@ -324,11 +324,15 @@ export default function DealerTablet() {
   const fetchSeqRef = useRef(0);
   const fetchTable = useCallback(async (signal) => {
     if (!router.isReady || !tableNumber) return;
+    const initialVid = queryVenue || venueId || lastKnownVenueIdRef.current || '';
+    if (!isPreview && (revokedSyncRef.current || revokedStateRef.current?.revoked) && !getDeviceCredential(initialVid, tableNumber) && !getStaffSession()) {
+      setLoading(false);
+      return;
+    }
     const seq = ++fetchSeqRef.current;
     const isStale = () => seq !== fetchSeqRef.current;
     try {
       const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
-      const initialVid = queryVenue || venueId || '';
       const dFetch = createDealerFetch(initialVid);
       // Fetch table by number (works on PIN-only terminals via guardStaff AND paired tablets via x-device-credential)
       const tableRes = await dFetch(`/api/commander/tables/by-number?tableNumber=${tableNumber}${initialVid ? `&venue_id=${encodeURIComponent(initialVid)}` : ''}`, fetchOpts);
@@ -490,10 +494,14 @@ export default function DealerTablet() {
     reassignedToTable = null,
     triggerRevokedGuard = false,
   } = {}) => {
+    revokedSyncRef.current = true;
     const activeVid = effectiveVenueIdRef.current || queryVenue || venueId || lastKnownVenueIdRef.current || '';
     clearDeviceCredential(activeVid, tableNumber);
     if (activeVid && tableNumber) clearTabletOfflineQueue(activeVid, tableNumber);
     clearTabletOfflineQueue();
+    import('../../../src/lib/commander/offlineQueue')
+      .then((m) => m.clearOfflineQueue?.())
+      .catch(() => {});
     if (typeof window !== 'undefined') {
       try {
         window.localStorage.removeItem('commander_staff');
@@ -504,7 +512,11 @@ export default function DealerTablet() {
         const keysToRemove = [];
         for (let i = 0; i < window.localStorage.length; i += 1) {
           const k = window.localStorage.key(i);
-          if (k && (k.startsWith('commander_device_credential') || k.startsWith('commander_seat_timers_'))) {
+          if (k && (
+            k.startsWith('commander_device_credential')
+            || k.startsWith('commander_seat_timers_')
+            || k.startsWith('commander_pending_actions_v1')
+          )) {
             keysToRemove.push(k);
           }
         }
@@ -564,11 +576,14 @@ export default function DealerTablet() {
 
   const fetchTabletSync = useCallback(async (signal) => {
     if (!router.isReady || !tableNumber) return;
+    const vid = table?.venue_id || queryVenue || venueId || lastKnownVenueIdRef.current || '';
+    const hasDeviceCred = !isPreview && Boolean(getDeviceCredential(vid, tableNumber));
+    if (!isPreview && (revokedSyncRef.current || revokedStateRef.current?.revoked) && !hasDeviceCred && !getStaffSession()) {
+      return;
+    }
     try {
-      const vid = table?.venue_id || queryVenue || venueId || lastKnownVenueIdRef.current || '';
       const baseUrl = `/api/commander/dealer/tablet-data?table=${encodeURIComponent(tableNumber)}${vid ? `&venue_id=${encodeURIComponent(vid)}` : ''}${isPreview ? '&preview=1' : ''}`;
       const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
-      const hasDeviceCred = !isPreview && Boolean(getDeviceCredential(vid, tableNumber));
       const liveTelemetry = !isPreview && telemetryRef.current
         ? {
           ...telemetryRef.current,
@@ -618,7 +633,12 @@ export default function DealerTablet() {
         return;
       }
       const d = apiData(json);
-      resetRevokedState();
+      if (!isPreview && (revokedSyncRef.current || revokedStateRef.current?.revoked) && d.access === 'public') {
+        return;
+      }
+      if (d.access === 'device' || d.access === 'staff') {
+        resetRevokedState();
+      }
       if (d.table?.venue_id) lastKnownVenueIdRef.current = String(d.table.venue_id);
       if (d.venue_type) setVenueType(d.venue_type);
       if (d.table?.house_rules && typeof d.table.house_rules === 'object' && !Array.isArray(d.table.house_rules)) {
@@ -3075,7 +3095,7 @@ export default function DealerTablet() {
                 ? 'Verify Staff PIN'
                 : 'Unlock Screen';
           return (
-          <div role="dialog" aria-modal="true" aria-label={`${pinHeading} - Enter Staff PIN`} data-testid="dealer-pin-modal" style={{ zIndex: 70 }} className="fixed inset-0 z-[70] bg-black/90 flex items-center justify-center p-5"
+          <div role="dialog" aria-modal="true" aria-label={`${pinHeading} - Enter Staff PIN`} data-testid="dealer-pin-modal" style={{ zIndex: 100010 }} className="fixed inset-0 z-[100010] bg-black/90 flex items-center justify-center p-5"
             onKeyDown={(e) => {
               if (/^[0-9]$/.test(e.key) && unlockPin.length < 4 && !unlockPinBusy) {
                 setUnlockPin((v) => v + e.key);
@@ -4894,8 +4914,8 @@ export default function DealerTablet() {
           </div>
         )}
 
-        {/* REVOKED / REASSIGNED RECOVERY SCREEN */}
-        {revokedState.revoked && !isPreview && (
+        {/* REVOKED / REASSIGNED RECOVERY SCREEN — yields cleanly while Staff PIN recovery dialog is open */}
+        {revokedState.revoked && !isPreview && !pinModalOpen && (
           <div data-dark-surface="true">
             <SatinDialog
               id="dealer-tablet-revoked"

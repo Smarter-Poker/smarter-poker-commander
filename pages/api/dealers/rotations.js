@@ -168,9 +168,17 @@ async function getRotations(req, res) {
       }
     }
 
+    const sanitizedRotations = staff.isTvDevice
+      ? rotations.map((r) => {
+          if (!r?.commander_dealers || typeof r.commander_dealers !== 'object') return r;
+          const { employee_id: _stripEmpId, ...safeDealer } = r.commander_dealers;
+          return { ...r, commander_dealers: safeDealer };
+        })
+      : rotations;
+
     return res.status(200).json({
       success: true,
-      data: { rotations },
+      data: { rotations: sanitizedRotations },
     });
   } catch (error) {
     console.warn('Get rotations error:', error);
