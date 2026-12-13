@@ -621,10 +621,10 @@ test.describe('Table Tablets QR Scan-In & Tournament Dealer Verification', () =>
     await expect(page.getByText(/Dana Cage/i).first()).toBeVisible({ timeout: 25_000 });
     await expect(page.getByText(/Pending Verify/i).first()).toBeVisible({ timeout: 10_000 });
 
-    let tabletVerifyBtn = page.getByRole('button', { name: /\bVerify\b/i }).first();
+    let tabletVerifyBtn = page.getByRole('button', { name: /^Verify(?!\s+Roster)/i }).first();
     if (!(await tabletVerifyBtn.isVisible({ timeout: 2000 }).catch(() => false))) {
       await page.getByText(/Dana Cage/i).first().click();
-      tabletVerifyBtn = page.getByRole('button', { name: /\bVerify\b/i }).first();
+      tabletVerifyBtn = page.getByRole('button', { name: /^Verify(?!\s+Roster)/i }).first();
     }
     await expect(tabletVerifyBtn, 'Verify button should be visible on /commander/tablet/4').toBeVisible({ timeout: 10_000 });
     await tabletVerifyBtn.click();
@@ -643,10 +643,10 @@ test.describe('Table Tablets QR Scan-In & Tournament Dealer Verification', () =>
     await expect(page.getByText(/Dana Cage/i).first()).toBeVisible({ timeout: 25_000 });
     await expect(page.getByText(/Pending Verify/i).first()).toBeVisible({ timeout: 10_000 });
 
-    let dealerVerifyBtn = page.getByRole('button', { name: /\bVerify\b/i }).first();
+    let dealerVerifyBtn = page.getByRole('button', { name: /^Verify(?!\s+Roster)/i }).first();
     if (!(await dealerVerifyBtn.isVisible({ timeout: 2000 }).catch(() => false))) {
       await page.getByRole('button', { name: /Seat 3 - Dana Cage/i }).first().click();
-      dealerVerifyBtn = page.getByRole('button', { name: /\bVerify\b/i }).first();
+      dealerVerifyBtn = page.getByRole('button', { name: /^Verify(?!\s+Roster)/i }).first();
     }
     await expect(dealerVerifyBtn, 'Verify button should be visible on /commander/dealer/4').toBeVisible({ timeout: 10_000 });
     await dealerVerifyBtn.click();
@@ -793,6 +793,6 @@ test.describe('Table Tablets QR Scan-In & Tournament Dealer Verification', () =>
     expect(state.verifyCalls[0].entryId).toBe(ENTRY_CAGE_ID);
     expect(state.verifyCalls[0].body).toMatchObject({ table_number: 4, seat_number: 3 });
     await expect(page.getByRole('button', { name: /Dana Cage/i }).first().getByText(/^Verified$/)).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText(/Pending Verify/i)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Dana Cage/i }).first().getByText(/Pending Verify/i)).toHaveCount(0);
   });
 });

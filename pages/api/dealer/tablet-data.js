@@ -92,6 +92,46 @@ const SESSION_COLUMNS = [
 ].join(', ');
 
 const ANNOUNCEMENT_PRIORITY_RANK = { urgent: 0, high: 1, normal: 2, low: 3 };
+const OUTGOING_MOVE_WINDOW_MS = 15 * 60 * 1000;
+const RUNNER_REQUEST_TYPES = new Set(['rebuy_runner', 'addon_runner']);
+const SEAT_HOLD_TAG_RE = /\[SEAT_HOLD:T(\d+)(?::S(\d+))?\]/i;
+const MUST_MOVE_TAG_RE = /\[MUST_MOVE(?::|\])|must[\s_-]?move/i;
+
+export const DEFAULT_TABLET_OPS = Object.freeze({
+    default_tablet_language: 'en',
+    idle_tablet_dim_minutes: 15,
+    allow_freeroll_tablet_walkup_reg: false,
+    auto_print_seat_ticket: false,
+    unverified_alert_minutes: 10,
+});
+
+function clampBoundedInt(raw, min, max, fallback) {
+    if (raw === undefined || raw === null || raw === '') return fallback;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return fallback;
+    const rounded = Math.round(n);
+    if (rounded < min || rounded > max) return fallback;
+    return rounded;
+}
+
+/**
+ * Extract the display-safe `tablet_ops` subset from `desk_customization.tablet_ops`.
+ */
+export function normalizeTabletOps(deskCustomization) {
+    const raw = deskCustomization && typeof deskCustomization === 'object' && !Array.isArray(deskCustomization)
+        ? (deskCustomization.tablet_ops && typeof deskCustomization.tablet_ops === 'object' && !Array.isArray(deskCustomization.tablet_ops)
+            ? deskCustomization.tablet_ops
+            : {})
+        : {};
+    const lang = String(raw.default_tablet_language || '').trim().toLowerCase();
+    return {
+        default_tablet_language: lang === 'es' ? 'es' : 'en',
+        idle_tablet_dim_minutes: clampBoundedInt(raw.idle_tablet_dim_minutes, 5, 120, DEFAULT_TABLET_OPS.idle_tablet_dim_minutes),
+        allow_freeroll_tablet_walkup_reg: raw.allow_freeroll_tablet_walkup_reg === true,
+        auto_print_seat_ticket: raw.auto_print_seat_ticket === true,
+        unverified_alert_minutes: clampBoundedInt(raw.unverified_alert_minutes, 3, 60, DEFAULT_TABLET_OPS.unverified_alert_minutes),
+    };
+}
 
 function normalizeStakesKey(stakes) {
     return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
@@ -440,8 +480,13 @@ export default async function handler(req, res) {
               promoRes,
               announcementRes,
               tournamentEntriesRes,
+              outgoingMovesRes,
               highHandsRes,
               waitlistRes,
+              calledWaitlistRes,
+              heldTableSeatsRes,
+              tableGamesRes,
+              runnerRequestsRes,
               floorCallRes,
               serviceRes,
               heartbeatRes
@@ -449,7 +494,7 @@ export default async function handler(req, res) {
               resolvedVenueId
                   ? getSupabase()
                       .from('commander_venue_settings')
-                      .select('venue_type, time_billing_rate, auto_comp_rate, desk_customization')
+                      .select('venue_type, time_billing_rate, auto_comp_rate, call_timeout_minutes, desk_customization')
                       .eq('venue_id', resolvedVenueId)
                       .maybeSingle()
                   : Promise.resolve(noRows),
@@ -497,7 +542,7 @@ export default async function handler(req, res) {
               hasLinkedTournament
                   ? getSupabase()
                       .from('commander_tournament_entries')
-                      .select('id, player_name, player_id, table_number, seat_number, current_chips, status, metadata, rebuy_count, addon_taken')
+                      .select('id, player_name, player_id, table_number, seat_number, current_chips, status, metadata, rebuy_count, addon_taken, bounties_collected')
                       .eq('tournament_id', tableData.tournament_id)
                       .eq('table_number', tableNum)
                       // SEAT OCCUPANCY: LIVE_SEAT_STATUSES ('registered', 'seated', 'active')
@@ -505,6 +550,14 @@ export default async function handler(req, res) {
                       // 'bagged' excluded on purpose - they hold no chair.
                       .in('status', LIVE_SEAT_STATUSES)
                       .order('seat_number', { ascending: true })
+                  : Promise.resolve(noRows),
+              hasLinkedTournament
+                  ? getSupabase()
+                      .from('commander_tournament_entries')
+                      .select('id, player_name, table_number, seat_number, status, metadata')
+                      .eq('tournament_id', tableData.tournament_id)
+                      .in('status', LIVE_SEAT_STATUSES)
+                      .limit(500)
                   : Promise.resolve(noRows),
               resolvedVenueId
                   ? getSupabase()
@@ -524,6 +577,41 @@ export default async function handler(req, res) {
                       .eq('venue_id', resolvedVenueId)
                       .eq('status', 'waiting')
                       .limit(200)
+                  : Promise.resolve(noRows),
+              resolvedVenueId && !isTournamentTable
+                  ? getSupabase()
+                      .from('commander_waitlist')
+                      .select('id, player_name, game_id, game_type, stakes, status, notes, call_expires_at, hold_expires_at, last_called_at')
+                      .eq('venue_id', resolvedVenueId)
+                      .eq('status', 'called')
+                      .limit(100)
+                  : Promise.resolve(noRows),
+              resolvedVenueId && !isTournamentTable
+                  ? getSupabase()
+                      .from('commander_table_seats')
+                      .select('table_number, seat_number, status, player_name, away_status, away_since, seated_at')
+                      .eq('venue_id', resolvedVenueId)
+                      .eq('table_number', tableNum)
+                      .eq('away_status', 'held')
+                      .limit(20)
+                  : Promise.resolve(noRows),
+              resolvedVenueId && !isTournamentTable && tableData?.id
+                  ? getSupabase()
+                      .from('commander_games')
+                      .select('id, is_must_move, parent_game_id')
+                      .eq('venue_id', resolvedVenueId)
+                      .eq('table_id', tableData.id)
+                      .in('status', ['waiting', 'running'])
+                      .limit(5)
+                  : Promise.resolve(noRows),
+              resolvedVenueId
+                  ? getSupabase()
+                      .from('commander_service_requests')
+                      .select('id, request_type, status, details, created_at')
+                      .eq('venue_id', resolvedVenueId)
+                      .in('status', ['pending', 'acknowledged'])
+                      .order('created_at', { ascending: false })
+                      .limit(50)
                   : Promise.resolve(noRows),
               pairedDevice
                   ? getSupabase().from('commander_floor_calls')
@@ -669,6 +757,8 @@ export default async function handler(req, res) {
               })
               .slice(0, 8);
 
+          const formatName = (name) => (trusted ? (name || 'Player') : shortDisplayName(name));
+
           // 6b. Current highest verified high hand today (single-source comparableHandScore)
           const rawHighHand = (highHandsRes.data || []).reduce(
               (best, h) => (comparableHandScore(h.hand_rank) > comparableHandScore(best?.hand_rank) ? h : best),
@@ -677,9 +767,18 @@ export default async function handler(req, res) {
           const highHand = rawHighHand
               ? {
                   ...rawHighHand,
-                  player_name: trusted ? rawHighHand.player_name : shortDisplayName(rawHighHand.player_name),
+                  player_name: formatName(rawHighHand.player_name),
                   notes: stripPaidTag(rawHighHand.notes || ''),
                   hand_description: stripPaidTag(rawHighHand.notes || '') || rawHighHand.hand_rank || '',
+              }
+              : null;
+          const highHandTicker = rawHighHand
+              ? {
+                  player_name: formatName(rawHighHand.player_name),
+                  hand_rank: rawHighHand.hand_rank || stripPaidTag(rawHighHand.notes || '') || null,
+                  prize_amount: rawHighHand.prize_amount != null ? Number(rawHighHand.prize_amount) : null,
+                  ends_at: rawHighHand.ends_at || null,
+                  created_at: rawHighHand.created_at || null,
               }
               : null;
 
@@ -706,25 +805,172 @@ export default async function handler(req, res) {
                   console.warn('[tablet-data] Tournament entries lookup failed:',
                       tournamentEntriesRes.error.message);
               }
-              tournamentPlayers = (tournamentEntriesRes.data || []).map(e => ({
-                  session_id: `tournament-${e.id}`,
-                  member_id: e.player_id,
-                  player_name: e.player_name,
-                  table_number: e.table_number,
-                  seat_number: e.seat_number,
-                  membership_tier: null,
-                  member_number: null,
-                  current_chips: e.current_chips,
-                  tournament_id: tableData.tournament_id,
-                  rebuy_count: e.rebuy_count || 0,
-                  addon_taken: Boolean(e.addon_taken),
-                  time_remaining: null,
-                  is_low: false,
-                  is_critical: false,
-                  is_expired: false,
-                  is_tournament_player: true,
-                  ...extractEntryVerificationFields(e),
-              }));
+              tournamentPlayers = (tournamentEntriesRes.data || []).map(e => {
+                  const meta = e?.metadata && typeof e.metadata === 'object' ? e.metadata : {};
+                  const incoming = meta.incoming_move && typeof meta.incoming_move === 'object' ? meta.incoming_move : null;
+                  const fromTableRaw = incoming?.from_table;
+                  const fromTableVal = fromTableRaw !== undefined && fromTableRaw !== null && fromTableRaw !== ''
+                      ? (Number.isFinite(Number(fromTableRaw)) ? Number(fromTableRaw) : fromTableRaw)
+                      : null;
+                  return {
+                      session_id: `tournament-${e.id}`,
+                      member_id: e.player_id,
+                      player_name: e.player_name,
+                      table_number: e.table_number,
+                      seat_number: e.seat_number,
+                      membership_tier: null,
+                      member_number: null,
+                      current_chips: e.current_chips,
+                      tournament_id: tableData.tournament_id,
+                      rebuy_count: e.rebuy_count || 0,
+                      addon_taken: Boolean(e.addon_taken),
+                      bounties_collected: Number(e.bounties_collected || 0),
+                      incoming_move: Boolean(incoming && !incoming.verified_at),
+                      incoming_move_from: fromTableVal,
+                      absent_marked: Boolean(meta.absent_marked_at && e.status !== 'active'),
+                      time_remaining: null,
+                      is_low: false,
+                      is_critical: false,
+                      is_expired: false,
+                      is_tournament_player: true,
+                      ...extractEntryVerificationFields(e),
+                  };
+              });
+          }
+
+          // 2b-ii. Outgoing tournament table move orders (players recently moved FROM this table)
+          const outgoingMoveOrders = [];
+          if (hasLinkedTournament && Array.isArray(outgoingMovesRes.data)) {
+              for (const entry of outgoingMovesRes.data) {
+                  const meta = entry?.metadata && typeof entry.metadata === 'object' ? entry.metadata : null;
+                  const incoming = meta?.incoming_move && typeof meta.incoming_move === 'object' ? meta.incoming_move : null;
+                  if (!incoming || incoming.verified_at) continue;
+                  if (String(incoming.from_table ?? '') !== String(tableNum)) continue;
+                  const movedAt = incoming.moved_at || incoming.created_at || meta?.moved_at || null;
+                  if (movedAt) {
+                      const movedMs = Date.parse(movedAt);
+                      if (Number.isFinite(movedMs) && nowMs - movedMs > OUTGOING_MOVE_WINDOW_MS) continue;
+                  }
+                  const toTable = incoming.to_table != null ? Number(incoming.to_table) : (entry.table_number != null ? Number(entry.table_number) : null);
+                  const toSeat = incoming.to_seat != null ? Number(incoming.to_seat) : (entry.seat_number != null ? Number(entry.seat_number) : null);
+                  const fromSeat = incoming.from_seat != null ? Number(incoming.from_seat) : null;
+                  outgoingMoveOrders.push({
+                      ...(trusted ? { entry_id: entry.id } : {}),
+                      player_name: formatName(entry.player_name),
+                      from_seat: Number.isFinite(fromSeat) ? fromSeat : null,
+                      to_table: Number.isFinite(toTable) ? toTable : null,
+                      to_seat: Number.isFinite(toSeat) ? toSeat : null,
+                      moved_at: movedAt,
+                  });
+              }
+          }
+
+          // 2b-iii. Open tournament rebuy/addon runner requests for this table (sanitized for VIEW_PUBLIC)
+          const runnerRequests = (Array.isArray(runnerRequestsRes.data) ? runnerRequestsRes.data : [])
+              .filter((r) => {
+                  if (!r || typeof r !== 'object') return false;
+                  const d = r.details && typeof r.details === 'object' ? r.details : {};
+                  const rawType = String(r.request_type || '').toLowerCase();
+                  const subType = String(d.runner_type || d.sub_type || d.request_subtype || d.kind || '').toLowerCase();
+                  if (!RUNNER_REQUEST_TYPES.has(rawType) && !RUNNER_REQUEST_TYPES.has(subType)) return false;
+                  const reqTable = d.table_number ?? d.tableNumber ?? null;
+                  return reqTable !== null && reqTable !== '' && Number(reqTable) === tableNum;
+              })
+              .map((r) => {
+                  const d = r.details && typeof r.details === 'object' ? r.details : {};
+                  const rawType = String(r.request_type || '').toLowerCase();
+                  const subType = String(d.runner_type || d.sub_type || d.request_subtype || d.kind || '').toLowerCase();
+                  const runnerType = RUNNER_REQUEST_TYPES.has(subType) ? subType : rawType;
+                  const seatNum = d.seat_number != null ? Number(d.seat_number) : null;
+                  const safePlayerName = d.player_name ? formatName(d.player_name) : null;
+                  const safeDetails = {
+                      runner_type: runnerType,
+                      table_number: tableNum,
+                      seat_number: Number.isInteger(seatNum) ? seatNum : null,
+                      ...(safePlayerName ? { player_name: safePlayerName } : {}),
+                      ...(d.amount != null && Number.isFinite(Number(d.amount)) ? { amount: Number(d.amount) } : {}),
+                      ...(d.chips != null && Number.isFinite(Number(d.chips)) ? { chips: Number(d.chips) } : {}),
+                      ...(trusted && d.entry_id ? { entry_id: d.entry_id } : {}),
+                      ...(trusted && d.tournament_id ? { tournament_id: d.tournament_id } : {}),
+                  };
+                  return {
+                      ...(trusted ? { id: r.id } : {}),
+                      runner_type: runnerType,
+                      request_type: runnerType,
+                      status: r.status,
+                      seat_number: Number.isInteger(seatNum) ? seatNum : null,
+                      ...(safePlayerName ? { player_name: safePlayerName } : {}),
+                      ...(d.amount != null && Number.isFinite(Number(d.amount)) ? { amount: Number(d.amount) } : {}),
+                      ...(d.chips != null && Number.isFinite(Number(d.chips)) ? { chips: Number(d.chips) } : {}),
+                      details: safeDetails,
+                      created_at: r.created_at || null,
+                  };
+              });
+
+          // 2b-iv. Incoming waitlist / must-move seat holds for this cash table
+          const incomingHolds = [];
+          if (!isTournamentTable) {
+              const callTimeoutMin = Number(venueSettings?.call_timeout_minutes) > 0
+                  ? Number(venueSettings.call_timeout_minutes)
+                  : 5;
+              const tableGamesList = Array.isArray(tableGamesRes.data) ? tableGamesRes.data : [];
+              const tableGameIds = new Set(tableGamesList.map((g) => String(g.id)));
+              const seenHoldKeys = new Set();
+
+              for (const row of Array.isArray(calledWaitlistRes.data) ? calledWaitlistRes.data : []) {
+                  if (!row || row.status !== 'called') continue;
+                  const notesStr = typeof row.notes === 'string' ? row.notes : '';
+                  const tagMatch = SEAT_HOLD_TAG_RE.exec(notesStr);
+                  const taggedTable = tagMatch ? Number(tagMatch[1]) : null;
+                  const taggedSeat = tagMatch && tagMatch[2] ? Number(tagMatch[2]) : null;
+                  const matchesGame = row.game_id && tableGameIds.has(String(row.game_id));
+                  if (taggedTable !== null) {
+                      if (taggedTable !== tableNum) continue;
+                  } else if (!matchesGame) {
+                      continue;
+                  }
+                  const expiresAt = row.hold_expires_at
+                      || row.call_expires_at
+                      || (row.last_called_at && Number.isFinite(Date.parse(row.last_called_at))
+                          ? new Date(Date.parse(row.last_called_at) + callTimeoutMin * 60000).toISOString()
+                          : null);
+                  const expiresMs = expiresAt ? Date.parse(expiresAt) : NaN;
+                  const expired = Number.isFinite(expiresMs) && expiresMs <= nowMs;
+                  const isMustMove = MUST_MOVE_TAG_RE.test(notesStr);
+                  const dedupeKey = taggedSeat != null
+                      ? `seat:${taggedSeat}`
+                      : `wl:${row.id}`;
+                  seenHoldKeys.add(dedupeKey);
+                  incomingHolds.push({
+                      ...(trusted && row.id ? { id: row.id } : {}),
+                      seat_number: Number.isInteger(taggedSeat) ? taggedSeat : null,
+                      player_name: formatName(row.player_name),
+                      source: isMustMove ? 'must_move' : 'waitlist',
+                      hold_expires_at: expiresAt,
+                      expired,
+                  });
+              }
+
+              for (const ts of Array.isArray(heldTableSeatsRes.data) ? heldTableSeatsRes.data : []) {
+                  if (!ts || String(ts.away_status || '').toLowerCase() !== 'held') continue;
+                  const seatNum = Number(ts.seat_number);
+                  if (!Number.isInteger(seatNum) || seatNum < 1) continue;
+                  if (seenHoldKeys.has(`seat:${seatNum}`)) continue;
+                  seenHoldKeys.add(`seat:${seatNum}`);
+                  const sinceMs = Date.parse(ts.away_since || ts.seated_at || '');
+                  const expiresAt = Number.isFinite(sinceMs)
+                      ? new Date(sinceMs + callTimeoutMin * 60000).toISOString()
+                      : null;
+                  const expiresMs = expiresAt ? Date.parse(expiresAt) : NaN;
+                  const expired = Number.isFinite(expiresMs) && expiresMs <= nowMs;
+                  incomingHolds.push({
+                      seat_number: seatNum,
+                      player_name: formatName(ts.player_name),
+                      source: 'waitlist',
+                      hold_expires_at: expiresAt,
+                      expired,
+                  });
+              }
           }
 
           // 2c. Cash tables: players seated from the waitlist or the floor map
@@ -748,9 +994,38 @@ export default async function handler(req, res) {
               ? tournamentPlayers
               : [...playersWithTime, ...seatOnlyPlayers].sort((a, b) => (a.seat_number || 0) - (b.seat_number || 0));
 
+          // 2d. Next upcoming tournament ONLY when this table is available (idle, 0 players)
+          let nextTournament = null;
+          if (resolvedVenueId && tableData?.status === 'available' && allPlayers.length === 0) {
+              try {
+                  const { data: upcomingRows, error: upcomingErr } = await getSupabase()
+                      .from('commander_tournaments')
+                      .select('id, name, scheduled_start, buyin_amount, buyin_fee, variant, tournament_type')
+                      .eq('venue_id', resolvedVenueId)
+                      .in('status', ['scheduled', 'registration'])
+                      .order('scheduled_start', { ascending: true })
+                      .limit(1);
+                  if (upcomingErr) {
+                      console.warn('[tablet-data] Next tournament lookup warning:', upcomingErr.message || upcomingErr);
+                  } else if (Array.isArray(upcomingRows) && upcomingRows[0]) {
+                      const t = upcomingRows[0];
+                      nextTournament = {
+                          name: t.name || 'Upcoming Tournament',
+                          scheduled_start: t.scheduled_start || null,
+                          buyin_amount: t.buyin_amount != null ? Number(t.buyin_amount) : 0,
+                          buyin_fee: t.buyin_fee != null ? Number(t.buyin_fee) : 0,
+                          variant: t.variant || t.tournament_type || 'NLH',
+                      };
+                  }
+              } catch (upcomingEx) {
+                  console.warn('[tablet-data] Next tournament lookup exception:', upcomingEx?.message || upcomingEx);
+              }
+          }
+
           // 8. Ping request & active floor-to-table directives (staff or table-bound tablet only; never lobby kiosks)
           const isTableScopedCaller = caller.kind === 'staff' || (caller.kind === 'device' && caller.device.kind === 'tablet');
           const deskCustomization = venueSettings?.desk_customization || null;
+          const tabletOps = normalizeTabletOps(deskCustomization);
           const hydratedHouseRules = await hydrateTableHouseRules(
               getSupabase(),
               resolvedVenueId,
@@ -804,7 +1079,13 @@ export default async function handler(req, res) {
                   promotions,
                   announcements,
                   high_hand: highHand,
+                  high_hand_ticker: highHandTicker,
                   waitlist_count: waitlistCount,
+                  outgoing_move_orders: outgoingMoveOrders,
+                  runner_requests: runnerRequests,
+                  incoming_holds: incomingHolds,
+                  next_tournament: nextTournament,
+                  tablet_ops: tabletOps,
                   ping_requested_at: pingRequestedAt,
                   active_directives: activeDirectives,
               }

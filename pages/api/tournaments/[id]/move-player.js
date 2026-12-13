@@ -145,6 +145,13 @@ export default async function handler(req, res) {
 
       const fromTable = entry.table_number;
       const fromSeat = entry.seat_number;
+      const nowIso = new Date().toISOString();
+      const actor = _g.display_name || _g.name || 'Staff';
+      const autoVerify = req.body?.auto_verify === true;
+      const isCrossTableLiveMove =
+        fromTable != null &&
+        Number(fromTable) !== to_table &&
+        ['seated', 'active'].includes(entry.status);
 
       // This route accepts an 'alternate' (line 79) but used to write NO status
       // at all, so the player ended up in a chair still marked 'alternate'.
@@ -153,12 +160,43 @@ export default async function handler(req, res) {
       // constraint that stops two people sharing a seat - and to every
       // occupancy probe. Moving someone into a chair means they are sitting in
       // it; say so. Matches seat.js and promote.js.
-      const movedStatus = ['registered', 'bagged', 'alternate'].includes(entry.status)
-        ? 'seated'
-        : entry.status;
+      // On a cross-table live move, keep/set status='seated' so the destination
+      // dealer taps Verify upon arrival (unless staff explicitly passes auto_verify: true).
+      const movedStatus = isCrossTableLiveMove
+        ? (autoVerify ? 'active' : 'seated')
+        : ['registered', 'bagged', 'alternate'].includes(entry.status)
+          ? 'seated'
+          : entry.status;
 
       // Execute move
       const moveId = randomUUID();
+      const baseMeta = entry.metadata && typeof entry.metadata === 'object' ? { ...entry.metadata } : {};
+      if (isCrossTableLiveMove) {
+        delete baseMeta.absent_marked_at;
+        delete baseMeta.absent_marked_by;
+        delete baseMeta.blinded_off;
+        if (autoVerify) {
+          baseMeta.verified_at = nowIso;
+          baseMeta.verified_by = actor;
+          baseMeta.verified_by_staff_id = _g.id || null;
+          baseMeta.verified_method = 'staff_move_auto_verify';
+        } else {
+          delete baseMeta.verified_at;
+          delete baseMeta.verified_by;
+          delete baseMeta.verified_by_staff_id;
+          delete baseMeta.verified_method;
+        }
+        baseMeta.incoming_move = {
+          from_table: Number(fromTable),
+          from_seat: fromSeat != null ? Number(fromSeat) : null,
+          to_table: to_table,
+          to_seat: to_seat,
+          moved_at: nowIso,
+          moved_by: actor,
+          verified_at: autoVerify ? nowIso : null,
+        };
+      }
+
       const write = getSupabase()
         .from('commander_tournament_entries')
         .update({
@@ -166,8 +204,8 @@ export default async function handler(req, res) {
           seat_number: to_seat,
           status: movedStatus,
           metadata: {
-            ...entry.metadata,
-            last_moved_at: new Date().toISOString(),
+            ...baseMeta,
+            last_moved_at: nowIso,
             correction_audit: { action: 'seat_correction', id: moveId, staff_id: _g.id, staff_name: _g.display_name || _g.name || null },
             last_moved_from: { table: fromTable, seat: fromSeat }
           }
@@ -191,18 +229,19 @@ export default async function handler(req, res) {
 
       if (!updated) return rejectChangedEntry(res);
 
+      const syncReason = isCrossTableLiveMove ? 'move_order' : 'move_player';
       broadcastTableSync({
         venueId: tournament.venue_id,
         tournamentId,
         tableNumber: to_table,
-        reason: 'move_player',
+        reason: syncReason,
       });
       if (fromTable != null && Number(fromTable) !== to_table) {
         broadcastTableSync({
           venueId: tournament.venue_id,
           tournamentId,
-          tableNumber: fromTable,
-          reason: 'move_player',
+          tableNumber: Number(fromTable),
+          reason: syncReason,
         });
       }
 
@@ -216,6 +255,15 @@ export default async function handler(req, res) {
             from_seat: fromSeat,
             to_table: to_table,
             to_seat: to_seat
+          },
+          move_order: {
+            entry_id: entry.id,
+            player_name: entry.player_name,
+            from_table: fromTable,
+            from_seat: fromSeat,
+            to_table: to_table,
+            to_seat: to_seat,
+            moved_at: nowIso
           }
         }
       });
