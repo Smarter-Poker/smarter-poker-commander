@@ -57,12 +57,14 @@ test('Waitlist TV with 7 games renders 4 desktop columns on Roku/Fire TV (960x54
     { timeout: 15_000 }
   ).toContain('width=1920');
 
+  // Live TV stages reserve a 4px OLED burn-in orbit safe inset at 1920x1080 as well,
+  // keeping the 1920x1080 desktop canvas inside the safe viewport with mode='scaled'.
   for (const [w, h, expectMode] of [
     [960, 540, 'scaled'],
     [960, 484, 'scaled'],
     [640, 360, 'scaled'],
     [1280, 720, 'scaled'],
-    [1920, 1080, 'native'],
+    [1920, 1080, 'scaled'],
   ] as Array<[number, number, string]>) {
     await page.setViewportSize({ width: w, height: h });
 

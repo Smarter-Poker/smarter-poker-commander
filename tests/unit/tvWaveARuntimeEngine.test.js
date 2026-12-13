@@ -428,6 +428,17 @@ describe('8. Client-Side Freeze / Blank-Screen Self-Recovery Watchdog', () => {
     expect(blankExpired.shouldRecover).toBe(true);
     expect(blankExpired.reason).toBe('blank_screen');
 
+    // Silk / browser-fullscreen preservation: never discard document on a clock jump / timer gap while visibly healthy
+    const silkJump = evaluateWatchdogHealth({
+      nowMs: t0 + 5 * 60_000,
+      lastHeartbeatMs: t0,
+      hasVisibleContent: true,
+      preserveDocument: true,
+    });
+    expect(silkJump.shouldRecover).toBe(false);
+    expect(silkJump.healthy).toBe(true);
+    expect(read('src/components/commander/displays/TvDisplayShell.jsx')).toContain('preserveDocument: shouldPreserveTvDocument(document, window)');
+
     // Capped at 2 recoveries per hour in sessionStorage; fails closed without storage
     expect(claimWatchdogRecovery(null, { nowMs: t0 }).allowed).toBe(false);
     const store = fakeStorage();

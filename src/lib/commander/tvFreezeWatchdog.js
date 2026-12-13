@@ -31,6 +31,7 @@ export function evaluateWatchdogHealth({
   isHidden = false,
   isPreview = false,
   isWebdriver = false,
+  preserveDocument = false,
   freezeThresholdMs = WATCHDOG_FREEZE_THRESHOLD_MS,
   blankThresholdMs = WATCHDOG_BLANK_THRESHOLD_MS,
 } = {}) {
@@ -48,7 +49,16 @@ export function evaluateWatchdogHealth({
   const freezeLimit = Math.max(5_000, Number(freezeThresholdMs) || WATCHDOG_FREEZE_THRESHOLD_MS);
   const blankLimit = Math.max(5_000, Number(blankThresholdMs) || WATCHDOG_BLANK_THRESHOLD_MS);
 
-  if (Number.isFinite(now) && Number.isFinite(lastBeat) && lastBeat > 0 && now - lastBeat >= freezeLimit) {
+  // Amazon Silk / HTML5 browser-fullscreen wall TVs (preserveDocument=true)
+  // lose fullscreen permission permanently on any document reload. Never reload
+  // them for a transient timer gap / NTP jump while the board is visibly healthy.
+  if (
+    !preserveDocument &&
+    Number.isFinite(now) &&
+    Number.isFinite(lastBeat) &&
+    lastBeat > 0 &&
+    now - lastBeat >= freezeLimit
+  ) {
     return {
       healthy: false,
       shouldRecover: true,

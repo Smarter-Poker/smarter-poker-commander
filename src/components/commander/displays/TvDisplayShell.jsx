@@ -47,6 +47,7 @@ import {
   evaluateWatchdogHealth,
   hasVisibleTvStageContent,
 } from '../../../lib/commander/tvFreezeWatchdog';
+import { shouldPreserveTvDocument } from '../../../lib/commander/tvFullscreenPolicy';
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
@@ -375,6 +376,7 @@ export default function TvDisplayShell({
         isHidden: hidden,
         isPreview,
         isWebdriver: Boolean(navigator.webdriver),
+        preserveDocument: shouldPreserveTvDocument(document, window),
       });
 
       lastTickMs = nowMs;
