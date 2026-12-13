@@ -10,8 +10,8 @@ import LoadError from '../shared/LoadError';
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
 import { minimumReportingAmount } from '../../../lib/commander/w2gRules';
 import { printPromoPayoutSlip } from '../../../lib/commander/promoPayoutSlip';
+import { reasonFor } from '../../../lib/commander/promotionRoles';
 import FeltPhotoPickerField from './FeltPhotoPickerField';
-import { PAYOUT_ROLE_REASON } from './tabs/promotionsShared';
 
 export default function PromotionAwardsModal({
   open,
@@ -25,6 +25,10 @@ export default function PromotionAwardsModal({
   setNewAwardForm,
   awardBusyId,
   canPayPromotions,
+  canRecordAward = canPayPromotions,
+  canApproveAward = canPayPromotions,
+  canPayAward = canPayPromotions,
+  canVoidAward = canPayPromotions,
   venueName,
   onClose,
   onRetry,
@@ -33,6 +37,7 @@ export default function PromotionAwardsModal({
   onPreviewPhoto,
 }) {
   if (!open || !selectedPromoForAwards) return null;
+  const canTakeAnyAwardAction = Boolean(canRecordAward || canApproveAward || canPayAward || canVoidAward);
 
   return (
     <SatinDialog
@@ -54,8 +59,8 @@ export default function PromotionAwardsModal({
             variant="primary"
             size="sm"
             onClick={() => setShowNewAwardForm((v) => !v)}
-            disabled={!canPayPromotions}
-            title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
+            disabled={!canRecordAward}
+            title={canRecordAward ? undefined : reasonFor('award.record')}
             className="min-h-[44px] px-3 text-xs font-bold flex items-center gap-1"
           >
             <Plus className="w-4 h-4" aria-hidden="true" />
@@ -74,12 +79,12 @@ export default function PromotionAwardsModal({
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {!canPayPromotions && (
+        {!canTakeAnyAwardAction && (
           <p role="note" className="text-xs text-[#BDD0E2] mb-3">
-            {PAYOUT_ROLE_REASON}. You Can Review Awards Here.
+            {reasonFor('award.pay')}. You Can Review Awards Here.
           </p>
         )}
-        {showNewAwardForm && canPayPromotions && (
+        {showNewAwardForm && canRecordAward && (
           <SatinPanel depth="inset" className="p-4 space-y-3">
             <h4 className="text-sm font-bold text-white">New Award Entry</h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -259,8 +264,8 @@ export default function PromotionAwardsModal({
                       <SatinButton
                         variant="danger"
                         size="sm"
-                        disabled={isBusy || !canPayPromotions}
-                        title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
+                        disabled={isBusy || !canVoidAward}
+                        title={canVoidAward ? undefined : reasonFor('award.void')}
                         onClick={() => onAwardAction(award, 'void')}
                         className="min-h-[44px] px-3 text-xs font-bold flex items-center gap-1"
                       >
@@ -276,8 +281,8 @@ export default function PromotionAwardsModal({
                         <SatinButton
                           variant="secondary"
                           size="sm"
-                          disabled={isBusy || !canPayPromotions}
-                          title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
+                          disabled={isBusy || !canApproveAward}
+                          title={canApproveAward ? undefined : reasonFor('award.approve')}
                           onClick={() => onAwardAction(award, 'approve')}
                           className="min-h-[44px] px-3 text-xs font-bold flex items-center gap-1"
                         >
@@ -288,8 +293,8 @@ export default function PromotionAwardsModal({
                       <SatinButton
                         variant="primary"
                         size="sm"
-                        disabled={isBusy || !canPayPromotions}
-                        title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
+                        disabled={isBusy || !canPayAward}
+                        title={canPayAward ? undefined : reasonFor('award.pay')}
                         onClick={() => onAwardAction(award, 'pay')}
                         data-testid={`pay-award-btn-${award.id}`}
                         className="min-h-[44px] px-3 text-xs font-bold flex items-center gap-1"
@@ -300,8 +305,8 @@ export default function PromotionAwardsModal({
                       <SatinButton
                         variant="danger"
                         size="sm"
-                        disabled={isBusy || !canPayPromotions}
-                        title={canPayPromotions ? undefined : PAYOUT_ROLE_REASON}
+                        disabled={isBusy || !canVoidAward}
+                        title={canVoidAward ? undefined : reasonFor('award.void')}
                         onClick={() => onAwardAction(award, 'void')}
                         className="min-h-[44px] px-3 text-xs font-bold flex items-center gap-1 ml-auto"
                       >

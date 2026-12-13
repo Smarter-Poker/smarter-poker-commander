@@ -13,13 +13,14 @@ import { businessDayRange } from './businessDate';
 import { buildCageZReport, openingBankForDay, readCageTransactions, readSnapshotRows, roundMoney } from './cageReport';
 import { tournamentMoney, TOURNAMENT_MONEY_COLUMNS, TOURNAMENT_ENTRY_MONEY_COLUMNS } from './tournamentMoney';
 import { isCompAwardReversal } from './compVoids';
-import { fromCents, toVenueIdInt } from './dedicatedLedgerAdapter';
+import { fromCents, readDedicatedRows, toVenueIdInt } from './dedicatedLedgerAdapter';
 import { computePromoFundSolvency } from './promotionsLedger';
 import { readVenueAdjustmentsDelta, summarizeDayCloseAdjustments } from './accountingPeriodLock';
 
 export { readVenueAdjustmentsDelta, summarizeDayCloseAdjustments };
 
 const MISSING_TABLE_CODES = new Set(['42P01', 'PGRST205']);
+const RESERVE_POOL_KEYS = ['primary_bbj', 'backup_bbj', 'high_hand_pool', 'splash_pot_pool'];
 
 function isMissingTable(err) {
   return Boolean(err && MISSING_TABLE_CODES.has(String(err.code || '')));
@@ -45,15 +46,24 @@ export async function computeDayPromotionsTieOut(
   supabase,
   venueId,
   dateKey,
-  { timeZone, rolloverHour, range: precomputedRange, compRows = null, cage = null } = {}
+  { timeZone, rolloverHour, range: precomputedRange, compRows = null, cage = null, settingsRow = undefined } = {}
 ) {
   const range = precomputedRange || businessDayRange(dateKey, timeZone, rolloverHour);
   const venueInt = toVenueIdInt(venueId);
 
-  const [awardsRes, handsRes, jackpotLedgerRes, compRedemptionsRes, compLogRes] = await Promise.all([
+  const [
+    awardsRes,
+    handsRes,
+    jackpotLedgerRes,
+    compRedemptionsRes,
+    compLogRes,
+    liveJackpotsRes,
+    venueSettingsRes,
+    dedicatedReserveRes,
+  ] = await Promise.all([
     readSnapshotSafe(() => supabase
       .from('commander_promotion_awards')
-      .select('id, award_type, prize_value, status, paid_at, notes')
+      .select('id, award_type, prize_value, status, paid_at, notes, metadata')
       .eq('venue_id', venueId)
       .eq('status', 'paid')
       .gte('paid_at', range.start)
@@ -85,6 +95,25 @@ export async function computeDayPromotionsTieOut(
         .eq('venue_id', venueId)
         .gte('created_at', range.start)
         .lt('created_at', range.end)),
+    readSnapshotSafe(() => supabase
+      .from('commander_progressive_jackpots')
+      .select('id, current_amount, status')
+      .eq('venue_id', venueId), { allowMissingTable: true }),
+    settingsRow !== undefined
+      ? Promise.resolve({ data: settingsRow, error: null })
+      : supabase
+        .from('commander_venue_settings')
+        .select('desk_customization')
+        .eq('venue_id', venueId)
+        .maybeSingle()
+        .then(
+          (r) => (r?.error && isMissingTable(r.error) ? { data: null, error: null } : r),
+          (error) => (isMissingTable(error) ? { data: null, error: null } : { data: null, error })
+        ),
+    readDedicatedRows(supabase, 'jackpot_ledger', venueId, {
+      limit: 1000,
+      in: { pool_key: RESERVE_POOL_KEYS },
+    }).catch(() => ({ available: false, rows: [] })),
   ]);
 
   for (const [label, qRes] of [
@@ -93,6 +122,8 @@ export async function computeDayPromotionsTieOut(
     ['jackpot_ledger', jackpotLedgerRes],
     ['comp_redemptions', compRedemptionsRes],
     ['comp_log', compLogRes],
+    ['progressive_jackpots', liveJackpotsRes],
+    ['venue_settings', venueSettingsRes],
   ]) {
     if (qRes?.error) {
       console.warn(`[day-money] ${label} query error:`, qRes.error.message || qRes.error);
@@ -105,21 +136,33 @@ export async function computeDayPromotionsTieOut(
   const ledgerRows = jackpotLedgerRes.data || [];
   const allRedemptions = compRedemptionsRes.data || [];
   const allCompLog = compLogRes.data || [];
+  const liveJackpots = liveJackpotsRes.data || [];
 
   const awardsPaidTotal = roundMoney(
     paidAwards.reduce((sum, a) => sum + Math.max(0, Number(a.prize_value) || 0), 0)
   );
-  // High hands paid that already wrote a linked award row (notes = "High Hand ID <id>")
-  // are tracked separately so total_promo_payouts never double-counts them.
-  const linkedHighHandAwardTotal = roundMoney(
-    paidAwards
-      .filter((a) => String(a.award_type || '').toLowerCase() === 'high_hand')
-      .reduce((sum, a) => sum + Math.max(0, Number(a.prize_value) || 0), 0)
-  );
+  // Deduplicate high hands by exact linked high_hand_id (metadata.high_hand_id or
+  // notes matching "High Hand ID <id>") so mixed manual awards + standalone high hands
+  // are never under-counted or double-counted.
+  const linkedHighHandIds = new Set();
+  for (const a of paidAwards) {
+    const metaId = a?.metadata && typeof a.metadata === 'object' ? a.metadata.high_hand_id : null;
+    if (metaId !== null && metaId !== undefined && String(metaId).trim()) {
+      linkedHighHandIds.add(String(metaId).trim());
+    }
+    const m = /High Hand ID (\S+)/i.exec(String(a?.notes || ''));
+    if (m && m[1]) {
+      linkedHighHandIds.add(m[1].replace(/[.,;)]+$/, ''));
+    }
+  }
   const highHandsPaidTotal = roundMoney(
     paidHands.reduce((sum, h) => sum + Math.max(0, Number(h.prize_amount) || 0), 0)
   );
-  const standaloneHighHandsTotal = roundMoney(Math.max(0, highHandsPaidTotal - linkedHighHandAwardTotal));
+  const standaloneHighHandsTotal = roundMoney(
+    paidHands
+      .filter((h) => !linkedHighHandIds.has(String(h.id)))
+      .reduce((sum, h) => sum + Math.max(0, Number(h.prize_amount) || 0), 0)
+  );
 
   const sumLedgerCents = (types) => roundMoney(
     fromCents(
@@ -134,14 +177,65 @@ export async function computeDayPromotionsTieOut(
   const jackpotTransfersTotal = sumLedgerCents(['transfer', 'transfer_out']);
   const jackpotNetFlow = roundMoney(jackpotDropsTotal - jackpotPayoutsTotal);
 
-  // Bad Beat award rows linked to a jackpot payout are avoided in double-counting
-  const linkedBbjAwardTotal = roundMoney(
+  // Deduplicate bad_beat awards strictly by metadata.jackpot_id matching a
+  // progressive:<id> payout row in commander_jackpot_ledger so manual bad_beat
+  // awards on the same day are preserved while linked BBJ payouts are counted once.
+  const paidProgressiveJackpotIds = new Set();
+  for (const r of ledgerRows) {
+    if (String(r.entry_type || '').toLowerCase() !== 'payout') continue;
+    const pk = String(r.pool_key || '');
+    if (pk.startsWith('progressive:')) {
+      paidProgressiveJackpotIds.add(pk.slice('progressive:'.length));
+    }
+  }
+  const isLinkedBbjAward = (a) => {
+    if (String(a.award_type || '').toLowerCase() !== 'bad_beat') return false;
+    const jid = a?.metadata && typeof a.metadata === 'object' ? a.metadata.jackpot_id : null;
+    if (jid !== null && jid !== undefined && String(jid).trim()) {
+      return paidProgressiveJackpotIds.has(String(jid).trim());
+    }
+    return false;
+  };
+  const unlinkedAwardsTotal = roundMoney(
     paidAwards
-      .filter((a) => String(a.award_type || '').toLowerCase() === 'bad_beat')
+      .filter((a) => !isLinkedBbjAward(a))
       .reduce((sum, a) => sum + Math.max(0, Number(a.prize_value) || 0), 0)
   );
-  const nonBbjAwardsTotal = roundMoney(Math.max(0, awardsPaidTotal - linkedBbjAwardTotal));
-  const totalPromoPayouts = roundMoney(nonBbjAwardsTotal + standaloneHighHandsTotal + Math.max(jackpotPayoutsTotal, linkedBbjAwardTotal));
+  const totalPromoPayouts = roundMoney(unlinkedAwardsTotal + standaloneHighHandsTotal + jackpotPayoutsTotal);
+
+  // Live pool reserves matching pages/api/promotions/ledger.js:
+  // active progressive jackpot current_amount + reserve pool balances (tc_config.jackpot_pools
+  // overridden by latest dedicated commander_jackpot_ledger row per reserve pool key).
+  const heldProgressive = roundMoney(
+    liveJackpots
+      .filter((j) => String(j.status || 'active').trim().toLowerCase() === 'active')
+      .reduce((sum, j) => sum + Math.max(0, Number(j.current_amount) || 0), 0)
+  );
+  const desk = venueSettingsRes?.data?.desk_customization && typeof venueSettingsRes.data.desk_customization === 'object'
+    ? venueSettingsRes.data.desk_customization
+    : {};
+  const jsonPools = desk.tc_config?.jackpot_pools && typeof desk.tc_config.jackpot_pools === 'object'
+    ? desk.tc_config.jackpot_pools
+    : {};
+  const reservePoolSource = jsonPools.pools && typeof jsonPools.pools === 'object' ? jsonPools.pools : jsonPools;
+  const reservePools = {};
+  for (const key of RESERVE_POOL_KEYS) {
+    const v = Number(reservePoolSource[key]);
+    reservePools[key] = Number.isFinite(v) && v > 0 ? roundMoney(v) : 0;
+  }
+  if (dedicatedReserveRes?.available && Array.isArray(dedicatedReserveRes.rows) && dedicatedReserveRes.rows.length > 0) {
+    const seenReserve = new Set();
+    for (const r of dedicatedReserveRes.rows) {
+      if (RESERVE_POOL_KEYS.includes(r.pool_key) && !seenReserve.has(r.pool_key)) {
+        reservePools[r.pool_key] = roundMoney(Math.max(0, fromCents(r.balance_after_cents)));
+        seenReserve.add(r.pool_key);
+      }
+    }
+  }
+  const heldReservePools = roundMoney(
+    Object.values(reservePools).reduce((sum, v) => sum + (Number(v) || 0), 0)
+  );
+  const liveReservesHeld = roundMoney(heldProgressive + heldReservePools);
 
   const compAwards = allCompLog.filter((c) => c.type === 'award' || c.type === 'auto_hourly' || !c.type);
   const compVoids = allCompLog.filter((c) => isCompAwardReversal(c));
@@ -185,7 +279,7 @@ export async function computeDayPromotionsTieOut(
     solvency: computePromoFundSolvency({
       dropsCollected: jackpotDropsTotal,
       totalPayouts: totalPromoPayouts,
-      reservesHeld: Math.max(0, jackpotNetFlow),
+      reservesHeld: liveReservesHeld,
     }),
   };
 }
@@ -322,6 +416,7 @@ export async function computeDayMoneySummary(
       range,
       compRows,
       cage,
+      settingsRow: settingsRes.data || null,
     });
   }
 

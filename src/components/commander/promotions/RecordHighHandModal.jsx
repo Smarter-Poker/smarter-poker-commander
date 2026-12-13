@@ -2,33 +2,49 @@
  * Record High Hand Modal (extracted from pages/commander/promotions.js).
  * Supports felt photo proof upload/URL and request-level idempotency.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { DollarSign, Loader2, Trophy, X } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
 import { makeIdempotencyKey } from '../../../lib/commander/promoPayoutSlip';
+import { canDo, reasonFor } from '../../../lib/commander/promotionRoles';
 import { SatinButton, SatinDialog } from '../shared/Satin';
 import FeltPhotoPickerField from './FeltPhotoPickerField';
 import { HAND_RANKS, extractError } from './tabs/promotionsShared';
 
-export default function RecordHighHandModal({ isOpen, onClose, onSubmit, onError, venueId, staff }) {
+export default function RecordHighHandModal({ isOpen, onClose, onSubmit, onError, venueId, staff, promotionId = null }) {
+  const canSetPrize = canDo(staff, 'highhand.prize');
+  const canAutoVerify = canDo(staff, 'highhand.auto_verify');
+
   const [formData, setFormData] = useState({
     player_name: '',
     hand_description: '',
     hand_rank: 8,
     table_number: '',
-    prize_amount: 500,
-    auto_verify: true,
+    prize_amount: canSetPrize ? '500' : '',
+    auto_verify: canAutoVerify,
     photo_data_url: '',
   });
   const [submitting, setSubmitting] = useState(false);
   const [errorText, setErrorText] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setFormData((prev) => ({
+      ...prev,
+      prize_amount: canSetPrize ? (prev.prize_amount === '' ? '500' : prev.prize_amount) : '',
+      auto_verify: canAutoVerify ? prev.auto_verify : false,
+    }));
+  }, [isOpen, canSetPrize, canAutoVerify]);
 
   async function handleSubmit() {
     if (!formData.player_name.trim() || !formData.hand_description.trim()) return;
     setSubmitting(true);
     setErrorText('');
     try {
+      const parsedPrize = canSetPrize && formData.prize_amount !== '' && formData.prize_amount !== null
+        ? Number(formData.prize_amount)
+        : null;
       const res = await commanderFetch('/api/commander/high-hands', {
         method: 'POST',
         headers: {
@@ -37,12 +53,13 @@ export default function RecordHighHandModal({ isOpen, onClose, onSubmit, onError
         },
         body: JSON.stringify({
           venue_id: venueId,
+          promotion_id: promotionId || null,
           player_name: formData.player_name.trim(),
           hand_description: formData.hand_description.trim(),
           hand_rank: Number(formData.hand_rank) || 8,
           table_number: formData.table_number ? parseInt(formData.table_number, 10) : null,
-          prize_amount: Number(formData.prize_amount) || 0,
-          auto_verify: Boolean(formData.auto_verify),
+          prize_amount: canSetPrize && Number.isFinite(parsedPrize) ? parsedPrize : null,
+          auto_verify: canAutoVerify ? Boolean(formData.auto_verify) : false,
           photo_data_url: formData.photo_data_url.trim() || undefined,
         }),
       });
@@ -62,8 +79,8 @@ export default function RecordHighHandModal({ isOpen, onClose, onSubmit, onError
           hand_description: '',
           hand_rank: 8,
           table_number: '',
-          prize_amount: 500,
-          auto_verify: true,
+          prize_amount: canSetPrize ? '500' : '',
+          auto_verify: canAutoVerify,
           photo_data_url: '',
         });
       } else {
@@ -165,9 +182,12 @@ export default function RecordHighHandModal({ isOpen, onClose, onSubmit, onError
               <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
               <input
                 type="number"
-                value={formData.prize_amount}
-                onChange={(e) => setFormData((prev) => ({ ...prev, prize_amount: parseInt(e.target.value, 10) || 0 }))}
-                className="cmd-input w-full min-h-[44px] pl-10"
+                disabled={!canSetPrize || submitting}
+                title={canSetPrize ? undefined : reasonFor('highhand.prize')}
+                value={canSetPrize ? formData.prize_amount : ''}
+                placeholder={canSetPrize ? '500' : 'Floor Sets Prize'}
+                onChange={(e) => setFormData((prev) => ({ ...prev, prize_amount: e.target.value }))}
+                className="cmd-input w-full min-h-[44px] pl-10 disabled:opacity-50"
               />
             </div>
           </div>
@@ -179,16 +199,24 @@ export default function RecordHighHandModal({ isOpen, onClose, onSubmit, onError
           disabled={submitting}
         />
 
-        <label className="flex items-center gap-3 p-3 bg-[#132A42] rounded-lg cursor-pointer">
+        <label
+          title={canAutoVerify ? undefined : reasonFor('highhand.auto_verify')}
+          className={`flex items-center gap-3 p-3 bg-[#132A42] rounded-lg ${canAutoVerify ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'}`}
+        >
           <input
             type="checkbox"
-            checked={formData.auto_verify}
+            disabled={!canAutoVerify || submitting}
+            checked={canAutoVerify && formData.auto_verify}
             onChange={(e) => setFormData((prev) => ({ ...prev, auto_verify: e.target.checked }))}
             className="w-5 h-5 text-[#F2F7FF] border-[#445E77] rounded focus:ring-[#1054AE]"
           />
           <div>
             <p className="font-medium text-white">Auto-Verify This Hand</p>
-            <p className="text-sm text-[#BDD0E2]">Mark As Verified By {staff?.display_name || 'You'}</p>
+            <p className="text-sm text-[#BDD0E2]">
+              {canAutoVerify
+                ? `Mark As Verified By ${staff?.display_name || 'You'}`
+                : reasonFor('highhand.auto_verify')}
+            </p>
           </div>
         </label>
       </div>

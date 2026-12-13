@@ -18,7 +18,11 @@ import { normalizeHandRank, comparableHandScore, stripPaidTag, extractProofPhoto
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { highHandPeriodState, intervalMinutesOf } from '../../../src/lib/commander/highHandPeriod';
 import { canDo, rolesFor } from '../../../src/lib/commander/promotionRoles';
-import { refuseIneligiblePromoPlayer, validateFeltPhotoProof } from '../../../src/lib/commander/promotionCompliance';
+import {
+  beginPromoIdempotency,
+  refuseIneligiblePromoPlayer,
+  validateFeltPhotoProof,
+} from '../../../src/lib/commander/promotionCompliance';
 
 export { normalizeHandRank, comparableHandScore };
 
@@ -278,6 +282,7 @@ export async function readPeriodState(supabase, { venueId, promotionId, timeZone
 }
 
 async function createHighHand(req, res, staff) {
+  let idem = { active: false, handled: false, commit: async () => {}, fail: async () => {} };
   try {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const {
@@ -343,8 +348,25 @@ async function createHighHand(req, res, staff) {
 
     if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'High Hand')) return;
 
+    idem = await beginPromoIdempotency(getSupabase(), req, res, {
+      venueId: resolvedVenueId,
+      operation: 'highhand.create',
+      intent: {
+        promotion_id: promotion_id || null,
+        player_id: player_id || null,
+        member_id: member_id || null,
+        player_name: trimmedName || null,
+        hand_description: descriptionText,
+        hand_rank: hand_rank ?? null,
+        table_number: table_number ?? null,
+        prize_amount: parsedPrize,
+      },
+    });
+    if (idem.handled) return;
+
     const photoCheck = validateFeltPhotoProof(photo_data_url ?? proof_photo_url);
     if (!photoCheck.ok) {
+      await idem.fail();
       return res.status(400).json({ success: false, code: 'INVALID_PROOF_PHOTO', error: photoCheck.error });
     }
 
@@ -353,7 +375,10 @@ async function createHighHand(req, res, staff) {
       memberId: member_id || null,
       playerId: player_id || null,
     });
-    if (eligibility.refused) return;
+    if (eligibility.refused) {
+      await idem.fail();
+      return;
+    }
 
     // Validate promotion_id belongs to this venue when supplied
     if (promotion_id) {
@@ -364,14 +389,19 @@ async function createHighHand(req, res, staff) {
         .maybeSingle();
       if (promoErr) throw promoErr;
       if (!promoRow) {
+        await idem.fail();
         return res.status(404).json({ success: false, error: 'Promotion Not Found' });
       }
-      if (denyCrossVenue(res, staff, promoRow, 'Promotion')) return;
+      if (denyCrossVenue(res, staff, promoRow, 'Promotion')) {
+        await idem.fail();
+        return;
+      }
     }
 
     const normalizedRank = normalizeHandRank(hand_rank);
     if (normalizedRank === null) {
       // hand_rank is NOT NULL in the database; reject here instead of a 500.
+      await idem.fail();
       return res.status(400).json({ success: false, error: 'A Recognized Hand Rank Is Required' });
     }
     const parsedTable = table_number !== undefined && table_number !== null && String(table_number).trim() !== ''
@@ -412,12 +442,15 @@ async function createHighHand(req, res, staff) {
     if (error) throw error;
 
     const enriched = enrichHighHandRow(highHand);
-    return res.status(201).json({
+    const responsePayload = {
       success: true,
       high_hand: enriched,
       data: { high_hand: enriched },
-    });
+    };
+    await idem.commit(201, responsePayload);
+    return res.status(201).json(responsePayload);
   } catch (error) {
+    await idem.fail().catch(() => {});
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Create high hand error:', error?.message || error, error?.code || '');
     return res.status(500).json({ success: false, error: 'Failed To Record High Hand' });

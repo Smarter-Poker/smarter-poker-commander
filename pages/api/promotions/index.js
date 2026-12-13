@@ -64,6 +64,9 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET') {
       if (req.query.resource === 'settings') {
+        if (_g.isTvDevice) {
+          return res.status(403).json({ success: false, error: 'Staff Authentication Required' });
+        }
         return readPromotionSettings(req, res, _g);
       }
       if (req.query.resource === 'jackpots') {
@@ -632,8 +635,11 @@ async function handleJackpotMutation(req, res, staff) {
           return res.status(409).json({ success: false, error: 'Jackpot Changed Concurrently - Please Retry' });
         }
 
-        const nowIso = new Date().toISOString();
         const payoutStamp = Date.now();
+        const payoutAt = new Date(payoutStamp).toISOString();
+        const autoSeedAt = new Date(payoutStamp + 1).toISOString();
+        const houseTopUpAt = new Date(payoutStamp + 2).toISOString();
+        const nowIso = payoutAt;
         const awardMetadata = {
           jackpot_id: String(jackpot_id),
           ...(photoCheck.url ? { proof_photo_url: photoCheck.url } : {}),
@@ -707,6 +713,7 @@ async function handleJackpotMutation(req, res, staff) {
             cageKeyNote(cageSourceKey),
           ].filter(Boolean).join(' | '),
           staff,
+          at: payoutAt,
         })];
 
         let backupSeed = { seeded: false, transfer_amount: 0, backup_pool_id: null };
@@ -716,8 +723,9 @@ async function handleJackpotMutation(req, res, staff) {
             venueId: existing.venue_id,
             mainJackpot: updated,
             seedAmount: resetDelta,
+            balanceAfterPayout: leftAfterPayout,
             staff,
-            nowIso,
+            nowIso: autoSeedAt,
           });
           if (backupSeed.seeded) {
             if (!backupSeed.ledger_recorded) {
@@ -732,6 +740,7 @@ async function handleJackpotMutation(req, res, staff) {
                 balanceAfter: updated.current_amount || 0,
                 notes: `House Seed Top-Up To ${money(updated.current_amount)} After Backup Transfer`,
                 staff,
+                at: houseTopUpAt,
               }));
             }
           } else {
@@ -742,6 +751,7 @@ async function handleJackpotMutation(req, res, staff) {
               balanceAfter: updated.current_amount || 0,
               notes: `Reset To ${money(updated.current_amount)} After Payout (${money(leftAfterPayout)} Was Left)`,
               staff,
+              at: houseTopUpAt,
             }));
           }
         } else if (resetDelta < 0) {
@@ -752,32 +762,37 @@ async function handleJackpotMutation(req, res, staff) {
             balanceAfter: updated.current_amount || 0,
             notes: `Reset To ${money(updated.current_amount)} After Payout (${money(leftAfterPayout)} Was Left)`,
             staff,
+            at: houseTopUpAt,
           }));
         }
         const ledger = ledgerFields(ledgerResults);
 
-        // Auto-draft W-2G tax events for reportable shares (loser & winner shares, or total if single)
+        // Auto-draft W-2G tax events strictly for positive recipient shares
         const w2gEvents = [];
-        const loserDraft = await draftPromoW2gTaxEvent(getSupabase(), {
-          venueId: existing.venue_id,
-          eventType: 'bad_beat_jackpot',
-          amount: loserShare > 0 ? loserShare : totalPayout,
-          playerId: body.loser_id || body.player_id || null,
-          memberId: body.loser_member_id || body.member_id || null,
-          playerName: String(body.loser_name || 'Bad Beat Loser').trim(),
-          sourceKey: `${cageSourceKey}:loser`,
-          description: `${existing.name || 'Bad Beat Jackpot'} Loser Share (${loserPct}%)`,
-          paidAt: nowIso,
-        });
-        if (loserDraft.event) w2gEvents.push(loserDraft.event);
-        if (winnerShare > 0 && body.winner_name) {
-          const winnerDraft = await draftPromoW2gTaxEvent(getSupabase(), {
+        let loserDraft = { event: null, reportable: false };
+        if (loserShare > 0) {
+          loserDraft = await draftPromoW2gTaxEvent(getSupabase(), {
+            venueId: existing.venue_id,
+            eventType: 'bad_beat_jackpot',
+            amount: loserShare,
+            playerId: body.loser_id || body.player_id || null,
+            memberId: body.loser_member_id || body.member_id || null,
+            playerName: String(body.loser_name || 'Bad Beat Loser').trim(),
+            sourceKey: `${cageSourceKey}:loser`,
+            description: `${existing.name || 'Bad Beat Jackpot'} Loser Share (${loserPct}%)`,
+            paidAt: nowIso,
+          });
+          if (loserDraft.event) w2gEvents.push(loserDraft.event);
+        }
+        let winnerDraft = { event: null, reportable: false };
+        if (winnerShare > 0) {
+          winnerDraft = await draftPromoW2gTaxEvent(getSupabase(), {
             venueId: existing.venue_id,
             eventType: 'bad_beat_jackpot',
             amount: winnerShare,
             playerId: body.winner_id || null,
             memberId: body.winner_member_id || null,
-            playerName: String(body.winner_name).trim(),
+            playerName: String(body.winner_name || 'Bad Beat Winner').trim(),
             sourceKey: `${cageSourceKey}:winner`,
             description: `${existing.name || 'Bad Beat Jackpot'} Winner Share (${winnerPct}%)`,
             paidAt: nowIso,
@@ -799,7 +814,7 @@ async function handleJackpotMutation(req, res, staff) {
             paidBy: staff.display_name || staff.name || 'Manager',
             paidById: staff.id || null,
             dualCustodyApprover: dualCustody.approver,
-            w2gRequired: Boolean(loserDraft.reportable || w2gEvents.length > 0),
+            w2gRequired: Boolean(loserDraft.reportable || winnerDraft.reportable || w2gEvents.length > 0),
             referenceId: cageSourceKey,
           }),
           sendWinnerDigitalReceipt(getSupabase(), {
@@ -1005,8 +1020,10 @@ async function createPromotion(req, res, staff) {
       name,
       description,
       promotion_type,
+      promo_type,
       prize_type = 'cash',
       prize_value,
+      prize_amount,
       prize_description,
       start_date,
       end_date,
@@ -1027,7 +1044,10 @@ async function createPromotion(req, res, staff) {
       settings = {},
     } = body;
 
-    if (!name || !promotion_type) {
+    const rawPromotionType = promotion_type !== undefined ? promotion_type : promo_type;
+    const rawPrizeValue = prize_value !== undefined ? prize_value : prize_amount;
+
+    if (!name || !rawPromotionType) {
       return res.status(400).json({ success: false, error: 'Name And Promotion Type Are Required' });
     }
 
@@ -1039,9 +1059,9 @@ async function createPromotion(req, res, staff) {
       venue_id: resolvedVenueId,
       name,
       description,
-      promotion_type,
+      promotion_type: rawPromotionType,
       prize_type,
-      prize_value,
+      prize_value: rawPrizeValue,
       prize_description,
       start_date,
       end_date,
@@ -1085,7 +1105,12 @@ async function createPromotion(req, res, staff) {
       await channel.send({
         type: 'broadcast',
         event: 'new_promotion',
-        payload: { id: promotion?.id, name: promotion?.name, venue_id: resolvedVenueId, promotion_type },
+        payload: {
+          id: promotion?.id,
+          name: promotion?.name,
+          venue_id: resolvedVenueId,
+          promotion_type: normalized.value.promotion_type,
+        },
       });
       getSupabase().removeChannel(channel);
     } catch (broadcastErr) {
