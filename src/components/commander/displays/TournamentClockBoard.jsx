@@ -76,6 +76,7 @@ export default function TournamentClockBoard({ countdown, level, status, statusD
     };
   }, [hasQr]);
   const prizeAmount = money(prizePool);
+  const levelProgress = Math.max(0, Math.min(100, progress));
   const timerText = String(countdown);
   // Allocate room for the wide tabular digits and colons in longer times.
   const timerWidth = [...timerText].reduce((width, char) => width + (char === ':' ? 0.35 : 0.62), 0);
@@ -96,7 +97,9 @@ export default function TournamentClockBoard({ countdown, level, status, statusD
             <div role="timer" aria-label="Tournament Countdown" className={styles.timer} style={longTimer ? { '--countdown-fit': `${100 / timerWidth}cqw` } : undefined} onClick={onTimerClick}>{countdown}</div>
           </div>
           {registration && <div className={styles.registration}>{registration}</div>}
-          <div className={styles.progress} aria-label="Level Progress"><span style={{ width: `${Math.max(0, Math.min(100, progress))}%` }} /></div>
+          <div className={styles.progress} role="progressbar" aria-label="Level Progress" aria-valuenow={levelProgress}>
+            <span style={{ width: `${levelProgress}%` }} />
+          </div>
         </div>
         <div className={styles.blindsFrame} data-clock-section="blinds">
           <h2>{tr('Current Blinds')}</h2><strong className={styles.blinds} style={String(blinds).length > 11 ? { fontSize: `min(${68 / String(blinds).length}em, 38cqh)` } : undefined}>{blinds}</strong>
@@ -134,7 +137,7 @@ export default function TournamentClockBoard({ countdown, level, status, statusD
 }
 
 export function ClockThemePreview({ theme, displayOptions = {}, venueName = 'Club Commander', venueLogo, venueFallbackLogo }) {
-  return <div className={styles.preview} style={{ ...clockThemeStyle(theme), ...(displayOptions.background_image_url ? { backgroundImage: `url(${displayOptions.background_image_url})`, backgroundSize: 'cover' } : {}) }} aria-label="Clock Theme Preview">
+  return <div className={styles.preview} style={{ ...clockThemeStyle(theme), ...(displayOptions.background_image_url ? { backgroundImage: `url(${displayOptions.background_image_url})`, backgroundSize: 'cover' } : {}) }} role="group" aria-label="Clock Theme Preview">
     <ClockDisplayHeader venueName={venueName} title="Tournament Preview" logo={venueLogo} fallbackLogo={venueFallbackLogo} />
     <TournamentClockBoard countdown="15:00" level={1} registration="Registration Open" totalEntries={128} playersRemaining={64} averageStack={30000} totalChips={1920000}
       blinds="100 / 200" ante="BBA 200" nextRound={displayOptions.show_next_round === false ? null : '150 / 300 · BBA 300'} nextRoundTitle="Next Level" progress={25}
