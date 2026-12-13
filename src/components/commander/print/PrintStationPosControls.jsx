@@ -910,8 +910,8 @@ export default function PrintStationPosControls({
               return (
                 <li key={role} className="flex flex-wrap justify-between gap-2">
                   <span>{label} · {host || printerInfo?.name || 'Browser Print Service'}</span>
-                  <span className={attention || status?.online === false ? 'text-[#FCA5A5]' : 'text-[#BDD0E2]'}>
-                    {attention ? 'Printer Needs Attention' : status?.online === false ? 'Printer Offline'
+                  <span className={attention || (status?.ok && status.online === false) ? 'text-[#FCA5A5]' : 'text-[#BDD0E2]'}>
+                    {attention ? 'Printer Needs Attention' : (status?.ok && status.online === false) ? 'Printer Offline'
                       : status?.online ? 'Printer Online' : 'Hardware Status Unverified'}
                   </span>
                 </li>
