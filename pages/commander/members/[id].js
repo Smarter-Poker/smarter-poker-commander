@@ -1479,7 +1479,10 @@ function MemberProfileView({ id, staffSession }) {
                       isExcluded={isExcluded}
                       requestConfirm={requestConfirm}
                       onUpdated={({ member: updatedMember, linkedProfile: nextProfile, message }) => {
-                        if (updatedMember?.id && String(updatedMember.id) !== String(id)) return;
+                        if (updatedMember?.id && String(updatedMember.id) !== String(id)) {
+                          broadcastChange('members');
+                          return;
+                        }
                         if (updatedMember) setMember((prev) => ({ ...(prev || {}), ...updatedMember }));
                         setLinkedProfile(nextProfile ?? null);
                         setToast({ type: 'success', text: message });

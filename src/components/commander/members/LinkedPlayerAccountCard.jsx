@@ -9,6 +9,7 @@ import { Link2, Unlink, Search, Loader2, UserCheck, AlertTriangle, X, RefreshCw,
 import { SatinPanel, SatinButton } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
+import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import useDebounce from '../../../hooks/useDebounce';
 
 function profileTitle(profile) {
@@ -216,9 +217,15 @@ export default function LinkedPlayerAccountCard({
         body: JSON.stringify({ user_id: targetUserId }),
       });
       const json = await readJson(res);
-      if (!mountedRef.current || activeMemberIdRef.current !== reqMemberId) return;
+      const isStaleMember = !mountedRef.current || activeMemberIdRef.current !== reqMemberId;
       if (!res.ok || !json?.success) {
-        setActionError(extractError(json, 'Could Not Update Player Account Link'));
+        if (!isStaleMember) {
+          setActionError(extractError(json, 'Could Not Update Player Account Link'));
+        }
+        return;
+      }
+      if (isStaleMember) {
+        broadcastChange('members');
         return;
       }
       const data = apiData(json);
