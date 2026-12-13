@@ -14,6 +14,7 @@
  * fails the payout; the result says what happened.
  */
 import takeoverHandler from '../../../pages/api/displays/takeover';
+import { isAutomationPaused } from './automationPause';
 
 export const BIG_WIN_SETTING_PATH = ['promotions', 'tv_big_wins'];
 
@@ -73,6 +74,9 @@ function captureResponse() {
  */
 export async function announceBigWin(req, supabase, { venueId, kind, winnerName, amount, detail }) {
   try {
+    if (await isAutomationPaused(supabase, venueId)) {
+      return { sent: false, skipped: true, skipped_reason: 'automation_paused', error: null };
+    }
     if (!(await readBigWinsEnabled(supabase, venueId))) return { sent: false, skipped: true, error: null };
     const inner = {
       method: 'POST',
