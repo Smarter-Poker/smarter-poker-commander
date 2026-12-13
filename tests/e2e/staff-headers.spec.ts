@@ -454,7 +454,19 @@ test.describe('signed-in staff pages', () => {
           await page.getByRole('button', { name: 'Open Tournaments & Events Tools', exact: true }).click();
           const tools = page.getByRole('dialog', { name: 'Tournaments & Events', exact: true });
           const art = tools.locator('img[data-poker-tool-art]');
-          await expect(art).toHaveCount(8);
+          // Clock Setup now lives in Tournament Clocks. Verify every destination
+          // so a duplicate tile cannot silently replace the calendar entry.
+          const destinations = [
+            '/commander/tournaments', '/commander/tournament-settings',
+            '/commander/displays?filter=clock', '/commander/leagues',
+            '/commander/leagues?tab=freerolls', '/commander/tournament-maintenance',
+            '/commander/tournament-controls',
+          ];
+          await expect(art).toHaveCount(destinations.length);
+          await expect.poll(() => art.evaluateAll(images =>
+            images.map(image => image.getAttribute('data-poker-tool-art')))).toEqual(destinations);
+          await expect(tools.getByRole('button', { name: 'Tournament Calendar', exact: true })
+            .locator('img[data-poker-tool-art]')).toHaveAttribute('data-poker-tool-art', '/commander/tournament-maintenance');
           await expect.poll(() => art.evaluateAll(images => images.every(image => (image as HTMLImageElement).naturalWidth === 160))).toBe(true);
           await expect.poll(() => tools.locator('header img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
           await page.screenshot({ path: shotFile(path + '-tournament-tools-' + width) });

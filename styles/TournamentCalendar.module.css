@@ -1,16 +1,14 @@
 /* The weekly surface lives inside Commander's existing navigation and help host. */
 :global(body):has(.calendar) :global(.cmd-sd-header.cmd-sd-header) {
   display:flex; align-items:center;justify-content:flex-start;min-height:clamp(76px,8vw,116px);
-  padding:12px 2.5vw; border-radius:13px; border:1px solid #7eb2df;
+  padding:12px 2.5vw; border-radius:13px;
   background:radial-gradient(ellipse 44% 7% at 44% 100%,#538ED3,#005bc1aa 36%,transparent 85%),
     linear-gradient(96deg,#00153000 0%,#00153000 65%,#00051099 72%,transparent 83%),
     linear-gradient(174deg,#204f83,#03142a 45%,#094d9e 64%,#00172e 80%);
-  box-shadow:inset 0 1px 2px #afdfff8a,0 5px 8px #000a;
 }
 :global(body):has(.calendar) :global(.cmd-sd-header .cmd-sd-header__scene){
-  inset:1px 1px 1px auto;min-width:0;width:27%;max-width:27%;height:calc(100% - 2px);object-fit:cover;object-position:right center;
+  min-width:0;width:27%;max-width:27%;
 }
-:global(body):has(.calendar) :global(.cmd-sd-header)::after,
 :global(body):has(.calendar) :global(.cmd-sd-header__seal){display:none!important}
 :global(body):has(.calendar) :global(.cmd-sd-header .cmd-sd-header__title){
   font:bold italic clamp(23px,3.94vw,57px)/1.08 Inter,Arial,sans-serif!important;
