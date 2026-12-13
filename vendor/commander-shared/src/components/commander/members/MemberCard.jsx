@@ -15,18 +15,6 @@ import { useMemo, useRef } from 'react';
 import { getMemberCardQrPayload } from '../../../lib/commander/memberCardQrPayload.js';
 import { qrImageUrl } from '../../../lib/commander/qrSymbol.js';
 import { Printer } from 'lucide-react';
-import { legibleText } from '../../../lib/commander/sdBlue';
-
-const TIER_COLORS = {
-    daily: { bg: '#0A1829', text: '#F2F7FF', accent: '#1054AE' },
-    weekly: { bg: '#0A1829', text: '#F2F7FF', accent: '#1054AE' },
-    monthly: { bg: '#0A1829', text: '#F2F7FF', accent: '#1054AE' },
-    yearly: { bg: '#0A1829', text: '#F2F7FF', accent: '#1054AE' },
-    standard: { bg: '#0A1829', text: '#F2F7FF', accent: '#1054AE' },
-    gold: { bg: '#0A1829', text: '#F2F7FF', accent: '#1054AE' },
-    platinum: { bg: '#132A42', text: '#F2F7FF', accent: '#A9BDD1' },
-    vip: { bg: '#0B1E3A', text: '#F2F7FF', accent: '#1054AE' },
-};
 
 function escapeHtml(value) {
     return String(value ?? '')
@@ -46,11 +34,132 @@ function sanitizeImageUrl(url) {
     return '';
 }
 
-function formatMemberSince(createdAt) {
-    if (!createdAt) return '--';
-    const d = new Date(createdAt);
-    if (Number.isNaN(d.getTime())) return '--';
-    return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+const MAX_PORTRAIT_HTTPS_URL_LENGTH = 2048;
+const MAX_PORTRAIT_DATA_URL_LENGTH = 1_500_000;
+
+function isPrivateOrLoopbackIpv4(a, b) {
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 198 && (b === 18 || b === 19)) return true;
+    if (a >= 224) return true;
+    return false;
+}
+
+function isPrivateOrLoopbackHost(rawHostname) {
+    const stripped = String(rawHostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+    if (!stripped) return true;
+    if (
+        stripped === 'localhost'
+        || stripped.endsWith('.localhost')
+        || stripped.endsWith('.local')
+        || stripped.endsWith('.internal')
+        || stripped.endsWith('.localhost.localdomain')
+    ) {
+        return true;
+    }
+
+    const ipv4Match = stripped.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4Match) {
+        const octets = ipv4Match.slice(1).map((n) => Number(n));
+        if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+        return isPrivateOrLoopbackIpv4(octets[0], octets[1]);
+    }
+
+    if (stripped.includes(':')) {
+        if (
+            stripped === '::'
+            || stripped === '::1'
+            || /^0(?::0){7}$/.test(stripped)
+            || /^0(?::0){6}:0*1$/.test(stripped)
+            || /^fe[89ab][0-9a-f]:/.test(stripped)
+            || /^f[cd][0-9a-f]{2}:/.test(stripped)
+        ) {
+            return true;
+        }
+        const mappedDotted = stripped.match(/^(?:::ffff:|0:0:0:0:0:ffff:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+        if (mappedDotted) {
+            const octets = mappedDotted.slice(1).map((n) => Number(n));
+            if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+            return isPrivateOrLoopbackIpv4(octets[0], octets[1]);
+        }
+        const mappedHex = stripped.match(/^(?:::ffff:|0:0:0:0:0:ffff:)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+        if (mappedHex) {
+            const hi = parseInt(mappedHex[1], 16);
+            const a = (hi >> 8) & 0xff;
+            const b = hi & 0xff;
+            return isPrivateOrLoopbackIpv4(a, b);
+        }
+        return false;
+    }
+
+    if (!stripped.includes('.')) return true;
+
+    return false;
+}
+
+function isDefaultAvatarUrl(url) {
+    const lower = String(url || '').trim().toLowerCase();
+    if (!lower) return true;
+    if (lower.startsWith('data:image/svg+xml')) return true;
+    if (lower.includes('/avatars/table/free_ninja')) return true;
+    if (lower.includes('/default-avatar')) return true;
+    return false;
+}
+
+function sanitizePortraitUrl(rawUrl) {
+    if (typeof rawUrl !== 'string') return '';
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return '';
+    if (/[\u0000-\u001f\u007f\s]/.test(trimmed)) return '';
+    if (isDefaultAvatarUrl(trimmed)) return '';
+
+    if (/^data:/i.test(trimmed)) {
+        if (trimmed.length > MAX_PORTRAIT_DATA_URL_LENGTH) return '';
+        const headerMatch = trimmed.match(/^data:image\/(jpeg|png|webp);base64,/i);
+        if (!headerMatch) return '';
+        const payload = trimmed.slice(headerMatch[0].length);
+        if (!payload || !/^[A-Za-z0-9+/]+={0,2}$/.test(payload)) return '';
+        return trimmed;
+    }
+
+    if (trimmed.length > MAX_PORTRAIT_HTTPS_URL_LENGTH) return '';
+    if (!/^https:\/\//i.test(trimmed)) return '';
+    if (/^https:\/\/[^/?#]*@/i.test(trimmed)) return '';
+
+    let parsed;
+    try {
+        parsed = new URL(trimmed);
+    } catch {
+        return '';
+    }
+    if (parsed.protocol !== 'https:') return '';
+    if (parsed.username || parsed.password) return '';
+    if (isPrivateOrLoopbackHost(parsed.hostname)) return '';
+    let decodedPath = parsed.pathname;
+    try {
+        decodedPath = decodeURIComponent(parsed.pathname);
+    } catch {
+        decodedPath = parsed.pathname;
+    }
+    if (isDefaultAvatarUrl(parsed.pathname) || isDefaultAvatarUrl(decodedPath)) return '';
+    return trimmed;
+}
+
+export function resolveCardPortraitUrl(member) {
+    if (!member || typeof member !== 'object') return '';
+    const candidates = [
+        member.linked_profile?.avatar_url,
+        member.effective_photo_url,
+        member.photo_url,
+    ];
+    for (const candidate of candidates) {
+        const safe = sanitizePortraitUrl(candidate);
+        if (safe) return safe;
+    }
+    return '';
 }
 
 function splitClubLines(venueName) {
@@ -88,8 +197,35 @@ function pickIdFontVw(id) {
     return '5.5vw';
 }
 
-function normalizeCardTheme(theme) {
-    return String(theme || '').trim().toLowerCase() === 'dark' ? 'dark' : 'light';
+const DARK_TIER_NAMES = new Set([
+    'yearly', 'annual', 'vip', 'platinum', 'gold', 'founding', 'founder',
+    'lifetime', 'staff', 'owner', 'manager', 'floor', 'dealer', 'dualrate',
+]);
+
+export function normalizeCardThemePref(theme) {
+    const t = String(theme || '').trim().toLowerCase();
+    if (t === 'dark' || t === 'by_tier') return t;
+    return 'light';
+}
+
+export function normalizeCardDensity(density) {
+    const d = String(density || '').trim().toLowerCase();
+    if (d === 'normal' || d === 'bold') return d;
+    return 'crisp';
+}
+
+export function resolveEffectiveCardTheme(member, themePref = 'light') {
+    const pref = normalizeCardThemePref(themePref);
+    if (pref === 'dark') return 'dark';
+    if (pref === 'light') return 'light';
+    const rawTier = String(member?.membership_tier || member?.role || '').trim().toLowerCase().replace(/\s+/g, '_');
+    return DARK_TIER_NAMES.has(rawTier) ? 'dark' : 'light';
+}
+
+function clampCopies(copies) {
+    const n = Number(copies);
+    if (!Number.isFinite(n)) return 1;
+    return Math.max(1, Math.min(5, Math.round(n)));
 }
 
 /**
@@ -102,28 +238,35 @@ function normalizeCardTheme(theme) {
  * name & ID, bold flanking club name & tier badge, and a large centered QR
  * code in the middle.
  *
- * Supports per-account `theme`:
- *  - `'light'` (default): White background, black letters/dividers, black QR.
- *  - `'dark'`: Solid black background, crisp white letters/dividers, with a
- *    crisp white QR tile so optical & camera scanners read instantaneously.
+ * Supports:
+ *  - `theme`: `'light'` (White BG / Black Text), `'dark'` (Black BG / White Text + white QR tile),
+ *             or `'by_tier'` (Black for Yearly/VIP/Gold/Platinum/Staff, White for Daily/Weekly/Monthly).
+ *  - `density`: `'normal'` | `'crisp'` (default) | `'bold'` — stroke compensation on dark stickers
+ *               so white monospace characters remain razor-sharp under thermal heat.
+ *  - `copies`: `1..5` (default `1`) — renders clean page-broken sticker copies.
  */
 export function buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, options = {}) {
     if (!member) return '';
     const format = options.format === 'cr80' ? 'cr80' : '80mm';
-    const theme = normalizeCardTheme(options.theme);
-    const isDark = theme === 'dark';
+    const resolvedTheme = resolveEffectiveCardTheme(member, options.theme);
+    const isDark = resolvedTheme === 'dark';
+    const density = normalizeCardDensity(options.density);
+    const copies = clampCopies(options.copies);
     const pageSize = format === 'cr80' ? '86mm 54mm' : '62mm 48mm';
     const rawVenue = String(venueName || 'Club Commander').trim();
     const clubLines = splitClubLines(rawVenue);
     const rawFullName = member.name || `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';
     const safeFullName = escapeHtml(rawFullName);
-    const rawTier = String(member.membership_tier || 'MEMBER').replace(/_/g, ' ').trim().toUpperCase() || 'MEMBER';
+    const rawTier = String(member.membership_tier || member.role || 'MEMBER').replace(/_/g, ' ').trim().toUpperCase() || 'MEMBER';
     const safeTier = escapeHtml(rawTier);
     const rawMemberNumber = String(member.member_number || getMemberCardQrPayload(member) || '').trim();
     const safeMemberNumber = escapeHtml(rawMemberNumber);
     const safeQrSrc = sanitizeImageUrl(resolvedQrUrl);
     const qrMarkup = safeQrSrc ? `<img src="${safeQrSrc}" alt="Member QR Code" />` : '';
     const clubMarkup = clubLines.map((word) => `<div class="club-word">${escapeHtml(word)}</div>`).join('');
+    const rawPortraitUrl = format === 'cr80' && Boolean(options.includePhoto) ? resolveCardPortraitUrl(member) : '';
+    const safePortraitSrc = rawPortraitUrl ? escapeHtml(rawPortraitUrl) : '';
+    const hasPortrait = Boolean(safePortraitSrc);
 
     const nameSize = pickNameFontVw(rawFullName);
     const clubSize = pickClubFontVw(clubLines);
@@ -134,6 +277,36 @@ export function buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, o
     const fg = isDark ? '#fff' : '#000';
     const qrPaddingCss = isDark ? 'padding: 0.8mm; border-radius: 1.5mm;' : '';
     const colorAdjustCss = isDark ? '-webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;' : '';
+    const strokeCss = isDark
+        ? (density === 'bold' ? '-webkit-text-stroke: 0.45px #fff;' : (density === 'crisp' ? '-webkit-text-stroke: 0.22px #fff;' : ''))
+        : (density === 'bold' ? '-webkit-text-stroke: 0.35px #000;' : '');
+    const idLetterSpacing = isDark && density === 'bold' ? '0.7px' : '0.4px';
+
+    const cardMarkup = hasPortrait
+        ? `<div class="card card--cr80-photo">
+      <div class="top-name">${safeFullName}</div>
+      <div class="mid-row">
+        <div class="flank-left">
+          <div class="portrait-wrap"><img class="portrait" src="${safePortraitSrc}" alt="Member Portrait" /></div>
+        </div>
+        <div class="qr">${qrMarkup}</div>
+        <div class="flank-right flank-right--stacked">
+          <div class="club-stack">${clubMarkup}</div>
+          <div class="tier">${safeTier}</div>
+        </div>
+      </div>
+      <div class="member-number">${safeMemberNumber}</div>
+    </div>`
+        : `<div class="card">
+      <div class="top-name">${safeFullName}</div>
+      <div class="mid-row">
+        <div class="flank-left">${clubMarkup}</div>
+        <div class="qr">${qrMarkup}</div>
+        <div class="flank-right"><div class="tier">${safeTier}</div></div>
+      </div>
+      <div class="member-number">${safeMemberNumber}</div>
+    </div>`;
+    const bodyCards = Array.from({ length: copies }, () => cardMarkup).join('\n');
 
     return `<!DOCTYPE html>
 <html>
@@ -143,29 +316,26 @@ export function buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, o
     <style>
       @page { size: ${pageSize}; margin: 0; }
       * { box-sizing: border-box; margin: 0; padding: 0; ${colorAdjustCss} }
-      html, body { width: 100%; height: 100%; margin: 0; padding: 0; background: ${bg}; color: ${fg}; font-family: Arial, Helvetica, sans-serif; overflow: hidden; }
-      .card { width: 100vw; height: 100vh; padding: 3.2mm 2mm; display: flex; flex-direction: column; justify-content: space-between; text-align: center; background: ${bg}; color: ${fg}; overflow: hidden; }
-      .top-name { font-size: ${nameSize}; font-weight: 900; text-transform: uppercase; line-height: 0.96; letter-spacing: 0.2px; color: ${fg}; border-bottom: 2px solid ${fg}; padding-bottom: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      html, body { width: 100%; height: 100%; margin: 0; padding: 0; background: ${bg}; color: ${fg}; font-family: Arial, Helvetica, sans-serif; }
+      .card { width: 100vw; height: 100vh; padding: 3.2mm 2mm; display: flex; flex-direction: column; justify-content: space-between; text-align: center; background: ${bg}; color: ${fg}; overflow: hidden; page-break-after: always; break-after: page; }
+      .card:last-child { page-break-after: auto; break-after: auto; }
+      .top-name { font-size: ${nameSize}; font-weight: 900; text-transform: uppercase; line-height: 0.96; letter-spacing: 0.2px; color: ${fg}; ${strokeCss} border-bottom: 2px solid ${fg}; padding-bottom: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .mid-row { flex: 1; min-height: 0; width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center; gap: 1.2mm; padding: 0.8mm 0; }
-      .flank-left { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
-      .club-word { font-size: ${clubSize}; font-weight: 900; text-transform: uppercase; line-height: 0.98; letter-spacing: -0.2px; color: ${fg}; }
+      .flank-left { width: 100%; min-width: 0; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+      .club-word { font-size: ${clubSize}; font-weight: 900; text-transform: uppercase; line-height: 0.98; letter-spacing: -0.2px; color: ${fg}; ${strokeCss} }
       .qr { width: 52vh; height: 52vh; max-width: 46vw; max-height: 100%; background: #fff; ${qrPaddingCss} display: flex; align-items: center; justify-content: center; }
       .qr img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
-      .flank-right { width: 100%; display: flex; align-items: center; justify-content: center; }
-      .tier { display: inline-block; width: 100%; font-size: ${tierSize}; font-weight: 900; text-transform: uppercase; letter-spacing: 0.2px; line-height: 1; padding: 1.5mm 0.8mm; border: 2px solid ${fg}; border-radius: 2.5px; background: ${bg}; color: ${fg}; text-align: center; }
-      .member-number { font-family: 'Courier New', Courier, monospace; font-size: ${idSize}; font-weight: 900; line-height: 1; letter-spacing: 0.4px; color: ${fg}; border-top: 2px solid ${fg}; padding-top: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .flank-right { width: 100%; min-width: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+      .flank-right--stacked { flex-direction: column; gap: 1.2mm; }
+      .club-stack { width: 100%; min-width: 0; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+      .portrait-wrap { width: 100%; max-width: 24mm; height: 44vh; max-height: 24mm; border: 1.5px solid ${fg}; background: ${bg}; border-radius: 1.5mm; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+      .portrait { width: 100%; height: 100%; object-fit: cover; object-position: center top; display: block; }
+      .tier { display: inline-block; width: 100%; font-size: ${tierSize}; font-weight: 900; text-transform: uppercase; letter-spacing: 0.2px; line-height: 1; padding: 1.5mm 0.8mm; border: 2px solid ${fg}; border-radius: 2.5px; background: ${bg}; color: ${fg}; ${strokeCss} text-align: center; }
+      .member-number { font-family: 'Courier New', Courier, monospace; font-size: ${idSize}; font-weight: 900; line-height: 1; letter-spacing: ${idLetterSpacing}; color: ${fg}; ${strokeCss} border-top: 2px solid ${fg}; padding-top: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     </style>
   </head>
   <body>
-    <div class="card">
-      <div class="top-name">${safeFullName}</div>
-      <div class="mid-row">
-        <div class="flank-left">${clubMarkup}</div>
-        <div class="qr">${qrMarkup}</div>
-        <div class="flank-right"><div class="tier">${safeTier}</div></div>
-      </div>
-      <div class="member-number">${safeMemberNumber}</div>
-    </div>
+    ${bodyCards}
   </body>
 </html>`;
 }
@@ -178,29 +348,55 @@ export default function MemberCard({
     buttonLabel = 'Reprint Card',
     printFormat = '80mm',
     cardTheme = 'light',
+    cardDensity = 'crisp',
+    copies = 1,
+    includePhoto = false,
 }) {
     const cardRef = useRef(null);
-    const colors = TIER_COLORS[String(member?.membership_tier || '').toLowerCase()] || TIER_COLORS.standard;
     const token = getMemberCardQrPayload(member);
-    const resolvedTheme = normalizeCardTheme(cardTheme);
+    const isCr80 = printFormat === 'cr80';
+    const resolvedTheme = resolveEffectiveCardTheme(member, cardTheme);
+    const isDark = resolvedTheme === 'dark';
+    const resolvedDensity = normalizeCardDensity(cardDensity);
+    const resolvedCopies = clampCopies(copies);
+    const portraitUrl = useMemo(
+        () => (isCr80 && includePhoto ? resolveCardPortraitUrl(member) : ''),
+        [isCr80, includePhoto, member],
+    );
+    const showCr80Portrait = Boolean(isCr80 && includePhoto && portraitUrl);
     const resolvedQrUrl = useMemo(() => {
         if (!token) return String(qrCodeUrl || '').trim();
         try { return qrImageUrl(token); } catch { return ''; }
     }, [token, qrCodeUrl]);
     const printQrUrl = useMemo(() => {
         if (!token) return String(qrCodeUrl || '').trim();
-        try { return qrImageUrl(token, { quietZone: resolvedTheme === 'dark' ? 2 : 1 }); } catch { return resolvedQrUrl; }
-    }, [token, qrCodeUrl, resolvedQrUrl, resolvedTheme]);
-    const memberSinceText = formatMemberSince(member?.created_at);
+        try { return qrImageUrl(token, { quietZone: isDark ? 2 : 1 }); } catch { return resolvedQrUrl; }
+    }, [token, qrCodeUrl, resolvedQrUrl, isDark]);
 
     const handlePrint = async () => {
         if (onPrint) {
-            onPrint(printQrUrl || resolvedQrUrl, { member, venueName, token, format: printFormat, theme: resolvedTheme });
+            await onPrint(printQrUrl || resolvedQrUrl, {
+                member,
+                venueName,
+                token,
+                format: printFormat,
+                theme: cardTheme,
+                effectiveTheme: resolvedTheme,
+                density: resolvedDensity,
+                copies: resolvedCopies,
+                includePhoto: Boolean(includePhoto),
+            });
             return;
         }
         if (!member || typeof window === 'undefined' || typeof document === 'undefined') return;
 
-        const html = buildPrintableMemberCardHtml(member, venueName, printQrUrl || resolvedQrUrl, { format: printFormat, theme: resolvedTheme });
+        const html = buildPrintableMemberCardHtml(member, venueName, printQrUrl || resolvedQrUrl, {
+            format: printFormat,
+            theme: cardTheme,
+            density: resolvedDensity,
+            copies: resolvedCopies,
+            includePhoto: Boolean(includePhoto),
+        });
         if (!html) return;
 
         // Zero-popup hidden iframe print (eliminates tiny 400x300 popup windows and popup-blocker errors)
@@ -239,6 +435,13 @@ export default function MemberCard({
             if (image && typeof image.decode === 'function') {
                 await image.decode();
             }
+            const portraitImg = frameDoc.querySelector('.portrait');
+            if (portraitImg && typeof portraitImg.decode === 'function') {
+                await Promise.race([
+                    portraitImg.decode().catch(() => {}),
+                    new Promise((resolve) => setTimeout(resolve, 1500)),
+                ]);
+            }
             frameWin.focus();
             frameWin.print();
             setTimeout(cleanup, 60000);
@@ -254,52 +457,101 @@ export default function MemberCard({
 
     const displayName = member.name || `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';
     const displayNumber = member.member_number || token;
+    const clubLines = splitClubLines(venueName || 'Club Commander');
+    const displayTier = String(member.membership_tier || member.role || 'Member').replace(/_/g, ' ');
+    const previewBg = isDark ? '#000000' : '#FFFFFF';
+    const previewFg = isDark ? '#FFFFFF' : '#000000';
 
     return (
-        <div className="inline-block w-full max-w-[300px]">
-            {/* Redesigned Card Preview — Large Centered QR Code In The Middle */}
+        <div className="inline-block w-full max-w-[340px]">
+            {/* WYSIWYG Centered-QR Member Card Preview (matches exact physical printout) */}
             <div
                 ref={cardRef}
-                className="w-full rounded-xl overflow-hidden shadow-2xl border border-[#445E77] p-4 flex flex-col items-center text-center"
-                style={{ background: colors.bg }}
+                data-card-theme={resolvedTheme}
+                data-card-format={isCr80 ? 'cr80' : '80mm'}
+                className={`w-full ${isCr80 ? 'aspect-[86/54]' : 'aspect-[62/48]'} rounded-xl overflow-hidden shadow-2xl border-2 border-[#445E77] px-3 py-3 flex flex-col justify-between text-center`}
+                style={{ background: previewBg, color: previewFg, fontFamily: 'Arial, Helvetica, sans-serif' }}
             >
-                {/* Header */}
-                <div className="w-full flex items-center justify-between gap-2 pb-2.5 border-b border-[#445E77]/60">
-                    <div className="text-xs font-extrabold uppercase tracking-wide truncate" style={{ color: legibleText(colors.text) }}>
-                        {venueName || 'Club Commander'}
-                    </div>
-                    <div
-                        className="text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 rounded border shrink-0"
-                        style={{ borderColor: colors.accent, color: legibleText(colors.text) }}
-                    >
-                        {member.membership_tier || 'Member'}
-                    </div>
-                </div>
-
-                {/* Member Name */}
-                <div className="mt-3 text-base font-extrabold uppercase tracking-wide truncate w-full" style={{ color: legibleText(colors.text) }}>
+                {/* Full-Width Member Name */}
+                <div
+                    className="w-full text-[22px] font-black uppercase leading-none tracking-tight truncate pb-1.5"
+                    style={{ borderBottom: `2px solid ${previewFg}` }}
+                >
                     {displayName}
                 </div>
 
-                {/* Large Centered QR Code */}
-                <div className="my-3 w-[176px] h-[176px] bg-white rounded-lg p-2 flex items-center justify-center shadow-inner">
-                    <img
-                        src={resolvedQrUrl}
-                        alt="QR Code"
-                        className="w-full h-full block"
-                        style={{ imageRendering: 'pixelated' }}
-                    />
+                {/* Middle Row: Portrait or Club Name Left | Centered QR | Stacked Club+Tier or Tier Right */}
+                <div className="flex-1 min-h-0 w-full grid grid-cols-[1fr_auto_1fr] items-center justify-items-center gap-2 py-1.5">
+                    {showCr80Portrait ? (
+                        <div className="w-full min-w-0 overflow-hidden flex items-center justify-center">
+                            <div
+                                data-testid="member-card-cr80-portrait"
+                                className="w-full max-w-[82px] h-[96px] rounded overflow-hidden flex items-center justify-center"
+                                style={{ border: `1.5px solid ${previewFg}`, background: previewBg }}
+                            >
+                                <img
+                                    src={portraitUrl}
+                                    alt="Member Portrait"
+                                    className="w-full h-full object-cover object-top block"
+                                />
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="w-full min-w-0 overflow-hidden flex flex-col items-center justify-center text-center">
+                            {clubLines.map((word, idx) => (
+                                <div key={`${word}-${idx}`} className="text-[16px] font-black uppercase leading-tight tracking-tight truncate max-w-full">
+                                    {word}
+                                </div>
+                            ))}
+                        </div>
+                    )}
+
+                    <div
+                        className={`${isCr80 ? 'w-[106px] h-[106px]' : 'w-[122px] h-[122px]'} bg-white flex items-center justify-center shrink-0`}
+                        style={isDark ? { padding: '4px', borderRadius: '6px' } : undefined}
+                    >
+                        <img
+                            src={printQrUrl || resolvedQrUrl}
+                            alt="QR Code"
+                            className="w-full h-full block"
+                            style={{ imageRendering: 'pixelated' }}
+                        />
+                    </div>
+
+                    {showCr80Portrait ? (
+                        <div className="w-full min-w-0 overflow-hidden flex flex-col items-center justify-center gap-1.5">
+                            <div className="w-full min-w-0 overflow-hidden flex flex-col items-center justify-center text-center">
+                                {clubLines.map((word, idx) => (
+                                    <div key={`${word}-${idx}`} className="text-[12px] font-black uppercase leading-tight tracking-tight truncate max-w-full">
+                                        {word}
+                                    </div>
+                                ))}
+                            </div>
+                            <div
+                                className="w-full text-[10px] font-black uppercase tracking-wide py-1 px-1 rounded text-center truncate"
+                                style={{ border: `2px solid ${previewFg}`, color: previewFg }}
+                            >
+                                {displayTier}
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="w-full min-w-0 overflow-hidden flex items-center justify-center">
+                            <div
+                                className="w-full text-[11px] font-black uppercase tracking-wide py-1.5 px-1 rounded text-center truncate"
+                                style={{ border: `2px solid ${previewFg}`, color: previewFg }}
+                            >
+                                {displayTier}
+                            </div>
+                        </div>
+                    )}
                 </div>
 
-                {/* Member Number */}
-                <div className="text-xs font-mono font-bold tracking-wider" style={{ color: legibleText(colors.text) }}>
+                {/* Full-Width Member Number */}
+                <div
+                    className="w-full text-[17px] font-mono font-black leading-none tracking-wider truncate pt-1.5"
+                    style={{ borderTop: `2px solid ${previewFg}` }}
+                >
                     {displayNumber}
-                </div>
-
-                {/* Footer */}
-                <div className="w-full mt-3 pt-2 border-t border-[#445E77]/60 flex items-center justify-between text-[9px] text-[#BDD0E2]">
-                    <span>Member Since {memberSinceText}</span>
-                    <span className="font-bold tracking-wider">CLUB COMMANDER</span>
                 </div>
             </div>
 

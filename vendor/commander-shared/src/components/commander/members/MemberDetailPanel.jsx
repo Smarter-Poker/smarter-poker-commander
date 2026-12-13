@@ -10,6 +10,7 @@
  * - Bottom section: Club Status, Available Time, Comps Available
  */
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { useRouter } from 'next/router';
 import {
     X, User, Mail, Phone, MapPin, Calendar, CreditCard,
     Clock, FileText, Edit2, Shield, ShieldCheck, Printer,
@@ -23,7 +24,7 @@ import { legibleText } from '../../../lib/commander/sdBlue';
 
 const TIER_COLORS = { daily: '#1054AE', weekly: '#1054AE', monthly: '#1054AE', yearly: '#1054AE' };
 const TIER_LABELS = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
-const STATUS_COLORS = { active: '#1054AE', suspended: '#EF4444', expired: '#9FB3C8', banned: '#DC2626' };
+const STATUS_COLORS = { active: '#1054AE', suspended: '#EF4444', expired: '#9FB3C8', banned: '#DC2626', self_excluded: '#DC2626' };
 
 const US_STATES = [
     'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA',
@@ -125,6 +126,55 @@ function buildEditForm(source) {
 
 const CR80_PHOTO_PREF_KEY = 'commander_card_cr80_photo';
 const INVITE_ERROR_FALLBACK = 'Could Not Send Smarter.Poker Invite';
+const DUPLICATE_LINK_ERROR_FALLBACK = 'That Smarter.Poker Account Is Already Linked To Another Member In This Room';
+const PRINT_CARD_ERROR_FALLBACK = 'Could Not Print Member Card. Please Try Again.';
+const RESTRICTED_MEMBER_STATUSES = ['banned', 'suspended', 'self_excluded'];
+
+const SMS_REASON_LABELS = {
+    sms_suppressed: 'Carrier Refused This Number',
+    sms_opted_out: 'Player Opted Out Of SMS',
+    sms_rate_limited: 'Hourly SMS Limit Reached',
+    venue_sms_disabled: 'Venue SMS Disabled In Settings',
+    destination_blocked: 'Destination Country Not Supported',
+    invalid_phone: 'Invalid Phone Number',
+    missing_phone: 'No Phone Number On File',
+    sms_unconfigured: 'SMS Provider Not Configured',
+    suppression_check_failed: 'SMS Safety Check Unavailable',
+    preferences_check_failed: 'SMS Preference Check Unavailable',
+    rate_limit_unavailable: 'SMS Rate Limiter Unavailable',
+    sms_send_failed: 'SMS Delivery Failed',
+    sms_network_error: 'SMS Delivery Failed',
+};
+
+function describeSmsReason(reason) {
+    const normalized = typeof reason === 'string' ? reason.trim().toLowerCase() : '';
+    if (!normalized || normalized === 'not_requested' || normalized === 'sms_not_requested') {
+        return '';
+    }
+    return SMS_REASON_LABELS[normalized] || 'SMS Delivery Failed';
+}
+
+function hasActiveSelfExclusionNote(notes, nowMs = Date.now()) {
+    if (typeof notes !== 'string' || !notes) return false;
+    const matches = notes.matchAll(/\[SELF_EXCLUSION(?::([^\]]*))?\]/gi);
+    for (const match of matches) {
+        const body = match[1] || '';
+        const untilMatch = body.match(/\buntil=([^\s;,\]]+)/i);
+        if (!untilMatch) return true;
+        const untilMs = Date.parse(untilMatch[1]);
+        if (Number.isNaN(untilMs) || untilMs > nowMs) return true;
+    }
+    return false;
+}
+
+function isMemberInviteRestricted(member, isExcluded = false, nowMs = Date.now()) {
+    if (isExcluded === true) return true;
+    if (!member) return true;
+    const statusLower = String(member.membership_status || '').trim().toLowerCase();
+    if (RESTRICTED_MEMBER_STATUSES.includes(statusLower)) return true;
+    if (hasActiveSelfExclusionNote(member.notes, nowMs)) return true;
+    return false;
+}
 
 function readCr80PhotoPref() {
     try {
@@ -168,20 +218,79 @@ function resolveResendInviteOutcome(resOk, json) {
     }
 
     const data = apiData(json);
+    const emailSent = Boolean(data.email_sent);
+    const smsSent = Boolean(data.sms_sent);
+    const smsReason = typeof data.sms_reason === 'string' ? data.sms_reason.trim().toLowerCase() : '';
+    const emailReason = typeof data.email_reason === 'string' ? data.email_reason.trim().toLowerCase() : '';
+    const smsLabel = describeSmsReason(smsReason);
+
     if (data.mode === 'linked_existing') {
+        if (data.linked === false) {
+            return {
+                ok: false,
+                notice: {
+                    tone: 'err',
+                    text: extractError(data, extractError(json, DUPLICATE_LINK_ERROR_FALLBACK)),
+                },
+                linkedMember: null,
+            };
+        }
+
+        let linkedMember = isPlainObject(data.member) ? { ...data.member } : null;
+        if (isPlainObject(data.linked_profile)) {
+            linkedMember = linkedMember
+                ? { ...linkedMember, linked_profile: data.linked_profile }
+                : { linked_profile: data.linked_profile };
+        }
+
+        if (emailSent && smsSent) {
+            return {
+                ok: true,
+                notice: {
+                    tone: 'ok',
+                    text: 'Existing Smarter.Poker Account Linked & Club Added (Email & SMS Sent)',
+                },
+                linkedMember,
+            };
+        }
+
+        if (emailSent) {
+            return {
+                ok: true,
+                notice: {
+                    tone: 'ok',
+                    text: smsLabel
+                        ? `Existing Smarter.Poker Account Linked & Club Added (Email Sent; SMS Not Sent: ${smsLabel})`
+                        : 'Existing Smarter.Poker Account Linked & Club Added (Email Sent)',
+                },
+                linkedMember,
+            };
+        }
+
+        if (smsSent) {
+            return {
+                ok: true,
+                notice: {
+                    tone: 'warn',
+                    text: 'Existing Smarter.Poker Account Linked & Club Added (SMS Sent; Email Delivery Failed)',
+                },
+                linkedMember,
+            };
+        }
+
         return {
             ok: true,
             notice: {
-                tone: 'ok',
-                text: data.sms_sent
-                    ? 'Existing Smarter.Poker Account Linked & Club Added (SMS Sent)'
-                    : 'Existing Smarter.Poker Account Linked & Club Added',
+                tone: 'warn',
+                text: smsLabel
+                    ? `Existing Smarter.Poker Account Linked & Club Added (Notification Delivery Failed; SMS Not Sent: ${smsLabel})`
+                    : 'Existing Smarter.Poker Account Linked & Club Added (Notification Delivery Failed)',
             },
-            linkedMember: isPlainObject(data.member) ? data.member : null,
+            linkedMember,
         };
     }
 
-    if (data.email_sent && data.sms_sent) {
+    if (emailSent && smsSent) {
         return {
             ok: true,
             notice: { tone: 'ok', text: 'Smarter.Poker Invite Sent By Email & SMS' },
@@ -189,35 +298,78 @@ function resolveResendInviteOutcome(resOk, json) {
         };
     }
 
-    if (data.email_sent) {
+    if (emailSent) {
         return {
             ok: true,
             notice: {
                 tone: 'ok',
-                text: data.sms_reason === 'sms_suppressed'
-                    ? 'Smarter.Poker Invite Emailed (SMS Skipped: Number Opted Out)'
+                text: smsLabel
+                    ? `Smarter.Poker Invite Emailed (SMS Not Sent: ${smsLabel})`
                     : 'Smarter.Poker Invite Emailed',
             },
             linkedMember: null,
         };
     }
 
-    if (data.sms_sent) {
+    if (smsSent) {
         return {
             ok: true,
-            notice: { tone: 'ok', text: 'Smarter.Poker Invite Sent By SMS' },
+            notice: {
+                tone: 'warn',
+                text: 'Smarter.Poker Invite Texted (Email Delivery Failed)',
+            },
             linkedMember: null,
         };
     }
 
+    if (emailReason === 'email_unconfigured' && (!smsLabel || smsReason === 'sms_unconfigured')) {
+        return {
+            ok: true,
+            notice: {
+                tone: 'warn',
+                text: 'Invite Link Created, But Email & SMS Providers Are Not Configured',
+            },
+            linkedMember: null,
+        };
+    }
+
+    const failureParts = [];
+    if (emailReason === 'email_unconfigured') {
+        failureParts.push('Email Provider Not Configured');
+    }
+    if (smsLabel) {
+        failureParts.push(`SMS Not Sent: ${smsLabel}`);
+    }
     return {
-        ok: true,
+        ok: false,
         notice: {
-            tone: 'warn',
-            text: 'Invite Link Created, But Email & SMS Providers Are Not Configured',
+            tone: 'err',
+            text: failureParts.length > 0
+                ? `Invite Link Could Not Be Delivered Right Now (${failureParts.join('; ')})`
+                : 'Invite Link Could Not Be Delivered Right Now',
         },
         linkedMember: null,
     };
+}
+
+function formatMemberRouteName(member) {
+    return [member?.first_name, member?.last_name].filter(Boolean).join(' ').trim();
+}
+
+function navigateCommanderRoute(url, { router, onNavigate } = {}) {
+    if (typeof url !== 'string' || !url.startsWith('/commander/')) return false;
+    if (typeof onNavigate === 'function') {
+        onNavigate(url);
+        return true;
+    }
+    if (router && typeof router.push === 'function') {
+        const result = router.push(url);
+        if (result && typeof result.catch === 'function') {
+            result.catch(() => {});
+        }
+        return true;
+    }
+    return false;
 }
 
 // Defined at module scope so React never remounts inputs on every keystroke
@@ -237,18 +389,28 @@ export default function MemberDetailPanel({
     onUpdate,
     onPrepareIdCapture,
     onReleaseFaceReader,
+    onNavigate,
     onPrintCard,
+    isExcluded = false,
+    canResendInvite = true,
+    printFormat = '80mm',
+    cardTheme = 'light',
 }) {
+    const router = useRouter();
     const [fullMember, setFullMember] = useState(member || null);
     const [detailLoaded, setDetailLoaded] = useState(false);
     const [editing, setEditing] = useState(false);
     const [editForm, setEditForm] = useState({});
     const [saving, setSaving] = useState(false);
     const [showCard, setShowCard] = useState(false);
+    const [printCardError, setPrintCardError] = useState('');
     const [resendingInvite, setResendingInvite] = useState(false);
     const [inviteNotice, setInviteNotice] = useState(null);
     const [includeSmsInvite, setIncludeSmsInvite] = useState(true);
     const [includeCr80Photo, setIncludeCr80Photo] = useState(() => readCr80PhotoPref());
+    const resendingInviteRef = useRef(false);
+    const resendReqIdRef = useRef(0);
+    const printCardReqIdRef = useRef(0);
 
     // PIN verification
     const [showPinModal, setShowPinModal] = useState(false);
@@ -282,11 +444,20 @@ export default function MemberDetailPanel({
         setIdImageSides({ front: false, back: false });
     }, []);
 
+    const navigateToRoute = useCallback((url) => {
+        if (navigateCommanderRoute(url, { router, onNavigate })) {
+            onClose?.();
+        }
+    }, [router, onNavigate, onClose]);
+
     // Always collapse ID image canvases on unmount.
     useEffect(() => {
         mountedRef.current = true;
         return () => {
             mountedRef.current = false;
+            resendReqIdRef.current += 1;
+            printCardReqIdRef.current += 1;
+            resendingInviteRef.current = false;
             collapseCanvas(frontIdCanvasRef.current);
             collapseCanvas(backIdCanvasRef.current);
         };
@@ -301,6 +472,9 @@ export default function MemberDetailPanel({
         prevMemberIdRef.current = memberId;
 
         if (idChanged) {
+            resendReqIdRef.current += 1;
+            printCardReqIdRef.current += 1;
+            resendingInviteRef.current = false;
             setFullMember(currentProp);
             setEditForm(buildEditForm(currentProp));
             setDetailLoaded(false);
@@ -311,6 +485,8 @@ export default function MemberDetailPanel({
             setIdImagesNotice('');
             setResendingInvite(false);
             setInviteNotice(null);
+            setIncludeSmsInvite(true);
+            setPrintCardError('');
             collapseIdImageCanvases();
         }
         if (!memberId) return undefined;
@@ -617,17 +793,24 @@ export default function MemberDetailPanel({
         || activeMember.id_number !== undefined
         || activeMember.date_of_birth !== undefined,
     );
-    const isMemberRestricted = ['banned', 'suspended'].includes(
-        String(activeMember.membership_status || '').toLowerCase(),
-    );
+    const isMemberRestricted = isMemberInviteRestricted(activeMember, isExcluded);
+    const canSendInvite = canResendInvite !== false;
     const hasInviteEmail = Boolean(sanitizeOptionalText(activeMember.email));
     const hasInvitePhone = Boolean(sanitizeOptionalText(activeMember.phone));
-    const hasInviteContact = hasInviteEmail || hasInvitePhone;
-    const showInviteAction = Boolean(!editing && !activeMember.user_id && !isMemberRestricted);
-    const showInviteSection = Boolean(!editing && !isMemberRestricted && (!activeMember.user_id || inviteNotice));
+    const showInviteAction = Boolean(!editing && canSendInvite && !activeMember.user_id && !isMemberRestricted);
+    const showInviteSection = Boolean(!editing && canSendInvite && !isMemberRestricted && (!activeMember.user_id || inviteNotice));
 
     const handleResendInvite = async () => {
-        if (resendingInvite || !activeMember?.id) return;
+        if (
+            resendingInviteRef.current
+            || resendingInvite
+            || !activeMember?.id
+            || !hasInviteEmail
+            || !canSendInvite
+            || isMemberRestricted
+        ) return;
+        resendingInviteRef.current = true;
+        const reqId = ++resendReqIdRef.current;
         const targetMemberId = activeMember.id;
         setResendingInvite(true);
         setInviteNotice(null);
@@ -642,7 +825,7 @@ export default function MemberDetailPanel({
                 },
             );
             const json = res ? await res.json().catch(() => null) : null;
-            if (!mountedRef.current || prevMemberIdRef.current !== targetMemberId) return;
+            if (!mountedRef.current || prevMemberIdRef.current !== targetMemberId || resendReqIdRef.current !== reqId) return;
 
             const outcome = resolveResendInviteOutcome(Boolean(res?.ok), json);
             if (outcome.linkedMember) {
@@ -655,13 +838,14 @@ export default function MemberDetailPanel({
             }
             setInviteNotice(outcome.notice);
         } catch (err) {
-            if (!mountedRef.current || prevMemberIdRef.current !== targetMemberId) return;
+            if (!mountedRef.current || prevMemberIdRef.current !== targetMemberId || resendReqIdRef.current !== reqId) return;
             setInviteNotice({
                 tone: 'err',
                 text: err?.message || INVITE_ERROR_FALLBACK,
             });
         } finally {
-            if (mountedRef.current && prevMemberIdRef.current === targetMemberId) {
+            if (mountedRef.current && prevMemberIdRef.current === targetMemberId && resendReqIdRef.current === reqId) {
+                resendingInviteRef.current = false;
                 setResendingInvite(false);
             }
         }
@@ -673,9 +857,28 @@ export default function MemberDetailPanel({
         writeCr80PhotoPref(next);
     };
 
+    const handlePrintCard = async () => {
+        if (typeof onPrintCard !== 'function') return;
+        setPrintCardError('');
+        const targetMemberId = activeMember?.id;
+        const reqId = ++printCardReqIdRef.current;
+        try {
+            const result = await onPrintCard(activeMember, { includePhoto: includeCr80Photo });
+            if (!mountedRef.current || prevMemberIdRef.current !== targetMemberId || printCardReqIdRef.current !== reqId) return;
+            if (isPlainObject(result) && result.printed === false) {
+                setPrintCardError(extractError(result, PRINT_CARD_ERROR_FALLBACK));
+            }
+        } catch (err) {
+            if (!mountedRef.current || prevMemberIdRef.current !== targetMemberId || printCardReqIdRef.current !== reqId) return;
+            setPrintCardError(err?.message || PRINT_CARD_ERROR_FALLBACK);
+        }
+    };
+
     const startEdit = () => {
         collapseIdImageCanvases();
         setShowIdImages(false);
+        setInviteNotice(null);
+        setPrintCardError('');
         setEditForm(buildEditForm(activeMember));
         setEditing(true);
     };
@@ -1015,7 +1218,7 @@ export default function MemberDetailPanel({
                                     </div>
 
                                     {showInviteAction && (
-                                        hasInviteContact ? (
+                                        hasInviteEmail ? (
                                             <div className="space-y-2.5">
                                                 {hasInvitePhone && (
                                                     <label className="flex items-center gap-2 text-xs text-[#BDD0E2] cursor-pointer select-none">
@@ -1045,7 +1248,7 @@ export default function MemberDetailPanel({
                                             </div>
                                         ) : (
                                             <p className="text-xs text-[#9FB3C8]">
-                                                Add An Email Or Phone Number To Send A Smarter.Poker Invite
+                                                Add An Email Address To Send A Smarter.Poker Invite
                                             </p>
                                         )
                                     )}
@@ -1170,7 +1373,8 @@ export default function MemberDetailPanel({
                                 <div className="grid grid-cols-3 gap-2">
                                     {/* Club Status */}
                                     <button
-                                        onClick={() => window.location.href = `/commander/cashier?action=membership&member=${encodeURIComponent((activeMember.first_name + ' ' + activeMember.last_name).trim())}&member_id=${activeMember.id}`}
+                                        type="button"
+                                        onClick={() => navigateToRoute(`/commander/cashier?action=membership&member=${encodeURIComponent(formatMemberRouteName(activeMember))}&member_id=${encodeURIComponent(activeMember.id ?? '')}`)}
                                         className="bg-[#0A1829] rounded-lg p-3 text-center border border-[#445E77] hover:bg-[#132A42]/50 transition-colors cursor-pointer block w-full"
                                     >
                                         <div className="w-8 h-8 rounded-full mx-auto mb-2 flex items-center justify-center"
@@ -1187,7 +1391,8 @@ export default function MemberDetailPanel({
 
                                     {/* Available Time */}
                                     <button
-                                        onClick={() => window.location.href = `/commander/cashier?action=addtime&member=${encodeURIComponent((activeMember.first_name + ' ' + activeMember.last_name).trim())}&member_id=${activeMember.id}`}
+                                        type="button"
+                                        onClick={() => navigateToRoute(`/commander/cashier?action=addtime&member=${encodeURIComponent(formatMemberRouteName(activeMember))}&member_id=${encodeURIComponent(activeMember.id ?? '')}`)}
                                         className="bg-[#0A1829] rounded-lg p-3 text-center border border-[#445E77] hover:bg-[#132A42]/50 transition-colors cursor-pointer block w-full"
                                     >
                                         <div className="w-8 h-8 rounded-full mx-auto mb-2 flex items-center justify-center bg-[#1054AE]/20">
@@ -1201,7 +1406,8 @@ export default function MemberDetailPanel({
 
                                     {/* Comps Available */}
                                     <button
-                                        onClick={() => window.location.href = `/commander/comps?member=${encodeURIComponent((activeMember.first_name + ' ' + activeMember.last_name).trim())}&member_id=${activeMember.id}`}
+                                        type="button"
+                                        onClick={() => navigateToRoute(`/commander/comps?member=${encodeURIComponent(formatMemberRouteName(activeMember))}&member_id=${encodeURIComponent(activeMember.id ?? '')}`)}
                                         className="bg-[#0A1829] rounded-lg p-3 text-center border border-[#445E77] hover:bg-[#132A42]/50 transition-colors cursor-pointer block w-full"
                                     >
                                         <div className="w-8 h-8 rounded-full mx-auto mb-2 flex items-center justify-center bg-[#0C55C0]/20">
@@ -1226,7 +1432,17 @@ export default function MemberDetailPanel({
                             {/* Card Preview */}
                             {showCard ? (
                                 <div className="flex flex-col items-center">
-                                    <MemberCard member={activeMember} venueName={venueName} onPrint={onPrintCard ? () => onPrintCard(activeMember, { includePhoto: includeCr80Photo }) : undefined} />
+                                    <MemberCard member={activeMember} venueName={venueName} includePhoto={includeCr80Photo} printFormat={printFormat} cardTheme={cardTheme} onPrint={onPrintCard ? handlePrintCard : undefined} />
+                                    {printCardError && (
+                                        <div
+                                            role="alert"
+                                            data-testid="member-detail-print-error"
+                                            className="mt-2.5 w-full max-w-[340px] p-2.5 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg text-xs text-[#EF4444] flex items-start gap-2"
+                                        >
+                                            <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                                            <span>{printCardError}</span>
+                                        </div>
+                                    )}
                                     <label className="mt-2.5 flex items-center gap-2 text-xs text-[#BDD0E2] cursor-pointer select-none">
                                         <input
                                             type="checkbox"
@@ -1237,10 +1453,10 @@ export default function MemberDetailPanel({
                                         />
                                         <span>Include Member Photo On CR80 Card</span>
                                     </label>
-                                    <button onClick={() => setShowCard(false)} className="mt-2 text-sm text-[#BDD0E2]">Hide Card</button>
+                                    <button onClick={() => { setPrintCardError(''); setShowCard(false); }} className="mt-2 text-sm text-[#BDD0E2]">Hide Card</button>
                                 </div>
                             ) : (
-                                <button onClick={() => setShowCard(true)} className="w-full py-2.5 bg-[#132A42] text-[#F2F7FF] rounded-lg text-sm font-medium flex items-center justify-center gap-2 hover:bg-[#1B3753] transition-colors">
+                                <button onClick={() => { setPrintCardError(''); setShowCard(true); }} className="w-full py-2.5 bg-[#132A42] text-[#F2F7FF] rounded-lg text-sm font-medium flex items-center justify-center gap-2 hover:bg-[#1B3753] transition-colors">
                                     <Printer className="w-4 h-4" /> Show / Print Card
                                 </button>
                             )}
