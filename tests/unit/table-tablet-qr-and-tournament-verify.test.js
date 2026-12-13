@@ -434,25 +434,11 @@ function seedFullRoom(overrides = {}) {
     s.time_added_minutes = (s.time_added_minutes || 0) + p_delta;
     return { data: s.time_added_minutes, error: null };
   };
-  // Production release RPC now owns both seat mirrors under an occupancy CAS.
-  // The exact locking/concurrency SQL is exercised by test-seat-open-calls.mjs.
-  db.rpcHandlers.commander_release_seat_occupancy = ({p_venue,p_table,p_seat,p_vacancy,p_expected}) => {
-    const seat = db.tables.commander_table_seats.find(row => String(row.venue_id)===String(p_venue) && row.table_number===p_table && row.seat_number===p_seat);
-    if (!seat || seat.status!=='occupied' || ['member_id','player_name','seated_at'].some(key => (seat[key] ?? null)!==(p_expected[key] ?? null))) return {data:{released:false,reason:'occupancy_changed'},error:null};
-    Object.assign(seat,{status:'empty',member_id:null,player_name:null,seated_at:null,vacancy_key:p_vacancy});
-    return {data:{released:true,reason:'released'},error:null};
-  };
-  db.rpcHandlers.commander_claim_seat_open_call = () => ({data:{claimed:false,reason:'no_waiting_player'},error:null});
   db.rpcHandlers.commander_end_table_session = ({ p_session_id }) => {
     const s = db.tables.commander_table_sessions.find((x) => x.id === p_session_id && x.status !== 'ended');
     if (!s) return { data: null, error: null };
     s.status = 'ended';
     return { data: { ...s }, error: null };
-  };
-  db.rpcHandlers.commander_end_session_with_seat = args => {
-    const result=db.rpcHandlers.commander_end_table_session(args);
-    const seat_release=result.data && args.p_expected ? db.rpcHandlers.commander_release_seat_occupancy({p_venue:args.p_venue,p_table:result.data.table_number,p_seat:result.data.seat_number,p_vacancy:args.p_session_id,p_expected:args.p_expected}).data : {released:false,reason:'occupancy_missing'};
-    return {data:{ended_session:result.data,seat_release},error:result.error};
   };
   db.rpcHandlers.commander_claim_open_seat = ({ p_entry_id, p_tournament_id }) => {
     const e = db.tables.commander_tournament_entries.find(

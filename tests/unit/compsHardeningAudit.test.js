@@ -1011,10 +1011,6 @@ describe('6. Unified Session-End Auto-Comps, Paused Happy Hour, Close Day & Tour
       s.status = 'ended';
       return { data: { ...s }, error: null };
     };
-    db.rpcHandlers.commander_end_session_with_seat = args => {
-      const result=db.rpcHandlers.commander_end_table_session(args);
-      return {data:{ended_session:result.data,seat_release:{released:false,reason:'occupancy_missing'}},error:result.error};
-    };
     return db;
   }
 

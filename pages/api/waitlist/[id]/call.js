@@ -208,7 +208,7 @@ export default async function handler(req, res) {
 
 // Both the desk and an interest launch notify only after their seat-call claim commits.
 export async function deliverClaimedSeatCall({ entry, updatedEntry, staff, req, notify_sms = true, notify_push = true,
-  message = '', resolvedTableNumber, now, nextCallCount, isRecall = false, id, seatOpenDispatch }) {
+  message = '', resolvedTableNumber, now, nextCallCount, isRecall = false, id }) {
   // Lookup venue call timeout setting (non-blocking)
   let timeoutMinutes = 5;
   try {
@@ -246,7 +246,7 @@ export async function deliverClaimedSeatCall({ entry, updatedEntry, staff, req, 
     `${isRecall ? 'Reminder: ' : ''}Your Seat Is Ready${tablePhrase} At ${entry.poker_venues?.name || 'The Venue'} For ${entry.stakes} ${(entry.game_type || '').toUpperCase()}. Please Check In Within ${timeoutMinutes} Minutes.`;
   const smsMessage = message || `${isRecall ? 'Reminder: ' : ''}${plan.smsBody}${tablePhrase ? ` (${tablePhrase.trim()})` : ''}`;
 
-  if (entry.player_id || entry.player_phone || seatOpenDispatch) {
+  if (entry.player_id || entry.player_phone) {
     const notificationData = {
       venue_id: entry.venue_id,
       player_id: entry.player_id || null,
@@ -265,12 +265,12 @@ export async function deliverClaimedSeatCall({ entry, updatedEntry, staff, req, 
     };
 
     smsStatus = await recordSeatSms(getSupabase(), updatedEntry, {
-      message: smsMessage, enabled: plan.sendSms && entry.poker_venues?.auto_text_enabled !== false, custom: Boolean(message), claimNotice: seatOpenDispatch?.claimNotice
+      message: smsMessage, enabled: plan.sendSms && entry.poker_venues?.auto_text_enabled !== false, custom: Boolean(message)
     });
     if (smsStatus === 'sent') notifications.push({ channel: 'sms' });
 
     // Push notification via OneSignal
-    if (plan.sendPush && seatOpenDispatch?.claimed !== false && entry.player_id) {
+    if (plan.sendPush && entry.player_id) {
       const { data: pushNotification, error: pushError } = await getSupabase()
         .from('commander_notifications')
         .insert({
@@ -337,7 +337,7 @@ export async function deliverClaimedSeatCall({ entry, updatedEntry, staff, req, 
 
   // Native WebPush delivery (non-blocking — reaches walk-in SMS waitlist status subscribers too)
   let webPushSent = 0;
-  if (plan.sendPush && seatOpenDispatch?.claimed !== false) {
+  if (plan.sendPush) {
     try {
       const wpRes = await sendWebPushToPlayer(getSupabase(), {
         venueId: entry.venue_id,

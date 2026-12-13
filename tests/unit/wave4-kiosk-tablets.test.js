@@ -251,7 +251,7 @@ describe('P0: Paused & Meal-Break sessions never vanish and are never overcharge
       return makeQueryBuilder({ data: null, error: null });
     };
     mockRpcHandler = (fn, params) => {
-      if (fn === 'commander_end_session_with_seat') return Promise.resolve({ data: { ended_session: { id: 'sess-paused-1' }, seat_release: {released:false,reason:'occupancy_missing'} }, error: null });
+      if (fn === 'commander_end_table_session') return Promise.resolve({ data: { id: 'sess-paused-1' }, error: null });
       if (fn === 'commander_adjust_member_balances') {
         refundedDelta = params.p_time_delta;
         return Promise.resolve({ data: null, error: null });

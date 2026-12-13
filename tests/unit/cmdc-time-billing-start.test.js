@@ -181,14 +181,6 @@ it('seats, charges card time, moves, ends and retries one member session without
     if (s) s.status = 'ended';
     return { data: s || null, error: null };
   };
-  db.rpcHandlers.commander_end_session_with_seat = args => {
-    const result=db.rpcHandlers.commander_end_table_session(args);
-    const session=result.data;
-    const chair=session && db.tables.commander_table_seats.find(row=>row.venue_id===session.venue_id && row.table_number===session.table_number && row.seat_number===session.seat_number);
-    const released=Boolean(chair && args.p_expected && ['member_id','player_name','seated_at'].every(key=>(chair[key] ?? null)===(args.p_expected[key] ?? null)));
-    if(released)Object.assign(chair,{status:'empty',member_id:null,player_name:null,seated_at:null,vacancy_key:args.p_session_id});
-    return {data:{ended_session:session,seat_release:{released,reason:released?'released':'occupancy_missing',seat_call_claim:{claimed:false,reason:'no_waiting_player'}}},error:result.error};
-  };
   const opened = await start(CASHIER,{member_id: card.id,time_allocated_minutes: 60,rate_per_hour:12});
   expect(opened.statusCode).toBe(201);
   const id = opened.body.data.id;
@@ -205,10 +197,7 @@ it('seats, charges card time, moves, ends and retries one member session without
   const balanceAfter = 210 + ended.body.data.unused_minutes_returned;
   expect(card.time_balance_minutes).toBe(balanceAfter);
   expect(db.tables.commander_table_seats.find(r => r.table_number === 5).status).toBe('empty');
-  const repeated=await finish();
-  expect(repeated.statusCode).toBe(200);
-  expect(repeated.body.data.already_ended).toBe(true);
-  expect(repeated.body.data.unused_minutes_returned).toBe(0);
+  expect((await finish()).statusCode).toBe(404);
   expect(card.time_balance_minutes).toBe(balanceAfter);
   expect(other.time_balance_minutes).toBe(300);
 });

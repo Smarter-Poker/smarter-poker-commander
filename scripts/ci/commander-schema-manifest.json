@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 123,
+  "tableCount": 122,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -1559,8 +1559,7 @@
       "seated_at": "string | null",
       "status": "string | null",
       "table_number": "number",
-      "venue_id": "number",
-      "vacancy_key": "string | null"
+      "venue_id": "number"
     },
     "commander_table_sessions": {
       "amount_paid": "number",
@@ -2519,20 +2518,6 @@
       "venue_name": "string | null",
       "venue_type": "string | null",
       "created_at": "string | null"
-    },
-    "commander_seat_open_calls": {
-      "venue_id": "number",
-      "vacancy_key": "string",
-      "table_number": "number",
-      "seat_number": "number",
-      "waitlist_id": "string | null",
-      "called_at": "string | null",
-      "previous_called_at": "string | null",
-      "delivery_started_at": "string | null",
-      "notification_id": "string | null",
-      "sms_status": "string",
-      "reason": "string",
-      "created_at": "string"
     }
   },
   "rpcs": {
@@ -3192,42 +3177,7 @@
         "p_email"
       ],
       "sourceMigration": "20261213031334_commander_enrollment_hardening_v2.sql"
-    },
-    "commander_claim_seat_open_call": {
-      "params": [
-        "p_venue",
-        "p_table",
-        "p_seat",
-        "p_vacancy"
-      ]
-    },
-    "commander_release_seat_occupancy": {
-      "params": [
-        "p_venue",
-        "p_table",
-        "p_seat",
-        "p_vacancy",
-        "p_expected"
-      ]
-    },
-    "commander_end_session_with_seat": {
-      "params": [
-        "p_session_id",
-        "p_ended_by",
-        "p_venue",
-        "p_expected"
-      ]
-    },
-    "commander_claim_seat_open_sms": {
-      "params": [
-        "p_venue",
-        "p_vacancy",
-        "p_entry",
-        "p_called_at",
-        "p_call_count",
-        "p_notice"
-      ]
     }
   },
-  "rpcCount": 83
+  "rpcCount": 79
 }

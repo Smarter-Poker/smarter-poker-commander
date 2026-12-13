@@ -88,10 +88,6 @@ function seed({ rates = [], autoCompRate = 1.5, tables, members, now = SAT_NOW }
     s.status = 'ended';
     return { data: { ...s }, error: null };
   };
-  db.rpcHandlers.commander_end_session_with_seat = args => {
-    const result=db.rpcHandlers.commander_end_table_session(args);
-    return {data:{ended_session:result.data,seat_release:{released:false,reason:'occupancy_missing'}},error:result.error};
-  };
   return db;
 }
 
@@ -201,10 +197,7 @@ describe('the dealer tablet ends sessions under the same rule', () => {
       ['auto-comp:s1', 5.25, 'Hourly Rate: NLH 1/2 · 3.5 Hr × $1.00 × 1.5 Weekend'],
     ]);
     const again = await call(dealerEnd, { method: 'POST', query: { id: 's1' }, headers: await staffHeader(CASHIER) });
-    expect(again.statusCode).toBe(200);
-    expect(again.body.data.already_ended).toBe(true);
-    expect(again.body.data.unused_minutes_returned).toBe(0);
-    expect(again.body.data.comp_earned).toBe(0);
+    expect(again.statusCode).toBe(404);
     expect(log).toHaveLength(1);
   });
   it('a room with no rates keeps the old dealer award and reason', async () => {
