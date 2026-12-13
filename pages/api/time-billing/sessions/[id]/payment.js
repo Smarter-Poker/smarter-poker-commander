@@ -244,6 +244,7 @@ export default async function handler(req, res) {
 
       // Optional member balance deductions when paying with Comp Balance or Prepaid Time Balance
       let compDeducted = false;
+      let compRedeemLogId = null;
       let timeMinutesDeducted = 0;
       // 2026-12-10 (CMD-J): every RETURNED error released the claim, but an
       // exception thrown between the claim and the end (a dropped connection
@@ -275,8 +276,12 @@ export default async function handler(req, res) {
               p_authorized_pin: Boolean(resolvedActor.overrideUsed),
               p_processed_by: actorId,
               p_comp_category: 'free_time',
-              p_notes: `ROLLBACK:${idemKey || id}`,
-              p_idempotency_key: `tb_comp_rb:${cashierTransactionId || claimKey}`,
+              p_notes: compRedeemLogId
+                ? `VOID-REF:${compRedeemLogId} | ROLLBACK:${idemKey || id}`
+                : `ROLLBACK:${idemKey || id}`,
+              p_idempotency_key: compRedeemLogId
+                ? `void:${compRedeemLogId}`
+                : `rollback:${idemKey || id}`,
             });
             if (compRollbackError) {
               rollbackFailed = true;
@@ -351,6 +356,7 @@ export default async function handler(req, res) {
         }
         // Returned once: a second call (the catch below) must not credit again.
         compDeducted = false;
+        compRedeemLogId = null;
         timeMinutesDeducted = 0;
         return { rollbackFailed };
       };
@@ -363,7 +369,7 @@ export default async function handler(req, res) {
             return res.status(400).json({ success: false, error: 'Member Account Required For Comp Payment' });
           }
           deductionState = 'pending';
-          const { error: compErr } = await getSupabase().rpc('commander_txn_award_comp', {
+          const { data: compDeductData, error: compErr } = await getSupabase().rpc('commander_txn_award_comp', {
             p_member_id: session.member_id,
             p_venue_id: session.venue_id,
             p_log_amount: -parsedAmount,
@@ -392,6 +398,7 @@ export default async function handler(req, res) {
             console.warn('Time payment comp deduction error:', compErr);
             return res.status(500).json({ success: false, error: 'Internal Server Error' });
           }
+          compRedeemLogId = compDeductData?.transaction?.id || compDeductData?.id || null;
           compDeducted = true;
           deductionState = 'committed';
         } else if (method === 'time_balance') {

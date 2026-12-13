@@ -69,9 +69,33 @@ function num(v) {
   return Number.isFinite(n) ? n : NaN;
 }
 
-/** "nlh", "NLH", "N.L.H." all read the same. '' for nothing. */
+const GAME_TYPE_ALIASES = Object.freeze({
+  holdem: 'nlh',
+  nlh: 'nlh',
+  nlhe: 'nlh',
+  nolimitholdem: 'nlh',
+  texas: 'nlh',
+  texasholdem: 'nlh',
+  omaha: 'plo',
+  plo: 'plo',
+  plo4: 'plo',
+  potlimitomaha: 'plo',
+  plo5: 'plo5',
+  omaha5: 'plo5',
+  '5cardplo': 'plo5',
+  fivecardplo: 'plo5',
+  stud: 'stud',
+  '7cardstud': 'stud',
+  sevencardstud: 'stud',
+  mixed: 'mixed',
+  horse: 'horse',
+});
+
+/** "nlh", "NLH", "holdem", "Texas Hold'em" all canonicalize to "nlh". '' for nothing. */
 export function normalizeGame(value) {
-  return String(value ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const raw = String(value ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!raw) return '';
+  return GAME_TYPE_ALIASES[raw] || raw;
 }
 
 /** "1/2", "$2/$5", "1/2 Test", "100/200 (200a)" -> { sb, bb }; null when unreadable. */
@@ -450,6 +474,19 @@ export function describeRate(rate, allRates, { autoCompRate = 0 } = {}) {
   const probe = type === 'tournament'
     ? { gameType: games[0] || 'tournament', stakes: null, hours: Infinity }
     : { gameType: games[0] || '', stakes: rate.min_stakes || '', hours: probeHours };
+  if (!rateMatches(rate, probe)) {
+    let reason;
+    if (type === 'tournament' && rate.min_stakes && String(rate.min_stakes).trim()) {
+      reason = 'Tournament Rates Cannot Use Min Stakes. Clear Min Stakes To Enable This Rate.';
+    } else if (rate.min_stakes && String(rate.min_stakes).trim() && !parseStakes(rate.min_stakes)) {
+      reason = 'Min Stakes Format Could Not Be Read. Use Formats Like 1/2 Or 2/5.';
+    } else if (!Number.isFinite(value) || value < 0) {
+      reason = 'Comp Value Must Be 0 Or Greater.';
+    } else {
+      reason = 'Conditions Do Not Match Any Eligible Play.';
+    }
+    return { applied: false, usedFor, example: reason, shadowedBy: null };
+  }
   const winner = pickRate(allRates, type, probe);
   const shadowedBy = winner && winner.id !== rate.id ? winner : null;
 

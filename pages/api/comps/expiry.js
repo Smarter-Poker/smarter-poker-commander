@@ -94,15 +94,22 @@ async function loadVenueAgingReport(supabase, venueId) {
     }
   }
 
-  return summarizeCompLiabilityAging(membersRes.rows, {
+  const summary = summarizeCompLiabilityAging(membersRes.rows, {
     lastLogByMember,
     expiryDays: policy.comp_expiry_days,
     warningDays: policy.comp_expiry_warning_days,
     now: new Date(),
   });
+
+  return {
+    ...summary,
+    truncated: Boolean(membersRes.truncated || logsRes.truncated),
+    truncated_members: Boolean(membersRes.truncated),
+    truncated_logs: Boolean(logsRes.truncated),
+  };
 }
 
-// Auth: OWNER OR MANAGER (GET/PUT/POST; PUT/POST support PIN override)
+// Auth: comp.expiry OWNER OR MANAGER (GET/PUT/POST; PUT/POST support PIN override)
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
@@ -136,6 +143,13 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       if (denyUnless(res, staff, 'comp.expiry')) return;
       const report = await loadVenueAgingReport(supabase, venueId);
+      if (report.truncated) {
+        return res.status(503).json({
+          success: false,
+          code: 'EXPIRY_DATA_TRUNCATED',
+          error: 'Comp Activity History Exceeds Safe Scan Limit. Unable To Compute Accurate Inactivity Aging.',
+        });
+      }
       return res.status(200).json({
         success: true,
         data: {
@@ -204,26 +218,20 @@ async function handleUpdatePolicy(req, res, supabase, venueId, staff) {
     return res.status(400).json({ success: false, error: validationErr });
   }
 
-  const saveDays = await setDeskKey(supabase, {
+  // Persist both policy fields in a single atomic desk_customization key write
+  // so partial failures can never leave warning days out of sync with expiry days.
+  const savePolicy = await setDeskKey(supabase, {
     venueId,
-    path: ['comp_expiry_days'],
-    value: nextExpiryDays,
+    path: ['comp_expiry_policy'],
+    value: {
+      comp_expiry_days: nextExpiryDays,
+      comp_expiry_warning_days: nextWarningDays,
+    },
     updatedBy: staff.id || null,
   });
-  if (saveDays.error) {
-    console.warn('[comps/expiry] failed saving comp_expiry_days:', saveDays.error.message || saveDays.error);
+  if (savePolicy.error) {
+    console.warn('[comps/expiry] failed saving comp_expiry_policy:', savePolicy.error.message || savePolicy.error);
     return res.status(500).json({ success: false, error: 'Failed To Save Comp Expiry Policy' });
-  }
-
-  const saveWarn = await setDeskKey(supabase, {
-    venueId,
-    path: ['comp_expiry_warning_days'],
-    value: nextWarningDays,
-    updatedBy: staff.id || null,
-  });
-  if (saveWarn.error) {
-    console.warn('[comps/expiry] failed saving comp_expiry_warning_days:', saveWarn.error.message || saveWarn.error);
-    return res.status(500).json({ success: false, error: 'Failed To Save Expiry Warning Days' });
   }
 
   await logAction({ action: 'update_comp_expiry_policy', category: 'comp' }, {
@@ -240,6 +248,22 @@ async function handleUpdatePolicy(req, res, supabase, venueId, staff) {
   }).catch((e) => console.warn('[comps/expiry] audit warning:', e?.message || e));
 
   const report = await loadVenueAgingReport(supabase, venueId);
+  if (report.truncated) {
+    return res.status(200).json({
+      success: true,
+      data: {
+        policy: {
+          comp_expiry_days: nextExpiryDays,
+          comp_expiry_warning_days: nextWarningDays,
+        },
+        policy_saved: true,
+        report_truncated: true,
+        report: null,
+        warning: 'Policy Saved, But Aging Report Exceeded Row Limit',
+      },
+      message: 'Policy Saved, But Aging Report Exceeded Row Limit',
+    });
+  }
   return res.status(200).json({
     success: true,
     data: {
@@ -255,6 +279,13 @@ async function handleUpdatePolicy(req, res, supabase, venueId, staff) {
 
 async function handleSendWarnings(req, res, supabase, venueId, staff) {
   const report = await loadVenueAgingReport(supabase, venueId);
+  if (report.truncated) {
+    return res.status(503).json({
+      success: false,
+      code: 'EXPIRY_DATA_TRUNCATED',
+      error: 'Comp Activity History Exceeds Safe Scan Limit. Expiry Warnings Aborted To Protect Active Balances.',
+    });
+  }
   const { comp_expiry_days: expiryDays, comp_expiry_warning_days: warningDays } = report.policy;
 
   if (expiryDays <= 0) {
@@ -293,6 +324,13 @@ async function handleSendWarnings(req, res, supabase, venueId, staff) {
       .gte('created_at', cutoffIso),
     { maxRows: 50000 }
   );
+  if (recentNotifs.truncated) {
+    return res.status(503).json({
+      success: false,
+      code: 'EXPIRY_DATA_TRUNCATED',
+      error: 'Notification History Exceeds Safe Scan Limit. Expiry Warnings Aborted To Avoid Duplicates.',
+    });
+  }
 
   const alreadyWarnedMemberIds = new Set();
   for (const n of recentNotifs.rows) {
@@ -410,6 +448,13 @@ async function handleSendWarnings(req, res, supabase, venueId, staff) {
 
 async function handleExpireInactive(req, res, supabase, venueId, staff, overrideUsed) {
   const report = await loadVenueAgingReport(supabase, venueId);
+  if (report.truncated) {
+    return res.status(503).json({
+      success: false,
+      code: 'EXPIRY_DATA_TRUNCATED',
+      error: 'Comp Activity History Exceeds Safe Scan Limit. Expiry Aborted To Protect Active Balances.',
+    });
+  }
   const { comp_expiry_days: expiryDays } = report.policy;
 
   if (expiryDays <= 0) {
@@ -441,6 +486,7 @@ async function handleExpireInactive(req, res, supabase, venueId, staff, override
   let replayedCount = 0;
   let failedCount = 0;
   let totalExpiredAmount = 0;
+  const failedErrors = [];
 
   const outcomes = await runInBatches(eligible, 10, async (member) => {
     const balance = Math.round(Number(member.comp_balance) * 100) / 100;
@@ -465,8 +511,9 @@ async function handleExpireInactive(req, res, supabase, venueId, staff, override
     });
 
     if (rpcErr) {
-      console.warn('[comps/expiry] expire RPC failed for member:', member.id, rpcErr.message || rpcErr);
-      return { status: 'failed', balance: 0 };
+      const errMsg = rpcErr.message || String(rpcErr);
+      console.warn('[comps/expiry] expire RPC failed for member:', member.id, errMsg);
+      return { status: 'failed', balance: 0, memberId: member.id, error: errMsg };
     }
     if (rpcData?.replayed === true) {
       return { status: 'replayed', balance: 0 };
@@ -475,9 +522,14 @@ async function handleExpireInactive(req, res, supabase, venueId, staff, override
   });
 
   for (const outcome of outcomes) {
-    if (outcome.status === 'failed') failedCount += 1;
-    else if (outcome.status === 'replayed') replayedCount += 1;
-    else if (outcome.status === 'expired') {
+    if (outcome.status === 'failed') {
+      failedCount += 1;
+      if (failedErrors.length < 10) {
+        failedErrors.push({ member_id: outcome.memberId, error: outcome.error || 'Expiry Failed' });
+      }
+    } else if (outcome.status === 'replayed') {
+      replayedCount += 1;
+    } else if (outcome.status === 'expired') {
       expiredCount += 1;
       totalExpiredAmount += outcome.balance;
     }
@@ -502,6 +554,22 @@ async function handleExpireInactive(req, res, supabase, venueId, staff, override
     req,
   }).catch((e) => console.warn('[comps/expiry] audit warning:', e?.message || e));
 
+  if (expiredCount === 0 && failedCount > 0) {
+    return res.status(500).json({
+      success: false,
+      code: 'COMP_EXPIRY_FAILED',
+      error: `Failed To Expire ${failedCount} Inactive Comp Balance${failedCount === 1 ? '' : 's'}`,
+      data: {
+        expired_count: expiredCount,
+        replayed_count: replayedCount,
+        failed_count: failedCount,
+        total_expired_amount: totalExpiredAmount,
+        business_date: todayKey,
+        errors: failedErrors,
+      },
+    });
+  }
+
   return res.status(200).json({
     success: true,
     data: {
@@ -510,9 +578,10 @@ async function handleExpireInactive(req, res, supabase, venueId, staff, override
       failed_count: failedCount,
       total_expired_amount: totalExpiredAmount,
       business_date: todayKey,
+      ...(failedErrors.length > 0 ? { errors: failedErrors } : {}),
     },
     message: expiredCount > 0
-      ? `Expired $${totalExpiredAmount.toFixed(2)} Across ${expiredCount} Inactive Member${expiredCount === 1 ? '' : 's'}`
+      ? `Expired $${totalExpiredAmount.toFixed(2)} Across ${expiredCount} Inactive Member${expiredCount === 1 ? '' : 's'}${failedCount > 0 ? ` (${failedCount} Failed)` : ''}`
       : 'All Eligible Inactive Balances Were Already Expired Today',
   });
 }

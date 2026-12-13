@@ -131,23 +131,23 @@ html[data-sd-contrast="high"] .cmd-sd :is(.cmd-satin-btn, .cmd-satin-chip, .cmd-
      where the chrome ? icon floats cleanly above the upper-right corner). */
   inset: var(--cmd-header-rim) var(--cmd-header-rim) var(--cmd-header-rim) auto;
   z-index: -1;
-  /* Size to at least 38% (capped at 480px on wide screens, 57% max) so 2.16:1
-     scenes span the right side cleanly like the Members reference while 0% of
-     the fade mask always starts at the photo's exact left pixel edge —
-     eliminating the visible rectangular box frame on every page header. */
-  min-width: min(calc(38% - var(--cmd-header-rim)), 480px);
-  width: auto;
+  /* Span the full right 57% of the header consistently across ALL 82 scenes
+     so every page matches the Members reference proportion instead of shrinking
+     2.16:1 and 1.78:1 scenes into a narrow far-right box. */
+  width: calc(57% - var(--cmd-header-rim));
+  min-width: calc(50% - var(--cmd-header-rim));
   max-width: calc(57% - var(--cmd-header-rim));
   height: calc(100% - 2 * var(--cmd-header-rim));
   min-height: 0;
   max-height: none;
   object-fit: cover;
   object-position: right center;
-  /* Feather the photo's left edge smoothly into the satin banner background
-     so every header scene transitions seamlessly like the Members reference. */
-  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.06) 10%, rgba(0, 0, 0, 0.30) 22%, rgba(0, 0, 0, 0.70) 36%, rgba(0, 0, 0, 0.94) 50%, #000 58%);
-  mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.06) 10%, rgba(0, 0, 0, 0.30) 22%, rgba(0, 0, 0, 0.70) 36%, rgba(0, 0, 0, 0.94) 50%, #000 58%);
-  mix-blend-mode: screen;
+  /* Tight, silky left-edge-only alpha dissolve into satin-face.webp so the
+     right ~72% of every header scene renders at 100% opaque, full-contrast
+     photographic clarity (zero washed-out screen haze, zero hard box edge). */
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.04) 5%, rgba(0, 0, 0, 0.20) 11%, rgba(0, 0, 0, 0.54) 17%, rgba(0, 0, 0, 0.86) 23%, #000 28%);
+  mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.04) 5%, rgba(0, 0, 0, 0.20) 11%, rgba(0, 0, 0, 0.54) 17%, rgba(0, 0, 0, 0.86) 23%, #000 28%);
+  mix-blend-mode: normal;
   pointer-events: none;
 }
 .cmd-sd-header__seal {
@@ -223,7 +223,8 @@ html[data-sd-contrast="high"] .cmd-sd :is(.cmd-satin-btn, .cmd-satin-chip, .cmd-
   pointer-events: none;
 }
 .cmd-sd-header__scene {
-    min-width: calc(38% - var(--cmd-header-rim));
+    width: calc(58% - var(--cmd-header-rim));
+    min-width: calc(52% - var(--cmd-header-rim));
     max-width: calc(58% - var(--cmd-header-rim));
   }
   .cmd-sd-header .cmd-sd-header__title { --cmd-title-size: clamp(1.7rem, 7vw, 2.55rem); }
@@ -331,7 +332,8 @@ html[data-sd-contrast="high"] .cmd-sd :is(.cmd-satin-btn, .cmd-satin-chip, .cmd-
     [class*="rounded-lg"], [class*="rounded-xl"], [class*="rounded-2xl"]
   ):where(.border, .border-2, [class*="bg-"]):not(:where(
     [data-cobalt-global-header] *, [data-artwork="approved-global-header"] *,
-    [class*="backdrop"], .inset-0, [role="presentation"], [aria-hidden="true"]
+    [class*="backdrop"], .inset-0, [role="presentation"], [aria-hidden="true"],
+    .cmd-field-shell, .wl-search, [data-search-shell]
   )) {
     background-image: var(--sd-grain), linear-gradient(180deg, #5c82a820 0%, transparent 10%, transparent 90%, #01091566 100%);
     box-shadow: var(--sd-panel-depth);
@@ -379,21 +381,61 @@ html[data-sd-contrast="high"] .cmd-sd :is(.cmd-satin-btn, .cmd-satin-chip, .cmd-
 .cmd-sd button:disabled { cursor: default; filter: saturate(.55) brightness(.85); }
 
 /* ── Inputs ──────────────────────────────────────────────────────────── */
-.cmd-sd :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea, .cmd-input) {
+/* Base sunken field finish for standalone controls. Composite search/field
+   wrappers own their outer border & depth while inner bare inputs stay
+   transparent and borderless so there is never a double-framed box. */
+.cmd-sd :where(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  select,
+  textarea,
+  .cmd-input
+):where(:not(.bg-transparent):not(.border-0):not(.border-none):not([data-bare-input])) {
   color: var(--sd-text);
   background-color: #071420;
   border-color: var(--sd-line);
   box-shadow: var(--sd-field-depth);
   color-scheme: dark;
 }
-.cmd-sd :is(input[type="search"], input[type="text"], textarea, input.cmd-input):not([style*="background-image"]) {
+.cmd-sd :where(
+  input[type="search"],
+  input[type="text"],
+  textarea,
+  input.cmd-input
+):where(:not([style*="background-image"]):not(.bg-transparent):not(.border-0):not(.border-none):not([data-bare-input])) {
   background-image: linear-gradient(180deg, #040c17 0%, #071422 14%, #071422 88%, #0a1b2e 100%);
 }
-.cmd-sd :is(input, select, textarea, .cmd-input)::placeholder { color: #8fa6be; }
-.cmd-sd :is(input, select, textarea, .cmd-input):focus {
+.cmd-sd :where(input, select, textarea, .cmd-input)::placeholder { color: #8fa6be; }
+.cmd-sd :where(input, select, textarea, .cmd-input):where(:not(.bg-transparent):not(.border-0):not(.border-none):not([data-bare-input])):focus {
   outline: none;
   border-color: #f2f7ff;
   box-shadow: var(--sd-field-depth), 0 0 0 2px #1054aecc;
+}
+.cmd-sd :is(.cmd-field-shell, .wl-search, [data-search-shell]) {
+  box-shadow: var(--sd-field-depth);
+}
+.cmd-sd :is(.cmd-field-shell, .wl-search, [data-search-shell]) :is(input, textarea),
+.cmd-sd :is(input, textarea):is(.bg-transparent, .border-0, .border-none, [data-bare-input]) {
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+.cmd-sd :is(.cmd-field-shell, .wl-search, [data-search-shell]) :is(input, textarea):focus,
+.cmd-sd :is(.cmd-field-shell, .wl-search, [data-search-shell]) :is(input, textarea):focus-visible,
+.cmd-sd :is(input, textarea):is(.bg-transparent, .border-0, .border-none, [data-bare-input]):focus,
+.cmd-sd :is(input, textarea):is(.bg-transparent, .border-0, .border-none, [data-bare-input]):focus-visible {
+  border: 0;
+  outline: none;
+  box-shadow: none;
+}
+.cmd-sd :is(.cmd-field-shell, .wl-search, [data-search-shell]):focus-within {
+  border-color: #f2f7ff;
+  box-shadow: var(--sd-field-depth), 0 0 0 2px #1054aecc;
+}
+.cmd-sd :is(.cmd-field-shell, .wl-search, [data-search-shell]):has(:focus-visible) {
+  outline: 2px solid #f2f7ff;
+  outline-offset: 2px;
 }
 .cmd-sd :is(input[type="checkbox"], input[type="radio"], input[type="range"]) { accent-color: #1054ae; }
 
@@ -476,7 +518,7 @@ html[data-sd-contrast="high"] .cmd-sd :is(.cmd-satin-btn, .cmd-satin-chip, .cmd-
 }
 
 /* ── Focus ───────────────────────────────────────────────────────────── */
-.cmd-sd :is(button, a, input, textarea, select, summary, [tabindex]):focus-visible {
+.cmd-sd :is(button, a, input:not(.bg-transparent):not(.border-0):not(.border-none):not([data-bare-input]), textarea:not(.bg-transparent):not(.border-0):not(.border-none):not([data-bare-input]), select, summary, [tabindex]):focus-visible {
   outline: 2px solid #f2f7ff;
   outline-offset: 2px;
 }
