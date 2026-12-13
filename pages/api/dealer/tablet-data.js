@@ -20,6 +20,7 @@
  * No response carries member_number, dealer employee id or skill rating;
  * member_id goes to staff sessions only.
  */
+import { tableProfileAvatars } from '../../../src/lib/commander/tableProfileAvatars';
 import { DEALER_REQUESTS, OPEN_REQUESTS } from '../../../src/lib/commander/dealerRequests';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -69,7 +70,7 @@ export function shapePlayerForView(player, view) {
     }
     const { member_id: _mid, member_number: _mn, ...deviceView } = player;
     if (view === VIEW_DEVICE) return deviceView;
-    const { verified_by: _vb, entry_id: _eid, member_time_balance_minutes: _mtb, ...publicView } = deviceView;
+    const { avatar_url: _avatar, verified_by: _vb, entry_id: _eid, member_time_balance_minutes: _mtb, ...publicView } = deviceView;
     return {
         ...publicView,
         // No row id for a stranger: a stable per-seat key keeps list rendering steady.
@@ -780,17 +781,19 @@ export default async function handler(req, res) {
               (sessions || []).map((s) => s?.member_id).filter(Boolean)
           )];
           const memberBalanceMap = new Map();
+          const linkedProfiles = new Map();
           if (trusted && resolvedVenueId && sessionMemberIds.length > 0) {
               try {
                   const { data: memberRows, error: memberBalErr } = await getSupabase()
                       .from('commander_members')
-                      .select('id, time_balance_minutes')
+                      .select('id, time_balance_minutes, user_id')
                       .eq('venue_id', resolvedVenueId)
                       .in('id', sessionMemberIds);
                   if (memberBalErr) {
                       console.warn('[tablet-data] Member time balance lookup failed:', memberBalErr.message || memberBalErr);
                   } else if (Array.isArray(memberRows)) {
                       for (const row of memberRows) {
+                          if (row?.user_id) linkedProfiles.set(row.id, row.user_id);
                           if (row?.id != null && typeof row.time_balance_minutes === 'number' && Number.isFinite(row.time_balance_minutes)) {
                               memberBalanceMap.set(String(row.id), row.time_balance_minutes);
                           }
@@ -800,6 +803,11 @@ export default async function handler(req, res) {
                   console.warn('[tablet-data] Member time balance lookup exception:', memberBalEx?.message || memberBalEx);
               }
           }
+
+          const isTableScopedCaller = caller.kind === 'staff' || (caller.kind === 'device' && caller.device.kind === 'tablet');
+          const avatars = isTableScopedCaller ? await tableProfileAvatars(getSupabase(), isTournamentTable
+              ? (tournamentEntriesRes.data || []).map(entry => entry.player_id)
+              : [...linkedProfiles.values()]) : new Map();
 
           // Calculate time remaining for each session
           const now = new Date();
@@ -817,6 +825,7 @@ export default async function handler(req, res) {
                   session_id: s.id,
                   member_id: s.member_id,
                   player_name: s.player_name,
+                  avatar_url: avatars.get(linkedProfiles.get(s.member_id)),
                   table_number: s.table_number,
                   seat_number: s.seat_number,
                   status: sessionStatus,
@@ -968,6 +977,7 @@ export default async function handler(req, res) {
                       session_id: `tournament-${e.id}`,
                       member_id: e.player_id,
                       player_name: e.player_name,
+                      avatar_url: avatars.get(e.player_id),
                       table_number: e.table_number,
                       seat_number: e.seat_number,
                       membership_tier: null,
@@ -1187,7 +1197,6 @@ export default async function handler(req, res) {
           }
 
           // 8. Ping request & active floor-to-table directives (staff or table-bound tablet only; never lobby kiosks)
-          const isTableScopedCaller = caller.kind === 'staff' || (caller.kind === 'device' && caller.device.kind === 'tablet');
           const deskCustomization = venueSettings?.desk_customization || null;
           const tabletOps = normalizeTabletOps(deskCustomization);
           const hydratedHouseRules = await hydrateTableHouseRules(

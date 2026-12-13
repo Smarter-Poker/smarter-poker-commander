@@ -25,7 +25,7 @@ export default function useAppHeaderOffset() {
         const r = el.getBoundingClientRect();
         if (r.height > 0 && getComputedStyle(el).display !== 'none') bottom = Math.max(bottom, r.bottom);
       });
-      if (bottom === 0 && document.querySelector('.commander-public-screen')) {
+      if (bottom === 0 && document.querySelector('.commander-public-screen--with-header')) {
         bottom = estimateApprovedHeaderHeight(window.innerWidth);
       }
       setOffset(Math.max(0, Math.round(bottom)));

@@ -398,6 +398,7 @@ function heuristicFallbackField(norm) {
   if (norm.includes('dob') || norm.includes('birth')) return 'date_of_birth';
   if (norm.includes('time') || norm.includes('minute')) return 'time_balance_minutes';
   if (norm.includes('comp')) return 'comp_balance';
+  if (norm.includes('rewardpoint') || norm.includes('loyaltypoint') || norm.includes('startingpoint') || norm === 'points' || norm === 'rewardpts') return 'starting_reward_points';
   if (norm.includes('note') || norm.includes('comment') || norm.includes('remark')) return 'notes';
   if (norm.includes('addr') || norm.includes('street')) return 'address';
   if (norm.includes('city')) return 'city';
