@@ -19,12 +19,15 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Trophy, DollarSign, Gift, Bell, Sparkles, Clock, RefreshCw,
   LogIn, Link2, Award, MapPin, Loader2, AlertCircle, ShieldCheck,
+  Smartphone, CheckCircle2, Cake, Target,
 } from 'lucide-react';
 import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
+import { SatinSwitch } from '../../src/components/commander/shared/SatinForms';
 import { getToken } from '../../src/lib/commander/clientAuth';
 import { supabase } from '../../src/lib/supabase';
 import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/apiShape';
 import { formatClientDateTime } from '../../src/hooks/useClientNow';
+import { isWebPushSupported, urlBase64ToUint8Array } from '../../src/lib/commander/webPushClient';
 
 function formatMoney(val) {
   const n = Number(val);
@@ -58,6 +61,59 @@ function formatStatus(status) {
   return key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+const DEFAULT_PREFS = {
+  promotions: true,
+  big_wins: true,
+  high_hands: true,
+  sms: true,
+  email: true,
+  push: true,
+};
+
+function detectBrowserPushCapability() {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    return { status: 'checking', iosNeedsHomeScreen: false };
+  }
+  const ua = String(navigator.userAgent || '');
+  const isIos = /iPad|iPhone|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints || 0) > 1);
+  const isStandalone = Boolean(window.matchMedia?.('(display-mode: standalone)')?.matches || navigator.standalone === true);
+  if (isIos && !isStandalone) {
+    return { status: 'ios_home_screen_required', iosNeedsHomeScreen: true };
+  }
+  if (!isWebPushSupported()) {
+    return { status: 'unsupported', iosNeedsHomeScreen: false };
+  }
+  if (Notification.permission === 'denied') {
+    return { status: 'denied', iosNeedsHomeScreen: false };
+  }
+  return { status: Notification.permission === 'granted' ? 'granted' : 'prompt', iosNeedsHomeScreen: false };
+}
+
+async function resolveOrRegisterPushWorker(timeoutMs = 3500) {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
+  let reg = null;
+  if (typeof navigator.serviceWorker.getRegistration === 'function') {
+    reg = await navigator.serviceWorker.getRegistration().catch(() => null);
+  }
+  if (!reg && typeof navigator.serviceWorker.register === 'function') {
+    reg = await navigator.serviceWorker.register('/sw.js').catch(() => null);
+  }
+  if (reg?.pushManager) return reg;
+  const readyPromise = navigator.serviceWorker.ready;
+  if (!readyPromise || typeof readyPromise.then !== 'function') return reg;
+  let timer = null;
+  try {
+    return await Promise.race([
+      readyPromise,
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(reg || null), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export default function MyPromosPage() {
   const router = useRouter();
   const [authState, setAuthState] = useState('checking'); // checking | logged_out | ready
@@ -70,6 +126,17 @@ export default function MyPromosPage() {
   const [signInPassword, setSignInPassword] = useState('');
   const [signingIn, setSigningIn] = useState(false);
   const [signInError, setSignInError] = useState('');
+
+  // Alerts & Notification Preferences state (Item #4)
+  const [prefsLoading, setPrefsLoading] = useState(false);
+  const [prefsSavingKey, setPrefsSavingKey] = useState('');
+  const [prefs, setPrefs] = useState(DEFAULT_PREFS);
+  const [webPushConfigured, setWebPushConfigured] = useState(null);
+  const [vapidPublicKey, setVapidPublicKey] = useState('');
+  const [activePushSubs, setActivePushSubs] = useState(0);
+  const [devicePushState, setDevicePushState] = useState({ status: 'checking', iosNeedsHomeScreen: false });
+  const [enablingPush, setEnablingPush] = useState(false);
+  const [prefsFeedback, setPrefsFeedback] = useState(null);
 
   const resolvePlayerToken = useCallback(async () => {
     try {
@@ -162,6 +229,203 @@ export default function MyPromosPage() {
     if (selectedVenueId === 'all') return venues;
     return venues.filter((v) => String(v.venue?.id) === String(selectedVenueId));
   }, [venues, selectedVenueId]);
+
+  const activePrefVenueId = useMemo(() => {
+    if (selectedVenueId !== 'all') return selectedVenueId;
+    return venues[0]?.venue?.id ?? null;
+  }, [selectedVenueId, venues]);
+
+  useEffect(() => {
+    setDevicePushState(detectBrowserPushCapability());
+  }, []);
+
+  const loadPreferences = useCallback(async (signal) => {
+    if (authState !== 'ready') return;
+    setPrefsLoading(true);
+    try {
+      const token = await resolvePlayerToken();
+      if (signal?.aborted || !token) return;
+      const query = activePrefVenueId ? `?venue_id=${encodeURIComponent(activePrefVenueId)}` : '';
+      const res = await fetch(`/api/commander/player/my-preferences${query}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        ...(signal ? { signal } : {}),
+      });
+      if (signal?.aborted) return;
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) return;
+      const d = apiData(json);
+      if (d?.notification_preferences && typeof d.notification_preferences === 'object') {
+        setPrefs({ ...DEFAULT_PREFS, ...d.notification_preferences });
+      }
+      if (typeof d?.webpush_configured === 'boolean') {
+        setWebPushConfigured(d.webpush_configured);
+      }
+      if (d?.vapid_public_key) {
+        setVapidPublicKey(String(d.vapid_public_key).trim());
+      }
+      if (Number.isFinite(Number(d?.active_push_subscriptions))) {
+        setActivePushSubs(Number(d.active_push_subscriptions));
+      }
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.warn('[my-promos] preferences load warning:', err?.message || err);
+      }
+    } finally {
+      if (!signal?.aborted) setPrefsLoading(false);
+    }
+  }, [authState, activePrefVenueId, resolvePlayerToken]);
+
+  useEffect(() => {
+    if (authState !== 'ready') return undefined;
+    const ctrl = new AbortController();
+    loadPreferences(ctrl.signal);
+    return () => ctrl.abort();
+  }, [authState, loadPreferences]);
+
+  const handleTogglePreference = async (toggleId, nextVal) => {
+    if (prefsSavingKey) return;
+    const prevPrefs = prefs;
+    const patch = toggleId === 'big_wins_group'
+      ? { big_wins: nextVal, high_hands: nextVal }
+      : { [toggleId]: nextVal };
+    const nextPrefs = { ...prevPrefs, ...patch };
+    setPrefs(nextPrefs);
+    setPrefsSavingKey(toggleId);
+    setPrefsFeedback(null);
+
+    try {
+      const token = await resolvePlayerToken();
+      if (!token) {
+        setPrefs(prevPrefs);
+        setPrefsFeedback({ ok: false, text: 'Sign In Again To Save Your Alert Preferences.' });
+        return;
+      }
+      const res = await fetch('/api/commander/player/my-preferences', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          ...(activePrefVenueId ? { venue_id: Number(activePrefVenueId) } : {}),
+          notification_preferences: patch,
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) {
+        setPrefs(prevPrefs);
+        setPrefsFeedback({ ok: false, text: json?.error?.message || json?.error || 'Could Not Save Alert Preferences.' });
+        return;
+      }
+      const d = apiData(json);
+      if (d?.notification_preferences) {
+        setPrefs({ ...DEFAULT_PREFS, ...d.notification_preferences });
+      }
+      setPrefsFeedback({ ok: true, text: 'Alert Preferences Saved.' });
+    } catch {
+      setPrefs(prevPrefs);
+      setPrefsFeedback({ ok: false, text: 'Connection Issue. Alert Preferences Were Not Saved.' });
+    } finally {
+      setPrefsSavingKey('');
+    }
+  };
+
+  const handleEnableDevicePush = async () => {
+    if (enablingPush) return;
+    const cap = detectBrowserPushCapability();
+    setDevicePushState(cap);
+    setPrefsFeedback(null);
+
+    if (cap.iosNeedsHomeScreen) {
+      setPrefsFeedback({
+        ok: false,
+        text: 'Add Club Commander To Your Home Screen In Safari To Enable Push Alerts On iOS.',
+      });
+      return;
+    }
+    if (cap.status === 'unsupported') {
+      setPrefsFeedback({ ok: false, text: 'Browser Push Alerts Are Not Supported On This Device.' });
+      return;
+    }
+    if (cap.status === 'denied') {
+      setPrefsFeedback({
+        ok: false,
+        text: 'Notifications Are Blocked In Browser Settings. Allow Notifications And Try Again.',
+      });
+      return;
+    }
+
+    const resolvedVapid = (vapidPublicKey || process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '').trim();
+    if (webPushConfigured === false || !resolvedVapid) {
+      setPrefsFeedback({ ok: false, text: 'Room Push Alerts Are Not Configured On The Server Yet.' });
+      return;
+    }
+
+    setEnablingPush(true);
+    try {
+      let permission = Notification.permission;
+      if (permission === 'default') {
+        permission = await Notification.requestPermission();
+      }
+      if (permission !== 'granted') {
+        setDevicePushState({ status: 'denied', iosNeedsHomeScreen: false });
+        setPrefsFeedback({ ok: false, text: 'Browser Notification Permission Was Declined.' });
+        return;
+      }
+
+      const reg = await resolveOrRegisterPushWorker(3500);
+      if (!reg?.pushManager) {
+        setPrefsFeedback({ ok: false, text: 'Push Service Worker Is Not Active On This Origin Yet.' });
+        return;
+      }
+
+      let subscription = await reg.pushManager.getSubscription();
+      if (!subscription) {
+        subscription = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(resolvedVapid),
+        });
+      }
+
+      const token = await resolvePlayerToken();
+      if (!token) {
+        setPrefsFeedback({ ok: false, text: 'Sign In Again To Register This Device.' });
+        return;
+      }
+
+      const subRes = await fetch('/api/commander/notifications/subscribe', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          subscription: typeof subscription.toJSON === 'function' ? subscription.toJSON() : subscription,
+          platform: 'web',
+          venue_id: activePrefVenueId ? Number(activePrefVenueId) : null,
+        }),
+      });
+      const subJson = await readJson(subRes);
+      if (!subRes.ok || subJson?.success === false) {
+        setPrefsFeedback({
+          ok: false,
+          text: subJson?.error?.message || subJson?.error || 'Could Not Save Push Subscription For This Device.',
+        });
+        return;
+      }
+
+      setDevicePushState({ status: 'granted', iosNeedsHomeScreen: false });
+      setActivePushSubs((prev) => Math.max(1, prev + (subJson?.data?.created ? 1 : 0)));
+      if (!prefs.push) {
+        await handleTogglePreference('push', true);
+      }
+      setPrefsFeedback({ ok: true, text: 'Push Alerts Are Enabled On This Device.' });
+    } catch {
+      setPrefsFeedback({ ok: false, text: 'Could Not Enable Push Alerts On This Device.' });
+    } finally {
+      setEnablingPush(false);
+    }
+  };
 
   const stats = useMemo(() => {
     const totalComps = asNumber(payload?.total_comp_balance, 0);
@@ -479,6 +743,121 @@ export default function MyPromosPage() {
                       </div>
                     )}
 
+                    {/* Player Milestone Progress & Birthday Card */}
+                    {room.milestones && (
+                      <SatinPanel
+                        depth="inset"
+                        className="rounded-xl p-4 space-y-3 min-w-0"
+                        data-testid={`venue-milestones-card-${venue.id}`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-1.5">
+                            <Target className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
+                            <span>Milestone Progress &amp; Birthday Rewards</span>
+                          </h3>
+                          <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#132A42] border border-[#445E77] text-[#BDD0E2]">
+                            {room.milestones.enabled ? 'Auto-Rewards Active' : 'Room Milestones Off'}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          {/* Visit Milestone */}
+                          <div className="rounded-lg bg-[#040D18] border border-[#2A4560] p-3 space-y-1.5">
+                            <p className="text-[11px] font-semibold text-[#9FB3C8]">Visit Milestone</p>
+                            {room.milestones.next_visit_milestone ? (
+                              <>
+                                <p className="text-sm font-bold text-[#F2F7FF]">
+                                  {room.milestones.total_visits} / {room.milestones.next_visit_milestone.target_visits} Visits
+                                </p>
+                                <div className="w-full h-2 rounded-full bg-[#132A42] overflow-hidden">
+                                  <div
+                                    className="h-full bg-[#1054AE] rounded-full"
+                                    style={{
+                                      width: `${Math.min(100, Math.round((room.milestones.total_visits / Math.max(1, room.milestones.next_visit_milestone.target_visits)) * 100))}%`,
+                                    }}
+                                  />
+                                </div>
+                                <p className="text-[11px] text-[#BDD0E2]">
+                                  {room.milestones.next_visit_milestone.remaining_visits} More For {formatMoney(room.milestones.next_visit_milestone.comp_amount)} Comp
+                                </p>
+                              </>
+                            ) : (
+                              <p className="text-xs font-semibold text-[#F2F7FF]">
+                                All Visit Tiers Completed ({room.milestones.total_visits} Visits)
+                              </p>
+                            )}
+                          </div>
+
+                          {/* Monthly Hours Tier */}
+                          <div className="rounded-lg bg-[#040D18] border border-[#2A4560] p-3 space-y-1.5">
+                            <p className="text-[11px] font-semibold text-[#9FB3C8]">Monthly Hours Tier</p>
+                            {room.milestones.next_hours_tier ? (
+                              <>
+                                <p className="text-sm font-bold text-[#F2F7FF]">
+                                  {Number(room.milestones.monthly_hours || 0).toFixed(1)}h / {room.milestones.next_hours_tier.target_hours}h
+                                </p>
+                                <div className="w-full h-2 rounded-full bg-[#132A42] overflow-hidden">
+                                  <div
+                                    className="h-full bg-[#1054AE] rounded-full"
+                                    style={{
+                                      width: `${Math.min(100, Math.round((Number(room.milestones.monthly_hours || 0) / Math.max(1, room.milestones.next_hours_tier.target_hours)) * 100))}%`,
+                                    }}
+                                  />
+                                </div>
+                                <p className="text-[11px] text-[#BDD0E2]">
+                                  {Number(room.milestones.next_hours_tier.remaining_hours || 0).toFixed(1)}h Left For {formatMoney(room.milestones.next_hours_tier.comp_amount)} Comp
+                                </p>
+                              </>
+                            ) : (
+                              <p className="text-xs font-semibold text-[#F2F7FF]">
+                                All Monthly Tiers Completed ({Number(room.milestones.monthly_hours || 0).toFixed(1)}h)
+                              </p>
+                            )}
+                          </div>
+
+                          {/* Birthday Comp Status */}
+                          <div className="rounded-lg bg-[#040D18] border border-[#2A4560] p-3 space-y-1.5">
+                            <p className="text-[11px] font-semibold text-[#9FB3C8] flex items-center gap-1">
+                              <Cake className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+                              <span>Birthday Bonus</span>
+                            </p>
+                            <p className="text-sm font-bold text-[#F2F7FF]">
+                              {room.milestones.birthday?.claimed_this_year
+                                ? 'Birthday Comp Claimed'
+                                : room.milestones.birthday?.is_birthday_today
+                                  ? 'Happy Birthday! Check In To Claim'
+                                  : room.milestones.birthday?.is_birthday_month
+                                    ? 'Birthday Month Active'
+                                    : room.milestones.birthday?.on_file
+                                      ? 'Birthday On File'
+                                      : 'Add Birthday At Front Desk'}
+                            </p>
+                            <p className="text-[11px] text-[#BDD0E2]">
+                              {room.milestones.birthday?.birthday_comp_amount > 0
+                                ? `${formatMoney(room.milestones.birthday.birthday_comp_amount)} Annual Birthday Comp`
+                                : 'Ask Front Desk For Birthday Perks'}
+                            </p>
+                          </div>
+                        </div>
+
+                        {asArray(room.milestones.recent_milestone_awards).length > 0 && (
+                          <div className="pt-2 border-t border-[#2A4560] space-y-1.5">
+                            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#9FB3C8]">
+                              Recent Milestone Awards
+                            </p>
+                            <div className="space-y-1">
+                              {asArray(room.milestones.recent_milestone_awards).slice(0, 3).map((aw) => (
+                                <div key={aw.id} className="flex items-center justify-between gap-2 text-xs">
+                                  <span className="text-[#BDD0E2] truncate">{aw.reason}</span>
+                                  <span className="font-bold text-[#F2F7FF] flex-shrink-0">{formatMoney(aw.amount)}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </SatinPanel>
+                    )}
+
                     {/* Current High Hands & Active Promotions */}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div className="space-y-2.5 min-w-0">
@@ -637,6 +1016,135 @@ export default function MyPromosPage() {
                 );
               })}
             </div>
+            {/* Alerts & Preferences Section (Item #4) */}
+            <SatinPanel
+              depth="raised"
+              className="rounded-2xl p-4 sm:p-5 space-y-4 min-w-0"
+              data-testid="my-promos-alerts-preferences"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#445E77]/60">
+                <div className="space-y-1 min-w-0 flex-1">
+                  <h2 className="text-base font-bold text-[#F2F7FF] flex items-center gap-2">
+                    <Bell className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" aria-hidden="true" />
+                    <span>Alerts &amp; Preferences</span>
+                  </h2>
+                  <p className="text-xs text-[#BDD0E2]">
+                    Manage Device Push Alerts And Choose Which Poker Room Updates You Receive.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    data-testid="my-promos-push-status-badge"
+                    className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-[#BDD0E2]"
+                  >
+                    {devicePushState.iosNeedsHomeScreen
+                      ? 'iOS Home Screen Required'
+                      : devicePushState.status === 'denied'
+                        ? 'Browser Alerts Blocked'
+                        : devicePushState.status === 'unsupported'
+                          ? 'Push Not Supported'
+                          : activePushSubs > 0
+                            ? `Push Enabled (${activePushSubs})`
+                            : 'Push Not Enabled Yet'}
+                  </span>
+
+                  <SatinButton
+                    variant="primary"
+                    size="sm"
+                    disabled={enablingPush || prefsLoading}
+                    onClick={handleEnableDevicePush}
+                    data-testid="enable-device-push-btn"
+                    className="min-h-[44px] px-4 py-2 text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    {enablingPush ? (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Smartphone className="w-4 h-4" aria-hidden="true" />
+                    )}
+                    <span>Enable Push Alerts On This Device</span>
+                  </SatinButton>
+                </div>
+              </div>
+
+              {devicePushState.iosNeedsHomeScreen && (
+                <div className="rounded-xl px-3.5 py-2.5 bg-[#132A42] border border-[#445E77] text-xs text-[#BDD0E2]">
+                  On iPhone Or iPad, Tap Share And Choose Add To Home Screen In Safari To Turn On Push Alerts.
+                </div>
+              )}
+
+              {prefsFeedback && (
+                <div
+                  role="status"
+                  data-testid="my-promos-prefs-feedback"
+                  className={`rounded-xl px-3.5 py-2.5 text-xs font-medium flex items-center gap-2 border ${
+                    prefsFeedback.ok
+                      ? 'bg-[#0C55C0]/15 border-[#1054AE]/40 text-[#F2F7FF]'
+                      : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#FCA5A5]'
+                  }`}
+                >
+                  {prefsFeedback.ok ? (
+                    <CheckCircle2 className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" aria-hidden="true" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" aria-hidden="true" />
+                  )}
+                  <span>{prefsFeedback.text}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {[
+                  {
+                    id: 'promotions',
+                    label: 'Promotions & Drawings',
+                    desc: 'Room Promotions, Splash Pots, And Drawing Alerts',
+                    checked: Boolean(prefs.promotions),
+                  },
+                  {
+                    id: 'big_wins_group',
+                    label: 'Big-Win & High-Hand Alerts',
+                    desc: 'Qualifying High Hands And Jackpot Payout Notices',
+                    checked: Boolean(prefs.big_wins && prefs.high_hands),
+                  },
+                  {
+                    id: 'sms',
+                    label: 'SMS Alerts',
+                    desc: 'Text Message Seat Calls And Room Announcements',
+                    checked: Boolean(prefs.sms),
+                  },
+                  {
+                    id: 'email',
+                    label: 'Email Alerts',
+                    desc: 'Email Summaries And Special Club Offers',
+                    checked: Boolean(prefs.email),
+                  },
+                  {
+                    id: 'push',
+                    label: 'Push Alerts',
+                    desc: 'Instant Browser And Mobile Push Notifications',
+                    checked: Boolean(prefs.push),
+                  },
+                ].map((item) => (
+                  <SatinPanel
+                    key={item.id}
+                    depth="inset"
+                    className="rounded-xl px-3.5 py-3 flex items-center justify-between gap-3 min-h-[56px]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold text-[#F2F7FF]">{item.label}</p>
+                      <p className="text-[11px] text-[#9FB3C8] mt-0.5">{item.desc}</p>
+                    </div>
+                    <SatinSwitch
+                      checked={item.checked}
+                      disabled={prefsLoading || Boolean(prefsSavingKey)}
+                      onChange={(nextVal) => handleTogglePreference(item.id, nextVal)}
+                      label={item.label}
+                      data-testid={`pref-toggle-${item.id}`}
+                    />
+                  </SatinPanel>
+                ))}
+              </div>
+            </SatinPanel>
           </>
         )}
       </main>
