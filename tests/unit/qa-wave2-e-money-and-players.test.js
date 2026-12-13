@@ -165,9 +165,12 @@ describe('O-8 new members start with no plan', () => {
     expect(startingMembershipTier('vip', null)).toBe('vip');
     expect(startingMembershipTier('bogus', '2026-12-14')).toBe('standard');
   });
-  it('create and import both use it; dealers cannot create members', () => {
-    expect(src('pages/api/members/index.js')).toContain('startingMembershipTier(membership_tier, memExpiryResult.value)');
-    expect(src('pages/api/members/index.js')).toContain("denyUnlessRole(res, _authResult, CASHIER_VIEW_ROLES, 'Creating Members')");
+  it('create locks down legacy unpaid tiers while import uses startingMembershipTier; dealers cannot create members', () => {
+    const membersCreateSrc = src('pages/api/members/index.js');
+    expect(membersCreateSrc).toContain("membership_tier: 'standard'");
+    expect(membersCreateSrc).toContain('membership_active: false');
+    expect(membersCreateSrc).toContain('membership_expires: null');
+    expect(membersCreateSrc).toContain("denyUnlessRole(res, _authResult, CASHIER_VIEW_ROLES, 'Creating Members')");
     expect(src('pages/api/members/import.js')).toContain('startingMembershipTier(raw.membership_tier, memExpiry.value)');
   });
 });
@@ -186,7 +189,10 @@ describe('O-9 Close Period after a row payout pays nobody else', () => {
   });
   it('the API refuses a Close Period payout when the interval is already paid, and the screen closes without paying', () => {
     expect(src('pages/api/high-hands/[id].js')).toContain("code: 'PERIOD_ALREADY_PAID'");
-    const page = src('pages/commander/high-hands.js');
+    const page = [
+      'pages/commander/high-hands.js',
+      'src/components/commander/high-hands/HighHandsLiveBoard.jsx',
+    ].map(src).join('\n');
     expect(page).toContain('close_period: true');
     expect(page).toContain("'Close Period (Winner Already Paid)'");
   });

@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 121,
+  "tableCount": 122,
   "tables": {
     "commander_accounting_connections": {
       "access_token_enc": "string | null",
@@ -2510,6 +2510,14 @@
       "created_at": "string | null",
       "status": "string",
       "updated_at": "string | null"
+    },
+    "poker_near_me_favorites": {
+      "id": "string",
+      "user_id": "string",
+      "venue_id": "string",
+      "venue_name": "string | null",
+      "venue_type": "string | null",
+      "created_at": "string | null"
     }
   },
   "rpcs": {
@@ -3163,7 +3171,13 @@
         "p_timezone"
       ],
       "sourceMigration": "20261213013913_commander_member_enrollment_and_invites.sql"
+    },
+    "commander_find_profile_by_email": {
+      "params": [
+        "p_email"
+      ],
+      "sourceMigration": "20261213031334_commander_enrollment_hardening_v2.sql"
     }
   },
-  "rpcCount": 78
+  "rpcCount": 79
 }

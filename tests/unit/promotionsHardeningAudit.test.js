@@ -206,7 +206,10 @@ describe('1. Reserve-pool payout writes cage row and ties out to zero variance',
 // ============================================================================
 describe('2 & 3. Close-Day UI promo_payout_cash and QuickBooks/Xero CSV parity', () => {
   it('close-day.js copies promo_payout_cash and matches server computeCageReconciliation', () => {
-    const src = readRepoFile('pages/commander/close-day.js');
+    const src = [
+      'pages/commander/close-day.js',
+      'src/components/commander/close-day/CloseDayStep2ZReport.jsx',
+    ].map(readRepoFile).join('\n');
     expect(src).toContain('useState({ promo_payout_cash: 0 })');
     expect(src).toContain('promo_payout_cash: asNumber(cage.promo_payout_cash, 0)');
     expect(src).toContain('data-testid="close-day-promotions-tie-out"');
@@ -671,7 +674,11 @@ describe('7. Request-level idempotency across jackpot-ledger, high-hands POST, a
   });
 
   it('UI callers send Idempotency-Key on handleVerify, handleVoid, and HighHandsTab onSubmitHand', () => {
-    const hhPage = readRepoFile('pages/commander/high-hands.js');
+    const hhPage = [
+      'pages/commander/high-hands.js',
+      'src/components/commander/high-hands/HighHandsLiveBoard.jsx',
+      'src/components/commander/high-hands/HighHandsPayoutModal.jsx',
+    ].map(readRepoFile).join('\n');
     const verifyBlock = hhPage.slice(hhPage.indexOf('const handleVerify ='), hhPage.indexOf('const executePayHand ='));
     const voidBlock = hhPage.slice(hhPage.indexOf('const handleVoid ='), hhPage.indexOf('const handleDelete ='));
     expect(verifyBlock).toContain("'Idempotency-Key': makeIdempotencyKey()");
@@ -800,7 +807,11 @@ describe('9. Role matrix UI/API parity across all 7 roles', () => {
     expect(recordModal).toContain("canDo(staff, 'highhand.auto_verify')");
     expect(recordModal).toContain('promotion_id: promotionId || null');
 
-    const hhPage = readRepoFile('pages/commander/high-hands.js');
+    const hhPage = [
+      'pages/commander/high-hands.js',
+      'src/components/commander/high-hands/HighHandsLiveBoard.jsx',
+      'src/components/commander/high-hands/HighHandsPayoutModal.jsx',
+    ].map(readRepoFile).join('\n');
     expect(hhPage).toContain("const canPublishTv = canDo(staffRole, 'highhand.tv_publish');");
     expect(hhPage).toContain('disabled={publishingTv || !canPublishTv}');
     expect(hhPage).toContain('disabled={!canPublishTv || submitting');

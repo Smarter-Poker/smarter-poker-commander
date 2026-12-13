@@ -1052,7 +1052,11 @@ describe('UI wiring for Items #6, #7, #8, #9, #11 uses SatinButton and has no ra
   });
 
   it('Close Day UI wires cage reconciliation inputs, mandatory variance reason, period lock banner, and adjusting entry form with SatinButton', () => {
-    const src = read('pages/commander/close-day.js');
+    const src = [
+      'pages/commander/close-day.js',
+      'src/components/commander/close-day/CloseDayStep2ZReport.jsx',
+      'src/components/commander/close-day/CloseDayHistoryModal.jsx',
+    ].map(read).join('\n');
     expect(src).toContain("from '../../src/components/commander/shared/Satin'");
     expect(src).toContain('computeCageReconciliation');
     expect(src).toContain('Starting Cage Bank ($)');

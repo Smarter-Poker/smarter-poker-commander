@@ -236,52 +236,70 @@ export function decodeM280PixelsToRgba(rawBytes, width = M280_RAW_WIDTH, height 
 export function renderM280FrameToCanvases(rgba, width, height, info = DEFAULT_M280_IMAGE_INFO) {
     if (typeof document === 'undefined') return null;
 
-    const fullCanvas = document.createElement('canvas');
-    fullCanvas.width = width;
-    fullCanvas.height = height;
-    const fullCtx = fullCanvas.getContext('2d');
-    const imgData = new ImageData(new Uint8ClampedArray(rgba), width, height);
-    fullCtx.putImageData(imgData, 0, 0);
+    let fullCanvas = null;
+    let croppedCanvas = null;
+    let rotated180Canvas = null;
+    const rgbaCopy = new Uint8ClampedArray(rgba);
 
-    const cropW = info.cropWidth || DEFAULT_M280_IMAGE_INFO.cropWidth;
-    const cropH = info.cropHeight || DEFAULT_M280_IMAGE_INFO.cropHeight;
-    const sx = info.datumX ?? DEFAULT_M280_IMAGE_INFO.datumX;
-    const sy = info.datumY ?? DEFAULT_M280_IMAGE_INFO.datumY;
-    const angleRad = ((info.angleDeg || 0) * Math.PI) / 180;
+    try {
+        fullCanvas = document.createElement('canvas');
+        fullCanvas.width = width;
+        fullCanvas.height = height;
+        const fullCtx = fullCanvas.getContext('2d');
+        const imgData = new ImageData(rgbaCopy, width, height);
+        fullCtx.putImageData(imgData, 0, 0);
+        // Zero the intermediate RGBA buffer once painted to fullCanvas, while
+        // keeping the rendered canvases intact until the caller calls dispose().
+        try { rgbaCopy.fill(0); } catch (_err) { /* ignore */ }
+        try { if (rgba && typeof rgba.fill === 'function') rgba.fill(0); } catch (_err) { /* ignore */ }
 
-    const croppedCanvas = document.createElement('canvas');
-    croppedCanvas.width = cropW;
-    croppedCanvas.height = cropH;
-    const cropCtx = croppedCanvas.getContext('2d');
-    cropCtx.fillStyle = '#FFFFFF';
-    cropCtx.fillRect(0, 0, cropW, cropH);
+        const cropW = info.cropWidth || DEFAULT_M280_IMAGE_INFO.cropWidth;
+        const cropH = info.cropHeight || DEFAULT_M280_IMAGE_INFO.cropHeight;
+        const sx = info.datumX ?? DEFAULT_M280_IMAGE_INFO.datumX;
+        const sy = info.datumY ?? DEFAULT_M280_IMAGE_INFO.datumY;
+        const angleRad = ((info.angleDeg || 0) * Math.PI) / 180;
 
-    if (angleRad !== 0) {
-        cropCtx.save();
-        cropCtx.translate(cropW / 2, cropH / 2);
-        cropCtx.rotate(angleRad);
-        cropCtx.drawImage(fullCanvas, -(sx + cropW / 2), -(sy + cropH / 2));
-        cropCtx.restore();
-    } else {
-        cropCtx.drawImage(fullCanvas, sx, sy, cropW, cropH, 0, 0, cropW, cropH);
-    }
+        croppedCanvas = document.createElement('canvas');
+        croppedCanvas.width = cropW;
+        croppedCanvas.height = cropH;
+        const cropCtx = croppedCanvas.getContext('2d');
+        cropCtx.fillStyle = '#FFFFFF';
+        cropCtx.fillRect(0, 0, cropW, cropH);
 
-    const rotated180Canvas = document.createElement('canvas');
-    rotated180Canvas.width = cropW;
-    rotated180Canvas.height = cropH;
-    const rotCtx = rotated180Canvas.getContext('2d');
-    rotCtx.translate(cropW, cropH);
-    rotCtx.rotate(Math.PI);
-    rotCtx.drawImage(croppedCanvas, 0, 0);
-
-    const dispose = () => {
-        try { rgba.fill(0); } catch (_err) { /* ignore */ }
-        for (const c of [fullCanvas, croppedCanvas, rotated180Canvas]) {
-            try { c.width = 0; c.height = 0; } catch (_err) { /* ignore */ }
+        if (angleRad !== 0) {
+            cropCtx.save();
+            cropCtx.translate(cropW / 2, cropH / 2);
+            cropCtx.rotate(angleRad);
+            cropCtx.drawImage(fullCanvas, -(sx + cropW / 2), -(sy + cropH / 2));
+            cropCtx.restore();
+        } else {
+            cropCtx.drawImage(fullCanvas, sx, sy, cropW, cropH, 0, 0, cropW, cropH);
         }
-    };
 
-    return { croppedCanvas, rotated180Canvas, fullCanvas, dispose };
+        rotated180Canvas = document.createElement('canvas');
+        rotated180Canvas.width = cropW;
+        rotated180Canvas.height = cropH;
+        const rotCtx = rotated180Canvas.getContext('2d');
+        rotCtx.translate(cropW, cropH);
+        rotCtx.rotate(Math.PI);
+        rotCtx.drawImage(croppedCanvas, 0, 0);
+
+        const dispose = () => {
+            try { if (rgba && typeof rgba.fill === 'function') rgba.fill(0); } catch (_err) { /* ignore */ }
+            for (const c of [fullCanvas, croppedCanvas, rotated180Canvas]) {
+                try { if (c) { c.width = 0; c.height = 0; } } catch (_err) { /* ignore */ }
+            }
+        };
+
+        return { croppedCanvas, rotated180Canvas, fullCanvas, dispose };
+    } catch (err) {
+        try { rgbaCopy.fill(0); } catch (_e) { /* ignore */ }
+        try { if (rgba && typeof rgba.fill === 'function') rgba.fill(0); } catch (_e) { /* ignore */ }
+        for (const c of [fullCanvas, croppedCanvas, rotated180Canvas]) {
+            try { if (c) { c.width = 0; c.height = 0; } } catch (_e) { /* ignore */ }
+        }
+        throw err;
+    }
 }
 
 /**
@@ -393,7 +411,7 @@ export function mergeFlatbedFaceResults(...results) {
         return { ok: false, fields: {}, meta: { source: 'face' }, confidence: 0 };
     }
     const mergedFields = {};
-    let bestMeta = { source: 'face' };
+    const bestMeta = { source: 'face' };
     let maxConfidence = 0;
 
     for (const r of valid) {
@@ -401,7 +419,12 @@ export function mergeFlatbedFaceResults(...results) {
             maxConfidence = r.confidence;
         }
         if (r.meta && typeof r.meta === 'object') {
-            bestMeta = { ...r.meta, ...bestMeta };
+            for (const [mk, mv] of Object.entries(r.meta)) {
+                if (mv === null || mv === undefined || mv === '') continue;
+                if (bestMeta[mk] === null || bestMeta[mk] === undefined || bestMeta[mk] === '') {
+                    bestMeta[mk] = mv;
+                }
+            }
         }
         for (const [k, v] of Object.entries(r.fields)) {
             if (v === '' || v === null || v === undefined) continue;
@@ -503,17 +526,14 @@ export async function decodeM280FlatbedFrame(
                 const passFull = await readLicenceFace(fullEnhanced || baseCanvas, { psm: '3' });
                 let merged = mergeFlatbedFaceResults(passRight, passFull);
 
-                const hadPartialText = Boolean(
-                    merged.fields.first_name
-                    || merged.fields.last_name
-                    || merged.fields.date_of_birth
-                    || merged.fields.id_state
-                    || merged.fields.id_expiry
-                    || merged.fields.address_street
-                    || merged.fields.address_city
-                    || (passRight && passRight.reason === 'not-enough-identity')
-                    || (passFull && passFull.reason === 'not-enough-identity'),
+                const hasParsedFaceFields = (res) => Boolean(
+                    res
+                    && res.fields
+                    && Object.keys(res.fields).some(
+                        (k) => k !== 'id_type' && res.fields[k] !== '' && res.fields[k] !== null && res.fields[k] !== undefined,
+                    ),
                 );
+                const hadPartialText = hasParsedFaceFields(passRight) || hasParsedFaceFields(passFull);
 
                 // Targeted red-ink green-channel 2x pass on the upper-right header
                 // zone whenever id_number is missing after luma OCR (e.g. Illinois
@@ -777,10 +797,11 @@ export function createM280FlatbedScanner({
         capturing = true;
         emitState({ status: 'scanning' });
         const startedAt = Date.now();
+        let rawBuffer = null;
         try {
             const bytesPerPixel = imageInfo.rgbFormat === 0 ? 3 : 2;
             const totalBytes = M280_RAW_WIDTH * M280_RAW_HEIGHT * bytesPerPixel;
-            const rawBuffer = new Uint8Array(totalBytes);
+            rawBuffer = new Uint8Array(totalBytes);
 
             await ctrlOut(activeDevice, M280_COMMANDS.START_CAPTURE, 0, 0);
 
@@ -808,7 +829,6 @@ export function createM280FlatbedScanner({
             }
 
             const rgba = decodeM280PixelsToRgba(rawBuffer, M280_RAW_WIDTH, M280_RAW_HEIGHT, imageInfo.rgbFormat);
-            rawBuffer.fill(0);
             return {
                 ok: true,
                 rgba,
@@ -823,6 +843,10 @@ export function createM280FlatbedScanner({
             if (typeof onError === 'function') onError(msg);
             return { ok: false, error: msg };
         } finally {
+            if (rawBuffer) {
+                try { rawBuffer.fill(0); } catch (_err) { /* ignore */ }
+                rawBuffer = null;
+            }
             capturing = false;
             if (activeDevice) emitState({ status: 'connected' });
         }

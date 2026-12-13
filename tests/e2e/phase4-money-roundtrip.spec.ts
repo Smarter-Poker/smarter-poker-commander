@@ -70,7 +70,13 @@ async function installRoundTripFixtures(page: Page, baseURL: string | undefined,
     throw new Error('Playwright fixtures require loopback origin');
   }
 
-  await page.context().routeWebSocket('**/*', (ws) => ws.close());
+  await page.context().routeWebSocket('**/*', (ws) => {
+    if (ws.url().includes('/_next/')) {
+      ws.connectToServer();
+      return;
+    }
+    ws.close();
+  });
 
   await page.addInitScript((venueId) => {
     const now = Date.now();
@@ -150,7 +156,28 @@ async function installRoundTripFixtures(page: Page, baseURL: string | undefined,
       });
     }
 
-    if (path === '/members/search' || path === '/members') {
+    if (path === '/members/search') {
+      return route.fulfill({
+        json: {
+          success: true,
+          data: [
+            {
+              id: 'mem-1',
+              venue_id: VENUE_ID,
+              first_name: 'Jordan',
+              last_name: 'Ace',
+              member_number: 'MEM-4201',
+              phone: '555-0101',
+              comp_balance: state.memberBalance,
+              time_balance_minutes: 60,
+              membership_status: 'active',
+            },
+          ],
+        },
+      });
+    }
+
+    if (path === '/members') {
       return route.fulfill({
         json: {
           success: true,
@@ -501,6 +528,10 @@ async function installRoundTripFixtures(page: Page, baseURL: string | undefined,
       });
     }
 
+    if (path === '/high-hands/seated-players' && req.method() === 'GET') {
+      return route.fulfill({ json: { success: true, data: { players: [] } } });
+    }
+
     if (path === '/high-hands' && req.method() === 'POST') {
       const body = req.postDataJSON();
       const created = {
@@ -848,16 +879,16 @@ test.describe('Phase 4 Full Money Round-Trips', () => {
     await page.getByRole('button', { name: /Issue \$50 - Requires PIN/i }).click();
     await page.getByPlaceholder('Enter 4-Digit PIN').fill('1234');
     await page.getByRole('button', { name: 'Authorize', exact: true }).click();
-    await expect(page.getByText('Comp Issued')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText('Comp Issued').first()).toBeVisible({ timeout: 15000 });
     expect(state.memberBalance).toBe(100);
 
     // 2. Kiosk Redeem ($25 Food & Beverage voucher: $100 -> $75)
     await page.goto('/commander/kiosk', { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: 'Redeem Comps' }).click();
+    await page.getByRole('button', { name: /Redeem Points/i }).click();
     const panel = page.getByTestId('kiosk-comp-panel');
     await expect(panel).toBeVisible({ timeout: 30000 });
     await panel.getByLabel('Member QR Code Or Member Number').fill('MEM-4201');
-    await panel.getByRole('button', { name: 'Check Comp Balance' }).click();
+    await panel.getByRole('button', { name: 'Check Reward Balance' }).click();
     await expect(page.getByTestId('kiosk-comp-balance')).toHaveText('$100.00');
     await panel.getByRole('button', { name: /Food & Beverage/i }).click();
     await panel.getByRole('button', { name: '$25', exact: true }).click();
@@ -891,13 +922,19 @@ test.describe('Phase 4 Full Money Round-Trips', () => {
     await page.getByRole('button', { name: 'Comp Log', exact: true }).click();
     await expect(page.getByText(/Kiosk Redemption \(KV-99-RD001\)/)).toBeVisible({ timeout: 15000 });
     await page.getByRole('button', { name: 'Void', exact: true }).first().click();
-    await page.getByPlaceholder('Enter 4-Digit PIN').fill('1234');
-    await page.getByRole('button', { name: 'Void', exact: true }).last().click();
+    const voidPinDialog = page.getByRole('dialog');
+    await voidPinDialog.getByPlaceholder('Enter 4-Digit PIN').fill('1234');
+    await voidPinDialog.getByRole('button', { name: 'Void', exact: true }).click();
     await expect(page.getByText('VOIDED', { exact: true }).first()).toBeVisible({ timeout: 15000 });
     expect(state.memberBalance).toBe(100);
 
     // 5. Close-Day Tie-Out renders Comps Awarded ($50) + Cage Tied Out ($0 variance)
     await page.goto('/commander/close-day', { waitUntil: 'domcontentloaded' });
+    const pinGateInput = page.locator('.cmd-pin-gate-input');
+    await expect(pinGateInput).toBeVisible({ timeout: 15000 });
+    await pinGateInput.fill('1234');
+    await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+    await page.getByRole('button', { name: /Next: Z-Report & Reconciliation/i }).click({ timeout: 30000 });
     const tieOut = page.getByTestId('close-day-promotions-tie-out');
     await expect(tieOut).toBeVisible({ timeout: 30000 });
     await expect(tieOut).toContainText('Cage Tied Out');
@@ -911,9 +948,9 @@ test.describe('Phase 4 Full Money Round-Trips', () => {
 
     // 1. Record High Hand ($2,500 -> W-2G reportable)
     await page.goto('/commander/high-hands', { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: /Record High Hand/i }).first().click();
+    await page.getByRole('button', { name: /Record Hand/i }).first().click({ timeout: 30000 });
     await page.getByPlaceholder('Player Name').fill('Claire Aces');
-    await page.getByPlaceholder('Table').fill('4');
+    await page.getByPlaceholder('Table', { exact: true }).fill('4');
     await page.getByPlaceholder('0.00').fill('2500');
     await page.getByRole('button', { name: /Four Of A Kind/i }).click();
     await page.getByPlaceholder('E.g., Aces Full Of Kings, Quad Jacks').fill('Quad Aces');

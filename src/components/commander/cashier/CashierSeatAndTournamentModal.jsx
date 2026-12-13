@@ -231,13 +231,18 @@ export default function CashierSeatAndTournamentModal({
         return;
       }
       const d = apiData(json);
-      const seatText = d.table_number && d.seat_number
-        ? ` (Table ${d.table_number} Seat ${d.seat_number})`
-        : '';
-      const text = `Registered ${playerDisplayName} In ${tournament.name || 'Tournament'}${seatText}`;
+      const tName = tournament.name || 'Tournament';
+      const assignedTable = d?.seat_assignment?.table_number ?? d?.entry?.table_number ?? d?.table_number;
+      const assignedSeat = d?.seat_assignment?.seat_number ?? d?.entry?.seat_number ?? d?.seat_number;
+      const text = assignedTable && assignedSeat
+        ? `Registered For ${tName} - Table ${assignedTable}, Seat ${assignedSeat} (Sent To Table Tablet For Dealer Verification)`
+        : d?.is_alternate
+          ? `Registered ${playerDisplayName} For ${tName} (Added To Alternates List)`
+          : `Registered ${playerDisplayName} For ${tName}`;
       setSuccessMsg(text);
       onNotify?.({ type: 'success', text });
       broadcastChange('tournaments');
+      broadcastChange('tables');
       broadcastChange('members');
       setTimeout(() => onClose?.(), 1000);
     } catch {

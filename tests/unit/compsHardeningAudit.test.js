@@ -1559,7 +1559,13 @@ describe('8. Member Scan, Kiosk Panel, Comp Rates Editor & balances.js Hardening
     expect(kioskSrc).toContain('skip_print_queue: localSilentPrint');
     expect(kioskSrc).toContain('data-testid="kiosk-print-queue-warning"');
 
-    const compsSrc = readSrc('pages/commander/comps.js');
+    const compsSrc = [
+      'pages/commander/comps.js',
+      'src/components/commander/comps/tabs/compsShared.js',
+      'src/components/commander/comps/tabs/CompsDashboardTab.jsx',
+      'src/components/commander/comps/tabs/CompsRatesTab.jsx',
+      'src/components/commander/comps/tabs/CompsModals.jsx',
+    ].map(readSrc).join('\n');
     expect(compsSrc).toContain('extra_happy_hour_windows');
     expect(compsSrc).toContain('existingWindows.slice(1)');
     expect(compsSrc).toContain('data-testid="extra-happy-hour-windows-badge"');

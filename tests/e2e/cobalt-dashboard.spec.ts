@@ -330,7 +330,8 @@ for (const width of [320, 375, 393, 430, 1440]) {
     for (const label of ['Seated Players: 7', 'Waitlist Depth: 3', 'Active Floor Calls: 0', 'Active Tournaments: 2', 'Daily Cage Net: $1,250']) {
       await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
     }
-    await expect(page.getByText('Hard Stop 2:00 AM', { exact: true })).toBeVisible();
+    // Clubs/casinos/home games do not display Hard Stop (Charity accounts only).
+    await expect(page.getByText('Hard Stop 2:00 AM', { exact: true })).toHaveCount(0);
 
     for (const card of EXPECTED_CARDS) {
       const cardSection = page.locator(`[data-room-card="${card.id}"]`);
@@ -896,8 +897,13 @@ test('a failed composition keeps the real venue heading and usable neutral desk 
   )).toBe(true);
 });
 
-test('switching venues updates tier locks and hides the prior room closing time even when settings fail', async ({ page, dashboard }) => {
+test('switching venues updates tier locks and hides the prior charity room closing time even when settings fail', async ({ page, dashboard }) => {
   await dashboard.open();
+  // Enterprise/club tier does not show Hard Stop; switch to charity to verify it renders and then clears on venue switch.
+  await page.evaluate(() => {
+    localStorage.setItem('commander_subscription', JSON.stringify({ venue_id: 990001, tier: 'charity', status: 'active' }));
+    window.dispatchEvent(new Event('commander:staff-session-refreshed'));
+  });
   await expect(page.getByText('Hard Stop 2:00 AM', { exact: true })).toBeVisible();
   await roomTrigger(page, 'Reports & System').click();
   const dialog = roomDialog(page, 'Reports & System');
@@ -1929,7 +1935,7 @@ test.describe('shared Smarter.Poker header', () => {
         await drawer.locator('.cmd-menu-close, .standalone-approved-menu__close').click();
         await expect(drawer).toBeHidden();
       }
-      for (const path of ['/commander/kiosk?lock=1', '/commander/check-in/example', '/commander/waitlist/status/example', '/commander/tournaments/example/public']) {
+      for (const path of ['/commander/check-in/example', '/commander/waitlist/status/example', '/commander/tournaments/example/public']) {
         await page.goto(path, { waitUntil: 'domcontentloaded' });
         await expect(header).toHaveCount(1);
         await expect(header).toHaveAttribute('data-public-commander-header', '');
@@ -1939,6 +1945,7 @@ test.describe('shared Smarter.Poker header', () => {
       }
     }
     for (const path of [
+      '/commander/kiosk?lock=1',
       '/commander/displays/cashier-customer?venue_id=990001',
       '/commander/displays/tables?preview=1',
       '/commander/tournaments/example/clock-display?preview=1',
