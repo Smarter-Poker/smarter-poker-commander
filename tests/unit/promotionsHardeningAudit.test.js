@@ -420,8 +420,8 @@ describe('4. Self-exclusion and ban gate hardening', () => {
     const now = Date.now();
     const start = new Date(now - 3 * 3600000).toISOString();
     const end = new Date(now - 60000).toISOString();
-    const startKey = businessDateKey(new Date(now - 3 * 3600000), 'America/Chicago', 0);
-    const todayKey = businessDateKey(new Date(), 'America/Chicago', 0);
+    const startKey = businessDateKey(new Date(now - 24 * 3600000), 'America/Chicago', 0);
+    const todayKey = businessDateKey(new Date(now), 'America/Chicago', 0);
 
     seed({
       commander_promotions: [{
