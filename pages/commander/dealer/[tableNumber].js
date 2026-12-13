@@ -2533,8 +2533,9 @@ export default function DealerTablet() {
   };
 
   const verifyUnlockPin = async () => {
-    if (!unlockPin || unlockPin.length < 4 || unlockPin.length > 6) {
-      setUnlockPinError('Enter 4-6 Digit Staff PIN');
+    const cleanPin = String(unlockPin || '').replace(/\D/g, '');
+    if (cleanPin.length !== 4) {
+      setUnlockPinError('Enter A 4-Digit Staff PIN');
       return;
     }
     const vid = resolveVenueId();
@@ -2554,7 +2555,7 @@ export default function DealerTablet() {
         headers,
         body: JSON.stringify({
           venue_id: vid,
-          pin_code: unlockPin,
+          pin_code: cleanPin,
           purpose: 'override',
         }),
       });
@@ -3178,12 +3179,12 @@ export default function DealerTablet() {
                 ? 'Staff PIN Required'
                 : 'Screen Locked';
           const pinSub = effectivePurpose === 'pair'
-            ? 'Enter Staff 4-6 Digit PIN To Pair With This Table'
+            ? 'Enter Staff 4-Digit PIN To Pair With This Table'
             : effectivePurpose === 'audit'
-              ? 'Enter Staff 4-6 Digit PIN To View Table Audit Log'
+              ? 'Enter Staff 4-Digit PIN To View Table Audit Log'
               : effectivePurpose === 'staff_action'
-                ? `Enter Staff 4-6 Digit PIN For ${dealerPinActionLabel || 'Staff Action'}`
-                : 'Enter Staff 4-6 Digit PIN To Unlock';
+                ? `Enter Staff 4-Digit PIN For ${dealerPinActionLabel || 'Staff Action'}`
+                : 'Enter Staff 4-Digit PIN To Unlock';
           const pinSubmitLabel = effectivePurpose === 'pair'
             ? 'Verify PIN & Pair Tablet'
             : effectivePurpose === 'audit'
@@ -3194,13 +3195,13 @@ export default function DealerTablet() {
           return (
           <div role="dialog" aria-modal="true" aria-label={`${pinHeading} - Enter Staff PIN`} data-testid="dealer-pin-modal" style={{ zIndex: 100010 }} className="fixed inset-0 z-[100010] bg-black/90 flex items-center justify-center p-5"
             onKeyDown={(e) => {
-              if (/^[0-9]$/.test(e.key) && unlockPin.length < 6 && !unlockPinBusy) {
+              if (/^[0-9]$/.test(e.key) && unlockPin.length < 4 && !unlockPinBusy) {
                 setUnlockPin((v) => v + e.key);
                 setUnlockPinError('');
               } else if (e.key === 'Backspace' && !unlockPinBusy) {
                 setUnlockPin((v) => v.slice(0, -1));
                 setUnlockPinError('');
-              } else if (e.key === 'Enter' && unlockPin.length >= 4 && unlockPin.length <= 6 && !unlockPinBusy) {
+              } else if (e.key === 'Enter' && unlockPin.length === 4 && !unlockPinBusy) {
                 verifyUnlockPin();
               }
             }}
@@ -3213,15 +3214,13 @@ export default function DealerTablet() {
               </div>
 
               <div className="flex justify-center gap-2" aria-label="PIN Progress">
-                {[0, 1, 2, 3, 4, 5].map((i) => (
+                {[0, 1, 2, 3].map((i) => (
                   <div
                     key={i}
-                    className={`w-9 h-11 rounded-xl border-2 flex items-center justify-center ${
+                    className={`w-10 h-12 rounded-xl border-2 flex items-center justify-center ${
                       unlockPin.length > i
                         ? 'bg-[#0C55C0] border-[#1054AE]'
-                        : i < 4
-                          ? 'bg-[#040D18] border-[#445E77]'
-                          : 'bg-[#040D18] border-[#445E77]/50'
+                        : 'bg-[#040D18] border-[#445E77]'
                     }`}
                   >
                     {unlockPin.length > i && <div className="w-2.5 h-2.5 rounded-full bg-white" />}
@@ -3240,7 +3239,7 @@ export default function DealerTablet() {
                     key={d}
                     type="button"
                     disabled={unlockPinBusy}
-                    onClick={() => { if (unlockPin.length < 6) { setUnlockPin((v) => v + d); setUnlockPinError(''); } }}
+                    onClick={() => { if (unlockPin.length < 4) { setUnlockPin((v) => v + d); setUnlockPinError(''); } }}
                     style={{ minHeight: 48 }}
                     className="py-3 rounded-xl border border-[#445E77] text-white text-xl font-bold"
                   >
@@ -3261,7 +3260,7 @@ export default function DealerTablet() {
                   variant="secondary"
                   type="button"
                   disabled={unlockPinBusy}
-                  onClick={() => { if (unlockPin.length < 6) { setUnlockPin((v) => v + '0'); setUnlockPinError(''); } }}
+                  onClick={() => { if (unlockPin.length < 4) { setUnlockPin((v) => v + '0'); setUnlockPinError(''); } }}
                   style={{ minHeight: 48 }}
                   className="py-3 rounded-xl border border-[#445E77] text-white text-xl font-bold"
                 >
@@ -3301,7 +3300,7 @@ export default function DealerTablet() {
                   variant="primary"
                   type="button"
                   onClick={verifyUnlockPin}
-                  disabled={unlockPinBusy || unlockPin.length < 4 || unlockPin.length > 6}
+                  disabled={unlockPinBusy || unlockPin.length !== 4}
                   style={{ minHeight: 48 }}
                   className={`${!screenLocked ? 'flex-1' : 'w-full'} py-3 rounded-xl text-white text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-1.5`}
                 >

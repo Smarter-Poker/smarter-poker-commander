@@ -1,10 +1,10 @@
 /**
  * Unified Touch & Keyboard Staff PIN Verification Modal
  *
- * Uses SatinDialog (`id="staff-pin-verify"`) with a touch-friendly 0-9 keypad
- * and hardware keyboard listener (0-9, Backspace, Delete, Enter; Escape is
- * handled by SatinDialog) so iPad/touch terminals never trigger the soft
- * keyboard while desktop staff can type directly.
+ * Uses SatinDialog (`id="staff-pin-verify"`) with a strictly 4-digit
+ * touch-friendly 0-9 keypad and hardware keyboard listener (0-9, Backspace,
+ * Delete, Enter; Escape is handled by SatinDialog) so iPad/touch terminals
+ * never trigger the soft keyboard while desktop staff can type directly.
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Delete, Loader2, Lock, RotateCcw, Shield, X } from 'lucide-react';
@@ -15,7 +15,7 @@ import { hasRole } from '../../../lib/commander/roleGuard';
 import { cacheVerifiedStaffPin } from '../../../lib/commander/staffPinCache';
 import { STAFF_PIN_ENTRY_MAX } from '../../../lib/commander/staffPinRules';
 
-const STAFF_PIN_ENTRY_MIN = 4;
+const STAFF_PIN_LENGTH = STAFF_PIN_ENTRY_MAX;
 
 function extractErr(json, fallback) {
   return extractErrorMessage(json, fallback);
@@ -30,14 +30,11 @@ export default function StaffPinModal({
   onVerified,
   venueId,
   title = 'Verify Staff PIN',
-  subtitle = '',
+  subtitle = 'Enter 4-Digit PIN',
   requiredRoles = null,
   roleErrorMessage = 'Insufficient Role Permissions',
   purpose = '',
-  pinLength = null,
-  minPinLength = STAFF_PIN_ENTRY_MIN,
-  maxPinLength = STAFF_PIN_ENTRY_MAX,
-  autoSubmit = undefined,
+  autoSubmit = false,
   cachePin = false,
   closeOnVerified = true,
   confirmLabel = 'Confirm PIN',
@@ -45,27 +42,14 @@ export default function StaffPinModal({
   className = '',
   sheetClassName = '',
 }) {
-  const hasFixedLength = pinLength !== null && pinLength !== undefined;
-  const fixedLength = hasFixedLength
-    ? Math.max(4, Math.min(8, Number(pinLength) || STAFF_PIN_ENTRY_MIN))
-    : null;
-  const effectiveMin = hasFixedLength
-    ? fixedLength
-    : Math.max(4, Math.min(8, Number(minPinLength) || STAFF_PIN_ENTRY_MIN));
-  const effectiveMax = hasFixedLength
-    ? fixedLength
-    : Math.max(effectiveMin, Math.min(8, Number(maxPinLength) || STAFF_PIN_ENTRY_MAX));
-  const isVariableLength = effectiveMax > effectiveMin;
-  const effectiveAutoSubmit = autoSubmit === undefined
-    ? !isVariableLength
-    : Boolean(autoSubmit);
-  const showConfirmButton = isVariableLength || !effectiveAutoSubmit;
+  const effectiveAutoSubmit = Boolean(autoSubmit);
+  const showConfirmButton = !effectiveAutoSubmit;
   const closeHandler = onClose || onDismiss;
 
   const [digits, setDigits] = useState('');
   const [error, setError] = useState('');
   const [verifying, setVerifying] = useState(false);
-  const [serverErrorRetryable, setServerErrorRetryable] = useState(false);
+  const [retryableError, setRetryableError] = useState(false);
 
   const digitsRef = useRef('');
   const verifyingRef = useRef(false);
@@ -85,7 +69,7 @@ export default function StaffPinModal({
       setDigits('');
       setError('');
       setVerifying(false);
-      setServerErrorRetryable(false);
+      setRetryableError(false);
       digitsRef.current = '';
       verifyingRef.current = false;
     }
@@ -95,7 +79,7 @@ export default function StaffPinModal({
     if (verifyingRef.current) return;
     setDigits('');
     setError('');
-    setServerErrorRetryable(false);
+    setRetryableError(false);
     digitsRef.current = '';
     closeHandler?.();
   }, [closeHandler]);
@@ -103,12 +87,8 @@ export default function StaffPinModal({
   const submitPin = useCallback(async (candidateDigits) => {
     if (verifyingRef.current) return;
     const clean = String(candidateDigits ?? digitsRef.current).replace(/\D/g, '');
-    if (clean.length < effectiveMin || clean.length > effectiveMax) {
-      setError(
-        effectiveMin === effectiveMax
-          ? `Enter A ${effectiveMin}-Digit Staff PIN`
-          : `Enter A ${effectiveMin} To ${effectiveMax} Digit Staff PIN`,
-      );
+    if (clean.length !== STAFF_PIN_LENGTH) {
+      setError('Enter A 4-Digit Staff PIN');
       return;
     }
     if (venueId === null || venueId === undefined || String(venueId).trim() === '') {
@@ -119,7 +99,7 @@ export default function StaffPinModal({
     verifyingRef.current = true;
     setVerifying(true);
     setError('');
-    setServerErrorRetryable(false);
+    setRetryableError(false);
 
     try {
       let res;
@@ -136,7 +116,7 @@ export default function StaffPinModal({
       } catch {
         if (!isMountedRef.current) return;
         setError('Server Error Checking PIN. Try Again.');
-        setServerErrorRetryable(true);
+        setRetryableError(true);
         return;
       }
 
@@ -144,7 +124,7 @@ export default function StaffPinModal({
 
       if (res.status >= 500) {
         setError('Server Error Checking PIN. Try Again.');
-        setServerErrorRetryable(true);
+        setRetryableError(true);
         return;
       }
 
@@ -153,8 +133,7 @@ export default function StaffPinModal({
 
       if (res.status === 429) {
         setError(extractErr(json, 'Too Many Failed PIN Attempts. Please Wait And Try Again.'));
-        setDigits('');
-        digitsRef.current = '';
+        setRetryableError(true);
         return;
       }
 
@@ -220,8 +199,6 @@ export default function StaffPinModal({
       }
     }
   }, [
-    effectiveMin,
-    effectiveMax,
     venueId,
     purpose,
     requiredRoles,
@@ -235,19 +212,19 @@ export default function StaffPinModal({
   const appendDigit = useCallback((digit) => {
     if (verifyingRef.current) return;
     const current = digitsRef.current;
-    const base = serverErrorRetryable && current.length >= effectiveMax ? '' : current;
-    if (base.length >= effectiveMax) return;
+    const base = retryableError && current.length >= STAFF_PIN_LENGTH ? '' : current;
+    if (base.length >= STAFF_PIN_LENGTH) return;
 
     const next = base + digit;
     digitsRef.current = next;
     setDigits(next);
     setError('');
-    setServerErrorRetryable(false);
+    setRetryableError(false);
 
-    if (effectiveAutoSubmit && next.length === effectiveMax) {
+    if (effectiveAutoSubmit && next.length === STAFF_PIN_LENGTH) {
       submitPin(next);
     }
-  }, [effectiveAutoSubmit, effectiveMax, serverErrorRetryable, submitPin]);
+  }, [effectiveAutoSubmit, retryableError, submitPin]);
 
   const deleteLastDigit = useCallback(() => {
     if (verifyingRef.current) return;
@@ -255,7 +232,7 @@ export default function StaffPinModal({
     digitsRef.current = next;
     setDigits(next);
     setError('');
-    setServerErrorRetryable(false);
+    setRetryableError(false);
   }, []);
 
   const clearDigits = useCallback(() => {
@@ -263,7 +240,7 @@ export default function StaffPinModal({
     digitsRef.current = '';
     setDigits('');
     setError('');
-    setServerErrorRetryable(false);
+    setRetryableError(false);
   }, []);
 
   useEffect(() => {
@@ -295,7 +272,7 @@ export default function StaffPinModal({
         if (activeTag === 'BUTTON' || activeTag === 'A') {
           return;
         }
-        if (digitsRef.current.length >= effectiveMin && digitsRef.current.length <= effectiveMax) {
+        if (digitsRef.current.length === STAFF_PIN_LENGTH) {
           e.preventDefault();
           submitPin(digitsRef.current);
         }
@@ -306,10 +283,11 @@ export default function StaffPinModal({
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, effectiveMin, effectiveMax, appendDigit, deleteLastDigit, clearDigits, submitPin]);
+  }, [open, appendDigit, deleteLastDigit, clearDigits, submitPin]);
 
-  const dots = Array.from({ length: effectiveMax }, (_, idx) => idx);
-  const canSubmit = digits.length >= effectiveMin && digits.length <= effectiveMax;
+  const dots = [0, 1, 2, 3];
+  const canSubmit = digits.length === STAFF_PIN_LENGTH;
+  const displaySubtitle = subtitle || 'Enter 4-Digit PIN';
 
   return (
     <SatinDialog
@@ -330,9 +308,7 @@ export default function StaffPinModal({
             <h3 className="text-base font-bold text-white truncate">
               {title || 'Verify Staff PIN'}
             </h3>
-            {subtitle ? (
-              <p className="text-xs text-[#BDD0E2] truncate">{subtitle}</p>
-            ) : null}
+            <p className="text-xs text-[#BDD0E2] truncate">{displaySubtitle}</p>
           </div>
         </div>
         <SatinButton
@@ -352,24 +328,17 @@ export default function StaffPinModal({
           className="flex items-center justify-center gap-3 py-2"
           role="status"
           aria-live="polite"
-          aria-label={
-            isVariableLength
-              ? `${digits.length} Of ${effectiveMin} To ${effectiveMax} Digits Entered`
-              : `${digits.length} Of ${effectiveMax} Digits Entered`
-          }
+          aria-label={`${digits.length} Of ${STAFF_PIN_LENGTH} Digits Entered`}
         >
           {dots.map((idx) => {
             const filled = idx < digits.length;
-            const isOptionalDot = idx >= effectiveMin;
             return (
               <span
                 key={idx}
                 className={`w-4 h-4 rounded-full border-2 transition-colors ${
                   filled
                     ? 'bg-[#1054AE] border-[#F2F7FF]'
-                    : isOptionalDot
-                      ? 'border-[#5A7590]/45 border-dashed'
-                      : 'border-[#5A7590]'
+                    : 'border-[#5A7590]'
                 }`}
               />
             );
@@ -382,7 +351,7 @@ export default function StaffPinModal({
             className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2.5 text-center space-y-2"
           >
             <p className="text-xs font-semibold text-[#FCA5A5]">{error}</p>
-            {serverErrorRetryable && canSubmit && !verifying ? (
+            {retryableError && canSubmit && !verifying ? (
               <SatinButton
                 variant="primary"
                 size="sm"

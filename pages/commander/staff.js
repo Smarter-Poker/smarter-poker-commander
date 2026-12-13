@@ -31,6 +31,7 @@ import {
   ChevronDown,
   ChevronUp,
   RotateCcw,
+  RefreshCw,
   Clock,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -48,6 +49,11 @@ import PinLockoutBanner from '../../src/components/commander/staff/PinLockoutBan
 import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 import { DEFAULT_PERMISSIONS } from '../../src/lib/commander/roleAccess';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../src/lib/commander/apiShape';
+import {
+  isEnterableStaffPin,
+  validateNewStaffPin,
+  STAFF_PIN_ENTRY_MAX,
+} from '../../src/lib/commander/staffPinRules';
 
 const ID_TYPES = [
   { value: 'drivers_license', label: "Driver's License" },
@@ -142,6 +148,8 @@ export default function CommanderStaffPage() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingStaff, setEditingStaff] = useState(null);
   const [resetPinStaff, setResetPinStaff] = useState(null);
+  const [rotateQrStaff, setRotateQrStaff] = useState(null);
+  const [showChangeOwnPinModal, setShowChangeOwnPinModal] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [linkCodeData, setLinkCodeData] = useState(null);
   const [linkCodeLoading, setLinkCodeLoading] = useState(null);
@@ -378,6 +386,72 @@ export default function CommanderStaffPage() {
     }
   }
 
+  async function handleRotateBadgeQr(staffId) {
+    setError('');
+    try {
+      const res = await commanderFetch(`/api/commander/staff/${staffId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'rotate_badge_qr' }),
+      });
+      const data = await readJson(res);
+      if (res.ok && data?.success) {
+        const payload = apiData(data);
+        const updated = payload.staff || null;
+        const nextQr = payload.qr_code || updated?.qr_code || '';
+        setStaffList((prev) => prev.map((row) => (
+          String(row.id) === String(staffId)
+            ? { ...row, ...(updated || {}), ...(nextQr ? { qr_code: nextQr } : {}) }
+            : row
+        )));
+        setEditingStaff((prev) => (
+          prev && String(prev.id) === String(staffId)
+            ? { ...prev, ...(updated || {}), ...(nextQr ? { qr_code: nextQr } : {}) }
+            : prev
+        ));
+        fetchStaff();
+        broadcastChange('staff');
+        setRotateQrStaff(null);
+        setToast({ type: 'success', text: 'Staff Badge QR Rotated' });
+        return { success: true, qr_code: nextQr };
+      }
+      return { success: false, error: extractApiError(data, `Failed To Rotate Badge QR (${res.status})`) };
+    } catch (err) {
+      console.warn('Failed to rotate badge QR:', err);
+      return { success: false, error: 'Network Error. Please Try Again.' };
+    }
+  }
+
+  async function handleChangeOwnPin(currentPin, newPin) {
+    setError('');
+    try {
+      const res = await commanderFetch('/api/commander/staff/change-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ current_pin: currentPin, new_pin: newPin }),
+      });
+      const data = await readJson(res);
+      if (res.ok && data?.success) {
+        const payload = apiData(data);
+        const freshStaff = payload.staff;
+        if (freshStaff && typeof freshStaff === 'object' && freshStaff.sig) {
+          try {
+            window.localStorage.setItem('commander_staff', JSON.stringify(freshStaff));
+          } catch { /* storage unavailable */ }
+          setCurrentStaff(freshStaff);
+        }
+        setShowChangeOwnPinModal(false);
+        broadcastChange('staff');
+        setToast({ type: 'success', text: 'Your PIN Has Been Updated' });
+        return { success: true };
+      }
+      return { success: false, error: extractApiError(data, `Failed To Change PIN (${res.status})`) };
+    } catch (err) {
+      console.warn('Failed to change own PIN:', err);
+      return { success: false, error: 'Network Error. Please Try Again.' };
+    }
+  }
+
   async function handleReactivateStaff(staffMember) {
     setError('');
     try {
@@ -529,16 +603,27 @@ export default function CommanderStaffPage() {
           status={venue?.name}
           className="max-w-4xl mx-auto px-4 py-1.5"
         >
-          {canManageStaff && (
-            <button
-              type="button"
-              onClick={() => setShowAddModal(true)}
-              className="flex items-center gap-2 px-4 py-2 cmd-btn cmd-btn-primary ml-auto"
+          <div className="flex items-center gap-2 ml-auto">
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowChangeOwnPinModal(true)}
+              className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold"
             >
-              <Plus className="w-4 h-4" />
-              Add Staff
-            </button>
-          )}
+              <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+              Change My PIN
+            </SatinButton>
+            {canManageStaff && (
+              <button
+                type="button"
+                onClick={() => setShowAddModal(true)}
+                className="flex items-center gap-2 px-4 py-2 cmd-btn cmd-btn-primary"
+              >
+                <Plus className="w-4 h-4" />
+                Add Staff
+              </button>
+            )}
+          </div>
         </PageBar>
 
         <main className="max-w-4xl mx-auto px-4 py-6 space-y-4">
@@ -781,6 +866,19 @@ export default function CommanderStaffPage() {
                               </button>
                             )}
 
+                            {/* Rotate Badge QR (Manager-Only) */}
+                            {!isInactive && (staff.role !== 'owner' || currentStaff?.role === 'owner') && (
+                              <button
+                                type="button"
+                                onClick={() => setRotateQrStaff(staff)}
+                                className="p-2.5 text-[#F2F7FF] hover:bg-[#1054AE]/15 rounded-lg transition-colors"
+                                title="Rotate Badge QR"
+                                aria-label="Rotate Badge QR"
+                              >
+                                <RefreshCw className="w-4 h-4" />
+                              </button>
+                            )}
+
                             {/* Dedicated Reset PIN */}
                             {!isInactive && (
                               <button
@@ -868,6 +966,7 @@ export default function CommanderStaffPage() {
             setEditingStaff(null);
           }}
           onPrintQR={printQRBadge}
+          onRotateQR={(member) => setRotateQrStaff(member)}
           onSubmit={async (data) => {
             if (editingStaff) {
               return handleUpdateStaff(editingStaff.id, data);
@@ -883,6 +982,23 @@ export default function CommanderStaffPage() {
           staff={resetPinStaff}
           onClose={() => setResetPinStaff(null)}
           onSubmit={(newPin) => handleResetPin(resetPinStaff.id, newPin)}
+        />
+      )}
+
+      {/* Rotate Badge QR Confirmation Modal */}
+      {rotateQrStaff && (
+        <RotateBadgeQrModal
+          staff={rotateQrStaff}
+          onClose={() => setRotateQrStaff(null)}
+          onConfirm={() => handleRotateBadgeQr(rotateQrStaff.id)}
+        />
+      )}
+
+      {/* Self-Service Change My PIN Modal */}
+      {showChangeOwnPinModal && (
+        <ChangeOwnPinModal
+          onClose={() => setShowChangeOwnPinModal(false)}
+          onSubmit={(currentPin, newPin) => handleChangeOwnPin(currentPin, newPin)}
         />
       )}
 
@@ -928,8 +1044,9 @@ function ResetPinModal({ staff, onClose, onSubmit }) {
     e.preventDefault();
     if (submitting) return;
     setError('');
-    if (!/^\d{4}$/.test(newPin)) {
-      setError('PIN Must Be Exactly 4 Digits');
+    const pinCheck = validateNewStaffPin(newPin);
+    if (!pinCheck.ok) {
+      setError(pinCheck.error);
       return;
     }
     if (newPin !== confirmPin) {
@@ -996,11 +1113,14 @@ function ResetPinModal({ staff, onClose, onSubmit }) {
             value={newPin}
             onChange={(e) => { setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4)); setError(''); }}
             placeholder="Enter 4-Digit PIN"
-            maxLength={4}
+            maxLength={STAFF_PIN_ENTRY_MAX}
             autoFocus
             required
             className="w-full h-12 px-3 cmd-input text-center text-2xl tracking-[0.5em] font-mono placeholder:text-base placeholder:tracking-normal"
           />
+          <p className="text-xs text-[#9FB3C8] mt-1">
+            4 Digits Only. Avoid Repeated Or Sequential Digits Like 0000 Or 1234.
+          </p>
         </div>
 
         <div>
@@ -1032,7 +1152,7 @@ function ResetPinModal({ staff, onClose, onSubmit }) {
   );
 }
 
-function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) {
+function StaffModal({ staff, onClose, onPrintQR, onRotateQR, onSubmit, viewerRole = null }) {
   // Only an owner may create or promote an owner (the server refuses it too);
   // a manager no longer sees the Owner choice (D-14). An existing owner being
   // viewed keeps the choice so the current role still shows.
@@ -1086,15 +1206,19 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
       return;
     }
 
-    // Add requires 4-digit PIN; Edit only validates PIN if manager opted to enter a new PIN
+    // Add requires strong 4-digit PIN; Edit only validates PIN if manager opted to enter a new PIN
     if (!isEditing) {
-      if (!/^\d{4}$/.test(pinCode)) {
-        setError('A 4-Digit PIN Is Required For New Employees');
+      const pinCheck = validateNewStaffPin(pinCode);
+      if (!pinCheck.ok) {
+        setError(pinCheck.code === 'INVALID_FORMAT' ? 'A 4-Digit PIN Is Required For New Employees' : pinCheck.error);
         return;
       }
-    } else if (pinCode.length > 0 && !/^\d{4}$/.test(pinCode)) {
-      setError('New PIN Must Be Exactly 4 Digits');
-      return;
+    } else if (showPinReset && pinCode.length > 0) {
+      const pinCheck = validateNewStaffPin(pinCode);
+      if (!pinCheck.ok) {
+        setError(pinCheck.code === 'INVALID_FORMAT' ? 'New PIN Must Be Exactly 4 Digits' : pinCheck.error);
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -1268,14 +1392,26 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
                   <p className="text-sm text-white font-mono truncate">{staff.qr_code}</p>
                 </div>
               </div>
-              <SatinButton
-                variant="secondary"
-                size="sm"
-                onClick={() => onPrintQR?.(staff)}
-                className="px-3 py-1.5 text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1 flex-shrink-0"
-              >
-                <Printer className="w-3.5 h-3.5" /> Reprint
-              </SatinButton>
+              <div className="flex items-center gap-1.5 flex-shrink-0">
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => onPrintQR?.(staff)}
+                  className="px-3 py-1.5 text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1"
+                >
+                  <Printer className="w-3.5 h-3.5" /> Reprint
+                </SatinButton>
+                {staff?.is_active !== false && (staff?.role !== 'owner' || viewerRole === 'owner') && (
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => onRotateQR?.(staff)}
+                    className="px-3 py-1.5 text-xs font-semibold text-[#F2F7FF] inline-flex items-center gap-1"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" /> Rotate Badge QR
+                  </SatinButton>
+                )}
+              </div>
             </div>
           )}
 
@@ -1397,7 +1533,7 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
                   value={pinCode}
                   onChange={(e) => { setPinCode(e.target.value.replace(/\D/g, '').slice(0, 4)); setError(''); }}
                   placeholder={isEditing ? 'Leave Blank To Keep Current PIN' : 'Enter 4-Digit PIN'}
-                  maxLength={4}
+                  maxLength={STAFF_PIN_ENTRY_MAX}
                   required={!isEditing}
                   className="w-full h-12 px-3 cmd-input text-center text-2xl tracking-[0.5em] font-mono placeholder:text-base placeholder:tracking-normal"
                 />
@@ -1406,6 +1542,9 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
                     Enter {4 - pinCode.length} More Digit{4 - pinCode.length > 1 ? 's' : ''}
                   </p>
                 )}
+                <p className="text-xs text-[#9FB3C8]">
+                  4 Digits Only. Avoid Repeated Or Sequential Digits Like 0000 Or 1234.
+                </p>
               </>
             )}
 
@@ -1460,6 +1599,230 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) 
             </SatinButton>
           </div>
         </form>
+    </SatinDialog>
+  );
+}
+
+function RotateBadgeQrModal({ staff, onClose, onConfirm }) {
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  async function handleConfirm() {
+    if (submitting) return;
+    setError('');
+    setSubmitting(true);
+    try {
+      const result = await onConfirm();
+      if (result && !result.success) {
+        setError(result.error || 'Failed To Rotate Badge QR');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const staffName = staff.profiles?.display_name || staff.display_name || 'Staff Member';
+
+  return (
+    <SatinDialog
+      id="staff-rotate-badge-qr"
+      open
+      onDismiss={() => { if (!submitting) onClose(); }}
+      disableEscape={submitting}
+      labelledBy="rotate-badge-qr-title"
+      sheetClassName="cmd-corner-lights w-full max-w-sm p-0"
+    >
+      <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
+        <h2 id="rotate-badge-qr-title" className="text-lg font-semibold text-white flex items-center gap-2">
+          <RefreshCw className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
+          Rotate Badge QR
+        </h2>
+        <SatinButton
+          variant="ghost"
+          size="sm"
+          disabled={submitting}
+          onClick={onClose}
+          aria-label="Close Rotate Badge QR Dialog"
+          className="min-h-[36px] min-w-[36px] p-2"
+        >
+          <X className="w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
+        </SatinButton>
+      </div>
+
+      <div className="p-4 space-y-4">
+        <p className="text-sm text-[#BDD0E2]">
+          Generate A New Staff Badge QR Code For <strong className="text-white">{staffName}</strong>. Any Previously Printed Badge QR Will Stop Working Immediately.
+        </p>
+
+        {staff?.qr_code ? (
+          <div className="p-3 rounded-lg bg-[#040D18] border border-[#445E77]">
+            <p className="text-xs text-[#9FB3C8]">Current Badge QR</p>
+            <p className="text-xs font-mono text-white truncate mt-0.5">{staff.qr_code}</p>
+          </div>
+        ) : null}
+
+        {error && (
+          <div role="alert" className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg text-sm text-[#FCA5A5]">
+            {error}
+          </div>
+        )}
+
+        <div className="flex gap-3 pt-1">
+          <SatinButton variant="secondary" disabled={submitting} onClick={onClose} className="flex-1 h-12">
+            Cancel
+          </SatinButton>
+          <SatinButton variant="danger" disabled={submitting} onClick={handleConfirm} className="flex-1 h-12">
+            {submitting ? 'Rotating...' : 'Rotate Badge QR'}
+          </SatinButton>
+        </div>
+      </div>
+    </SatinDialog>
+  );
+}
+
+function ChangeOwnPinModal({ onClose, onSubmit }) {
+  const [currentPin, setCurrentPin] = useState('');
+  const [newPin, setNewPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    if (submitting) return;
+    setError('');
+    if (!isEnterableStaffPin(currentPin)) {
+      setError('Current PIN Must Be Exactly 4 Digits');
+      return;
+    }
+    const newPinCheck = validateNewStaffPin(newPin);
+    if (!newPinCheck.ok) {
+      setError(newPinCheck.error);
+      return;
+    }
+    if (currentPin === newPin) {
+      setError('New PIN Must Be Different From Current PIN');
+      return;
+    }
+    if (newPin !== confirmPin) {
+      setError('New PINs Do Not Match');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const result = await onSubmit(currentPin, newPin);
+      if (result && !result.success) {
+        setError(result.error || 'Failed To Change PIN');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <SatinDialog
+      id="staff-change-own-pin"
+      open
+      onDismiss={() => { if (!submitting) onClose(); }}
+      disableEscape={submitting}
+      labelledBy="change-own-pin-title"
+      sheetClassName="cmd-corner-lights w-full max-w-sm p-0"
+    >
+      <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
+        <h2 id="change-own-pin-title" className="text-lg font-semibold text-white flex items-center gap-2">
+          <KeyRound className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
+          Change My PIN
+        </h2>
+        <SatinButton
+          variant="ghost"
+          size="sm"
+          disabled={submitting}
+          onClick={onClose}
+          aria-label="Close Change My PIN Dialog"
+          className="min-h-[36px] min-w-[36px] p-2"
+        >
+          <X className="w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
+        </SatinButton>
+      </div>
+
+      <form onSubmit={handleSubmit} className="p-4 space-y-4">
+        <p className="text-sm text-[#BDD0E2]">
+          Enter Your Current 4-Digit PIN And Choose A New 4-Digit PIN. Older Terminal Sessions Will Be Revoked Automatically.
+        </p>
+
+        {error && (
+          <div role="alert" className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg text-sm text-[#FCA5A5]">
+            {error}
+          </div>
+        )}
+
+        <div>
+          <label htmlFor="staff-self-current-pin" className="block text-sm font-medium text-white mb-1">
+            Current 4-Digit PIN
+          </label>
+          <input
+            id="staff-self-current-pin"
+            type="password"
+            inputMode="numeric"
+            autoComplete="current-password"
+            value={currentPin}
+            onChange={(e) => { setCurrentPin(e.target.value.replace(/\D/g, '').slice(0, STAFF_PIN_ENTRY_MAX)); setError(''); }}
+            placeholder="Enter Current 4-Digit PIN"
+            maxLength={STAFF_PIN_ENTRY_MAX}
+            autoFocus
+            required
+            className="w-full h-12 px-3 cmd-input text-center text-2xl tracking-[0.5em] font-mono placeholder:text-base placeholder:tracking-normal"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="staff-self-new-pin" className="block text-sm font-medium text-white mb-1">
+            New 4-Digit PIN
+          </label>
+          <input
+            id="staff-self-new-pin"
+            type="password"
+            inputMode="numeric"
+            autoComplete="new-password"
+            value={newPin}
+            onChange={(e) => { setNewPin(e.target.value.replace(/\D/g, '').slice(0, STAFF_PIN_ENTRY_MAX)); setError(''); }}
+            placeholder="Enter New 4-Digit PIN"
+            maxLength={STAFF_PIN_ENTRY_MAX}
+            required
+            className="w-full h-12 px-3 cmd-input text-center text-2xl tracking-[0.5em] font-mono placeholder:text-base placeholder:tracking-normal"
+          />
+          <p className="text-xs text-[#9FB3C8] mt-1">
+            4 Digits Only. Avoid Repeated Or Sequential Digits Like 0000 Or 1234.
+          </p>
+        </div>
+
+        <div>
+          <label htmlFor="staff-self-confirm-pin" className="block text-sm font-medium text-white mb-1">
+            Confirm New 4-Digit PIN
+          </label>
+          <input
+            id="staff-self-confirm-pin"
+            type="password"
+            inputMode="numeric"
+            autoComplete="new-password"
+            value={confirmPin}
+            onChange={(e) => { setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, STAFF_PIN_ENTRY_MAX)); setError(''); }}
+            placeholder="Re-Enter New 4-Digit PIN"
+            maxLength={STAFF_PIN_ENTRY_MAX}
+            required
+            className="w-full h-12 px-3 cmd-input text-center text-2xl tracking-[0.5em] font-mono placeholder:text-base placeholder:tracking-normal"
+          />
+        </div>
+
+        <div className="flex gap-3 pt-2">
+          <SatinButton variant="secondary" disabled={submitting} onClick={onClose} className="flex-1 h-12">
+            Cancel
+          </SatinButton>
+          <SatinButton type="submit" variant="primary" disabled={submitting} className="flex-1 h-12">
+            {submitting ? 'Updating...' : 'Update My PIN'}
+          </SatinButton>
+        </div>
+      </form>
     </SatinDialog>
   );
 }

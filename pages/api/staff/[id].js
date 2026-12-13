@@ -4,13 +4,14 @@
  * Security: NEVER logs plaintext pin_code to commander_audit_logs.
  * Reference: API_REFERENCE.md - Staff Management section
  */
+import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaffSecondFactor, verifyManagerSession } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { isSettableStaffPin, STAFF_PIN_SET_MESSAGE } from '../../../src/lib/commander/staffPinRules';
+import { validateNewStaffPin } from '../../../src/lib/commander/staffPinRules';
 import { permissionChangeRefusal } from '../../../src/lib/commander/staffPermissionRules';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -99,7 +100,7 @@ async function handlePatch(req, res, id) {
 
     const { data: target, error: fetchError } = await getSupabase()
       .from('commander_staff')
-      .select('id, venue_id, role, permissions, user_id, linked_user_id')
+      .select('id, venue_id, role, permissions, user_id, linked_user_id, display_name, qr_code, member_id')
       .eq('id', id)
       .maybeSingle();
 
@@ -122,6 +123,7 @@ async function handlePatch(req, res, id) {
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const {
+      action,
       role,
       permissions,
       pin_code,
@@ -135,6 +137,80 @@ async function handlePatch(req, res, id) {
       id_expiry,
       date_of_birth,
     } = body;
+
+    // Dedicated Manager Action: Rotate Staff Badge QR (revokes old physical badge immediately)
+    if (action === 'rotate_badge_qr') {
+      if (target.role === 'owner' && authResult.staff?.role !== 'owner') {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'Only Owners Can Rotate An Owner Badge QR' }
+        });
+      }
+
+      const nextQrCode = `STAFF-${target.venue_id}-${crypto.randomBytes(12).toString('hex')}`;
+      const rotatedAt = new Date().toISOString();
+
+      const { data: rotatedStaff, error: rotateError } = await getSupabase()
+        .from('commander_staff')
+        .update({ qr_code: nextQrCode })
+        .eq('id', id)
+        .eq('venue_id', target.venue_id)
+        .select(`
+          *,
+          profiles (
+            id,
+            display_name,
+            avatar_url
+          )
+        `)
+        .maybeSingle();
+
+      if (rotateError || !rotatedStaff) {
+        console.warn('Commander staff rotate_badge_qr error:', rotateError);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Rotate Staff Badge QR' }
+        });
+      }
+
+      if (target.member_id) {
+        const { error: memberSyncError } = await getSupabase()
+          .from('commander_members')
+          .update({ qr_code: nextQrCode })
+          .eq('id', target.member_id)
+          .eq('venue_id', target.venue_id);
+        if (memberSyncError) {
+          console.warn('[staff] member badge QR sync error (non-fatal):', memberSyncError.message || memberSyncError);
+        }
+      }
+
+      if (authResult.staff) {
+        await logAction(
+          { action: 'staff_badge_qr_rotated', category: 'security' },
+          {
+            venueId: target.venue_id,
+            staffId: authResult.staff.id,
+            targetId: id,
+            targetType: 'commander_staff',
+            targetName: rotatedStaff?.display_name || target.display_name || 'Staff',
+            metadata: {
+              rotated_at: rotatedAt,
+              previous_qr_present: Boolean(target.qr_code),
+            },
+            req,
+          },
+        );
+      }
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          staff: sanitizeStaffRow(rotatedStaff),
+          qr_code: nextQrCode,
+          rotated_at: rotatedAt,
+        },
+      });
+    }
 
     if (role && !VALID_ROLES.includes(role)) {
       return res.status(400).json({
@@ -182,10 +258,14 @@ async function handlePatch(req, res, id) {
     let updatingPin = false;
     if (pin_code !== undefined && pin_code !== null && String(pin_code).trim() !== '') {
       const cleanPin = String(pin_code).trim();
-      if (!isSettableStaffPin(cleanPin)) {
+      const pinValidation = validateNewStaffPin(cleanPin);
+      if (!pinValidation.ok) {
         return res.status(400).json({
           success: false,
-          error: { code: 'VALIDATION_ERROR', message: STAFF_PIN_SET_MESSAGE }
+          error: {
+            code: pinValidation.code === 'WEAK_PIN' ? 'WEAK_PIN' : 'VALIDATION_ERROR',
+            message: pinValidation.error
+          }
         });
       }
 
@@ -209,6 +289,7 @@ async function handlePatch(req, res, id) {
         });
       }
       updates.pin_code = cleanPin;
+      updates.pin_updated_at = new Date().toISOString();
       updatingPin = true;
     }
 

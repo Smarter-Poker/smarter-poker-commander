@@ -575,18 +575,22 @@ describe('4 & 5. Live seated-table balance sync, cashier prepaid broadcast, time
     expect(broadcastTableSyncMock).toHaveBeenCalledTimes(1);
   });
 
-  it('time-billing.js subscribes to members sync and hardens PIN override, CASHIER_ROLES, 4-6 digits & 5xx preservation', () => {
+  it('time-billing.js subscribes to members sync and consolidates PIN override onto StaffPinModal with CASHIER_ROLES, walk-away guard & strict 4-digit PINs', () => {
     const tb = readRepo('pages/commander/time-billing.js');
     expect(tb).toContain("entities: ['tables', 'settings', 'members']");
-    expect(tb).toContain("purpose: 'override'");
+    expect(tb).toContain('<StaffPinModal');
+    expect(tb).toContain('purpose="override"');
+    expect(tb).toContain('requiredRoles={CASHIER_ROLES}');
     expect(tb).toContain('if (!hasRole(staffObj, CASHIER_ROLES))');
     expect(tb).toContain('!hasRole(staffObj, MANAGER_ROLES) || hasRole(terminalStaff, MANAGER_ROLES)');
-    expect(tb).toContain('clean.length < 4 || clean.length > 6');
-    expect(tb).toContain('if (pinRes.status >= 500)');
-    expect(tb).toContain('Confirm PIN');
+
+    const pinModal = readRepo('src/components/commander/shared/StaffPinModal.jsx');
+    expect(pinModal).toContain('clean.length !== STAFF_PIN_LENGTH');
+    expect(pinModal).toContain('if (res.status >= 500)');
+    expect(pinModal).toContain('Confirm PIN');
   });
 
-  it('dealer/[tableNumber].js displays Card Bank, enforces purpose: override and effectivePurpose branching, and supports 4-6 digit PINs + 5xx preservation', () => {
+  it('dealer/[tableNumber].js displays Card Bank, enforces purpose: override and effectivePurpose branching, and enforces strictly 4-digit PINs + 5xx preservation', () => {
     const dealer = readRepo('pages/commander/dealer/[tableNumber].js');
     const pinStart = dealer.indexOf('const verifyUnlockPin');
     const pinEnd = dealer.indexOf('const fetchTable', pinStart);
@@ -597,7 +601,7 @@ describe('4 & 5. Live seated-table balance sync, cashier prepaid broadcast, time
     expect(pinBlock).toContain("if (effectivePurpose === 'pair')");
     expect(pinBlock).toContain("if (effectivePurpose === 'audit')");
     expect(pinBlock).toContain("const wasStaffAction = effectivePurpose === 'staff_action';");
-    expect(dealer).toContain('unlockPin.length < 4 || unlockPin.length > 6');
+    expect(dealer).toContain('if (cleanPin.length !== 4)');
     expect(dealer).toContain('if (res.status >= 500)');
   });
 });
