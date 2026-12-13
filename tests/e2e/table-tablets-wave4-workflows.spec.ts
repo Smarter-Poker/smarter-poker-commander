@@ -1225,3 +1225,31 @@ test.describe('Table Tablets Wave 4 Workflows & Two-Device Concurrency', () => {
     expect(storedAfterExpired.legacyToken).toBeNull();
   });
 });
+
+test('dealer dispatch requires a real receipt and keeps Brush separate from table changes', async ({ context, baseURL, page }) => {
+  const state = createWave4RoomState();
+  await attachWave4Context(context, baseURL, state, { tableNumber: 2 });
+  const requests: string[] = [];
+  const keys: string[] = [];
+  await page.route('**/api/commander/floor-call', async route => {
+    const req = route.request();
+    const { dealer_request: reason, table_number } = req.postDataJSON();
+    expect(table_number).toBe(2);
+    requests.push(reason);
+    keys.push(req.headers()['x-idempotency-key']);
+    await route.fulfill({ json: requests.length === 1 ? { success: true } :
+      { success: true, data: { id: reason, reason, status: 'pending' } } });
+  });
+  await page.goto('/commander/dealer/2');
+  const floor = page.getByRole('button', { name: 'Floor!', exact: true });
+  await floor.click({ timeout: 25000 });
+  await expect(page.getByText(/Floor Assistance Request Failed/i)).toBeVisible();
+  await floor.click();
+  await expect(page.getByText('Floor Assistance · Pending').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Brush', exact: true }).click();
+  await expect(page.getByText('Brush · Pending').first()).toBeVisible();
+  expect(requests).toEqual(['floor_assistance', 'floor_assistance', 'brush']);
+  expect(keys[0]).toBeTruthy();
+  expect(keys[0]).toBe(keys[1]);
+  expect(keys[1]).not.toBe(keys[2]);
+});

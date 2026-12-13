@@ -42,6 +42,7 @@ import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffSession, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { DEALER_REQUESTS, OPEN_REQUESTS } from '../../../src/lib/commander/dealerRequests';
 import { floorOperationKey, finishFloorOperation } from '../../../src/lib/commander/floorOperationKey';
 import { resilientWrite } from '../../../src/lib/commander/resilientWrite';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
@@ -161,7 +162,12 @@ export default function DealerTablet() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [handCount, setHandCount] = useState(0);
-  const [floorRequested, setFloorRequested] = useState(false);
+  const [requestBoard, setRequestBoard] = useState(null);
+  const requestScope = JSON.stringify([queryVenue, tableNumber, isPreview]);
+  const dealerRequests = requestBoard?.scope === requestScope ? requestBoard.calls : [];
+  const floorRequested = dealerRequests.some(call => call.reason === 'floor_assistance');
+  const requestLocks = useRef(new Set());
+  const syncSequence = useRef(0);
   const [quickCallBusy, setQuickCallBusy] = useState('');
   const [highHandModal, setHighHandModal] = useState(false);
   const [hhPlayerName, setHhPlayerName] = useState('');
@@ -536,6 +542,7 @@ export default function DealerTablet() {
     setOutgoingMoveOrders([]);
     setIncomingHolds([]);
     setRunnerRequests([]);
+    setRequestBoard({ scope: '', calls: [] });
     setQueuedActionsCount(0);
     setPendingSyncEntryIds(new Set());
     setLastBusted(null);
@@ -583,6 +590,7 @@ export default function DealerTablet() {
       return;
     }
     try {
+      const sequence = ++syncSequence.current;
       const baseUrl = `/api/commander/dealer/tablet-data?table=${encodeURIComponent(tableNumber)}${vid ? `&venue_id=${encodeURIComponent(vid)}` : ''}${isPreview ? '&preview=1' : ''}`;
       const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
       const liveTelemetry = !isPreview && telemetryRef.current
@@ -623,6 +631,7 @@ export default function DealerTablet() {
       }
 
       const json = await readJson(res);
+      if (sequence !== syncSequence.current || fetchOpts.signal?.aborted) return;
       if (!res.ok || !json?.success) {
         if (!isPreview && !hasDeviceCred && (res.status === 401 || res.status === 403)) {
           const handled = Boolean(inspectRevocationRef.current(res.status, json, null));
@@ -641,6 +650,7 @@ export default function DealerTablet() {
         resetRevokedState();
       }
       if (d.table?.venue_id) lastKnownVenueIdRef.current = String(d.table.venue_id);
+      setRequestBoard({ scope: requestScope, calls: Array.isArray(d.dealer_requests) ? d.dealer_requests : [] });
       if (d.venue_type) setVenueType(d.venue_type);
       if (d.table?.house_rules && typeof d.table.house_rules === 'object' && !Array.isArray(d.table.house_rules)) {
         setHouseRules((prev) => ({ ...prev, ...d.table.house_rules }));
@@ -696,7 +706,7 @@ export default function DealerTablet() {
         console.warn('[dealer/[tableNumber]] tablet sync warning:', err?.message || err);
       }
     }
-  }, [router.isReady, tableNumber, table?.venue_id, queryVenue, venueId, isPreview, resetRevokedState]);
+  }, [router.isReady, tableNumber, table?.venue_id, queryVenue, venueId, isPreview, resetRevokedState, requestScope]);
 
   const fetchTableRef = useRef(fetchTable);
   fetchTableRef.current = fetchTable;
@@ -1081,7 +1091,7 @@ export default function DealerTablet() {
       reloadLocalHouseRules();
     },
     {
-      entities: ['tables', 'games', 'dealers', 'tournaments'],
+      entities: ['tables', 'games', 'dealers', 'tournaments', 'floor_calls'],
       poll: { fastMs: 10000, slowMs: 180000 }
     }
   );
@@ -2611,68 +2621,47 @@ export default function DealerTablet() {
     }
   };
 
-  const requestFloor = async () => {
-    if (isPreview) return;
-    setFloorRequested(true);
-    try {
-      const vid = resolveVenueId();
-      const res = await createDealerFetch(vid)('/api/commander/floor-calls', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: vid, table_number: parseInt(tableNumber, 10), reason: 'floor_assistance', description: `Floor Requested At Table ${tableNumber}`, priority: 'normal', called_by: 'dealer' })
-      });
-      const json = await readJson(res);
-      if (res.ok && json?.success !== false) {
-        broadcastChange('floor_calls');
-        setToast({ type: 'success', text: `Floor Called For Table ${tableNumber}` });
-      } else {
-        setToast({ type: 'error', text: apiMessage(json, 'Floor Call Failed') });
-      }
-    } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' }); }
-    if (floorRequestTimerRef.current) clearTimeout(floorRequestTimerRef.current);
-    floorRequestTimerRef.current = setTimeout(() => {
-      floorRequestTimerRef.current = null;
-      setFloorRequested(false);
-    }, 30000);
-  };
+  const requestFloor = () => sendQuickFloorCall('floor_assistance');
 
-  // Table Captain Quick-Action Tray calls (Chip Runner, Brush, Food/Drink, High Hand, Dealer Break/Push)
-  const sendQuickFloorCall = async (reason, label) => {
-    if (isPreview) return;
-    setQuickCallBusy(reason);
+  const sendQuickFloorCall = async (reason) => {
+    if (isPreview || requestLocks.current.has(reason)) return;
+    requestLocks.current.add(reason);
+    const label = DEALER_REQUESTS[reason];
+    if (reason !== 'floor_assistance') setQuickCallBusy(reason);
     try {
       const vid = resolveVenueId();
-      const wr = await resilientWrite(
-        '/api/commander/floor-calls',
-        {
-          method: 'POST',
-          body: {
-            venue_id: vid,
-            table_number: parseInt(tableNumber, 10),
-            reason,
-            description: `${label} Requested At Table ${tableNumber}`,
-            priority: reason === 'chip_fill' ? 'high' : 'normal',
-            called_by: 'dealer',
-          },
-        },
-        {
-          actionType: 'floor_call',
-          label: `${label} - Table ${tableNumber}`,
-          fetchImpl: createDealerFetch(vid),
-        }
-      );
+      const operation = `dealer-request-${tableNumber}-${reason}`;
+      const intent = { venue_id: vid, table_number: Number(tableNumber), dealer_request: reason };
+      const wr = await resilientWrite('/api/commander/floor-call', {
+        method: 'POST',
+        headers: { 'X-Idempotency-Key': floorOperationKey(vid, operation, intent) },
+        body: intent,
+      }, {
+        actionType: 'floor_call',
+        label: `${label} - Table ${tableNumber}`,
+        fetchImpl: createDealerFetch(vid),
+        allowOfflineQueue: Boolean(getStaffSession()),
+      });
+      const receipt = apiData(wr.data);
       if (wr.queuedOffline) {
         setToast({ type: 'success', text: `Offline - ${label} Queued For Auto-Sync` });
-      } else if (wr.ok) {
+      } else if (wr.ok && wr.data?.success && receipt?.id && receipt.reason === reason) {
+        finishFloorOperation(vid, operation);
+        ++syncSequence.current;
+        setRequestBoard(prev => {
+          const remaining = prev?.scope === requestScope ? prev.calls.filter(c => c.reason !== reason) : [];
+          return { scope: requestScope, calls: OPEN_REQUESTS[receipt.status] ? [receipt, ...remaining] : remaining };
+        });
         broadcastChange('floor_calls');
-        setToast({ type: 'success', text: `${label} Dispatched To Table ${tableNumber}` });
+        setToast({ type: 'success', text: `${label} · ${OPEN_REQUESTS[receipt.status] || receipt.status}` });
       } else {
         setToast({ type: 'error', text: wr.error || `${label} Request Failed` });
       }
     } catch {
       setToast({ type: 'error', text: 'Network Error - Try Again' });
     } finally {
-      setQuickCallBusy('');
+      requestLocks.current.delete(reason);
+      if (reason !== 'floor_assistance') setQuickCallBusy('');
     }
   };
 
@@ -2846,7 +2835,7 @@ export default function DealerTablet() {
         }),
       });
       const json = await readJson(res);
-      if (res.ok && json?.success !== false) {
+      if (res.ok && json?.success && apiData(json).id) {
         broadcastChange('floor_calls');
         broadcastChange('tables');
         setToast({ type: 'success', text: `Floor Called To Pick Up Seat ${seatNum}` });
@@ -4002,11 +3991,11 @@ export default function DealerTablet() {
 
           {/* Table Captain Dealer Quick-Action Tray */}
           <div className="grid grid-cols-4 gap-2">
-            <SatinButton variant="secondary" onClick={() => sendQuickFloorCall('chip_fill', 'Chip Runner')} disabled={quickCallBusy !== ''}
+            <SatinButton variant="secondary" onClick={() => sendQuickFloorCall('chip_fill')} disabled={quickCallBusy !== ''}
               className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
               <Coins className="w-4 h-4 text-[#F2F7FF]" /> Chip Runner
             </SatinButton>
-            <SatinButton variant="secondary" onClick={() => sendQuickFloorCall('table_change', 'Brush')} disabled={quickCallBusy !== ''}
+            <SatinButton variant="secondary" onClick={() => sendQuickFloorCall('brush')} disabled={quickCallBusy !== ''}
               className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-50">
               <Users className="w-4 h-4 text-[#F2F7FF]" /> Brush
             </SatinButton>
@@ -4018,6 +4007,25 @@ export default function DealerTablet() {
               className="py-3 rounded-xl border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753]">
               <Sparkles className="w-4 h-4" /> High Hand
             </SatinButton>
+          </div>
+
+          <details>
+            <summary className="cmd-device-key cursor-pointer rounded-xl py-3 text-center text-sm font-semibold">Table Requests</summary>
+            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {['dealer_relief', 'request_player', 'empty_seat', 'table_break', 'game_change', 'player_departure'].map(reason => (
+                <SatinButton key={reason} variant="secondary" className="py-3 text-sm"
+                  disabled={isPreview || quickCallBusy !== ''} onClick={() => sendQuickFloorCall(reason)}>
+                  {DEALER_REQUESTS[reason]}
+                </SatinButton>
+              ))}
+            </div>
+          </details>
+          <div role="status" className="flex flex-wrap gap-2 text-sm empty:hidden">
+            {dealerRequests.map(call => (
+              <span key={call.id} className="rounded-lg border border-[#445E77] p-2">
+                {DEALER_REQUESTS[call.reason]} · {OPEN_REQUESTS[call.status]}
+              </span>
+            ))}
           </div>
 
           {/* Cash game: Remove All when players exist */}
@@ -4082,7 +4090,7 @@ export default function DealerTablet() {
                 setHandCount(0);
               } catch (err) { console.warn('Hand reset error:', err); setToast({ type: 'error', text: 'Action Failed: Hand Reset. Please Try Again.' }); }
             }} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-xs font-medium flex items-center justify-center gap-1 active:bg-[#1B3753]"><RotateCcw className="w-3.5 h-3.5" /> Reset</SatinButton>
-            <SatinButton variant="secondary" onClick={() => sendQuickFloorCall('time_collection', 'Time Collection')} disabled={quickCallBusy !== ''}
+            <SatinButton variant="secondary" onClick={() => sendQuickFloorCall('time_collection')} disabled={quickCallBusy !== ''}
               className="flex-1 py-2.5 rounded-lg text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#1B3753] disabled:opacity-50"><Clock className="w-3.5 h-3.5" /> Time Collect</SatinButton>
             <SatinButton variant="secondary" onClick={handleExitDealer} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-xs font-medium active:bg-[#1B3753]">Exit</SatinButton>
           </div>

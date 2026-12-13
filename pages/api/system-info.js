@@ -6,6 +6,7 @@
  *  - Enforces guardStaff (supports PIN terminals + multi-club owners using x-staff-session venue_id)
  *  - Reports live package.json version, commit SHA, real DB/API/Display/Print/Twilio checks
  */
+import { readSnapshotRows } from '../../src/lib/commander/cageReport';
 import pkg from '../../package.json';
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../src/lib/commander/auth';
@@ -74,26 +75,38 @@ export default async function handler(req, res) {
         staffRes,
         gamesRes,
         membersRes,
-        displaysRes,
+        rawDisplays,
+        pendingRes,
+        lastPrintRes,
         printJobsRes,
+        waitlistRes,
+        callsRes,
         recentLogRes,
       ] = await Promise.all([
         supabase.from('commander_tables').select('id', { count: 'exact', head: true }).eq('venue_id', venueId),
         supabase.from('commander_staff').select('id', { count: 'exact', head: true }).eq('venue_id', venueId).eq('is_active', true),
         supabase.from('commander_games').select('id', { count: 'exact', head: true }).eq('venue_id', venueId).in('status', ['waiting', 'running']),
         supabase.from('commander_members').select('id', { count: 'exact', head: true }).eq('venue_id', venueId),
-        supabase
+        readSnapshotRows(() => supabase
           .from('commander_table_displays')
           .select('id, device_name, device_type, is_online, last_heartbeat, table_id, commander_tables ( table_number, table_name )')
           .eq('venue_id', venueId)
-          .order('last_heartbeat', { ascending: false })
-          .limit(50),
+          .order('last_heartbeat', { ascending: false })),
+        supabase.from('commander_print_jobs').select('id', { count: 'exact', head: true })
+          .eq('venue_id', venueId).in('status', ['queued', 'printing']),
+        supabase.from('commander_print_jobs').select('printed_at, created_at')
+          .eq('venue_id', venueId).eq('status', 'printed')
+          .order('printed_at', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).limit(1),
         supabase
           .from('commander_print_jobs')
           .select('id, status, created_at, printed_at')
           .eq('venue_id', venueId)
           .order('created_at', { ascending: false })
           .limit(50),
+        supabase.from('commander_waitlist').select('id', { count: 'exact', head: true })
+          .eq('venue_id', venueId).in('status', ['waiting', 'called']),
+        supabase.from('commander_floor_calls').select('id', { count: 'exact', head: true })
+          .eq('venue_id', venueId).in('status', ['pending', 'acknowledged', 'en_route']),
         supabase
           .from('commander_system_log')
           // Named columns (2026-12-10, security leftovers): a column added to
@@ -106,7 +119,7 @@ export default async function handler(req, res) {
 
       // Display fleet health (2-minute heartbeat threshold)
       const nowMs = Date.now();
-      const rawDisplays = Array.isArray(displaysRes.data) ? displaysRes.data : [];
+
       const displays = rawDisplays.map((d) => {
         const hb = d.last_heartbeat ? new Date(d.last_heartbeat).getTime() : 0;
         const isOnline = Boolean(
@@ -126,28 +139,34 @@ export default async function handler(req, res) {
       const offlineDisplays = displays.length - onlineDisplays;
 
       healthChecks.displays = {
-        status: displaysRes.error
-          ? 'warning'
-          : displays.length === 0
-            ? 'healthy'
-            : offlineDisplays === 0
-              ? 'healthy'
-              : 'warning',
+        status: offlineDisplays ? 'warning' : 'healthy',
         latency_ms: 0,
         detail: `${onlineDisplays}/${displays.length} Online`,
       };
 
       // Print station queue health (real commander_print_jobs statuses: queued, printing, printed, voided)
       const rawPrints = Array.isArray(printJobsRes.data) ? printJobsRes.data : [];
-      const pendingPrints = rawPrints.filter((j) => j.status === 'queued' || j.status === 'printing').length;
+      const pendingPrints = pendingRes.error ? null : pendingRes.count;
       const failedPrints = rawPrints.filter((j) => j.status === 'voided').length;
-      const lastCompletedPrint = rawPrints.find((j) => j.status === 'printed');
+      const lastCompletedPrint = lastPrintRes.data?.[0];
+      const printUnavailable = pendingPrints == null || lastPrintRes.error || printJobsRes.error;
 
       healthChecks.print_queue = {
-        status: printJobsRes.error ? 'warning' : failedPrints > 0 ? 'warning' : 'healthy',
+        status: printUnavailable || failedPrints > 0 ? 'warning' : 'healthy',
         latency_ms: 0,
-        detail: `${pendingPrints} Queued, ${failedPrints} Voided`,
+        detail: printUnavailable ? 'Print Queue Unavailable' : `${pendingPrints} Queued, ${failedPrints} Voided`,
       };
+
+      for (const [key, result, label] of [
+        ['waitlist', waitlistRes, 'Waiting Or Called'],
+        ['floor_calls', callsRes, 'Open Floor Calls'],
+      ]) {
+        const unavailable = result.error || !Number.isInteger(result.count);
+        healthChecks[key] = {
+          status: unavailable ? 'warning' : 'healthy',
+          detail: unavailable ? 'Unavailable' : `${result.count} ${label}`,
+        };
+      }
 
       // Twilio SMS configuration status
       const twilioConfigured = Boolean(
@@ -206,7 +225,7 @@ export default async function handler(req, res) {
             total: displays.length,
             online: onlineDisplays,
             offline: offlineDisplays,
-            devices: displays.slice(0, 12),
+            devices: displays,
           },
           print_queue: {
             pending: pendingPrints,

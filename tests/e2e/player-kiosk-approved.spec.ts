@@ -222,3 +222,102 @@ test('kiosk exception pages retain the reference art and an accessible return pa
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(page.getByPlaceholder('First And Last Name')).toBeVisible();
 });
+
+test('a delayed player scan cannot check in the previous visitor after timeout', async ({page,baseURL})=>{
+  const writes = await fixtures(page,baseURL);
+  await page.clock.install();
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  let started = false;
+  await page.route('**/api/commander/members/scan', async route => {
+    started = true;
+    await hold;
+    await route.fulfill({json:{success:true,data:{member:MEMBER}}});
+  });
+  await page.goto('/commander/kiosk');
+  await page.getByRole('button',{name:/^Check In/}).click();
+  await page.getByRole('button',{name:'Scan Player Card',exact:true}).click();
+  await page.getByPlaceholder('Scan QR Or Enter Member Number...').fill(MEMBER.qr_code);
+  await page.getByRole('button',{name:'Check In',exact:true}).click();
+  const home = page.getByRole('heading',{name:'Welcome To Club JAQK'});
+  try {
+    await expect.poll(()=>started).toBe(true);
+    await page.clock.fastForward(61000);
+    await expect(home).toBeVisible();
+  } finally { release(); }
+  await page.waitForLoadState('networkidle');
+  await expect(home).toBeVisible();
+  expect(writes.filter(row=>row.path==='/members/checkin')).toHaveLength(0);
+});
+
+test('closed lists stay hidden and retries print only confirmed games',async ({page,baseURL})=>{
+  await fixtures(page,baseURL);
+  const attempts:string[]=[];
+  await page.route('**/api/commander/waitlist?**', route=>route.fulfill({json:{
+    success:true,data:[],closed_game_keys:[['NLH','1/2']],game_types:['BIG O 5/10'],
+  }}));
+  await page.route('**/api/commander/waitlist', route=>{
+    attempts.push(route.request().postDataJSON().client_entry_id);
+    return attempts.length===3
+      ? route.fulfill({json:{success:true,data:{entry:{id:'joined'},position:2}}})
+      : route.fulfill({status:503,json:{success:false,error:'Waitlist Unavailable'}});
+  });
+  await page.goto('/commander/kiosk');
+  await page.getByRole('button',{name:/^Join Waiting List/}).click();
+  await page.getByPlaceholder('First And Last Name').fill('Alex Morgan');
+  await page.getByRole('button',{name:/Next/}).click();
+  await page.getByRole('button',{name:/\$2\/\$5 No-Limit Holdem/}).click();
+  await expect(page.getByRole('button',{name:/\$1\/\$2 No-Limit Holdem/})).toHaveCount(0);
+  await page.getByRole('button',{name:/BIG O/}).click();
+  const submit = page.getByRole('button',{name:'Join Waiting List',exact:true});
+  await submit.click();
+  await expect.poll(()=>attempts.length).toBe(2);
+  await submit.click();
+  await expect(page.locator('.kiosk-waitlist-outcome [role=alert]')).toContainText('BIG O');
+  expect(new Set(attempts).size).toBe(2);
+  expect(attempts.slice(2)).toEqual(attempts.slice(0,2));
+  await expect.poll(()=>page.evaluate(()=>(window as any).__kioskPrints.length)).toBe(1);
+  const receipt = await page.evaluate(()=>(window as any).__kioskPrints[0]);
+  expect(receipt).toContain('NLH');
+  expect(receipt).not.toContain('BIG O');
+});
+
+test('manual check-in refuses a name shared by unrelated waiting players',async ({page,baseURL})=>{
+  const writes = await fixtures(page,baseURL);
+  const patches:string[]=[];
+  page.on('request',request=>{if(request.method()==='PATCH') patches.push(request.url());});
+  await page.route('**/api/commander/members?**',route=>route.fulfill({json:{success:true,data:{members:[MEMBER]}}}));
+  await page.route('**/api/commander/waitlist?**',route=>route.fulfill({json:{success:true,data:[
+    {id:'a',player_name:'Alex Morgan',status:'waiting'},
+    {id:'b',player_name:'Alex Smith',status:'called'},
+  ]}}));
+  await page.goto('/commander/kiosk');
+  await page.getByRole('button',{name:/^Check In/}).click();
+  await page.getByText('Enter Player Details',{exact:true}).click();
+  await page.getByRole('button',{name:'Search By Name'}).click();
+  await page.getByPlaceholder('First And Last Name').fill('Alex');
+  await page.getByRole('button',{name:'Check In',exact:true}).click();
+  await expect(page.getByText(/Multiple Players Match/)).toBeVisible();
+  expect(writes.filter(row=>row.path==='/members/checkin')).toHaveLength(0);
+  expect(patches).toHaveLength(0);
+});
+
+test('scanning a player card never checks in another player sharing the same phone',async ({page,baseURL})=>{
+  await fixtures(page,baseURL);
+  const updated:string[]=[];
+  await page.route('**/api/commander/waitlist?**',route=>route.fulfill({json:{success:true,data:[
+    {id:'other',player_name:'Casey Morgan',player_phone:MEMBER.phone,status:'waiting'},
+    {id:'self',player_name:'Alex Morgan',player_phone:MEMBER.phone,status:'called'},
+  ]}}));
+  await page.route('**/api/commander/waitlist/*',route=>{
+    updated.push(new URL(route.request().url()).pathname.split('/').pop()!);
+    return route.fulfill({json:{success:true}});
+  });
+  await page.goto('/commander/kiosk');
+  await page.getByRole('button',{name:/^Check In/}).click();
+  await page.getByRole('button',{name:'Scan Player Card',exact:true}).click();
+  await page.getByPlaceholder('Scan QR Or Enter Member Number...').fill(MEMBER.qr_code);
+  await page.getByRole('button',{name:'Check In',exact:true}).click();
+  await expect(page.getByRole('heading',{name:/Alex Checked In/})).toBeVisible();
+  expect(updated).toEqual(['self']);
+});

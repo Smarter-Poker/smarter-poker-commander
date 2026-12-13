@@ -20,6 +20,7 @@
  * No response carries member_number, dealer employee id or skill rating;
  * member_id goes to staff sessions only.
  */
+import { DEALER_REQUESTS, OPEN_REQUESTS } from '../../../src/lib/commander/dealerRequests';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -593,6 +594,7 @@ export default async function handler(req, res) {
               heldTableSeatsRes,
               tableGamesRes,
               runnerRequestsRes,
+              dealerRequestsRes,
               floorCallRes,
               serviceRes,
               heartbeatRes
@@ -726,6 +728,13 @@ export default async function handler(req, res) {
                       .eq('details->>tournament_id', String(tableData.tournament_id))
                       .order('created_at', { ascending: false })
                       .limit(50)
+                  : Promise.resolve(noRows),
+              (pairedDevice || caller.kind === 'staff') && tableData && !isPreviewRequest
+                  ? getSupabase().from('commander_floor_calls')
+                      .select('id,reason,status,created_at')
+                      .eq('venue_id', resolvedVenueId).eq('table_number', tableNum)
+                      .in('reason', Object.keys(DEALER_REQUESTS)).in('status', Object.keys(OPEN_REQUESTS))
+                      .order('created_at', { ascending: false }).limit(30)
                   : Promise.resolve(noRows),
               pairedDevice
                   ? getSupabase().from('commander_floor_calls')
@@ -1182,6 +1191,7 @@ export default async function handler(req, res) {
 
               success: true,
               data: {
+                  ...(isTableScopedCaller && !isPreviewRequest && tableData && !dealerRequestsRes.error ? { dealer_requests: dealerRequestsRes.data || [] } : {}),
                   ...(pairedDevice ? { pairing_label: caller.device.pairing_id.slice(-8).toUpperCase(), floor_call: floorCallRes.error ? undefined : floorCallRes.data?.[0] || null, recent_service_requests: serviceRes.error ? null : serviceRes.data || [] } : {}),
                   table: {
                       ...baseTable,
