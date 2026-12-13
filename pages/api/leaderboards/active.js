@@ -24,7 +24,7 @@ export const PUBLIC_BOARD_COLUMNS =
   'id, venue_id, name, description, leaderboard_type, period_type, start_date, end_date, prizes, min_hours, min_sessions, eligible_games, rules_description, status';
 export const PUBLIC_ENTRY_COLUMNS =
   'id, rank, score, hours_played, sessions_count, points_earned, prize_position, prize_won, profiles:player_id (display_name, avatar_url)';
-const INTERNAL_ENTRY_COLUMNS = `player_id, ${PUBLIC_ENTRY_COLUMNS}`;
+const INTERNAL_ENTRY_COLUMNS = `player_id, member_id, player_name, ${PUBLIC_ENTRY_COLUMNS}`;
 const ENTRIES_PER_BOARD = 50;
 
 function formatPublicMemberName(member) {
@@ -35,7 +35,17 @@ function formatPublicMemberName(member) {
   return first || null;
 }
 
+function redactPublicName(name) {
+  if (!name || typeof name !== 'string') return null;
+  const cleaned = name.trim();
+  if (!cleaned) return null;
+  const parts = cleaned.split(/\s+/);
+  if (parts.length === 1) return parts[0];
+  return `${parts[0]} ${parts[parts.length - 1].charAt(0).toUpperCase()}.`;
+}
+
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
   try {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
@@ -82,24 +92,27 @@ export default async function handler(req, res) {
       if (entriesError) throw entriesError;
 
       const rawList = entries || [];
-      const memberIds = [...new Set(rawList.map(e => e.player_id).filter(Boolean))];
+      const lookupIds = [...new Set(rawList.flatMap(e => [e.member_id, e.player_id]).filter(Boolean))];
       const memberMap = {};
-      if (memberIds.length > 0) {
+      if (lookupIds.length > 0) {
         const { data: members, error: memErr } = await getSupabase()
           .from('commander_members')
           .select('id, first_name, last_name, photo_url')
           .eq('venue_id', venueId)
-          .in('id', memberIds);
+          .in('id', lookupIds);
         if (memErr) throw memErr;
         (members || []).forEach(m => { memberMap[m.id] = m; });
       }
 
-      // Resolve display name from commander_members OR profiles without leaking raw player_id
+      // Resolve display name from commander_members, profiles, or walk-in player_name without leaking raw IDs
       const publicEntries = rawList.map((e) => {
-        const { player_id: pid, ...publicFields } = e;
-        const member = pid ? memberMap[pid] : null;
+        const { player_id: pid, member_id: mid, player_name: rawName, ...publicFields } = e;
+        const member = (mid && memberMap[mid]) || (pid && memberMap[pid]) || null;
         const memberName = formatPublicMemberName(member);
-        const displayName = memberName || e.profiles?.display_name || 'Player';
+        const displayName = memberName
+          || redactPublicName(e.profiles?.display_name)
+          || redactPublicName(rawName)
+          || 'Player';
         const avatarUrl = member?.photo_url || e.profiles?.avatar_url || null;
         return {
           ...publicFields,

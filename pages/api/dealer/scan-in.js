@@ -24,6 +24,7 @@ import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { lookupVenueMemberByScan } from '../../../src/lib/commander/memberQrLookup';
 
 let _supabase = null;
 function getSupabase() {
@@ -89,48 +90,22 @@ export default async function handler(req, res) {
               return res.status(404).json({ success: false, error: 'Table Not Found At This Venue' });
           }
 
-          // Extract QR code if it's a URL
-          let lookupCode = qr_code.trim();
-          if (lookupCode.includes('/check-in/')) {
-              const parts = lookupCode.split('/');
-              lookupCode = (parts[parts.length - 1] || '').split('?')[0].trim();
-          }
-
-          if (!lookupCode || lookupCode.length > 128 || !/^[A-Za-z0-9._@+\-\s()]+$/.test(lookupCode)) {
-              return res.status(400).json({ success: false, error: 'Invalid QR Code Format' });
-          }
-
-          // Look up member scoped to staff.venue_id by QR code first, then by member number
-          let member = null;
-
-          const { data: byQr, error: qrError } = await getSupabase()
-              .from('commander_members')
-              .select('*')
-              .eq('venue_id', resolvedVenueId)
-              .eq('qr_code', lookupCode)
-              .limit(1);
-
-          if (qrError) throw qrError;
-          member = byQr?.[0];
-
-          // If not found by QR code, try member number
-          if (!member) {
-              const { data: byMn, error: mnError } = await getSupabase()
-                  .from('commander_members')
-                  .select('*')
-                  .eq('venue_id', resolvedVenueId)
-                  .eq('member_number', lookupCode)
-                  .limit(1);
-              if (mnError) throw mnError;
-              member = byMn?.[0];
-          }
-
-          if (!member) {
-              return res.status(404).json({
+          // Authoritative case-insensitive, venue-scoped QR / member_number lookup + cross-club guard
+          const lookup = await lookupVenueMemberByScan(getSupabase(), {
+              venueId: resolvedVenueId,
+              rawInput: qr_code,
+              detectOtherClubQr: true,
+          });
+          if (!lookup.ok) {
+              return res.status(lookup.status).json({
                   success: false,
-                  error: 'Employee Not Found. QR Code Not Recognized.'
+                  ...(lookup.code ? { code: lookup.code } : {}),
+                  error: lookup.status === 404
+                      ? 'Employee Not Found. QR Code Not Recognized.'
+                      : lookup.error,
               });
           }
+          const member = lookup.member;
 
           if (denyCrossVenue(res, staff, member, 'Employee')) return;
 

@@ -261,7 +261,12 @@ export default function TournamentStreamOverlay() {
       const clockInfo = asObject(cData.clock);
       const settingsObj = asObject(tFull.settings);
       const savedClockState = asObject(settingsObj.clock_state);
-      const handForHand = Boolean(savedClockState.hand_for_hand || mergedTournament.hand_for_hand);
+      const handForHand = Boolean(
+        clockInfo.handForHand
+        || savedClockState.hand_for_hand
+        || mergedTournament.hand_for_hand
+        || mergedTournament.status === 'hand_for_hand'
+      );
 
       const payoutsInfo = asObject(cData.payouts);
       const chipsInfo = asObject(cData.chips);
@@ -415,6 +420,7 @@ export default function TournamentStreamOverlay() {
       width: 100vw;
       height: 100vh;
     }
+    ${!isChroma ? 'body.cmd-sd::before { display: none !important; }' : ''}
   `;
 
   return (

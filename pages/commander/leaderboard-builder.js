@@ -6,7 +6,7 @@ import { leaderboardDateError } from '../../src/lib/commander/leaderboardDateRan
  * Auto-Calculate (Hours, Sessions, High Hands, Tournament Points),
  * Searchable Member Picker, Inline +/- Adjustments, Finalize & CSV Export.
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import {
@@ -153,6 +153,7 @@ export default function LeaderboardBuilder() {
   const [savingBoard, setSavingBoard] = useState(false);
 
   // Action busy locks (LB-P0-3 double-submit protection)
+  const entriesReqRef = useRef({});
   const [busyBoardId, setBusyBoardId] = useState(null);
   const [calculatingId, setCalculatingId] = useState(null);
   const [busyEntryId, setBusyEntryId] = useState(null);
@@ -229,20 +230,22 @@ export default function LeaderboardBuilder() {
 
   const fetchEntries = useCallback(async (boardId, signal) => {
     if (!boardId) return;
+    const reqSeq = (entriesReqRef.current[boardId] || 0) + 1;
+    entriesReqRef.current[boardId] = reqSeq;
     const validSignal = signal instanceof AbortSignal ? signal : undefined;
     try {
       const json = await commanderFetchJSON(
         `/api/commander/leaderboards/${encodeURIComponent(boardId)}/entries`,
         validSignal ? { signal: validSignal } : {}
       );
-      if (!json) return;
+      if (!json || entriesReqRef.current[boardId] !== reqSeq) return;
       const d = apiData(json);
       const rawList = asArray(json.entries).length > 0 ? asArray(json.entries) : asArray(d.entries);
       const sorted = [...rawList].sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
       setEntries(prev => ({ ...prev, [boardId]: sorted }));
       setEntriesState(prev => ({ ...prev, [boardId]: null }));
     } catch (err) {
-      if (err?.name !== 'AbortError') {
+      if (err?.name !== 'AbortError' && entriesReqRef.current[boardId] === reqSeq) {
         console.warn('[LeaderboardBuilder] Fetch entries error:', err);
         // A list that did not load is not an empty board.
         setEntriesState(prev => ({ ...prev, [boardId]: err?.message || 'Could Not Load Entries' }));
@@ -290,14 +293,14 @@ export default function LeaderboardBuilder() {
     return () => c.abort();
   }, [venueId, fetchBoards]);
 
-  // LB-P0-4: Subscribe to cross-tab & cross-device sync
+  // LB-P0-4: Subscribe to cross-tab & cross-device sync (only tables with venue_id!)
   useCommanderSync(
     venueId,
     () => {
       fetchBoards();
       if (expandedId) fetchEntries(expandedId);
     },
-    { tables: ['commander_leaderboards', 'commander_leaderboard_entries'], poll: { fastMs: 20000 } }
+    { entities: ['leaderboards', 'commander_leaderboards'], tables: ['commander_leaderboards'], poll: { fastMs: 20000 } }
   );
 
   // Open Create or Edit Board modal
@@ -520,7 +523,7 @@ export default function LeaderboardBuilder() {
       setAddEntry({ player_id: '', score: '', hours_played: '', sessions_count: '' });
       setSelectedMember(null);
       setMemberQuery('');
-      fetchEntries(boardId);
+      await fetchEntries(boardId);
       broadcastChange('leaderboards');
     } catch (err) {
       flash('error', err?.message || 'Network Error');
@@ -547,7 +550,7 @@ export default function LeaderboardBuilder() {
         flash('error', extractError(json, `Adjustment Failed (${res.status})`));
         return;
       }
-      fetchEntries(boardId);
+      await fetchEntries(boardId);
       broadcastChange('leaderboards');
     } catch (err) {
       flash('error', err?.message || 'Adjustment Failed');
@@ -579,7 +582,7 @@ export default function LeaderboardBuilder() {
         return;
       }
       flash('success', 'Entry Removed');
-      fetchEntries(boardId);
+      await fetchEntries(boardId);
       broadcastChange('leaderboards');
     } catch (err) {
       flash('error', err?.message || 'Remove Failed');
@@ -638,7 +641,7 @@ export default function LeaderboardBuilder() {
           <div className={`fixed top-20 right-5 z-50 px-5 py-3 rounded-xl font-semibold text-sm shadow-2xl border ${
             toast.type === 'error'
               ? 'bg-[#EF4444] text-white border-[#EF4444]'
-              : 'bg-[#0C55C0] text-[#040D18] border-[#1054AE]'
+              : 'bg-[#0C55C0] text-white border-[#1054AE]'
           }`}>
             {toast.msg}
           </div>

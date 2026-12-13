@@ -9,7 +9,10 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { exclusionAppliesToVenue } from '../../../src/lib/commander/selfExclusionGuard';
+import {
+  exclusionAppliesToVenue,
+  evaluateMemberExclusionRecord,
+} from '../../../src/lib/commander/selfExclusionGuard';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
@@ -46,7 +49,7 @@ export default async function handler(req, res) {
       const nowIso = new Date().toISOString();
       const { data: currentMember, error: readError } = await getSupabase()
         .from('commander_members')
-        .select('id, venue_id, total_visits, membership_status, first_name, last_name')
+        .select('id, user_id, venue_id, total_visits, membership_status, notes, first_name, last_name')
         .eq('id', member_id)
         .maybeSingle();
 
@@ -74,6 +77,15 @@ export default async function handler(req, res) {
         return res.status(403).json({ success: false, code: 'MEMBER_SUSPENDED', error: 'Member Account Is Suspended' });
       }
 
+      // Check member-level / note-tag self-exclusion first
+      if (evaluateMemberExclusionRecord({ member: currentMember }).excluded) {
+        return res.status(403).json({
+          success: false,
+          code: 'SELF_EXCLUDED',
+          error: 'Member Is Self-Excluded - Cannot Check In',
+        });
+      }
+
       // Fail-closed responsible gaming self-exclusion check (both member.id and user_id)
       const candidateIds = Array.from(new Set([currentMember.id, currentMember.user_id].filter(Boolean).map(String)));
       const { data: exclusions, error: exErr } = await getSupabase()
@@ -85,7 +97,7 @@ export default async function handler(req, res) {
 
       if (exErr) {
         console.warn('[members/checkin] self-exclusion lookup failed:', exErr);
-        return res.status(500).json({ success: false, error: 'Failed To Verify Responsible Gaming Status' });
+        return res.status(503).json({ success: false, error: 'Failed To Verify Responsible Gaming Status' });
       }
 
       const nowMs = Date.now();
