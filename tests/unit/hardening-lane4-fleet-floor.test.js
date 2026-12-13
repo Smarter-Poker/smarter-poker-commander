@@ -414,7 +414,7 @@ describe('4. Cage, TD & Settings Tablet Ops Hardening', () => {
     const tdPlayers = read('pages/commander/td/[tournamentId]/players.js');
     expect(tdPlayers).toContain("if (p.status !== 'alternate' && p.status !== 'waitlist') return false;");
     expect(tdPlayers).toContain('formatSeatAssignmentSlip');
-    expect(tdPlayers).toContain('venue_name: resolvedVenueName');
+    expect(tdPlayers).toContain('venue_name: receiptClubName || resolvedVenueName');
     expect(tdPlayers).not.toContain("toast.type === 'warning' ? '#040D18'");
   });
 
