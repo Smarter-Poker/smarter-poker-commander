@@ -93,7 +93,16 @@ export default function HighHandsPayoutModal({ ctx }) {
             <input
               type="number"
               value={form.table_number}
-              onChange={e => setForm({ ...form, table_number: e.target.value, selected_seat_number: null })}
+              onChange={e => setForm((prev) => ({
+                ...prev,
+                table_number: e.target.value,
+                ...(prev.selected_seat_number !== null
+                  ? { player_name: '', member_id: null, player_id: null }
+                  : {}),
+                selected_seat_number: null,
+                selected_excluded: false,
+                selected_unlinked: false,
+              }))}
               className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1054AE] focus:outline-none"
               placeholder="Table"
             />

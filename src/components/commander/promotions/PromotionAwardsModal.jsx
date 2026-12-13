@@ -255,6 +255,9 @@ export default function PromotionAwardsModal({
                           prizeDescription: award.prize_description || selectedPromoForAwards.name,
                           approverName,
                           venueName,
+                          verificationToken: award.verification_token || award.metadata?.verification_token || '',
+                          verificationUrl: award.verification_url || award.metadata?.verification_url || '',
+                          verificationQrDataUrl: award.verification_qr_data_url || '',
                         })}
                         className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
                       >

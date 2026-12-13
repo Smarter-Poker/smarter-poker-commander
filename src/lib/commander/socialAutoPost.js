@@ -11,6 +11,8 @@
  *  - `fill_table_blast`
  */
 
+import { isAutomationPaused } from './automationPause';
+
 export const SUPPORTED_SOCIAL_EVENTS = Object.freeze([
   'table_opened',
   'interest_launched',
@@ -272,6 +274,13 @@ export async function publishVenueSocialEvent(supabase, {
     const type = String(eventType || '').trim().toLowerCase();
     if (!SUPPORTED_SOCIAL_EVENTS.includes(type)) {
       return { published: false, reason: 'unsupported_event_type' };
+    }
+
+    const settingsProbe = typeof supabase.from === 'function' ? supabase.from('commander_venue_settings') : null;
+    if (settingsProbe && typeof settingsProbe.select === 'function') {
+      if (await isAutomationPaused(supabase, venueId)) {
+        return { published: false, skipped: 'automation_paused', reason: 'automation_paused' };
+      }
     }
 
     const { data: pages, error: pageErr } = await supabase

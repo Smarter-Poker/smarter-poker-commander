@@ -282,7 +282,8 @@ test('Player /commander/my-promos renders sign-in gate and full rewards cleanly 
   mode = 'ready';
   await page.getByRole('button', { name: 'Refresh' }).click();
   await expect(page.getByTestId('my-promos-summary')).toBeVisible();
-  await expect(page.getByText('Austin Card House')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Austin Card House' })).toBeVisible();
+  await expect(page.getByTestId('my-promos-prefs-target-label')).toBeVisible();
   await expect(page.getByText('$72.50').first()).toBeVisible();
   await expect(page.getByText('Friday Splash Pots')).toBeVisible();
   await expect(page.getByText('Quad Kings')).toBeVisible();

@@ -21,6 +21,8 @@
  * caller can requeue instead of silently losing the cards.
  */
 
+import QRCode from 'qrcode';
+
 /* ── Escaping ─────────────────────────────────────────────────── */
 
 /**
@@ -46,11 +48,24 @@ function safeImageUrl(url) {
 }
 
 const RECEIPT_VERIFY_TOKEN_RE = /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+const DEFAULT_RECEIPT_PUBLIC_ORIGIN = 'https://commander.smarter.poker';
+
+function resolveClientReceiptOrigin() {
+  if (typeof window !== 'undefined' && window.location && /^https?:\/\//i.test(String(window.location.origin || ''))) {
+    return String(window.location.origin).replace(/\/+$/, '');
+  }
+  const envOrigin = String(
+    (typeof process !== 'undefined' && process.env && (process.env.COMMANDER_PUBLIC_ORIGIN || process.env.NEXT_PUBLIC_COMMANDER_ORIGIN)) || ''
+  ).trim().replace(/\/+$/, '');
+  if (/^https?:\/\/[^/\s]+$/i.test(envOrigin)) return envOrigin;
+  return DEFAULT_RECEIPT_PUBLIC_ORIGIN;
+}
 
 /**
  * Pure client-safe verification URL resolver for printed receipts and thermal
  * QR payloads. Accepts a pre-built safe verification URL or a signed `v1.*.*`
- * token and returns `/commander/verify-receipt?t=...` (or '' when absent/invalid).
+ * token and always returns an absolute `https://` URL (or '' when absent/invalid)
+ * so phone cameras can open scanned thermal/HTML QR codes directly.
  */
 export function resolveReceiptVerificationUrl(receipt) {
   if (!receipt || typeof receipt !== 'object') return '';
@@ -58,29 +73,49 @@ export function resolveReceiptVerificationUrl(receipt) {
     receipt.verification_url ?? receipt.verificationUrl ?? receipt.qr_verify_url ?? ''
   ).trim();
   if (directUrl) {
-    if (/^\/commander\/verify-receipt\?t=[A-Za-z0-9_.%-]+$/i.test(directUrl)) {
-      return directUrl;
-    }
     if (/^https?:\/\/[^/\s]+\/commander\/verify-receipt\?t=[A-Za-z0-9_.%-]+$/i.test(directUrl)) {
       return directUrl;
+    }
+    if (/^\/commander\/verify-receipt\?t=[A-Za-z0-9_.%-]+$/i.test(directUrl)) {
+      return `${resolveClientReceiptOrigin()}${directUrl}`;
     }
   }
   const token = String(receipt.verification_token ?? receipt.verificationToken ?? '').trim();
   if (token && RECEIPT_VERIFY_TOKEN_RE.test(token)) {
-    return `/commander/verify-receipt?t=${encodeURIComponent(token)}`;
+    return `${resolveClientReceiptOrigin()}/commander/verify-receipt?t=${encodeURIComponent(token)}`;
   }
   return '';
 }
 
-function receiptVerificationHtmlBlock(receipt) {
+function renderQrSvgFromModules(modules) {
+  const size = modules.size;
+  const quiet = 2;
+  const dim = size + quiet * 2;
+  const parts = [];
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      if (modules.get(x, y)) parts.push(`M${x + quiet},${y + quiet}h1v1h-1z`);
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${dim} ${dim}" shape-rendering="crispEdges" role="img" aria-label="Verification QR" style="width:28mm;height:28mm;display:inline-block;"><rect width="100%" height="100%" fill="#ffffff"/><path d="${parts.join('')}" fill="#000000"/></svg>`;
+}
+
+export function buildReceiptVerificationHtmlBlock(receipt) {
   const verifyUrl = resolveReceiptVerificationUrl(receipt);
   if (!verifyUrl) return '';
   const qrImg = safeImageUrl(receipt?.verification_qr_data_url ?? receipt?.verificationQrDataUrl ?? '');
+  const qrBlock = qrImg
+    ? `<div style="margin:2mm 0;"><img src="${qrImg}" alt="Verification QR" style="width:28mm;height:28mm;object-fit:contain;" /></div>`
+    : `<div data-receipt-qr-slot="${escapeHtml(verifyUrl)}" style="margin:2mm 0;"></div>`;
   return `<div class="verify-block" data-receipt-verification-url="${escapeHtml(verifyUrl)}" style="margin-top:3mm;padding-top:2mm;border-top:1px dashed #000;text-align:center;">
   <div style="font-size:10px;font-weight:bold;letter-spacing:0.5px;">TAMPER-EVIDENT VERIFICATION</div>
-  ${qrImg ? `<div style="margin:2mm 0;"><img src="${qrImg}" alt="Verification QR" style="width:28mm;height:28mm;object-fit:contain;" /></div>` : ''}
+  ${qrBlock}
   <div style="font-size:9px;word-break:break-all;margin-top:1mm;">${escapeHtml(verifyUrl)}</div>
 </div>`;
+}
+
+function receiptVerificationHtmlBlock(receipt) {
+  return buildReceiptVerificationHtmlBlock(receipt);
 }
 
 /* ── Formatting ───────────────────────────────────────────────── */
@@ -1963,6 +1998,41 @@ export function printHtml(html, opts = {}) {
  * @param {boolean} [params.forceDirect]     attempt direct print even if silent toggle was turned off
  * @returns {Promise<{ printed: boolean, method: 'direct'|'browser'|'none', printer?: object, protocol?: string, transport?: string, bytesWritten?: number }>}
  */
+/**
+ * Hydrate any un-rendered `data-receipt-qr-slot="..."` blocks in HTML receipt
+ * markup with crisp inline SVG QR matrices using a dynamic import of `qrcode`
+ * so First Load JS budgets on staff screens remain unaffected.
+ */
+export async function hydrateHtmlReceiptQrSlots(html) {
+  if (!html || typeof html !== 'string' || !html.includes('data-receipt-qr-slot="')) {
+    return html;
+  }
+  try {
+    const mod = await import('qrcode');
+    const QRCode = mod?.default || mod;
+    if (!QRCode || typeof QRCode.create !== 'function') return html;
+    return html.replace(
+      /<div data-receipt-qr-slot="([^"]+)"[^>]*><\/div>/g,
+      (match, encodedUrl) => {
+        try {
+          const decodedUrl = String(encodedUrl)
+            .replace(/&amp;/g, '&')
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'")
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>');
+          const { modules } = QRCode.create(decodedUrl, { errorCorrectionLevel: 'M' });
+          return `<div style="margin:2mm 0;">${renderQrSvgFromModules(modules)}</div>`;
+        } catch {
+          return match;
+        }
+      }
+    );
+  } catch {
+    return html;
+  }
+}
+
 export async function autoPrintReceipt({
   html = '',
   thermalReceipts = null,
@@ -2079,11 +2149,13 @@ export async function autoPrintReceipt({
     }
   }
 
-  if (html && typeof window !== 'undefined') {
+  const hydratedHtml = html ? await hydrateHtmlReceiptQrSlots(html) : '';
+
+  if (hydratedHtml && typeof window !== 'undefined') {
     try {
       const mod = await loadEscpos();
       if ((forceDirect || mod.isSilentAutoPrintEnabled()) && mod.isDesktopSilentPrintAvailable()) {
-        const desktopRes = await mod.printHtmlSilentlyViaDesktop(html, { preferLabelPrinter });
+        const desktopRes = await mod.printHtmlSilentlyViaDesktop(hydratedHtml, { preferLabelPrinter });
         if (desktopRes?.printed) {
           safeOptionalCall(mod, 'recordPrintAudit', {
             ...auditMeta,
@@ -2103,8 +2175,8 @@ export async function autoPrintReceipt({
     }
   }
 
-  if (html) {
-    const ok = printHtml(html, { title, delayMs });
+  if (hydratedHtml) {
+    const ok = printHtml(hydratedHtml, { title, delayMs });
     try {
       const mod = await loadEscpos();
       if (ok) {
@@ -2127,7 +2199,7 @@ export async function autoPrintReceipt({
           playerName: auditMeta.playerName,
           role,
           receiptPayload: firstThermal,
-          html,
+          html: hydratedHtml,
           error: 'Printer Offline Or Browser Print Blocked.',
         });
       }
@@ -2187,4 +2259,231 @@ export function printSeatChangeCards(receipts, options = {}) {
   if (list.length === 0) return false;
   autoPrintSeatChangeCards(list, options).catch(() => {});
   return true;
+}
+
+/* ── 80mm Star TSP100III Seat Assignment & Table Move Slips ──── */
+
+const SEAT_SLIP_CSS = `
+@page { margin: 0; size: 80mm auto; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: Arial, Helvetica, sans-serif; background: #fff; color: #000; font-size: 14px; -webkit-print-color-adjust: exact; }
+.slip { width: 72mm; margin: 0 auto; padding: 6mm 4mm 8mm; }
+.venue { text-align: center; font-size: 20px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.8px; line-height: 1.15; }
+.slip-title { text-align: center; font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: 1px; margin-top: 2mm; }
+.tourn { text-align: center; font-size: 16px; font-weight: 800; margin-top: 2mm; line-height: 1.25; }
+.divider { border-top: 1.5px solid #000; margin: 3.5mm 0; }
+.dashed { border-top: 1px dashed #000; margin: 3mm 0; }
+.player { text-align: center; font-size: 20px; font-weight: 900; text-transform: uppercase; line-height: 1.15; word-break: break-word; }
+.boxes { display: flex; justify-content: center; gap: 7mm; margin: 4.5mm 0; }
+.box-wrap { text-align: center; width: 28mm; }
+.box-title { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 1.5mm; }
+.box-num { border: 2.5px solid #000; font-size: 32px; font-weight: 900; padding: 2.5mm 0; display: block; text-align: center; line-height: 1.05; }
+.route-box { border: 2px solid #000; padding: 2.5mm 3mm; text-align: center; font-size: 14px; font-weight: 900; margin: 3.5mm 0; letter-spacing: 0.3px; }
+.info-row { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; margin: 1.8mm 0; gap: 2mm; }
+.info-val { font-weight: 800; text-align: right; }
+.qr-wrap { text-align: center; margin: 3.5mm 0 2mm; }
+.qr-code-text { font-family: 'Courier New', monospace; font-size: 11px; font-weight: 700; word-break: break-all; margin-top: 1.5mm; }
+.verify-note { border: 1.5px solid #000; padding: 2.5mm 3mm; text-align: center; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.4px; margin-top: 3mm; }
+.foot { text-align: center; font-size: 11px; margin-top: 2.5mm; }
+`.trim();
+
+function buildQrSvgMarkup(payload, sizeMm = 32) {
+  const text = String(payload || '').trim();
+  if (!text) return '';
+  try {
+    const { modules } = QRCode.create(text, { errorCorrectionLevel: 'M' });
+    if (!modules || !modules.size || !modules.data) return '';
+    const cells = [];
+    for (let i = 0; i < modules.data.length; i += 1) {
+      if (modules.data[i]) {
+        cells.push(`M${i % modules.size} ${Math.floor(i / modules.size)}h1v1h-1z`);
+      }
+    }
+    const viewSize = modules.size + 8;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 ${viewSize} ${viewSize}" width="${sizeMm}mm" height="${sizeMm}mm" shape-rendering="crispEdges" role="img" aria-label="Player QR Code"><rect x="-4" y="-4" width="${viewSize}" height="${viewSize}" fill="#FFFFFF" /><path d="${cells.join('')}" fill="#000000" /></svg>`;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Format an 80mm Star TSP100III / ESC-POS tournament seat assignment ticket.
+ * Returns `{ title, html, thermal, thermalReceipts }` ready for `autoPrintReceipt(...)`
+ * or direct Star Graphic / ESC-POS encoding via `escposPrinter.js`.
+ */
+export function formatSeatAssignmentSlip({
+  venueName,
+  venue_name,
+  tournamentName,
+  tournament_name,
+  playerName,
+  player_name,
+  tableNumber,
+  table_number,
+  seatNumber,
+  seat_number,
+  startingChips,
+  starting_chips,
+  buyinAmount,
+  buyin_amount,
+  qrCode,
+  qr_code,
+  registeredAt,
+  registered_at,
+} = {}) {
+  const venue = String(venueName ?? venue_name ?? 'Poker Room').trim() || 'Poker Room';
+  const tournament = String(tournamentName ?? tournament_name ?? 'Tournament').trim() || 'Tournament';
+  const player = String(playerName ?? player_name ?? 'Player').trim() || 'Player';
+  const rawTable = tableNumber ?? table_number;
+  const rawSeat = seatNumber ?? seat_number;
+  const tableVal = rawTable !== null && rawTable !== undefined && rawTable !== '' ? String(rawTable) : '--';
+  const seatVal = rawSeat !== null && rawSeat !== undefined && rawSeat !== '' ? String(rawSeat) : '--';
+  const chipsNum = Number(startingChips ?? starting_chips);
+  const chipsFormatted = Number.isFinite(chipsNum) && chipsNum > 0 ? chipsNum.toLocaleString() : '';
+  const buyinNum = Number(buyinAmount ?? buyin_amount);
+  const hasBuyin = Number.isFinite(buyinNum) && buyinNum > 0;
+  const qr = String(qrCode ?? qr_code ?? '').trim();
+  const stampTs = registeredAt ?? registered_at ?? new Date().toISOString();
+  const stampText = `${fmtDate(stampTs)} ${fmtTime(stampTs)}`.trim();
+  const qrSvg = qr ? buildQrSvgMarkup(qr, 34) : '';
+
+  const htmlBody = `<div class="slip" data-slip-kind="seat_assignment">
+  <div class="venue">${escapeHtml(venue)}</div>
+  <div class="slip-title">Tournament Seat Ticket</div>
+  <div class="tourn">${escapeHtml(tournament)}</div>
+  <div class="divider"></div>
+  <div class="player">${escapeHtml(player)}</div>
+  <div class="boxes">
+    <div class="box-wrap"><div class="box-title">Table</div><span class="box-num">${escapeHtml(tableVal)}</span></div>
+    <div class="box-wrap"><div class="box-title">Seat</div><span class="box-num">${escapeHtml(seatVal)}</span></div>
+  </div>
+  <div class="dashed"></div>
+  ${chipsFormatted ? `<div class="info-row"><span>Starting Stack:</span><span class="info-val">${escapeHtml(chipsFormatted)} Chips</span></div>` : ''}
+  ${hasBuyin ? `<div class="info-row"><span>Buy-In:</span><span class="info-val">${escapeHtml(fmtMoney(buyinNum))}</span></div>` : ''}
+  ${stampText ? `<div class="info-row"><span>Registered:</span><span class="info-val">${escapeHtml(stampText)}</span></div>` : ''}
+  ${qr ? `<div class="dashed"></div><div class="qr-wrap">${qrSvg}<div class="qr-code-text">${escapeHtml(qr)}</div></div>` : ''}
+  <div class="verify-note">Present To Table Dealer For Verification</div>
+  <div class="foot">Smarter.Poker Club Commander</div>
+</div>`;
+
+  const lines = [
+    { label: 'Tournament', value: tournament },
+    { label: 'Player', value: player.toUpperCase() },
+    { label: 'Table', value: tableVal },
+    { label: 'Seat', value: seatVal },
+  ];
+  if (chipsFormatted) lines.push({ label: 'Starting Stack', value: `${chipsFormatted} Chips` });
+  if (hasBuyin) lines.push({ label: 'Buy-In', value: fmtMoney(buyinNum) });
+  if (stampText) lines.push({ label: 'Registered', value: stampText });
+
+  const thermal = {
+    venueName: venue,
+    subtitle: tournament,
+    title: 'TOURNAMENT SEAT TICKET',
+    highlightBoxes: [
+      { label: 'Table', value: tableVal },
+      { label: 'Seat', value: seatVal },
+    ],
+    centeredName: player,
+    ...(qr ? { qrCode: qr, qrCaption: qr } : {}),
+    lines,
+    ...(hasBuyin ? { total: fmtMoney(buyinNum) } : {}),
+    footer: ['Present To Table Dealer For Verification', 'Smarter.Poker Club Commander'],
+  };
+
+  const title = `Seat Ticket - ${player} (Table ${tableVal} Seat ${seatVal})`;
+  return {
+    title,
+    html: htmlDoc(title, SEAT_SLIP_CSS, htmlBody),
+    thermal,
+    thermalReceipts: [thermal],
+  };
+}
+
+/**
+ * Format an 80mm Star TSP100III / ESC-POS tournament table move slip.
+ * Returns `{ title, html, thermal, thermalReceipts }` ready for `autoPrintReceipt(...)`
+ * or direct Star Graphic / ESC-POS encoding via `escposPrinter.js`.
+ */
+export function formatTableMoveSlip({
+  venueName,
+  venue_name,
+  tournamentName,
+  tournament_name,
+  playerName,
+  player_name,
+  fromTable,
+  from_table,
+  fromSeat,
+  from_seat,
+  toTable,
+  to_table,
+  toSeat,
+  to_seat,
+  movedAt,
+  moved_at,
+} = {}) {
+  const venue = String(venueName ?? venue_name ?? 'Poker Room').trim() || 'Poker Room';
+  const tournament = String(tournamentName ?? tournament_name ?? 'Tournament').trim() || 'Tournament';
+  const player = String(playerName ?? player_name ?? 'Player').trim() || 'Player';
+  const rawFromT = fromTable ?? from_table;
+  const rawFromS = fromSeat ?? from_seat;
+  const rawToT = toTable ?? to_table;
+  const rawToS = toSeat ?? to_seat;
+  const fromT = rawFromT !== null && rawFromT !== undefined && rawFromT !== '' ? String(rawFromT) : '--';
+  const fromS = rawFromS !== null && rawFromS !== undefined && rawFromS !== '' ? String(rawFromS) : '--';
+  const toT = rawToT !== null && rawToT !== undefined && rawToT !== '' ? String(rawToT) : '--';
+  const toS = rawToS !== null && rawToS !== undefined && rawToS !== '' ? String(rawToS) : '--';
+  const routeLine = `Table ${fromT} Seat ${fromS} -> Table ${toT} Seat ${toS}`;
+  const stampTs = movedAt ?? moved_at ?? new Date().toISOString();
+  const stampText = `${fmtDate(stampTs)} ${fmtTime(stampTs)}`.trim();
+
+  const htmlBody = `<div class="slip" data-slip-kind="table_move">
+  <div class="venue">${escapeHtml(venue)}</div>
+  <div class="slip-title">Tournament Table Move Slip</div>
+  <div class="tourn">${escapeHtml(tournament)}</div>
+  <div class="divider"></div>
+  <div class="player">${escapeHtml(player)}</div>
+  <div class="route-box">${escapeHtml(routeLine)}</div>
+  <div class="boxes">
+    <div class="box-wrap"><div class="box-title">New Table</div><span class="box-num">${escapeHtml(toT)}</span></div>
+    <div class="box-wrap"><div class="box-title">New Seat</div><span class="box-num">${escapeHtml(toS)}</span></div>
+  </div>
+  <div class="dashed"></div>
+  <div class="info-row"><span>Moved From:</span><span class="info-val">Table ${escapeHtml(fromT)} Seat ${escapeHtml(fromS)}</span></div>
+  <div class="info-row"><span>Moved To:</span><span class="info-val">Table ${escapeHtml(toT)} Seat ${escapeHtml(toS)}</span></div>
+  ${stampText ? `<div class="info-row"><span>Issued:</span><span class="info-val">${escapeHtml(stampText)}</span></div>` : ''}
+  <div class="verify-note">Present To Destination Dealer For Verification</div>
+  <div class="foot">Smarter.Poker Club Commander</div>
+</div>`;
+
+  const lines = [
+    { label: 'Tournament', value: tournament },
+    { label: 'Player', value: player.toUpperCase() },
+    routeLine,
+    { label: 'From', value: `Table ${fromT} Seat ${fromS}` },
+    { label: 'To', value: `Table ${toT} Seat ${toS}` },
+  ];
+  if (stampText) lines.push({ label: 'Issued', value: stampText });
+
+  const thermal = {
+    venueName: venue,
+    subtitle: tournament,
+    title: 'TOURNAMENT TABLE MOVE SLIP',
+    highlightBoxes: [
+      { label: 'Table', value: toT },
+      { label: 'Seat', value: toS },
+    ],
+    centeredName: player,
+    lines,
+    footer: ['Present To Destination Dealer For Verification', 'Smarter.Poker Club Commander'],
+  };
+
+  const title = `Table Move Slip - ${player} (${routeLine})`;
+  return {
+    title,
+    html: htmlDoc(title, SEAT_SLIP_CSS, htmlBody),
+    thermal,
+    thermalReceipts: [thermal],
+  };
 }
