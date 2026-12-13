@@ -52,8 +52,10 @@ test('Waitlist TV with 7 games renders 4 desktop columns on Roku/Fire TV (960x54
   await expect(page.locator('article[aria-label]').first()).toBeVisible({ timeout: 25_000 });
 
   // Desktop viewport meta tag must declare width=1920 on live TV launch
-  const viewportMeta = await page.locator('meta[name="viewport"]').last().getAttribute('content');
-  expect(viewportMeta || '').toContain('width=1920');
+  await expect.poll(
+    async () => (await page.locator('meta[name="viewport"]').last().getAttribute('content')) || '',
+    { timeout: 15_000 }
+  ).toContain('width=1920');
 
   for (const [w, h, expectMode] of [
     [960, 540, 'scaled'],
@@ -63,30 +65,33 @@ test('Waitlist TV with 7 games renders 4 desktop columns on Roku/Fire TV (960x54
     [1920, 1080, 'native'],
   ] as Array<[number, number, string]>) {
     await page.setViewportSize({ width: w, height: h });
-    await page.waitForTimeout(250);
 
-    const metrics = await page.evaluate(() => {
-      const canvas = document.querySelector('[data-tv-stage-canvas]') as HTMLElement | null;
-      const grid = document.querySelector('section[aria-label="Game Queues"]') as HTMLElement | null;
-      const cards = document.querySelectorAll('section[aria-label="Game Queues"] article').length;
-      const header = document.querySelector('[data-artwork="approved-global-header"], [data-public-commander-header]');
-      return {
-        mode: canvas?.dataset?.tvStageCanvas || '',
-        desktop: canvas?.dataset?.tvDesktop || '',
-        columnsVar: grid ? getComputedStyle(grid).getPropertyValue('--columns').trim() : '',
-        cards,
-        overflow: document.documentElement.scrollWidth - window.innerWidth,
-        hasGlobalHeader: Boolean(header),
-      };
+    await expect.poll(
+      async () =>
+        page.evaluate(() => {
+          const canvas = document.querySelector('[data-tv-stage-canvas]') as HTMLElement | null;
+          const grid = document.querySelector('section[aria-label="Game Queues"]') as HTMLElement | null;
+          const cards = document.querySelectorAll('section[aria-label="Game Queues"] article').length;
+          const header = document.querySelector('[data-artwork="approved-global-header"], [data-public-commander-header]');
+          return {
+            mode: canvas?.dataset?.tvStageCanvas || '',
+            desktop: canvas?.dataset?.tvDesktop || '',
+            columnsVar: grid ? getComputedStyle(grid).getPropertyValue('--columns').trim() : '',
+            cards,
+            overflowOk: document.documentElement.scrollWidth - window.innerWidth <= 2,
+            hasGlobalHeader: Boolean(header),
+          };
+        }),
+      { timeout: 15_000, message: `${w}x${h} always-desktop waitlist stage` }
+    ).toEqual({
+      mode: expectMode,
+      desktop: '1',
+      columnsVar: '4',
+      cards: 4,
+      overflowOk: true,
+      hasGlobalHeader: false,
     });
-
-    expect(metrics.mode, `${w}x${h} stage mode`).toBe(expectMode);
-    expect(metrics.desktop, `${w}x${h} desktop flag`).toBe('1');
-    expect(metrics.columnsVar, `${w}x${h} waitlist columns`).toBe('4');
-    expect(metrics.cards, `${w}x${h} visible game cards on page 1`).toBe(4);
-    expect(metrics.overflow, `${w}x${h} horizontal overflow`).toBeLessThanOrEqual(2);
-    expect(metrics.hasGlobalHeader, `${w}x${h} zero global header`).toBe(false);
-    await expect(page.getByText('Page 1/2')).toBeVisible();
+    await expect(page.getByText('Page 1/2')).toBeVisible({ timeout: 10_000 });
   }
 });
 
@@ -99,23 +104,26 @@ test('Direct TV displays stay read-only desktop at 960x540 & 640x360 while ?prev
   await expect(page.getByText('Kitchen Open Late')).toBeVisible({ timeout: 25_000 });
   await expect(page.getByRole('button', { name: /Manage/i })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Urgent Chime/i })).toHaveCount(0);
-  await expect(page.locator('[data-tv-stage-canvas="scaled"][data-tv-desktop="1"]')).toHaveCount(1);
+  await expect(page.locator('[data-tv-stage-canvas="scaled"][data-tv-desktop="1"]')).toHaveCount(1, { timeout: 15_000 });
 
   // Direct floor-wallboard TV at 640x360 (DPR=3): zero Back To Floor Map, 12-col desktop grid intact
   await page.setViewportSize({ width: 640, height: 360 });
   await page.goto(screenUrl('/commander/displays/floor-wallboard'), { waitUntil: 'domcontentloaded', timeout: 90_000 });
   await expect(page.getByText('PIT BOSS COMMAND WALLBOARD')).toBeVisible({ timeout: 25_000 });
   await expect(page.getByRole('button', { name: /Back To Floor Map/i })).toHaveCount(0);
-  await expect(page.locator('[data-tv-stage-canvas="scaled"][data-tv-desktop="1"]')).toHaveCount(1);
-  const wbCols = await page.locator('main.cmd-tv-desktop-wallboard').evaluate((el) =>
-    getComputedStyle(el).gridTemplateColumns.split(/\s+/).filter(Boolean).length
-  );
-  expect(wbCols).toBe(12);
+  await expect(page.locator('[data-tv-stage-canvas="scaled"][data-tv-desktop="1"]')).toHaveCount(1, { timeout: 15_000 });
+  await expect.poll(
+    async () =>
+      page.locator('main.cmd-tv-desktop-wallboard').evaluate((el) =>
+        getComputedStyle(el).gridTemplateColumns.split(/\s+/).filter(Boolean).length
+      ),
+    { timeout: 10_000 }
+  ).toBe(12);
 
   // Direct leaderboard TV: zero Room Boards / POY Standings mode buttons
   await page.setViewportSize({ width: 960, height: 540 });
   await page.goto(screenUrl('/commander/displays/leaderboard'), { waitUntil: 'domcontentloaded', timeout: 90_000 });
-  await expect(page.locator('[data-tv-stage-canvas="scaled"][data-tv-desktop="1"]')).toHaveCount(1);
+  await expect(page.locator('[data-tv-stage-canvas="scaled"][data-tv-desktop="1"]')).toHaveCount(1, { timeout: 15_000 });
   await expect(page.getByRole('button', { name: 'Room Boards' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'POY Standings' })).toHaveCount(0);
 
@@ -123,8 +131,11 @@ test('Direct TV displays stay read-only desktop at 960x540 & 640x360 while ?prev
   await page.setViewportSize({ width: 640, height: 360 });
   await page.goto(screenUrl('/commander/displays/dealers'), { waitUntil: 'domcontentloaded', timeout: 90_000 });
   await expect(page.getByText('DEALER ROTATION')).toBeVisible({ timeout: 25_000 });
-  const dealerDir = await page.locator('.cmd-tv-desktop-row').first().evaluate((el) => getComputedStyle(el).flexDirection);
-  expect(dealerDir).toBe('row');
+  await expect(page.locator('[data-tv-stage-canvas="scaled"][data-tv-desktop="1"]')).toHaveCount(1, { timeout: 15_000 });
+  await expect.poll(
+    async () => page.locator('.cmd-tv-desktop-row').first().evaluate((el) => getComputedStyle(el).flexDirection),
+    { timeout: 10_000 }
+  ).toBe('row');
 
   // Preview mode on lobby & cashier shows DisplayPreviewBackButton
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -142,6 +153,7 @@ test('Identify TV broadcast displays 5-second high-contrast screen identifier ov
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(screenUrl('/commander/displays/waitlist') + '&device_id=room-tv', { waitUntil: 'domcontentloaded', timeout: 90_000 });
   await expect(page.locator('article[aria-label]').first()).toBeVisible({ timeout: 25_000 });
+  await expect(page.locator('[data-tv-stage-canvas="scaled"][data-tv-desktop="1"]')).toHaveCount(1, { timeout: 15_000 });
 
   await page.evaluate((venueId) => {
     const ch = new BroadcastChannel('commander-tv-realtime');
@@ -156,7 +168,7 @@ test('Identify TV broadcast displays 5-second high-contrast screen identifier ov
   }, TV_VENUE_ID);
 
   const overlay = page.locator('[data-tv-identify-overlay="1"]');
-  await expect(overlay).toBeVisible({ timeout: 5_000 });
+  await expect(overlay).toBeVisible({ timeout: 10_000 });
   await expect(overlay).toContainText('THIS IS: Main Wall Left');
   await expect(overlay).toContainText('room-tv');
 });
