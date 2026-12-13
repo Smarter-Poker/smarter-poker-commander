@@ -46,6 +46,7 @@ const MAX_MULTI_GAME_BATCH = 5;
 
 // SQLSTATE from the admission trigger after it rechecks the committed queue.
 const ADMISSION_CONFLICTS = {
+    PWL04: { code: 'WAITLIST_GAME_CLOSED', message: 'This Waitlist Is Closed.' },
     PWL02: { code: 'WAITLIST_FULL', message: WAITLIST_FULL_MESSAGE },
     PWL03: { code: 'GAME_UNAVAILABLE', message: 'This Game Is Not Accepting Mobile Joins. Please See The Desk.' },
 };

@@ -139,11 +139,12 @@ export default async function handler(req, res) {
             .from('commander_games')
             .select('id, game_type, stakes, status, is_must_move, parent_game_id')
             .eq('table_id', table.id)
-            .in('status', ['waiting', 'running'])
+            .eq('venue_id', table.venue_id)
+            .in('status', ['waiting', 'running', 'breaking'])
             .order('created_at', { ascending: false })
             .limit(1)
             .maybeSingle();
-          if (gErr) console.error('[tables/by-number] active game lookup failed:', gErr.message || gErr);
+          if (gErr) return res.status(503).json({ success: false, error: 'Could Not Verify The Active Cash Game. Refresh The Table.' });
           game = g || null;
         }
 
