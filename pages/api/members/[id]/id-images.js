@@ -1,30 +1,39 @@
 /**
- * Commander Member Private ID Images API
- * GET    /api/members/[id]/id-images?side=front|back     - Stream private ID image inline
- * POST   /api/members/[id]/id-images                     - Store front/back ID image(s) privately
- * DELETE /api/members/[id]/id-images?side=front|back|all - Remove stored ID image(s)
+ * Commander Member Private ID Images & Waiver Signature API
+ * GET    /api/members/[id]/id-images?side=front|back|waiver     - Stream private document inline (Owners & Supervisors + PIN view token)
+ * POST   /api/members/[id]/id-images { action: 'authorize_view', pin } - Verify Owner/Supervisor PIN and mint 60s view token
+ * POST   /api/members/[id]/id-images                            - Store front/back ID image(s) and/or waiver signature privately (CASHIER_VIEW_ROLES)
+ * DELETE /api/members/[id]/id-images?side=front|back|waiver|all - Remove stored document(s) (Owners & Supervisors ONLY)
  *
- * ID photographs never touch the client device camera roll or public URLs.
- * Every access requires verified staff auth, CASHIER_VIEW_ROLES, and same-venue
- * ownership, and every response carries `Cache-Control: private, no-store` and
- * `X-Content-Type-Options: nosniff`.
+ * ID photographs and signed waivers never touch the client device camera roll or public URLs.
+ * Every response carries `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`.
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../../src/lib/commander/auth';
+import { guardStaff, verifyPin } from '../../../../src/lib/commander/auth';
+import { openPinGate, sendPinRefusal } from '../../../../src/lib/commander/pinGuessBudget';
+import { isEnterableStaffPin } from '../../../../src/lib/commander/staffPinRules';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
-import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
+import {
+  hasRole,
+  denyUnlessRole,
+  CASHIER_VIEW_ROLES,
+  ID_DOCUMENT_VIEW_ROLES,
+} from '../../../../src/lib/commander/roleGuard';
 import { recordStaffAction } from '../../../../src/lib/commander/staffAudit';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import {
   VALID_ID_SIDES,
+  isSafeMemberId,
   normalizeIdImageInput,
   isMemberIdObjectPathForVenue,
   idImageContentTypeForPath,
   uploadMemberIdImage,
   downloadMemberIdImage,
   removeMemberIdImages,
+  signIdViewToken,
+  verifyIdViewToken,
 } from '../../../../src/lib/commander/memberIdStorage';
 
 export const config = {
@@ -63,6 +72,10 @@ function memberDisplayName(member) {
   return [member?.first_name, member?.last_name].filter(Boolean).join(' ').trim() || String(member?.id || 'Member');
 }
 
+function staffIdentityKey(staff) {
+  return String(staff?.id || staff?.user_id || staff?.linked_user_id || '').trim();
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -82,17 +95,24 @@ export default async function handler(req, res) {
     const staff = await guardStaff(req, res);
     if (!staff) return;
 
-    if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Member ID Images')) return;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const isAuthorizeView = req.method === 'POST' && String(body.action || '').trim().toLowerCase() === 'authorize_view';
+
+    if (req.method === 'GET' || req.method === 'DELETE' || isAuthorizeView) {
+      if (denyUnlessRole(res, staff, ID_DOCUMENT_VIEW_ROLES, 'Viewing Or Removing Member ID Documents')) return;
+    } else {
+      if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Capturing Member ID Images')) return;
+    }
 
     const id = typeof req.query?.id === 'string' ? req.query.id.trim() : String(req.query?.id || '').trim();
-    if (!id) {
-      return res.status(400).json({ success: false, error: 'Member ID Is Required' });
+    if (!id || !isSafeMemberId(id)) {
+      return res.status(400).json({ success: false, error: 'Valid Member ID Is Required' });
     }
 
     const sb = getSupabase();
     const { data: member, error: memberErr } = await sb
       .from('commander_members')
-      .select('id, venue_id, first_name, last_name, notes, id_front_storage_path, id_back_storage_path, id_images_captured_at')
+      .select('id, venue_id, first_name, last_name, notes, id_front_storage_path, id_back_storage_path, waiver_signature_storage_path, id_images_captured_at')
       .eq('id', id)
       .maybeSingle();
 
@@ -107,10 +127,13 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, member, 'Member')) return;
 
     if (req.method === 'GET') {
-      return handleGet(req, res, sb, member);
+      return handleGet(req, res, sb, staff, member);
     }
     if (req.method === 'POST') {
-      return handlePost(req, res, sb, staff, member);
+      if (isAuthorizeView) {
+        return handleAuthorizeView(req, res, sb, staff, member, body);
+      }
+      return handlePost(req, res, sb, staff, member, body);
     }
     return handleDelete(req, res, sb, staff, member);
   } catch (err) {
@@ -122,13 +145,108 @@ export default async function handler(req, res) {
   }
 }
 
-async function handleGet(req, res, sb, member) {
-  const side = String(req.query?.side || '').trim().toLowerCase();
-  if (!VALID_ID_SIDES.includes(side)) {
-    return res.status(400).json({ success: false, error: 'Side Must Be Front Or Back' });
+async function handleAuthorizeView(req, res, sb, staff, member, body) {
+  const cleanPin = String(body.pin ?? body.staff_pin ?? '').trim();
+  if (!isEnterableStaffPin(cleanPin)) {
+    return res.status(400).json({
+      success: false,
+      code: 'PIN_REQUIRED',
+      error: 'Enter A Valid 4 To 6 Digit Owner Or Supervisor PIN To View Member ID Documents',
+    });
   }
 
-  const storagePath = side === 'front' ? member.id_front_storage_path : member.id_back_storage_path;
+  const pinGate = await openPinGate(sb, {
+    staff,
+    venueId: member.venue_id,
+    tag: 'members/id-images-authorize-view',
+  });
+  if (pinGate.refusal) return sendPinRefusal(res, pinGate.refusal);
+
+  const verifiedStaff = await verifyPin(member.venue_id, cleanPin);
+  if (!verifiedStaff || verifiedStaff.is_active === false || String(verifiedStaff.venue_id) !== String(member.venue_id)) {
+    const down = await pinGate.fail();
+    if (down) return sendPinRefusal(res, down);
+    return res.status(401).json({
+      success: false,
+      code: 'INVALID_PIN',
+      error: 'Invalid Owner Or Supervisor PIN',
+    });
+  }
+
+  if (!hasRole(verifiedStaff, ID_DOCUMENT_VIEW_ROLES)) {
+    const down = await pinGate.fail();
+    if (down) return sendPinRefusal(res, down);
+    return res.status(403).json({
+      success: false,
+      code: 'FORBIDDEN_PIN_ROLE',
+      error: 'Only Owner Or Supervisor PINs May Authorize Viewing Member ID Documents',
+    });
+  }
+
+  const verifierName = verifiedStaff.display_name || verifiedStaff.name || 'Supervisor';
+  const signed = signIdViewToken({
+    venueId: member.venue_id,
+    staffId: staffIdentityKey(staff),
+    verifierId: verifiedStaff.id,
+    verifierName,
+    memberId: member.id,
+    ttlSeconds: 60,
+  });
+
+  if (!signed.ok) {
+    return res.status(503).json({
+      success: false,
+      code: signed.code || 'SIGNING_UNCONFIGURED',
+      error: 'ID View Token Signing Is Currently Unavailable',
+    });
+  }
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      view_token: signed.token,
+      expires_in_seconds: signed.expiresInSeconds,
+      verifier_id: verifiedStaff.id,
+      verifier_name: verifierName,
+    },
+  });
+}
+
+async function handleGet(req, res, sb, staff, member) {
+  const rawViewToken = req.headers?.['x-id-view-token'] || req.headers?.['X-Id-View-Token'] || '';
+  const viewToken = Array.isArray(rawViewToken) ? rawViewToken[0] : rawViewToken;
+  const verified = verifyIdViewToken(String(viewToken || ''), {
+    venueId: member.venue_id,
+    staffId: staffIdentityKey(staff),
+    memberId: member.id,
+  });
+  if (!verified.ok) {
+    if (verified.code === 'SIGNING_UNCONFIGURED') {
+      return res.status(503).json({
+        success: false,
+        code: 'SIGNING_UNCONFIGURED',
+        error: 'ID View Verification Is Currently Unavailable',
+      });
+    }
+    return res.status(403).json({
+      success: false,
+      code: 'ID_VIEW_PIN_REQUIRED',
+      error: 'Owner Or Supervisor PIN Verification Is Required To View Member ID Images',
+    });
+  }
+
+  const side = String(req.query?.side || '').trim().toLowerCase();
+  if (!VALID_ID_SIDES.includes(side)) {
+    return res.status(400).json({ success: false, error: 'Side Must Be Front, Back, Or Waiver' });
+  }
+
+  const storagePath =
+    side === 'front'
+      ? member.id_front_storage_path
+      : side === 'back'
+        ? member.id_back_storage_path
+        : member.waiver_signature_storage_path;
+
   if (!storagePath) {
     return res.status(404).json({ success: false, error: 'Member ID Image Not Found' });
   }
@@ -146,6 +264,28 @@ async function handleGet(req, res, sb, member) {
   const blob = await downloadMemberIdImage(sb, storagePath);
   const buffer = await binaryToBuffer(blob);
 
+  await recordStaffAction({
+    staff,
+    req,
+    category: 'compliance',
+    action: 'id_image_viewed',
+    targetType: 'member',
+    targetId: member.id,
+    targetName: memberDisplayName(member),
+    changes: {
+      side,
+      verifier_id: verified.verifierId,
+      verifier_name: verified.verifierName,
+    },
+    metadata: {
+      side,
+      verifier_id: verified.verifierId,
+      verifier_name: verified.verifierName,
+    },
+    message: `Member ID Document Viewed (${side})`,
+    detail: `Viewed ${side} image for ${memberDisplayName(member)} (PIN verified by ${verified.verifierName || verified.verifierId})`,
+  });
+
   res.setHeader('Content-Type', contentType);
   res.setHeader('Content-Disposition', 'inline');
   res.setHeader('Content-Length', buffer.length);
@@ -154,7 +294,7 @@ async function handleGet(req, res, sb, member) {
   return res.status(200).send(buffer);
 }
 
-async function handlePost(req, res, sb, staff, member) {
+async function handlePost(req, res, sb, staff, member, body) {
   if (isLawfullyErasedMember(member)) {
     return res.status(409).json({
       success: false,
@@ -163,23 +303,29 @@ async function handlePost(req, res, sb, staff, member) {
     });
   }
 
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
   const rawSides = {};
 
   if (body.side !== undefined && body.side !== null && String(body.side).trim() !== '') {
     const singleSide = String(body.side).trim().toLowerCase();
     if (!VALID_ID_SIDES.includes(singleSide)) {
-      return res.status(400).json({ success: false, error: 'Side Must Be Front Or Back' });
+      return res.status(400).json({ success: false, error: 'Side Must Be Front, Back, Or Waiver' });
     }
     rawSides[singleSide] = { data: body.data, contentType: body.contentType };
   } else {
     if (body.front !== undefined && body.front !== null) rawSides.front = body.front;
     if (body.back !== undefined && body.back !== null) rawSides.back = body.back;
+    if (body.waiver !== undefined && body.waiver !== null) rawSides.waiver = body.waiver;
   }
 
   const requestedSides = Object.keys(rawSides);
   if (requestedSides.length === 0) {
     return res.status(400).json({ success: false, error: 'At Least One Member ID Image Side Is Required' });
+  }
+
+  // H2: Cashiers may upload an initial signed waiver on enrollment, but ONLY
+  // Owners & Supervisors may replace or overwrite an already-signed legal waiver.
+  if (rawSides.waiver !== undefined && member.waiver_signature_storage_path) {
+    if (denyUnlessRole(res, staff, ID_DOCUMENT_VIEW_ROLES, 'Replacing An Existing Signed Member Waiver')) return;
   }
 
   const validated = {};
@@ -220,18 +366,21 @@ async function handlePost(req, res, sb, staff, member) {
 
   const nowIso = new Date().toISOString();
   const updates = {
-    id_images_captured_at: nowIso,
     updated_at: nowIso,
   };
+  if (uploaded.front || uploaded.back) {
+    updates.id_images_captured_at = nowIso;
+  }
   if (uploaded.front) updates.id_front_storage_path = uploaded.front;
   if (uploaded.back) updates.id_back_storage_path = uploaded.back;
+  if (uploaded.waiver) updates.waiver_signature_storage_path = uploaded.waiver;
 
   const { data: updated, error: updateErr } = await sb
     .from('commander_members')
     .update(updates)
     .eq('id', member.id)
     .eq('venue_id', member.venue_id)
-    .select('id, id_front_storage_path, id_back_storage_path, id_images_captured_at')
+    .select('id, id_front_storage_path, id_back_storage_path, waiver_signature_storage_path, id_images_captured_at')
     .maybeSingle();
 
   if (updateErr || !updated) {
@@ -260,6 +409,14 @@ async function handlePost(req, res, sb, staff, member) {
   ) {
     replacedPaths.push(member.id_back_storage_path);
   }
+  if (
+    uploaded.waiver &&
+    member.waiver_signature_storage_path &&
+    member.waiver_signature_storage_path !== uploaded.waiver &&
+    isMemberIdObjectPathForVenue(member.waiver_signature_storage_path, member.venue_id, member.id)
+  ) {
+    replacedPaths.push(member.waiver_signature_storage_path);
+  }
   if (replacedPaths.length > 0) {
     const rmRes = await removeMemberIdImages(sb, replacedPaths);
     if (rmRes.error) {
@@ -269,31 +426,43 @@ async function handlePost(req, res, sb, staff, member) {
 
   const frontPath = updated.id_front_storage_path || null;
   const backPath = updated.id_back_storage_path || null;
+  const waiverPath = updated.waiver_signature_storage_path || null;
   const capturedAt = updated.id_images_captured_at || null;
   const hasFront = Boolean(frontPath);
   const hasBack = Boolean(backPath);
+  const hasWaiver = Boolean(waiverPath);
+  const isUpdate = replacedPaths.length > 0;
+  const auditAction = isUpdate ? 'id_images_updated' : 'id_images_uploaded';
 
   await recordStaffAction({
     staff,
     req,
-    category: 'members',
-    action: 'member_id_images_saved',
+    category: 'compliance',
+    action: auditAction,
     targetType: 'member',
     targetId: member.id,
     targetName: memberDisplayName(member),
-    changes: { sides: requestedSides, has_front: hasFront, has_back: hasBack },
-    metadata: { sides: requestedSides, has_front: hasFront, has_back: hasBack },
-    message: 'Member ID Images Saved',
+    changes: { sides: requestedSides, has_front: hasFront, has_back: hasBack, has_waiver: hasWaiver },
+    metadata: { sides: requestedSides, has_front: hasFront, has_back: hasBack, has_waiver: hasWaiver },
+    message: isUpdate ? 'Member ID Images Updated' : 'Member ID Images Uploaded',
+    detail: `${isUpdate ? 'Updated' : 'Uploaded'} ${requestedSides.join(', ')} for ${memberDisplayName(member)}`,
   });
 
+  const canSeePaths = hasRole(staff, ID_DOCUMENT_VIEW_ROLES);
   return res.status(200).json({
     success: true,
     data: {
-      id_front_storage_path: frontPath,
-      id_back_storage_path: backPath,
+      ...(canSeePaths
+        ? {
+            id_front_storage_path: frontPath,
+            id_back_storage_path: backPath,
+            waiver_signature_storage_path: waiverPath,
+          }
+        : {}),
       id_images_captured_at: capturedAt,
       has_front: hasFront,
       has_back: hasBack,
+      has_waiver: hasWaiver,
     },
   });
 }
@@ -311,12 +480,13 @@ async function handleDelete(req, res, sb, staff, member) {
     ? 'all'
     : String(req.query.side).trim().toLowerCase();
 
-  if (!['front', 'back', 'all'].includes(rawSide)) {
-    return res.status(400).json({ success: false, error: 'Side Must Be Front, Back, Or All' });
+  if (!['front', 'back', 'waiver', 'all'].includes(rawSide)) {
+    return res.status(400).json({ success: false, error: 'Side Must Be Front, Back, Waiver, Or All' });
   }
 
   const removeFront = rawSide === 'front' || rawSide === 'all';
   const removeBack = rawSide === 'back' || rawSide === 'all';
+  const removeWaiver = rawSide === 'waiver' || rawSide === 'all';
 
   const pathsToRemove = [];
   if (
@@ -333,6 +503,13 @@ async function handleDelete(req, res, sb, staff, member) {
   ) {
     pathsToRemove.push(member.id_back_storage_path);
   }
+  if (
+    removeWaiver &&
+    member.waiver_signature_storage_path &&
+    isMemberIdObjectPathForVenue(member.waiver_signature_storage_path, member.venue_id, member.id)
+  ) {
+    pathsToRemove.push(member.waiver_signature_storage_path);
+  }
 
   if (pathsToRemove.length > 0) {
     const rmRes = await removeMemberIdImages(sb, pathsToRemove);
@@ -342,21 +519,24 @@ async function handleDelete(req, res, sb, staff, member) {
     }
   }
 
-  const nextFront = removeFront ? null : (member.id_front_storage_path || null);
-  const nextBack = removeBack ? null : (member.id_back_storage_path || null);
-  const nextCapturedAt = !nextFront && !nextBack ? null : (member.id_images_captured_at || null);
+  // M4: Only clear the exact column(s) being deleted so concurrent uploads of
+  // untouched sibling sides (e.g. uploading back or waiver during DELETE ?side=front)
+  // are never clobbered back to null.
+  const nowIso = new Date().toISOString();
+  const deleteUpdates = { updated_at: nowIso };
+  if (removeFront) deleteUpdates.id_front_storage_path = null;
+  if (removeBack) deleteUpdates.id_back_storage_path = null;
+  if (removeWaiver) deleteUpdates.waiver_signature_storage_path = null;
+  if (removeFront && removeBack) {
+    deleteUpdates.id_images_captured_at = null;
+  }
 
   const { data: updated, error: updateErr } = await sb
     .from('commander_members')
-    .update({
-      id_front_storage_path: nextFront,
-      id_back_storage_path: nextBack,
-      id_images_captured_at: nextCapturedAt,
-      updated_at: new Date().toISOString(),
-    })
+    .update(deleteUpdates)
     .eq('id', member.id)
     .eq('venue_id', member.venue_id)
-    .select('id, id_front_storage_path, id_back_storage_path, id_images_captured_at')
+    .select('id, id_front_storage_path, id_back_storage_path, waiver_signature_storage_path, id_images_captured_at')
     .maybeSingle();
 
   if (updateErr || !updated) {
@@ -364,23 +544,44 @@ async function handleDelete(req, res, sb, staff, member) {
     return res.status(500).json({ success: false, error: 'Failed To Clear Member ID Image Record' });
   }
 
+  let capturedAt = updated.id_images_captured_at || null;
+  if ((removeFront || removeBack) && !updated.id_front_storage_path && !updated.id_back_storage_path && capturedAt) {
+    // Conditionally clear captured_at only if BOTH front and back remain null in DB.
+    const { data: clearedRow, error: clearTsErr } = await sb
+      .from('commander_members')
+      .update({ id_images_captured_at: null, updated_at: nowIso })
+      .eq('id', member.id)
+      .eq('venue_id', member.venue_id)
+      .is('id_front_storage_path', null)
+      .is('id_back_storage_path', null)
+      .select('id_images_captured_at')
+      .maybeSingle();
+    if (clearTsErr) {
+      console.warn('[members/[id]/id-images] clear captured_at warning:', clearTsErr.message || clearTsErr);
+    } else if (clearedRow) {
+      capturedAt = clearedRow.id_images_captured_at || null;
+    }
+  }
+
   const frontPath = updated.id_front_storage_path || null;
   const backPath = updated.id_back_storage_path || null;
-  const capturedAt = updated.id_images_captured_at || null;
+  const waiverPath = updated.waiver_signature_storage_path || null;
   const hasFront = Boolean(frontPath);
   const hasBack = Boolean(backPath);
+  const hasWaiver = Boolean(waiverPath);
 
   await recordStaffAction({
     staff,
     req,
-    category: 'members',
-    action: 'member_id_images_removed',
+    category: 'compliance',
+    action: 'id_images_deleted',
     targetType: 'member',
     targetId: member.id,
     targetName: memberDisplayName(member),
-    changes: { side: rawSide, has_front: hasFront, has_back: hasBack },
-    metadata: { side: rawSide, has_front: hasFront, has_back: hasBack },
-    message: 'Member ID Images Removed',
+    changes: { side: rawSide, has_front: hasFront, has_back: hasBack, has_waiver: hasWaiver },
+    metadata: { side: rawSide, has_front: hasFront, has_back: hasBack, has_waiver: hasWaiver },
+    message: 'Member ID Images Deleted',
+    detail: `Deleted ${rawSide} document(s) for ${memberDisplayName(member)}`,
   });
 
   return res.status(200).json({
@@ -388,9 +589,11 @@ async function handleDelete(req, res, sb, staff, member) {
     data: {
       id_front_storage_path: frontPath,
       id_back_storage_path: backPath,
+      waiver_signature_storage_path: waiverPath,
       id_images_captured_at: capturedAt,
       has_front: hasFront,
       has_back: hasBack,
+      has_waiver: hasWaiver,
     },
   });
 }

@@ -45,6 +45,7 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
     }
     let cancelled = false;
     (async () => {
+      setServerReceipt(null);
       setLoading(true);
       try {
         const res = await commanderFetch(
@@ -55,7 +56,7 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
         const json = await readJson(res);
         if (!cancelled && json?.success) {
           const payload = apiData(json);
-          if (payload.transaction) {
+          if (payload?.transaction?.id === transaction.id) {
             setServerReceipt({
               ...transaction,
               ...payload.transaction,
@@ -64,7 +65,7 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
             });
           }
         }
-      } catch { /* fall back to local transaction data */ }
+      } catch { /* the history row remains available for display */ }
       finally {
         if (!cancelled) setLoading(false);
       }
@@ -74,7 +75,8 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
 
   if (!transaction) return null;
 
-  const merged = serverReceipt && serverReceipt.id === transaction.id ? serverReceipt : transaction;
+  const verifiedReceipt = serverReceipt?.id && serverReceipt.id === transaction.id ? serverReceipt : null;
+  const merged = verifiedReceipt || transaction;
   const type = resolveTxType(merged);
   const meta = getTxDisplayMeta(merged);
   const venueName = merged.venue_name || 'SMARTER.POKER';
@@ -103,7 +105,7 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
   };
 
   const handlePrint = async () => {
-    if (loading || printPending.current || !selectedCopies.length) return;
+    if (loading || !verifiedReceipt || printPending.current || !selectedCopies.length) return;
     printPending.current = true;
     setPrinting(true);
     try {
@@ -191,6 +193,28 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
                     <span className="font-bold">{merged.staff_name}</span>
                   </div>
                 )}
+                {merged.authorized_by && (
+                  <div className="flex justify-between gap-2">
+                    <span>Authorized By:</span><span className="font-bold">{merged.authorized_by}</span>
+                  </div>
+                )}
+                {merged.previous_dealer_name && (
+                  <div className="flex justify-between gap-2">
+                    <span>Previous Dealer:</span><span className="font-bold">{merged.previous_dealer_name}</span>
+                  </div>
+                )}
+                {merged.void_transaction_id && (
+                  <div className="flex justify-between gap-2">
+                    <span>Void Transaction #:</span>
+                    <span className="max-w-[72%] break-all text-right font-bold">{merged.void_transaction_id}</span>
+                  </div>
+                )}
+                {merged.original_transaction_id && (
+                  <div className="flex justify-between gap-2">
+                    <span>Original Receipt #:</span>
+                    <span className="max-w-[72%] break-all text-right font-bold">{merged.original_transaction_id}</span>
+                  </div>
+                )}
                 {receiptRef && (
                   <div className="flex justify-between gap-2">
                     <span>Receipt #:</span>
@@ -203,10 +227,10 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
                     <span className="font-bold">{formatCurrency(tenderAmount)}</span>
                   </div>
                 ))}
-                {merged.voided_at && (
+                {(merged.voided_at || type === 'void') && (
                   <div className="flex justify-between gap-2 text-[#EF4444]">
                     <span>Void Reason:</span>
-                    <span className="font-bold text-right">{merged.void_reason || 'Voided By Staff'}</span>
+                    <span className="font-bold text-right">{merged.void_reason || 'Reason Not Recorded'}</span>
                   </div>
                 )}
               </div>
@@ -219,7 +243,12 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
             </div>
           )}
 
-          <fieldset disabled={loading || printing} className="mt-4 space-y-2 text-[#F2F7FF]">
+          {!loading && !verifiedReceipt && (
+            <p role="status" className="mt-3 text-sm text-[#BDD0E2]">
+              The Original Receipt Could Not Be Loaded. Reopen This Preview To Try Again.
+            </p>
+          )}
+          <fieldset disabled={loading || printing || !verifiedReceipt} className="mt-4 space-y-2 text-[#F2F7FF]">
             <legend className="mb-2 text-sm font-semibold">Receipt Copies</legend>
             {FINANCIAL_RECEIPT_COPIES.map((copy) => (
               <label className="flex items-center gap-2 text-sm" key={copy}>
@@ -243,7 +272,7 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
             <button
               type="button"
               onClick={handlePrint}
-              disabled={loading || printing || !selectedCopies.length}
+              disabled={loading || printing || !verifiedReceipt || !selectedCopies.length}
               className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-80 disabled:opacity-50"
             >
               <Printer className="w-4 h-4" aria-hidden="true" />

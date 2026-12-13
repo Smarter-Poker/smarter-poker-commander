@@ -20,29 +20,38 @@ import {
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { membershipAfterCompVoid, membershipCompDays, membershipCompNotes } from '../../../src/lib/commander/compRules';
+import { reversibleRedemptionTimeMinutes } from '../../../src/lib/commander/compRedemptionReceipt';
 import { canDo, denyUnless } from '../../../src/lib/commander/promotionRoles';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
 import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
 
-async function resolveCompAwardLogId(supabase, compResult, idempotencyKey) {
-  const direct = compResult?.transaction?.id || compResult?.log?.id || compResult?.log_id || compResult?.id || null;
-  if (direct) return direct;
-  if (idempotencyKey) {
-    try {
-      const { data, error: logErr } = await supabase
-        .from('commander_member_comp_log')
-        .select('id')
-        .eq('idempotency_key', idempotencyKey)
-        .maybeSingle();
-      if (logErr) {
-        console.warn('[comps/balances] comp log lookup for receipt verification failed:', logErr.message || logErr);
-      }
-      if (data?.id) return data.id;
-    } catch (err) {
-      console.warn('[comps/balances] comp log lookup threw:', err?.message || err);
-    }
+async function resolveCompAwardLog(supabase, compResult, { idempotencyKey, member }) {
+  const direct = compResult?.transaction || compResult?.log;
+  if (direct?.id) return direct;
+  const logId = compResult?.log_id || compResult?.id;
+  if (!logId && !idempotencyKey) return null;
+  try {
+    let query = supabase.from('commander_member_comp_log')
+      .select('id, reason, notes, authorized_by, authorized_pin, created_at, amount, balance_after')
+      .eq('venue_id', member.venue_id).eq('member_id', member.id);
+    query = logId ? query.eq('id', logId) : query.eq('idempotency_key', idempotencyKey);
+    const { data, error } = await query.maybeSingle();
+    if (error) throw error;
+    return data || null;
+  } catch (err) {
+    console.warn('[comps/balances] comp receipt lookup failed:', err?.message || err);
+    return null;
   }
-  return null;
+}
+
+function compAwardReceiptMetadata(log, replayed, authorizer, verifiedByPin) {
+  return {
+    reason: log?.reason || null,
+    receipt_notes: log?.notes || null,
+    created_at: log?.created_at || null,
+    authorized_by: log?.authorized_by || (replayed ? null : authorizer),
+    authorized_pin: log?.authorized_pin ?? (!replayed && verifiedByPin),
+  };
 }
 
 function buildCompReceiptVerification(logId, venueId, amount) {
@@ -98,7 +107,7 @@ async function resolveCompAuthorizer(req, terminalStaff) {
 
   const serialized = typeof rawOverride === 'string' ? rawOverride : JSON.stringify(rawOverride);
   const verified = await verifyStaffSession({ headers: { 'x-staff-session': serialized } });
-  if (!verified?.staff) {
+  if (!verified?.staff || !verified.receiptAuthorization) {
     return {
       error: {
         status: 403,
@@ -119,7 +128,7 @@ async function resolveCompAuthorizer(req, terminalStaff) {
     };
   }
 
-  return { staff: verified.staff, overrideUsed: true };
+  return { staff: verified.staff, overrideUsed: verified.receiptAuthorization === 'pin_override' };
 }
 
 /**
@@ -232,7 +241,6 @@ async function awardComp(req, res, terminalStaff) {
       amount,
       reason,
       type,
-      authorized_by,
       comp_category,
       notes,
       membership_days,
@@ -358,7 +366,7 @@ async function awardComp(req, res, terminalStaff) {
       return;
     }
 
-    const authorizerDisplayName = staffRecord.display_name || authorized_by || 'Staff';
+    const authorizerDisplayName = staffRecord.display_name || staffRecord.name || null;
 
     // ═══ MEMBERSHIP COMP: Check idempotency via RPC BEFORE extending membership_expires ═══
     if (parsedMembershipDays > 0) {
@@ -412,8 +420,8 @@ async function awardComp(req, res, terminalStaff) {
         if (updateErr) throw updateErr;
       }
 
-      const logId = await resolveCompAwardLogId(getSupabase(), compResult, idempotencyKey);
-      const receiptVerify = buildCompReceiptVerification(logId, member.venue_id, compCost);
+      const log = await resolveCompAwardLog(getSupabase(), compResult, { idempotencyKey, member });
+      const receiptVerify = buildCompReceiptVerification(log?.id, member.venue_id, log?.amount ?? compCost);
 
       return res.json({
         success: true,
@@ -423,8 +431,9 @@ async function awardComp(req, res, terminalStaff) {
           membership_days: parsedMembershipDays,
           membership_expires: finalExpiryIso,
           new_balance: compResult?.member?.comp_balance ?? (member.comp_balance || 0),
-          authorized_by: authorizerDisplayName,
+          ...compAwardReceiptMetadata(log, compResult?.replayed === true, authorizerDisplayName, Boolean(resolved.overrideUsed)),
           replayed: isReplayed,
+          receipt_balance_after: log?.balance_after ?? null,
           ...receiptVerify,
         },
       });
@@ -469,8 +478,8 @@ async function awardComp(req, res, terminalStaff) {
 
       if (updateErr) throw updateErr;
 
-      const logId = await resolveCompAwardLogId(getSupabase(), compResult, idempotencyKey);
-      const receiptVerify = buildCompReceiptVerification(logId, member.venue_id, dollarValue);
+      const log = await resolveCompAwardLog(getSupabase(), compResult, { idempotencyKey, member });
+      const receiptVerify = buildCompReceiptVerification(log?.id, member.venue_id, log?.amount ?? dollarValue);
 
       return res.json({
         success: true,
@@ -480,8 +489,9 @@ async function awardComp(req, res, terminalStaff) {
           time_minutes: parsedTimeMinutes,
           new_balance: compResult?.member?.comp_balance ?? (member.comp_balance || 0),
           new_time_balance: compResult?.member?.time_balance_minutes ?? ((member.time_balance_minutes || 0) + parsedTimeMinutes),
-          authorized_by: authorizerDisplayName,
+          ...compAwardReceiptMetadata(log, compResult?.replayed === true, authorizerDisplayName, Boolean(resolved.overrideUsed)),
           replayed: compResult?.replayed === true,
+          receipt_balance_after: log?.balance_after ?? null,
           ...receiptVerify,
         },
       });
@@ -519,8 +529,8 @@ async function awardComp(req, res, terminalStaff) {
       throw updateErr;
     }
 
-    const logId = await resolveCompAwardLogId(getSupabase(), compResult, idempotencyKey);
-    const receiptVerify = buildCompReceiptVerification(logId, member.venue_id, parsedAmount);
+    const log = await resolveCompAwardLog(getSupabase(), compResult, { idempotencyKey, member });
+    const receiptVerify = buildCompReceiptVerification(log?.id, member.venue_id, log?.amount ?? parsedAmount);
 
     return res.json({
       success: true,
@@ -528,8 +538,9 @@ async function awardComp(req, res, terminalStaff) {
         member_id: member.id,
         amount: parsedAmount,
         new_balance: compResult?.member?.comp_balance ?? null,
-        authorized_by: authorizerDisplayName,
+        ...compAwardReceiptMetadata(log, compResult?.replayed === true, authorizerDisplayName, Boolean(resolved.overrideUsed)),
         replayed: compResult?.replayed === true,
+        receipt_balance_after: log?.balance_after ?? null,
         ...receiptVerify,
       },
     });
@@ -1021,7 +1032,7 @@ async function voidComp(req, res, terminalStaff) {
     // `authorized_pin` in the body is no longer read (2026-12-10, CMD-B): the
     // ledger's PIN flag said a PIN was checked whenever the request said so.
     // It is now set only by a verified override session, as in comps/redeem.
-    const { comp_log_id, authorized_by, void_reason } = req.body || {};
+    const { comp_log_id, void_reason } = req.body || {};
     if (!comp_log_id) return res.status(400).json({ success: false, error: 'Comp Log ID Required' });
 
     const { data: logEntry, error: logErr } = await getSupabase()
@@ -1074,14 +1085,15 @@ async function voidComp(req, res, terminalStaff) {
       compDelta = originalAmount;
       redeemedDelta = -originalAmount;
       if (compCategory === 'cash_time') {
-        const timeCreditMatch = String(logEntry.notes || '').match(/\+(\d+)m\s*Time Credit/i)
-          || String(logEntry.notes || '').match(/(\d+)\s*minutes/i);
-        if (timeCreditMatch) {
-          const creditedMinutes = parseInt(timeCreditMatch[1], 10);
-          if (Number.isFinite(creditedMinutes) && creditedMinutes > 0) {
-            timeDelta = -creditedMinutes;
-          }
+        const creditedMinutes = reversibleRedemptionTimeMinutes(logEntry);
+        if (!(creditedMinutes > 0)) {
+          return res.status(409).json({
+            success: false,
+            code: 'ORIGINAL_TIME_CREDIT_UNAVAILABLE',
+            error: 'The Original Cash Time Credit Could Not Be Verified. No Balances Were Changed.',
+          });
         }
+        timeDelta = -creditedMinutes;
       }
     } else if (isExpiryReversal) {
       // Reversing an inactivity expiry restores the expired comp balance
@@ -1101,7 +1113,7 @@ async function voidComp(req, res, terminalStaff) {
       earnedDelta = -originalAmount;
     }
 
-    const authorizerDisplayName = staffAuth.display_name || authorized_by || 'Staff';
+    const authorizerDisplayName = staffAuth.display_name || staffAuth.name || null;
 
     // Claim idempotency via commander_txn_award_comp BEFORE mutating membership_expires,
     // so two concurrent voids cannot both shorten the member's expiration date.
@@ -1144,6 +1156,11 @@ async function voidComp(req, res, terminalStaff) {
       if (membershipErr) throw membershipErr;
     }
 
+    const voidLog = await resolveCompAwardLog(getSupabase(), voidResult, {
+      idempotencyKey: `void:${comp_log_id}`,
+      member,
+    });
+
     return res.json({
       success: true,
       data: {
@@ -1153,6 +1170,8 @@ async function voidComp(req, res, terminalStaff) {
         new_balance: voidResult?.member?.comp_balance ?? (member.comp_balance || 0),
         comp_category: compCategory,
         voided_by: authorizerDisplayName,
+        comp_log_id: voidLog?.id || null,
+        ...compAwardReceiptMetadata(voidLog, false, authorizerDisplayName, Boolean(resolved.overrideUsed)),
       },
     });
   } catch (error) {

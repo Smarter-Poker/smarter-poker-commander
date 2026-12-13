@@ -6,13 +6,14 @@
  *  - Every template passes validateBlindStructure with zero errors or warnings
  *  - Multi-day / multi-flight structures include explicit Bag & Tag day breaks
  *  - Dinner-break structures include explicit Dinner Break rows
- *  - Tournament Settings page exposes search, tour/category/game filters,
+ *  - Tournament Settings page exposes search, format/game filters,
  *    editable customization, and multi-flight launch presets
  *  - isBountyFormat recognizes bounty, pko, and mystery_bounty
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { buildPrintableStructureSheetHtml } from '../../src/lib/commander/printStructureSheet';
 
 import {
   TOURNAMENT_TEMPLATES,
@@ -24,6 +25,8 @@ import {
   analyzeBlindStructure,
 } from '../../vendor/commander-shared/src/components/commander/tournaments/tournamentTemplates.js';
 import { validateBlindStructure } from '../../vendor/commander-shared/src/lib/commander/structureValidation.js';
+import { library, matchingTemplates, cardFormat, cardTitle, cardArt } from '../../src/components/commander/tournaments/templateCatalog';
+import { resizeLevels } from '../../src/components/commander/tournaments/PlayingLevels';
 import { isBountyFormat } from '../../src/lib/commander/tournamentFormat.js';
 
 const ROOT = join(__dirname, '..', '..');
@@ -86,18 +89,20 @@ describe('Club Commander Industry Tournament Template Library (50 Structures)', 
     }
   });
 
-  it('wires search, tour/category/game filters, editable customization, and mystery_bounty support in Commander', () => {
+  it('wires search, format/game filters, editable customization, and mystery_bounty support in Commander', () => {
     expect(isBountyFormat('bounty')).toBe(true);
     expect(isBountyFormat('pko')).toBe(true);
     expect(isBountyFormat('mystery_bounty')).toBe(true);
     expect(isBountyFormat('freezeout')).toBe(false);
 
     const settingsPage = read('pages/commander/tournament-settings.js');
-    expect(settingsPage).toContain('TEMPLATE_TOURS');
-    expect(settingsPage).toContain('TEMPLATE_CATEGORIES');
-    expect(settingsPage).toContain('GAME_VARIANTS');
-    expect(settingsPage).toContain('filterTournamentTemplates');
-    expect(settingsPage).toContain('Industry Template Library');
+    const gallery = read('src/components/commander/tournaments/TemplateGallery.jsx');
+    expect(settingsPage).toContain('<TemplateGallery templates={library}');
+    expect(settingsPage + gallery).not.toMatch(/TEMPLATE_TOURS|Industry Template Library|All Tours|tour_label/);
+    expect(gallery).toContain('TEMPLATE_CATEGORIES');
+    expect(gallery).toContain('GAME_VARIANTS');
+    expect(gallery).toContain('matchingTemplates');
+    expect(settingsPage.match(/<PlayingLevels /g)).toHaveLength(2);
     expect(settingsPage).toContain('Quick Flight:');
 
     const apiCreate = read('pages/api/tournaments/templates.js');
@@ -106,5 +111,53 @@ describe('Club Commander Industry Tournament Template Library (50 Structures)', 
     expect(apiCreate).toContain('game_variant');
     expect(apiDetail).toContain('bag_and_tag_level');
     expect(apiDetail).toContain('game_variant');
+  });
+
+  it('gives every starter a unique name and artwork, with no prices, tour branding or caps', () => {
+    expect(library.map(t => t.id).sort()).toEqual(TOURNAMENT_TEMPLATES.map(t => t.id).sort());
+    expect(new Set(library.map(t => t.name)).size).toBe(library.length);
+    expect(new Set(library.map(cardArt)).size).toBe(library.length);
+    for (const item of library) {
+      const source = TOURNAMENT_TEMPLATES.find(t => t.id === item.id);
+      expect(item.blind_structure).toEqual(source.blind_structure);
+      expect(item.buyin_amount).toBe(source.buyin_amount);
+      expect(item.payout_preset).toBe(source.payout_preset);
+      expect(buildPrintableStructureSheetHtml(item)).not.toMatch(/wsop|wpt|mspt|rungood|club standard|all tours/i);
+      expect(item.name).not.toEqual(source.name);
+      expect([item.name, cardFormat(item), item.structure_notes, item.description].join(' ')).not.toMatch(/wsop|wpt|mspt|rungood|club standard|all tours/i);
+      expect(cardTitle(item) + ' ' + cardFormat(item)).not.toMatch(/[$£€]|\d+ levels|(?:^|[ -])[a-z]/);
+      const bytes = readFileSync(join(ROOT, 'public/images/commander/template-gallery', cardArt(item) + '.webp'));
+      expect(bytes.toString('ascii', 8, 12)).toBe('WEBP');
+    }
+    expect(cardTitle({name: '$125 evening re-entry 24 Levels'})).toBe('Evening Re-Entry');
+    expect(cardTitle({name: 'noon $80 + $15 turbo'})).toBe('Noon Turbo');
+    expect(cardTitle({name: 'evening re-entry (Buy-In 80 + 15)'})).toBe('Evening Re-Entry');
+    expect(cardTitle({name: '80 evening', buyin_amount: 80})).toBe('NL Hold’em');
+    expect(cardFormat(library[1])).toBe('Re-Entry');
+    expect(matchingTemplates(library, 'summit', 'nlh', 'all')).toEqual([library[0]]);
+    expect(matchingTemplates(library, 'WSOP', 'all', 'all')).toEqual([]);
+    expect(matchingTemplates(library, '', 'all', 'multiday')).toEqual(library.filter(t => t.is_multi_day));
+    expect(matchingTemplates(library, 'bounty', 'plo', 'bounty').map(t => t.name)).toEqual(['Riptide PLO Bounty Turbo']);
+  });
+
+  it('extends every starter to 36 playing levels and trims only the tail without mutating its seed', () => {
+    for (const t of library) {
+      const seed = structuredClone(t.blind_structure);
+      const longer = resizeLevels(t.blind_structure, 36, t.game_variant);
+      if (['horse', 'lhe'].includes(t.game_variant)) expect(longer.at(-1).big_bet).toBe(longer.at(-1).big_blind * 2);
+      if (t.game_variant === 'horse') expect(longer.at(-1).bring_in).toBeGreaterThan(0);
+      expect(longer.slice(0, seed.length)).toEqual(seed);
+      const checked = validateBlindStructure(longer);
+      expect(checked.valid, t.id).toBe(true);
+      expect(checked.summary.playing_levels).toBe(36);
+      expect(checked.summary.breaks).toBe(seed.filter(row => row.is_break).length);
+      const trimmed = resizeLevels(longer, 12);
+      expect(trimmed.at(-1).level).toBe(12);
+      expect(trimmed).toEqual(seed.slice(0, trimmed.length));
+      expect(seed).toEqual(t.blind_structure);
+    }
+    for (const n of [0, -1, NaN, Infinity, 2.5, 1e12]) {
+      expect(() => resizeLevels(library[0].blind_structure, n)).toThrow();
+    }
   });
 });

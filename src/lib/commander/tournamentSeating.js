@@ -111,3 +111,21 @@ export async function promoteNextAlternate(supabase, tournament) {
 
   return promoted || null;
 }
+
+// The Director seat picker posts the physical table ID from the room map.
+// A table may have been released or reassigned between the preview and save.
+// Older dealer clients have no assignment snapshot and use their existing checks.
+export async function rejectChangedDestination(db, res, tournament, expectedId, number, seat) {
+  if (expectedId === undefined) return false;
+  const { data, error } = await db.from('commander_tables')
+    .select('id,max_seats,status').eq('venue_id', tournament.venue_id)
+    .eq('tournament_id', tournament.id).eq('mode', 'tournament')
+    .eq('table_number', number).maybeSingle();
+  if (error) throw error;
+  if (data && data.id === expectedId && data.status !== 'maintenance' &&
+      !['cancelled','completed'].includes(tournament.status) && seat <= Number(data.max_seats)) return false;
+  res.status(409).json({success:false, error:{
+    code:'TABLE_CHANGED', message:'Table Assignment Changed. Reopen The Player To Review Available Seats.'
+  }});
+  return true;
+}

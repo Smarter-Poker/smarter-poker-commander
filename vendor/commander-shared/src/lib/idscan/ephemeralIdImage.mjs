@@ -11,6 +11,7 @@
 
 const ALLOWED_CONTENT_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const JPEG_DATA_URL_PREFIX = 'data:image/jpeg;base64,';
+const PNG_DATA_URL_PREFIX = 'data:image/png;base64,';
 
 function collapseCanvas(canvas) {
     if (!canvas) return;
@@ -256,4 +257,224 @@ export function isValidIdImagePayload(img) {
     if (!img || typeof img !== 'object') return false;
     if (typeof img.data !== 'string' || !img.data.trim()) return false;
     return ALLOWED_CONTENT_TYPES.has(img.contentType);
+}
+
+const QUALITY_OK = Object.freeze({ ok: true, reason: null, message: '' });
+
+/**
+ * Assess portrait headshot pixel quality from either an ImageData-like object
+ * (`{ data, width, height }`) or a canvas exposing `getContext('2d')`.
+ *
+ * Optional `opts` (`{ xRatio, yRatio, wRatio, hRatio }`) allows inspecting a
+ * sub-region (such as the US DL portrait box) without allocating a temp canvas.
+ * Returns `{ ok: true, reason: null, message: '' }` cleanly when no pixel
+ * buffer is available (SSR / non-canvas environments).
+ *
+ * @param {HTMLCanvasElement | { data: Uint8ClampedArray | Uint8Array, width: number, height: number }} input
+ * @param {{ xRatio?: number, yRatio?: number, wRatio?: number, hRatio?: number }} [opts]
+ * @returns {{ ok: boolean, reason: 'glare' | 'dark' | 'blurry' | null, message: string }}
+ */
+export function assessPortraitImageQuality(input, opts = {}) {
+    if (!input || typeof input !== 'object') return { ...QUALITY_OK };
+
+    const fullW = Number(input.width);
+    const fullH = Number(input.height);
+    if (!Number.isFinite(fullW) || !Number.isFinite(fullH) || fullW <= 0 || fullH <= 0) {
+        return { ...QUALITY_OK };
+    }
+
+    const {
+        xRatio = 0,
+        yRatio = 0,
+        wRatio = 1,
+        hRatio = 1,
+    } = opts || {};
+
+    const sx = Math.max(0, Math.min(fullW - 1, Math.round(fullW * xRatio)));
+    const sy = Math.max(0, Math.min(fullH - 1, Math.round(fullH * yRatio)));
+    const cw = Math.max(1, Math.min(fullW - sx, Math.round(fullW * wRatio)));
+    const ch = Math.max(1, Math.min(fullH - sy, Math.round(fullH * hRatio)));
+
+    let pixels = null;
+    let stride = cw;
+    let startX = 0;
+    let startY = 0;
+    let ownedPixelBuffer = null;
+    let luma = null;
+
+    try {
+        if (input.data && ArrayBuffer.isView(input.data)) {
+            const expectedLen = fullW * fullH * 4;
+            if (input.data.length < expectedLen) return { ...QUALITY_OK };
+            pixels = input.data;
+            stride = fullW;
+            startX = sx;
+            startY = sy;
+        } else if (typeof input.getContext === 'function') {
+            const ctx = input.getContext('2d');
+            if (!ctx || typeof ctx.getImageData !== 'function') return { ...QUALITY_OK };
+            const imgData = ctx.getImageData(sx, sy, cw, ch);
+            if (!imgData || !imgData.data || imgData.data.length < cw * ch * 4) return { ...QUALITY_OK };
+            pixels = imgData.data;
+            ownedPixelBuffer = imgData.data;
+            stride = cw;
+            startX = 0;
+            startY = 0;
+        } else {
+            return { ...QUALITY_OK };
+        }
+
+        const pixelCount = cw * ch;
+        if (pixelCount <= 0) return { ...QUALITY_OK };
+
+        luma = new Float32Array(pixelCount);
+        let sumLuma = 0;
+        let brightCount = 0;
+
+        for (let y = 0; y < ch; y += 1) {
+            const rowBase = (startY + y) * stride + startX;
+            const outRow = y * cw;
+            for (let x = 0; x < cw; x += 1) {
+                const off = (rowBase + x) * 4;
+                const yVal = 0.299 * pixels[off] + 0.587 * pixels[off + 1] + 0.114 * pixels[off + 2];
+                luma[outRow + x] = yVal;
+                sumLuma += yVal;
+                if (yVal >= 245) brightCount += 1;
+            }
+        }
+
+        const meanLuma = sumLuma / pixelCount;
+        const brightRatio = brightCount / pixelCount;
+
+        if (meanLuma > 235 || brightRatio > 0.45) {
+            return {
+                ok: false,
+                reason: 'glare',
+                message: 'ID Photo Has Heavy Glare — Consider Retaking Live Photo.',
+            };
+        }
+
+        if (meanLuma < 20) {
+            return {
+                ok: false,
+                reason: 'dark',
+                message: 'ID Photo Appears Too Dark Or Blank — Consider Retaking Live Photo.',
+            };
+        }
+
+        let sumSqDiff = 0;
+        for (let i = 0; i < pixelCount; i += 1) {
+            const d = luma[i] - meanLuma;
+            sumSqDiff += d * d;
+        }
+        const stdDev = Math.sqrt(sumSqDiff / pixelCount);
+
+        let gradSum = 0;
+        let gradCount = 0;
+        for (let y = 0; y < ch; y += 1) {
+            const row = y * cw;
+            for (let x = 0; x < cw; x += 1) {
+                const cur = luma[row + x];
+                if (x + 1 < cw) {
+                    gradSum += Math.abs(luma[row + x + 1] - cur);
+                    gradCount += 1;
+                }
+                if (y + 1 < ch) {
+                    gradSum += Math.abs(luma[row + cw + x] - cur);
+                    gradCount += 1;
+                }
+            }
+        }
+        const meanGrad = gradCount > 0 ? gradSum / gradCount : 0;
+
+        if (stdDev < 12 || meanGrad < 3.5) {
+            return {
+                ok: false,
+                reason: 'blurry',
+                message: 'ID Photo Looks Blurry Or Low Contrast — Consider Retaking Live Photo.',
+            };
+        }
+
+        return { ...QUALITY_OK };
+    } catch (_err) {
+        return { ...QUALITY_OK };
+    } finally {
+        wipeBuffer(luma);
+        wipeBuffer(ownedPixelBuffer);
+    }
+}
+
+/**
+ * Encode a drawn club-waiver signature canvas into a PNG data URL payload,
+ * returning `null` if the canvas is blank/empty. Optionally clears or collapses
+ * the source canvas cleanly in `finally`.
+ *
+ * @param {HTMLCanvasElement} canvas
+ * @param {{ clear?: boolean, collapse?: boolean }} [options]
+ * @returns {{ data: string, contentType: 'image/png' } | null}
+ */
+export function encodeWaiverSignatureCanvas(canvas, options = {}) {
+    if (!canvas || typeof canvas !== 'object') return null;
+    const width = Number(canvas.width);
+    const height = Number(canvas.height);
+    const { clear = false, collapse = false } = options || {};
+
+    let ctx = null;
+    let ownedPixels = null;
+
+    try {
+        if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+            return null;
+        }
+        if (typeof canvas.toDataURL !== 'function') return null;
+
+        ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
+        if (ctx && typeof ctx.getImageData === 'function') {
+            const imgData = ctx.getImageData(0, 0, width, height);
+            if (!imgData || !imgData.data || imgData.data.length < width * height * 4) return null;
+            const d = imgData.data;
+            ownedPixels = d;
+            const r0 = d[0];
+            const g0 = d[1];
+            const b0 = d[2];
+            const a0 = d[3];
+            const transparentBg = a0 <= 10;
+            let hasInk = false;
+            const total = width * height * 4;
+            for (let i = 0; i < total; i += 4) {
+                if (transparentBg) {
+                    if (d[i + 3] > 10) {
+                        hasInk = true;
+                        break;
+                    }
+                } else {
+                    const diff = Math.abs(d[i] - r0) + Math.abs(d[i + 1] - g0) + Math.abs(d[i + 2] - b0);
+                    if (diff > 30 || Math.abs(d[i + 3] - a0) > 10) {
+                        hasInk = true;
+                        break;
+                    }
+                }
+            }
+            if (!hasInk) return null;
+        }
+
+        const rawUrl = canvas.toDataURL('image/png');
+        if (typeof rawUrl !== 'string' || !rawUrl.startsWith(PNG_DATA_URL_PREFIX)) return null;
+        const body = rawUrl.slice(PNG_DATA_URL_PREFIX.length).trim();
+        if (!body) return null;
+
+        return {
+            data: rawUrl,
+            contentType: 'image/png',
+        };
+    } catch (_err) {
+        return null;
+    } finally {
+        wipeBuffer(ownedPixels);
+        if (collapse) {
+            collapseCanvas(canvas);
+        } else if (clear && ctx && typeof ctx.clearRect === 'function' && width > 0 && height > 0) {
+            try { ctx.clearRect(0, 0, width, height); } catch (_e) { /* ignore */ }
+        }
+    }
 }

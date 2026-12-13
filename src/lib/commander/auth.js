@@ -244,10 +244,18 @@ export function tokenSessionId(token) {
   }
 }
 
+function receiptAuthorizationClaim(session) {
+  return session?.receipt_auth === 'pin_override' || session?.receipt_auth === 'badge_override'
+    ? session.receipt_auth
+    : null;
+}
+
 function canonicalSessionString(s) {
   const base = [s.id || '', s.user_id || '', s.venue_id ?? '', s.role || '', s.session_ts ?? ''].join('|');
-  const withSid = s.sid ? `${base}|sid:${s.sid}` : base;
-  return s.override === true ? `${withSid}|ovr:1` : withSid;
+  const platformClaim = s.sid ? `|sid:${s.sid}` : '';
+  const receiptClaim = receiptAuthorizationClaim(s);
+  const overrideClaim = s.override === true ? '|ovr:1' : '';
+  return `${base}${platformClaim}${receiptClaim ? `|receipt-auth:${receiptClaim}` : ''}${overrideClaim}`;
 }
 
 /**
@@ -687,7 +695,8 @@ export async function verifyStaffSession(req) {
       }
     }
 
-    return { staff };
+    const receiptAuthorization = receiptAuthorizationClaim(sessionData);
+    return receiptAuthorization ? { staff, receiptAuthorization } : { staff };
   }
 
   // Path 2: Owner login - session contains `user_id` + `venue_id`

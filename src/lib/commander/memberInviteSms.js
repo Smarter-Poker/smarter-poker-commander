@@ -95,41 +95,56 @@ export function smsInviteTransport(env = process.env) {
 }
 
 /**
- * Build concise, <= 320-char TCPA-compliant SMS body stripping ASCII control
- * characters and guaranteeing `"Reply STOP To Opt Out."` is never truncated.
+ * Build concise, TCPA-compliant SMS body stripping ASCII control characters
+ * and guaranteeing `"Reply STOP To Opt Out."` is never truncated.
+ * Budget is <= 320 chars by default, or <= 480 chars when `digitalPassUrl`
+ * is appended.
  */
 export function buildMemberInviteSmsBody({
   venueName,
   mode = 'invite',
   inviteUrl = '',
   clubUrl = '',
+  digitalPassUrl = '',
 } = {}) {
   const safeMode = mode === 'connected' ? 'connected' : 'invite';
   const sanitizeUrl = (val) => String(val || '').replace(CONTROL_CHAR_RE, '').trim();
   const targetUrl = safeMode === 'invite'
     ? (sanitizeUrl(inviteUrl) || `${DEFAULT_HUB_URL}/auth/signup`)
     : (sanitizeUrl(clubUrl) || `${DEFAULT_HUB_URL}/hub/social-pages?tab=following`);
+  const safePassUrl = sanitizeUrl(digitalPassUrl);
+  const maxLen = safePassUrl ? 480 : 320;
   const cleanClub = String(venueName || 'Your Poker Club')
     .replace(CONTROL_CHAR_RE, ' ')
     .replace(/\s+/g, ' ')
     .trim() || 'Your Poker Club';
   const suffix = 'Reply STOP To Opt Out.';
+  const passSegment = safePassUrl ? ` Pass: ${safePassUrl}` : '';
 
-  const compose = (clubLabel) => (
+  const compose = (clubLabel, passPart = passSegment) => (
     safeMode === 'invite'
-      ? `${clubLabel}: Finish Your Smarter.Poker Account & Profile Photo: ${targetUrl} ${suffix}`
-      : `${clubLabel} Added To Your Smarter.Poker Account. View Club & Photo: ${targetUrl} ${suffix}`
+      ? `${clubLabel}: Finish Your Smarter.Poker Account & Profile Photo: ${targetUrl}${passPart} ${suffix}`
+      : `${clubLabel} Added To Your Smarter.Poker Account. View Club & Photo: ${targetUrl}${passPart} ${suffix}`
   );
 
   let body = compose(cleanClub.slice(0, 64));
-  if (body.length <= 320) return body;
+  if (body.length <= maxLen) return body;
 
   const overhead = compose('').length;
-  const maxClubLen = Math.max(6, 320 - overhead);
+  const maxClubLen = Math.max(6, maxLen - overhead);
   body = compose(cleanClub.slice(0, maxClubLen).trim() || 'Club');
-  if (body.length <= 320) return body;
+  if (body.length <= maxLen) return body;
 
-  const maxUrlLen = Math.max(0, 320 - suffix.length - 1);
+  if (safePassUrl) {
+    // Still over 480 chars with both URLs: try concise template preserving both URLs and STOP footer.
+    const compact = `${cleanClub.slice(0, 24).trim() || 'Club'}: ${targetUrl} Pass: ${safePassUrl} ${suffix}`;
+    if (compact.length <= maxLen) return compact;
+    // Drop pass link only if combined URLs physically exceed 480 chars.
+    const withoutPass = compose(cleanClub.slice(0, 48).trim() || 'Club', '');
+    if (withoutPass.length <= maxLen) return withoutPass;
+  }
+
+  const maxUrlLen = Math.max(0, maxLen - suffix.length - 1);
   const safeUrl = targetUrl.length <= maxUrlLen ? targetUrl : targetUrl.slice(0, maxUrlLen);
   return safeUrl ? `${safeUrl} ${suffix}` : suffix;
 }
@@ -147,6 +162,7 @@ export async function sendMemberInviteSms({
   mode = 'invite',
   inviteUrl = '',
   clubUrl = '',
+  digitalPassUrl = '',
   env = process.env,
   fetchImpl = fetch,
 } = {}) {
@@ -325,7 +341,7 @@ export async function sendMemberInviteSms({
   }
 
   const safeMode = mode === 'connected' ? 'connected' : 'invite';
-  const body = buildMemberInviteSmsBody({ venueName, mode: safeMode, inviteUrl, clubUrl });
+  const body = buildMemberInviteSmsBody({ venueName, mode: safeMode, inviteUrl, clubUrl, digitalPassUrl });
 
   try {
     if (transport === 'direct') {

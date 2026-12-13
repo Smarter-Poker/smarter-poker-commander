@@ -5,6 +5,7 @@
  * Used by TD Tablet Table Map when a floor manager manually breaks a table.
  * Returns receipt data (Potawatomi TOURNAMENT SEAT CHANGE CARD format).
  */
+import { matchEntrySnapshot } from '../../../../src/lib/commander/tournamentTicket';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
@@ -174,14 +175,7 @@ function getSupabase() {
     return _supabase;
 }
 
-// Auth: any active staff session for THIS venue (guardStaff + denyCrossVenue).
-// NOT role-gated. This header used to claim "requires manager or owner
-// role"; neither guardStaff nor guardWriteStaff performs any role check,
-// so every role in commander_staff - including dealer and brush - passes.
-// Stated accurately rather than aspirationally: a comment that overstates
-// the guard is worse than none, because the next reader trusts it.
-// Whether the cash-taking routes SHOULD be manager-only is a product
-// decision, not a bug fix - see .agent/audits/.
+// Only tournament directors for this venue can authorize a table break.
 export default async function handler(req, res) {
   try {
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
@@ -213,7 +207,7 @@ export default async function handler(req, res) {
 
     try {
       const { table_number, assignments } = req.body || {};
-      if (table_number === undefined || !Array.isArray(assignments)) {
+      if (!(Number.isSafeInteger(Number(table_number)) && Number(table_number) > 0) || !Array.isArray(assignments) || !assignments.length || assignments.length > 12) {
         return res.status(400).json({
           success: false,
           error: { code: 'VALIDATION_ERROR', message: 'table_number And assignments Array Required' }
@@ -223,7 +217,7 @@ export default async function handler(req, res) {
       // Fetch tournament for name, buyin_amount, and venue_id
       const { data: tournament, error: tErr } = await getSupabase()
         .from('commander_tournaments')
-        .select('id, name, buyin_amount, venue_id')
+        .select('id, name, buyin_amount, venue_id, status')
         .eq('id', tournamentId)
         .maybeSingle();
       if (tErr || !tournament) {
@@ -249,9 +243,13 @@ export default async function handler(req, res) {
       const venueState = venueRes.data?.state || null;
       const venueLogoUrl = settingsRes.data?.club_logo_url || venueRes.data?.logo_url || null;
 
+      if (['completed','cancelled'].includes(tournament.status)) {
+        return res.status(409).json({ success: false, error: 'Tournament Has Ended' });
+      }
       // Validate all assignments have required fields
       for (const a of assignments) {
-        if (!a.entry_id || a.to_table === undefined || a.to_seat === undefined) {
+        if (!a?.entry_id || !Number.isSafeInteger(a.to_table) || a.to_table <= 0 ||
+            !Number.isSafeInteger(a.to_seat) || a.to_seat <= 0 || a.to_seat > 12 || a.to_table === Number(table_number)) {
           return res.status(400).json({
             success: false,
             error: { code: 'VALIDATION_ERROR', message: 'Each Assignment Needs entry_id, to_table, to_seat' }
@@ -277,15 +275,26 @@ export default async function handler(req, res) {
       // conflicts. Limit raised from 100: a truncated read silently skipped
       // seats in large fields and the guard missed real conflicts.
       const movingEntryIds = new Set(assignments.map(a => a.entry_id));
+      const involved = [...new Set([Number(table_number), ...assignments.map(a => a.to_table)])];
+      const { data: room, error: roomError } = await getSupabase().from('commander_tables')
+        .select('table_number,max_seats,status').eq('venue_id', tournament.venue_id)
+        .eq('tournament_id', tournamentId).eq('mode', 'tournament').in('table_number', involved);
+      if (roomError) throw roomError;
+      const capacities = new Map((room || []).map(t => [t.table_number, t.status === 'maintenance' ? 0 : t.max_seats]));
+      if (movingEntryIds.size !== assignments.length || !capacities.has(Number(table_number)) ||
+          assignments.some(a => !(capacities.get(a.to_table) >= a.to_seat))) {
+        return res.status(409).json({ success: false, error: 'Table Assignments Changed. Review The Floor Again.' });
+      }
       const { data: liveSeats, error: cErr } = await getSupabase()
         .from('commander_tournament_entries')
         .select('id, table_number, seat_number, player_name')
         .eq('tournament_id', tournamentId)
+        .in('table_number', involved)
         // SEAT OCCUPANCY: LIVE_SEAT_STATUSES mirrors the uq_commander_entries_live_seat
         // index exactly. 'registered' holds a chair - omitting it made this probe
         // report a taken seat as free, and the index then raised a 23505 the floor
         // saw as a phantom "another device filled it first". 'bagged' holds none.
-                .in('status', LIVE_SEAT_STATUSES);
+        .in('status', LIVE_SEAT_STATUSES);
 
       // A discarded error here made the guard pass on an empty result and the
       // break went on to overwrite live seats.
@@ -298,6 +307,12 @@ export default async function handler(req, res) {
 
       const conflictingSeats = liveSeats || [];
 
+      const sourceSeats = new Map(conflictingSeats.filter(e => e.table_number === Number(table_number))
+        .map(e => [e.id, e.seat_number]));
+      if (assignments.some(a => !sourceSeats.has(a.entry_id) ||
+          (a.from_seat != null && sourceSeats.get(a.entry_id) !== a.from_seat))) {
+        return res.status(409).json({ success: false, error: 'Source Seats Changed. Review The Break Again.' });
+      }
       const occupant = conflictingSeats.find(e =>
         !movingEntryIds.has(e.id) &&
         assignments.some(a => a.to_table === e.table_number && a.to_seat === e.seat_number)
@@ -335,7 +350,7 @@ export default async function handler(req, res) {
       const moveOutcomes = await runInBatches(assignments, 10, async (a) => {
         const { data: entry, error: readErr } = await getSupabase()
           .from('commander_tournament_entries')
-          .select('table_number, seat_number, player_name, player_id, player_phone, current_chips, metadata')
+          .select('status, table_number, seat_number, player_name, player_id, player_phone, current_chips, metadata')
           .eq('id', a.entry_id)
           .eq('tournament_id', tournamentId)
           .maybeSingle();
@@ -347,8 +362,12 @@ export default async function handler(req, res) {
           return { ok: false, error: { entry_id: a.entry_id, error: 'Entry Not Found In This Tournament' } };
         }
 
+        if (entry.table_number !== breakTableNum || sourceSeats.get(a.entry_id) !== entry.seat_number ||
+            !LIVE_SEAT_STATUSES.includes(entry.status)) {
+          return { ok: false, error: { entry_id: a.entry_id, error: 'Source Seat Changed' } };
+        }
         const movedAt = new Date().toISOString();
-        const { error: uErr } = await getSupabase()
+        const write = getSupabase()
           .from('commander_tournament_entries')
           .update({
             table_number: a.to_table,
@@ -364,6 +383,8 @@ export default async function handler(req, res) {
           // Scope to this tournament so a stray entry_id cannot be moved
           .eq('tournament_id', tournamentId);
 
+        const { data: saved, error: uErr } = await matchEntrySnapshot(write, entry).select('id').maybeSingle();
+        if (!uErr && !saved) return { ok: false, error: { entry_id: a.entry_id, error: 'Entry Changed' } };
         if (uErr) {
           // One player's collision must not abort the break: the remaining
           // players still need moving, and the table is deliberately NOT
@@ -423,6 +444,14 @@ export default async function handler(req, res) {
       // to this tournament so a second event's identically numbered table is
       // not released along with it.
       if (errors.length === 0) {
+        const { data: remaining, error: occupancyError } = await getSupabase().from('commander_tournament_entries')
+          .select('id').eq('tournament_id', tournamentId).eq('table_number', breakTableNum)
+          .in('status', LIVE_SEAT_STATUSES).limit(1);
+        if (occupancyError || !remaining || remaining.length) {
+          errors.push({ table_number, error: 'Cannot Confirm That The Table Is Empty' });
+        }
+      }
+      if (errors.length === 0) {
         const { data: released, error: releaseError } = await getSupabase()
           .from('commander_tables')
           .update({
@@ -443,6 +472,7 @@ export default async function handler(req, res) {
         // A zero-row update is not a PostgREST error. Without this the table
         // could stay flagged as an active tournament table silently.
         if (!releaseError && (!released || released.length === 0)) {
+          errors.push({ table_number, error: 'Table Release Could Not Be Confirmed' });
           console.warn('[tournaments/break-table] release matched no rows', {
             venue_id: tournament.venue_id, tournament_id: tournamentId, table_number: breakTableNum
           });

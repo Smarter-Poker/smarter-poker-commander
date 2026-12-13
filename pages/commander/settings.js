@@ -54,7 +54,7 @@ const SettingsTabletOpsPanel = dynamic(
 );
 import { apiData, apiFailed, apiError, asArray, isPlainObject, readJson } from '../../src/lib/commander/apiShape';
 import s from '../../src/components/commander/settings/SettingsPage.module.css';
-import { FLOOR_ALERT_SWITCHES, floorAlertSwitches, extractTabletOps } from '../../src/lib/commander/floorAttentionConfig';
+import { FLOOR_ALERT_SWITCHES, floorAlertSwitches, extractTabletOps, extractIdSecurity } from '../../src/lib/commander/floorAttentionConfig';
 import {
   FLOOR_PERMISSION_KEYS,
   FLOOR_PERMISSION_LABELS,
@@ -71,6 +71,10 @@ const AppearanceThemePanel = dynamic(
 );
 const MemberCardStickerPanel = dynamic(
   () => import('../../src/components/commander/settings/MemberCardStickerPanel'),
+  { ssr: false }
+);
+const IdSecuritySettingsPanel = dynamic(
+  () => import('../../src/components/commander/settings/IdSecuritySettingsPanel'),
   { ssr: false }
 );
 const AnnouncerClockSettingsPanel = dynamic(
@@ -104,7 +108,7 @@ export const SETTINGS_TABS = [
   { id: 'alerts', label: 'Notifications', title: 'Notifications', sub: 'Seat-Call Texts, App Alerts, Owner Email Reports And Message Wording',
     keys: ['owner_report_emails_text', 'scheduled_reports', 'sms_cooldown_minutes', 'sms_seat_call_template', 'sms_timeout_template'], profile: [] },
   { id: 'floor', label: 'Waitlist & Floor', title: 'Waitlist & Floor', sub: 'Waitlist Rules, Public Screens, Kiosk Lock, Floor Call Categories And Needs Attention Alerts',
-    keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'theme_config', 'member_card_theme', 'member_card_density', 'member_card_default_copies', 'member_card_auto_print_on_enroll', 'kiosk_exit_pin', 'floor_call_types', 'floor_role_permissions', 'seat_hold_alert_minutes', 'meal_break_alert_minutes', 'runner_sla_alert_minutes'], profile: [] },
+    keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'theme_config', 'member_card_theme', 'member_card_density', 'member_card_default_copies', 'member_card_auto_print_on_enroll', 'kiosk_exit_pin', 'floor_call_types', 'floor_role_permissions', 'seat_hold_alert_minutes', 'meal_break_alert_minutes', 'runner_sla_alert_minutes', 'default_announcer_voice', 'auto_pause_rules'], profile: [] },
   { id: 'billing', label: 'Time Billing', title: 'Time Billing & Comps', sub: 'Hourly Rates, Comp Earn Rate, Per-Game Overrides And Bulk Time Packages',
     keys: ['venue_type', 'time_billing_rate', 'auto_comp_rate', 'game_rate_overrides', 'bulk_time_packages'], profile: [] },
   { id: 'security', label: 'Security & Approvals', title: 'Security & Approvals', sub: 'Your Two-Factor Sign In, PIN Gate For Sensitive Pages And Dollar Limits That Need A Second Sign-Off',
@@ -310,6 +314,12 @@ const DEFAULT_SETTINGS = {
   member_card_density: 'crisp',
   member_card_default_copies: 1,
   member_card_auto_print_on_enroll: true,
+  default_announcer_voice: 'gideon',
+  auto_pause_rules: {
+    on_final_table: false,
+    on_final_level_end: false,
+    on_emergency: false,
+  },
 };
 
 /**
@@ -404,6 +414,7 @@ export default function CommanderSettingsPage() {
   // Settings & Venue profile state
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [tabletOps, setTabletOps] = useState(null);
+  const [idSecurityConfig, setIdSecurityConfig] = useState(null);
   const [venueProfile, setVenueProfile] = useState(DEFAULT_PROFILE);
   const [savedSnapshot, setSavedSnapshot] = useState({ settings: DEFAULT_SETTINGS, profile: DEFAULT_PROFILE });
 
@@ -540,6 +551,16 @@ export default function CommanderSettingsPage() {
       member_card_density: ['normal', 'bold'].includes(d.member_card_density) ? d.member_card_density : 'crisp',
       member_card_default_copies: Number(d.member_card_default_copies) === 2 ? 2 : 1,
       member_card_auto_print_on_enroll: d.member_card_auto_print_on_enroll !== false,
+      default_announcer_voice: ['gideon', 'helena', 'fraser'].includes(String(d.default_announcer_voice || '').toLowerCase())
+        ? String(d.default_announcer_voice).toLowerCase()
+        : 'gideon',
+      auto_pause_rules: isPlainObject(d.auto_pause_rules)
+        ? {
+            on_final_table: d.auto_pause_rules.on_final_table === true,
+            on_final_level_end: d.auto_pause_rules.on_final_level_end === true,
+            on_emergency: d.auto_pause_rules.on_emergency === true,
+          }
+        : { on_final_table: false, on_final_level_end: false, on_emergency: false },
     };
     import('../../src/lib/commander/memberCardPrint')
       .then((mod) => mod.setMemberCardPrintPrefs({
@@ -569,6 +590,7 @@ export default function CommanderSettingsPage() {
 
     setSettings(nextSettings);
     setTabletOps(extractTabletOps(d));
+    setIdSecurityConfig(extractIdSecurity(d));
     setVenueProfile(nextProfile);
     if (typeof d.hard_stop_available === 'boolean') {
       setServerHardStopAvailable(d.hard_stop_available);
@@ -618,12 +640,13 @@ export default function CommanderSettingsPage() {
 
   const lastLocalSubpanelSaveAtRef = useRef(0);
   const tabletOpsDirtyRef = useRef(false);
+  const idSecurityDirtyRef = useRef(false);
 
   // Cross-tab + cross-device sync — NEVER silently clobber unsaved edits!
   const syncSettings = useCallback(() => {
     if (!venueId) return;
     if (Date.now() - lastLocalSubpanelSaveAtRef.current < 3000) return;
-    if (isDirtyRef.current || tabletOpsDirtyRef.current) {
+    if (isDirtyRef.current || tabletOpsDirtyRef.current || idSecurityDirtyRef.current) {
       setRemoteUpdatePending(true);
       return;
     }
@@ -821,6 +844,16 @@ export default function CommanderSettingsPage() {
         member_card_density: ['normal', 'bold'].includes(settings.member_card_density) ? settings.member_card_density : 'crisp',
         member_card_default_copies: Number(settings.member_card_default_copies) === 2 ? 2 : 1,
         member_card_auto_print_on_enroll: settings.member_card_auto_print_on_enroll !== false,
+        default_announcer_voice: ['gideon', 'helena', 'fraser'].includes(String(settings.default_announcer_voice || '').toLowerCase())
+          ? String(settings.default_announcer_voice).toLowerCase()
+          : 'gideon',
+        auto_pause_rules: isPlainObject(settings.auto_pause_rules)
+          ? {
+              on_final_table: settings.auto_pause_rules.on_final_table === true,
+              on_final_level_end: settings.auto_pause_rules.on_final_level_end === true,
+              on_emergency: settings.auto_pause_rules.on_emergency === true,
+            }
+          : { on_final_table: false, on_final_level_end: false, on_emergency: false },
         venue_profile: venueProfile,
       };
       if (staff?.role === 'owner') {
@@ -2182,6 +2215,22 @@ export default function CommanderSettingsPage() {
                 this sign-in; the cage and staff routes ask for it once their
                 role's policy row is ON. */}
             {currentTab.id === 'security' && <StaffTwoFactorPanel />}
+            {currentTab.id === 'security' && canManageSettings && (
+              <IdSecuritySettingsPanel
+                venueId={venueId}
+                initialIdSecurity={idSecurityConfig}
+                controlsDisabled={controlsDisabled}
+                canManageSettings={canManageSettings}
+                settingsLoaded={settingsLoaded}
+                onDirtyChange={(dirty) => { idSecurityDirtyRef.current = Boolean(dirty); }}
+                onLocalSave={() => { lastLocalSubpanelSaveAtRef.current = Date.now(); }}
+                onSaved={(nextCfg) => {
+                  lastLocalSubpanelSaveAtRef.current = Date.now();
+                  setIdSecurityConfig(nextCfg);
+                  broadcastChange('settings');
+                }}
+              />
+            )}
 {/* Security Gate Toggle (OWNER ONLY) */}
             {staff.role === 'owner' && (
               <section className="cmd-panel">

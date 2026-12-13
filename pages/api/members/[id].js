@@ -13,7 +13,12 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isDateKey } from '../../../src/lib/commander/businessDate';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { hasRole, CASHIER_VIEW_ROLES, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
-import { memberRowFor, maySeeMemberIdDocuments, MEMBER_ID_DOCUMENT_FIELDS } from '../../../src/lib/commander/memberPrivacy';
+import {
+  memberRowFor,
+  maySeeMemberIdDocuments,
+  mayCaptureMemberIdDocuments,
+  MEMBER_ID_DOCUMENT_FIELDS,
+} from '../../../src/lib/commander/memberPrivacy';
 import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
 import { formatHoursMinutes } from '../../../src/lib/commander/cardTimeSlip';
 import {
@@ -249,7 +254,7 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET') {
       return handleGet(req, res, id, _authResult);
-    } else if (req.method === 'PUT') {
+    } else if (req.method === 'PUT' || req.method === 'PATCH') {
       return handleUpdate(req, res, id, owner, _authResult);
     } else if (req.method === 'DELETE') {
       return handleDelete(req, res, id, owner, _authResult);
@@ -408,14 +413,41 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
     }
   }
 
-  // A session that is not sent the ID-document fields (memberPrivacy.js) may
+  // A terminal that is not sent ID-document fields (brush/dealer/security) may
   // not write them either: its form holds blanks for them, and saving a blank
-  // would erase what the desk recorded. The rest of its save goes through.
-  const idDocsWritable = maySeeMemberIdDocuments(terminalStaff);
+  // would erase what the desk recorded. A cashier terminal may populate missing
+  // ID fields (including a missing id_number) during Scan / Update ID, but only
+  // Owners & Supervisors may clear or overwrite an already-saved id_number.
+  const terminalCanCaptureIdDocs = mayCaptureMemberIdDocuments(terminalStaff);
+  const actorCanSeeFullIdDocs = maySeeMemberIdDocuments(actorStaff);
+  const existingIdNumber = String(existingMember.id_number || '').trim();
+  let attemptedBlankExistingIdNumber = false;
 
   for (const field of allowedFields) {
     if (body[field] === undefined) continue;
-    if (!idDocsWritable && MEMBER_ID_DOCUMENT_FIELDS.includes(field)) continue;
+    if (!terminalCanCaptureIdDocs && MEMBER_ID_DOCUMENT_FIELDS.includes(field)) continue;
+
+    if (field === 'id_number' && !actorCanSeeFullIdDocs) {
+      const incomingIdNum = body[field] === null ? '' : String(body[field]).trim();
+      if (existingIdNumber !== '') {
+        if (incomingIdNum === '') {
+          // Cashier forms never receive the raw id_number; silently preserve it
+          // when saving other fields, and refuse if clearing it was the only edit.
+          attemptedBlankExistingIdNumber = true;
+          continue;
+        }
+        // M2: Always refuse any non-empty incoming id_number when one is already
+        // stored (never branch on exact equality, eliminating any guessing oracle).
+        return res.status(403).json({
+          success: false,
+          code: 'FORBIDDEN',
+          error: 'Only Owners And Supervisors May Overwrite Or Clear An Existing ID Number',
+        });
+      }
+      if (incomingIdNum === '') {
+        continue;
+      }
+    }
 
     if (BALANCE_FIELDS.has(field)) {
       if (!isManagerActor) {
@@ -712,6 +744,13 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
   }
 
   if (Object.keys(updates).length === 0) {
+    if (attemptedBlankExistingIdNumber) {
+      return res.status(403).json({
+        success: false,
+        code: 'FORBIDDEN',
+        error: 'Only Owners And Supervisors May Overwrite Or Clear An Existing ID Number',
+      });
+    }
     return res.status(400).json({ success: false, error: 'No Fields To Update' });
   }
 

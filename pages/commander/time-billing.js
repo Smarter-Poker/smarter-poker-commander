@@ -570,7 +570,9 @@ export default function TimeBilling() {
         total_charge: charge,
         amount_paid: paid,
         type: 'session_stop',
-        staff_name: staff?.display_name || 'Staff',
+        employee_name: updated.receipt_attribution?.employee_name,
+        authorized_by: updated.receipt_attribution?.authorized_by,
+        transaction_id: updated.id || sessionId,
       });
 
       setToast({
@@ -666,7 +668,9 @@ export default function TimeBilling() {
     const safePlayer = escapeHtml(receipt.player_name || 'Guest');
     const safeTable = escapeHtml(receipt.table_number || '-');
     const safeSeat = escapeHtml(receipt.seat_number || '-');
-    const safeStaff = escapeHtml(receipt.staff_name || '');
+    const safeStaff = escapeHtml(receipt.employee_name || receipt.staff_name || '');
+    const safeAuthorization = escapeHtml(receipt.authorized_by || '');
+    const safeTransaction = escapeHtml(receipt.transaction_id || '');
     const safeMethod = escapeHtml(methodLabel);
 
     const html = `<!DOCTYPE html><html><head><title>Time Billing Receipt</title>
@@ -696,7 +700,9 @@ export default function TimeBilling() {
   <div class="divider"></div>
   <div class="center bold big">$${amountVal.toFixed(2)}</div>
   <div class="center sm bold">${isPayment ? 'AMOUNT PAID' : 'AMOUNT DUE'}</div>
-  ${safeStaff ? `<div class="divider"></div><div class="row sm"><span>Processed By:</span><span class="bold">${safeStaff}</span></div>` : ''}
+  ${safeTransaction ? `<div class="row sm"><span>Transaction #:</span><span>${safeTransaction}</span></div>` : ''}
+  ${safeStaff ? `<div class="row sm"><span>Employee:</span><span class="bold">${safeStaff}</span></div>` : ''}
+  ${safeAuthorization ? `<div class="row sm"><span>Authorized By:</span><span class="bold">${safeAuthorization}</span></div>` : ''}
   <div class="divider"></div>
   <div class="sm center" style="opacity:0.7">${escapeHtml(new Date().toLocaleString())}</div>
   <div class="sm center" style="opacity:0.5;margin-top:1mm">Smarter.Poker Club Commander</div>
@@ -760,7 +766,7 @@ export default function TimeBilling() {
         ? (Number(updated.duration_minutes ?? payModal.duration_minutes) || 0)
         : Math.floor(getBillableElapsedMs(payModal, now) / 60000);
 
-      printTimeBillingReceipt({
+      if (!json.replayed) await printTimeBillingReceipt({
         player_name: payModal.player_name,
         table_number: payModal.table_number,
         seat_number: payModal.seat_number,
@@ -769,7 +775,9 @@ export default function TimeBilling() {
         total_charge: numericAmount,
         payment_method: payMethod,
         type: 'time_payment',
-        staff_name: staff?.display_name || 'Staff',
+        employee_name: json.receipt_attribution?.employee_name,
+        authorized_by: json.receipt_attribution?.authorized_by,
+        transaction_id: json.cashier_transaction_id,
       });
 
       setToast({

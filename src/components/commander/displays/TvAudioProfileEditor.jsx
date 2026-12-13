@@ -30,6 +30,7 @@ export default function TvAudioProfileEditor({ device, disabled, onSave }) {
   });
   const inFlight = useRef(false);
   const masterTouchedRef = useRef(false);
+  const chimeTouchedRef = useRef(false);
   const deviceRef = useRef(device);
   deviceRef.current = device;
 
@@ -37,6 +38,7 @@ export default function TvAudioProfileEditor({ device, disabled, onSave }) {
     setDraft(sanitizeTvChimeProfiles(deviceRef.current?.config?.audio_profile));
     setMasterChimes(Boolean(deviceRef.current?.config?.audio_chimes));
     masterTouchedRef.current = false;
+    chimeTouchedRef.current = false;
   }, [savedKey]);
 
   const name = device?.device_name || device?.device_id || 'TV';
@@ -44,6 +46,9 @@ export default function TvAudioProfileEditor({ device, disabled, onSave }) {
   const anyChimeEnabled = CHIME_PROFILE_EVENTS.some((evt) => Boolean(draft.chimes?.[evt]?.enabled));
 
   const updateChime = (evt, patch) => {
+    if (Object.prototype.hasOwnProperty.call(patch || {}, 'enabled') && patch.enabled === true) {
+      chimeTouchedRef.current = true;
+    }
     setDraft((prev) => ({
       ...prev,
       chimes: {
@@ -67,7 +72,7 @@ export default function TvAudioProfileEditor({ device, disabled, onSave }) {
     setState({ status: 'saving' });
     const nextMasterChimes = masterTouchedRef.current
       ? masterChimes
-      : (masterChimes || anyChimeEnabled);
+      : (chimeTouchedRef.current ? (masterChimes || anyChimeEnabled) : masterChimes);
     const result = await onSave(device.device_id, {
       audio_profile: draft,
       audio_chimes: nextMasterChimes,
@@ -76,6 +81,7 @@ export default function TvAudioProfileEditor({ device, disabled, onSave }) {
     if (result?.ok) {
       setMasterChimes(nextMasterChimes);
       masterTouchedRef.current = false;
+      chimeTouchedRef.current = false;
     }
     setState(result?.ok
       ? { status: 'saved', text: 'Audio Profile Saved' }

@@ -239,14 +239,61 @@ export default async function handler(req, res) {
       // so pressing Resume activates 'final_table' with zero split-brain freeze.
       const clockState = (tournament.settings || {}).clock_state || {};
       const isPausedNow = tournament.status === 'paused' || (clockState.isRunning === false && Boolean(clockState.pausedAt));
+      const isAlreadyFinalTable = tournament.status === 'final_table' || clockState.final_table === true;
+      const isLivePlay = ['running', 'hand_for_hand'].includes(tournament.status) && !isPausedNow && !isAlreadyFinalTable;
+
+      // Respect venue auto_pause_rules.on_final_table (or explicit req.body.auto_pause)
+      let autoPauseFt = req.body?.auto_pause === true;
+      if (!autoPauseFt && isLivePlay) {
+        try {
+          const { data: vRow, error: vErr } = await getSupabase()
+            .from('commander_venue_settings')
+            .select('desk_customization')
+            .eq('venue_id', tournament.venue_id)
+            .maybeSingle();
+          if (vErr) {
+            console.warn('[final-table.js] Auto-pause settings lookup warning:', vErr.message || vErr);
+          } else {
+            autoPauseFt = vRow?.desk_customization?.tc_config?.auto_pause_rules?.on_final_table === true;
+          }
+        } catch { /* fallback */ }
+      }
+
+      const shouldAutoPause = Boolean(autoPauseFt && isLivePlay);
+      const prevHistory = Array.isArray(clockState.pause_history) ? clockState.pause_history : [];
       const updatedClockState = {
         ...clockState,
         hand_for_hand: false,
         final_table: true,
-        final_table_started_at: timestamp,
+        final_table_started_at: clockState.final_table_started_at || timestamp,
         ...(isPausedNow
           ? { isRunning: false, pre_break_status: 'final_table' }
-          : { isRunning: true, pausedAt: null, pre_break_status: null })
+          : shouldAutoPause
+            ? {
+                isRunning: false,
+                levelStartedAt: clockState.levelStartedAt || timestamp,
+                pausedAt: timestamp,
+                pause_started_at: timestamp,
+                pausedDuration: Number(clockState.pausedDuration) || 0,
+                pause_reason: 'Final Table Redraw',
+                pre_break_status: 'final_table',
+                pause_history: [
+                  ...prevHistory.slice(-24),
+                  {
+                    pausedAt: timestamp,
+                    resumedAt: null,
+                    reason: 'Final Table Redraw',
+                    durationSeconds: null,
+                    actor: _g.display_name || _g.name || 'Auto-Pause',
+                  },
+                ],
+              }
+            : {
+                isRunning: true,
+                levelStartedAt: clockState.levelStartedAt || timestamp,
+                pausedAt: null,
+                pre_break_status: null,
+              })
       };
 
       // DO NOT declare a final table that was not actually formed.
@@ -263,12 +310,31 @@ export default async function handler(req, res) {
         });
       }
 
-      const nextStatus = isPausedNow ? 'paused' : 'final_table';
-      const { error: uErr } = await getSupabase().rpc('commander_clock_write', {
-        p_tournament_id: tournamentId,
-        p_clock_state: updatedClockState,
-        p_updates: { status: nextStatus }
-      });
+      const nextStatus = (isPausedNow || shouldAutoPause) ? 'paused' : 'final_table';
+      let uErr = null;
+      if (shouldAutoPause) {
+        const rpcRes = await getSupabase().rpc('commander_record_clock_correction', {
+          p_tournament_id: tournamentId,
+          p_clock_state: updatedClockState,
+          p_updates: { status: nextStatus },
+          p_expected: {
+            clock_state: tournament.settings?.clock_state ?? null,
+            status: tournament.status,
+            current_level: tournament.current_level ?? null,
+          },
+          p_actor_id: _g.id ?? null,
+          p_actor_name: _g.display_name || _g.name || 'Auto-Pause',
+          p_action: 'pause',
+        });
+        uErr = rpcRes.error;
+      } else {
+        const rpcRes = await getSupabase().rpc('commander_clock_write', {
+          p_tournament_id: tournamentId,
+          p_clock_state: updatedClockState,
+          p_updates: { status: nextStatus }
+        });
+        uErr = rpcRes.error;
+      }
 
       if (uErr) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Set Final Table Status' } });
 
@@ -324,6 +390,7 @@ export default async function handler(req, res) {
         data: {
           final_table_number: targetTable,
           tournament_status: nextStatus,
+          auto_paused: shouldAutoPause,
           tables_released: tablesReleased,
           players: activeEntries.length,
           players_seated: moves.length,

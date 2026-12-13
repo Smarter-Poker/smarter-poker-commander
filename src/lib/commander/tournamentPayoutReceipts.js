@@ -1,7 +1,16 @@
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
+function investmentLine(value) {
+  return {
+    label: 'Total Invested In Event',
+    value: value != null && Number.isFinite(Number(value))
+      ? currency.format(Number(value))
+      : 'Complete Record Unavailable',
+  };
+}
+
 export function buildTournamentPayoutDueReceipt({
-  venueName, venueLogoUrl, tournamentName, playerName, position, amount, recordedAt, reference,
+  venueName, venueLogoUrl, tournamentName, playerName, position, amount, recordedAt, reference, totalInvested,
 }) {
   return {
     receipt_kind: 'cashier_receipt',
@@ -14,6 +23,7 @@ export function buildTournamentPayoutDueReceipt({
       { label: 'Player', value: playerName },
       { label: 'Finish', value: `#${position}` },
       { label: 'Payout Due', value: currency.format(amount) },
+      investmentLine(totalInvested),
       { label: 'Recorded', value: new Date(recordedAt).toISOString() },
       { label: 'Reference', value: reference },
     ],
@@ -23,8 +33,9 @@ export function buildTournamentPayoutDueReceipt({
 
 export function buildTournamentPaidReceipt({
   venueName, venueLogoUrl, payment, fallbackTournamentName, fallbackPlayerName,
-  fallbackPosition, reprint, staffName, receiptNote,
+  fallbackPosition, reprint, receiptNote,
 }) {
+  const staffName = payment.staff_name;
   return {
     venue_name: venueName,
     venue_logo_url: venueLogoUrl,
@@ -36,6 +47,7 @@ export function buildTournamentPaidReceipt({
     isReprint: reprint,
     lines: [
       ...(payment.position || fallbackPosition ? [{ label: 'Finish', value: `#${payment.position || fallbackPosition}` }] : []),
+      investmentLine(payment.total_invested),
       ...(payment.payment_method ? [{ label: 'Method', value: String(payment.payment_method).toUpperCase() }] : []),
       ...(payment.transaction_id ? [{ label: 'Receipt #', value: payment.transaction_id }] : []),
       ...(receiptNote ? [{ label: 'Note', value: receiptNote }] : []),
