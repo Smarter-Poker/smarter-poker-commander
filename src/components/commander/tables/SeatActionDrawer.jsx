@@ -17,7 +17,7 @@ import { commanderFetch, commanderFetchJSON } from '../../../lib/commander/comma
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 import { playSuccess } from '../../../lib/commander/soundEngine';
-import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../../lib/commander/hardwareWedge';
+import { HARDWARE_SCAN_EVENT, classifyHardwareScan, isMemberCardScan } from '../../../lib/commander/hardwareWedge';
 import { parseCardPayload } from '../../../lib/commander/nfcReader';
 
 export function extractApiError(json, fallback = 'Action Failed. Please Try Again.') {
@@ -97,6 +97,8 @@ export default function SeatActionDrawer({
   const qrStreamRef = useRef(null);
   const qrTimerRef = useRef(null);
   const qrDecoderRef = useRef(null);
+  const handleSeatByQrRef = useRef(null);
+  const lastAutoQrRef = useRef('');
   const [matchingTableChanges, setMatchingTableChanges] = useState([]);
   const [completingTcId, setCompletingTcId] = useState(null);
 
@@ -316,9 +318,14 @@ export default function SeatActionDrawer({
       setBusy(false);
     }
   }, [tableNum, table?.table_number, seatNumber, venueId, stopQrCamera, onClose]);
+  handleSeatByQrRef.current = handleSeatByQr;
 
   const scheduleQrDetect = useCallback(() => {
     if (!qrStreamRef.current) return;
+    if (qrTimerRef.current) {
+      clearTimeout(qrTimerRef.current);
+      qrTimerRef.current = null;
+    }
     qrTimerRef.current = setTimeout(async () => {
       if (!qrStreamRef.current) return;
       const el = qrVideoRef.current;
@@ -329,13 +336,13 @@ export default function SeatActionDrawer({
       try {
         const decoded = await qrDecoderRef.current(el);
         if (decoded?.ok && decoded.value) {
-          await handleSeatByQr(decoded.value);
+          await handleSeatByQrRef.current?.(decoded.value);
           return;
         }
       } catch { /* keep scanning */ }
       if (qrStreamRef.current) scheduleQrDetect();
     }, 150);
-  }, [handleSeatByQr]);
+  }, []);
 
   const startQrCamera = useCallback(async (preferredFacing) => {
     const facing = preferredFacing || qrCameraFacing;
@@ -385,20 +392,39 @@ export default function SeatActionDrawer({
     return () => stopQrCamera();
   }, [open, stopQrCamera]);
 
+  // Auto-seat when a Bluetooth/USB scanner without Enter suffix types a structured QR code
+  useEffect(() => {
+    if (!open || session || busy) return undefined;
+    const trimmed = qrInput.trim();
+    if (!trimmed) {
+      lastAutoQrRef.current = '';
+      return undefined;
+    }
+    if (trimmed === lastAutoQrRef.current) return undefined;
+    const parsed = classifyHardwareScan(trimmed);
+    if (parsed.kind !== 'member_card' || !parsed.code) return undefined;
+    const t = setTimeout(() => {
+      lastAutoQrRef.current = trimmed;
+      handleSeatByQrRef.current?.(parsed.code);
+    }, 260);
+    return () => clearTimeout(t);
+  }, [open, session, busy, qrInput]);
+
   // Hardware Bluetooth/USB QR wedge support when SeatActionDrawer is open on an empty seat
   useEffect(() => {
     if (!open || session) return undefined;
     const onHardwareScan = (event) => {
+      if (event?.defaultPrevented) return;
       const parsed = event?.detail;
       if (!isMemberCardScan(parsed)) return;
       const code = parsed.code || parsed.raw;
       if (!code) return;
       event.preventDefault();
-      handleSeatByQr(code);
+      handleSeatByQrRef.current?.(code);
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-  }, [open, session, handleSeatByQr]);
+  }, [open, session]);
 
   const handleSeatFromWaitlist = async (entry, { moveExisting = false } = {}) => {
     if (!entry?.id || tableNum == null) return;
@@ -1202,7 +1228,7 @@ export default function SeatActionDrawer({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
-                      handleSeatByQr(qrInput);
+                      handleSeatByQr((e.currentTarget?.value ?? qrInput).trim());
                     }
                   }}
                   placeholder="Scan QR Card Or Enter Member #..."
