@@ -5,11 +5,16 @@ import {
 import { buildCashierThermalPayload } from '../../components/commander/cashier/cashierUtils';
 import { buildCompReceiptPayload, buildRedemptionVoucherPayload } from '../../components/commander/comps/tabs/compsPrint';
 
+import { buildTimeBillingThermalPayload } from './timeBillingReceipt';
+import { buildPromoPayoutSlip } from './promoPayoutSlip';
+import { buildFillReceiptConfig } from '../../components/commander/cashier/chipFillReceipt';
+import { buildTournamentPayoutDueReceipt, buildTournamentPaidReceipt } from './tournamentPayoutReceipts';
+
 const sampleNotice = 'SAMPLE ONLY - NO CASH VALUE';
 const cashierTypes = ['buy_in', 'add_on', 'cash_out', 'time_purchase', 'membership', 'chip_fill', 'table_credit', 'promo_payout', 'void'];
 const tournamentActions = [
   ['rebuy', 'rebuy'], ['addon', 'addon'], ['bounty', 'custom'], ['chop', 'payout'],
-  ['payout', 'payout'], ['chip_race', 'chip_race'], ['chip_race_summary', 'chip_race'],
+  ['chip_race', 'chip_race'], ['chip_race_summary', 'chip_race'],
 ];
 
 export function buildCompleteReceiptSamples({ venueName, venueLogoUrl, timestamp = new Date().toISOString() }) {
@@ -39,12 +44,18 @@ export function buildCompleteReceiptSamples({ venueName, venueLogoUrl, timestamp
     ...tournamentActions.flatMap(([actionType, type]) => queue(type, {
       actionType, amount: 75, chips: 1500, lines: [{ label: 'Finish', value: '4th' }],
     })),
-    ...queue('payout', { actionType: 'payout', amount: 75, lines: [{ label: 'Status', value: 'Paid at cage' }] })
-      .map((receipt) => ({ ...receipt, isReprint: true })),
-    ...queue('payout', {
-      actionType: 'Tournament Prize Due', amount: 75,
-      lines: [{ label: 'Finish', value: '4th' }, { label: 'Status', value: 'Present at cage' }],
-    }),
+    ...[false, true].flatMap((isReprint) => queue('payout', buildTournamentPaidReceipt({
+      ...identity,
+      payment: {
+        tournament_name: player.tournament_name, player_name: player.player_name, amount: 75, position: 4,
+        transaction_id: 'SAMPLE-PAYMENT', payment_method: 'cash', paid_at: timestamp,
+      },
+      reprint: isReprint,
+    })).map((receipt) => ({ ...receipt, isReprint }))),
+    ...queue('payout', buildTournamentPayoutDueReceipt({
+      ...identity, tournamentName: player.tournament_name, playerName: player.player_name,
+      position: 4, amount: 75, recordedAt: timestamp, reference: 'SAMPLE-CAGE-REFERENCE',
+    })),
     ...queue('seat_change', { from_table: 4, from_seat: 6, to_table: 12, to_seat: 3, chips: 25000 }, { copies: ["Player's Copy"] }),
     ...queue('table_break', { from_table: 4, from_seat: 6, to_table: 12, to_seat: 3, chips: 25000 }),
     ...queue('custom', { receipt_kind: 'cash_seat', game_type: 'NLH', stakes: '$1/$2', buyin_amount: 100 }),
@@ -56,15 +67,19 @@ export function buildCompleteReceiptSamples({ venueName, venueLogoUrl, timestamp
       ...identity, member_name: player.player_name, amount: 25, new_balance: 12,
       voucher_code: 'SAMPLE', redemption_label: 'Table Time', time_minutes_added: 60, created_at: timestamp,
     }).thermalReceipts,
-    ...[
-      'TIME BILLING PAYMENT RECEIPT', 'TIME BILLING SESSION SUMMARY',
-      'PROMOTION PAYOUT SLIP', 'HIGH HAND PAYOUT SLIP', 'JACKPOT PAYOUT SLIP', 'DRAWING PAYOUT SLIP',
-      'CHIP FILL RUNNER SLIP', 'CHIP CREDIT RUNNER SLIP',
-    ].map((title) => ({
-      title,
-      lines: [{ label: 'Player', value: player.player_name }, { label: 'Station', value: 'Sample Station' }],
-      total: '$25.00',
+    ...['time_payment', 'session_summary'].map((type) => buildTimeBillingThermalPayload({
+      ...identity, receipt: { ...player, type, staff_name: 'Sample Staff' },
+      durationText: '1h 15m', rate: 20, amount: 25, methodLabel: 'Cash',
     })),
+    ...['Promotion Payout Slip', 'High Hand Payout Slip', 'Jackpot Payout Slip', 'Drawing Payout Slip'].flatMap((title) =>
+      buildPromoPayoutSlip({
+        ...identity, title, playerName: player.player_name, amount: 25, tableNumber: 12,
+        promotionName: 'Sample Promotion', referenceId: 'SAMPLE-PROMO', paidAt: timestamp,
+      }).thermalReceipts
+    ),
+    ...['Table Fill', 'Table Credit', 'Chip Runner'].map((type) => buildFillReceiptConfig({
+      ...player, ticket_number: 'SAMPLE-RUNNER', amount: 150, requested_by: 'Sample Staff', updated_at: timestamp,
+    }, venueName, type, 'Requested')),
     ...queue('custom', { receipt_kind: 'comp_voucher', voucher_code: 'SAMPLE', amount: 25, new_balance: 12, member_name: player.player_name }),
     ...queue('payout', { receipt_kind: 'tournament_results', results: [{ position: 1, player_name: player.player_name, amount: 200 }], total_paid: 200 }),
     ...queue('payout', { receipt_kind: 'reconciliation', counts: { entries: 12 }, balanced: true }),
@@ -78,6 +93,6 @@ export function buildCompleteReceiptSamples({ venueName, venueLogoUrl, timestamp
     venueName,
     venueLogoUrl,
     subtitle: `SAMPLE ${String(index + 1).padStart(2, '0')}/${samples.length}`,
-    footer: [...(Array.isArray(receipt.footer) ? receipt.footer : []), sampleNotice],
+    footer: [...(Array.isArray(receipt.footer) ? receipt.footer : receipt.footer ? [receipt.footer] : []), sampleNotice],
   }));
 }

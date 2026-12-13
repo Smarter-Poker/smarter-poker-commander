@@ -1409,16 +1409,16 @@ export default function TDPlayers() {
                       onClick={() => performQuickReentry(selectedPlayer)} />
                     <ActionBtn icon={UserPlus} label="Re-Enter With Payment Options" color="#F2F7FF"
                       onClick={() => navigateTo(`/register?reentry=${selectedPlayer.entry_id}`)} />
-                    {Number(selectedPlayer.payout_amount) > 0 && !selectedPlayer.metadata?.won_seat &&
-                      !selectedPlayer.paid_at && selectedPlayer.payout_status !== 'paid' && (
-                        <ActionBtn icon={Printer} label="Queue Payout Due Slip" color="#F2F7FF"
-                          loading={actionLoading === 'payout-slip'}
-                          onClick={() => performQueuePayoutReceipt(selectedPlayer)} />
-                    )}
                     <ActionBtn icon={Undo2} label="Undo Elimination" color="#F2F7FF"
                       loading={actionLoading === 'restore'}
                       onClick={() => performRestore(selectedPlayer)} />
                   </>
+                )}
+                {['eliminated', 'winner'].includes(selectedPlayer.status) && Number(selectedPlayer.payout_amount) > 0 && !selectedPlayer.metadata?.won_seat &&
+                  !selectedPlayer.paid_at && selectedPlayer.payout_status !== 'paid' && (
+                    <ActionBtn icon={Printer} label="Queue Payout Due Slip" color="#F2F7FF"
+                      loading={actionLoading === 'payout-slip'}
+                      onClick={() => performQueuePayoutReceipt(selectedPlayer)} />
                 )}
                 {/* Registered but unseated. The bulk seat draw and the late-reg
                     auto-claim both pick the chair at random, so this is the only

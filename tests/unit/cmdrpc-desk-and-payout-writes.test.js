@@ -386,6 +386,23 @@ describe('a bust records its payout under the same lock', () => {
     expect(harness.db.tables.commander_print_jobs).toHaveLength(2);
   });
 
+  it('closes an uncertain due-slip review as void only after the payout changes', async () => {
+    const { body } = await bust('e-2');
+    const job = harness.db.tables.commander_print_jobs.find(row => row.id === body.data.payout_receipt.id);
+    const request = async (body) => call(printJob, {
+      method: 'POST', query: { id: job.id }, headers: await staffHeader(FLOOR), body,
+    });
+    expect((await request({ action: 'claim' })).statusCode).toBe(200);
+    const claimed_at = job.claimed_at;
+    expect((await request({ action: 'review', claimed_at, copy_count: 1, sent: 0, uncertain: true })).statusCode).toBe(200);
+    expect((await request({ action: 'void_stale_payout', claimed_at })).statusCode).toBe(409);
+    Object.assign(entry('e-2'), { status: 'active', eliminated_at: null, finish_position: null, payout_amount: null });
+    expect((await request({ action: 'void_stale_payout', claimed_at: '2026-12-12T12:00:00Z' })).statusCode).toBe(409);
+    expect((await request({ action: 'void_stale_payout', claimed_at })).statusCode).toBe(200);
+    expect(job.status).toBe('voided');
+    expect(job.printed_at).toBeFalsy();
+  });
+
   it('checks the live ledger before claiming even if the payout status update was interrupted', async () => {
     const res = await bust('e-2');
     const { payout_receipt } = res.body.data;

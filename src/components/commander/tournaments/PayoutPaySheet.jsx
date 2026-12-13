@@ -16,6 +16,7 @@
  *
  * UI: dark theme, Inter, 44px+ targets, mobile first at 375px.
  */
+import { buildTournamentPaidReceipt } from '../../../lib/commander/tournamentPayoutReceipts';
 import useClubBranding from '../../../lib/commander/useClubBranding';
 import { useState, useEffect } from 'react';
 import { Loader2, X, DollarSign, AlertTriangle, Undo2, CheckCircle2 } from 'lucide-react';
@@ -90,23 +91,11 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
   const isPaid = !!row.paid;
 
   const printPaidReceipt = async (payment, { reprint = false, staffName, receiptNote } = {}) => {
-    const payoutReceipt = {
-      venue_name: receiptClubName,
-      venue_logo_url: receiptClubLogo,
-      tournament_name: payment.tournament_name || row.tournament_name || 'Tournament',
-      action_type: 'Tournament Payout',
-      player_name: payment.player_name || row.player_name || 'Player',
-      amount: payment.amount,
-      timestamp: payment.paid_at,
-      isReprint: reprint,
-      lines: [
-        ...(payment.position || row.position ? [{ label: 'Finish', value: `#${payment.position || row.position}` }] : []),
-        ...(payment.payment_method ? [{ label: 'Method', value: String(payment.payment_method).toUpperCase() }] : []),
-        ...(payment.transaction_id ? [{ label: 'Receipt #', value: payment.transaction_id }] : []),
-        ...(receiptNote ? [{ label: 'Note', value: receiptNote }] : []),
-        ...(staffName ? [{ label: 'Paid By', value: staffName }] : []),
-      ],
-    };
+    const payoutReceipt = buildTournamentPaidReceipt({
+      venueName: receiptClubName, venueLogoUrl: receiptClubLogo, payment,
+      fallbackTournamentName: row.tournament_name, fallbackPlayerName: row.player_name,
+      fallbackPosition: row.position, reprint, staffName, receiptNote,
+    });
     const title = reprint ? 'Tournament Payout Reprint' : 'Tournament Payout Receipt';
     const html = buildActionReceiptsHtml([payoutReceipt], { title });
     const thermalReceipts = buildThermalReceiptsForJob({

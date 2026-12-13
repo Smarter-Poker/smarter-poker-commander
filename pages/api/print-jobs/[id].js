@@ -100,7 +100,7 @@ export default async function handler(req, res) {
     }
 
     const action = req.body?.action;
-    const VALID = ['claim', 'printed', 'void', 'review', 'recover_copy', 'requeue', 'reprint'];
+    const VALID = ['claim', 'printed', 'void', 'void_stale_payout', 'review', 'recover_copy', 'requeue', 'reprint'];
     if (!VALID.includes(action)) {
       return res.status(400).json({
         success: false,
@@ -204,6 +204,13 @@ export default async function handler(req, res) {
       return res.status(409).json({ success: false, error: 'Check The Current Print Claim And Review Any Missing Copies.' });
     }
 
+    if (action === 'void_stale_payout' && (
+      !review || !claimMatches || !job.payload?.tournament_bust_payout ||
+      await canPrintRecordedBustPayout(getSupabase(), job)
+    )) {
+      return res.status(409).json({ success: false, error: 'This Payout Due Slip Is Still Current Or Its Review Has Changed.' });
+    }
+
     if (action === 'reprint') {
       if (!['printed', 'voided'].includes(job.status)) {
         return res.status(409).json({ success: false, error: 'Resolve The Original Print Job Before Reprinting.' });
@@ -262,6 +269,9 @@ export default async function handler(req, res) {
     } else if (action === 'printed') {
       updates = { status: 'printed', printed_at: new Date().toISOString(), printed_by: staff.id || null };
       expectedStatuses = ['queued', 'printing'];
+    } else if (action === 'void_stale_payout') {
+      updates = { status: 'voided', error: 'This Payout Due Slip Is No Longer Current.' };
+      expectedStatuses = ['printing'];
     } else if (action === 'void') {
       updates = { status: 'voided' };
       expectedStatuses = ['queued', 'printing'];

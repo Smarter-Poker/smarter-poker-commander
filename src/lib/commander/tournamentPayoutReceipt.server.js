@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
+import { buildTournamentPayoutDueReceipt } from './tournamentPayoutReceipts';
 
 const BUST_PAYOUT_SOURCE = 'tournament_bust_payout';
-const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+
 
 function payoutEvidence(entry) {
   if (!entry || !['eliminated', 'winner'].includes(entry.status) || entry.metadata?.won_seat) return null;
@@ -27,22 +28,11 @@ export async function enqueueRecordedBustPayout(supabase, { tournament, entry, s
       .update(JSON.stringify([BUST_PAYOUT_SOURCE, tournament.id, evidence])).digest('hex');
     const id = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
     const name = entry.profiles?.display_name || entry.player_name || 'Player';
-    const receipt = {
-      receipt_kind: 'cashier_receipt',
-      venue_name: venue?.name,
-      venue_logo_url: settings?.club_logo_url,
-      title: 'TOURNAMENT PAYOUT DUE',
-      copyLabel: 'CUSTOMER COPY',
-      lines: [
-        { label: 'Tournament', value: tournament.name || 'Tournament' },
-        { label: 'Player', value: name },
-        { label: 'Finish', value: `#${evidence.position}` },
-        { label: 'Payout Due', value: currency.format(evidence.amount) },
-        { label: 'Recorded', value: new Date(evidence.generation).toISOString() },
-        { label: 'Reference', value: id },
-      ],
-      footer: ['PAYOUT DUE AT CAGE', 'Cage Must Verify The Current Payout Record Before Payment.'],
-    };
+    const receipt = buildTournamentPayoutDueReceipt({
+      venueName: venue?.name, venueLogoUrl: settings?.club_logo_url,
+      tournamentName: tournament.name, playerName: name,
+      position: evidence.position, amount: evidence.amount, recordedAt: evidence.generation, reference: id,
+    });
     const row = {
       id,
       venue_id: tournament.venue_id,

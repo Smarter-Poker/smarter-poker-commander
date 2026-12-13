@@ -843,7 +843,7 @@ export default function PrintStation() {
     const prepared = firstKind === PREPARED_PRINT_COPY;
     const effectiveReprint = isReprint || job?.source === 'reprint';
     const payoutDue = Boolean(job.payload?.tournament_bust_payout);
-    const role = payoutDue ? 'tournament' : getPrintJobRole(job);
+    const role = getPrintJobRole(job);
     const receiptKind = firstKind === 'cashier_receipt'
       ? 'cashier'
       : (job?.job_type === 'buyin' ? 'buyin' : firstKind);
@@ -1030,7 +1030,7 @@ export default function PrintStation() {
       }
       const result = await act(job.id, action, { claimed_at: job.claimed_at ?? null });
       if (result.ok) {
-        if (action === 'printed' || action === 'void') {
+        if (['printed', 'void', 'void_stale_payout'].includes(action)) {
           setReviewJob((previous) => previous?.id === job.id ? null : previous);
           setOpenReviews((previous) => previous.filter((item) => item.id !== job.id));
         }
@@ -1047,6 +1047,7 @@ export default function PrintStation() {
         const msg = {
           printed: 'Marked As Printed.',
           void: 'Job Voided.',
+          void_stale_payout: 'Outdated Payout Slip Closed.',
           reprint: 'Reprint Queued.',
           requeue: 'Job Put Back In The Queue.',
         }[action] || 'Done.';
@@ -1703,6 +1704,11 @@ export default function PrintStation() {
               {reviewComplete && (
                 <SatinButton type="button" variant="primary" onClick={() => runAction(reviewJob, 'printed')}>
                   Mark Printed
+                </SatinButton>
+              )}
+              {reviewJob.payload?.tournament_bust_payout && (
+                <SatinButton type="button" variant="secondary" onClick={() => runAction(reviewJob, 'void_stale_payout')}>
+                  Close If Payout Changed
                 </SatinButton>
               )}
               <SatinButton variant="ghost" onClick={() => setReviewJob(null)}>Close</SatinButton>

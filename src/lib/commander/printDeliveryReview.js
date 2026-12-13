@@ -3,6 +3,7 @@ export const PREPARED_PRINT_COPY = 'prepared_print_copy';
 
 export function getPrintJobRole(job) {
   const kind = job?.payload?.receipts?.[0]?.receipt_kind;
+  if (job?.payload?.tournament_bust_payout) return 'tournament';
   if (kind === PREPARED_PRINT_COPY) return job.payload.print_role;
   if (job?.job_type === 'buyin') return 'tournament';
   if (kind === 'cashier_receipt' || kind === 'w2g') return 'cage';
