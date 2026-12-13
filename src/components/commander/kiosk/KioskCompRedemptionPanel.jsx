@@ -15,13 +15,6 @@ import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, asNumber } from '../../../lib/commander/apiShape';
 import { cashTimeMinutes } from '../../../lib/commander/compRules';
 import { parseCardPayload } from '../../../lib/commander/nfcReader';
-import {
-  autoPrintReceipt,
-  buildReceiptVerificationHtmlBlock,
-  resolveReceiptVerificationUrl,
-  receiptLogoHtml,
-} from '../../../lib/commander/receiptTemplates';
-import { isSilentAutoPrintEnabled } from '../../../lib/commander/escposPrinter';
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
 import styles from './KioskCompRedemptionPanel.module.css';
 
@@ -71,6 +64,7 @@ export default function KioskCompRedemptionPanel({
   onStartCamera, cameraActive, cameraError, videoRef, onStopCamera,
 }) {
   const [scanInput, setScanInput] = useState('');
+  const [verifiedScanCode, setVerifiedScanCode] = useState('');
   const [lookingUp, setLookingUp] = useState(false);
   const [member, setMember] = useState(null);
   const [menu, setMenu] = useState(DEFAULT_MENU);
@@ -135,6 +129,7 @@ export default function KioskCompRedemptionPanel({
         return;
       }
       setMember(found);
+      setVerifiedScanCode(raw);
       setSelectedCategory(null);
       setAmountInput('');
       setIntentKey('');
@@ -188,7 +183,9 @@ export default function KioskCompRedemptionPanel({
     try {
       const stableKey = intentKey || makeIntentKey(member.id, selectedCategory, parsedAmount);
       if (!intentKey) setIntentKey(stableKey);
+      const { isSilentAutoPrintEnabled } = await import('../../../lib/commander/escposPrinter');
       const localSilentPrint = isSilentAutoPrintEnabled();
+      const scannedQr = verifiedScanCode || member.qr_code || scanInput.trim() || '';
 
       const res = await commanderFetch('/api/commander/comps/kiosk-redeem', {
         method: 'POST',
@@ -196,6 +193,7 @@ export default function KioskCompRedemptionPanel({
         body: JSON.stringify({
           venue_id: venueId,
           member_id: member.id,
+          ...(scannedQr ? { qr_code: scannedQr } : {}),
           amount: parsedAmount,
           redemption_type: selectedCategory,
           idempotency_key: stableKey,
@@ -225,6 +223,12 @@ export default function KioskCompRedemptionPanel({
       ? targetReceipt
       : receipt;
     if (!r || typeof window === 'undefined') return;
+    const {
+      autoPrintReceipt,
+      buildReceiptVerificationHtmlBlock,
+      resolveReceiptVerificationUrl,
+      receiptLogoHtml,
+    } = await import('../../../lib/commander/receiptTemplates');
     const titleVenue = escapeHtml(venueName || 'Club Commander Poker Room');
     const safeCode = escapeHtml(r.voucher_code || '');
     const safeName = escapeHtml(r.member_name || 'Member');
@@ -360,7 +364,7 @@ export default function KioskCompRedemptionPanel({
       {member ? (
         <div className={styles.identification}>
           <SatinButton variant="secondary" disabled={submitting} onClick={() => {
-            setMember(null); setSelectedCategory(null); setAmountInput(''); setScanInput(''); setIntentKey(''); setError('');
+            setMember(null); setVerifiedScanCode(''); setSelectedCategory(null); setAmountInput(''); setScanInput(''); setIntentKey(''); setError('');
           }}>Switch Card</SatinButton>
           <div className={styles.member}><strong>{member.first_name} {member.last_name}</strong>
             {member.member_number && <span>Member #{member.member_number}</span>}

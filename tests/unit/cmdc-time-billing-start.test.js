@@ -187,7 +187,8 @@ it('seats, charges card time, moves, ends and retries one member session without
   expect(card.time_balance_minutes).toBe(240);
   expect((await addTime(CASHIER,id,{minutes:30})).statusCode).toBe(200);
   expect(card.time_balance_minutes).toBe(210);
-  const moved = await call(sessionAction,{method:'POST',headers,body:{venue_id:12,table_number:4,seat_number:5,action:'move',target_table:5,target_seat:3}});
+  const tableStaffHeaders = await staffHeader(DUAL);
+  const moved = await call(sessionAction,{method:'POST',headers:tableStaffHeaders,body:{venue_id:12,table_number:4,seat_number:5,action:'move',target_table:5,target_seat:3}});
   expect(moved.statusCode).toBe(200);
   expect(rows()[0]).toMatchObject({id, member_id:card.id,table_number:5,seat_number:3});
   const finish = () => call(unseat,{method:'POST',headers,body:{venue_id:12,session_id:id}});
