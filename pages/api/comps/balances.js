@@ -22,6 +22,45 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { membershipAfterCompVoid, membershipCompDays, membershipCompNotes } from '../../../src/lib/commander/compRules';
 import { canDo, denyUnless } from '../../../src/lib/commander/promotionRoles';
 import { readAllPages } from '../../../src/lib/commander/pagedRead';
+import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
+
+async function resolveCompAwardLogId(supabase, compResult, idempotencyKey) {
+  const direct = compResult?.transaction?.id || compResult?.log?.id || compResult?.log_id || compResult?.id || null;
+  if (direct) return direct;
+  if (idempotencyKey) {
+    try {
+      const { data, error: logErr } = await supabase
+        .from('commander_member_comp_log')
+        .select('id')
+        .eq('idempotency_key', idempotencyKey)
+        .maybeSingle();
+      if (logErr) {
+        console.warn('[comps/balances] comp log lookup for receipt verification failed:', logErr.message || logErr);
+      }
+      if (data?.id) return data.id;
+    } catch (err) {
+      console.warn('[comps/balances] comp log lookup threw:', err?.message || err);
+    }
+  }
+  return null;
+}
+
+function buildCompReceiptVerification(logId, venueId, amount) {
+  if (!logId) return {};
+  const signed = createSignedReceiptVerification({
+    k: 'comp',
+    id: logId,
+    v: venueId,
+    amount: Math.max(0, Number(amount) || 0),
+  });
+  if (!signed) return { comp_log_id: logId };
+  return {
+    comp_log_id: logId,
+    verification_token: signed.token,
+    verification_url: signed.url,
+    verification_qr_data_url: signed.verification_qr_data_url,
+  };
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -373,6 +412,9 @@ async function awardComp(req, res, terminalStaff) {
         if (updateErr) throw updateErr;
       }
 
+      const logId = await resolveCompAwardLogId(getSupabase(), compResult, idempotencyKey);
+      const receiptVerify = buildCompReceiptVerification(logId, member.venue_id, compCost);
+
       return res.json({
         success: true,
         data: {
@@ -383,6 +425,7 @@ async function awardComp(req, res, terminalStaff) {
           new_balance: compResult?.member?.comp_balance ?? (member.comp_balance || 0),
           authorized_by: authorizerDisplayName,
           replayed: isReplayed,
+          ...receiptVerify,
         },
       });
     }
@@ -426,6 +469,9 @@ async function awardComp(req, res, terminalStaff) {
 
       if (updateErr) throw updateErr;
 
+      const logId = await resolveCompAwardLogId(getSupabase(), compResult, idempotencyKey);
+      const receiptVerify = buildCompReceiptVerification(logId, member.venue_id, dollarValue);
+
       return res.json({
         success: true,
         data: {
@@ -436,6 +482,7 @@ async function awardComp(req, res, terminalStaff) {
           new_time_balance: compResult?.member?.time_balance_minutes ?? ((member.time_balance_minutes || 0) + parsedTimeMinutes),
           authorized_by: authorizerDisplayName,
           replayed: compResult?.replayed === true,
+          ...receiptVerify,
         },
       });
     }
@@ -472,6 +519,9 @@ async function awardComp(req, res, terminalStaff) {
       throw updateErr;
     }
 
+    const logId = await resolveCompAwardLogId(getSupabase(), compResult, idempotencyKey);
+    const receiptVerify = buildCompReceiptVerification(logId, member.venue_id, parsedAmount);
+
     return res.json({
       success: true,
       data: {
@@ -480,6 +530,7 @@ async function awardComp(req, res, terminalStaff) {
         new_balance: compResult?.member?.comp_balance ?? null,
         authorized_by: authorizerDisplayName,
         replayed: compResult?.replayed === true,
+        ...receiptVerify,
       },
     });
   } catch (error) {

@@ -50,8 +50,11 @@ function formatStatus(status) {
     redeem: 'Redeemed',
     award: 'Issued',
     void: 'Voided',
+    voided: 'Voided',
     rejected: 'Rejected',
     cancelled: 'Cancelled',
+    expired: 'Expired',
+    denied: 'Denied',
     not_found: 'Record Not Found',
   };
   return map[clean] || clean.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());

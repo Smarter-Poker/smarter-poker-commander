@@ -30,7 +30,7 @@ export default function CompsModals({ ctx }) {
   return (
     <>
       {successOverlay && (
-        <div role="status" className="fixed inset-0 z-[100020] flex items-center justify-center bg-black/80">
+        <div role="status" data-dark-surface="" className="fixed inset-0 z-[100020] flex items-center justify-center bg-black/80">
           <div className="text-center px-6">
             <div className="w-24 h-24 rounded-full bg-[#1054AE]/20 flex items-center justify-center mx-auto mb-5">
               <Check className="w-14 h-14 text-[#F2F7FF]" />
