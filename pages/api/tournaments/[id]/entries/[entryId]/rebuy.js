@@ -5,12 +5,14 @@
  * Increments rebuy_count, adds chips, validates rebuy eligibility
  */
 import { createClient } from '../../../../../../src/lib/supabaseServerClient';
-import { guardWriteStaff, guardStaff } from '../../../../../../src/lib/commander/auth';
+import { guardStaff } from '../../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
 import { refuseIfDayClosed } from '../../../../../../src/lib/commander/closedDayGuard';
 import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
+import { parseBlindStructure, displayPlayLevelNumber } from '../../../../../../src/lib/parseBlindStructure';
+import { broadcastTableSync } from '../../../../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -64,7 +66,7 @@ export default async function handler(req, res) {
       // columns - use rebuy_amount/rebuy_end_level; clock state lives in settings.
       const { data: tournament, error: tournamentErr } = await getSupabase()
         .from('commander_tournaments')
-        .select('id, venue_id, status, allows_rebuys, rebuy_amount, rebuy_chips, rebuy_end_level, max_rebuys, current_level, starting_chips')
+        .select('id, venue_id, status, allows_rebuys, rebuy_amount, rebuy_chips, rebuy_end_level, max_rebuys, current_level, blind_structure, starting_chips')
         .eq('id', tournamentId)
         .maybeSingle();
       if (tournamentErr) {
@@ -92,25 +94,26 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: { code: 'REBUYS_NOT_ALLOWED', message: 'Rebuys Not Allowed In This Tournament' } });
       }
 
-      // REBUY WINDOW
-      // 2026-07-25 audit fix: current_level is 0-indexed; the rebuy period runs
-      // while (current_level + 1) <= rebuy_end_level when a cutoff is set. Same
-      // convention register.js uses for late registration
-      // ((current_level + 1) > late_registration_levels closes it).
-      //
-      // 2026-08-20: the guard tested `tournament.rebuy_end_level &&`, which
-      // treats 0 as "no cutoff configured". A tournament set to end rebuys at
-      // level 0 means there is no rebuy period at all, and that configuration
-      // was silently ignored, leaving rebuys open for the whole event. Test for
-      // null explicitly. A NULL rebuy_end_level still means UNLIMITED and must
-      // never block.
-      const currentLevel = tournament.current_level || 0;
-      if (tournament.rebuy_end_level != null && (currentLevel + 1) > tournament.rebuy_end_level) {
+      // REBUY WINDOW (break-aware play-level comparison)
+      // current_level is a 0-indexed row index into blind_structure (which
+      // interleaves is_break rows). rebuy_end_level is a 1-indexed playing
+      // level number, so compare against displayPlayLevelNumber (skipping
+      // breaks, falling back gracefully to current_level + 1 when no structure
+      // is stored or when the clock advances past the final defined row).
+      // Test for null explicitly: rebuy_end_level === 0 means no rebuy window;
+      // NULL means unlimited.
+      const currentLevel = Number(tournament.current_level) || 0;
+      const blindRows = parseBlindStructure(tournament.blind_structure);
+      const currentPlayLevel =
+        blindRows.length > 0 && currentLevel >= blindRows.length
+          ? displayPlayLevelNumber(blindRows, blindRows.length - 1) + (currentLevel - (blindRows.length - 1))
+          : displayPlayLevelNumber(tournament.blind_structure, currentLevel);
+      if (tournament.rebuy_end_level != null && currentPlayLevel > Number(tournament.rebuy_end_level)) {
         return res.status(400).json({
           success: false,
           error: {
             code: 'REBUY_WINDOW_CLOSED',
-            message: `Rebuys Closed. The Rebuy Period Ended After Level ${tournament.rebuy_end_level} And The Clock Is On Level ${currentLevel + 1}.`
+            message: `Rebuys Closed. The Rebuy Period Ended After Level ${tournament.rebuy_end_level} And The Clock Is On Level ${currentPlayLevel}.`
           }
         });
       }
@@ -205,6 +208,15 @@ export default async function handler(req, res) {
       const updatedEntry = result?.entry || {};
       const newRebuyCount = updatedEntry.rebuy_count ?? ((entry.rebuy_count || 0) + 1);
       const newChips = updatedEntry.current_chips ?? ((entry.current_chips || 0) + rebuyChips);
+
+      if (result?.replayed !== true) {
+        broadcastTableSync({
+          venueId: tournament.venue_id,
+          tournamentId,
+          tableNumber: updatedEntry.table_number ?? entry.table_number ?? null,
+          reason: 'tournament_rebuy',
+        });
+      }
 
       // Response shape unchanged.
       return res.status(200).json({
