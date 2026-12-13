@@ -18,7 +18,7 @@ function seed({timed=true,race=false}={}) {
  const release=vi.fn(a=>{
   if(race) Object.assign(db.tables.commander_table_seats[0],replacement);
   const physical=db.tables.commander_table_seats[0];
-  const matches=['member_id','player_name','seated_at'].every(k=>physical[k]===a.p_expected[k]);
+  const matches=['member_id','player_name','seated_at'].every(k=>physical[k]===a.p_expected[k]) && !db.tables.commander_table_sessions.some(s=>['active','paused','meal_break'].includes(s.status));
   if(matches)Object.assign(physical,{status:'empty',vacancy_key:a.p_vacancy});
   return {data:{released:matches,reason:matches?'released':'occupancy_changed'},error:null};
  });
@@ -80,16 +80,53 @@ describe('real dealer APIs keep the pre-billing occupancy identity',()=>{
   expect(events).toEqual(['floor-push','refund','sms','delivery-push']);
   expect(mocks.push.mock.calls[1]).toEqual([7,['waitlist']]);
  });
+ for (const timedReplacement of [false,true]) it(`delayed coordinate removal cannot release or bill a replacement (timed=${timedReplacement})`,async()=>{
+  const {db,release,claim}=seed({timed:false});
+  const request={method:'POST',body:{venue_id:7,table_number:1,seat_number:2,expected_occupancy:{member_id:old.member_id,player_name:old.player_name,seated_at:old.seated_at}}};
+  expect((await call(unseat,request)).statusCode).toBe(200);
+  Object.assign(db.tables.commander_table_seats[0],replacement);
+  if(timedReplacement) db.tables.commander_table_sessions.push({id:'replacement-session',venue_id:7,table_number:1,seat_number:2,status:'active',member_id:'member-b',player_name:'Replacement'});
+  const replay=await call(unseat,request);
+  expect(replay.statusCode).toBe(409);
+  expect(db.tables.commander_table_seats[0]).toEqual({...replacement,vacancy_key:db.tables.commander_table_seats[0].vacancy_key});
+  if(timedReplacement)expect(db.tables.commander_table_sessions[0].status).toBe('active');
+  expect(release).toHaveBeenCalledTimes(1);expect(claim).toHaveBeenCalledTimes(1);
+ });
+ it('a missing real session cannot fall back to the newly occupied coordinate',async()=>{
+  const {release}=seed({timed:false});
+  const res=await call(unseat,{method:'POST',body:{session_id:'missing-session',venue_id:7,table_number:1,seat_number:2}});
+  expect(res.statusCode).toBe(404);expect(release).not.toHaveBeenCalled();
+ });
+ it('same player reseated at a later instant cannot be removed by the old request',async()=>{
+  const {db,release}=seed({timed:false});db.tables.commander_table_seats[0].seated_at=replacement.seated_at;
+  const res=await call(unseat,{method:'POST',body:{venue_id:7,table_number:1,seat_number:2,expected_occupancy:old}});
+  expect(res.statusCode).toBe(409);expect(release).not.toHaveBeenCalled();
+ });
+ it('does not round away a changed occupancy timestamp within the same millisecond',async()=>{
+  const {db,release}=seed({timed:false});db.tables.commander_table_seats[0].seated_at='2026-12-13T02:00:00.000002Z';
+  const res=await call(unseat,{method:'POST',body:{venue_id:7,table_number:1,seat_number:2,expected_occupancy:{...old,seated_at:'2026-12-13T02:00:00.000001Z'}}});
+  expect(res.statusCode).toBe(409);expect(release).not.toHaveBeenCalled();
+ });
+ it('a supplied untimed snapshot cannot discover and bill a current timed session',async()=>{
+  const {db,release,claim}=seed();
+  const res=await call(unseat,{method:'POST',body:{venue_id:7,table_number:1,seat_number:2,expected_occupancy:old}});
+  expect(res.statusCode).toBe(409);expect(db.tables.commander_table_sessions[0].status).toBe('active');expect(db.tables.commander_table_seats[0]).toEqual(old);expect(release).toHaveBeenCalledTimes(1);expect(claim).not.toHaveBeenCalled();
+ });
+ it('coordinate-only legacy requests cannot discover and bill a current session',async()=>{
+  const {db,release}=seed();
+  const res=await call(unseat,{method:'POST',body:{venue_id:7,table_number:1,seat_number:2}});
+  expect(res.statusCode).toBe(409);expect(db.tables.commander_table_sessions[0].status).toBe('active');expect(release).not.toHaveBeenCalled();
+ });
  it('untimed success exposes the actual release and notification outcome',async()=>{
   seed({timed:false});
-  const res=await call(unseat,{method:'POST',body:{venue_id:7,table_number:1,seat_number:2}});
+  const res=await call(unseat,{method:'POST',body:{venue_id:7,table_number:1,seat_number:2,expected_occupancy:old}});
   expect(res.statusCode).toBe(200);
   expect(res.body.data.seat_release).toMatchObject({released:true,seat_call:{reason:'no_waiting_player',sms_status:'not_called'}});
  });
- it('untimed removal also carries member/name identity when its timestamp is null',async()=>{
+ it('untimed removal refuses a missing occupancy generation without releasing anyone',async()=>{
   const {db,release,claim}=seed({timed:false,race:true});db.tables.commander_table_seats[0].seated_at=null;
   const res=await call(unseat,{method:'POST',body:{venue_id:7,table_number:1,seat_number:2}});
-  expect(res.statusCode).toBe(409);expect(release.mock.calls[0][0].p_expected).toEqual({member_id:'member-a',player_name:'Original',seated_at:null,sms_ready:true});
-  expect(db.tables.commander_table_seats[0].player_name).toBe('Replacement');expect(claim).not.toHaveBeenCalled();
+  expect(res.statusCode).toBe(409);expect(release).not.toHaveBeenCalled();
+  expect(db.tables.commander_table_seats[0].player_name).toBe('Original');expect(claim).not.toHaveBeenCalled();
  });
 });

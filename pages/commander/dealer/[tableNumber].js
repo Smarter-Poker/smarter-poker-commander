@@ -1,3 +1,4 @@
+import { playerUnseatIdentity } from '../../../src/lib/commander/playerUnseatIdentity';
 /**
  * Dealer Tablet - Complete Table Management
  * /commander/dealer/[tableNumber]
@@ -1507,7 +1508,7 @@ export default function DealerTablet() {
         ? await dFetch('/api/commander/dealer/player-unseat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ table_number: untimed.table_number, seat_number: untimed.seat_number, venue_id: effectiveVenueId || undefined }),
+          body: JSON.stringify({ ...playerUnseatIdentity(untimed), table_number: untimed.table_number, seat_number: untimed.seat_number, venue_id: effectiveVenueId || undefined }),
         })
         : await dFetch(`/api/commander/dealer/sessions/${sessionId}/end`, {
           method: 'POST'
@@ -1866,6 +1867,7 @@ export default function DealerTablet() {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
+                  ...playerUnseatIdentity(player),
                   table_number: player.table_number || parseInt(tableNumber, 10),
                   seat_number: player.seat_number,
                   venue_id: effectiveVenueId || undefined,

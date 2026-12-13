@@ -349,7 +349,7 @@ function seedFullRoom(overrides = {}) {
     ],
     commander_table_seats: [
       { venue_id: VENUE_A, table_number: 1, seat_number: 1, status: 'occupied', player_name: 'Early Bird', member_id: null },
-      { venue_id: VENUE_A, table_number: 1, seat_number: 2, status: 'occupied', player_name: 'Desk Seated Sam', member_id: null },
+      { venue_id: VENUE_A, table_number: 1, seat_number: 2, status: 'occupied', player_name: 'Desk Seated Sam', member_id: null, seated_at: '2026-12-13T02:00:00Z' },
     ],
     commander_table_sessions: [
       {
@@ -965,7 +965,7 @@ describe('6. Financial, Unseat, Mode-Conflict, Hand-for-Hand & Concierge Hardeni
     const synthSeat = await call(playerUnseat, {
       method: 'POST',
       headers: dealerHeaders,
-      body: { session_id: 'seat-1-2' },
+      body: { session_id: 'seat-1-2', expected_occupancy: db.tables.commander_table_seats.find(s => s.table_number === 1 && s.seat_number === 2) },
     });
     expect(synthSeat.statusCode).toBe(200);
     expect(synthSeat.body.data.player_name).toBe('Desk Seated Sam');

@@ -1,3 +1,4 @@
+import { playerUnseatIdentity } from '../../src/lib/commander/playerUnseatIdentity';
 /**
  * Table Tablets - Dealer View Dashboard
  * /commander/table-tablets
@@ -837,6 +838,9 @@ export default function TableTabletsPage() {
                                 session_status: s.session_status || 'active',
                                 missed_blinds: s.missed_blinds || 0,
                                 session_id: s.session_id,
+                                started_at: s.started_at,
+                                unseat_occupancy: s.unseat_occupancy,
+                                is_untimed_seat: s.is_untimed_seat,
                                 member_number: s.member_number,
                                 status: 'occupied' }))
                         };
@@ -1829,7 +1833,7 @@ const res = await commanderFetch('/api/commander/dealer/session-action', {
 const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ table_number: tableNumber, seat_number: seatNumber, venue_id: venueId }) });
+                body: JSON.stringify({ ...playerUnseatIdentity(showPlayerMenu?.taken), table_number: tableNumber, seat_number: seatNumber, venue_id: venueId }) });
             const json = await parseApiResponse(res);
             if (json.success) {
                 setToast({ type: 'success', text: `${apiData(json).player_name} Removed · ${apiData(json).unused_minutes_returned}m Returned` });
