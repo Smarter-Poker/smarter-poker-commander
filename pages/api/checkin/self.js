@@ -22,6 +22,7 @@
  * (fn_rate_limit_hit), and that check fails CLOSED: if the limiter cannot be
  * read, the no-sign-in path is refused.
  */
+import { recordMemberVisit } from '../../../src/lib/commander/recordMemberVisit';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -341,32 +342,19 @@ export default async function handler(req, res) {
       member.membership_status === 'suspended' ||
       member.membership_status === 'self_excluded';
     if (!isRestricted && (!lastVisitMs || (Date.now() - lastVisitMs) > CHECKIN_DEDUP_MS)) {
-      const { error: visitError } = await getSupabase()
-        .from('commander_members')
-        .update({
-          last_visit: now,
-          total_visits: (member.total_visits || 0) + 1,
-          updated_at: now,
-        })
-        .eq('id', member.id);
-
-      if (visitError) {
-        console.error('[api/checkin/self] commander_members visit update failed', {
-          member_id: member.id, code: visitError.code,
-          message: visitError.message, details: visitError.details,
-        });
-        throw visitError;
-      }
-
-      try {
-        const { error: checkinLogErr } = await getSupabase().from('commander_checkins').insert({
-          member_id: member.id,
-          venue_id: member.venue_id,
-          checked_in_at: now,
-        });
-        if (checkinLogErr) console.warn('[api/checkin/self] check-in log warning:', checkinLogErr.message || checkinLogErr);
-      } catch (e) {
-        console.warn('[App] Handled promise rejection:', e?.message || e);
+      const recorded = await recordMemberVisit(getSupabase(), member, now, { selfCheckin: true });
+      if (recorded) {
+        member = recorded;
+        try {
+          const { error: checkinLogErr } = await getSupabase().from('commander_checkins').insert({
+            member_id: member.id,
+            venue_id: member.venue_id,
+            checked_in_at: now,
+          });
+          if (checkinLogErr) console.warn('[api/checkin/self] check-in log warning:', checkinLogErr.message || checkinLogErr);
+        } catch (e) {
+          console.warn('[App] Handled promise rejection:', e?.message || e);
+        }
       }
     }
 

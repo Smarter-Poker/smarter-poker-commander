@@ -52,6 +52,19 @@ export function useVenueDisplaySlides(venueId, deviceConfig = null) {
  * Full-screen or panel slide view for a single custom flyer/F&B/sponsor slide.
  */
 export default function TvSlideRotation({ slide, compact = false }) {
+  const slideId = slide?.id ? String(slide.id).trim() : '';
+
+  // Record a verified proof-of-play impression each time a slide renders on a TV.
+  useEffect(() => {
+    if (!slideId || typeof window === 'undefined') return;
+    try {
+      const bag = window.__commanderSlideImpressions && typeof window.__commanderSlideImpressions === 'object'
+        ? window.__commanderSlideImpressions
+        : (window.__commanderSlideImpressions = {});
+      bag[slideId] = (Number(bag[slideId]) || 0) + 1;
+    } catch { /* ignore */ }
+  }, [slideId]);
+
   if (!slide) return null;
   const Icon = CATEGORY_ICONS[slide.category] || Sparkles;
   const badgeText = slideCategoryLabel(slide.category);

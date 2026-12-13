@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { SatinButton } from './Satin';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
+import { identifyScannedMember, ID_LOOKUP_FAILED } from '../../../lib/commander/identifyScannedMember';
 import { commanderFetch, commanderFetchJSON } from '../../../lib/commander/commanderFetch';
 import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { canRoleAccessRoute } from '../../../lib/commander/roleAccess';
@@ -681,47 +682,26 @@ export default function CommanderPowerHost() {
         const record = parseAamva(parsed.raw);
         if (!active || !record?.ok || !record.fields) return false;
         const fields = record.fields;
-        const lookupTerm = String(fields.id_number || `${fields.first_name || ''} ${fields.last_name || ''}`).trim();
-        if (lookupTerm) {
-          const params = new URLSearchParams({ venue_id: String(venueId), search: lookupTerm, limit: '25' });
-          const res = await commanderFetch(`/api/commander/members?${params.toString()}`);
-          const json = await res.json().catch(() => null);
-          if (!active) return true;
-          if (res.ok && json?.success) {
-            const rows = asArray(apiData(json).members);
-            const normId = String(fields.id_number || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
-            const normFirst = String(fields.first_name || '').trim().toLowerCase();
-            const normLast = String(fields.last_name || '').trim().toLowerCase();
-            const match = rows.find((m) => {
-              const mId = String(m.id_number || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
-              if (normId && mId && mId === normId) return true;
-              return Boolean(
-                normFirst && normLast &&
-                String(m.first_name || '').trim().toLowerCase() === normFirst &&
-                String(m.last_name || '').trim().toLowerCase() === normLast &&
-                (!fields.date_of_birth || !m.date_of_birth || String(m.date_of_birth).slice(0, 10) === String(fields.date_of_birth).slice(0, 10))
-              );
-            });
-            if (match?.id) {
-              setPaletteOpen(false);
-              setShortcutsOpen(false);
-              setRulebookOpen(false);
-              const { fullName } = showMemberHud(match, 'Driver License Matched - Opening Profile');
-              recordScanTelemetry({
-                venueId,
-                eventType: 'id_scan',
-                message: `ID Scan Matched: ${fullName}`,
-                detail: routerRef.current.pathname,
-                memberId: match.id,
-                metadata: { kind: parsed.kind, source: 's740_wedge', avg_interkey_ms: parsed.stats?.avgInterKeyMs ?? null },
-              });
-              routerRef.current.push(`/commander/members/${encodeURIComponent(match.id)}`);
-              return true;
-            }
-          }
+        const match = await identifyScannedMember(venueId, fields);
+        if (!active) return true;
+        if (match) {
+          setPaletteOpen(false);
+          setShortcutsOpen(false);
+          setRulebookOpen(false);
+          const { fullName } = showMemberHud({ ...match, id_expiry: fields.id_expiry }, 'Driver License Matched - Opening Profile');
+          recordScanTelemetry({
+            venueId,
+            eventType: 'id_scan',
+            message: `ID Scan Matched: ${fullName}`,
+            detail: routerRef.current.pathname,
+            memberId: match.id,
+            metadata: { kind: parsed.kind, source: 's740_wedge', avg_interkey_ms: parsed.stats?.avgInterKeyMs ?? null },
+          });
+          routerRef.current.push(`/commander/members/${encodeURIComponent(match.id)}`);
+          return true;
         }
         // Walk-in player not in directory -> pre-fill Add Member modal
-        stashPendingAamvaMember(fields);
+        if (!stashPendingAamvaMember(fields, staff)) throw new Error(ID_LOOKUP_FAILED);
         playScanTone('success');
         const scannedName = `${fields.first_name || ''} ${fields.last_name || ''}`.trim() || 'New Player';
         setScanHud({
@@ -739,8 +719,12 @@ export default function CommanderPowerHost() {
         });
         routerRef.current.push('/commander/members?add_from_id=1');
         return true;
-      } catch {
-        return false;
+      } catch (err) {
+        if (active) {
+          playScanTone('error');
+          setScanHud({ tone: 'error', title: 'ID Lookup', subtitle: err?.message || ID_LOOKUP_FAILED, alerts: [] });
+        }
+        return true;
       }
     };
 
@@ -1042,7 +1026,7 @@ export default function CommanderPowerHost() {
       if (typeof window !== 'undefined') window.__commanderPowerHostActive = false;
       detach();
     };
-  }, [venueId]);
+  }, [venueId, staff]);
 
   useEffect(() => {
     if (!scanHud) return undefined;

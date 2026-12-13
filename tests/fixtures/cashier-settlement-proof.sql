@@ -347,3 +347,33 @@ DO $$ BEGIN
 EXCEPTION WHEN insufficient_privilege THEN NULL; END $$;
 
 RESET ROLE;
+
+-- The sales and voids above carry real settlement links. A separate namesake
+-- and a legacy name-only receipt must never be attributed to either profile.
+DO $$
+DECLARE
+  m uuid := '10000000-0000-4000-8000-000000000001';
+  namesake uuid := gen_random_uuid();
+  seat uuid := gen_random_uuid();
+  own_receipt uuid := gen_random_uuid();
+  unlinked uuid := gen_random_uuid();
+  seen uuid[];
+BEGIN
+  INSERT INTO commander_members (id, venue_id, member_number, first_name, last_name)
+    SELECT namesake, venue_id, 'NAMESAKE', first_name, last_name FROM commander_members WHERE id=m;
+  INSERT INTO commander_table_sessions VALUES (seat,1,namesake);
+  INSERT INTO commander_cash_transactions (id,venue_id,session_id,player_name,type,amount)
+    VALUES (own_receipt,1,seat,'Same Name','buy_in',5), (unlinked,1,NULL,'Same Name','buy_in',5);
+  SELECT array_agg(id) INTO seen FROM commander_member_cashier_history(1,m,500);
+  ASSERT cardinality(seen)>0 AND NOT (own_receipt=ANY(seen) OR unlinked=ANY(seen));
+  ASSERT EXISTS (SELECT FROM commander_cashier_memberships l WHERE l.member_id=m AND l.transaction_id=ANY(seen) AND l.void_transaction_id=ANY(seen));
+  ASSERT EXISTS (SELECT FROM commander_cash_transactions s JOIN commander_cash_transactions v
+    ON v.idempotency_key='cashier:1:void_audit_'||s.id AND v.type='void'
+    WHERE s.prepaid_void_receipt_id IS NOT NULL AND s.id=ANY(seen) AND v.id=ANY(seen));
+  ASSERT (SELECT array_agg(id) FROM commander_member_cashier_history(1,namesake,500))=ARRAY[own_receipt];
+  ASSERT NOT EXISTS (SELECT FROM commander_member_cashier_history(2,m,500));
+  ASSERT (SELECT count(*) FROM commander_member_cashier_history(1,m,1))=1;
+  ASSERT has_function_privilege('service_role','commander_member_cashier_history(bigint,uuid,integer)','EXECUTE');
+  ASSERT NOT has_function_privilege('anon','commander_member_cashier_history(bigint,uuid,integer)','EXECUTE');
+  ASSERT NOT has_function_privilege('authenticated','commander_member_cashier_history(bigint,uuid,integer)','EXECUTE');
+END $$;

@@ -68,6 +68,20 @@ export function normalizeImportDate(raw) {
   return { ok: false, value: null };
 }
 
+function normalizeMembershipExpiry(raw) {
+  // Commander exports timestamptz values; keep the precise end of the paid
+  // interval instead of converting it to a local date and losing the time.
+  const value = String(raw ?? '').trim();
+  if (/^\d{4}-\d{2}-\d{2}T/i.test(value)) {
+    const time = new Date(value);
+    if (!isDateKey(value.slice(0, 10)) || !/(Z|[+-]\d{2}:?\d{2})$/i.test(value) || !Number.isFinite(time.getTime())) {
+      return { ok: false, value: null };
+    }
+    return { ok: true, value: time.toISOString() };
+  }
+  return normalizeImportDate(raw);
+}
+
 function normalizeAddress(raw) {
   if (!raw) return {};
   if (typeof raw === 'object' && !Array.isArray(raw)) {
@@ -84,6 +98,21 @@ function normalizeAddress(raw) {
 
 function buildNameKey(first, last) {
   return `${String(first || '').trim().toLowerCase()}::${String(last || '').trim().toLowerCase()}`;
+}
+
+function indexIdentity(index, key, member) {
+  if (!key) return;
+  if (!index.has(key)) index.set(key, new Set());
+  index.get(key).add(member);
+}
+
+// Accept plain decimals and correctly grouped thousands. Reject malformed input
+// before stripping formatting so a typo cannot silently become a new balance.
+function importBalance(raw, currency) {
+  const text = String(raw).trim();
+  const value = currency ? text.replace(/^\$\s*/, '') : text;
+  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$|^\.\d+$/.test(value)) return NaN;
+  return Number(value.replace(/,/g, ''));
 }
 
 export default async function handler(req, res) {
@@ -136,8 +165,9 @@ export default async function handler(req, res) {
 
     // Fetch existing members for this venue once (eliminates N+1 queries)
     let existingRows;
+    let truncated;
     try {
-      ({ rows: existingRows } = await readAllPages(
+      ({ rows: existingRows, truncated } = await readAllPages(
         () => getSupabase()
           .from('commander_members')
           .select('id, first_name, last_name, email, member_number')
@@ -149,14 +179,16 @@ export default async function handler(req, res) {
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
 
+    if (truncated) return res.status(409).json({ success: false, error: 'Could Not Check The Entire Roster For Duplicates' });
+
     const byName = new Map();
     const byEmail = new Map();
     const byNumber = new Map();
     for (const ex of existingRows || []) {
       const nk = buildNameKey(ex.first_name, ex.last_name);
-      if (nk !== '::') byName.set(nk, ex);
-      if (ex.email) byEmail.set(String(ex.email).trim().toLowerCase(), ex);
-      if (ex.member_number) byNumber.set(String(ex.member_number).trim().toLowerCase(), ex);
+      if (nk !== '::') indexIdentity(byName, nk, ex);
+      if (ex.email) indexIdentity(byEmail, String(ex.email).trim().toLowerCase(), ex);
+      if (ex.member_number) indexIdentity(byNumber, String(ex.member_number).trim().toLowerCase(), ex);
     }
 
     // Determine venue prefix for auto-generated member numbers
@@ -214,7 +246,7 @@ export default async function handler(req, res) {
         errors.push({ row: rowNum, name: displayName, reason: 'Invalid ID Expiry Date Format', raw });
         continue;
       }
-      const memExpiry = normalizeImportDate(raw.membership_expires);
+      const memExpiry = normalizeMembershipExpiry(raw.membership_expires);
       if (!memExpiry.ok) {
         errors.push({ row: rowNum, name: displayName, reason: 'Invalid Membership Expiry Date Format', raw });
         continue;
@@ -223,7 +255,7 @@ export default async function handler(req, res) {
       // Validate numeric balances
       let timeBalance;
       if (raw.time_balance_minutes !== undefined && raw.time_balance_minutes !== null && String(raw.time_balance_minutes).trim() !== '') {
-        const parsedTime = Number(String(raw.time_balance_minutes).replace(/[^0-9.-]/g, ''));
+        const parsedTime = importBalance(raw.time_balance_minutes, false);
         if (!Number.isFinite(parsedTime) || parsedTime < 0) {
           errors.push({ row: rowNum, name: displayName, reason: 'Invalid Time Balance Value', raw });
           continue;
@@ -233,7 +265,7 @@ export default async function handler(req, res) {
 
       let compBalance;
       if (raw.comp_balance !== undefined && raw.comp_balance !== null && String(raw.comp_balance).trim() !== '') {
-        const parsedComp = Number(String(raw.comp_balance).replace(/[$,\s]/g, ''));
+        const parsedComp = importBalance(raw.comp_balance, true);
         if (!Number.isFinite(parsedComp) || parsedComp < 0) {
           errors.push({ row: rowNum, name: displayName, reason: 'Invalid Comp Balance Value', raw });
           continue;
@@ -279,17 +311,30 @@ export default async function handler(req, res) {
       const numKey = memberNumberRaw ? memberNumberRaw.toLowerCase() : '';
 
       // Check existing DB match
-      const existingMatch = (numKey && byNumber.get(numKey))
-        || (emailKey && byEmail.get(emailKey))
-        || byName.get(nameKey)
-        || null;
+      const matchedKeys = [byNumber.get(numKey), byEmail.get(emailKey), byName.get(nameKey)].filter(Boolean);
+      let existingMatch;
+      if (matchedKeys.length && dedupMode === 'update') {
+        const candidates = [...matchedKeys[0]].filter(member => matchedKeys.every(matches => matches.has(member)));
+        if (candidates.length !== 1) {
+          errors.push({ row: rowNum, name: displayName, reason: 'Member Identifiers Match Multiple Records', raw });
+          continue;
+        }
+        [existingMatch] = candidates;
+        const numberConfirmed = byNumber.get(numKey)?.has(existingMatch);
+        const emailConfirmed = byEmail.get(emailKey)?.has(existingMatch);
+        if ((numKey && !numberConfirmed && (existingMatch.member_number || !emailConfirmed))
+          || (emailKey && !emailConfirmed && !numberConfirmed)) {
+          errors.push({ row: rowNum, name: displayName, reason: 'Member Identifiers Conflict With Existing Record', raw });
+          continue;
+        }
+      }
 
       // Check intra-batch duplicate
       const isIntraBatchDup = seenBatchNames.has(nameKey)
         || (emailKey && seenBatchEmails.has(emailKey))
         || (numKey && seenBatchNumbers.has(numKey));
 
-      if (existingMatch || isIntraBatchDup) {
+      if (matchedKeys.length || isIntraBatchDup) {
         const matchedBy = (numKey && (byNumber.has(numKey) || seenBatchNumbers.has(numKey)))
           ? 'Member Number'
           : (emailKey && (byEmail.has(emailKey) || seenBatchEmails.has(emailKey)))
@@ -297,6 +342,10 @@ export default async function handler(req, res) {
             : 'Name';
 
         if (dedupMode === 'update' && existingMatch && !queuedUpdateMemberIds.has(existingMatch.id)) {
+          if (raw.membership_tier && tier === 'standard' && String(raw.membership_tier).trim().toLowerCase() !== 'standard') {
+            errors.push({ row: rowNum, name: displayName, reason: 'Invalid Membership Tier Or Missing Paid Plan Expiry', raw });
+            continue;
+          }
           queuedUpdateMemberIds.add(existingMatch.id);
           const nowIso = new Date().toISOString();
           const patch = {
@@ -396,11 +445,12 @@ export default async function handler(req, res) {
         .select('id');
 
       if (!bulkErr) {
-        imported = Array.isArray(insertedRows) ? insertedRows.length : toInsert.length;
-      } else {
+        if (!Array.isArray(insertedRows) || insertedRows.length !== toInsert.length) throw new Error('Unconfirmed Bulk Insert');
+        imported = insertedRows.length;
+      } else if (/^(22|23)/.test(bulkErr.code)) {
         console.warn('[members/import] bulk insert failed, falling back to batched row-level:', bulkErr.message);
         await runInBatches(toInsert, 10, async (item) => {
-          const { error: rowErr } = await getSupabase()
+          const { data: created, error: rowErr } = await getSupabase()
             .from('commander_members')
             .insert(item.payload)
             .select('id')
@@ -416,26 +466,32 @@ export default async function handler(req, res) {
                 raw: item.raw,
               });
             }
+          } else if (!created?.id) {
+            throw new Error('Unconfirmed Member Insert');
           } else {
             imported++;
           }
         });
+      } else {
+        throw bulkErr;
       }
     }
 
     // Apply updates for duplicate rows when on_duplicate === 'update' (batched concurrency of 10)
     await runInBatches(toUpdate, 10, async (item) => {
-      const { error: updErr } = await getSupabase()
+      const { data: saved, error: updErr } = await getSupabase()
         .from('commander_members')
         .update(item.patch)
         .eq('id', item.id)
-        .eq('venue_id', venueId);
+        .eq('venue_id', venueId)
+        .select('id')
+        .maybeSingle();
 
-      if (updErr) {
+      if (updErr || !saved) {
         errors.push({
           row: item.rowNum,
           name: item.name,
-          reason: updErr.message || 'Update Failed',
+          reason: updErr?.message || 'Member Was No Longer Available To Update',
           raw: item.raw,
         });
       } else {

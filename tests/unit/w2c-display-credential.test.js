@@ -17,7 +17,7 @@ vi.mock('../../src/lib/commander/venueTimeZone', () => ({
   fetchVenueBusinessContext: async () => ({ timeZone: 'America/Chicago', rolloverHour: 0 }),
 }));
 
-const { signDeviceCredential } = await import('../../src/lib/commander/deviceCredential');
+const { signDeviceCredential, parseDeviceCredential, DEVICE_CREDENTIAL_TTL_MS } = await import('../../src/lib/commander/deviceCredential');
 const { default: heartbeat } = await import(process.env.W2C_HEARTBEAT || '../../pages/api/displays/heartbeat.js');
 const { default: heartbeatById } = await import(process.env.W2C_HEARTBEAT_ID || '../../pages/api/displays/[deviceId]/heartbeat.js');
 const { default: content } = await import(process.env.W2C_CONTENT || '../../pages/api/displays/[deviceId]/content.js');
@@ -152,5 +152,62 @@ describe('GET /api/displays/[deviceId]/content', () => {
     expect(dev.statusCode).toBe(200);
     expect(dev.body.access).toBe('device');
     expect(dev.body.data.content.waitlist['NLH-1/3'][0].name).toBe('Patricia L.');
+  });
+});
+
+const renewDeviceId = 'tv-lobby-9f2c';
+describe.each([['standard', heartbeat], ['device', heartbeatById]])('%s TV credential lifecycle', (_name, handler) => {
+  const ping = (token, deviceId = renewDeviceId) => call(handler, { method: 'POST', query: { deviceId }, body: { device_id: deviceId, venue_id: 12 }, headers: { 'x-device-credential': token } });
+  const tokenFor = (kind = 'tv', age = DEVICE_CREDENTIAL_TTL_MS - 86400000) => signDeviceCredential({ kind, venue_id: 12, device_id: renewDeviceId, pairing_id: kind === 'kiosk' ? renewDeviceId : 'stable-pair-id', version: 0, issued_at: Date.now() - age });
+  it.each(['tv', 'kiosk'])('renews a registered near-expiry %s without changing its authority or pairing identity', async kind => {
+    const original = tokenFor(kind);
+    const res = await ping(original);
+    expect(res.statusCode).toBe(200);
+    const renewed = res.body.credential_renewal;
+    expect(renewed?.token).toBeTruthy();
+    const before = parseDeviceCredential(original).credential;
+    const after = parseDeviceCredential(renewed.token).credential;
+    for (const key of ['kind', 'venue_id', 'table_number', 'device_id', 'version', 'pairing_id']) expect(after[key]).toEqual(before[key]);
+    expect(after.issued_at).toBeGreaterThan(before.issued_at);
+    expect(after.expires_at - after.issued_at).toBe(DEVICE_CREDENTIAL_TTL_MS);
+    expect(renewed.device_id).toBe(renewDeviceId);
+  });
+  it('does not renew fresh tokens, expired tokens, removed devices or a different device', async () => {
+    expect((await ping(tokenFor('tv', 1000))).body.credential_renewal).toBeUndefined();
+    expect((await ping(tokenFor('tv', DEVICE_CREDENTIAL_TTL_MS + 1000))).statusCode).toBe(401);
+    expect((await ping(tokenFor(), 'tv-other')).statusCode).toBe(403);
+    harness.db.tables.commander_table_displays = harness.db.tables.commander_table_displays.filter(row => row.device_id !== renewDeviceId);
+    const removed = await ping(tokenFor());
+    expect(removed.statusCode).toBe(404);
+    expect(removed.body.credential_renewal).toBeUndefined();
+  });
+  it('rechecks revocation after the registered heartbeat write before renewing', async () => {
+    const from = harness.db.client.from;
+    harness.db.client.from = name => {
+      const builder = from(name);
+      if (name === 'commander_table_displays') {
+        const update = builder.update;
+        builder.update = payload => {
+          harness.db.tables.commander_venue_settings.push({ venue_id: 12, desk_customization: { tc_config: { device_credential_version: 1 } } });
+          return update(payload);
+        };
+      }
+      return builder;
+    };
+    const res = await ping(tokenFor());
+    expect(res.statusCode).toBe(200);
+    expect(res.body.credential_renewal).toBeUndefined();
+  });
+  it('never turns an unbound room kiosk into a renewable TV identity', async () => {
+    const token = signDeviceCredential({ kind: 'kiosk', venue_id: 12, pairing_id: 'unbound-kiosk', issued_at: Date.now() - DEVICE_CREDENTIAL_TTL_MS + 86400000 });
+    const res = await ping(token);
+    expect(res.body.credential_renewal).toBeUndefined();
+  });
+  it.each([{ device_credential_version: 1 }, { revoked_device_ids: { 'stable-pair-id': new Date().toISOString() } }])('does not renew revoked authority %j', async tc_config => {
+    const token = tokenFor();
+    harness.db.tables.commander_venue_settings.push({ venue_id: 12, desk_customization: { tc_config } });
+    const res = await ping(token);
+    expect(res.statusCode).toBe(401);
+    expect(res.body.credential_renewal).toBeUndefined();
   });
 });

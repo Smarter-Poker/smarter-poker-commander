@@ -12,12 +12,13 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { resolveFloorCaller } from '../../../src/lib/commander/deviceCredential';
+import { resolveFloorCaller, renewTvHeartbeatCredential } from '../../../src/lib/commander/deviceCredential';
 import { isSameVenue } from '../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 import { DISPLAY_SCREENS } from '../../../src/lib/commander/displayRegistration';
 import { sanitizeTvTelemetry } from '../../../src/lib/commander/displayPrefs';
+import { sanitizeSlideImpressions, mergeSlideImpressions } from '../../../src/lib/commander/tvSlides';
 import { isInternalPairingRow } from '../../../src/lib/commander/tvPairing';
 
 let _supabase = null;
@@ -155,7 +156,11 @@ export default async function handler(req, res) {
               data_age_sec: body.data_age_sec,
               last_error_code: body.last_error_code,
               last_error_at: body.last_error_at,
+              lan_ip: body.lan_ip,
+              wifi_rssi: body.wifi_rssi,
+              native_app_version: body.native_app_version,
           }, now);
+          const impressionDelta = sanitizeSlideImpressions(body.slide_impressions);
 
           const { data: currentRow, error: readErr } = await getSupabase()
               .from('commander_table_displays')
@@ -181,8 +186,14 @@ export default async function handler(req, res) {
                   : null);
 
           let configPatch = {};
-          if (telemetry) {
-              const nextCfg = { ...baseCfg, telemetry };
+          if (telemetry || impressionDelta) {
+              const nextCfg = {
+                  ...baseCfg,
+                  ...(telemetry ? { telemetry } : {}),
+                  ...(impressionDelta
+                      ? { slide_impressions: mergeSlideImpressions(baseCfg.slide_impressions, impressionDelta) }
+                      : {}),
+              };
               if (JSON.stringify(nextCfg).length <= 4000) {
                   configPatch = { config: nextCfg };
               }
@@ -213,11 +224,13 @@ export default async function handler(req, res) {
               return res.status(404).json({ success: false, error: 'Device Not Registered' });
           }
 
+          const credentialRenewal = await renewTvHeartbeatCredential(req, caller, deviceId, getSupabase());
           const reloadDelayMs = Number.isFinite(Number(baseCfg.reload_delay_ms))
               ? Math.max(0, Math.min(120000, Math.round(Number(baseCfg.reload_delay_ms))))
               : 0;
           return res.status(200).json({
               success: true,
+              ...(credentialRenewal ? { credential_renewal: credentialRenewal } : {}),
               timestamp: now,
               server_now_ms: Date.now(),
               reload_requested_at: reloadRequestedAt,

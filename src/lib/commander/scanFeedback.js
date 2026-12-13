@@ -202,48 +202,41 @@ export function evaluateMemberScanAlerts(member, now = new Date()) {
   return alerts;
 }
 
-/**
- * Ephemeral sessionStorage handoff for S740 AAMVA PDF417 walk-in scans.
- * Stores ONLY structured registration form fields (never ID images or raw barcode dumps)
- * and expires automatically after 30 seconds or on first read.
- */
-export function stashPendingAamvaMember(fields) {
-  if (typeof window === 'undefined' || !fields) return false;
-  try {
-    const safe = {
-      first_name: fields.first_name || '',
-      last_name: fields.last_name || '',
-      date_of_birth: fields.date_of_birth || '',
-      id_number: fields.id_number || '',
-      id_type: fields.id_type || 'drivers_license',
-      id_state: fields.id_state || '',
-      id_expiry: fields.id_expiry || '',
-      address_street: fields.address_street || '',
-      address_city: fields.address_city || '',
-      address_state: fields.address_state || '',
-      address_zip: fields.address_zip || '',
-      expiresAt: Date.now() + PENDING_AAMVA_TTL_MS,
-    };
-    window.sessionStorage.setItem(PENDING_AAMVA_HANDOFF_KEY, JSON.stringify(safe));
-    return true;
-  } catch {
-    return false;
-  }
+// A scan belongs only to the originating staff member and venue, in this tab.
+// Discard any legacy browser-storage copy without reading its contents.
+if (typeof window !== 'undefined') {
+  try { window.sessionStorage.removeItem(PENDING_AAMVA_HANDOFF_KEY); } catch { /* storage may be disabled */ }
+}
+let pendingId = null;
+let expiryTimer = null;
+function clearPendingId() {
+  clearTimeout(expiryTimer);
+  expiryTimer = null;
+  pendingId = null;
+}
+function scanOwner(staff) {
+  const id = staff?.id || staff?.user_id;
+  return staff?.venue_id && id ? JSON.stringify([String(staff.venue_id), String(id)]) : null;
 }
 
-export function consumePendingAamvaMember() {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.sessionStorage.getItem(PENDING_AAMVA_HANDOFF_KEY);
-    window.sessionStorage.removeItem(PENDING_AAMVA_HANDOFF_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || (parsed.expiresAt && Date.now() > parsed.expiresAt)) return null;
-    const { expiresAt: _drop, ...fields } = parsed;
-    return fields;
-  } catch {
-    return null;
+export function stashPendingAamvaMember(fields, staff) {
+  clearPendingId();
+  const owner = scanOwner(staff);
+  if (typeof window === 'undefined' || !fields || !owner) return false;
+  const form = {};
+  for (const key of ['first_name', 'last_name', 'date_of_birth', 'id_number', 'id_type', 'id_state',
+    'id_expiry', 'address_street', 'address_city', 'address_state', 'address_zip']) {
+    if (typeof fields[key] === 'string') form[key] = fields[key];
   }
+  pendingId = { owner, fields: form, expiresAt: Date.now() + PENDING_AAMVA_TTL_MS };
+  expiryTimer = setTimeout(clearPendingId, PENDING_AAMVA_TTL_MS);
+  return true;
+}
+
+export function consumePendingAamvaMember(staff) {
+  const pending = pendingId;
+  clearPendingId();
+  return pending && pending.owner === scanOwner(staff) && pending.expiresAt > Date.now() ? pending.fields : null;
 }
 
 /**
