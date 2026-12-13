@@ -165,6 +165,21 @@ describe('floor sandbox workflow (in-memory room)', () => {
     expect(baselineDifferences(room.audit())).toEqual([]);
   });
 
+  it('fails closed to zero-session fallback when tablet-data omits venue_type', async () => {
+    const room = createSandboxRoom({ venueId: VENUE, venueType: '' });
+    await assertSandbox(room.api, guardInput(room));
+    const result = await runFloorSandbox({ api: room.api, venueId: VENUE, runTag: 'unit-missing-vtype' });
+    expect(result.tabletQrAndVerify).toEqual({
+      table: 1,
+      seat: 1,
+      mode: 'non_texas_zero_session_fallback',
+      hasTabletOps: true,
+    });
+    expect(room.state.writes).not.toContain('POST /api/commander/dealer/player-scan-in');
+    expect(room.audit().timed_sessions).toBe(0);
+    expect(baselineDifferences(room.audit())).toEqual([]);
+  });
+
   it('unseats Seat 1 in finally even when tablet_qr_and_verify fails mid-step after scan-in', async () => {
     // Call #1 to tablet-data is Step A (initial check); call #2 is right after player-scan-in seats Seat 1.
     const room = createSandboxRoom({

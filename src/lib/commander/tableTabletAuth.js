@@ -358,6 +358,9 @@ export function broadcastTableSync({
   mode = null,
   tableNumbers = null,
   table_numbers = null,
+  scope = null,
+  allDevices = false,
+  all_devices = false,
 } = {}) {
   try {
     if (venueId === undefined || venueId === null || venueId === '') return;
@@ -388,6 +391,10 @@ export function broadcastTableSync({
     const safeTableNumbers = rawTableNums
       ? rawTableNums.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0).slice(0, 64)
       : null;
+    const normalizedScope = typeof scope === 'string' ? scope.trim().toLowerCase() : '';
+    const safeScope = normalizedScope === 'device' || normalizedScope === 'table' || normalizedScope === 'venue'
+      ? normalizedScope
+      : null;
 
     const payload = {
       venue_id: parsedVenueId,
@@ -401,6 +408,8 @@ export function broadcastTableSync({
     if (safeDeviceId != null && String(safeDeviceId).trim()) payload.device_id = String(safeDeviceId).trim().slice(0, 64);
     if (mode === 'dim' || mode === 'wake') payload.mode = mode;
     if (safeTableNumbers && safeTableNumbers.length > 0) payload.table_numbers = safeTableNumbers;
+    if (safeScope) payload.scope = safeScope;
+    if (allDevices === true || all_devices === true) payload.all_devices = true;
 
     const body = JSON.stringify({
       messages: [

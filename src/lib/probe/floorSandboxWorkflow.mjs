@@ -490,7 +490,7 @@ export async function runFloorSandbox({ api, venueId, runTag, step = (_n, fn) =>
     }
     if (!qrCode) throw new Error('The sandbox member card has no QR code or member number');
 
-    const isTexasVenue = String(initialTablet?.venue_type || 'texas').toLowerCase() === 'texas';
+    const isTexasVenue = String(initialTablet?.venue_type || '').trim().toLowerCase() === 'texas';
     let scanMode = 'player_scan_in';
     let stepErr = null;
     const seatViaZeroSessionWaitlist = async () => {

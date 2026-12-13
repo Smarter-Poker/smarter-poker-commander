@@ -1383,6 +1383,7 @@ async function handleDelete(req, res) {
       reason: 'device_revoked',
       event_type: 'device_revoked',
       device_id: revoked.device_id,
+      scope: 'device',
     });
     await audit('revoke_single_device', manager, {
       device_id: revoked.device_id,
@@ -1426,6 +1427,7 @@ async function handleDelete(req, res) {
       reason: 'device_revoked',
       event_type: 'device_revoked',
       device_id: null,
+      scope: 'table',
     });
     await audit('revoke_table_device', manager, {
       table_number: tableNum,
@@ -1457,6 +1459,8 @@ async function handleDelete(req, res) {
     reason: 'device_revoked',
     event_type: 'device_revoked',
     device_id: null,
+    scope: 'venue',
+    all_devices: true,
   });
   await audit('device_credentials_revoked', manager, { version: raised.version }, req);
   return res.status(200).json({ success: true, data: { unpaired: true, version: raised.version } });

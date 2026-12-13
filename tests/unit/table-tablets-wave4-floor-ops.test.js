@@ -33,6 +33,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { harness, call, staffHeader, staffRow } from './helpers/w2cHarness';
 import { likeToRegExp } from './helpers/cmdgHarness';
 import { deskPatch } from './helpers/cmdRpcHarness';
+import { matchesDeviceRevokePayload } from '../../src/lib/commander/tabletBroadcastClient';
 
 globalThis.React = React;
 
@@ -620,12 +621,45 @@ describe('1. pages/api/dealer/device-token.js (Telemetry, Revoke Broadcast, Flee
       device_id: redeemOk.body.data.pairing_id,
       table_number: 1,
     });
-    expect(broadcastPayloads().at(-1)?.payload).toMatchObject({
+    const singleRevokePayload = broadcastPayloads().at(-1)?.payload;
+    expect(singleRevokePayload).toMatchObject({
       event_type: 'device_revoked',
       reason: 'device_revoked',
       table_number: 1,
       device_id: redeemOk.body.data.pairing_id,
+      scope: 'device',
     });
+    expect(matchesDeviceRevokePayload(singleRevokePayload, {
+      tableNumber: 1,
+      localDeviceId: redeemOk.body.data.pairing_id,
+    })).toBe(true);
+    expect(matchesDeviceRevokePayload(singleRevokePayload, {
+      tableNumber: 2,
+      localDeviceId: 'unrelated-device-id',
+    })).toBe(false);
+
+    // 4. Room-wide DELETE (Unpair All Devices) broadcasts scope='venue', all_devices=true
+    //    so EVERY subscribed tablet passes matchesDeviceRevokePayload immediately (<1s zero-PII wipe).
+    broadcastFetchSpy.mockClear();
+    const unpairAllRes = await call(deviceTokenHandler, {
+      method: 'DELETE',
+      headers: await staffHeader(MGR_A),
+      body: {},
+    });
+    expect(unpairAllRes.statusCode).toBe(200);
+    expect(unpairAllRes.body.data).toMatchObject({ unpaired: true });
+    const venueRevokePayload = broadcastPayloads().at(-1)?.payload;
+    expect(venueRevokePayload).toMatchObject({
+      event_type: 'device_revoked',
+      reason: 'device_revoked',
+      table_number: null,
+      scope: 'venue',
+      all_devices: true,
+    });
+    expect(matchesDeviceRevokePayload(venueRevokePayload, {
+      tableNumber: 4,
+      localDeviceId: 'any-paired-tablet-device',
+    })).toBe(true);
   });
 });
 
