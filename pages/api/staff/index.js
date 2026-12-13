@@ -9,7 +9,7 @@ import { guardStaffSecondFactor, verifyManagerSession } from '../../../src/lib/c
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { isSettableStaffPin, STAFF_PIN_SET_MESSAGE } from '../../../src/lib/commander/staffPinRules';
+import { validateNewStaffPin } from '../../../src/lib/commander/staffPinRules';
 import { permissionChangeRefusal } from '../../../src/lib/commander/staffPermissionRules';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -217,14 +217,17 @@ async function handlePost(req, res) {
     }
 
     const cleanPin = pin_code ? String(pin_code).trim() : '';
-    if (cleanPin && !isSettableStaffPin(cleanPin)) {
-      return res.status(400).json({
-        success: false,
-        error: {
-          code: 'VALIDATION_ERROR',
-          message: STAFF_PIN_SET_MESSAGE
-        }
-      });
+    if (cleanPin) {
+      const pinValidation = validateNewStaffPin(cleanPin);
+      if (!pinValidation.ok) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: pinValidation.code === 'WEAK_PIN' ? 'WEAK_PIN' : 'VALIDATION_ERROR',
+            message: pinValidation.error
+          }
+        });
+      }
     }
 
     const { data: venue, error: venueError } = await getSupabase()
@@ -349,6 +352,7 @@ async function handlePost(req, res) {
       role,
       permissions: permissions && typeof permissions === 'object' ? permissions : {},
       pin_code: cleanPin || null,
+      ...(cleanPin ? { pin_updated_at: new Date().toISOString() } : {}),
       is_active: true,
       display_name: display_name || null,
       email: email?.trim() || null,

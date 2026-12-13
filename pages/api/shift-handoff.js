@@ -21,6 +21,96 @@ import { isTvDevice } from '../../src/lib/commander/tvSchedule';
 import { classifyTvHealth } from '../../src/lib/commander/displayPrefs';
 
 const TV_HEARTBEAT_STALE_MS = 2 * 60 * 1000;
+const DEFAULT_MANUAL_TIME_MANAGER_THRESHOLD_MINUTES = 240;
+
+function resolveCardTimePricingSettings(settingsRow) {
+  const rawRate = Number(settingsRow?.time_billing_rate);
+  const hourlyRate = Number.isFinite(rawRate) && rawRate > 0
+    ? Math.round((rawRate + Number.EPSILON) * 100) / 100
+    : null;
+  const tcConfig = settingsRow?.desk_customization?.tc_config;
+  const rawThreshold = settingsRow?.manual_time_manager_threshold_minutes
+    ?? tcConfig?.manual_time_manager_threshold_minutes
+    ?? settingsRow?.desk_customization?.manual_time_manager_threshold_minutes;
+  const parsedThreshold = Number(rawThreshold);
+  const managerThreshold = Number.isFinite(parsedThreshold) && parsedThreshold > 0
+    ? Math.round(parsedThreshold)
+    : DEFAULT_MANUAL_TIME_MANAGER_THRESHOLD_MINUTES;
+  return { hourlyRate, managerThreshold };
+}
+
+async function readBusinessDayCardTimeSummary(supabase, venueId, range, settingsRow) {
+  const { hourlyRate, managerThreshold } = resolveCardTimePricingSettings(settingsRow);
+  const rows = [];
+  if (range?.start && range?.end) {
+    try {
+      for (let offset = 0; offset < 10000; offset += 500) {
+        const res = await supabase
+          .from('commander_card_time_receipts')
+          .select('id, before_minutes, after_minutes, kind')
+          .eq('venue_id', venueId)
+          .in('kind', ['manual', 'reversal'])
+          .gte('created_at', range.start)
+          .lt('created_at', range.end)
+          .order('id', { ascending: true })
+          .range(offset, offset + 499)
+          .then((r) => r, () => ({ data: [], error: null }));
+        if (res?.error) {
+          console.warn('[shift-handoff] card time adjustments lookup warning:', res.error.message || res.error);
+          break;
+        }
+        const page = Array.isArray(res?.data) ? res.data : [];
+        rows.push(...page);
+        if (page.length < 500) break;
+      }
+    } catch (err) {
+      console.warn('[shift-handoff] card time adjustments summary warning:', err?.message || err);
+    }
+  }
+
+  let addedMinutes = 0;
+  let deductedMinutes = 0;
+  let reversedMinutes = 0;
+  let netMinutes = 0;
+  let reversalCount = 0;
+  let highValueCount = 0;
+
+  for (const row of rows) {
+    const beforeMin = Number(row.before_minutes) || 0;
+    const afterMin = Number(row.after_minutes) || 0;
+    const delta = afterMin - beforeMin;
+    netMinutes += delta;
+    if (Math.abs(delta) >= managerThreshold) {
+      highValueCount += 1;
+    }
+    if (row.kind === 'reversal') {
+      reversalCount += 1;
+      reversedMinutes += Math.abs(delta);
+    } else if (delta > 0) {
+      addedMinutes += delta;
+    } else if (delta < 0) {
+      deductedMinutes += Math.abs(delta);
+    }
+  }
+
+  const rawEstimate = hourlyRate > 0
+    ? Math.round(((netMinutes / 60) * hourlyRate) * 100) / 100
+    : null;
+  const estimatedValueNet = rawEstimate === null ? null : (Object.is(rawEstimate, -0) ? 0 : rawEstimate);
+
+  return {
+    count: rows.length,
+    added_minutes: addedMinutes,
+    deducted_minutes: deductedMinutes,
+    reversed_minutes: reversedMinutes,
+    net_minutes: netMinutes,
+    reversal_count: reversalCount,
+    high_value_count: highValueCount,
+    hourly_rate: hourlyRate,
+    manager_threshold_minutes: managerThreshold,
+    estimated_value_net: estimatedValueNet,
+  };
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -44,6 +134,7 @@ export function normalizeHandoff(row) {
       open_incidents_snapshot: [],
       pending_floor_calls_snapshot: [],
       tv_fleet_snapshot: null,
+      card_time_adjustments_snapshot: null,
     };
   }
   if (raw && typeof raw === 'object') {
@@ -55,6 +146,7 @@ export function normalizeHandoff(row) {
       open_incidents_snapshot: Array.isArray(raw.open_incidents) ? raw.open_incidents : [],
       pending_floor_calls_snapshot: Array.isArray(raw.pending_floor_calls) ? raw.pending_floor_calls : [],
       tv_fleet_snapshot: raw.tv_fleet && typeof raw.tv_fleet === 'object' ? raw.tv_fleet : null,
+      card_time_adjustments_snapshot: raw.card_time_adjustments && typeof raw.card_time_adjustments === 'object' ? raw.card_time_adjustments : null,
     };
   }
   return {
@@ -65,6 +157,7 @@ export function normalizeHandoff(row) {
     open_incidents_snapshot: [],
     pending_floor_calls_snapshot: [],
     tv_fleet_snapshot: null,
+    card_time_adjustments_snapshot: null,
   };
 }
 
@@ -81,7 +174,7 @@ async function fetchLiveFloorSnapshot(supabase, venueId, { timeZone, rolloverHou
     readSnapshotRows(() => supabase.from('commander_floor_calls').select('id, table_number, reason, priority, status, created_at').eq('venue_id', venueId).in('status', ['pending', 'acknowledged', 'en_route']).order('created_at', { ascending: false })),
     readCageTransactions(supabase, venueId, range),
     readSnapshotRows(() => supabase.from('commander_members').select('id, time_balance_minutes').eq('venue_id', venueId).gt('time_balance_minutes', 0)),
-    supabase.from('commander_venue_settings').select('desk_customization').eq('venue_id', venueId).maybeSingle(),
+    supabase.from('commander_venue_settings').select('*').eq('venue_id', venueId).maybeSingle(),
   ]);
 
   if (settings.error) throw settings.error;
@@ -160,6 +253,13 @@ async function fetchLiveFloorSnapshot(supabase, venueId, { timeZone, rolloverHou
     console.warn('[shift-handoff] tv fleet summary warning:', dispCatchErr?.message || dispCatchErr);
   }
 
+  const cardTimeAdjustments = await readBusinessDayCardTimeSummary(
+    supabase,
+    venueId,
+    range,
+    settings.data || null,
+  );
+
   return {
     tables_count: tables.length,
     total_players: totalPlayers,
@@ -167,6 +267,7 @@ async function fetchLiveFloorSnapshot(supabase, venueId, { timeZone, rolloverHou
     incidents_count: incidents.length,
     table_snapshot: tableSnapshot,
     cage_summary: cageSummary,
+    card_time_adjustments: cardTimeAdjustments,
     tv_fleet: tvFleet,
     active_promotions: activePromos.map((p) => ({
       id: p.id,
@@ -307,6 +408,7 @@ async function createHandoff(req, res, staff) {
       active_promotions: live.active_promotions,
       open_incidents: live.open_incidents,
       pending_floor_calls: live.pending_floor_calls,
+      ...(live.card_time_adjustments ? { card_time_adjustments: live.card_time_adjustments } : {}),
       ...(live.tv_fleet ? { tv_fleet: live.tv_fleet } : {}),
     };
 
@@ -414,11 +516,31 @@ async function listHandoffs(req, res, staff) {
       if (rosterRes.error) throw rosterRes.error;
 
       payload.live_preview = livePreview;
+      payload.card_time_adjustments = livePreview.card_time_adjustments;
       payload.staff_roster = (rosterRes.data || []).map((s) => ({
         id: s.id,
         display_name: s.display_name || 'Floor Staff',
         role: s.role || 'floor',
       }));
+    } else {
+      const tz = await fetchVenueBusinessContext(supabase, effectiveVenueId);
+      const businessDate = businessDateKey(new Date(), tz.timeZone, tz.rolloverHour);
+      const range = businessDayRange(businessDate, tz.timeZone, tz.rolloverHour);
+      const settingsRes = await supabase
+        .from('commander_venue_settings')
+        .select('*')
+        .eq('venue_id', effectiveVenueId)
+        .maybeSingle()
+        .then((r) => r, () => ({ data: null, error: null }));
+      if (settingsRes?.error) {
+        console.warn('[shift-handoff] venue settings lookup warning:', settingsRes.error.message || settingsRes.error);
+      }
+      payload.card_time_adjustments = await readBusinessDayCardTimeSummary(
+        supabase,
+        effectiveVenueId,
+        range,
+        settingsRes?.data || null,
+      );
     }
 
     const responseBody = { success: true, data: payload };

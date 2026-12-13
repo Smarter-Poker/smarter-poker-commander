@@ -83,8 +83,19 @@ export function installPinLimiter(db) {
   const rows = new Map();
   const limiter = { rows, down: false, pinChecks: 0 };
   const k = (a) => `${a.p_identifier}|${a.p_identifier_type || 'ip'}|${a.p_endpoint}`;
+  const ALLOWED_IDENTIFIER_TYPES = new Set(['user', 'ip', 'api_key', 'venue']);
   db.rpcHandlers.fn_rate_limit_hit = (a) => {
     if (limiter.down) return { data: null, error: { message: 'limiter down' } };
+    const idType = a.p_identifier_type || 'ip';
+    if (!ALLOWED_IDENTIFIER_TYPES.has(idType)) {
+      return {
+        data: null,
+        error: {
+          code: '23514',
+          message: 'new row for relation "commander_rate_limits" violates check constraint "commander_rate_limits_identifier_type_check"',
+        },
+      };
+    }
     const now = Date.now();
     const r = rows.get(k(a)) || { count: 0, windowStart: now, windowMinutes: a.p_window_minutes, blockedUntil: 0 };
     rows.set(k(a), r);

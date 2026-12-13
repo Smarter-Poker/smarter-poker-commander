@@ -7,7 +7,7 @@
  * count, and Clear Lockout / Clear All Lockouts actions.
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { AlertTriangle, Clock, Loader2, ShieldAlert, Unlock } from 'lucide-react';
+import { AlertTriangle, BellRing, Clock, Loader2, ShieldAlert, Unlock, X } from 'lucide-react';
 import { SatinButton, SatinPanel } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, apiFailed, asArray, extractErrorMessage, readJson } from '../../../lib/commander/apiShape';
@@ -47,7 +47,22 @@ function scopeDisplayLabel(item) {
   return 'PIN Lockout';
 }
 
-export default function PinLockoutBanner({ staffSession, onCleared }) {
+export function isEscalatedPinLockout(item) {
+  if (!item || typeof item !== 'object') return false;
+  const endpoint = String(item.endpoint || '');
+  if (
+    endpoint.includes(':fail:hour')
+    || endpoint.includes(':fail:day')
+    || endpoint.includes(':known-fail:day')
+  ) {
+    return true;
+  }
+  const tierLabel = String(item.tier_label || '').toLowerCase();
+  if (tierLabel.includes('hour')) return true;
+  return Number(item.remaining_seconds || 0) >= 300;
+}
+
+export default function PinLockoutBanner({ staffSession, onCleared, onLockoutAlert }) {
   const canManageLockouts = hasRole(staffSession, MANAGER_ROLES);
   const venueId = staffSession?.venue_id ?? null;
 
@@ -56,10 +71,19 @@ export default function PinLockoutBanner({ staffSession, onCleared }) {
   const [clearingId, setClearingId] = useState(null);
   const [clearError, setClearError] = useState('');
   const [tickNow, setTickNow] = useState(null);
+  const [alertNotice, setAlertNotice] = useState('');
 
   const lockoutsRef = useRef([]);
   const fetchedAtRef = useRef(0);
+  const initializedRef = useRef(false);
+  const seenEscalatedIdsRef = useRef(new Set());
   lockoutsRef.current = lockouts;
+
+  useEffect(() => {
+    if (!alertNotice) return undefined;
+    const timer = setTimeout(() => setAlertNotice(''), 6000);
+    return () => clearTimeout(timer);
+  }, [alertNotice]);
 
   const fetchLockouts = useCallback(async (signal) => {
     if (!canManageLockouts || venueId === null || venueId === undefined) return;
@@ -74,16 +98,39 @@ export default function PinLockoutBanner({ staffSession, onCleared }) {
         return;
       }
       const payload = apiData(json);
+      const nextLockouts = asArray(payload.lockouts);
       const nowMs = Date.now();
       fetchedAtRef.current = nowMs;
       setTickNow(nowMs);
-      setLockouts(asArray(payload.lockouts));
+      setLockouts(nextLockouts);
+
+      const escalatedItems = nextLockouts.filter((item) => isEscalatedPinLockout(item));
+      if (!initializedRef.current) {
+        initializedRef.current = true;
+        for (const item of escalatedItems) {
+          if (item?.id) seenEscalatedIdsRef.current.add(String(item.id));
+        }
+      } else {
+        const newlyEscalated = escalatedItems.filter(
+          (item) => item?.id && !seenEscalatedIdsRef.current.has(String(item.id)),
+        );
+        if (newlyEscalated.length > 0) {
+          for (const item of newlyEscalated) {
+            seenEscalatedIdsRef.current.add(String(item.id));
+          }
+          const latest = newlyEscalated[0];
+          const msg = `Manager Lockout Alert: ${scopeDisplayLabel(latest)} (${latest.tier_label || 'Escalated Lockout'})`;
+          setAlertNotice(msg);
+          onLockoutAlert?.(msg, newlyEscalated);
+        }
+      }
+
       setLoaded(true);
     } catch (err) {
       if (err?.name === 'AbortError') return;
       setLoaded(true);
     }
-  }, [canManageLockouts, venueId]);
+  }, [canManageLockouts, venueId, onLockoutAlert]);
 
   useCommanderSync(
     canManageLockouts ? venueId : null,
@@ -182,6 +229,8 @@ export default function PinLockoutBanner({ staffSession, onCleared }) {
     return null;
   }
 
+  const hasEscalatedLockout = lockouts.some((item) => isEscalatedPinLockout(item));
+
   return (
     <SatinPanel
       depth="raised"
@@ -192,11 +241,33 @@ export default function PinLockoutBanner({ staffSession, onCleared }) {
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start gap-2.5 min-w-0">
-          <ShieldAlert className="w-5 h-5 text-[#EF4444] flex-shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="relative flex-shrink-0 mt-0.5">
+            <ShieldAlert className="w-5 h-5 text-[#EF4444]" aria-hidden="true" />
+            {hasEscalatedLockout ? (
+              <span
+                aria-hidden="true"
+                className="absolute -top-1 -right-1 flex h-2.5 w-2.5"
+              >
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#EF4444] opacity-75" />
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#EF4444]" />
+              </span>
+            ) : null}
+          </div>
           <div className="min-w-0">
-            <h2 className="text-sm font-bold text-white">
-              Active PIN Lockouts ({lockouts.length})
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-bold text-white">
+                Active PIN Lockouts ({lockouts.length})
+              </h2>
+              {hasEscalatedLockout ? (
+                <span
+                  data-testid="manager-lockout-alert-badge"
+                  className="inline-flex items-center gap-1 rounded-full border border-[#EF4444]/50 bg-[#EF4444]/20 px-2 py-0.5 text-[11px] font-bold text-[#FCA5A5]"
+                >
+                  <BellRing className="w-3 h-3" aria-hidden="true" />
+                  Manager Lockout Alert
+                </span>
+              ) : null}
+            </div>
             <p className="text-xs text-[#BDD0E2] mt-0.5">
               Clear A Lockout To Restore Immediate PIN Sign-In For Staff Or Terminals.
             </p>
@@ -219,6 +290,29 @@ export default function PinLockoutBanner({ staffSession, onCleared }) {
           </SatinButton>
         ) : null}
       </div>
+
+      {alertNotice ? (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="pin-lockout-shift-toast"
+          className="rounded-xl border border-[#EF4444]/50 bg-[#EF4444]/15 px-3 py-2 flex items-center justify-between gap-2 text-xs font-semibold text-[#FCA5A5]"
+        >
+          <span className="inline-flex items-center gap-1.5 min-w-0">
+            <BellRing className="w-3.5 h-3.5 text-[#EF4444] flex-shrink-0" aria-hidden="true" />
+            <span className="truncate">{alertNotice}</span>
+          </span>
+          <SatinButton
+            variant="ghost"
+            size="sm"
+            onClick={() => setAlertNotice('')}
+            aria-label="Dismiss Lockout Alert"
+            className="min-h-[28px] min-w-[28px] p-1 flex-shrink-0"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </SatinButton>
+        </div>
+      ) : null}
 
       {clearError ? (
         <div

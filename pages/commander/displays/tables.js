@@ -29,8 +29,6 @@ import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { MANAGER_ROLES, hasRole } from '../../../src/lib/commander/roleGuard';
 import { STAFF_PIN_ENTRY_MAX } from '../../../src/lib/commander/staffPinRules';
-
-const STAFF_PIN_ENTRY_MIN = 4;
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
@@ -680,8 +678,8 @@ export default function TablesDisplay() {
 
   const handleUnlockAttempt = async () => {
     const cleanPin = String(pinValue || '').replace(/\D/g, '');
-    if (cleanPin.length < STAFF_PIN_ENTRY_MIN || cleanPin.length > STAFF_PIN_ENTRY_MAX) {
-      setPinError('Enter A 4 To 6 Digit Staff PIN');
+    if (cleanPin.length !== STAFF_PIN_ENTRY_MAX) {
+      setPinError('Enter A 4-Digit Staff PIN');
       return;
     }
     setPinLoading(true);
@@ -1579,10 +1577,26 @@ export default function TablesDisplay() {
                 <div style={{ textAlign: 'center', marginBottom: 20 }}>
                   <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'center' }}><Lock size={40} color="#F2F7FF" aria-hidden="true" /></div>
                   <h3 style={{ fontSize: 18, fontWeight: 700, color: '#F2F7FF', margin: 0 }}>Manager Unlock</h3>
-                  <p style={{ fontSize: 13, color: '#9FB3C8', marginTop: 6 }}>Enter Owner, Manager, Or Admin PIN</p>
+                  <p style={{ fontSize: 13, color: '#9FB3C8', marginTop: 6 }}>Enter 4-Digit Owner, Manager, Or Admin PIN</p>
                 </div>
-                <div style={{ background: '#040D18', border: '2px solid #2A4560', borderRadius: 14, padding: '16px', textAlign: 'center', marginBottom: 16, fontSize: 32, fontWeight: 700, color: '#F2F7FF', letterSpacing: 12, fontFamily: 'monospace', minHeight: 50 }}>
-                  {'*'.repeat(pinValue.length) || <span style={{ color: '#445E77', fontSize: 16, letterSpacing: 1 }}>Enter PIN</span>}
+                <div style={{ display: 'flex', justifyContent: 'center', gap: 10, marginBottom: 16 }} aria-label={`${pinValue.length} Of 4 Digits Entered`}>
+                  {[0, 1, 2, 3].map((idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        width: 44,
+                        height: 52,
+                        borderRadius: 12,
+                        background: pinValue.length > idx ? '#0C55C0' : '#040D18',
+                        border: `2px solid ${pinValue.length > idx ? '#1054AE' : '#445E77'}`,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      {pinValue.length > idx && <div style={{ width: 12, height: 12, borderRadius: '50%', background: '#F2F7FF' }} />}
+                    </div>
+                  ))}
                 </div>
                 {pinError && (
                   <div style={{ padding: '8px 12px', borderRadius: 8, marginBottom: 12, background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)', color: '#EF4444', fontSize: 13, fontWeight: 600, textAlign: 'center' }}>
@@ -1608,10 +1622,10 @@ export default function TablesDisplay() {
                     );
                   })}
                 </div>
-                <SatinButton variant={pinValue.length >= STAFF_PIN_ENTRY_MIN && pinValue.length <= STAFF_PIN_ENTRY_MAX ? 'primary' : 'secondary'}
+                <SatinButton variant={pinValue.length === STAFF_PIN_ENTRY_MAX ? 'primary' : 'secondary'}
                   onClick={handleUnlockAttempt}
-                  disabled={pinLoading || pinValue.length < STAFF_PIN_ENTRY_MIN || pinValue.length > STAFF_PIN_ENTRY_MAX}
-                  style={{ width: '100%', padding: '14px', borderRadius: 12, color: '#fff', border: 'none', fontSize: 16, fontWeight: 700, cursor: pinValue.length >= STAFF_PIN_ENTRY_MIN && pinValue.length <= STAFF_PIN_ENTRY_MAX ? 'pointer' : 'default', opacity: pinLoading ? 0.6 : 1 }}
+                  disabled={pinLoading || pinValue.length !== STAFF_PIN_ENTRY_MAX}
+                  style={{ width: '100%', padding: '14px', borderRadius: 12, color: '#fff', border: 'none', fontSize: 16, fontWeight: 700, cursor: pinValue.length === STAFF_PIN_ENTRY_MAX ? 'pointer' : 'default', opacity: pinLoading ? 0.6 : 1 }}
                 >
                   {pinLoading ? 'Verifying...' : 'Unlock Display'}
                 </SatinButton>

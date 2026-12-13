@@ -42,6 +42,7 @@ const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
 
 const FloorCallAlert = dynamic(() => import('./FloorCallAlert'));
 const AccountSwitcher = dynamic(() => import('./AccountSwitcher'));
+const PinLockoutHeaderPill = dynamic(() => import('../../../../../../src/components/commander/staff/PinLockoutHeaderPill'), { ssr: false });
 
 // Create the lazy type per opening so the existing error boundary's Retry
 // remounts it with a fresh import after a failed chunk request.
@@ -430,12 +431,70 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
   // cannot reuse the departing manager's cached PIN window.
   const clearOverridePinCaches = () => {
     try {
-      const prefixes = ['cmd_verified_pin_', 'commander.card_adj.'];
+      const prefixes = ['cmd_verified_pin_', 'commander.card_adj.', 'commander.bulk_time_credit.'];
       Object.keys(sessionStorage || {}).forEach((k) => {
         if (prefixes.some((p) => k.startsWith(p))) sessionStorage.removeItem(k);
       });
     } catch { /* private mode */ }
   };
+
+  const hasOverrideOrCachedPins = () => {
+    try {
+      if (sessionStorage.getItem('commander_staff_override')) return true;
+      const prefixes = ['cmd_verified_pin_', 'commander.card_adj.', 'commander.bulk_time_credit.'];
+      return Object.keys(sessionStorage || {}).some((k) => prefixes.some((p) => k.startsWith(p)));
+    } catch {
+      return false;
+    }
+  };
+
+  // Cross-tab logout and manager override revocation listener (loaded lazily to keep First-Load JS flat).
+  const authSyncRef = useRef(null);
+  const broadcastAuthSyncEvent = (type) => {
+    if (authSyncRef.current?.broadcastAuthSyncEvent) {
+      authSyncRef.current.broadcastAuthSyncEvent(type);
+      return;
+    }
+    import('../../../../../../src/lib/commander/crossTabAuthSync')
+      .then((mod) => mod?.broadcastAuthSyncEvent?.(type))
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    let active = true;
+    let unsubscribe = () => {};
+    import('../../../../../../src/lib/commander/crossTabAuthSync')
+      .then((mod) => {
+        if (!active || !mod) return;
+        authSyncRef.current = mod;
+        unsubscribe = mod.subscribeAuthSyncEvents((evt) => {
+          if (evt?.type === 'logout') {
+            clearStaffOverride();
+            clearOverridePinCaches();
+            try { sessionStorage.setItem('commander_explicit_logout', '1'); } catch { /* private mode */ }
+            window.location.href = '/commander/login';
+            return;
+          }
+          if (evt?.type === 'override_ended' && hasOverrideOrCachedPins()) {
+            clearStaffOverride();
+            clearOverridePinCaches();
+            setOverride(null);
+            window.location.reload();
+          }
+        });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  // Live Manager PIN Lockout Alert Indicator (hidden on /commander/staff where the full banner sits).
+  const canSeeLockoutPill = gateStatus === 'allowed'
+    && /^(owner|manager|admin)$/i.test(override?.session?.role || staff?.role || '')
+    && Boolean(staff?.venue_id)
+    && router.pathname !== '/commander/staff';
 
   // The override ends on time even if nobody touches the screen: drop it and
   // reload, which puts the PIN gate back in front of the page.
@@ -445,6 +504,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
     const t = setTimeout(() => {
       clearStaffOverride();
       clearOverridePinCaches();
+      broadcastAuthSyncEvent('override_ended');
       window.location.reload();
     }, ms + 250);
     return () => clearTimeout(t);
@@ -453,6 +513,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
   const endOverride = () => {
     clearStaffOverride();
     clearOverridePinCaches();
+    broadcastAuthSyncEvent('override_ended');
     window.location.reload();
   };
 
@@ -634,6 +695,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
         'pin_unlock_',
         'cmd_verified_pin_',
         'commander.card_adj.',
+        'commander.bulk_time_credit.',
         'commander.prepaid.',
         'commander.membership.',
         'cmd_cage_bank_',
@@ -664,6 +726,8 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
       // sign-in undoes the logout — see (3) above.
       sessionStorage.setItem('commander_explicit_logout', '1');
     } catch (e) { console.warn('[App] Handled exception:', e); }
+
+    broadcastAuthSyncEvent('logout');
 
     // Purge offline mutation IndexedDB and Service Worker caches so shared
     // floor tablets retain zero cage/player/venue state across shifts.
@@ -700,8 +764,8 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
       setPinError('Too Many Attempts - Wait 30 Seconds');
       return;
     }
-    if (!pinInput || pinInput.length < 4) {
-      setPinError('Enter At Least 4 Digits');
+    if (!pinInput || pinInput.length !== 4) {
+      setPinError('Enter 4-Digit PIN');
       return;
     }
     // Get venue_id from staff session or localStorage fallback
@@ -1576,12 +1640,12 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
               <input
                 type="password"
                 inputMode="numeric"
-                maxLength={6}
+                maxLength={4}
                 className="cmd-pin-gate-input"
                 placeholder="• • • •"
                 value={pinInput}
                 onChange={(e) => {
-                  setPinInput(e.target.value.replace(/\D/g, ''));
+                  setPinInput(e.target.value.replace(/\D/g, '').slice(0, 4));
                   setPinError('');
                 }}
                 onKeyDown={(e) => { if (e.key === 'Enter') handlePinSubmit(); }}
@@ -1591,7 +1655,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
               <button
                 className="cmd-pin-gate-btn"
                 onClick={handlePinSubmit}
-                disabled={pinLoading || pinInput.length < 4}
+                disabled={pinLoading || pinInput.length !== 4}
               >
                 {pinLoading ? 'Verifying...' : 'Unlock'}
               </button>
@@ -1612,6 +1676,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
         {gateStatus !== 'allowed' ? null : (
           <PushNotificationProvider>
             <CommanderEffectsProvider>
+              {canSeeLockoutPill && <PinLockoutHeaderPill venueId={staff.venue_id} />}
               {/* #SMARTERDESIGN page image header (2026-11-27), filled by the app. */}
               <PageHeaderSlot title={title} />
               {override && (

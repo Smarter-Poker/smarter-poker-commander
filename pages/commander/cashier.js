@@ -967,8 +967,8 @@ export default function Cashier() {
   };
 
   const handlePinDigit = (d) => {
-    if (pinVerifying || pinDigitsRef.current.length >= 6) return;
-    const next = pinDigitsRef.current + d;
+    if (pinVerifying || pinDigitsRef.current.length >= 4 || !/^\d$/.test(String(d))) return;
+    const next = pinDigitsRef.current + String(d);
     pinDigitsRef.current = next;
     setPinDigits(next);
     setPinError('');
@@ -976,8 +976,12 @@ export default function Cashier() {
 
   const verifyPinAndExecute = async (digits) => {
     if (!club.current()) return setPinError(CLUB_CHANGED);
+    if (pinVerifying) return;
     const clean = String(digits ?? pinDigits).replace(/\D/g, '');
-    if (clean.length < 4 || clean.length > 6 || pinVerifying) return;
+    if (!/^\d{4}$/.test(clean) || clean.length !== 4) {
+      setPinError('Enter 4-Digit PIN');
+      return;
+    }
     setPinVerifying(true);
     setPinError('');
     try {
@@ -1056,7 +1060,7 @@ export default function Cashier() {
       if (pinVerifying) return;
       if (/^[0-9]$/.test(e.key)) {
         e.preventDefault();
-        if (pinDigitsRef.current.length < 6) {
+        if (pinDigitsRef.current.length < 4) {
           const next = pinDigitsRef.current + e.key;
           pinDigitsRef.current = next;
           setPinDigits(next);
@@ -1073,7 +1077,7 @@ export default function Cashier() {
         pinDigitsRef.current = '';
         setPinDigits('');
         setPinError('');
-      } else if (e.key === 'Enter' && pinDigitsRef.current.length >= 4 && pinDigitsRef.current.length <= 6) {
+      } else if (e.key === 'Enter' && pinDigitsRef.current.length === 4) {
         e.preventDefault();
         verifyPinAndExecute(pinDigitsRef.current);
       }

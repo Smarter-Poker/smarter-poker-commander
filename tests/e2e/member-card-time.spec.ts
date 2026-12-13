@@ -9,6 +9,13 @@
  *   4. PIN verification HTTP 500 shows error in modal and preserves state for retry.
  *   5. /commander/staff PinLockoutBanner displays active lockouts and Clear Lockout
  *      calls DELETE /api/commander/staff/pin-lockouts.
+ *   6. Strict 4-digit PIN enforcement in StaffPinModal (5th digit ignored, Confirm PIN
+ *      disabled until 4 digits, 500 error preserves 4 digits for retry).
+ *   7. /commander/staff PinLockoutBanner displays Tier-2 lockout badge and Clear Lockout
+ *      fires DELETE /api/commander/staff/pin-lockouts?id=... and clears cleanly.
+ *   8. /commander/reports/daily-summary Manual Time Adjustments renders high-value
+ *      receipt, filters by staff chip, exports CSV without window.open, and links to
+ *      /commander/members/<id>?expand=card-time&receipt=<receiptId>.
  */
 import { test, expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
 
@@ -301,7 +308,7 @@ async function setupMemberCardTimeFixture(
 
     if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
     if (url.pathname.startsWith('/auth/v1/')) return route.fulfill({ headers, json: { user: null, session: null } });
-    if (url.origin !== origin) return route.abort('blockedbyclient');
+    if (url.origin !== origin) return route.fulfill({ status: 204, body: '' });
     return route.continue();
   });
 
@@ -705,7 +712,7 @@ test.describe('Member Card Time Adjustments And Staff PIN Lockouts', () => {
 
       if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
       if (url.pathname.startsWith('/auth/v1/')) return route.fulfill({ headers, json: { user: null, session: null } });
-      if (url.origin !== origin) return route.abort('blockedbyclient');
+      if (url.origin !== origin) return route.fulfill({ status: 204, body: '' });
       return route.continue();
     });
 
@@ -738,6 +745,498 @@ test.describe('Member Card Time Adjustments And Staff PIN Lockouts', () => {
 
     await expect.poll(() => lockoutDeleteCalls.length).toBe(1);
     await expect(banner).toHaveCount(0, { timeout: 10_000 });
+    expect(uncaughtErrors).toEqual([]);
+  });
+
+  test('enforces strictly 4-digit PIN in StaffPinModal (ignores 5th digit, disables Confirm PIN until 4 digits, preserves digits on 500)', async ({ page, context, baseURL }) => {
+    const { verifyPinPayloads, memberPutPayloads, uncaughtErrors } = await setupMemberCardTimeFixture(
+      page,
+      context,
+      baseURL,
+      {
+        initialMinutes: 60,
+        verifyPinReply: (_body, callIndex) => {
+          if (callIndex === 0) {
+            return {
+              status: 500,
+              body: {
+                success: false,
+                error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' },
+              },
+            };
+          }
+          return {
+            status: 200,
+            body: {
+              success: true,
+              data: {
+                valid: true,
+                staff: signedStaffPayload('owner', 'Dan Owner'),
+                permissions: { manage_staff: true },
+                venue: { id: VENUE_ID, name: 'Fixture Club' },
+                tier: 'enterprise',
+              },
+            },
+          };
+        },
+      },
+    );
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`/commander/members/${MEMBER_ID}`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByText('1h 0m', { exact: true })).toBeVisible({ timeout: 15_000 });
+
+    await page.getByRole('button', { name: /Add Time/i }).first().click();
+    await page.getByRole('button', { name: /^3h$/i }).click();
+    await page.getByRole('button', { name: /Add With PIN|Add Time With PIN/i }).first().click();
+
+    const modal = await locatePinModal(page);
+    await expect(modal).toBeVisible();
+
+    const confirmBtn = modal.getByRole('button', { name: /^Confirm PIN$/i }).first();
+    await expect(confirmBtn).toBeVisible();
+    await expect(confirmBtn).toBeDisabled();
+
+    // Enter 3 digits: Confirm PIN must stay disabled and no verify call may fire.
+    for (const d of ['4', '8', '2']) {
+      await modal.getByRole('button', { name: d, exact: true }).click();
+    }
+    await expect(confirmBtn).toBeDisabled();
+    expect(verifyPinPayloads).toHaveLength(0);
+
+    // Enter 4th digit: Confirm PIN enables.
+    await modal.getByRole('button', { name: '1', exact: true }).click();
+    await expect(confirmBtn).toBeEnabled();
+
+    // Attempt 5th and 6th digits via keypad and keyboard: must be ignored / capped at 4.
+    await modal.getByRole('button', { name: '9', exact: true }).click();
+    await page.keyboard.press('5');
+
+    const statusDots = modal.getByRole('status').first();
+    await expect(statusDots).toHaveAttribute('aria-label', /^4 Of 4\b/i);
+
+    // Submit the strictly 4-digit PIN; first attempt returns HTTP 500.
+    await confirmBtn.click();
+    await expect.poll(() => verifyPinPayloads.length).toBe(1);
+    expect(verifyPinPayloads[0].pin_code).toBe('4821');
+    expect(String(verifyPinPayloads[0].pin_code)).toHaveLength(4);
+
+    // Modal stays open on 500 with error alert and preserves all 4 digits for retry.
+    await expect(modal).toBeVisible();
+    await expect(modal.getByRole('alert').first()).toBeVisible({ timeout: 5_000 });
+    await expect(statusDots).toHaveAttribute('aria-label', /^4 Of 4\b/i);
+    expect(memberPutPayloads).toHaveLength(0);
+
+    // Retry without re-entering digits.
+    const tryAgainBtn = modal.getByRole('button', { name: /^Try Again$/i }).first();
+    if (await tryAgainBtn.isVisible().catch(() => false)) {
+      await tryAgainBtn.click();
+    } else {
+      await confirmBtn.click();
+    }
+
+    await expect.poll(() => verifyPinPayloads.length).toBe(2);
+    expect(verifyPinPayloads[1].pin_code).toBe('4821');
+    await expect.poll(() => memberPutPayloads.length).toBe(1);
+    expect(memberPutPayloads[0]).toMatchObject({
+      card_action: 'manual',
+      time_balance_delta: 180,
+    });
+    await expect(page.getByText('4h 0m', { exact: true })).toBeVisible({ timeout: 10_000 });
+    expect(uncaughtErrors).toEqual([]);
+  });
+
+  test('/commander/staff PinLockoutBanner displays Tier-2 lockout badge and Clear Lockout calls DELETE ?id=...', async ({ page, context, baseURL }) => {
+    const origin = assertLocalOrigin(baseURL);
+    const uncaughtErrors: string[] = [];
+    page.on('pageerror', (err) => uncaughtErrors.push(err.message || String(err)));
+
+    const TIER2_LOCKOUT_ID = '11111111-2222-4333-8444-555555555555';
+    let activeLockouts = [
+      {
+        id: TIER2_LOCKOUT_ID,
+        scope: 'device',
+        label: 'Enrolled Terminal',
+        tier_label: '1-Hour Lockout',
+        endpoint: 'staff/verify-pin:fail:hour',
+        request_count: 10,
+        max_requests: 10,
+        remaining_seconds: 3420,
+        blocked_until: new Date(Date.now() + 3420_000).toISOString(),
+        block_reason: 'Too Many Failed PIN Attempts',
+      },
+    ];
+    const deleteIds: Array<string | null> = [];
+
+    await context.routeWebSocket('**/*', (socket) => socket.close());
+    await seedStaffStorage(context, 'owner');
+
+    await context.route('**/*', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const headers = {
+        'access-control-allow-origin': origin,
+        'access-control-allow-headers': '*',
+        'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+      };
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+
+      if (url.pathname.startsWith('/api/')) {
+        const apiPath = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+
+        if (apiPath === '/settings') {
+          return route.fulfill({
+            headers,
+            json: {
+              success: true,
+              data: {
+                venue_id: VENUE_ID,
+                room_open: true,
+                security_gate_enabled: false,
+                venue_profile: { id: VENUE_ID, name: 'Fixture Club', timezone: 'America/Chicago' },
+              },
+            },
+          });
+        }
+
+        if (apiPath === `/staff/venue/${VENUE_ID}`) {
+          return route.fulfill({
+            headers,
+            json: {
+              success: true,
+              data: {
+                staff: [
+                  {
+                    id: 'staff-owner-1',
+                    venue_id: VENUE_ID,
+                    role: 'owner',
+                    display_name: 'Dan Owner',
+                    is_active: true,
+                    has_pin: true,
+                  },
+                ],
+              },
+            },
+          });
+        }
+
+        if (apiPath === '/time-clock') {
+          return route.fulfill({ headers, json: { success: true, data: { entries: [] } } });
+        }
+
+        if (apiPath === '/staff/pin-lockouts') {
+          if (req.method() === 'DELETE') {
+            const targetId = url.searchParams.get('id');
+            deleteIds.push(targetId);
+            activeLockouts = targetId
+              ? activeLockouts.filter((row) => String(row.id) !== String(targetId))
+              : [];
+            return route.fulfill({
+              status: 200,
+              headers,
+              json: { success: true, data: { cleared: 1, lockouts: activeLockouts } },
+            });
+          }
+          return route.fulfill({
+            status: 200,
+            headers,
+            json: {
+              success: true,
+              data: {
+                lockouts: activeLockouts,
+                count: activeLockouts.length,
+              },
+            },
+          });
+        }
+
+        return route.fulfill({ headers, json: { success: true, data: {} } });
+      }
+
+      if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
+      if (url.pathname.startsWith('/auth/v1/')) return route.fulfill({ headers, json: { user: null, session: null } });
+      if (url.origin !== origin) return route.fulfill({ status: 204, body: '' });
+      return route.continue();
+    });
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/commander/staff', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByText('Dan Owner')).toBeVisible({ timeout: 15_000 });
+
+    const banner = page.getByTestId('pin-lockout-banner');
+    await expect(banner).toBeVisible({ timeout: 10_000 });
+    await expect(banner).toContainText('Enrolled Terminal');
+    await expect(banner).toContainText('1-Hour Lockout');
+    await expect(banner).toContainText('10 / 10 Failed Attempts');
+
+    await banner.getByRole('button', { name: /^Clear Lockout$/i }).click();
+
+    await expect.poll(() => deleteIds.length).toBe(1);
+    expect(deleteIds[0]).toBe(TIER2_LOCKOUT_ID);
+    await expect(banner).toHaveCount(0, { timeout: 10_000 });
+    expect(uncaughtErrors).toEqual([]);
+  });
+
+  test('/commander/reports/daily-summary Manual Time Adjustments filters by staff, exports CSV without window.open, and links to member drill-down', async ({ page, context, baseURL }) => {
+    const origin = assertLocalOrigin(baseURL);
+    const uncaughtErrors: string[] = [];
+    page.on('pageerror', (err) => uncaughtErrors.push(err.message || String(err)));
+
+    const HIGH_VALUE_RECEIPT_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeee0001';
+    const SECOND_RECEIPT_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeee0002';
+    const SECOND_MEMBER_ID = '22222222-3333-4444-8555-666666666666';
+
+    const allReceipts = [
+      {
+        id: HIGH_VALUE_RECEIPT_ID,
+        member_id: MEMBER_ID,
+        member_name: 'Pat Player',
+        member_number: 'M-101',
+        before_minutes: 60,
+        after_minutes: 300,
+        delta_minutes: 240,
+        kind: 'manual',
+        reason: 'Tournament Comped Hours',
+        actor_id: 'staff-owner-1',
+        actor_name: 'Dan Owner',
+        is_reversed: false,
+        high_value: true,
+        estimated_value_dollars: 48,
+        created_at: '2026-12-13T18:30:00.000Z',
+      },
+      {
+        id: SECOND_RECEIPT_ID,
+        member_id: SECOND_MEMBER_ID,
+        member_name: 'Sam Grinder',
+        member_number: 'M-202',
+        before_minutes: 90,
+        after_minutes: 60,
+        delta_minutes: -30,
+        kind: 'manual',
+        reason: 'Seat Billing Correction',
+        actor_id: 'staff-mgr-2',
+        actor_name: 'Maya Manager',
+        is_reversed: false,
+        high_value: false,
+        estimated_value_dollars: -6,
+        created_at: '2026-12-13T17:15:00.000Z',
+      },
+    ];
+
+    const availableStaff = [
+      {
+        actor_id: 'staff-owner-1',
+        actor_name: 'Dan Owner',
+        count: 1,
+        added_minutes: 240,
+        deducted_minutes: 0,
+        reversed_minutes: 0,
+        net_minutes: 240,
+      },
+      {
+        actor_id: 'staff-mgr-2',
+        actor_name: 'Maya Manager',
+        count: 1,
+        added_minutes: 0,
+        deducted_minutes: 30,
+        reversed_minutes: 0,
+        net_minutes: -30,
+      },
+    ];
+
+    const reportQueries: string[] = [];
+
+    await context.routeWebSocket('**/*', (socket) => socket.close());
+    await seedStaffStorage(context, 'owner');
+    await context.addInitScript(() => {
+      (window as unknown as Record<string, unknown>).__windowOpenCalls = [];
+      window.open = (...args: unknown[]) => {
+        ((window as unknown as Record<string, unknown[]>).__windowOpenCalls).push(args);
+        return null;
+      };
+    });
+
+    await context.route('**/*', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const headers = {
+        'access-control-allow-origin': origin,
+        'access-control-allow-headers': '*',
+        'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+      };
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+
+      if (url.pathname.startsWith('/api/')) {
+        const apiPath = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+
+        if (apiPath === '/settings') {
+          return route.fulfill({
+            headers,
+            json: {
+              success: true,
+              data: {
+                venue_id: VENUE_ID,
+                room_open: true,
+                security_gate_enabled: false,
+                time_billing_rate: 12,
+                venue_profile: { id: VENUE_ID, name: 'Fixture Club', timezone: 'America/Chicago' },
+              },
+            },
+          });
+        }
+
+        if (apiPath === '/staff/pin-lockouts') {
+          return route.fulfill({ headers, json: { success: true, data: { lockouts: [], count: 0 } } });
+        }
+
+        if (apiPath === '/reports/summary') {
+          return route.fulfill({
+            headers,
+            json: { success: true, data: { total_players: 18, tournaments_run: 1, table_hours: 42 } },
+          });
+        }
+
+        if (apiPath === '/cashier') {
+          return route.fulfill({
+            headers,
+            json: {
+              success: true,
+              business_today: '2026-12-13',
+              business_date: '2026-12-13',
+              data: [],
+              summary: { opening_bank: 5000 },
+            },
+          });
+        }
+
+        if (apiPath === '/reports/daily') {
+          return route.fulfill({
+            headers,
+            json: {
+              success: true,
+              data: {
+                report: {
+                  date: '2026-12-13',
+                  summary: {
+                    total_players: 18,
+                    peak_tables: 4,
+                    waitlist_joins: 12,
+                    waitlist_seated: 9,
+                    total_hours: 42,
+                  },
+                  gamesByStakes: [],
+                  tournaments: [],
+                  comps: { issued: 0, voided: 0, net: 0 },
+                },
+              },
+            },
+          });
+        }
+
+        if (apiPath === '/cashier/title31') {
+          return route.fulfill({ headers, json: { success: true, data: { reports: [], summary: {} } } });
+        }
+
+        if (apiPath === '/reports/card-time-adjustments') {
+          reportQueries.push(url.search);
+          const actorId = url.searchParams.get('actor_id');
+          const filteredReceipts = actorId
+            ? allReceipts.filter((r) => r.actor_id === actorId)
+            : allReceipts;
+          const filteredStaff = actorId
+            ? availableStaff.filter((s) => s.actor_id === actorId)
+            : availableStaff;
+          const addMins = filteredReceipts
+            .filter((r) => r.delta_minutes > 0)
+            .reduce((sum, r) => sum + r.delta_minutes, 0);
+          const deductMins = filteredReceipts
+            .filter((r) => r.delta_minutes < 0)
+            .reduce((sum, r) => sum + Math.abs(r.delta_minutes), 0);
+          return route.fulfill({
+            status: 200,
+            headers,
+            json: {
+              success: true,
+              data: {
+                date_range: {
+                  start_date: '2026-12-13',
+                  end_date: '2026-12-13',
+                  timezone: 'America/Chicago',
+                },
+                hourly_rate: 12,
+                time_billing_rate: 12,
+                high_value_threshold_minutes: 120,
+                summary: {
+                  manual_add_count: filteredReceipts.filter((r) => r.delta_minutes > 0).length,
+                  manual_add_minutes: addMins,
+                  manual_deduct_count: filteredReceipts.filter((r) => r.delta_minutes < 0).length,
+                  manual_deduct_minutes: deductMins,
+                  reversal_count: 0,
+                  reversal_minutes: 0,
+                  reversal_net_minutes: 0,
+                  net_manual_minutes: addMins - deductMins,
+                  system_adjustment_count: 0,
+                  system_added_minutes: 0,
+                  system_deducted_minutes: 0,
+                  system_net_minutes: 0,
+                  total_net_minutes: addMins - deductMins,
+                  total_count: filteredReceipts.length,
+                },
+                available_staff: availableStaff,
+                by_staff: filteredStaff,
+                receipts: filteredReceipts,
+                total_matching: filteredReceipts.length,
+                truncated: false,
+                scan_capped: false,
+              },
+            },
+          });
+        }
+
+        return route.fulfill({ headers, json: { success: true, data: {} } });
+      }
+
+      if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
+      if (url.pathname.startsWith('/auth/v1/')) return route.fulfill({ headers, json: { user: null, session: null } });
+      if (url.origin !== origin) return route.fulfill({ status: 204, body: '' });
+      return route.continue();
+    });
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/commander/reports/daily-summary', { waitUntil: 'domcontentloaded' });
+
+    const section = page.locator('#card-time-adjustments');
+    await expect(section).toBeVisible({ timeout: 15_000 });
+    await expect(section.getByRole('heading', { name: /Manual Time Adjustments/i })).toBeVisible();
+    await expect(section).toContainText('Pat Player');
+    await expect(section).toContainText('Sam Grinder');
+    await expect(section).toContainText('+240m');
+
+    // Verify member drill-down link points to /commander/members/<id>?expand=card-time&receipt=<receiptId>.
+    const memberLink = section.getByRole('link', { name: 'Pat Player' }).first();
+    await expect(memberLink).toBeVisible();
+    await expect(memberLink).toHaveAttribute(
+      'href',
+      `/commander/members/${MEMBER_ID}?expand=card-time&receipt=${HIGH_VALUE_RECEIPT_ID}`,
+    );
+
+    // Filter by staff chip (Dan Owner) and verify filtered receipts render cleanly.
+    await section.getByRole('button', { name: /Dan Owner/i }).first().click();
+    await expect.poll(() => reportQueries.some((q) => q.includes('actor_id=staff-owner-1'))).toBe(true);
+    await expect(section).toContainText('Pat Player');
+    await expect(section).not.toContainText('Sam Grinder');
+
+    // Trigger CSV export and verify browser download occurs without any window.open() call.
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      section.getByRole('button', { name: /Export CSV/i }).click(),
+    ]);
+    expect(download.suggestedFilename()).toMatch(/^manual-time-adjustments-.*\.csv$/);
+
+    const openCalls = await page.evaluate(
+      () => (window as unknown as Record<string, unknown[]>).__windowOpenCalls || [],
+    );
+    expect(openCalls).toEqual([]);
     expect(uncaughtErrors).toEqual([]);
   });
 });

@@ -22,8 +22,6 @@ import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFe
 import { MANAGER_ROLES, hasRole } from '../../../lib/commander/roleGuard';
 import { STAFF_PIN_ENTRY_MAX } from '../../../lib/commander/staffPinRules';
 
-const STAFF_PIN_ENTRY_MIN = 4;
-
 export const CHIP_DENOMINATIONS = [
   { key: 'chip_1', value: 1, label: '$1 Chip' },
   { key: 'chip_5', value: 5, label: '$5 Chip' },
@@ -388,8 +386,8 @@ export default function CageComplianceDrawer({
     if (e && typeof e.preventDefault === 'function') e.preventDefault();
     if (managerPinBusy) return;
     const cleanPin = managerPin.replace(/\D/g, '');
-    if (cleanPin.length < STAFF_PIN_ENTRY_MIN || cleanPin.length > STAFF_PIN_ENTRY_MAX) {
-      setManagerPinError('Enter A 4 To 6 Digit Manager Or Owner PIN');
+    if (cleanPin.length !== STAFF_PIN_ENTRY_MAX) {
+      setManagerPinError('Enter A 4-Digit Manager Or Owner PIN');
       return;
     }
     setManagerPinBusy(true);
@@ -1100,14 +1098,14 @@ export default function CageComplianceDrawer({
                                 setManagerPinError('');
                                 setManagerPin(e.target.value.replace(/\D/g, '').slice(0, STAFF_PIN_ENTRY_MAX));
                               }}
-                              placeholder="Manager PIN (4 To 6 Digits)"
+                              placeholder="Manager PIN (4 Digits)"
                               aria-label="Manager Co-Sign PIN"
                               autoComplete="off"
                               className="flex-1 min-w-[160px] bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-xs font-bold tracking-widest text-center text-[#F2F7FF] outline-none focus:border-[#1054AE]"
                             />
                             <button
                               type="submit"
-                              disabled={managerPinBusy || managerPin.length < STAFF_PIN_ENTRY_MIN || managerPin.length > STAFF_PIN_ENTRY_MAX}
+                              disabled={managerPinBusy || managerPin.length !== STAFF_PIN_ENTRY_MAX}
                               className="px-4 py-2 rounded-lg bg-[#0C55C0] text-[#F2F7FF] text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                             >
                               {managerPinBusy

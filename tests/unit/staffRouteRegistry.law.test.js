@@ -117,9 +117,7 @@ describe('popup registry', () => {
   // pages/commander/** that lack `role="dialog"` / `<dialog>` / `SatinDialog`.
   // Migrate a modal to SatinDialog, then lower or delete its entry here.
   // Never add a new file or raise an existing count.
-  const LEGACY_UNREGISTERED_MODAL_BACKDROPS = {
-    'pages/commander/members/[id].js': 1,
-  };
+  const LEGACY_UNREGISTERED_MODAL_BACKDROPS = {};
 
   it('no page under pages/commander/** adds an unregistered fixed inset-0 modal backdrop missing role="dialog" / SatinDialog', () => {
     const found = {};

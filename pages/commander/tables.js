@@ -26,6 +26,7 @@ import useLastGoodData from '../../src/lib/commander/useLastGoodData';
 
 const SeatActionDrawer = dynamic(() => import('../../src/components/commander/tables/SeatActionDrawer'), { ssr: false });
 const AddTableModal = dynamic(() => import('../../src/components/commander/tables/AddTableModal'), { ssr: false });
+const BulkTimeCreditModal = dynamic(() => import('../../src/components/commander/tables/BulkTimeCreditModal'), { ssr: false });
 const PrivateTableBookingModal = dynamic(() => import('../../src/components/commander/tables/PrivateTableBookingModal'), { ssr: false });
 const TablesSecondaryModals = dynamic(() => import('../../src/components/commander/tables/TablesSecondaryModals'), { ssr: false });
 // Hosts TableMaintenanceModal, TableHistoryPanel, TableRuleTagsDrawer, LoadError, filters, idle grid & online reconcile banner.
@@ -118,6 +119,7 @@ export default function CommanderTablesPage() {
   const [selectedTableId, setSelectedTableId] = useState(null);
   const [seatDrawer, setSeatDrawer] = useState(null); // { tableId, seatNumber }
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showBulkCreditModal, setShowBulkCreditModal] = useState(false);
   const [showPrivateBookingModal, setShowPrivateBookingModal] = useState(false);
   const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
   const [maintenanceTable, setMaintenanceTable] = useState(null);
@@ -150,6 +152,7 @@ export default function CommanderTablesPage() {
       if (e.key === 'Escape') {
         if (maintenanceTable) { setMaintenanceTable(null); return; }
         if (historyTable) { setHistoryTable(null); return; }
+        if (showBulkCreditModal) { setShowBulkCreditModal(false); return; }
         if (showPrivateBookingModal) { setShowPrivateBookingModal(false); return; }
         if (showAddModal) { setShowAddModal(false); return; }
         if (seatDrawer) { setSeatDrawer(null); return; }
@@ -157,7 +160,7 @@ export default function CommanderTablesPage() {
       }
       const tag = String(e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
-      if (showAddModal || showPrivateBookingModal || seatDrawer || maintenanceTable || historyTable) return;
+      if (showAddModal || showBulkCreditModal || showPrivateBookingModal || seatDrawer || maintenanceTable || historyTable) return;
       if (typeof window !== 'undefined' && Date.now() <= Number(window.__commanderWedgeBurstUntil || 0)) return;
       if (e.key === '/') {
         e.preventDefault();
@@ -171,7 +174,7 @@ export default function CommanderTablesPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showAddModal, showPrivateBookingModal, seatDrawer, maintenanceTable, historyTable]);
+  }, [showAddModal, showBulkCreditModal, showPrivateBookingModal, seatDrawer, maintenanceTable, historyTable]);
 
   useEffect(() => {
     if (!toast) return;
@@ -562,6 +565,15 @@ export default function CommanderTablesPage() {
               >
                 Private Booking
               </SatinButton>
+              {['owner', 'manager', 'admin'].includes(String(staff?.role || '').toLowerCase()) && (
+                <SatinButton
+                  variant="secondary"
+                  onClick={() => setShowBulkCreditModal(true)}
+                  style={{ gap: '6px', padding: '0 14px', minHeight: 44, color: '#F2F7FF', fontWeight: 600, fontSize: '13px' }}
+                >
+                  Bulk Time Credit
+                </SatinButton>
+              )}
               <SatinButton
                 variant="primary"
                 onClick={() => setShowAddModal(true)}
@@ -1011,6 +1023,28 @@ export default function CommanderTablesPage() {
             defaultStartNumber={nextTableNumber}
             onClose={() => setShowAddModal(false)}
             onSubmit={handleAddTables}
+          />
+        )}
+
+        {/* Lazy-Loaded Manager Bulk Seated-Player Time Credit Modal */}
+        {showBulkCreditModal && (
+          <BulkTimeCreditModal
+            open={showBulkCreditModal}
+            venueId={venueId}
+            tables={tables}
+            sessions={sessions}
+            onClose={() => setShowBulkCreditModal(false)}
+            onComplete={(result) => {
+              const credited = Number(result?.credited_count || 0);
+              const mins = Number(result?.minutes || 0);
+              setToast({
+                type: 'success',
+                text: credited > 0
+                  ? `Credited +${mins}m To ${credited} Seated Member${credited === 1 ? '' : 's'}`
+                  : 'Bulk Time Credit Processed',
+              });
+              fetchTables();
+            }}
           />
         )}
 

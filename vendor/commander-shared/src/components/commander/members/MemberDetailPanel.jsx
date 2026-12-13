@@ -14,7 +14,7 @@ import { useRouter } from 'next/router';
 import {
     X, User, Mail, Phone, MapPin, Calendar, CreditCard,
     Clock, FileText, Edit2, Shield, ShieldCheck, Printer,
-    DollarSign, AlertTriangle, Lock, Eye, EyeOff, ScanLine, Loader2, Send,
+    DollarSign, AlertTriangle, Lock, Eye, EyeOff, ScanLine, Loader2, Send, Delete,
 } from 'lucide-react';
 import MemberCard from './MemberCard';
 import IdCaptureModal from './IdCaptureModal';
@@ -149,10 +149,22 @@ const MANAGER_ONLY_BALANCE_FIELDS = [
     'comp_lifetime_earned',
     'comp_lifetime_redeemed',
 ];
+const PIN_LENGTH = 4;
+const PIN_DIGITS_REGEX = /^\d{4}$/;
+const PIN_REQUIRED_MESSAGE = 'Enter Your 4-Digit Staff PIN';
+const ID_VIEW_PIN_REQUIRED_MESSAGE = 'Enter 4-Digit Owner / Supervisor PIN';
 const PIN_SERVER_ERROR_MESSAGE = 'Server Error Checking PIN. Try Again.';
 const PIN_RATE_LIMIT_FALLBACK = 'Too Many Attempts. Try Again Shortly.';
 const ID_VIEW_AUTO_HIDE_SECONDS = 60;
 const ID_VIEW_AUTH_ERROR_FALLBACK = 'Owner Or Supervisor PIN Required To View ID Images.';
+
+function sanitizePinDigits(raw) {
+    return String(raw ?? '').replace(/\D/g, '').slice(0, PIN_LENGTH);
+}
+
+function isValidFourDigitPin(pin) {
+    return typeof pin === 'string' && PIN_DIGITS_REGEX.test(pin);
+}
 
 const SMS_REASON_LABELS = {
     sms_suppressed: 'Carrier Refused This Number',
@@ -646,6 +658,7 @@ export default function MemberDetailPanel({
     const [pinError, setPinError] = useState('');
     const [pinLoading, setPinLoading] = useState(false);
     const pinInputRef = useRef(null);
+    const verifyPinAndSaveRef = useRef(null);
 
     // Private Club ID Images (canvas-only rendering; zero object URLs, zero downloads;
     // Owner/Supervisor PIN-gated view token held strictly in volatile memory)
@@ -736,6 +749,10 @@ export default function MemberDetailPanel({
             setEditForm(buildEditForm(currentProp));
             setDetailLoaded(false);
             setEditing(false);
+            setShowPinModal(false);
+            setPinValue('');
+            setPinError('');
+            setPinLoading(false);
             setShowIdImages(false);
             setShowIdViewPin(false);
             setIdViewPin('');
@@ -1001,10 +1018,45 @@ export default function MemberDetailPanel({
         handleOpenIdCapture();
     }, [canCaptureIdImages, activeHasFront, activeHasBack, activeCapturedAt, handleOpenIdCapture]);
 
+    // Hardware keyboard support while the 4-digit Staff PIN modal is open
+    // (seamlessly works alongside the on-screen touch 0-9 keypad).
+    useEffect(() => {
+        if (!showPinModal || typeof window === 'undefined') return undefined;
+        const onPinModalKeyDown = (e) => {
+            if (e.metaKey || e.ctrlKey || e.altKey) return;
+            if (e.key === 'Escape') {
+                if (!pinLoading) {
+                    e.preventDefault();
+                    setShowPinModal(false);
+                    setPinValue('');
+                    setPinError('');
+                }
+                return;
+            }
+            // When focus is inside the PIN <input>, let native input onChange/onKeyDown handle typing.
+            if (pinInputRef.current && e.target === pinInputRef.current) return;
+            if (pinLoading) return;
+            if (/^\d$/.test(e.key)) {
+                e.preventDefault();
+                setPinValue((prev) => sanitizePinDigits(`${prev}${e.key}`));
+                setPinError('');
+            } else if (e.key === 'Backspace') {
+                e.preventDefault();
+                setPinValue((prev) => prev.slice(0, -1));
+                setPinError('');
+            } else if (e.key === 'Enter') {
+                e.preventDefault();
+                verifyPinAndSaveRef.current?.();
+            }
+        };
+        window.addEventListener('keydown', onPinModalKeyDown);
+        return () => window.removeEventListener('keydown', onPinModalKeyDown);
+    }, [showPinModal, pinLoading]);
+
     const handleAuthorizeIdView = useCallback(async () => {
         if (!canViewIdImages || !activeMemberId || idViewPinLoading) return;
-        if (!idViewPin || idViewPin.length < 4) {
-            setIdViewPinError('Enter Owner / Supervisor PIN');
+        if (!isValidFourDigitPin(idViewPin) || idViewPin.length !== 4) {
+            setIdViewPinError(ID_VIEW_PIN_REQUIRED_MESSAGE);
             return;
         }
         setIdViewPinLoading(true);
@@ -1307,8 +1359,9 @@ export default function MemberDetailPanel({
 
     // Verify PIN and save
     const verifyPinAndSave = async () => {
-        if (!pinValue || pinValue.length < 4) {
-            setPinError('Enter Your PIN');
+        if (pinLoading) return;
+        if (!isValidFourDigitPin(pinValue) || pinValue.length !== 4) {
+            setPinError('Enter Your 4-Digit Staff PIN');
             return;
         }
         setPinLoading(true);
@@ -1337,6 +1390,7 @@ export default function MemberDetailPanel({
             const staffRole = String(pinData.staff?.role || '').toLowerCase();
             const allowedRoles = managerPinRequired ? MANAGER_ROLES : CASHIER_VIEW_ROLES;
             if (!allowedRoles.includes(staffRole)) {
+                setPinValue('');
                 setPinError(
                     managerPinRequired
                         ? 'Insufficient Permissions - Manager Role Required For Restricted Changes'
@@ -1419,6 +1473,25 @@ export default function MemberDetailPanel({
             setPinLoading(false);
             setSaving(false);
         }
+    };
+    verifyPinAndSaveRef.current = verifyPinAndSave;
+
+    const handlePinDigitPress = (digit) => {
+        if (pinLoading) return;
+        setPinValue((prev) => sanitizePinDigits(`${prev}${digit}`));
+        setPinError('');
+    };
+
+    const handlePinBackspace = () => {
+        if (pinLoading) return;
+        setPinValue((prev) => prev.slice(0, -1));
+        setPinError('');
+    };
+
+    const handlePinClear = () => {
+        if (pinLoading) return;
+        setPinValue('');
+        setPinError('');
     };
 
     const formatTime = (minutes) => {
@@ -1820,18 +1893,19 @@ export default function MemberDetailPanel({
                                                 ref={idViewPinInputRef}
                                                 type="password"
                                                 inputMode="numeric"
+                                                pattern="[0-9]*"
                                                 autoComplete="off"
-                                                maxLength={6}
+                                                maxLength={4}
                                                 data-testid="member-detail-id-view-pin-input"
                                                 value={idViewPin}
                                                 onChange={(e) => {
-                                                    setIdViewPin(e.target.value.replace(/\D/g, ''));
+                                                    setIdViewPin(sanitizePinDigits(e.target.value));
                                                     setIdViewPinError('');
                                                 }}
                                                 onKeyDown={(e) => {
                                                     if (e.key === 'Enter') handleAuthorizeIdView();
                                                 }}
-                                                placeholder="Enter PIN"
+                                                placeholder="4-Digit PIN"
                                                 className="w-full px-3 py-2 bg-[#040D18] border border-[#5A7590] rounded-lg text-center text-base font-mono text-[#F2F7FF] tracking-[0.35em] focus:border-[#1054AE] focus:outline-none"
                                             />
                                             {idViewPinError && (
@@ -1855,7 +1929,7 @@ export default function MemberDetailPanel({
                                                 <button
                                                     type="button"
                                                     data-testid="member-detail-id-view-unlock-button"
-                                                    disabled={idViewPinLoading}
+                                                    disabled={idViewPinLoading || idViewPin.length !== 4}
                                                     onClick={handleAuthorizeIdView}
                                                     className="flex-1 py-1.5 px-3 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-xs font-medium transition-colors disabled:opacity-60"
                                                 >
@@ -2007,42 +2081,127 @@ export default function MemberDetailPanel({
 
             {/* PIN Verification Modal */}
             {showPinModal && (
-                <div className="fixed inset-0 z-[60] flex items-center justify-center">
-                    <div className="absolute inset-0 bg-black/70" onClick={() => setShowPinModal(false)} />
-                    <div className="relative bg-[#0A1829] rounded-xl w-full max-w-xs p-6 border border-[#445E77] shadow-2xl text-center">
-                        <div className="w-14 h-14 bg-[#0C55C0]/20 rounded-full flex items-center justify-center mx-auto mb-4">
-                            <Lock className="w-7 h-7 text-[#F2F7FF]" />
+                <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+                    <div className="absolute inset-0 bg-black/70" onClick={() => { if (!pinLoading) setShowPinModal(false); }} />
+                    <div
+                        data-testid="member-detail-pin-modal"
+                        className="relative bg-[#0A1829] rounded-xl w-full max-w-xs p-5 border border-[#445E77] shadow-2xl text-center"
+                    >
+                        <div className="w-12 h-12 bg-[#0C55C0]/20 rounded-full flex items-center justify-center mx-auto mb-3">
+                            <Lock className="w-6 h-6 text-[#F2F7FF]" />
                         </div>
                         <h3 className="text-lg font-bold text-[#F2F7FF] mb-1">
                             {managerPinRequired ? 'Manager PIN Required' : 'Verify Staff PIN'}
                         </h3>
-                        <p className="text-xs text-[#9FB3C8] mb-4">
+                        <p className="text-xs text-[#9FB3C8] mb-3">
                             {managerPinRequired
                                 ? 'Manager Or Owner PIN Required For Restricted Changes'
                                 : 'Authorized Desk Staff PIN Required To Save Changes'}
                         </p>
 
+                        {/* 4-Digit PIN Progress Dots */}
+                        <div
+                            data-testid="member-detail-pin-dots"
+                            className="flex items-center justify-center gap-3 mb-3"
+                            aria-label={`${pinValue.length} Of 4 PIN Digits Entered`}
+                        >
+                            {[0, 1, 2, 3].map((idx) => (
+                                <div
+                                    key={idx}
+                                    data-testid={`member-detail-pin-dot-${idx}`}
+                                    data-filled={idx < pinValue.length ? 'true' : 'false'}
+                                    className={`w-4 h-4 rounded-full border-2 transition-colors ${
+                                        idx < pinValue.length
+                                            ? 'bg-[#1054AE] border-[#3C82E0]'
+                                            : 'bg-[#040D18] border-[#5A7590]'
+                                    }`}
+                                />
+                            ))}
+                        </div>
+
+                        {/* Hardware Keyboard Input (Synced With Touch Keypad) */}
                         <input
                             ref={pinInputRef}
                             type="password"
                             inputMode="numeric"
-                            maxLength={6}
+                            pattern="[0-9]*"
+                            autoComplete="off"
+                            maxLength={4}
+                            data-testid="member-detail-pin-input"
                             value={pinValue}
-                            onChange={e => { setPinValue(e.target.value.replace(/\D/g, '')); setPinError(''); }}
-                            onKeyDown={e => { if (e.key === 'Enter') verifyPinAndSave(); }}
-                            placeholder="Enter PIN"
-                            className="w-full px-4 py-3 bg-[#040D18] border-2 border-[#445E77] rounded-xl text-center text-2xl font-mono text-[#F2F7FF] tracking-[0.5em] focus:border-[#1054AE] focus:outline-none mb-3"
+                            onChange={(e) => { setPinValue(sanitizePinDigits(e.target.value)); setPinError(''); }}
+                            onKeyDown={(e) => { if (e.key === 'Enter') verifyPinAndSave(); }}
+                            placeholder="4-Digit PIN"
+                            className="w-full px-3 py-2 bg-[#040D18] border border-[#445E77] rounded-lg text-center text-lg font-mono text-[#F2F7FF] tracking-[0.5em] focus:border-[#1054AE] focus:outline-none mb-3"
                         />
 
                         {pinError && (
-                            <div className="flex items-center justify-center gap-1.5 text-xs text-[#EF4444] mb-3">
-                                <AlertTriangle className="w-3.5 h-3.5" /> {pinError}
+                            <div role="alert" data-testid="member-detail-pin-error" className="flex items-center justify-center gap-1.5 text-xs text-[#EF4444] mb-3">
+                                <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" /> <span>{pinError}</span>
                             </div>
                         )}
 
+                        {/* Touch-Friendly 0-9 Numeric Keypad */}
+                        <div data-testid="member-detail-pin-keypad" className="grid grid-cols-3 gap-2 mb-3">
+                            {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((digit) => (
+                                <button
+                                    key={digit}
+                                    type="button"
+                                    data-testid={`member-detail-pin-key-${digit}`}
+                                    disabled={pinLoading}
+                                    onClick={() => handlePinDigitPress(String(digit))}
+                                    className="min-h-[48px] py-2.5 rounded-xl bg-[#132A42] hover:bg-[#1B3753] active:bg-[#1054AE] border border-[#445E77] text-[#F2F7FF] text-lg font-bold transition-colors select-none disabled:opacity-50"
+                                >
+                                    {digit}
+                                </button>
+                            ))}
+                            <button
+                                type="button"
+                                data-testid="member-detail-pin-clear"
+                                disabled={pinLoading || pinValue.length === 0}
+                                onClick={handlePinClear}
+                                className="min-h-[48px] py-2.5 rounded-xl bg-[#132A42] hover:bg-[#1B3753] active:bg-[#040D18] border border-[#445E77] text-[#BDD0E2] text-xs font-bold transition-colors select-none disabled:opacity-40"
+                            >
+                                Clear
+                            </button>
+                            <button
+                                type="button"
+                                data-testid="member-detail-pin-key-0"
+                                disabled={pinLoading}
+                                onClick={() => handlePinDigitPress('0')}
+                                className="min-h-[48px] py-2.5 rounded-xl bg-[#132A42] hover:bg-[#1B3753] active:bg-[#1054AE] border border-[#445E77] text-[#F2F7FF] text-lg font-bold transition-colors select-none disabled:opacity-50"
+                            >
+                                0
+                            </button>
+                            <button
+                                type="button"
+                                data-testid="member-detail-pin-backspace"
+                                aria-label="Delete Digit"
+                                disabled={pinLoading || pinValue.length === 0}
+                                onClick={handlePinBackspace}
+                                className="min-h-[48px] py-2.5 rounded-xl bg-[#132A42] hover:bg-[#1B3753] active:bg-[#040D18] border border-[#445E77] text-[#BDD0E2] flex items-center justify-center transition-colors select-none disabled:opacity-40"
+                            >
+                                <Delete className="w-5 h-5" />
+                            </button>
+                        </div>
+
                         <div className="flex gap-2">
-                            <button onClick={() => setShowPinModal(false)} className="flex-1 py-2.5 bg-[#132A42] text-[#BDD0E2] rounded-lg text-sm font-medium">Cancel</button>
-                            <button onClick={verifyPinAndSave} disabled={pinLoading} className="flex-1 py-2.5 bg-[#0C55C0] text-white rounded-lg text-sm font-medium">
+                            <button
+                                type="button"
+                                data-testid="member-detail-pin-cancel"
+                                disabled={pinLoading}
+                                onClick={() => { setShowPinModal(false); setPinValue(''); setPinError(''); }}
+                                className="flex-1 py-2.5 bg-[#132A42] hover:bg-[#1B3753] text-[#BDD0E2] rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                data-testid="member-detail-pin-confirm"
+                                onClick={verifyPinAndSave}
+                                disabled={pinLoading || pinValue.length !== 4}
+                                className="flex-1 py-2.5 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
+                            >
                                 {pinLoading ? 'Verifying...' : 'Confirm'}
                             </button>
                         </div>

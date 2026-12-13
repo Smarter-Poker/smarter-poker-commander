@@ -43,7 +43,8 @@ import { hasRole, CASHIER_ROLES, MANAGER_ROLES } from '../../src/lib/commander/r
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
-import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
+import StaffPinModal from '../../src/components/commander/shared/StaffPinModal';
 import { buildTimeBillingThermalPayload } from '../../src/lib/commander/timeBillingReceipt';
 import { autoPrintReceipt, receiptLogoHtml } from '../../src/lib/commander/receiptTemplates';
 import useClientNow from '../../src/hooks/useClientNow';
@@ -181,11 +182,8 @@ export default function TimeBilling() {
   const [memberSaving, setMemberSaving] = useState(null);
   const [memberDirty, setMemberDirty] = useState({});
 
-  // PIN verification state
+  // PIN verification state (consolidated onto StaffPinModal)
   const [pinStep, setPinStep] = useState(false);
-  const [pinDigits, setPinDigits] = useState('');
-  const [pinError, setPinError] = useState('');
-  const [pinVerifying, setPinVerifying] = useState(false);
   const [verifiedStaff, setVerifiedStaff] = useState(null);
   const [pendingAction, setPendingAction] = useState(null);
   const [pinCacheExpiry, setPinCacheExpiry] = useState(0);
@@ -197,8 +195,6 @@ export default function TimeBilling() {
   const [syncVenueId] = useState(() => getVenueId());
   const fetchSeqRef = useRef(0);
   const pricingSavingRef = useRef(false);
-  const pinVerifyingRef = useRef(false);
-  const pinDigitsRef = useRef('');
   const actionBusyRef = useRef(null);
   const stoppingRef = useRef(null);
   const startingRef = useRef(false);
@@ -475,139 +471,34 @@ export default function TimeBilling() {
       }
       return;
     }
-    pinDigitsRef.current = '';
-    setPinDigits('');
-    setPinError('');
     setPendingAction({ type, session });
     setPinStep(true);
   };
 
-  // PIN gate: verify then execute pending action (always reads JSON before checking res.ok)
-  const verifyPinAndExecute = async (digits) => {
-    const clean = String(digits ?? pinDigitsRef.current).replace(/\D/g, '');
-    if (clean.length < 4 || clean.length > 6 || pinVerifying || pinVerifyingRef.current) return;
-    pinVerifyingRef.current = true;
-    setPinVerifying(true);
-    setPinError('');
-    try {
-      const venueId = getVenueId();
-      const pinRes = await commanderFetch('/api/commander/staff/verify-pin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId, pin_code: clean, purpose: 'override' }),
-      });
-      const pinJson = await readJson(pinRes);
-      const pinData = apiData(pinJson);
+  // PIN gate callback: enforce CASHIER_ROLES + walk-away guard, then execute pending action
+  const handlePinVerified = async (staffObj) => {
+    if (!hasRole(staffObj, CASHIER_ROLES)) {
+      throw new Error('Insufficient Role Permissions');
+    }
+    const terminalStaff = getStaffData();
+    const canCacheStaff = !hasRole(staffObj, MANAGER_ROLES) || hasRole(terminalStaff, MANAGER_ROLES);
+    if (canCacheStaff) {
+      setVerifiedStaff(staffObj);
+      setPinCacheExpiry(Date.now() + 5 * 60 * 1000);
+    } else {
+      setVerifiedStaff(null);
+      setPinCacheExpiry(0);
+    }
 
-      if (pinRes.status >= 500) {
-        setPinError(extractError(pinJson, 'Unable To Reach Verification Service. Please Try Again.'));
-        return;
-      }
-
-      if (pinRes.status === 429) {
-        setPinError(extractError(pinJson, 'Too Many Attempts, Try Again Later'));
-        pinDigitsRef.current = '';
-        setPinDigits('');
-        return;
-      }
-
-      if (!pinRes.ok || !pinJson?.success || !pinData.valid) {
-        setPinError(extractError(pinJson, 'Invalid PIN'));
-        pinDigitsRef.current = '';
-        setPinDigits('');
-        return;
-      }
-
-      const staffObj = pinData.staff;
-      if (!hasRole(staffObj, CASHIER_ROLES)) {
-        setPinError('Insufficient Role Permissions');
-        pinDigitsRef.current = '';
-        setPinDigits('');
-        return;
-      }
-
-      const terminalStaff = getStaffData();
-      const canCacheStaff = !hasRole(staffObj, MANAGER_ROLES) || hasRole(terminalStaff, MANAGER_ROLES);
-      if (canCacheStaff) {
-        setVerifiedStaff(staffObj);
-        setPinCacheExpiry(Date.now() + 5 * 60 * 1000);
-      } else {
-        setVerifiedStaff(null);
-        setPinCacheExpiry(0);
-      }
-      pinDigitsRef.current = '';
-      setPinDigits('');
-      setPinStep(false);
-
-      const action = pendingAction;
-      setPendingAction(null);
-      if (action?.type === 'payment') {
-        await doRecordPayment(staffObj);
-      } else if (action?.type === 'stop') {
-        await doStopSession(action.session?.id, staffObj);
-      }
-    } catch (err) {
-      console.warn('PIN verify error:', err);
-      setPinError('Network Error. Please Try Again.');
-    } finally {
-      pinVerifyingRef.current = false;
-      setPinVerifying(false);
+    const action = pendingAction;
+    setPendingAction(null);
+    setPinStep(false);
+    if (action?.type === 'payment') {
+      await doRecordPayment(staffObj);
+    } else if (action?.type === 'stop') {
+      await doStopSession(action.session?.id, staffObj);
     }
   };
-
-  const handlePinDigit = (d) => {
-    if (pinVerifying || pinVerifyingRef.current || pinDigitsRef.current.length >= 6) return;
-    const next = pinDigitsRef.current + d;
-    pinDigitsRef.current = next;
-    setPinDigits(next);
-    setPinError('');
-  };
-
-  useEffect(() => {
-    if (!pinStep) return undefined;
-    const onKeyDown = (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === 'Escape') {
-        if (!pinVerifyingRef.current) {
-          e.preventDefault();
-          pinDigitsRef.current = '';
-          setPinStep(false);
-          setPinDigits('');
-          setPinError('');
-          setPendingAction(null);
-        }
-        return;
-      }
-      if (pinVerifyingRef.current) return;
-      if (e.key >= '0' && e.key <= '9') {
-        e.preventDefault();
-        if (pinDigitsRef.current.length < 6) {
-          const next = pinDigitsRef.current + e.key;
-          pinDigitsRef.current = next;
-          setPinDigits(next);
-          setPinError('');
-        }
-      } else if (e.key === 'Backspace') {
-        e.preventDefault();
-        const next = pinDigitsRef.current.slice(0, -1);
-        pinDigitsRef.current = next;
-        setPinDigits(next);
-        setPinError('');
-      } else if (e.key === 'Delete') {
-        e.preventDefault();
-        pinDigitsRef.current = '';
-        setPinDigits('');
-        setPinError('');
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        if (pinDigitsRef.current.length >= 4 && pinDigitsRef.current.length <= 6) {
-          verifyPinAndExecute(pinDigitsRef.current);
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pinStep, pendingAction]);
 
   // Pause / Resume / Meal Break / Add Time action handler
   const handleSessionAction = async (session, action, extraBody = {}) => {
@@ -1822,107 +1713,22 @@ export default function TimeBilling() {
         </div>
       )}
 
-      {/* PIN KEYPAD MODAL */}
-      {pinStep && (
-        <SatinDialog
-          id="time-billing-pin-authorize"
-          open
-          onDismiss={() => {
-            if (pinVerifyingRef.current) return;
-            pinDigitsRef.current = '';
-            setPinStep(false);
-            setPinDigits('');
-            setPinError('');
-            setPendingAction(null);
-          }}
-          disableEscape={pinVerifying}
-          labelledBy="time-billing-pin-title"
-          sheetClassName="w-full max-w-xs p-5"
-        >
-          <div className="flex items-center justify-between mb-1">
-            <h3 id="time-billing-pin-title" className="text-base font-bold text-white">Enter Staff PIN</h3>
-            <button
-              type="button"
-              onClick={() => {
-                if (pinVerifyingRef.current) return;
-                pinDigitsRef.current = '';
-                setPinStep(false);
-                setPinDigits('');
-                setPinError('');
-                setPendingAction(null);
-              }}
-              className="p-1 text-[#BDD0E2]"
-              aria-label="Close PIN Modal"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-          <p className="text-[11px] text-[#BDD0E2] mb-4">
-            {pendingAction?.type === 'stop' ? 'Authorize Stopping This Session' : 'Authorize This Payment'}
-          </p>
-          <div className="flex justify-center gap-2.5 mb-4">
-            {[0, 1, 2, 3, 4, 5].map(i => (
-              <div
-                key={i}
-                className={`w-4 h-4 rounded-full border ${
-                  i < pinDigits.length
-                    ? 'bg-[#0C55C0] border-[#1054AE]'
-                    : i < 4
-                      ? 'bg-[#132A42] border-[#5A7590]'
-                      : 'bg-[#040D18] border-[#445E77]/60'
-                }`}
-              />
-            ))}
-          </div>
-          {pinError && <p role="alert" className="text-center text-xs text-[#EF4444] mb-3">{pinError}</p>}
-          <div className="grid grid-cols-3 gap-2">
-            {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => (
-              <SatinButton
-                key={n}
-                variant="secondary"
-                onClick={() => handlePinDigit(String(n))}
-                disabled={pinVerifying}
-                className="py-3 text-lg font-bold justify-center"
-              >
-                {n}
-              </SatinButton>
-            ))}
-            <SatinButton
-              variant="ghost"
-              onClick={() => { pinDigitsRef.current = ''; setPinDigits(''); setPinError(''); }}
-              disabled={pinVerifying}
-              className="py-3 text-xs font-medium justify-center"
-            >
-              Clear
-            </SatinButton>
-            <SatinButton
-              variant="secondary"
-              onClick={() => handlePinDigit('0')}
-              disabled={pinVerifying}
-              className="py-3 text-lg font-bold justify-center"
-            >
-              0
-            </SatinButton>
-            <SatinButton
-              variant="ghost"
-              onClick={() => { const next = pinDigitsRef.current.slice(0, -1); pinDigitsRef.current = next; setPinDigits(next); setPinError(''); }}
-              disabled={pinVerifying}
-              className="py-3 text-xs font-medium justify-center"
-            >
-              Del
-            </SatinButton>
-          </div>
-          <SatinButton
-            variant="primary"
-            onClick={() => verifyPinAndExecute(pinDigits)}
-            disabled={pinVerifying || pinDigits.length < 4 || pinDigits.length > 6}
-            className="w-full mt-3 py-2.5 text-sm font-bold justify-center disabled:opacity-50"
-          >
-            Confirm PIN
-          </SatinButton>
-          {pinVerifying && <div className="flex justify-center mt-3"><Loader2 className="w-5 h-5 text-[#F2F7FF] animate-spin" /></div>}
-        </SatinDialog>
-      )}
+      {/* UNIFIED 4-DIGIT STAFF PIN MODAL */}
+      <StaffPinModal
+        open={pinStep}
+        onClose={() => {
+          setPinStep(false);
+          setPendingAction(null);
+        }}
+        venueId={syncVenueId || getVenueId()}
+        title="Enter Staff PIN"
+        subtitle={pendingAction?.type === 'stop' ? 'Authorize Stopping This Session' : 'Authorize This Payment'}
+        requiredRoles={CASHIER_ROLES}
+        roleErrorMessage="Insufficient Role Permissions"
+        purpose="override"
+        cachePin={false}
+        onVerified={handlePinVerified}
+      />
 
       {/* TOAST */}
       {toast && (

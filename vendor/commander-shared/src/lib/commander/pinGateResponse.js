@@ -20,6 +20,6 @@ export function pinGateOutcome(status, body) {
   if (status === 401 || status === 403 || status === 404 || (status >= 200 && status < 300)) {
     return { outcome: 'wrong_pin', message: serverMessage };
   }
-  if (status === 400) return { outcome: 'error', message: serverMessage || 'Enter A PIN To Continue' };
+  if (status === 400) return { outcome: 'error', message: serverMessage || 'Enter A 4-Digit PIN To Continue' };
   return { outcome: 'error', message: 'Verification Failed - Try Again' };
 }

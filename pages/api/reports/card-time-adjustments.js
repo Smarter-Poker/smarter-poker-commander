@@ -27,6 +27,7 @@ import { buildCsvString } from '../../../src/lib/commander/reportExport';
 const DEFAULT_LIMIT = 500;
 const MAX_LIMIT = 2000;
 export const MAX_SCAN_ROWS = 10000;
+export const DEFAULT_MANUAL_TIME_MANAGER_THRESHOLD_MINUTES = 240;
 const MEMBER_CHUNK_SIZE = 200;
 const ALLOWED_KINDS = new Set(['all', 'manual', 'reversal', 'adjustment', 'balance_change']);
 
@@ -42,6 +43,8 @@ const CSV_HEADERS = [
   'Reason',
   'Staff',
   'Status',
+  'Estimated Value ($)',
+  'High Value Flag',
 ];
 
 let _supabase = null;
@@ -199,7 +202,37 @@ function normalizeActorId(value) {
   return trimmed || null;
 }
 
-function aggregateStaffBuckets(rows) {
+export function resolveCardTimePricingSettings(settingsRow) {
+  const rawRate = Number(settingsRow?.time_billing_rate);
+  const hourlyRate = Number.isFinite(rawRate) && rawRate > 0
+    ? Math.round((rawRate + Number.EPSILON) * 100) / 100
+    : null;
+
+  const tcConfig = settingsRow?.desk_customization?.tc_config;
+  const rawThreshold = settingsRow?.manual_time_manager_threshold_minutes
+    ?? tcConfig?.manual_time_manager_threshold_minutes
+    ?? settingsRow?.desk_customization?.manual_time_manager_threshold_minutes;
+  const parsedThreshold = Number(rawThreshold);
+  const managerThreshold = Number.isFinite(parsedThreshold) && parsedThreshold > 0
+    ? Math.round(parsedThreshold)
+    : DEFAULT_MANUAL_TIME_MANAGER_THRESHOLD_MINUTES;
+
+  return { hourlyRate, managerThreshold };
+}
+
+export function estimateCardTimeDollarValue(minutes, hourlyRate) {
+  if (!(hourlyRate > 0)) return null;
+  const mins = Number(minutes) || 0;
+  const value = Math.round(((mins / 60) * hourlyRate) * 100) / 100;
+  return Object.is(value, -0) ? 0 : value;
+}
+
+function formatEstimatedValueCsv(value) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return '';
+  return Number(value).toFixed(2);
+}
+
+function aggregateStaffBuckets(rows, { hourlyRate = null, managerThreshold = DEFAULT_MANUAL_TIME_MANAGER_THRESHOLD_MINUTES } = {}) {
   const staffBuckets = new Map();
 
   for (const row of rows) {
@@ -223,6 +256,8 @@ function aggregateStaffBuckets(rows) {
         deducted_minutes: 0,
         reversed_minutes: 0,
         net_minutes: 0,
+        estimated_value_net: null,
+        high_value_count: 0,
       };
       staffBuckets.set(staffKey, bucket);
     } else if (bucket.actor_name === 'System' && actorName !== 'System') {
@@ -231,6 +266,9 @@ function aggregateStaffBuckets(rows) {
 
     bucket.count += 1;
     bucket.net_minutes += delta;
+    if (Math.abs(delta) >= managerThreshold) {
+      bucket.high_value_count += 1;
+    }
     if (row.kind === 'manual') {
       if (delta > 0) {
         bucket.manual_added_minutes += delta;
@@ -249,6 +287,10 @@ function aggregateStaffBuckets(rows) {
         bucket.deducted_minutes += Math.abs(delta);
       }
     }
+  }
+
+  for (const bucket of staffBuckets.values()) {
+    bucket.estimated_value_net = estimateCardTimeDollarValue(bucket.net_minutes, hourlyRate);
   }
 
   return Array.from(staffBuckets.values()).sort((a, b) => {
@@ -352,7 +394,21 @@ export default async function handler(req, res) {
     const limit = parseLimit(firstParam(req.query.limit), { isExport });
 
     const db = getSupabase();
-    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(db, venueId);
+    const [businessCtx, settingsRes] = await Promise.all([
+      fetchVenueBusinessContext(db, venueId),
+      db
+        .from('commander_venue_settings')
+        .select('*')
+        .eq('venue_id', venueId)
+        .maybeSingle()
+        .then((r) => r, () => ({ data: null, error: null })),
+    ]);
+    const { timeZone, rolloverHour } = businessCtx;
+    if (settingsRes?.error) {
+      console.warn('[reports/card-time-adjustments] venue settings lookup warning:', settingsRes.error.message || settingsRes.error);
+    }
+    const { hourlyRate, managerThreshold } = resolveCardTimePricingSettings(settingsRes?.data || null);
+
     const window = resolveCardTimeDateWindow(req.query, timeZone, rolloverHour);
     if (!window) {
       return res.status(400).json({ success: false, error: 'Invalid Date Range' });
@@ -378,7 +434,7 @@ export default async function handler(req, res) {
 
     // Preserve the full date+kind staff list so UI filter chips remain selectable
     // after narrowing to a single staff member.
-    const availableStaff = aggregateStaffBuckets(kindWindowRows);
+    const availableStaff = aggregateStaffBuckets(kindWindowRows, { hourlyRate, managerThreshold });
 
     const filteredRows = kindWindowRows.filter((row) => {
       const rowActorId = normalizeActorId(row.actor_id);
@@ -416,6 +472,12 @@ export default async function handler(req, res) {
       total_added_minutes: 0,
       total_deducted_minutes: 0,
       total_net_minutes: 0,
+      hourly_rate: hourlyRate,
+      manager_threshold_minutes: managerThreshold,
+      estimated_value_added: null,
+      estimated_value_deducted: null,
+      estimated_value_net: null,
+      high_value_count: 0,
     };
 
     for (const row of filteredRows) {
@@ -424,6 +486,9 @@ export default async function handler(req, res) {
       const delta = afterMin - beforeMin;
 
       summary.total_net_minutes += delta;
+      if (Math.abs(delta) >= managerThreshold) {
+        summary.high_value_count += 1;
+      }
       if (row.kind === 'manual') {
         if (delta > 0) {
           summary.manual_add_count += 1;
@@ -453,7 +518,11 @@ export default async function handler(req, res) {
       }
     }
 
-    const byStaff = aggregateStaffBuckets(filteredRows);
+    summary.estimated_value_added = estimateCardTimeDollarValue(summary.total_added_minutes, hourlyRate);
+    summary.estimated_value_deducted = estimateCardTimeDollarValue(summary.total_deducted_minutes, hourlyRate);
+    summary.estimated_value_net = estimateCardTimeDollarValue(summary.total_net_minutes, hourlyRate);
+
+    const byStaff = aggregateStaffBuckets(filteredRows, { hourlyRate, managerThreshold });
     const pageRows = filteredRows.slice(0, limit);
 
     // Track reversals already visible in the window, then check the venue for any
@@ -505,6 +574,7 @@ export default async function handler(req, res) {
     const receipts = pageRows.map((row) => {
       const beforeMin = Number(row.before_minutes) || 0;
       const afterMin = Number(row.after_minutes) || 0;
+      const delta = afterMin - beforeMin;
       const member = row.member_id ? memberMap.get(String(row.member_id)) : null;
       return {
         id: row.id,
@@ -514,7 +584,9 @@ export default async function handler(req, res) {
         member_number: row.member_number || member?.member_number || null,
         before_minutes: beforeMin,
         after_minutes: afterMin,
-        delta_minutes: afterMin - beforeMin,
+        delta_minutes: delta,
+        estimated_value: estimateCardTimeDollarValue(delta, hourlyRate),
+        is_high_value: Math.abs(delta) >= managerThreshold,
         actor_id: normalizeActorId(row.actor_id),
         actor_name: String(row.actor_name || '').trim() || 'System',
         reason: row.reason || '',
@@ -543,6 +615,8 @@ export default async function handler(req, res) {
           r.reason || '',
           r.actor_name || 'System',
           statusLabel,
+          formatEstimatedValueCsv(r.estimated_value),
+          r.is_high_value ? 'Yes' : 'No',
         ];
       });
       const csv = buildCsvString({ headers: CSV_HEADERS, rows: csvRows });

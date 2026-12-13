@@ -103,7 +103,6 @@ describe('2. Flat raw button elimination in game-types.js and player/[tableNumbe
 
 describe('3. All 9 zero-overlap unregistered modal backdrops migrated to SatinDialog', () => {
   const EXPECTED_DIALOGS = [
-    ['time-billing-pin-authorize', 'pages/commander/time-billing.js', 'time-billing-pin-title'],
     ['td-clock-broadcast-message', 'pages/commander/td/[tournamentId]/clock.js', 'td-clock-broadcast-title'],
     ['td-clock-end-tournament', 'pages/commander/td/[tournamentId]/clock.js', 'td-clock-end-title'],
     ['td-control-activity-log', 'pages/commander/td/[tournamentId]/index.js', 'td-activity-log-title'],
@@ -114,7 +113,7 @@ describe('3. All 9 zero-overlap unregistered modal backdrops migrated to SatinDi
     ['td-control-final-table', 'pages/commander/td/[tournamentId]/index.js', 'td-final-table-title'],
   ];
 
-  it('every migrated dialog is registered in SATIN_DIALOG_IDS and wires labelledBy to its heading', () => {
+  it('every migrated dialog is registered in SATIN_DIALOG_IDS and wires labelledBy to its heading (with time-billing consolidated onto StaffPinModal)', () => {
     for (const [id, file, headingId] of EXPECTED_DIALOGS) {
       expect(SATIN_DIALOG_IDS[id], `${id} registered`).toBe(file);
       const src = read(file);
@@ -122,6 +121,8 @@ describe('3. All 9 zero-overlap unregistered modal backdrops migrated to SatinDi
       expect(src, `${file} links labelledBy="${headingId}"`).toContain(`labelledBy="${headingId}"`);
       expect(src, `${file} defines heading id="${headingId}"`).toContain(`id="${headingId}"`);
     }
+    expect(SATIN_DIALOG_IDS['staff-pin-verify']).toBe('src/components/commander/shared/StaffPinModal.jsx');
+    expect(read('pages/commander/time-billing.js')).toContain('<StaffPinModal');
   });
 
   it('zero unregistered fixed inset-0 modal backdrops remain in the 3 migrated files', () => {
