@@ -143,6 +143,8 @@ const EXTENDED_CONFIG_KEYS = [
   'floor_role_permissions',
   // Room appearance & Light/Dark/Auto theme defaults (desk_customization.tc_config.theme_config)
   'theme_config',
+  // Member card printed sticker style ('light' = white bg / black text, 'dark' = black bg / white text)
+  'member_card_theme',
 ];
 
 const FLOOR_ALERT_KEYS = new Set([
@@ -471,6 +473,15 @@ function validateSettingsPayload(updates) {
     if (themeErr) return themeErr;
   }
 
+  if (updates.member_card_theme !== undefined && updates.member_card_theme !== null) {
+    const rawCardTheme = typeof updates.member_card_theme === 'string'
+      ? updates.member_card_theme.trim().toLowerCase()
+      : '';
+    if (rawCardTheme !== 'light' && rawCardTheme !== 'dark') {
+      return 'Member Card Sticker Style Must Be "light" Or "dark"';
+    }
+  }
+
   if (updates.staff_quiet_hours !== undefined) {
     const qhErr = validateStaffQuietHours(updates.staff_quiet_hours);
     if (qhErr) return qhErr;
@@ -561,6 +572,7 @@ function hydrateExtendedSettings(row) {
     urgent_call_owner_delegation: floorAlerts.owner_delegation_enabled !== false,
     floor_role_permissions: normalizeFloorRolePermissions(ext.floor_role_permissions),
     theme_config: normalizeVenueThemeConfig(ext.theme_config),
+    member_card_theme: String(ext.member_card_theme || '').trim().toLowerCase() === 'dark' ? 'dark' : 'light',
     staff_quiet_hours: normalizeStaffQuietHours(floorAlerts.staff_quiet_hours),
     owner_report_emails: Array.isArray(ext.owner_report_emails) ? ext.owner_report_emails : [],
     scheduled_reports: normalizeScheduledReports(ext.scheduled_reports),
@@ -919,6 +931,10 @@ export default async function handler(req, res) {
             }
             if (extKey === 'theme_config') {
               nextTcConfig[extKey] = normalizeVenueThemeConfig(updates[extKey]);
+              continue;
+            }
+            if (extKey === 'member_card_theme') {
+              nextTcConfig[extKey] = String(updates[extKey] || '').trim().toLowerCase() === 'dark' ? 'dark' : 'light';
               continue;
             }
             if (FLOOR_ALERT_KEYS.has(extKey)) {
