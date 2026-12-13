@@ -13,7 +13,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { MANAGER_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
-import { logAction, AuditActions } from '../../../src/lib/commander/audit';
+import { logAction } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -115,10 +115,39 @@ function sanitizeLockoutRow(row, venueId, nowMs) {
 }
 
 function auditClearAction() {
-  if (AuditActions && AuditActions.SETTINGS_UPDATE && typeof AuditActions.SETTINGS_UPDATE === 'object') {
-    return AuditActions.SETTINGS_UPDATE;
+  return { action: 'pin_lockout_cleared', category: 'security' };
+}
+
+function maskIdentifierForAudit(identifier, venueId) {
+  const raw = String(identifier || '').trim();
+  const vid = String(venueId ?? '').trim();
+  if (!raw) return `unknown:${vid}`;
+  if (raw === `venue:${vid}`) return raw;
+  if (raw.startsWith('staff:') && raw.endsWith(`:${vid}`)) return raw;
+  if (raw.startsWith('device:') && raw.endsWith(`:${vid}`)) {
+    return `device:[redacted]:${vid}`;
   }
-  return { action: 'pin_lockout_cleared', category: 'settings' };
+  if (raw.startsWith('term:')) {
+    return raw.startsWith('term:staff:') ? raw : `term:device:[redacted]:${vid}`;
+  }
+  if (IPV4_RE.test(raw) || IPV6_RE.test(raw)) {
+    return `ip:[redacted]:${vid}`;
+  }
+  return `terminal:[redacted]:${vid}`;
+}
+
+async function pruneExpiredRateLimitsBestEffort(db) {
+  try {
+    const rpcCall = db.rpc('commander_prune_expired_rate_limits', {
+      p_older_than_hours: 24,
+      p_batch_limit: 500,
+    });
+    if (rpcCall && typeof rpcCall.then === 'function') {
+      await rpcCall.then((r) => r, () => ({}));
+    }
+  } catch {
+    // Best-effort bounded pruning only; never fail a clear request.
+  }
 }
 
 async function handleGet(req, res, staff, vid) {
@@ -231,6 +260,7 @@ async function handleClear(req, res, staff, vid) {
     }
 
     const classified = classifyLockoutScope(row.identifier, vid);
+    const auditIdentifier = maskIdentifierForAudit(row.identifier, vid);
     try {
       await logAction(auditClearAction(), {
         venueId: staff.venue_id,
@@ -244,12 +274,16 @@ async function handleClear(req, res, staff, vid) {
           scope: classified.scope,
           endpoint: row.endpoint,
           cleared_count: 1,
+          cleared_identifiers: [auditIdentifier],
+          clear_all: false,
         },
         req,
       });
     } catch (auditErr) {
       console.warn('[staff/pin-lockouts] audit error:', auditErr?.message || auditErr);
     }
+
+    await pruneExpiredRateLimitsBestEffort(db);
 
     return res.status(200).json({
       success: true,
@@ -305,6 +339,7 @@ async function handleClear(req, res, staff, vid) {
   }
 
   const clearedScopes = [...new Set(ownedRows.map((row) => classifyLockoutScope(row.identifier, vid).scope))];
+  const clearedIdentifiers = ownedRows.map((row) => maskIdentifierForAudit(row.identifier, vid));
   try {
     await logAction(auditClearAction(), {
       venueId: staff.venue_id,
@@ -317,12 +352,16 @@ async function handleClear(req, res, staff, vid) {
         action_detail: 'pin_lockout_cleared',
         scopes: clearedScopes,
         cleared_count: clearedIds.length,
+        cleared_identifiers: clearedIdentifiers,
+        clear_all: true,
       },
       req,
     });
   } catch (auditErr) {
     console.warn('[staff/pin-lockouts] audit error:', auditErr?.message || auditErr);
   }
+
+  await pruneExpiredRateLimitsBestEffort(db);
 
   return res.status(200).json({
     success: true,

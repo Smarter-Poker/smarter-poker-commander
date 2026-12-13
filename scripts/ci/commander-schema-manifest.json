@@ -1573,6 +1573,7 @@
       "photo_url": "string | null",
       "pin_code": "string | null",
       "pin_hash": "string | null",
+      "pin_updated_at": "string | null",
       "qr_code": "string | null",
       "role": "string",
       "user_id": "string | null",
@@ -2061,6 +2062,7 @@
       "house_rules": "string | null",
       "last_hard_stop_date": "string | null",
       "late_reg_levels": "number | null",
+      "manual_time_manager_threshold_minutes": "number",
       "max_tables": "number | null",
       "max_waitlist_size": "number | null",
       "push_notifications_enabled": "boolean | null",
@@ -3515,7 +3517,14 @@
         "p_user_id",
         "p_pin_hash"
       ]
+    },
+    "commander_prune_expired_rate_limits": {
+      "params": [
+        "p_older_than_hours",
+        "p_batch_limit"
+      ],
+      "sourceMigration": "20261213200000_commander_phase4_pin_cardtime_hardening.sql"
     }
   },
-  "rpcCount": 94
+  "rpcCount": 95
 }

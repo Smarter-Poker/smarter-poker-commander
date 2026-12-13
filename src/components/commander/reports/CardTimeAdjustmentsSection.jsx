@@ -13,15 +13,23 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import {
-  Clock, Download, Loader2, RefreshCw, Search, AlertTriangle, RotateCcw, Users, X,
+  Clock, Download, Loader2, Printer, RefreshCw, Search, AlertTriangle, RotateCcw, Users, X,
 } from 'lucide-react';
 import CommanderMetricCard from '../shared/CommanderMetricCard';
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
 import { SatinInput } from '../shared/SatinForms';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { getStaffData } from '../../../lib/commander/clientAuth';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../lib/commander/apiShape';
 import { isDateKey } from '../../../lib/commander/businessDate';
-import { buildCsvString, downloadCsv, escapeCsvCell } from '../../../lib/commander/reportExport';
+import {
+  CARD_TIME_CSV_HEADERS,
+  buildCardTimeAdjustmentsCsv,
+  buildCardTimeReportPrintHtml,
+  downloadCsv,
+  escapeCsvCell,
+  printCardTimeReportHtml,
+} from '../../../lib/commander/reportExport';
 import useVenueTimeZone from '../../../hooks/useVenueTimeZone';
 
 const KIND_FILTERS = [
@@ -42,6 +50,15 @@ export function formatSignedMinutes(value) {
   if (n > 0) return `+${n}m`;
   if (n < 0) return `${n}m`;
   return '0m';
+}
+
+export function formatSignedMoney(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '$0.00';
+  const abs = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (n > 0) return `+$${abs}`;
+  if (n < 0) return `-$${abs}`;
+  return '$0.00';
 }
 
 export function formatKindLabel(kind) {
@@ -83,53 +100,11 @@ function firstQueryValue(val) {
   return Array.isArray(val) ? val[0] : val;
 }
 
-export const CARD_TIME_CSV_HEADERS = [
-  'Timestamp',
-  'Member',
-  'Card Number',
-  'Before Minutes',
-  'After Minutes',
-  'Delta Minutes',
-  'Formatted Change',
-  'Kind',
-  'Reason',
-  'Staff',
-  'Status',
-];
-
-/**
- * Build RFC 4180 CSV string with formula-injection neutralization (=, +, -, @, tab, CR,
- * including whitespace-prefixed formulas) for card time adjustment receipts.
- * Exports numeric signed Delta Minutes (e.g. 60, -30) alongside Formatted Change (+60m, -30m).
- */
-export function buildCardTimeAdjustmentsCsv(receipts, timeZone = '') {
-  const list = Array.isArray(receipts) ? receipts : [];
-  const rows = list.map((r) => {
-    const delta = Math.round(asNumber(r.delta_minutes, asNumber(r.after_minutes) - asNumber(r.before_minutes)));
-    const statusLabel = r.is_reversed
-      ? 'Reversed'
-      : (r.kind === 'reversal' ? 'Reversal Entry' : 'Active');
-    return [
-      formatReceiptTimestamp(r.created_at, timeZone),
-      r.member_name || 'Unknown Member',
-      r.member_number || '',
-      String(asNumber(r.before_minutes, 0)),
-      String(asNumber(r.after_minutes, 0)),
-      String(delta),
-      formatSignedMinutes(delta),
-      formatKindLabel(r.kind),
-      r.reason || '',
-      r.actor_name || 'System',
-      statusLabel,
-    ];
-  });
-  return buildCsvString({ headers: CARD_TIME_CSV_HEADERS, rows });
-}
-
-export { escapeCsvCell };
+export { CARD_TIME_CSV_HEADERS, buildCardTimeAdjustmentsCsv, escapeCsvCell };
 
 export default function CardTimeAdjustmentsSection({
   venueId,
+  venueName = '',
   date = 'today',
   refreshKey = 0,
   shiftLabel = '',
@@ -151,6 +126,7 @@ export default function CardTimeAdjustmentsSection({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [exportError, setExportError] = useState('');
   const [reportData, setReportData] = useState(null);
@@ -340,6 +316,13 @@ export default function CardTimeAdjustmentsSection({
   const systemNetMinutes = asNumber(summary.system_net_minutes, 0);
   const totalNetMinutes = asNumber(summary.total_net_minutes, netManualMinutes + systemNetMinutes);
   const totalCount = asNumber(summary.total_count, receipts.length);
+  const rawHourlyRate = Number(summary.hourly_rate);
+  const hourlyRate = Number.isFinite(rawHourlyRate) && rawHourlyRate > 0 ? rawHourlyRate : null;
+  const managerThresholdMinutes = asNumber(summary.manager_threshold_minutes, 240);
+  const estimatedValueAdded = hourlyRate ? asNumber(summary.estimated_value_added, 0) : null;
+  const estimatedValueDeducted = hourlyRate ? asNumber(summary.estimated_value_deducted, 0) : null;
+  const estimatedValueNet = hourlyRate ? asNumber(summary.estimated_value_net, 0) : null;
+  const highValueCount = asNumber(summary.high_value_count, 0);
   const totalMatching = asNumber(reportData?.total_matching, receipts.length);
   const isLimitTruncated = Boolean(reportData?.truncated) && receipts.length < totalMatching;
   const isScanCapped = Boolean(reportData?.scan_capped);
@@ -408,6 +391,59 @@ export default function CardTimeAdjustmentsSection({
     setDebouncedActor('');
   };
 
+  const handlePrintReport = async () => {
+    if (loading || printing || exporting || receipts.length === 0) return;
+    let printSummary = summary;
+    let printByStaff = byStaff;
+    let printReceipts = receipts;
+    let printTimeZone = effectiveTimeZone;
+
+    setPrinting(true);
+    setExportError('');
+    try {
+      if (reportData?.truncated) {
+        const params = buildQueryParams({ forExport: true });
+        const res = await commanderFetch(`/api/commander/reports/card-time-adjustments?${params.toString()}`);
+        const json = await readJson(res);
+        if (apiFailed(res, json)) {
+          setExportError(apiError(res, json, 'Print Manual Time Adjustments'));
+          return;
+        }
+        const fullData = asObject(apiData(json));
+        printSummary = asObject(fullData.summary);
+        printByStaff = asArray(fullData.by_staff);
+        printReceipts = asArray(fullData.receipts);
+        printTimeZone = fullData.date_range?.timezone || effectiveTimeZone;
+      }
+
+      const effectiveVenueName = venueName || getStaffData()?.venue_name || 'Poker Room';
+      const dateDisplay = startDateLabel !== endDateLabel
+        ? `${startDateLabel} To ${endDateLabel}`
+        : startDateLabel;
+      const activeKind = KIND_FILTERS.find((opt) => opt.value === kind);
+      const rangeLabel = kind !== 'all' && activeKind
+        ? `${dateDisplay} (${activeKind.label})`
+        : dateDisplay;
+
+      const html = buildCardTimeReportPrintHtml({
+        venueName: effectiveVenueName,
+        rangeLabel,
+        summary: printSummary,
+        byStaff: printByStaff,
+        adjustments: printReceipts,
+        timeZone: printTimeZone,
+      });
+      const printRes = await printCardTimeReportHtml(html);
+      if (!printRes?.printed) {
+        setExportError('Could Not Print Manual Time Adjustments');
+      }
+    } catch {
+      setExportError('Could Not Print Manual Time Adjustments');
+    } finally {
+      setPrinting(false);
+    }
+  };
+
   const isSystemKindView = kind === 'adjustment';
   const showInitialSpinner = loading && !hasLoadedRef.current;
 
@@ -440,13 +476,36 @@ export default function CardTimeAdjustmentsSection({
               {totalCount}
             </span>
           )}
+          {!showInitialSpinner && (!loadError || reportData) && highValueCount > 0 && (
+            <span
+              data-testid="card-time-high-value-badge"
+              className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#FCA5A5] font-semibold"
+            >
+              <AlertTriangle className="w-3 h-3 text-[#EF4444]" aria-hidden="true" />
+              {highValueCount} High Value
+            </span>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <SatinButton
             variant="secondary"
             size="sm"
+            onClick={handlePrintReport}
+            disabled={showInitialSpinner || printing || exporting || Boolean(loadError && !reportData) || receipts.length === 0}
+            className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
+          >
+            {printing ? (
+              <Loader2 className="w-4 h-4 text-[#F2F7FF] animate-spin" aria-hidden="true" />
+            ) : (
+              <Printer className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
+            )}
+            {printing ? 'Preparing Print...' : 'Print Report'}
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            size="sm"
             onClick={handleExportCsv}
-            disabled={showInitialSpinner || exporting || Boolean(loadError && !reportData) || receipts.length === 0}
+            disabled={showInitialSpinner || exporting || printing || Boolean(loadError && !reportData) || receipts.length === 0}
             className="min-h-[44px] px-3 py-2 text-xs font-semibold flex items-center gap-1.5"
           >
             {exporting ? (
@@ -598,9 +657,9 @@ export default function CardTimeAdjustmentsSection({
         </div>
       ) : (
         <>
-          {/* 4 Reconciled Summary Metric Tiles */}
+          {/* Reconciled Summary Metric Tiles (+ Estimated Dollar Impact when hourly rate configured) */}
           {isSystemKindView ? (
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className={`grid grid-cols-2 ${hourlyRate > 0 ? 'md:grid-cols-5' : 'md:grid-cols-4'} gap-3`}>
               <CommanderMetricCard
                 label="Cashier / System Added"
                 value={systemAddedMinutes > 0 ? `+${systemAddedMinutes}m` : '0m'}
@@ -645,9 +704,24 @@ export default function CardTimeAdjustmentsSection({
                   </p>
                 }
               />
+              {hourlyRate > 0 && (
+                <CommanderMetricCard
+                  data-testid="card-time-dollar-impact-kpi"
+                  label="Estimated Dollar Impact"
+                  value={formatSignedMoney(estimatedValueNet)}
+                  color={estimatedValueNet < 0 ? '#EF4444' : '#F2F7FF'}
+                  className="p-3.5 text-xl col-span-2 md:col-span-1"
+                  footer={
+                    <p className="text-xs text-[#93A9C0] mt-0.5">
+                      @ ${hourlyRate.toFixed(2)}/Hr
+                      {highValueCount > 0 ? ` · ${highValueCount} High Value` : ''}
+                    </p>
+                  }
+                />
+              )}
             </div>
           ) : (
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className={`grid grid-cols-2 ${hourlyRate > 0 ? 'md:grid-cols-5' : 'md:grid-cols-4'} gap-3`}>
               <CommanderMetricCard
                 label="Manual Added"
                 value={manualAddMinutes > 0 ? `+${manualAddMinutes}m` : '0m'}
@@ -697,6 +771,23 @@ export default function CardTimeAdjustmentsSection({
                   </p>
                 }
               />
+              {hourlyRate > 0 && (
+                <CommanderMetricCard
+                  data-testid="card-time-dollar-impact-kpi"
+                  label="Estimated Dollar Impact"
+                  value={formatSignedMoney(estimatedValueNet)}
+                  color={estimatedValueNet < 0 ? '#EF4444' : '#F2F7FF'}
+                  className="p-3.5 text-xl col-span-2 md:col-span-1"
+                  footer={
+                    <p className="text-xs text-[#93A9C0] mt-0.5">
+                      @ ${hourlyRate.toFixed(2)}/Hr
+                      {highValueCount > 0
+                        ? ` · ${highValueCount} High Value`
+                        : ` · +$${estimatedValueAdded.toFixed(2)} / -$${estimatedValueDeducted.toFixed(2)}`}
+                    </p>
+                  }
+                />
+              )}
             </div>
           )}
 
@@ -747,6 +838,12 @@ export default function CardTimeAdjustmentsSection({
                         <th className="py-1.5 px-2 font-semibold text-right">Deducted</th>
                         <th className="py-1.5 px-2 font-semibold text-right">Reversed</th>
                         <th className="py-1.5 pl-2 font-semibold text-right">Net Minutes</th>
+                        {hourlyRate > 0 && (
+                          <th className="py-1.5 pl-2 font-semibold text-right">Est. Value</th>
+                        )}
+                        {highValueCount > 0 && (
+                          <th className="py-1.5 pl-2 font-semibold text-right">High Value</th>
+                        )}
                       </tr>
                     </thead>
                     <tbody>
@@ -754,6 +851,7 @@ export default function CardTimeAdjustmentsSection({
                         const key = staffEntryKey(s);
                         const hasDupName = (staffNameCounts[s.actor_name] || 0) > 1 && s.actor_id;
                         const shortId = hasDupName ? ` (${String(s.actor_id).slice(0, 6)})` : '';
+                        const staffHighValue = asNumber(s.high_value_count, 0);
                         return (
                           <tr key={key} className="border-b border-[#445E77]/30 last:border-0">
                             <td className="py-1.5 pr-3 font-semibold text-[#F2F7FF]">
@@ -774,6 +872,26 @@ export default function CardTimeAdjustmentsSection({
                             >
                               {formatSignedMinutes(s.net_minutes)}
                             </td>
+                            {hourlyRate > 0 && (
+                              <td
+                                className={`py-1.5 pl-2 text-right font-semibold ${
+                                  Number(s.estimated_value_net) < 0 ? 'text-[#EF4444]' : 'text-[#F2F7FF]'
+                                }`}
+                              >
+                                {s.estimated_value_net !== null && s.estimated_value_net !== undefined
+                                  ? formatSignedMoney(s.estimated_value_net)
+                                  : '--'}
+                              </td>
+                            )}
+                            {highValueCount > 0 && (
+                              <td
+                                className={`py-1.5 pl-2 text-right font-semibold ${
+                                  staffHighValue > 0 ? 'text-[#FCA5A5]' : 'text-[#93A9C0]'
+                                }`}
+                              >
+                                {staffHighValue}
+                              </td>
+                            )}
                           </tr>
                         );
                       })}
@@ -805,6 +923,9 @@ export default function CardTimeAdjustmentsSection({
                       <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Card #</th>
                       <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Before -&gt; After</th>
                       <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Change</th>
+                      {hourlyRate > 0 && (
+                        <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Est. Value</th>
+                      )}
                       <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Kind</th>
                       <th className="py-2.5 px-3 font-semibold">Reason</th>
                       <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Staff</th>
@@ -833,7 +954,7 @@ export default function CardTimeAdjustmentsSection({
                             <div className="flex items-center gap-1.5 flex-wrap">
                               {r.member_id ? (
                                 <Link
-                                  href={`/commander/members/${r.member_id}`}
+                                  href={`/commander/members/${r.member_id}?expand=card-time&receipt=${encodeURIComponent(String(r.id ?? ''))}`}
                                   className="font-semibold text-[#F2F7FF] underline decoration-[#445E77] hover:decoration-[#F2F7FF]"
                                 >
                                   {r.member_name || 'Unknown Member'}
@@ -841,6 +962,16 @@ export default function CardTimeAdjustmentsSection({
                               ) : (
                                 <span className="font-semibold text-[#F2F7FF]">
                                   {r.member_name || 'Unknown Member'}
+                                </span>
+                              )}
+                              {r.is_high_value && (
+                                <span
+                                  data-testid="card-time-high-value-pill"
+                                  title={`High Value Adjustment (>= ${managerThresholdMinutes}m)`}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#FCA5A5] font-semibold"
+                                >
+                                  <AlertTriangle className="w-3 h-3 text-[#EF4444]" aria-hidden="true" />
+                                  High Value
                                 </span>
                               )}
                               {r.is_reversed && (
@@ -870,6 +1001,17 @@ export default function CardTimeAdjustmentsSection({
                               {formatSignedMinutes(delta)}
                             </span>
                           </td>
+                          {hourlyRate > 0 && (
+                            <td
+                              className={`py-2.5 px-3 font-semibold whitespace-nowrap ${
+                                Number(r.estimated_value) < 0 ? 'text-[#EF4444]' : 'text-[#F2F7FF]'
+                              }`}
+                            >
+                              {r.estimated_value !== null && r.estimated_value !== undefined
+                                ? formatSignedMoney(r.estimated_value)
+                                : '--'}
+                            </td>
+                          )}
                           <td className="py-2.5 px-3 whitespace-nowrap">
                             <span className={`inline-flex items-center px-2 py-0.5 rounded border font-semibold ${kindBadgeClass}`}>
                               {kindLabel}
@@ -891,7 +1033,7 @@ export default function CardTimeAdjustmentsSection({
                 <div className="px-3 py-2 text-xs text-[#93A9C0] border-t border-[#445E77]/60 bg-[#0A1829] space-y-1">
                   {isLimitTruncated && (
                     <p>
-                      Showing Latest {receipts.length.toLocaleString()} Of {totalMatching.toLocaleString()} Matching Adjustments. Export CSV Downloads All Matching Rows.
+                      Showing Latest {receipts.length.toLocaleString()} Of {totalMatching.toLocaleString()} Matching Adjustments. Export CSV And Print Report Include All Matching Rows.
                     </p>
                   )}
                   {isScanCapped && (

@@ -22,8 +22,10 @@ import {
   CheckCircle2,
   XCircle,
   Lock,
+  Clock,
 } from 'lucide-react';
-import { SatinButton, SatinPanel } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
+import { formatHoursMinutes, formatDeltaMinutes } from '../../src/lib/commander/cardTimeSlip';
 import { apiData, readJson } from '../../src/lib/commander/apiShape';
 import {
   attachWindowHardwareWedge,
@@ -49,6 +51,7 @@ const KIND_LEDGER_ROUTES = {
 };
 
 const SUPERVISOR_ROLES = new Set(['owner', 'manager', 'admin', 'dualrate', 'floor', 'cashier']);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function formatUsd(val) {
   const n = Number(val);
@@ -89,6 +92,7 @@ export default function VerifyReceiptPage() {
     window.addEventListener('hashchange', applyHash);
     return () => window.removeEventListener('hashchange', applyHash);
   }, []);
+  const [lookupMode, setLookupMode] = useState('token'); // 'token' | 'card_time'
   const [tokenInput, setTokenInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -116,6 +120,19 @@ export default function VerifyReceiptPage() {
     if (!result || reprinting) return;
     setReprinting(true);
     try {
+      if (result.type === 'card_time' && result.receipt) {
+        const { printCardTimeSlip } = await import('../../src/lib/commander/cardTimeSlip');
+        await printCardTimeSlip(
+          result.receipt,
+          {
+            member_name: result.receipt.member_name,
+            member_number: result.receipt.member_number,
+          },
+          result.venue_name || 'Club Commander',
+          result.venue_logo_url || '',
+        );
+        return;
+      }
       const { buildActionReceiptsHtml, buildThermalReceiptsForJob, autoPrintReceipt } = await import(
         '../../src/lib/commander/receiptTemplates'
       );
@@ -149,20 +166,36 @@ export default function VerifyReceiptPage() {
     }
   };
 
-  const verifyToken = useCallback(async (rawToken, signal) => {
-    const clean = extractReceiptVerifyToken(rawToken) || String(rawToken || '').trim();
-    if (!clean) {
+  const verifyToken = useCallback(async (rawInput, signal, modeOverride = null) => {
+    const trimmedRaw = String(rawInput || '').trim();
+    if (!trimmedRaw) {
       setResult(null);
       setErrorMsg('');
       return;
     }
+
+    const isCardTimeUuid = UUID_RE.test(trimmedRaw);
+    const effectiveMode = modeOverride || (isCardTimeUuid ? 'card_time' : lookupMode);
+    if (isCardTimeUuid && lookupMode !== 'card_time') {
+      setLookupMode('card_time');
+    }
+
     setLoading(true);
     setErrorMsg('');
     try {
-      const res = await fetch(
-        `/api/commander/public/verify-receipt?t=${encodeURIComponent(clean)}`,
-        signal ? { signal, cache: 'no-store' } : { cache: 'no-store' }
-      );
+      let url;
+      const fetchOpts = signal ? { signal, cache: 'no-store' } : { cache: 'no-store' };
+      if (effectiveMode === 'card_time') {
+        url = `/api/commander/public/verify-receipt?card_time_receipt_id=${encodeURIComponent(trimmedRaw)}`;
+        const sessionStr = getStaffSession();
+        if (sessionStr) {
+          fetchOpts.headers = { 'x-staff-session': sessionStr };
+        }
+      } else {
+        const clean = extractReceiptVerifyToken(trimmedRaw) || trimmedRaw;
+        url = `/api/commander/public/verify-receipt?t=${encodeURIComponent(clean)}`;
+      }
+      const res = await fetch(url, fetchOpts);
       const json = await readJson(res);
       if (signal?.aborted) return;
       if (!res.ok || json?.success === false) {
@@ -170,7 +203,9 @@ export default function VerifyReceiptPage() {
         setErrorMsg(
           json?.error?.message
           || (typeof json?.error === 'string' ? json.error : '')
-          || 'Invalid Or Tampered Verification Token'
+          || (effectiveMode === 'card_time'
+            ? 'Card Time Receipt Could Not Be Verified'
+            : 'Invalid Or Tampered Verification Token')
         );
         return;
       }
@@ -182,23 +217,36 @@ export default function VerifyReceiptPage() {
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, []);
+  }, [lookupMode]);
 
   const activeCtrlRef = useRef(null);
 
   useEffect(() => {
     if (!router.isReady) return undefined;
+    const rawCardTime = router.query.card_time_receipt_id;
+    const cardTimeParam = String(Array.isArray(rawCardTime) ? rawCardTime[0] : (rawCardTime || '')).trim();
+    if (cardTimeParam) {
+      setLookupMode('card_time');
+      setTokenInput(cardTimeParam);
+      if (activeCtrlRef.current) activeCtrlRef.current.abort();
+      const controller = new AbortController();
+      activeCtrlRef.current = controller;
+      verifyToken(cardTimeParam, controller.signal, 'card_time');
+      return () => controller.abort();
+    }
     const rawT = router.query.t ?? router.query.token;
     const rawParam = Array.isArray(rawT) ? rawT[0] : rawT;
     const clean = String(rawParam || '').trim();
     if (!clean) return undefined;
+    const autoMode = UUID_RE.test(clean) ? 'card_time' : 'token';
+    setLookupMode(autoMode);
     setTokenInput(clean);
     if (activeCtrlRef.current) activeCtrlRef.current.abort();
     const controller = new AbortController();
     activeCtrlRef.current = controller;
-    verifyToken(clean, controller.signal);
+    verifyToken(clean, controller.signal, autoMode);
     return () => controller.abort();
-  }, [router.isReady, router.query.t, router.query.token, verifyToken]);
+  }, [router.isReady, router.query.t, router.query.token, router.query.card_time_receipt_id, verifyToken]);
 
   useEffect(() => {
     const triggerVerifiedScan = (parsed) => {
@@ -256,10 +304,38 @@ export default function VerifyReceiptPage() {
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    const clean = extractReceiptVerifyToken(tokenInput) || tokenInput.trim();
+    const rawTrimmed = tokenInput.trim();
+    const isUuid = UUID_RE.test(rawTrimmed);
+    const effectiveMode = isUuid ? 'card_time' : lookupMode;
+    const clean = effectiveMode === 'card_time'
+      ? rawTrimmed
+      : (extractReceiptVerifyToken(rawTrimmed) || rawTrimmed);
     if (!clean) {
-      setErrorMsg('Enter A Receipt Verification Token');
+      setErrorMsg(
+        effectiveMode === 'card_time'
+          ? 'Enter A Card Time Receipt ID'
+          : 'Enter A Receipt Verification Token'
+      );
       setResult(null);
+      return;
+    }
+    if (effectiveMode === 'card_time') {
+      setLookupMode('card_time');
+      const currentCt = String(
+        (Array.isArray(router.query.card_time_receipt_id) ? router.query.card_time_receipt_id[0] : router.query.card_time_receipt_id) || ''
+      ).trim();
+      if (clean === currentCt) {
+        if (activeCtrlRef.current) activeCtrlRef.current.abort();
+        const ctrl = new AbortController();
+        activeCtrlRef.current = ctrl;
+        verifyToken(clean, ctrl.signal, 'card_time');
+      } else {
+        router.replace(
+          { pathname: '/commander/verify-receipt', query: { card_time_receipt_id: clean } },
+          undefined,
+          { shallow: true }
+        );
+      }
       return;
     }
     const currentT = String(
@@ -271,7 +347,7 @@ export default function VerifyReceiptPage() {
       if (activeCtrlRef.current) activeCtrlRef.current.abort();
       const ctrl = new AbortController();
       activeCtrlRef.current = ctrl;
-      verifyToken(clean, ctrl.signal);
+      verifyToken(clean, ctrl.signal, 'token');
     } else {
       router.replace(
         { pathname: '/commander/verify-receipt', query: { t: clean } },
@@ -332,9 +408,28 @@ export default function VerifyReceiptPage() {
 
       <main className="max-w-3xl mx-auto px-4 py-6 space-y-5">
         <SatinPanel depth="raised" className="rounded-2xl p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Receipt Lookup Mode">
+            <SatinChip
+              selected={lookupMode === 'token'}
+              onClick={() => { setLookupMode('token'); setErrorMsg(''); }}
+              className="text-xs font-semibold"
+            >
+              Signed Receipt Token
+            </SatinChip>
+            <SatinChip
+              selected={lookupMode === 'card_time'}
+              onClick={() => { setLookupMode('card_time'); setErrorMsg(''); }}
+              className="text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+              Card Time Receipt ID
+            </SatinChip>
+          </div>
           <form onSubmit={handleSubmit} className="space-y-3" data-testid="verify-receipt-form">
             <label htmlFor="receipt-token-input" className="block text-xs font-semibold text-[#BDD0E2]">
-              Signed Verification Token
+              {lookupMode === 'card_time'
+                ? 'Card Time Receipt ID (Staff Sign-In Required)'
+                : 'Signed Verification Token'}
             </label>
             <div className="flex flex-col sm:flex-row gap-2.5">
               <input
@@ -342,7 +437,11 @@ export default function VerifyReceiptPage() {
                 type="text"
                 value={tokenInput}
                 onChange={(e) => setTokenInput(e.target.value)}
-                placeholder="Paste Signed Token From Receipt QR"
+                placeholder={
+                  lookupMode === 'card_time'
+                    ? 'Enter Card Time Receipt UUID From Slip'
+                    : 'Paste Signed Token Or Card Time Receipt UUID'
+                }
                 className="flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#132A42] border border-[#445E77] text-sm font-mono text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1054AE] focus:outline-none"
               />
               <SatinButton
@@ -387,7 +486,137 @@ export default function VerifyReceiptPage() {
           </SatinPanel>
         )}
 
-        {!loading && result && (
+        {!loading && result && result.type === 'card_time' && result.receipt && (
+          <SatinPanel
+            depth="raised"
+            data-testid="verify-card-time-result"
+            className={`rounded-2xl p-5 sm:p-6 space-y-5 border ${
+              result.reversed ? 'border-[#DC2626]' : 'border-[#1054AE]'
+            }`}
+          >
+            <div
+              className={`rounded-xl p-4 border flex items-start justify-between gap-3 ${
+                result.reversed
+                  ? 'bg-[#2A0A0A] border-[#DC2626]'
+                  : 'bg-[#0D192E] border-[#1054AE]'
+              }`}
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                {result.reversed ? (
+                  <AlertTriangle className="w-6 h-6 text-[#FCA5A5] flex-shrink-0 mt-0.5" aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 className="w-6 h-6 text-[#F2F7FF] flex-shrink-0 mt-0.5" aria-hidden="true" />
+                )}
+                <div className="min-w-0">
+                  <h2 className="text-base font-bold text-[#FFFFFF]">
+                    {result.reversed ? 'Card Time Receipt Reversed' : 'Verified Card Time Receipt'}
+                  </h2>
+                  <p className="text-xs text-[#BDD0E2] mt-1">
+                    {result.reversed
+                      ? 'This Card Time Adjustment Has Been Reversed In The Room Ledger.'
+                      : 'Confirmed Against Authoritative Room Card Time Ledger.'}
+                  </p>
+                </div>
+              </div>
+              <span
+                data-testid="card-time-status-badge"
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold flex-shrink-0 border ${
+                  result.reversed
+                    ? 'bg-[#EF4444]/15 border-[#EF4444]/50 text-[#FCA5A5]'
+                    : 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF]'
+                }`}
+              >
+                {result.reversed ? 'Reversed' : 'Active'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <SatinPanel depth="inset" className="rounded-xl p-3.5">
+                <p className="text-xs text-[#9FB3C8]">Member</p>
+                <p className="text-sm font-bold text-[#F2F7FF] mt-1">{result.receipt.member_name}</p>
+              </SatinPanel>
+              <SatinPanel depth="inset" className="rounded-xl p-3.5">
+                <p className="text-xs text-[#9FB3C8]">Card #</p>
+                <p className="text-sm font-mono font-bold text-[#F2F7FF] mt-1">{result.receipt.member_number}</p>
+              </SatinPanel>
+              <SatinPanel depth="inset" className="rounded-xl p-3.5">
+                <p className="text-xs text-[#9FB3C8]">Change</p>
+                <p className="text-lg font-extrabold text-[#F2F7FF] mt-0.5">
+                  {formatDeltaMinutes(result.receipt.before_minutes, result.receipt.after_minutes)}
+                </p>
+              </SatinPanel>
+              <SatinPanel depth="inset" className="rounded-xl p-3.5">
+                <p className="text-xs text-[#9FB3C8]">Old Balance -&gt; New Balance</p>
+                <p className="text-sm font-bold text-[#F2F7FF] mt-1">
+                  {formatHoursMinutes(result.receipt.before_minutes)} -&gt; {formatHoursMinutes(result.receipt.after_minutes)}
+                </p>
+              </SatinPanel>
+              <SatinPanel depth="inset" className="rounded-xl p-3.5">
+                <p className="text-xs text-[#9FB3C8]">Reason</p>
+                <p className="text-sm font-bold text-[#F2F7FF] mt-1">{result.receipt.reason}</p>
+              </SatinPanel>
+              <SatinPanel depth="inset" className="rounded-xl p-3.5">
+                <p className="text-xs text-[#9FB3C8]">Authorized By</p>
+                <p className="text-sm font-bold text-[#F2F7FF] mt-1">{result.receipt.actor_name}</p>
+              </SatinPanel>
+              <SatinPanel depth="inset" className="rounded-xl p-3.5">
+                <p className="text-xs text-[#9FB3C8]">Timestamp</p>
+                <p className="text-sm font-bold text-[#F2F7FF] mt-1">
+                  {result.receipt.created_at ? formatClientDateTime(result.receipt.created_at) : '--'}
+                </p>
+              </SatinPanel>
+              <SatinPanel depth="inset" className="rounded-xl p-3.5">
+                <p className="text-xs text-[#9FB3C8]">Receipt ID</p>
+                <p className="text-xs font-mono font-bold text-[#F2F7FF] mt-1 break-all">{result.receipt.id}</p>
+              </SatinPanel>
+            </div>
+
+            {result.reversed && (result.receipt.reversed_by_actor || result.receipt.reversed_at) && (
+              <div className="rounded-xl bg-[#2A0A0A] border border-[#DC2626]/60 px-3.5 py-2.5 text-xs text-[#FCA5A5]">
+                Reversed{result.receipt.reversed_by_actor ? ` By ${result.receipt.reversed_by_actor}` : ''}
+                {result.receipt.reversed_at ? ` On ${formatClientDateTime(result.receipt.reversed_at)}` : ''}
+              </div>
+            )}
+
+            {supervisorStaff && (
+              <div
+                data-testid="verify-receipt-supervisor-actions"
+                className="pt-3 border-t border-[#445E77]/60 flex flex-wrap items-center justify-between gap-2"
+              >
+                <span className="text-xs font-bold text-[#BDD0E2]">
+                  Supervisor Actions ({supervisorStaff.display_name || supervisorStaff.role})
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  <SatinButton
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={reprinting}
+                    onClick={handleSupervisorReprint}
+                  >
+                    {reprinting ? 'Reprinting...' : 'Reprint Card Time Slip'}
+                  </SatinButton>
+                  {result.receipt.member_id && (
+                    <SatinButton
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      onClick={() =>
+                        router.push(
+                          `/commander/members/${encodeURIComponent(result.receipt.member_id)}?expand=card-time&receipt=${encodeURIComponent(result.receipt.id)}`
+                        )
+                      }
+                    >
+                      Open Member Profile
+                    </SatinButton>
+                  )}
+                </div>
+              </div>
+            )}
+          </SatinPanel>
+        )}
+
+        {!loading && result && result.type !== 'card_time' && (
           <SatinPanel
             depth="raised"
             data-testid="verify-receipt-result"

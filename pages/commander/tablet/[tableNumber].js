@@ -31,8 +31,6 @@ import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 import { clearDeviceCredential, getDeviceCredential, pairDevice, storeDeviceCredential } from '../../../src/lib/commander/tabletCredentialClient';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { STAFF_PIN_ENTRY_MAX } from '../../../src/lib/commander/staffPinRules';
-
-const STAFF_PIN_ENTRY_MIN = 4;
 import {
     useTabletBatteryTelemetry,
     useTabletPingAlert,
@@ -1292,8 +1290,8 @@ export default function TabletDisplay() {
     const verifyPinAndSwitch = async () => {
         if (preview) return;
         const cleanPin = String(pinValue || '').replace(/\D/g, '');
-        if (cleanPin.length < STAFF_PIN_ENTRY_MIN || cleanPin.length > STAFF_PIN_ENTRY_MAX) {
-            setPinError('Enter A 4 To 6 Digit Staff PIN');
+        if (cleanPin.length !== STAFF_PIN_ENTRY_MAX) {
+            setPinError('Enter A 4-Digit Staff PIN');
             return;
         }
         setPinBusy(true);

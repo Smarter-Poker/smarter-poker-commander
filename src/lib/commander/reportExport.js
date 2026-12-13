@@ -378,6 +378,421 @@ export function buildW2GPrintHtml(w2g) {
 </html>`;
 }
 
+export const CARD_TIME_CSV_HEADERS = [
+  'Timestamp',
+  'Member',
+  'Card Number',
+  'Before Minutes',
+  'After Minutes',
+  'Delta Minutes',
+  'Formatted Change',
+  'Kind',
+  'Reason',
+  'Staff',
+  'Status',
+  'Estimated Value ($)',
+  'High Value',
+];
+
+function formatCardTimeSignedMinutes(value) {
+  const n = Math.round(Number(value) || 0);
+  if (n > 0) return `+${n}m`;
+  if (n < 0) return `${n}m`;
+  return '0m';
+}
+
+function formatCardTimeSignedMoney(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '$0.00';
+  const abs = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (n > 0) return `+$${abs}`;
+  if (n < 0) return `-$${abs}`;
+  return '$0.00';
+}
+
+function formatCardTimeKindLabel(kind) {
+  const k = String(kind || '').toLowerCase();
+  if (k === 'manual') return 'Manual';
+  if (k === 'reversal') return 'Reversal';
+  if (k === 'adjustment' || k === 'balance_change') return 'Cashier / System';
+  return 'Adjustment';
+}
+
+function formatCardTimeStamp(stamp, timeZone = '') {
+  if (!stamp) return '--';
+  const d = new Date(stamp);
+  if (Number.isNaN(d.getTime())) return '--';
+  try {
+    return d.toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      ...(timeZone ? { timeZone } : {}),
+    });
+  } catch {
+    return d.toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+}
+
+function formatEstimatedValueCell(value) {
+  if (value === null || value === undefined || value === '') return '';
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '';
+  return n.toFixed(2);
+}
+
+/**
+ * Build RFC 4180 CSV string with whitespace-proof formula-injection neutralization
+ * for manual card time adjustment receipts, including Estimated Value ($) and High Value.
+ */
+export function buildCardTimeAdjustmentsCsv(receipts, timeZone = '') {
+  const list = Array.isArray(receipts) ? receipts : [];
+  const rows = list.map((r) => {
+    const beforeMin = Number.isFinite(Number(r?.before_minutes)) ? Number(r.before_minutes) : 0;
+    const afterMin = Number.isFinite(Number(r?.after_minutes)) ? Number(r.after_minutes) : 0;
+    const delta = Math.round(
+      Number.isFinite(Number(r?.delta_minutes)) ? Number(r.delta_minutes) : (afterMin - beforeMin),
+    );
+    const statusLabel = r?.is_reversed
+      ? 'Reversed'
+      : (r?.kind === 'reversal' ? 'Reversal Entry' : 'Active');
+    return [
+      formatCardTimeStamp(r?.created_at, timeZone),
+      r?.member_name || 'Unknown Member',
+      r?.member_number || '',
+      String(beforeMin),
+      String(afterMin),
+      String(delta),
+      formatCardTimeSignedMinutes(delta),
+      formatCardTimeKindLabel(r?.kind),
+      r?.reason || '',
+      r?.actor_name || 'System',
+      statusLabel,
+      formatEstimatedValueCell(r?.estimated_value),
+      r?.is_high_value ? 'Yes' : 'No',
+    ];
+  });
+  return buildCsvString({ headers: CARD_TIME_CSV_HEADERS, rows });
+}
+
+/**
+ * Plain black-on-white closeout binder print packet HTML for Manual Time Adjustments.
+ * Every dynamic value is strictly HTML-escaped to prevent XSS.
+ */
+export function buildCardTimeReportPrintHtml({
+  venueName = 'Poker Room',
+  rangeLabel = 'Today',
+  summary = {},
+  byStaff = [],
+  adjustments = null,
+  receipts = null,
+  timeZone = '',
+  generatedAt = '',
+} = {}) {
+  const s = summary && typeof summary === 'object' ? summary : {};
+  const staffList = Array.isArray(byStaff) ? byStaff : [];
+  const rows = Array.isArray(adjustments)
+    ? adjustments
+    : (Array.isArray(receipts) ? receipts : []);
+
+  const hourlyRate = Number.isFinite(Number(s.hourly_rate)) && Number(s.hourly_rate) > 0
+    ? Number(s.hourly_rate)
+    : null;
+  const thresholdMins = Number.isFinite(Number(s.manager_threshold_minutes)) && Number(s.manager_threshold_minutes) > 0
+    ? Math.round(Number(s.manager_threshold_minutes))
+    : 240;
+  const highValueCount = Number.isFinite(Number(s.high_value_count)) ? Number(s.high_value_count) : 0;
+  const totalCount = Number.isFinite(Number(s.total_count)) ? Number(s.total_count) : rows.length;
+  const manualAddMin = Number.isFinite(Number(s.manual_add_minutes)) ? Number(s.manual_add_minutes) : 0;
+  const manualAddCount = Number.isFinite(Number(s.manual_add_count)) ? Number(s.manual_add_count) : 0;
+  const manualDeductMin = Number.isFinite(Number(s.manual_deduct_minutes)) ? Number(s.manual_deduct_minutes) : 0;
+  const manualDeductCount = Number.isFinite(Number(s.manual_deduct_count)) ? Number(s.manual_deduct_count) : 0;
+  const reversalMin = Number.isFinite(Number(s.reversal_minutes)) ? Number(s.reversal_minutes) : 0;
+  const reversalCount = Number.isFinite(Number(s.reversal_count)) ? Number(s.reversal_count) : 0;
+  const netManualMin = Number.isFinite(Number(s.net_manual_minutes)) ? Number(s.net_manual_minutes) : 0;
+  const estimatedNet = hourlyRate ? (Number.isFinite(Number(s.estimated_value_net)) ? Number(s.estimated_value_net) : 0) : null;
+  const estimatedAdded = hourlyRate ? (Number.isFinite(Number(s.estimated_value_added)) ? Number(s.estimated_value_added) : 0) : null;
+  const estimatedDeducted = hourlyRate ? (Number.isFinite(Number(s.estimated_value_deducted)) ? Number(s.estimated_value_deducted) : 0) : null;
+
+  const safeVenue = escapeHtml(venueName || 'Poker Room');
+  const safeRange = escapeHtml(rangeLabel || 'Today');
+  const safeGenerated = escapeHtml(generatedAt || new Date().toLocaleString('en-US', timeZone ? { timeZone } : undefined));
+
+  const summaryCards = [
+    { label: 'Total Entries', value: String(totalCount), sub: `${highValueCount} High Value (>= ${thresholdMins}m)` },
+    { label: 'Manual Added', value: manualAddMin > 0 ? `+${manualAddMin}m` : '0m', sub: `${manualAddCount} ${manualAddCount === 1 ? 'Addition' : 'Additions'}` },
+    { label: 'Manual Deducted', value: manualDeductMin > 0 ? `-${manualDeductMin}m` : '0m', sub: `${manualDeductCount} ${manualDeductCount === 1 ? 'Deduction' : 'Deductions'}` },
+    { label: 'Reversed', value: `${reversalMin}m`, sub: `${reversalCount} ${reversalCount === 1 ? 'Reversal' : 'Reversals'}` },
+    { label: 'Net Manual Change', value: formatCardTimeSignedMinutes(netManualMin), sub: 'All Manual And Reversal Entries' },
+  ];
+  if (hourlyRate) {
+    summaryCards.push({
+      label: 'Estimated Dollar Impact',
+      value: formatCardTimeSignedMoney(estimatedNet),
+      sub: `@ $${hourlyRate.toFixed(2)}/Hr (+$${estimatedAdded.toFixed(2)} / -$${estimatedDeducted.toFixed(2)})`,
+    });
+  }
+
+  const summaryHtml = `<div class="summary-grid">${summaryCards.map((card) => `
+    <div class="summary-card">
+      <div class="summary-label">${escapeHtml(card.label)}</div>
+      <div class="summary-value">${escapeHtml(card.value)}</div>
+      <div class="summary-sub">${escapeHtml(card.sub)}</div>
+    </div>`).join('')}</div>`;
+
+  const staffSectionHtml = staffList.length > 0
+    ? `<section>
+        <h2>Staff Breakdown</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Staff</th>
+              <th class="num">Actions</th>
+              <th class="num">Added</th>
+              <th class="num">Deducted</th>
+              <th class="num">Reversed</th>
+              <th class="num">Net Minutes</th>
+              ${hourlyRate ? '<th class="num">Est. Value</th>' : ''}
+              <th class="num">High Value</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${staffList.map((st) => `
+              <tr>
+                <td>${escapeHtml(st?.actor_name || 'System')}</td>
+                <td class="num">${escapeHtml(String(Number(st?.count) || 0))}</td>
+                <td class="num">${escapeHtml((Number(st?.added_minutes) || 0) > 0 ? `+${Number(st.added_minutes)}m` : '0m')}</td>
+                <td class="num">${escapeHtml((Number(st?.deducted_minutes) || 0) > 0 ? `-${Number(st.deducted_minutes)}m` : '0m')}</td>
+                <td class="num">${escapeHtml(`${Number(st?.reversed_minutes) || 0}m`)}</td>
+                <td class="num"><strong>${escapeHtml(formatCardTimeSignedMinutes(st?.net_minutes))}</strong></td>
+                ${hourlyRate ? `<td class="num">${escapeHtml(st?.estimated_value_net !== null && st?.estimated_value_net !== undefined ? formatCardTimeSignedMoney(st.estimated_value_net) : '--')}</td>` : ''}
+                <td class="num">${escapeHtml(String(Number(st?.high_value_count) || 0))}</td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </section>`
+    : '';
+
+  const ledgerBodyHtml = rows.length > 0
+    ? rows.map((r) => {
+        const beforeMin = Number.isFinite(Number(r?.before_minutes)) ? Number(r.before_minutes) : 0;
+        const afterMin = Number.isFinite(Number(r?.after_minutes)) ? Number(r.after_minutes) : 0;
+        const delta = Math.round(
+          Number.isFinite(Number(r?.delta_minutes)) ? Number(r.delta_minutes) : (afterMin - beforeMin),
+        );
+        const statusLabel = r?.is_reversed
+          ? 'Reversed'
+          : (r?.kind === 'reversal' ? 'Reversal Entry' : 'Active');
+        const flagLabel = r?.is_high_value ? 'High Value' : 'Standard';
+        const rowClass = r?.is_high_value ? ' class="high-value"' : '';
+        return `<tr${rowClass}>
+          <td>${escapeHtml(formatCardTimeStamp(r?.created_at, timeZone))}</td>
+          <td>${escapeHtml(r?.member_name || 'Unknown Member')}</td>
+          <td>${escapeHtml(r?.member_number || '--')}</td>
+          <td>${escapeHtml(`${beforeMin}m -> ${afterMin}m`)}</td>
+          <td class="num"><strong>${escapeHtml(formatCardTimeSignedMinutes(delta))}</strong></td>
+          ${hourlyRate ? `<td class="num">${escapeHtml(r?.estimated_value !== null && r?.estimated_value !== undefined ? formatCardTimeSignedMoney(r.estimated_value) : '--')}</td>` : ''}
+          <td>${escapeHtml(formatCardTimeKindLabel(r?.kind))}</td>
+          <td>${escapeHtml(r?.reason || '--')}</td>
+          <td>${escapeHtml(r?.actor_name || 'System')}</td>
+          <td>${escapeHtml(statusLabel)}</td>
+          <td>${escapeHtml(flagLabel)}</td>
+        </tr>`;
+      }).join('')
+    : `<tr><td colspan="${hourlyRate ? 11 : 10}" class="empty">No Card Time Adjustments Recorded For This Period.</td></tr>`;
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Manual Time Adjustments Shift Packet - ${safeVenue}</title>
+<style>
+  @page { size: letter portrait; margin: 0.55in; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif; background: #FFFFFF; color: #000000; margin: 0; padding: 16px; font-size: 11px; line-height: 1.35; }
+  header { border-bottom: 2px solid #000000; padding-bottom: 8px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
+  h1 { font-size: 17px; margin: 0 0 3px; color: #000000; }
+  .meta { font-size: 11px; color: #374151; }
+  .venue { font-size: 13px; font-weight: 700; color: #000000; text-align: right; }
+  .summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+  .summary-card { border: 1px solid #000000; padding: 7px 9px; background: #F9FAFB; }
+  .summary-label { font-size: 9px; text-transform: uppercase; color: #374151; font-weight: 700; margin-bottom: 2px; }
+  .summary-value { font-size: 14px; font-weight: 700; color: #000000; }
+  .summary-sub { font-size: 9px; color: #374151; margin-top: 2px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: #000000; margin: 14px 0 6px; border-bottom: 1px solid #000000; padding-bottom: 3px; }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+  th { text-align: left; font-size: 9px; text-transform: uppercase; color: #000000; background: #F3F4F6; padding: 5px 6px; border-bottom: 1.5px solid #000000; }
+  td { padding: 4px 6px; border-bottom: 1px solid #D1D5DB; font-size: 10px; vertical-align: top; color: #000000; }
+  th.num, td.num { text-align: right; white-space: nowrap; }
+  tr.high-value td { background: #F3F4F6; font-weight: 600; }
+  td.empty { text-align: center; color: #374151; padding: 12px; }
+  .signoff { margin-top: 18px; border-top: 1.5px solid #000000; padding-top: 10px; display: flex; justify-content: space-between; gap: 16px; font-size: 10px; color: #000000; }
+  .signoff-line { flex: 1; border-bottom: 1px solid #000000; padding-bottom: 18px; }
+  footer { margin-top: 14px; border-top: 1px solid #D1D5DB; padding-top: 6px; font-size: 9px; color: #374151; display: flex; justify-content: space-between; }
+  @media print { body { padding: 0; } }
+</style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Manual Time Adjustments Shift Packet</h1>
+      <div class="meta">Date Range: ${safeRange}</div>
+    </div>
+    <div class="venue">
+      <div>${safeVenue}</div>
+      <div class="meta">Printed ${safeGenerated}</div>
+    </div>
+  </header>
+  ${summaryHtml}
+  ${staffSectionHtml}
+  <section>
+    <h2>Adjustments Ledger (${escapeHtml(String(rows.length))})</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>Member</th>
+          <th>Card #</th>
+          <th>Before -&gt; After</th>
+          <th class="num">Change</th>
+          ${hourlyRate ? '<th class="num">Est. Value</th>' : ''}
+          <th>Kind</th>
+          <th>Reason</th>
+          <th>Staff</th>
+          <th>Status</th>
+          <th>Flag</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${ledgerBodyHtml}
+      </tbody>
+    </table>
+  </section>
+  <div class="signoff">
+    <div class="signoff-line">Reviewed By (Manager / Floor)</div>
+    <div class="signoff-line">Signature</div>
+    <div class="signoff-line">Date / Time</div>
+  </div>
+  <footer>
+    <span>Smarter.Poker Club Commander Closeout Binder</span>
+    <span>Printed ${safeGenerated}</span>
+  </footer>
+</body>
+</html>`;
+}
+
+/**
+ * Zero-popup hidden-iframe printer for Manual Time Adjustments shift packets.
+ * Matches cardTimeSlip.js lifecycle: afterprint + pagehide + 60s cleanup timer.
+ */
+export function printCardTimeReportHtml(html, delayMs = 120) {
+  if (typeof document === 'undefined' || !document.body || !html) {
+    return Promise.resolve({ printed: false, method: 'none' });
+  }
+  let iframe = null;
+  let cleaned = false;
+  let delayTimer = null;
+  let cleanupTimer = null;
+  let frameWin = null;
+
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    if (delayTimer) {
+      clearTimeout(delayTimer);
+      delayTimer = null;
+    }
+    if (cleanupTimer) {
+      clearTimeout(cleanupTimer);
+      cleanupTimer = null;
+    }
+    try {
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('pagehide', cleanup);
+      }
+    } catch { /* ignore listener cleanup error */ }
+    try {
+      if (frameWin && typeof frameWin.removeEventListener === 'function') {
+        frameWin.removeEventListener('afterprint', cleanup);
+      }
+    } catch { /* ignore listener cleanup error */ }
+    try { iframe?.remove(); } catch { /* ignore cleanup error */ }
+  };
+
+  try {
+    iframe = document.createElement('iframe');
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.setAttribute('tabindex', '-1');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '1px';
+    iframe.style.height = '1px';
+    iframe.style.border = '0';
+    iframe.style.opacity = '0';
+    iframe.style.pointerEvents = 'none';
+    document.body.appendChild(iframe);
+
+    frameWin = iframe.contentWindow;
+    const frameDoc = iframe.contentDocument || frameWin?.document;
+    if (!frameWin || !frameDoc || typeof frameWin.print !== 'function') {
+      cleanup();
+      return Promise.resolve({ printed: false, method: 'iframe' });
+    }
+
+    frameDoc.open();
+    frameDoc.write(html);
+    frameDoc.close();
+
+    try {
+      if (typeof frameWin.addEventListener === 'function') {
+        frameWin.addEventListener('afterprint', cleanup, { once: true });
+      }
+    } catch { /* ignore listener error */ }
+
+    try {
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('pagehide', cleanup, { once: true });
+      }
+    } catch { /* ignore listener error */ }
+
+    return new Promise((resolve) => {
+      delayTimer = setTimeout(() => {
+        delayTimer = null;
+        if (cleaned || iframe.isConnected === false || typeof frameWin.print !== 'function') {
+          cleanup();
+          resolve({ printed: false, method: 'iframe' });
+          return;
+        }
+        try {
+          if (typeof frameWin.focus === 'function') frameWin.focus();
+          frameWin.print();
+        } catch (err) {
+          console.warn('[reportExport] hidden iframe print failed:', err?.message || err);
+          cleanup();
+          resolve({ printed: false, method: 'iframe' });
+          return;
+        }
+        if (!cleaned) {
+          cleanupTimer = setTimeout(cleanup, 60000);
+          if (cleanupTimer && typeof cleanupTimer.unref === 'function') cleanupTimer.unref();
+        }
+        resolve({ printed: true, method: 'iframe' });
+      }, delayMs);
+    });
+  } catch (err) {
+    console.warn('[reportExport] hidden iframe setup failed:', err?.message || err);
+    cleanup();
+    return Promise.resolve({ printed: false, method: 'iframe' });
+  }
+}
+
 export default {
   escapeCsvCell,
   buildCsvString,
@@ -388,4 +803,8 @@ export default {
   isVoidCashTransaction,
   computeZReportCashier,
   buildW2GPrintHtml,
+  CARD_TIME_CSV_HEADERS,
+  buildCardTimeAdjustmentsCsv,
+  buildCardTimeReportPrintHtml,
+  printCardTimeReportHtml,
 };

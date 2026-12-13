@@ -6,7 +6,7 @@ vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMIT
 import handler from '../../pages/api/waitlist/open-game';
 
 const operator = staffRow('01ae7471-cea7-456a-8fe7-49835e627d8f', 12, 'manager');
-const signer = staffRow('f3566048-6d11-4ec0-8eff-23fe5f2b0c85', 12, 'brush', { pin: '198706' });
+const signer = staffRow('f3566048-6d11-4ec0-8eff-23fe5f2b0c85', 12, 'brush', { pin: '1987' });
 const outside = staffRow('26aa8462-ae48-43c2-a145-16a6e2059509', 13, 'manager', { pin: '2725' });
 const restricted = staffRow('2e6cab02-9c23-4310-b18d-a5ebe827713f', 12, 'dealer', { pin: '3894' });
 const id = 'adbdffec-11e5-475a-83a5-244580fd63f5';
@@ -29,7 +29,7 @@ describe('Waitlist Desk Add Game signer', () => {
     expect(JSON.stringify(params)).not.toContain(signer.pin);
   });
   it('rejects missing/invalid/foreign/unauthorized PINs before any list, table or audit write', async () => {
-    for (const input of [undefined, '1', '0000', outside.pin, restricted.pin]) {
+    for (const input of [undefined, '1', '198706', '0000', outside.pin, restricted.pin]) {
       expect([400,403]).toContain((await add({ staff_pin: input })).statusCode);
     }
     expect(open).not.toHaveBeenCalled();

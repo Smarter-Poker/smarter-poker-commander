@@ -101,6 +101,9 @@ body { font-family: 'Courier New', Courier, monospace; background: #fff; color: 
 .row { display: flex; justify-content: space-between; align-items: baseline; gap: 2mm; margin: 1.5mm 0; font-size: 12px; }
 .label { font-weight: 700; flex-shrink: 0; }
 .val { text-align: right; word-break: break-word; }
+.receipt-id-box { border: 1.5px dashed #000; padding: 2mm; margin: 2.5mm 0; text-align: center; }
+.receipt-id-label { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.4px; }
+.receipt-id-code { font-size: 11px; font-weight: 900; word-break: break-all; margin-top: 1mm; }
 .footer { text-align: center; font-size: 11px; margin-top: 3mm; }
 `.trim();
 
@@ -142,8 +145,11 @@ ${SLIP_CSS}
   <div class="dashed"></div>
   <div class="row"><span class="label">Reason:</span><span class="val">${safeReason}</span></div>
   <div class="row"><span class="label">Authorized By:</span><span class="val">${safeActor}</span></div>
-  <div class="row"><span class="label">Receipt ID:</span><span class="val">${safeReceiptId}</span></div>
   <div class="row"><span class="label">Timestamp:</span><span class="val">${safeTimestamp}</span></div>
+  <div class="receipt-id-box">
+    <div class="receipt-id-label">Verify Receipt ID</div>
+    <div class="receipt-id-code">${safeReceiptId}</div>
+  </div>
   <div class="divider"></div>
   <div class="footer">Smarter.Poker Club Commander</div>
 </div>
@@ -168,10 +174,10 @@ export function buildCardTimeThermalPayload(receipt, member, venueName, venueLog
       { label: 'Change', value: f.changeLabel },
       { label: 'Reason', value: f.reason },
       { label: 'Authorized By', value: f.actorName },
-      { label: 'Receipt ID', value: f.receiptId },
       { label: 'Timestamp', value: f.timestamp },
+      { label: 'Receipt ID', value: f.receiptId },
     ],
-    footer: ['Smarter.Poker Club Commander'],
+    footer: ['Verify At Cage: Verify Receipt', 'Smarter.Poker Club Commander'],
   };
 }
 

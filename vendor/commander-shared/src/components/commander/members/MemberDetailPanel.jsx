@@ -149,18 +149,17 @@ const MANAGER_ONLY_BALANCE_FIELDS = [
     'comp_lifetime_earned',
     'comp_lifetime_redeemed',
 ];
-const PIN_MIN_LENGTH = 4;
-const PIN_MAX_LENGTH = 6;
-const PIN_DIGITS_REGEX = /^\d{4,6}$/;
-const PIN_REQUIRED_MESSAGE = 'Enter Your 4 To 6-Digit Staff PIN';
-const ID_VIEW_PIN_REQUIRED_MESSAGE = 'Enter 4 To 6-Digit Owner / Supervisor PIN';
+const PIN_LENGTH = 4;
+const PIN_DIGITS_REGEX = /^\d{4}$/;
+const PIN_REQUIRED_MESSAGE = 'Enter Your 4-Digit Staff PIN';
+const ID_VIEW_PIN_REQUIRED_MESSAGE = 'Enter 4-Digit Owner / Supervisor PIN';
 const PIN_SERVER_ERROR_MESSAGE = 'Server Error Checking PIN. Try Again.';
 const PIN_RATE_LIMIT_FALLBACK = 'Too Many Attempts. Try Again Shortly.';
 const ID_VIEW_AUTO_HIDE_SECONDS = 60;
 const ID_VIEW_AUTH_ERROR_FALLBACK = 'Owner Or Supervisor PIN Required To View ID Images.';
 
 function sanitizePinDigits(raw) {
-    return String(raw ?? '').replace(/\D/g, '').slice(0, PIN_MAX_LENGTH);
+    return String(raw ?? '').replace(/\D/g, '').slice(0, PIN_LENGTH);
 }
 
 function isValidStaffPin(pin) {
@@ -2041,9 +2040,9 @@ export default function MemberDetailPanel({
                                             <div
                                                 data-testid="member-detail-id-view-pin-dots"
                                                 className="flex items-center justify-center gap-2.5"
-                                                aria-label={`${idViewPin.length} PIN Digits Entered`}
+                                                aria-label={`${idViewPin.length} Of 4 PIN Digits Entered`}
                                             >
-                                                {Array.from({ length: Math.max(PIN_MIN_LENGTH, idViewPin.length) }, (_, idx) => (
+                                                {[0, 1, 2, 3].map((idx) => (
                                                     <div
                                                         key={idx}
                                                         data-testid={`member-detail-id-view-pin-dot-${idx}`}
@@ -2062,7 +2061,7 @@ export default function MemberDetailPanel({
                                                 inputMode="numeric"
                                                 pattern="[0-9]*"
                                                 autoComplete="off"
-                                                maxLength={6}
+                                                maxLength={4}
                                                 data-testid="member-detail-id-view-pin-input"
                                                 value={idViewPin}
                                                 onChange={(e) => {
@@ -2072,7 +2071,7 @@ export default function MemberDetailPanel({
                                                 onKeyDown={(e) => {
                                                     if (e.key === 'Enter') handleAuthorizeIdView();
                                                 }}
-                                                placeholder="4-6 Digit PIN"
+                                                placeholder="4-Digit PIN"
                                                 className="w-full px-3 py-2 bg-[#040D18] border border-[#5A7590] rounded-lg text-center text-base font-mono text-[#F2F7FF] tracking-[0.35em] focus:border-[#1054AE] focus:outline-none"
                                             />
                                             {idViewPinError && (
@@ -2319,13 +2318,13 @@ export default function MemberDetailPanel({
                                 : 'Authorized Desk Staff PIN Required To Save Changes'}
                         </p>
 
-                        {/* 4 To 6-Digit PIN Progress Dots */}
+                        {/* 4-Digit PIN Progress Dots */}
                         <div
                             data-testid="member-detail-pin-dots"
                             className="flex items-center justify-center gap-3 mb-3"
-                            aria-label={`${pinValue.length} PIN Digits Entered`}
+                            aria-label={`${pinValue.length} Of 4 PIN Digits Entered`}
                         >
-                            {Array.from({ length: Math.max(PIN_MIN_LENGTH, pinValue.length) }, (_, idx) => (
+                            {[0, 1, 2, 3].map((idx) => (
                                 <div
                                     key={idx}
                                     data-testid={`member-detail-pin-dot-${idx}`}
@@ -2346,12 +2345,12 @@ export default function MemberDetailPanel({
                             inputMode="numeric"
                             pattern="[0-9]*"
                             autoComplete="off"
-                            maxLength={6}
+                            maxLength={4}
                             data-testid="member-detail-pin-input"
                             value={pinValue}
                             onChange={(e) => { setPinValue(sanitizePinDigits(e.target.value)); setPinError(''); }}
                             onKeyDown={(e) => { if (e.key === 'Enter') verifyPinAndSave(); }}
-                            placeholder="4-6 Digit PIN"
+                            placeholder="4-Digit PIN"
                             className="w-full px-3 py-2 bg-[#040D18] border border-[#445E77] rounded-lg text-center text-lg font-mono text-[#F2F7FF] tracking-[0.5em] focus:border-[#1054AE] focus:outline-none mb-3"
                         />
 
