@@ -15290,5 +15290,15 @@
   "Sports L-Bar Overlay": "Superposición En L De Deportes",
   "Toggle Primary Audio TV For {{1}}": "Alternar TV De Audio Principal Para {{1}}",
   "Wall Templates": "Plantillas De Muro",
-  "Zero-Dependency Native Kiosk Shells Under": "Carcasas Quiosco Nativas Sin Dependencias En"
+  "Zero-Dependency Native Kiosk Shells Under": "Carcasas Quiosco Nativas Sin Dependencias En",
+  "Could Not Update Template Lock": "No Se Pudo Actualizar El Bloqueo De La Plantilla",
+  "Template Unlocked": "Plantilla Desbloqueada",
+  "Template Locked": "Plantilla Bloqueada",
+  "Across": "En",
+  "Run": "Evento",
+  "Runs": "Eventos",
+  "Unpin Favorite": "Desfijar Favorito",
+  "Pin Favorite": "Fijar Favorito",
+  "Print Structure Sheet": "Imprimir Hoja De Estructura",
+  "Print Official Structure Sheet": "Imprimir Hoja Oficial De Estructura"
 }

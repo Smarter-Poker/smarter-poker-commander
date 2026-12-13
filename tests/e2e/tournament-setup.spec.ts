@@ -86,3 +86,50 @@ test('compare structures and schedule one reviewed event even when its screen ne
     expect(announcements).toBe(0);
     expect(uncaught).toEqual([]);
 });
+
+test('browse 50-template library by tour, open simulator and reverse structure builder with zero errors', async ({ context, page, baseURL }) => {
+    const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
+    if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin)) throw new Error('Setup rehearsal requires a local app');
+    const uncaught: string[] = [];
+    page.on('pageerror', e => uncaught.push(e.message));
+    await context.addInitScript(() => {
+        const now = Date.now();
+        localStorage.setItem('commander_staff', JSON.stringify({ id: 'fixture', venue_id: 990001, venue_name: 'Test Room', role: 'owner',
+            auth_type: 'pin', pin_verified: true, sig: 'fixture', session_ts: now, expires_at: new Date(now + 864e5).toISOString() }));
+        localStorage.setItem('commander_venue_timezone', JSON.stringify({ venue_id: 990001, time_zone: 'America/Chicago' }));
+        localStorage.setItem('commander_subscription', JSON.stringify({ venue_id: 990001, tier: 'enterprise', status: 'active', created_at: new Date(now).toISOString() }));
+    });
+    await context.routeWebSocket('**/*', socket => socket.close());
+    await context.route('**/*', async route => {
+        const req = route.request();
+        const url = new URL(req.url());
+        if (url.pathname.startsWith('/api/')) {
+            const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+            const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, PATCH, PUT, GET, OPTIONS' };
+            if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+            let data: unknown = {};
+            if (path === '/clock-presets') data = [];
+            if (path === '/displays/status') data = [];
+            if (path === '/tournaments/templates') data = { templates: [] };
+            if (path === '/tournaments') data = { tournaments: [] };
+            return route.fulfill({ status: 200, headers, json: { success: true, data } });
+        }
+        if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ json: url.pathname.endsWith('/poker_venues') ? { timezone: 'America/Chicago' } : [] });
+        if (url.origin !== origin) return route.abort();
+        return route.continue();
+    });
+
+    await page.goto('/commander/tournament-settings', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByText(/Industry Template Library \(50 Of 50\)/)).toBeVisible();
+    await page.getByRole('button', { name: /WSOP/i }).first().click();
+    await expect(page.getByText('WSOP $10K Main Event Championship')).toBeVisible();
+    await page.getByRole('button', { name: 'Customize' }).first().click();
+    await expect(page.getByRole('button', { name: /Simulator & Chips/i })).toBeVisible();
+    await page.getByRole('button', { name: /Simulator & Chips/i }).click();
+    await expect(page.getByText(/Duration & Chipset Simulator/i)).toBeVisible();
+    await page.getByRole('button', { name: /Auto-Build/i }).click();
+    await expect(page.getByText(/Reverse Structure Builder/i)).toBeVisible();
+    await page.getByRole('button', { name: /Import \/ Export/i }).click();
+    await expect(page.getByText(/Import From TTD/i)).toBeVisible();
+    expect(uncaught).toEqual([]);
+});
