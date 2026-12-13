@@ -16,6 +16,7 @@ import { logAction } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { structureRejection, normalizeStructure } from '../../../src/lib/commander/structureValidation';
+import { computePayoutPreset } from '../../../src/lib/commander/tournamentAnalytics';
 // One copy of the payload shape rules. This file and its twin each carried a
 // byte-identical private version, imported by nothing and free to drift - so a
 // rule tightened on create would simply not apply on update.
@@ -277,6 +278,7 @@ async function createTournament(req, res, staff) {
       description,
       tournament_type,
       variant,
+      game_variant,
       buyin_amount,
       buyin_fee,
       starting_chips,
@@ -311,6 +313,7 @@ async function createTournament(req, res, staff) {
       flight_label,
       resume_time,
       bag_and_tag_level,
+      schedule_group_id,
       settings
     } = req.body || {};
 
@@ -385,12 +388,29 @@ async function createTournament(req, res, staff) {
       }
     }
 
+    const resolvedVariant = variant || game_variant || baseSettings.game_variant || undefined;
+    if (resolvedVariant && !baseSettings.game_variant) {
+      baseSettings.game_variant = resolvedVariant;
+    }
+
+    let resolvedPayoutStructure = Array.isArray(payout_structure) ? payout_structure : [];
+    if (resolvedPayoutStructure.length === 0 && baseSettings.payout_preset) {
+      const seedEntries = Math.max(10, Number(max_entries) || 50);
+      const presetRes = computePayoutPreset(baseSettings.payout_preset, seedEntries, 0);
+      resolvedPayoutStructure = presetRes.payouts.map((p) => ({
+        place: p.place,
+        position: p.place,
+        percentage: p.percentage,
+        pct: p.percentage,
+      }));
+    }
+
     const insertRow = {
       venue_id,
       name: String(name).trim(),
       description,
       tournament_type,
-      ...(variant !== undefined ? { variant } : {}),
+      ...(resolvedVariant !== undefined ? { variant: resolvedVariant } : {}),
       buyin_amount: parsedBuyin,
       buyin_fee: parsedFee,
       starting_chips: parsedChips,
@@ -407,8 +427,8 @@ async function createTournament(req, res, staff) {
       // structure no screen in the app could read (0/0 on the clock).
       blind_structure: normalizeStructure(blind_structure),
       break_schedule: break_schedule || [],
-      payout_structure: payout_structure || [],
-      paying_places: paying_places != null ? paying_places : (Array.isArray(payout_structure) ? payout_structure.length : null),
+      payout_structure: resolvedPayoutStructure,
+      paying_places: paying_places != null ? paying_places : (resolvedPayoutStructure.length > 0 ? resolvedPayoutStructure.length : null),
       allows_rebuys: allows_rebuys || false,
       rebuy_amount,
       rebuy_chips,
@@ -422,6 +442,7 @@ async function createTournament(req, res, staff) {
       broadcast_to_smarter: broadcast_to_smarter !== false,
       series_id,
       ...(leaderboard_id !== undefined ? { leaderboard_id } : {}),
+      ...(schedule_group_id ? { schedule_group_id } : {}),
       is_multi_day: multiDayFlag,
       total_days: resolvedTotalDays,
       current_day: resolvedCurrentDay,

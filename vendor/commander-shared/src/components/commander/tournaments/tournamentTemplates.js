@@ -1,14 +1,22 @@
 /**
- * Tournament Templates — 48 Industry-Standard Live Poker Structures
+ * Tournament Templates — 50 Industry-Standard Live Poker Structures
  * Sourced from authentic WSOP, WSOP Circuit, WPT, WPT Prime, MSPT, RunGood Poker Series (RGPS),
  * and modern Club/Casino tournament standards.
  *
  * Built on Big Blind Ante (BBA, ante === big_blind), authentic TDA/tour blind escalations
- * through 21–30 levels, explicit Color-Up checkpoints, Dinner Breaks, and Multi-Day / Multi-Flight
- * Bag & Tag transitions.
+ * through 21–30 levels, explicit Color-Up checkpoints, Dinner Breaks, Limit/Stud betting limits,
+ * Table-Max & Redraw profiles, Payout Presets, and Multi-Day / Multi-Flight Bag & Tag transitions.
  *
  * Every template is 100% editable in Tournament Settings, BlindStructureEditor, and CreateTournamentModal.
  */
+import {
+    getDefaultTableMax,
+    getDefaultRedrawLevels,
+    getDefaultPayoutPreset,
+    DEFAULT_TDA_RULES,
+    attachLimitStudFields,
+    formatTournamentCurrency,
+} from '../../../lib/commander/tournamentAnalytics.js';
 
 export const TDA_BLIND_PROGRESSION = [
     [50, 100],
@@ -692,7 +700,7 @@ export const COMMON_BUYINS = [0, 60, 80, 100, 150, 200, 250, 300, 400, 500, 600,
 // MASTER TOURNAMENT TEMPLATE LIBRARY (48 Industry-Standard Editable Templates)
 // ═══════════════════════════════════════════════════════════════════════════
 
-export const TOURNAMENT_TEMPLATES = [
+const RAW_TOURNAMENT_TEMPLATES = [
     // ── 1–12: CLUB STANDARD FLAGSHIPS (Original 12 IDs Preserved) ──────────
     {
         id: 'daily-deepstack',
@@ -2559,6 +2567,48 @@ export const TOURNAMENT_TEMPLATES = [
     },
 ];
 
+function enrichTemplate(tpl) {
+    const gv = String(tpl.game_variant || tpl.variant || 'nlh').toLowerCase();
+    const tableMax = tpl.table_max || getDefaultTableMax(gv, tpl.tournament_type);
+    const redrawLevels = Array.isArray(tpl.redraw_levels) && tpl.redraw_levels.length > 0
+        ? tpl.redraw_levels
+        : getDefaultRedrawLevels(tableMax);
+    const payoutPreset = getDefaultPayoutPreset(tpl);
+    const isMajorTour = ['wsop', 'wpt', 'mspt', 'rungood'].includes(String(tpl.tour || '').toLowerCase());
+    const blindStructure = (Array.isArray(tpl.blind_structure) ? tpl.blind_structure : []).map((row) => {
+        if (row.is_break) return { ...row };
+        return attachLimitStudFields(row, gv);
+    });
+
+    return {
+        ...tpl,
+        game_variant: gv,
+        variant: gv,
+        currency: tpl.currency || 'USD',
+        table_max: tableMax,
+        redraw_levels: redrawLevels,
+        payout_preset: payoutPreset,
+        tda_rules: {
+            ...DEFAULT_TDA_RULES,
+            ...(tpl.tda_rules || {}),
+            reentry_policy: tpl.reentry_policy || 'Standard',
+        },
+        fee_breakdown: tpl.fee_breakdown || {
+            house_fee: Number(tpl.buyin_fee || 0),
+            staff_pool_pct: isMajorTour ? 3 : 0,
+            promo_drop_pct: 0,
+        },
+        dealer_bonus: tpl.dealer_bonus || {
+            enabled: false,
+            cost: 0,
+            chips: 0,
+        },
+        blind_structure: blindStructure,
+    };
+}
+
+export const TOURNAMENT_TEMPLATES = RAW_TOURNAMENT_TEMPLATES.map(enrichTemplate);
+
 // ═══════════════════════════════════════════════════════════════════════════
 // PURE HELPER UTILITIES
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2779,16 +2829,19 @@ export function estimateDuration(blindStructure) {
     return `~${hours} hours`;
 }
 
-// Helper to format buy-in display
-export function formatBuyin(buyin, fee, bounty = 0) {
+// Helper to format buy-in display (supports USD, EUR, GBP, CAD, AUD)
+export function formatBuyin(buyin, fee, bounty = 0, currency = 'USD') {
     const b = Number(buyin) || 0;
     const f = Number(fee) || 0;
     const bty = Number(bounty) || 0;
     if (b === 0 && f === 0) return 'Freeroll';
+    const bStr = formatTournamentCurrency(b, currency);
+    const fStr = formatTournamentCurrency(f, currency);
     if (bty > 0) {
-        return `$${b.toLocaleString()}+$${f.toLocaleString()} ($${bty.toLocaleString()} Bounty)`;
+        const btyStr = formatTournamentCurrency(bty, currency);
+        return `${bStr}+${fStr} (${btyStr} Bounty)`;
     }
-    return f > 0 ? `$${b.toLocaleString()}+$${f.toLocaleString()}` : `$${b.toLocaleString()}`;
+    return f > 0 ? `${bStr}+${fStr}` : bStr;
 }
 
 // Helper to format chips display

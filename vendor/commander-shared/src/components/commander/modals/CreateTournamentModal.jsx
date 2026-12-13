@@ -23,6 +23,16 @@ import {
   estimateDuration,
   analyzeBlindStructure,
 } from '../tournaments/tournamentTemplates';
+import {
+  SUPPORTED_CURRENCIES,
+  PAYOUT_CURVE_PRESETS,
+  getDefaultTableMax,
+  getDefaultRedrawLevels,
+  getDefaultPayoutPreset,
+  calculateTournamentEconomics,
+  formatTournamentCurrency,
+  generateMysteryEnvelopePool,
+} from '../../../lib/commander/tournamentAnalytics';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { toDateTimeLocalValue } from '../../../lib/commander/businessDate';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -137,6 +147,21 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
   const [flightLabel, setFlightLabel] = useState('Day 1A');
   const [bagAndTagLevel, setBagAndTagLevel] = useState('');
   const [resumeTime, setResumeTime] = useState('');
+  const [createFlightSeries, setCreateFlightSeries] = useState(false);
+  const [selectedFlights, setSelectedFlights] = useState(['Day 1A', 'Day 1B', 'Day 1C']);
+
+  // Cardroom rules, economics & payout preset
+  const [currency, setCurrency] = useState('USD');
+  const [tableMax, setTableMax] = useState(9);
+  const [payoutPreset, setPayoutPreset] = useState('wsop_15');
+  const [dealerBonusEnabled, setDealerBonusEnabled] = useState(false);
+  const [dealerBonusCost, setDealerBonusCost] = useState(20);
+  const [dealerBonusChips, setDealerBonusChips] = useState(5000);
+  const [staffPoolPct, setStaffPoolPct] = useState(0);
+  const [promoDropPct, setPromoDropPct] = useState(0);
+  const [shotClockEnabled, setShotClockEnabled] = useState(false);
+  const [shotClockSeconds, setShotClockSeconds] = useState(30);
+  const [timeBankChips, setTimeBankChips] = useState(6);
 
   // Club Page sync
   const [postToClubPage, setPostToClubPage] = useState(true);
@@ -157,6 +182,20 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
   const structurePreview = useMemo(
     () => analyzeBlindStructure(blindStructure, startingChips, lateRegLevels),
     [blindStructure, startingChips, lateRegLevels]
+  );
+
+  const economics = useMemo(
+    () => calculateTournamentEconomics({
+      buyinAmount,
+      buyinFee,
+      staffPoolPct,
+      promoDropPct,
+      bountyAmount: BOUNTY_TYPES.has(tournamentType) ? bountyAmount : 0,
+      dealerBonusCost: dealerBonusEnabled ? dealerBonusCost : 0,
+      guarantee: guaranteedPool ? parseInt(guaranteedPool, 10) : 0,
+      expectedEntries: maxEntries ? Math.min(200, parseInt(maxEntries, 10) || 60) : 60,
+    }),
+    [buyinAmount, buyinFee, staffPoolPct, promoDropPct, tournamentType, bountyAmount, dealerBonusEnabled, dealerBonusCost, guaranteedPool, maxEntries]
   );
 
   // Set default scheduled start
@@ -192,6 +231,18 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
     setTotalDays(template.total_days || 2);
     setFlightLabel(template.flight_label || 'Day 1A');
     setBagAndTagLevel(template.bag_and_tag_level ? String(template.bag_and_tag_level) : '');
+    setCreateFlightSeries(false);
+    setCurrency(template.currency || 'USD');
+    setTableMax(template.table_max || getDefaultTableMax(template.game_variant || template.variant, template.tournament_type));
+    setPayoutPreset(getDefaultPayoutPreset(template));
+    setStaffPoolPct(template.fee_breakdown?.staff_pool_pct || 0);
+    setPromoDropPct(template.fee_breakdown?.promo_drop_pct || 0);
+    setDealerBonusEnabled(Boolean(template.dealer_bonus?.enabled));
+    setDealerBonusCost(template.dealer_bonus?.cost || 20);
+    setDealerBonusChips(template.dealer_bonus?.chips || 5000);
+    setShotClockEnabled(Boolean(template.shot_clock?.enabled));
+    setShotClockSeconds(template.shot_clock?.seconds || 30);
+    setTimeBankChips(template.shot_clock?.time_bank_chips || 6);
     setStep(2);
   }
 
@@ -212,6 +263,14 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
     setTotalDays(2);
     setFlightLabel('Day 1A');
     setBagAndTagLevel('');
+    setCreateFlightSeries(false);
+    setCurrency('USD');
+    setTableMax(9);
+    setPayoutPreset('flat_club_daily');
+    setStaffPoolPct(0);
+    setPromoDropPct(0);
+    setDealerBonusEnabled(false);
+    setShotClockEnabled(false);
     setStep(2);
   }
 
@@ -271,6 +330,26 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
           template_id: selectedTemplate?.id || null,
           tour: selectedTemplate?.tour || null,
           game_variant: gameVariant || 'nlh',
+          currency,
+          table_max: tableMax,
+          redraw_levels: getDefaultRedrawLevels(tableMax),
+          payout_preset: payoutPreset,
+          bag_and_tag_level: isMultiDay && bagAndTagLevel ? parseInt(bagAndTagLevel, 10) : null,
+          fee_breakdown: {
+            house_fee: buyinFee,
+            staff_pool_pct: staffPoolPct,
+            promo_drop_pct: promoDropPct,
+          },
+          dealer_bonus: dealerBonusEnabled
+            ? { enabled: true, cost: dealerBonusCost, chips: dealerBonusChips }
+            : { enabled: false, cost: 0, chips: 0 },
+          shot_clock: shotClockEnabled
+            ? { enabled: true, seconds: shotClockSeconds, time_bank_chips: timeBankChips }
+            : { enabled: false, seconds: 30, time_bank_chips: 0 },
+          mystery_bounty_envelopes: tournamentType === 'mystery_bounty' && bountyAmount > 0
+            ? generateMysteryEnvelopePool(bountyAmount * 50, 15)
+            : null,
+          tda_rules: selectedTemplate?.tda_rules || null,
           reentry_policy: selectedTemplate?.reentry_policy || null,
           structure_notes: selectedTemplate?.structure_notes || null,
           receipts: {
@@ -281,9 +360,17 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
         },
       };
 
-      const res = await commanderFetch('/api/commander/tournaments', {
+      const isBatchMultiFlight = isMultiDay && createFlightSeries && selectedFlights.length > 0;
+      const endpoint = isBatchMultiFlight
+        ? '/api/commander/tournaments/multi-flight'
+        : '/api/commander/tournaments';
+      const requestBody = isBatchMultiFlight
+        ? { ...payload, flights: selectedFlights, include_day2: true }
+        : payload;
+
+      const res = await commanderFetch(endpoint, {
         method: 'POST',
-        body: JSON.stringify(payload),
+        body: JSON.stringify(requestBody),
       });
 
       const data = await res.json().catch(() => null);
@@ -294,7 +381,9 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
       }
 
       const payloadData = apiData(data);
-      const createdTournament = isPlainObject(payloadData.tournament) ? payloadData.tournament : payloadData;
+      const createdTournament = isPlainObject(payloadData.tournament)
+        ? payloadData.tournament
+        : (isPlainObject(payloadData.day2) ? payloadData.day2 : payloadData);
 
       // Sync to Club Page
       if (postToClubPage) {
@@ -887,6 +976,121 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
               </div>
             </div>
 
+            {/* Cardroom Rules, Payout Preset & Economics */}
+            <div className="p-3 bg-[#0D192E] rounded-lg border border-[#1E3A5F] space-y-3">
+              <p className="text-xs font-medium text-[#9FB3C8] uppercase tracking-wider">Table Rules, Payout Curve &amp; Economics</p>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="text-xs text-[#9FB3C8] block mb-1">Table Max</label>
+                  <select
+                    value={tableMax}
+                    onChange={(e) => setTableMax(parseInt(e.target.value, 10) || 9)}
+                    className="cmd-input w-full h-9 text-xs"
+                  >
+                    {[6, 7, 8, 9, 10].map((m) => (
+                      <option key={m} value={m}>{m}-Max</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs text-[#9FB3C8] block mb-1">Currency</label>
+                  <select
+                    value={currency}
+                    onChange={(e) => setCurrency(e.target.value)}
+                    className="cmd-input w-full h-9 text-xs"
+                  >
+                    {SUPPORTED_CURRENCIES.map((c) => (
+                      <option key={c.code} value={c.code}>{c.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs text-[#9FB3C8] block mb-1">Staff / Promo %</label>
+                  <div className="grid grid-cols-2 gap-1">
+                    <input
+                      type="number"
+                      min="0"
+                      max="15"
+                      value={staffPoolPct}
+                      onChange={(e) => setStaffPoolPct(parseFloat(e.target.value) || 0)}
+                      aria-label="Staff Pool Percent"
+                      placeholder="Staff %"
+                      className="cmd-input w-full h-9 text-xs text-center"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      max="15"
+                      value={promoDropPct}
+                      onChange={(e) => setPromoDropPct(parseFloat(e.target.value) || 0)}
+                      aria-label="Promo Drop Percent"
+                      placeholder="Promo %"
+                      className="cmd-input w-full h-9 text-xs text-center"
+                    />
+                  </div>
+                </div>
+              </div>
+              <div>
+                <label className="text-xs text-[#9FB3C8] block mb-1">Payout Curve Preset</label>
+                <select
+                  value={payoutPreset}
+                  onChange={(e) => setPayoutPreset(e.target.value)}
+                  className="cmd-input w-full h-9 text-xs"
+                >
+                  {PAYOUT_CURVE_PRESETS.map((p) => (
+                    <option key={p.id} value={p.id}>{p.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-2 pt-1 border-t border-[#1E3A5F]">
+                <label className="flex items-center gap-2 text-xs text-white cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={dealerBonusEnabled}
+                    onChange={(e) => setDealerBonusEnabled(e.target.checked)}
+                  />
+                  Dealer Bonus Add-On
+                </label>
+                <label className="flex items-center gap-2 text-xs text-white cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={shotClockEnabled}
+                    onChange={(e) => setShotClockEnabled(e.target.checked)}
+                  />
+                  Action Shot Clock
+                </label>
+              </div>
+              {dealerBonusEnabled && (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-xs text-[#9FB3C8]">Bonus Cost ({currency})</label>
+                    <input type="number" value={dealerBonusCost} onChange={(e) => setDealerBonusCost(parseInt(e.target.value, 10) || 0)} className="cmd-input w-full h-8 text-xs text-center" />
+                  </div>
+                  <div>
+                    <label className="text-xs text-[#9FB3C8]">Bonus Chips</label>
+                    <input type="number" step="500" value={dealerBonusChips} onChange={(e) => setDealerBonusChips(parseInt(e.target.value, 10) || 0)} className="cmd-input w-full h-8 text-xs text-center" />
+                  </div>
+                </div>
+              )}
+              {shotClockEnabled && (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-xs text-[#9FB3C8]">Shot Clock (Sec)</label>
+                    <input type="number" min="15" max="60" value={shotClockSeconds} onChange={(e) => setShotClockSeconds(parseInt(e.target.value, 10) || 30)} className="cmd-input w-full h-8 text-xs text-center" />
+                  </div>
+                  <div>
+                    <label className="text-xs text-[#9FB3C8]">Time Bank Chips</label>
+                    <input type="number" min="0" max="12" value={timeBankChips} onChange={(e) => setTimeBankChips(parseInt(e.target.value, 10) || 0)} className="cmd-input w-full h-8 text-xs text-center" />
+                  </div>
+                </div>
+              )}
+              {economics.breakEvenEntries > 0 && (
+                <p className="text-xs text-[#F2F7FF]">
+                  Guarantee Break-Even: <strong>{economics.breakEvenEntries} Entries</strong> ({formatTournamentCurrency(economics.netPrizePerEntry, currency)} Net Prize / Entry)
+                </p>
+              )}
+            </div>
+
             {/* Blind Structure Toggle */}
             <div>
               <button
@@ -908,6 +1112,8 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
                     readOnly={false}
                     startingChips={startingChips}
                     lateRegLevels={lateRegLevels}
+                    gameVariant={gameVariant}
+                    dealerBonusChips={dealerBonusEnabled ? dealerBonusChips : 0}
                   />
                 </div>
               )}
@@ -1023,6 +1229,39 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
                       onChange={(e) => setResumeTime(e.target.value)}
                       className="cmd-input w-full h-10 mt-1"
                     />
+                  </div>
+                  <div className="pt-2 border-t border-[#1E3A5F] space-y-2">
+                    <label className="flex items-center gap-2 text-xs font-medium text-white cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={createFlightSeries}
+                        onChange={(e) => setCreateFlightSeries(e.target.checked)}
+                      />
+                      Generate Linked Multi-Flight Series (Day 1 Flights + Day 2 Shell)
+                    </label>
+                    {createFlightSeries && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {['Day 1A', 'Day 1B', 'Day 1C', 'Day 1D'].map((fl) => {
+                          const active = selectedFlights.includes(fl);
+                          return (
+                            <button
+                              key={fl}
+                              type="button"
+                              onClick={() => {
+                                setSelectedFlights((prev) => (
+                                  prev.includes(fl)
+                                    ? (prev.length > 1 ? prev.filter((x) => x !== fl) : prev)
+                                    : [...prev, fl]
+                                ));
+                              }}
+                              className={`px-2.5 py-1 rounded text-xs font-medium ${active ? 'bg-[#1054AE] text-white' : 'bg-[#132240] text-[#9FB3C8]'}`}
+                            >
+                              {fl}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                   <p className="text-xs text-[#F2F7FF]/80">
                     Players Are Notified When The Next Flight Resumes. Bag-And-Tag Chip Counts Are Managed From The Tournament Director Console.
