@@ -10,9 +10,10 @@
  *  - Clear Cache & Hard Repair TV (preserves signed TV credentials)
  *  - Clone Settings From Another TV
  */
-import { Grid, Volume2, Wrench, ShieldCheck, Layers, Copy, Link2 } from 'lucide-react';
+import { Grid, Volume2, Wrench, ShieldCheck, Layers, Copy, Link2, Activity, RefreshCw } from 'lucide-react';
 import { SatinButton, SatinChip } from '../shared/Satin';
 import { STANDARD_TV_ZONES, deviceZoneOf } from '../../../lib/commander/tvZones';
+import { PUBLISHED_FIRETV_APK_VERSION, isFireTvApkOutdated } from '../../../lib/commander/displayPrefs';
 
 export default function TvCardPhaseBControls({
   device,
@@ -23,6 +24,8 @@ export default function TvCardPhaseBControls({
   onTestAudio,
   onHardRepair,
   onCloneFrom,
+  onOpenDiagnostics,
+  onReplaceStick,
 }) {
   if (!device) return null;
   const cfg = device.config && typeof device.config === 'object' ? device.config : {};
@@ -34,6 +37,9 @@ export default function TvCardPhaseBControls({
   const tele = cfg.telemetry && typeof cfg.telemetry === 'object' ? cfg.telemetry : {};
   const lanIp = typeof tele.lan_ip === 'string' ? tele.lan_ip : '';
   const wifiRssi = Number.isFinite(Number(tele.wifi_rssi)) ? Number(tele.wifi_rssi) : null;
+  const nativeVer = typeof tele.native_app_version === 'string' ? tele.native_app_version.trim() : '';
+  const apkOutdated = isFireTvApkOutdated(nativeVer, PUBLISHED_FIRETV_APK_VERSION);
+  const hdmiOff = tele.hdmi_connected === false;
   const syncPlaylist = cfg.sync_playlist === true;
   const playlistOffset = Math.max(0, Math.min(10, Math.floor(Number(cfg.playlist_offset) || 0)));
   const otherTvs = allDevices.filter(
@@ -110,6 +116,22 @@ export default function TvCardPhaseBControls({
           {lanIp && (
             <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-[#040D18] border border-[#445E77]/60 text-[#9FB3C8]">
               LAN {lanIp}{wifiRssi !== null ? ` (${wifiRssi} dBm)` : ''}
+            </span>
+          )}
+          {hdmiOff && (
+            <span
+              data-testid={`tv-hdmi-off-badge-${device.device_id}`}
+              className="text-[11px] font-bold px-2 py-0.5 rounded bg-[#2A0A0A] border border-[#EF4444]/70 text-[#EF4444]"
+            >
+              HDMI Off
+            </span>
+          )}
+          {apkOutdated && (
+            <span
+              data-testid={`tv-apk-update-badge-${device.device_id}`}
+              className="text-[11px] font-bold px-2 py-0.5 rounded bg-[#1054AE]/20 border border-[#1054AE] text-[#F2F7FF]"
+            >
+              APK Update V{PUBLISHED_FIRETV_APK_VERSION}
             </span>
           )}
         </div>
@@ -200,6 +222,38 @@ export default function TvCardPhaseBControls({
             <Wrench className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
             Hard Repair Cache
           </SatinButton>
+
+          {typeof onOpenDiagnostics === 'function' && (
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              type="button"
+              disabled={disabled}
+              data-testid={`tv-diagnostics-btn-${device.device_id}`}
+              aria-label={`Open Remote Diagnostics For ${name}`}
+              onClick={() => onOpenDiagnostics(device)}
+              className="min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <Activity className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+              Diagnostics
+            </SatinButton>
+          )}
+
+          {typeof onReplaceStick === 'function' && (
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              type="button"
+              disabled={disabled}
+              data-testid={`tv-replace-stick-btn-${device.device_id}`}
+              aria-label={`Replace Hardware Stick For ${name}`}
+              onClick={() => onReplaceStick(device)}
+              className="min-h-[36px] px-2.5 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-[#F2F7FF]" aria-hidden="true" />
+              Replace Stick
+            </SatinButton>
+          )}
         </div>
 
         {otherTvs.length > 0 && (

@@ -18,6 +18,7 @@ import { isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { DISPLAY_SCREENS } from '../../../../src/lib/commander/displayRegistration';
 import { sanitizeTvTelemetry } from '../../../../src/lib/commander/displayPrefs';
+import { updateUptimeTelemetry } from '../../../../src/lib/commander/tvLiveProof';
 import { sanitizeSlideImpressions, mergeSlideImpressions } from '../../../../src/lib/commander/tvSlides';
 import { isInternalPairingRow } from '../../../../src/lib/commander/tvPairing';
 
@@ -177,13 +178,54 @@ export default async function handler(req, res) {
         lan_ip: body.lan_ip,
         wifi_rssi: body.wifi_rssi,
         native_app_version: body.native_app_version,
+        hdmi_connected: body.hdmi_connected,
+        render_crashes: body.render_crashes,
+        clock_drift_ms: body.clock_drift_ms,
       }, now);
       const impressionDelta = sanitizeSlideImpressions(body.slide_impressions);
+
+      let prevTele = {};
+      let prevHeartbeatIso = null;
+      try {
+        const { data: prevRow, error: prevErr } = await getSupabase()
+          .from('commander_table_displays')
+          .select('config, last_heartbeat')
+          .eq('device_id', deviceId)
+          .eq('venue_id', venueId)
+          .maybeSingle();
+        if (prevErr) {
+          console.warn('[displays/deviceId/heartbeat] previous telemetry read warning:', prevErr.message || prevErr);
+        } else if (prevRow) {
+          prevTele = prevRow.config?.telemetry && typeof prevRow.config.telemetry === 'object'
+            ? prevRow.config.telemetry
+            : {};
+          prevHeartbeatIso = prevRow.last_heartbeat || prevTele.reported_at || null;
+        }
+      } catch { /* non-fatal */ }
+
+      const uptimePatch = updateUptimeTelemetry(prevTele, {
+        nowMs: Date.parse(now) || Date.now(),
+        lastHeartbeatIso: prevHeartbeatIso,
+        degradedReason: body.degraded_reason,
+        rttMs: body.rtt_ms,
+        downlinkMbps: body.downlink_mbps,
+        effectiveType: body.effective_type,
+        deviceMemoryGb: body.device_memory_gb,
+      });
+      const mergedTelemetry = {
+        ...prevTele,
+        ...(telemetry || {}),
+        ...uptimePatch,
+        reported_at: now,
+      };
+      if (!uptimePatch.degraded_reason) {
+        delete mergedTelemetry.degraded_reason;
+      }
 
       const { data: rpcData, error } = await getSupabase().rpc('fn_commander_display_heartbeat_telemetry', {
         p_venue_id: Number(venueId),
         p_device_id: deviceId,
-        p_telemetry: telemetry || {},
+        p_telemetry: mergedTelemetry,
         p_reported_screen: observation.reported_screen ?? null,
         p_reported_tournament_id: observation.reported_tournament_id ?? null,
         p_now: now,

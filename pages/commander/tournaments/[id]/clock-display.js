@@ -58,6 +58,7 @@ import {
 } from '../../../../src/lib/commander/displayPrefs';
 import { confirmedClock } from '../../../../src/lib/commander/clockScreenStatus';
 import { updateServerClockOffset } from '../../../../src/lib/commander/tvClockSync';
+import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../../src/lib/commander/tvOfflineCache';
 import { announceBlindLevelChange } from '../../../../src/lib/commander/offlineBlindAudio';
 import DisplayAccessibilityBar from '../../../../src/components/commander/displays/DisplayAccessibilityBar';
 import DisplayPreviewBackButton from '../../../../src/components/commander/displays/DisplayPreviewBackButton';
@@ -513,6 +514,22 @@ export default function ClockDisplay() {
     return () => { loadingPresetRef.current = null; };
   }, [router.isReady, presetQueryParam, fetchPreset]);
 
+  // Hydrate immediately from reboot-resilient offline snapshot during brief Wi-Fi drops.
+  useEffect(() => {
+    if (!router.isReady || !id || rehearsalScene || previewParam) return;
+    const cached = loadTvBoardSnapshot(`clock_display_${id}`, venueId || 'default');
+    if (cached?.payload && cached.payload.tournament?.id === id && cached.payload.clock?.clock_state) {
+      setData((prev) => prev || cached.payload);
+      if (cached.payload.tournament?.venue_id) {
+        setVenueId((prev) => prev || cached.payload.tournament.venue_id);
+      }
+      const rem = Number(cached.payload.clock?.clock_state?.remaining_seconds);
+      if (Number.isFinite(rem) && rem >= 0) {
+        setSeconds((prev) => (prev === null ? rem : prev));
+      }
+    }
+  }, [router.isReady, id, venueId, rehearsalScene, previewParam]);
+
   // Fetch floor-view data with unauthenticated public TV fallback on 401/403
   const fetchData = useCallback(async (signal) => {
     if (!id) return;
@@ -657,6 +674,9 @@ export default function ClockDisplay() {
       rememberClock(payload, reqEndMs);
       setData(payload);
       setLoadError(null);
+      if (!rehearsalScene && !previewParam && payload?.tournament?.id === id) {
+        saveTvBoardSnapshot(`clock_display_${id}`, payload.tournament?.venue_id || venueId || 'default', payload);
+      }
 
       const tourney = asObject(payload.tournament);
       const clockObj = asObject(payload.clock);
