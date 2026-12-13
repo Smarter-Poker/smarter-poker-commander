@@ -7,10 +7,18 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { isPendingKioskMembership } from '../../../src/lib/commander/kioskMembership';
 import { parseScanPayload, escapeIlikeExact } from '../../../src/lib/commander/memberQrLookup';
 
 const MEMBER_FIELDS = 'id,venue_id,first_name,last_name,phone,email,address,member_number,membership_status,membership_active,membership_expires,total_visits,total_hours_played,last_visit,time_balance_minutes,comp_balance,created_at';
-const publicMember = row => Object.fromEntries(MEMBER_FIELDS.split(',').filter(key => Object.prototype.hasOwnProperty.call(row, key)).map(key => [key, row[key]]));
+function publicMember(row) {
+  const fields = Object.fromEntries(MEMBER_FIELDS.split(',').filter(key => Object.prototype.hasOwnProperty.call(row, key)).map(key => [key, row[key]]));
+  // The paid cashier flow owns status + expiry; the legacy stored boolean is
+  // not updated by that transaction. Match the dealer/check-in read contract.
+  const expired = row.membership_expires && Date.parse(row.membership_expires) < Date.now();
+  const status = row.membership_status === 'active' && expired ? 'expired' : row.membership_status;
+  return { ...fields, membership_status: status, membership_active: status === 'active', membership_payment_required: isPendingKioskMembership(row) };
+}
 const PROFILE_FIELDS = ['first_name', 'last_name', 'phone', 'email', 'address'];
 let client;
 function db() {

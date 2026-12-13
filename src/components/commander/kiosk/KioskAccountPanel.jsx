@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { titleCase } from '../../../lib/commander/formatters';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { classifySeatTimeState } from '../../../lib/commander/timeAlertEngine';
 import { KioskIcon } from './KioskChrome';
@@ -57,7 +58,7 @@ export default function KioskAccountPanel({ venueId, staffHeader, cardToken, onF
     {!member && !busy && <SatinButton variant="primary" className="w-full py-4" onClick={onRescan}>Scan Again</SatinButton>}
     {member && <>
       <p className="text-center text-xl mt-4">{member.first_name} {member.last_name} · {member.member_number}</p>
-      <p className="text-center text-[#BDD0E2] mt-2">{member.membership_active ? 'Membership Active' : 'Membership Payment Required'}{member.membership_expires ? ` · Expires ${date(member.membership_expires)}` : ''}</p>
+      <p className="text-center text-[#BDD0E2] mt-2">{member.membership_active ? 'Membership Active' : member.membership_payment_required ? 'Membership Payment Required' : `Membership ${titleCase(String(member.membership_status || 'inactive').replace(/_/g, ' '))}`}{member.membership_expires ? ` · Expires ${date(member.membership_expires)}` : ''}</p>
       <div className="kiosk-tabs" role="tablist" aria-label="Account Sections">{TABS.map(label => <button key={label} type="button" role="tab" aria-selected={tab === label} aria-pressed={tab === label} id={`kiosk-tab-${label.replace(/ /g, '-')}`} aria-controls="kiosk-account-section" onClick={() => { setTab(label); setNotice(''); }}>{label}</button>)}</div>
       <section role="tabpanel" id="kiosk-account-section" aria-labelledby={`kiosk-tab-${tab.replace(/ /g, '-')}`}>
         {tab === 'Overview' && <>

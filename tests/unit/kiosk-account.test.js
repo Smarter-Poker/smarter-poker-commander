@@ -50,6 +50,21 @@ describe('card-scoped kiosk account', () => {
     expect(harness.db.tables.commander_members[0]).toMatchObject({ comp_balance: 45, time_balance_minutes: 90, membership_status: 'active', notes: 'Private Staff Note' });
     expect((await post()).body.data.member.email).toBe('new@example.com');
   });
+  it('shows paid activation from the cashier-owned status even when the legacy flag stays false', async () => {
+    Object.assign(harness.db.tables.commander_members[0], { membership_active: false, membership_status: 'active', membership_expires: '2099-01-01T00:00:00Z' });
+    const response = await post();
+    expect(response.body.data.member).toMatchObject({ membership_active: true, membership_status: 'active', membership_payment_required: false });
+    expect(harness.db.tables.commander_members[0].membership_active).toBe(false);
+  });
+  it('distinguishes expired, pending-payment and banned membership displays', async () => {
+    const row = harness.db.tables.commander_members[0];
+    Object.assign(row, { membership_active: false, membership_status: 'active', membership_expires: '2000-01-01T00:00:00Z' });
+    expect((await post()).body.data.member).toMatchObject({ membership_active: false, membership_status: 'expired', membership_payment_required: false });
+    Object.assign(row, { membership_status: 'expired', membership_expires: null });
+    expect((await post()).body.data.member.membership_payment_required).toBe(true);
+    Object.assign(row, { membership_status: 'banned' });
+    expect((await post()).body.data.member).toMatchObject({ membership_status: 'banned', membership_payment_required: false });
+  });
   it('refuses balance, status and privilege injection', async () => {
     for (const key of ['comp_balance','time_balance_minutes','membership_active','membership_status','notes','venue_id','user_id']) expect((await post({ action: 'update', profile: { ...profile, [key]: 10000 } })).statusCode).toBe(400);
     expect(harness.db.tables.commander_members[0].comp_balance).toBe(45);
