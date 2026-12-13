@@ -1948,6 +1948,11 @@ export default function DisplayManagement() {
                     {isTv && (() => {
                       const tvRot = Number(dev.config?.rotation_deg) === 90 ? 90 : Number(dev.config?.rotation_deg) === 270 ? 270 : 0;
                       const tvOverscan = Number(dev.config?.overscan_pct) || 0;
+                      const tvTheme = dev.config?.theme_override === 'light'
+                        ? 'light'
+                        : dev.config?.theme_override === 'dark'
+                          ? 'dark'
+                          : 'follow';
                       const tvTextScale = [100, 112, 125].includes(Number(dev.config?.text_scale)) ? Number(dev.config.text_scale) : 100;
                       return (
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#445E77]/40">
@@ -1968,6 +1973,29 @@ export default function DisplayManagement() {
                                   `${dev.device_name || 'TV'} Rotation Set To ${opt.label}`
                                 )}
                                 aria-label={`Rotate ${dev.device_name || dev.device_id} ${opt.label}`}
+                                className="min-h-[38px] px-2.5 text-xs font-semibold"
+                              >
+                                {opt.label}
+                              </SatinChip>
+                            ))}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5" data-tv-theme-override="">
+                            <span className="text-xs text-[#BDD0E2] mr-1">Screen Theme:</span>
+                            {[
+                              { value: 'follow', label: 'Room Default' },
+                              { value: 'dark', label: 'Dark' },
+                              { value: 'light', label: 'Light' },
+                            ].map((opt) => (
+                              <SatinChip
+                                key={opt.value}
+                                selected={tvTheme === opt.value}
+                                disabled={isBusy}
+                                onClick={() => handleUpdateDeviceConfig(
+                                  dev.device_id,
+                                  { theme_override: opt.value },
+                                  `${dev.device_name || 'TV'} Screen Theme Set To ${opt.label}`
+                                )}
+                                aria-label={`Set ${dev.device_name || dev.device_id} Screen Theme To ${opt.label}`}
                                 className="min-h-[38px] px-2.5 text-xs font-semibold"
                               >
                                 {opt.label}

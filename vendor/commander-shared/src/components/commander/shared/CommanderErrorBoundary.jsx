@@ -63,7 +63,7 @@ export default class CommanderErrorBoundary extends Component {
               </button>
               <button
                 onClick={this.handleGoHome}
-                className="flex items-center gap-2 px-4 py-2 border border-[#445E77] text-[#9FB3C8] rounded-lg font-medium hover:bg-[#132240] transition-colors"
+                className="flex items-center gap-2 px-4 py-2 cmd-btn cmd-btn-secondary border border-[#445E77] text-[#9FB3C8] rounded-lg font-medium transition-colors"
               >
                 <Home className="w-4 h-4" />
                 Dashboard

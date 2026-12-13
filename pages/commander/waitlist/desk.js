@@ -1996,33 +1996,33 @@ export default function WaitlistDesk() {
       <InlineStyle css={`
         .wl-desk { min-width:0; }
         .wl-dialogs { position:relative; z-index:1101; }
-        .wl-summary,.wl-count { font-size:14px; font-weight:700; color:#d7e6f3; }
+        .wl-summary,.wl-count { font-size:14px; font-weight:700; color:var(--sd-silver, #d7e6f3); }
         .wl-toolbar,.wl-tools,.wl-game-selector,.wl-row-actions,.wl-card-heading { display:flex; align-items:center; gap:8px; }
-        .wl-toolbar,.wl-tools { padding:10px 16px; background:#091827; flex-wrap:wrap; }
-        .wl-tools { border-top:1px solid #324a61; }
+        .wl-toolbar,.wl-tools { padding:10px 16px; background:var(--sd-surface, #091827); flex-wrap:wrap; }
+        .wl-tools { border-top:1px solid var(--sd-border, #324a61); }
         .wl-toolbar button,.wl-tools button,.wl-toolbar select,.wl-game-selector select,.wl-row-actions button,.wl-game-add,.wl-close {
           display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:40px; padding:7px 12px;
-          color:#eaf6ff; background:#11283e; border:1px solid #49657c; border-radius:6px; font:inherit; font-size:14px; font-weight:650; cursor:pointer;
+          color:var(--sd-text, #eaf6ff); background:var(--sd-surface-elevated, #11283e); border:1px solid var(--sd-line, #49657c); border-radius:6px; font:inherit; font-size:14px; font-weight:650; cursor:pointer;
         }
         .wl-toolbar .wl-primary,.wl-row-actions .wl-next { background:#1054ae; border-color:#46627d; color:white; }
         .wl-desk button:disabled { opacity:.6; }
-        .wl-desk :focus-visible { outline:2px solid #f2f7ff; outline-offset:2px; }
-        .wl-search { display:flex; align-items:center; gap:8px; flex:1 1 180px; max-width:440px; min-width:0; padding:0 12px; background:#101f30; border:1px solid #49657c; border-radius:6px; color:#b5d6ef; }
-        .wl-search input { min-width:0; width:100%; min-height:38px; color:#edf7ff; background:transparent; border:0; font:inherit; font-size:14px; }
+        .wl-desk :focus-visible { outline:2px solid var(--sd-focus-ring, #1054ae); outline-offset:2px; }
+        .wl-search { display:flex; align-items:center; gap:8px; flex:1 1 180px; max-width:440px; min-width:0; padding:0 12px; background:var(--sd-field-bg, #101f30); border:1px solid var(--sd-line, #49657c); border-radius:6px; color:var(--sd-silver, #b5d6ef); }
+        .wl-search input { min-width:0; width:100%; min-height:38px; color:var(--sd-text, #edf7ff); background:transparent; border:0; font:inherit; font-size:14px; }
         .wl-games { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:start; gap:12px; padding:12px 16px; }
         .wl-card { border:1px solid; border-radius:8px; overflow:hidden; }
         .wl-game { min-width:0; display:grid; gap:6px; }
         .wl-card-heading { padding:8px 10px; flex-wrap:wrap; }
         .wl-game-title { margin-right:auto; padding:0; border:0; background:transparent; color:white; font:inherit; font-size:clamp(18px,2vw,24px); font-weight:800; cursor:pointer; }
         .wl-count { color:white; }
-        .wl-call-receipt { display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap; width:100%; font-size:12px; color:#c5dcef; }
-        .wl-call-receipt button { cursor:pointer; color:#eaf6ff; padding:4px 9px; background:#11283e; border:1px solid #49657c; border-radius:5px; }
+        .wl-call-receipt { display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap; width:100%; font-size:12px; color:var(--sd-silver, #c5dcef); }
+        .wl-call-receipt button { cursor:pointer; color:var(--sd-text, #eaf6ff); padding:4px 9px; background:var(--sd-surface-elevated, #11283e); border:1px solid var(--sd-line, #49657c); border-radius:5px; }
         .wl-desk-filter { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; }
-        .wl-sync { font-size:12px; color:#b8cfe1; }
-        .wl-signup-result { display:grid; gap:8px; margin-top:14px; border-top:1px solid #49657c; padding-top:12px; }
-        .wl-signup-result button,.wl-signup-submit { border:1px solid #6e93b8; color:#f1f7ff; background:#173451; padding:9px 12px; border-radius:6px; cursor:pointer; }
-        .wl-signup-submit { width:100%; display:flex; align-items:center; justify-content:center; gap:8px; margin-top:14px; font-weight:700; min-height:44px; background:#1054ae; }
-        .wl-game-add { min-width:38px; padding:5px; background:#113859; }
+        .wl-sync { font-size:12px; color:var(--sd-silver, #b8cfe1); }
+        .wl-signup-result { display:grid; gap:8px; margin-top:14px; border-top:1px solid var(--sd-border, #49657c); padding-top:12px; }
+        .wl-signup-result button,.wl-signup-submit { border:1px solid var(--sd-line, #6e93b8); color:var(--sd-text, #f1f7ff); background:var(--sd-surface-elevated, #173451); padding:9px 12px; border-radius:6px; cursor:pointer; }
+        .wl-signup-submit { width:100%; display:flex; align-items:center; justify-content:center; gap:8px; margin-top:14px; font-weight:700; min-height:44px; background:#1054ae; color:white; }
+        .wl-game-add { min-width:38px; padding:5px; background:var(--sd-surface-elevated, #113859); }
         .wl-row-actions { gap:4px; }
         .wl-row-actions button { min-height:36px; padding:5px 9px; }
         .wl-game-selector { display:none; }
