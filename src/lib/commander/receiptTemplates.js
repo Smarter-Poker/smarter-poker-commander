@@ -23,6 +23,7 @@
 
 import { PREPARED_PRINT_COPY } from './printDeliveryReview';
 import { resolveConfiguredReceiptCopies } from './receiptCopyPolicy';
+import { SEAT_SLIP_HASH_KEY, SEAT_SLIP_REFERENCE_PATTERN } from './seatSlipLink';
 import { qrSymbol } from './qrSymbol';
 import QRCode from 'qrcode';
 
@@ -70,6 +71,13 @@ function resolveClientReceiptOrigin() {
   if (/^https?:\/\/[^/\s]+$/i.test(envOrigin)) return envOrigin;
   return DEFAULT_RECEIPT_PUBLIC_ORIGIN;
 }
+
+export function resolveSeatSlipVerificationUrl(reference) {
+  if (typeof reference !== 'string' || !SEAT_SLIP_REFERENCE_PATTERN.test(reference)) return '';
+  return `${resolveClientReceiptOrigin()}/commander/verify-receipt${SEAT_SLIP_HASH_KEY}${reference}`;
+}
+
+const SEAT_SLIP_VERIFY_CAPTION = 'Staff: Scan To Check Current Seat';
 
 /**
  * Pure client-safe verification URL resolver for printed receipts and thermal
@@ -214,6 +222,7 @@ const NARROW_SEAT_CHANGE_CSS = `
 /** One physical card for one move. */
 function seatChangeCardFragment(r, copyLabel) {
   const receipt = r || {};
+  const verifyUrl = resolveSeatSlipVerificationUrl(receipt.seat_slip_reference);
   const logo = receipt.venueLogoUrl || receipt.venue_logo_url;
   const location = [receipt.venue_city, receipt.venue_state].filter(Boolean).join(', ');
   const buyin = Number(receipt.buyin_amount);
@@ -237,6 +246,7 @@ function seatChangeCardFragment(r, copyLabel) {
   ${chips ? `<div class="divider"></div><div class="info-row"><span>Chip Count:</span><span><b>${chips}</b></span></div>` : ''}
   <div class="divider"></div>
   <div class="footer-line">${escapeHtml(fmtDate(receipt.timestamp))}&nbsp;&nbsp;${escapeHtml(fmtTime(receipt.timestamp))}</div>
+  ${verifyUrl ? `<div class="logo-wrap">${buildQrSvgMarkup(verifyUrl, 32)}<div>${SEAT_SLIP_VERIFY_CAPTION}</div></div>` : ''}
   <div class="customer-copy">${escapeHtml(copyLabel)}</div>
 </div>`;
 }
@@ -1615,6 +1625,7 @@ export function buildBuyinThermalPayload(receipt, copyLabel, options = {}) {
 
 function buildSeatChangeThermalPayload(r, copyLabel) {
   const receipt = r || {};
+  const verifyUrl = resolveSeatSlipVerificationUrl(receipt.seat_slip_reference);
   const location = [receipt.venue_city, receipt.venue_state].filter(Boolean).join(', ');
   const buyin = Number(receipt.buyin_amount);
   const hasFrom = receipt.from_table !== null && receipt.from_table !== undefined && receipt.from_table !== '';
@@ -1637,6 +1648,7 @@ function buildSeatChangeThermalPayload(r, copyLabel) {
       { label: 'Seat', value: receipt.to_seat ?? '--' },
     ],
     lines,
+    ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: SEAT_SLIP_VERIFY_CAPTION } : {}),
     footer: [copyLabel, 'Smarter.Poker'],
   };
 }
@@ -2805,6 +2817,7 @@ export function formatTableMoveSlip({
   to_seat,
   movedAt,
   moved_at,
+  seat_slip_reference,
 } = {}) {
   const venue = String(venueName ?? venue_name ?? 'Poker Room').trim() || 'Poker Room';
   const tournament = String(tournamentName ?? tournament_name ?? 'Tournament').trim() || 'Tournament';
@@ -2819,6 +2832,7 @@ export function formatTableMoveSlip({
   const toS = rawToS !== null && rawToS !== undefined && rawToS !== '' ? String(rawToS) : '--';
   const routeLine = `Table ${fromT} Seat ${fromS} -> Table ${toT} Seat ${toS}`;
   const stampTs = movedAt ?? moved_at ?? new Date().toISOString();
+  const verifyUrl = resolveSeatSlipVerificationUrl(seat_slip_reference);
   const stampText = `${fmtDate(stampTs)} ${fmtTime(stampTs)}`.trim();
 
   const htmlBody = `<div class="slip" data-slip-kind="table_move">
@@ -2837,6 +2851,7 @@ export function formatTableMoveSlip({
   <div class="info-row"><span>Moved From:</span><span class="info-val">Table ${escapeHtml(fromT)} Seat ${escapeHtml(fromS)}</span></div>
   <div class="info-row"><span>Moved To:</span><span class="info-val">Table ${escapeHtml(toT)} Seat ${escapeHtml(toS)}</span></div>
   ${stampText ? `<div class="info-row"><span>Issued:</span><span class="info-val">${escapeHtml(stampText)}</span></div>` : ''}
+  ${verifyUrl ? `<div class="qr-wrap">${buildQrSvgMarkup(verifyUrl, 32)}<div>${SEAT_SLIP_VERIFY_CAPTION}</div></div>` : ''}
   <div class="verify-note">Present To Destination Dealer For Verification</div>
   <div class="foot">Smarter.Poker Club Commander</div>
 </div>`;
@@ -2860,6 +2875,7 @@ export function formatTableMoveSlip({
       { label: 'Seat', value: toS },
     ],
     centeredName: player,
+    ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: SEAT_SLIP_VERIFY_CAPTION } : {}),
     lines,
     footer: ['Present To Destination Dealer For Verification', 'Smarter.Poker Club Commander'],
   };

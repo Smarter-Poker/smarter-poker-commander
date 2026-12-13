@@ -34,6 +34,7 @@ import {
     resolveFloorCaller,
     shortDisplayName,
 } from '../../../src/lib/commander/deviceCredential';
+import { createSeatSlipReference } from '../../../src/lib/commander/seatSlipReference';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { filterActiveDirectivesForTable } from '../floor/directives';
 import { LIVE_SEAT_STATUSES } from '../../../src/lib/commander/tournamentSeating';
@@ -978,7 +979,17 @@ export default async function handler(req, res) {
                   const toSeat = incoming.to_seat != null ? Number(incoming.to_seat) : (entry.seat_number != null ? Number(entry.seat_number) : null);
                   const fromSeat = incoming.from_seat != null ? Number(incoming.from_seat) : null;
                   outgoingMoveOrders.push({
-                      ...(trusted ? { entry_id: entry.id } : {}),
+                      ...(trusted ? {
+                          entry_id: entry.id,
+                          seat_slip_reference: createSeatSlipReference({
+                              venueId: resolvedVenueId,
+                              tournamentId: tableData.tournament_id,
+                              entryId: entry.id,
+                              toTable,
+                              toSeat,
+                              movedAt,
+                          }),
+                      } : {}),
                       player_name: formatName(entry.player_name),
                       from_seat: Number.isFinite(fromSeat) ? fromSeat : null,
                       to_table: Number.isFinite(toTable) ? toTable : null,
