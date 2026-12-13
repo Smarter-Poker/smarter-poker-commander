@@ -86,12 +86,15 @@ export default async function handler(req, res) {
           .from('commander_member_comp_log')
           .select('id, venue_id, member_id, amount, type, reason, notes, idempotency_key, created_at')
           .eq('venue_id', venueId)
+          .like('idempotency_key', 'milestone:%')
           .order('created_at', { ascending: false })
           .limit(200),
         supabase
           .from('commander_notifications')
           .select('id, venue_id, player_id, notification_type, channel, title, status, sent_at, created_at, metadata')
           .eq('venue_id', venueId)
+          .eq('notification_type', 'promotion')
+          .in('status', ['sent', 'delivered'])
           .gte('created_at', cutoffIso)
           .order('created_at', { ascending: false })
           .limit(200),

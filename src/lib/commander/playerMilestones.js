@@ -18,6 +18,7 @@ import {
 } from './churnOutreach';
 import { noteWrite } from './writeGuard';
 import { businessDateKey } from './businessDate';
+import { isAutomationPaused } from './automationPause';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -500,6 +501,10 @@ export async function evaluateAndAwardMemberMilestones(supabase, {
       return { awarded: [], skipped: 'invalid_input', monthly_hours: 0 };
     }
 
+    if (await isAutomationPaused(supabase, venueId)) {
+      return { awarded: [], skipped: 'automation_paused', monthly_hours: 0 };
+    }
+
     const eligible = await isMemberEligibleForRewards(supabase, { venueId, member });
     if (!eligible) {
       return { awarded: [], skipped: 'member_ineligible', monthly_hours: 0 };
@@ -697,6 +702,10 @@ export async function attributeFrontDeskWinBackReturn(supabase, {
       return { redeemed_offer: null };
     }
 
+    if (await isAutomationPaused(supabase, venueId)) {
+      return { redeemed_offer: null, skipped: 'automation_paused' };
+    }
+
     const eligible = await isMemberEligibleForRewards(supabase, { venueId, member });
     if (!eligible) {
       return { redeemed_offer: null, skipped: 'member_ineligible' };
@@ -725,6 +734,8 @@ export async function attributeFrontDeskWinBackReturn(supabase, {
       .from('commander_notifications')
       .select('id, venue_id, player_id, notification_type, channel, title, message, status, sent_at, created_at, metadata')
       .eq('venue_id', venueId)
+      .eq('notification_type', 'promotion')
+      .in('status', ['sent', 'delivered'])
       .gte('created_at', cutoffIso)
       .order('created_at', { ascending: false })
       .limit(200);
@@ -744,6 +755,8 @@ export async function attributeFrontDeskWinBackReturn(supabase, {
     }
 
     const matchingRows = (notifRows || []).filter((row) => {
+      const statusLower = String(row?.status || '').trim().toLowerCase();
+      if (statusLower !== 'sent' && statusLower !== 'delivered') return false;
       if (!isChurnWinbackRow(row)) return false;
       const sentMs = new Date(row.sent_at || row.created_at || 0).getTime();
       if (!Number.isFinite(sentMs) || sentMs > nowDate.getTime() + 60000) return false;

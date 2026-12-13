@@ -23,6 +23,11 @@ import { readAllPages } from '../../src/lib/commander/pagedRead';
 import { hasRole, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 import { isEnterableStaffPin, STAFF_PIN_ENTRY_MESSAGE } from '../../src/lib/commander/staffPinRules';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
+import {
+  assertCardMatchesVenue,
+  escapeIlikeExact,
+  parseScanPayload,
+} from '../../src/lib/commander/memberQrLookup';
 
 let _supabase = null;
 function getSupabase() {
@@ -482,12 +487,22 @@ async function resolveStaffForPunch(req, res, venue_id, qr_code, pin_code, authS
     return staffRow;
   }
 
-  // 2. QR Code punch
-  const cleanQr = String(qr_code || '').trim();
+  // 2. QR Code punch (case-insensitive, URL-safe, cross-club fail-closed)
+  const cleanQr = parseScanPayload(qr_code);
+  if (!cleanQr) {
+    res.status(400).json({ success: false, error: 'QR Code Is Required' });
+    return null;
+  }
+  const crossClub = assertCardMatchesVenue(cleanQr, venue_id);
+  if (crossClub) {
+    res.status(crossClub.status).json({ success: false, code: crossClub.code, error: crossClub.error });
+    return null;
+  }
+  const qrPattern = escapeIlikeExact(cleanQr);
   const { data: staffList, error: staffListErr } = await sb
     .from('commander_staff')
     .select('id, display_name, role, venue_id, is_active')
-    .eq('qr_code', cleanQr)
+    .ilike('qr_code', qrPattern)
     .eq('venue_id', venue_id)
     .eq('is_active', true)
     .limit(1);
@@ -503,7 +518,7 @@ async function resolveStaffForPunch(req, res, venue_id, qr_code, pin_code, authS
   const { data: memberList, error: memberListErr } = await sb
     .from('commander_members')
     .select('id, qr_code')
-    .eq('qr_code', cleanQr)
+    .ilike('qr_code', qrPattern)
     .eq('venue_id', venue_id)
     .limit(1);
 

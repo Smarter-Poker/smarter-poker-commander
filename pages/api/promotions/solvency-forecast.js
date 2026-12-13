@@ -264,11 +264,13 @@ export function computeJackpotSolvencyForecast({
 
   // Hit #1 is funded by primaryBalanceCents; Hit #2 within 30 days requires
   // re-seeding primarySeedTargetCents. Any shortfall beyond backup_bbj is
-  // immediate house exposure.
+  // immediate house exposure. Normalize window drops to a 30-day projection so
+  // 7d, 30d, and 90d windows at the same daily rate yield identical 30d exposure.
+  const projectedDrops30dCents = Math.round((totalDropsCents / days) * 30);
   const doubleHitHouseExposureCents = Math.max(0, primarySeedTargetCents - secondaryBackupCents);
   const doubleHit30dOffsetExposureCents = Math.max(
     0,
-    primarySeedTargetCents - secondaryBackupCents - totalDropsCents
+    primarySeedTargetCents - secondaryBackupCents - projectedDrops30dCents
   );
 
   // Overall seed recovery days at current venue daily drop velocity
@@ -279,9 +281,14 @@ export function computeJackpotSolvencyForecast({
     ? 0
     : (dailyDropVelocityCents > 0 ? Math.ceil(aggregateSeedTargetCents / dailyDropVelocityCents) : null);
 
-  // 30-day promo net margin: total drops minus all promo/jackpot payouts and redeemed comp cash value
-  const totalPromoOutflowsCents = totalJackpotPayoutsCents + unlinkedAwardsCents + standaloneHandsCents + compsRedeemedCents;
-  const promoNetMargin30dCents = totalDropsCents - totalPromoOutflowsCents;
+  // Selected-window totals plus 30-day normalized projections
+  const totalPayoutsWindowCents = totalJackpotPayoutsCents + unlinkedAwardsCents + standaloneHandsCents;
+  const totalPromoOutflowsWindowCents = totalPayoutsWindowCents + compsRedeemedCents;
+  const promoNetMarginWindowCents = totalDropsCents - totalPromoOutflowsWindowCents;
+  const promoNetMarginWindow = roundMoney(fromCents(promoNetMarginWindowCents));
+
+  const projectedPayouts30dCents = Math.round((totalPayoutsWindowCents / days) * 30);
+  const promoNetMargin30dCents = Math.round((promoNetMarginWindowCents / days) * 30);
   const promoNetMargin30d = roundMoney(fromCents(promoNetMargin30dCents));
 
   let solvencyStatus = 'healthy';
@@ -298,8 +305,12 @@ export function computeJackpotSolvencyForecast({
     solvency_status: solvencyStatus,
     total_reserves_cents: totalReservesCents,
     total_reserves: roundMoney(fromCents(totalReservesCents)),
-    total_drops_30d_cents: totalDropsCents,
-    total_payouts_30d_cents: totalJackpotPayoutsCents + unlinkedAwardsCents + standaloneHandsCents,
+    total_drops_window_cents: totalDropsCents,
+    total_payouts_window_cents: totalPayoutsWindowCents,
+    promo_net_margin_window_cents: promoNetMarginWindowCents,
+    promo_net_margin_window: promoNetMarginWindow,
+    total_drops_30d_cents: projectedDrops30dCents,
+    total_payouts_30d_cents: projectedPayouts30dCents,
     daily_drop_velocity_cents: dailyDropVelocityCents,
     daily_drop_velocity: roundMoney(fromCents(dailyDropVelocityCents)),
     projected_days_to_seed_recovery: projectedDaysToSeedRecovery,

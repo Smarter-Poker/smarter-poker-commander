@@ -20,6 +20,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   ShieldCheck,
+  Printer,
 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import {
@@ -43,6 +44,7 @@ import {
   extractDualCustodyThreshold,
   isDualCustodyRequired,
   makeIdempotencyKey,
+  printPromoPayoutSlip,
 } from '../../../lib/commander/promoPayoutSlip';
 
 const PromoDualCustodyModal = dynamic(
@@ -365,7 +367,12 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
         }
       }
       if (payload.entry && typeof payload.entry === 'object') {
-        newRows.push(payload.entry);
+        newRows.push({
+          ...payload.entry,
+          verification_token: payload.entry.verification_token || payload.verification_token || null,
+          verification_url: payload.entry.verification_url || payload.verification_url || null,
+          verification_qr_data_url: payload.entry.verification_qr_data_url || payload.verification_qr_data_url || null,
+        });
       }
       if (newRows.length > 0) {
         setEntries((prev) => reservePoolEntries([...newRows, ...prev]).slice(0, MAX_LEDGER_ROWS));
@@ -784,8 +791,32 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
                       <td className="px-3.5 py-2.5 text-[#BDD0E2] whitespace-nowrap">
                         {row.actor || 'Staff'}
                       </td>
-                      <td className="px-3.5 py-2.5 text-[#9FB3C8] max-w-[260px] truncate">
-                        {row.note || '-'}
+                      <td className="px-3.5 py-2.5 text-[#9FB3C8] max-w-[260px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate">{row.note || '-'}</span>
+                          {row.entry_type === 'payout' && (
+                            <button
+                              type="button"
+                              onClick={() => printPromoPayoutSlip({
+                                title: 'Jackpot Payout Slip',
+                                promotionName: POOL_LABEL_MAP[row.pool] || row.pool || 'Jackpot Pool',
+                                playerName: row.player_name || row.actor || 'Winner',
+                                amount: Number(row.amount || 0),
+                                description: row.note || 'Jackpot Reserve Payout',
+                                referenceId: row.id || '',
+                                paidAt: row.at || undefined,
+                                verificationToken: row.verification_token || null,
+                                verificationUrl: row.verification_url || null,
+                                verificationQrDataUrl: row.verification_qr_data_url || null,
+                              })}
+                              className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#132A42] border border-[#445E77] text-[11px] font-semibold text-[#F2F7FF] hover:bg-[#1054AE]"
+                              title="Print Payout Slip"
+                            >
+                              <Printer className="w-3 h-3" aria-hidden="true" />
+                              Slip
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}

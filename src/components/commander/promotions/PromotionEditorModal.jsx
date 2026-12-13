@@ -5,6 +5,10 @@ import PromotionBuilder from './PromotionBuilder';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { readJson } from '../../../lib/commander/apiShape';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
+import {
+  isConcurrentModificationResponse,
+  concurrentModificationMessage,
+} from '../../../lib/commander/optimisticConcurrencyClient';
 
 function extractError(json, fallback) {
   if (!json) return fallback;
@@ -130,9 +134,19 @@ export default function PromotionEditorModal({
               const res = await commanderFetch(`/api/commander/promotions/${editingPromo.id}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(data),
+                body: JSON.stringify({
+                  ...data,
+                  ...(editingPromo.updated_at ? { expected_updated_at: editingPromo.updated_at } : {}),
+                }),
               });
               const result = await readJson(res);
+              if (isConcurrentModificationResponse(res, result)) {
+                setToast({ type: 'error', text: concurrentModificationMessage('Promotion') });
+                fetchPromotions();
+                setShowEditModal(false);
+                setEditingPromo(null);
+                return;
+              }
               if (!res.ok) {
                 setToast({ type: 'error', text: `Update Failed: ${extractError(result, `HTTP ${res.status}`)}` });
                 return;
