@@ -304,7 +304,7 @@ export default function CombinedDisplay() {
         setFetchError('Display Feed Interrupted - Retrying');
       }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [panels, resolvedTournamentId, queryTournament, venueId, markGood]);
 

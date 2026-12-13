@@ -518,7 +518,7 @@ export default function LeaderboardDisplay() {
     } catch (err) {
       if (err?.name !== 'AbortError') console.warn('[LeaderboardDisplay]', err);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [venueId, period, displayMode, poyFormula, markGood]);
 

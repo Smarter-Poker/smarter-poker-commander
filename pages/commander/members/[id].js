@@ -379,7 +379,7 @@ export default function MemberProfile() {
         setLoadError('Could Not Load Member Profile');
       }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [id, venueId]);
 
@@ -1686,13 +1686,13 @@ export default function MemberProfile() {
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   <SatinChip
-                    active={cardPrintPrefs.format === '80mm'}
+                    selected={cardPrintPrefs.format === '80mm'}
                     onClick={() => updateCardPrintPrefs({ format: '80mm' })}
                   >
                     80mm Thermal
                   </SatinChip>
                   <SatinChip
-                    active={cardPrintPrefs.format === 'cr80'}
+                    selected={cardPrintPrefs.format === 'cr80'}
                     onClick={() => updateCardPrintPrefs({ format: 'cr80' })}
                   >
                     CR80 Card
@@ -1706,20 +1706,20 @@ export default function MemberProfile() {
                     Include Member Photo
                   </SatinChip>
                   <SatinChip
-                    active={cardPrintPrefs.mode === 'auto'}
+                    selected={cardPrintPrefs.mode === 'auto'}
                     onClick={() => updateCardPrintPrefs({ mode: 'auto' })}
                   >
                     Auto-Print
                   </SatinChip>
                   <SatinChip
-                    active={cardPrintPrefs.mode === 'print_station'}
+                    selected={cardPrintPrefs.mode === 'print_station'}
                     onClick={() => updateCardPrintPrefs({ mode: 'print_station' })}
                   >
                     Print Station
                   </SatinChip>
                 </div>
                 <SatinButton
-                  tone="secondary"
+                  variant="secondary"
                   size="sm"
                   onClick={handlePairCardPrinter}
                   className="w-full inline-flex items-center justify-center gap-1.5 text-xs"

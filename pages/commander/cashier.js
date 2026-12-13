@@ -373,7 +373,7 @@ export default function Cashier() {
         setShowBuyIn(true);
       } else if (k === 'o') {
         e.preventDefault();
-        setCageOpMode('cashout');
+        setCageOpMode('cash_out');
       } else if (k === 't') {
         e.preventDefault();
         setShowAddTime(true);

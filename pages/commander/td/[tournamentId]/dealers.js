@@ -105,7 +105,7 @@ export default function TDDealers() {
     } catch (err) {
       if (err?.name !== 'AbortError') setError('Could Not Load Dealer Rotation');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [tournamentId]);
 

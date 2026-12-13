@@ -19,6 +19,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createMaxRowsSupabase } from '../helpers/maxRowsSupabaseFake';
+import { compLiabilityAging } from './helpers/cmdRpcHarness';
 import { scanSwallowedSupabaseErrorsInSource } from '../../scripts/scan-swallowed-supabase-errors.mjs';
 
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -856,10 +857,18 @@ describe('P0 #7 — Comps Balances Void Race, Cross-Venue Ordering, Pagination &
 
   it('comps/expiry GET denies non-manager roles (403) and allows manager (200)', async () => {
     const { default: handler } = await import('../../pages/api/comps/expiry.js');
-    state.sb = createMaxRowsSupabase({
+    const mockTables = {
       commander_venue_settings: [{ venue_id: 10, desk_customization: {} }],
       commander_members: [],
-    });
+      commander_member_comp_log: [],
+    };
+    state.sb = createMaxRowsSupabase(mockTables);
+    state.rpcImpl = (fn, args) => {
+      if (fn === 'fn_commander_comp_liability_aging') {
+        return compLiabilityAging({ tables: mockTables }, args);
+      }
+      return { data: null, error: null };
+    };
 
     state.staff = { id: 'st-flr', venue_id: 10, role: 'floor', display_name: 'Floor' };
     const resDeny = mockRes();

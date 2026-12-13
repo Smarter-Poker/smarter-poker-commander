@@ -145,9 +145,11 @@ describe('O-7 / O-10 opening bank and promotion payouts reconcile the drawer', a
     expect(resolveTxType(rows[2])).toBe('promo_payout');
   });
   it('high hand, bad beat and award payouts record a cage row', () => {
-    expect(src('pages/api/high-hands/[id].js')).toContain('sourceKey: `high-hand:${existing.id}`');
+    expect(src('pages/api/high-hands/[id].js')).toContain('fn_commander_promo_payout_atomic');
+    expect(src('pages/api/high-hands/[id].js')).toContain('promo-payout:high-hand:${existing.id}');
     expect(src('pages/api/promotions/index.js')).toContain('recordPromoPayout(getSupabase()');
-    expect(src('pages/api/promotions/[id]/awards/[awardId].js')).toContain('recordAwardCagePayout(');
+    expect(src('pages/api/promotions/[id]/awards/[awardId].js')).toContain('fn_commander_promo_payout_atomic');
+    expect(src('pages/api/promotions/[id]/awards/[awardId].js')).toContain('promo-payout:award:${award.id}');
     expect(src('pages/api/promotions/[id]/awards.js')).toContain('recordAwardCagePayout(');
   });
   it('Force Close closes waiting games too', () => {

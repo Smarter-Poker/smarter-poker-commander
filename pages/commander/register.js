@@ -1252,7 +1252,7 @@ export default function RegisterPage() {
                       </a>{' '}
                       And{' '}
                       <a
-                        href="https://smarter.poker/terms"
+                        href="https://smarter.poker/privacy"
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-[#F2F7FF] hover:underline"
@@ -1334,7 +1334,7 @@ export default function RegisterPage() {
                   </a>{' '}
                   And{' '}
                   <a
-                    href="https://smarter.poker/terms"
+                    href="https://smarter.poker/privacy"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-[#F2F7FF] hover:underline"
