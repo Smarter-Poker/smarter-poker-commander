@@ -22,6 +22,9 @@ export const TV_REALTIME_EVENTS = Object.freeze([
   'dealer_rotation',
   'force_reload',
   'identify',
+  'calibrate',
+  'test_audio',
+  'hard_repair',
 ]);
 
 export const TV_REALTIME_DEBOUNCE_MS = 500;

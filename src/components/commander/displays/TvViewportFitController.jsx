@@ -39,6 +39,7 @@ import {
   isTvBrowserUserAgent,
   normalizeOverscanPct,
   normalizeTvRotation,
+  normalizeTvTextScale,
   requestElementFullscreen,
   resolveVisibleViewportSize,
   shouldDeferBrowserFullscreenReload,
@@ -51,6 +52,7 @@ import {
   createTvKeepAwake,
   resolveKeepAwakeMediaUrls,
 } from '../../../lib/commander/tvKeepAwake';
+import { playUrgentFloorCall } from '../../../lib/commander/soundEngine';
 
 import { shouldPreserveTvDocument } from '../../../lib/commander/tvFullscreenPolicy';
 
@@ -110,6 +112,8 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
   const [showHud, setShowHud] = useState(false);
   const [remoteScaleIdx, setRemoteScaleIdx] = useState(0);
   const [identifyBanner, setIdentifyBanner] = useState(null);
+  const [calibrationBanner, setCalibrationBanner] = useState(null);
+  const [audioTestBanner, setAudioTestBanner] = useState(null);
   const [deviceMeta, setDeviceMeta] = useState({
     deviceId: queryDeviceId,
     deviceName: '',
@@ -138,16 +142,26 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
   const relockCheckRef = useRef(null);
   const settleTimersRef = useRef([]);
   const identifyTimerRef = useRef(null);
+  const calibrationTimerRef = useRef(null);
+  const audioTestTimerRef = useRef(null);
+  const mountedAtRef = useRef(Date.now());
+  const lastAudioTestNonceRef = useRef(null);
   const printingRef = useRef(false);
   const fullscreenLockedRef = useRef(false);
   const wasFullscreenRef = useRef(false);
   const deviceMetaRef = useRef(deviceMeta);
   const audioUnlockedRef = useRef(false);
+  const remoteScaleIdxRef = useRef(0);
+  const lastRemoteTextScaleRef = useRef(null);
   const keepAwakeUrls = useMemo(() => resolveKeepAwakeMediaUrls(), []);
 
   useEffect(() => {
     deviceMetaRef.current = deviceMeta;
   }, [deviceMeta]);
+
+  useEffect(() => {
+    remoteScaleIdxRef.current = remoteScaleIdx;
+  }, [remoteScaleIdx]);
 
   // Keep query params synchronized when Next.js router updates query after mount.
   useEffect(() => {
@@ -174,6 +188,7 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
       audio_unlocked: audioUnlockedRef.current,
       rotation_deg: deviceMetaRef.current.rotationDeg,
       overscan_pct: deviceMetaRef.current.overscanPct,
+      text_scale: Math.round((TV_REMOTE_FONT_SCALES[remoteScaleIdxRef.current] || 1) * 100),
       updated_at: Date.now(),
       ...partial,
     };
@@ -479,12 +494,69 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
       };
       deviceMetaRef.current = nextMeta;
       setDeviceMeta(nextMeta);
+
+      // Apply remote staff-pushed Text Scale (100% / 112% / 125%) when updated
+      // from the Display Hub while letting local Fire TV remote Up/Down presses
+      // continue working between remote config updates.
+      if (cfg.text_scale !== undefined && cfg.text_scale !== null && cfg.text_scale !== '') {
+        const nextTextScale = normalizeTvTextScale(cfg.text_scale);
+        if (lastRemoteTextScaleRef.current !== nextTextScale) {
+          lastRemoteTextScaleRef.current = nextTextScale;
+          const targetFactor = nextTextScale === 125 ? 1.25 : nextTextScale === 112 ? 1.12 : 1;
+          const targetIdx = TV_REMOTE_FONT_SCALES.indexOf(targetFactor);
+          if (targetIdx >= 0 && typeof document !== 'undefined') {
+            remoteScaleIdxRef.current = targetIdx;
+            setRemoteScaleIdx(targetIdx);
+            const htmlEl = document.documentElement;
+            htmlEl.style.setProperty('--tv-remote-scale', String(targetFactor));
+            htmlEl.dataset.tvRemoteScale = String(targetFactor);
+            try { sessionStorage.setItem(REMOTE_SCALE_STORAGE_KEY, String(targetFactor)); } catch { /* ignore */ }
+          }
+        }
+      }
+
       requestAnimationFrame(applyViewportFit);
 
       // Handle server-persisted Identify TV flash (identify_until epoch ms).
       const untilMs = Number(cfg.identify_until || 0);
       if (Number.isFinite(untilMs) && untilMs > Date.now() + 500) {
         triggerIdentifyOverlay(nextMeta.deviceName, nextMeta.deviceId, untilMs - Date.now());
+      }
+
+      // Handle server-persisted Overscan Alignment Grid (calibration_until epoch ms).
+      const calUntilMs = Number(cfg.calibration_until || 0);
+      if (Number.isFinite(calUntilMs) && calUntilMs > Date.now() + 500) {
+        const dur = Math.min(30000, Math.max(3000, calUntilMs - Date.now()));
+        setCalibrationBanner({ overscanPct: nextMeta.overscanPct, rotationDeg: nextMeta.rotationDeg, deviceName: nextMeta.deviceName || nextMeta.deviceId });
+        if (calibrationTimerRef.current) clearTimeout(calibrationTimerRef.current);
+        calibrationTimerRef.current = setTimeout(() => {
+          setCalibrationBanner(null);
+          calibrationTimerRef.current = null;
+        }, dur);
+      } else if (!cfg.calibration_until) {
+        if (calibrationTimerRef.current) {
+          clearTimeout(calibrationTimerRef.current);
+          calibrationTimerRef.current = null;
+        }
+        setCalibrationBanner(null);
+      }
+
+      // Handle remote Audio Chime Test nonce (fires once per new nonce).
+      const audioNonce = Number(cfg.audio_test_nonce || 0);
+      if (Number.isFinite(audioNonce) && audioNonce > 0) {
+        if (lastAudioTestNonceRef.current === null && audioNonce <= mountedAtRef.current) {
+          lastAudioTestNonceRef.current = audioNonce;
+        } else if (lastAudioTestNonceRef.current !== audioNonce) {
+          lastAudioTestNonceRef.current = audioNonce;
+          try { unlockTvAudio(); } catch { /* ignore */ }
+          try { playUrgentFloorCall(); } catch { /* ignore */ }
+          setAudioTestBanner({ deviceName: nextMeta.deviceName || nextMeta.deviceId || 'Wall TV', ts: audioNonce });
+          if (audioTestTimerRef.current) clearTimeout(audioTestTimerRef.current);
+          audioTestTimerRef.current = setTimeout(() => {
+            setAudioTestBanner(null);
+            audioTestTimerRef.current = null;
+          }, 4500);
+        }
       }
 
       // Check once-per-day quiet overnight memory refresh when dimmed + online + quiet.
@@ -541,14 +613,68 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
       );
     };
 
+    const onCalibrateEvent = (event) => {
+      const payload = event?.detail || {};
+      const targetId = payload.device_id ? String(payload.device_id).trim() : '';
+      const myId = deviceMetaRef.current.deviceId || queryDeviceId;
+      if (targetId && myId && targetId !== myId) return;
+      if (payload.enabled === false) {
+        if (calibrationTimerRef.current) clearTimeout(calibrationTimerRef.current);
+        calibrationTimerRef.current = null;
+        setCalibrationBanner(null);
+        return;
+      }
+      const dur = Math.min(30000, Math.max(3000, Number(payload.duration_ms) || 20000));
+      setCalibrationBanner({
+        overscanPct: deviceMetaRef.current.overscanPct,
+        rotationDeg: deviceMetaRef.current.rotationDeg,
+        deviceName: payload.device_name || deviceMetaRef.current.deviceName || myId || 'Wall TV',
+      });
+      if (calibrationTimerRef.current) clearTimeout(calibrationTimerRef.current);
+      calibrationTimerRef.current = setTimeout(() => {
+        setCalibrationBanner(null);
+        calibrationTimerRef.current = null;
+      }, dur);
+    };
+
+    const onAudioTestEvent = (event) => {
+      const payload = event?.detail || {};
+      const targetId = payload.device_id ? String(payload.device_id).trim() : '';
+      const myId = deviceMetaRef.current.deviceId || queryDeviceId;
+      if (targetId && myId && targetId !== myId) return;
+      const nonce = Number(payload.ts || Date.now());
+      if (lastAudioTestNonceRef.current === nonce) return;
+      lastAudioTestNonceRef.current = nonce;
+      try { unlockTvAudio(); } catch { /* ignore */ }
+      try { playUrgentFloorCall(); } catch { /* ignore */ }
+      setAudioTestBanner({ deviceName: payload.device_name || deviceMetaRef.current.deviceName || myId || 'Wall TV', ts: nonce });
+      if (audioTestTimerRef.current) clearTimeout(audioTestTimerRef.current);
+      audioTestTimerRef.current = setTimeout(() => {
+        setAudioTestBanner(null);
+        audioTestTimerRef.current = null;
+      }, 4500);
+    };
+
     window.addEventListener('commander-tv-config', onConfigEvent);
     window.addEventListener('commander-tv-identify', onIdentifyEvent);
+    window.addEventListener('commander-tv-calibrate', onCalibrateEvent);
+    window.addEventListener('commander-tv-audio-test', onAudioTestEvent);
     return () => {
       window.removeEventListener('commander-tv-config', onConfigEvent);
       window.removeEventListener('commander-tv-identify', onIdentifyEvent);
+      window.removeEventListener('commander-tv-calibrate', onCalibrateEvent);
+      window.removeEventListener('commander-tv-audio-test', onAudioTestEvent);
       if (identifyTimerRef.current) {
         clearTimeout(identifyTimerRef.current);
         identifyTimerRef.current = null;
+      }
+      if (calibrationTimerRef.current) {
+        clearTimeout(calibrationTimerRef.current);
+        calibrationTimerRef.current = null;
+      }
+      if (audioTestTimerRef.current) {
+        clearTimeout(audioTestTimerRef.current);
+        audioTestTimerRef.current = null;
       }
     };
   }, [applyViewportFit, isPreview, queryDeviceId, queryOverscan, queryRotation, triggerIdentifyOverlay]);
@@ -864,6 +990,7 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
             ? Math.min(TV_REMOTE_FONT_SCALES.length - 1, prev + 1)
             : Math.max(0, prev - 1);
           const scaleVal = TV_REMOTE_FONT_SCALES[nextIdx];
+          remoteScaleIdxRef.current = nextIdx;
           html.style.setProperty('--tv-remote-scale', String(scaleVal));
           html.dataset.tvRemoteScale = String(scaleVal);
           try { sessionStorage.setItem(REMOTE_SCALE_STORAGE_KEY, String(scaleVal)); } catch { /* ignore */ }
@@ -1157,6 +1284,103 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
           <div style={{ marginTop: 10, fontSize: 11, color: '#BDD0E2' }}>
             Remote: OK Fullscreen · Menu/I HUD · Up/Down Text Boost · Left/Right Page · FF Refresh
           </div>
+        </div>
+      )}
+
+      {/* Precision Overscan Safe-Area Alignment Grid Overlay (1%..5% bezel rulers) */}
+      {calibrationBanner && (
+        <div
+          className="no-print"
+          data-tv-calibration-grid="1"
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 118,
+            pointerEvents: 'none',
+            background: 'rgba(4, 13, 24, 0.35)',
+          }}
+        >
+          {[1, 2, 3, 4, 5].map((pct) => {
+            const active = Math.abs((Number(calibrationBanner.overscanPct) || 0) - pct) < 0.26;
+            return (
+              <div
+                key={pct}
+                style={{
+                  position: 'fixed',
+                  inset: `${pct}%`,
+                  border: active ? '3px solid #1054AE' : '1px dashed rgba(242, 247, 255, 0.55)',
+                  borderRadius: 4,
+                  boxSizing: 'border-box',
+                }}
+              >
+                <span style={{
+                  position: 'absolute',
+                  top: 4,
+                  left: 8,
+                  padding: '2px 6px',
+                  borderRadius: 4,
+                  background: active ? '#285681' : '#0A1829',
+                  color: '#FFFFFF',
+                  fontSize: 12,
+                  fontWeight: 800,
+                  fontFamily: 'monospace',
+                }}>
+                  {pct}%{active ? ' ACTIVE' : ''}
+                </span>
+              </div>
+            );
+          })}
+          <div style={{
+            position: 'fixed',
+            top: '50%',
+            left: '50%',
+            transform: 'translate(-50%, -50%)',
+            background: '#040D18',
+            border: '2px solid #1054AE',
+            borderRadius: 16,
+            padding: '16px 28px',
+            textAlign: 'center',
+            boxShadow: '0 16px 40px rgba(0, 0, 0, 0.7)',
+          }}>
+            <div style={{ fontSize: 13, fontWeight: 800, letterSpacing: 2, textTransform: 'uppercase', color: '#BDD0E2' }}>
+              Overscan Calibration Grid
+            </div>
+            <div style={{ fontSize: 28, fontWeight: 900, color: '#FFFFFF', marginTop: 4 }}>
+              {calibrationBanner.deviceName}
+            </div>
+            <div style={{ fontSize: 15, fontWeight: 700, color: '#F2F7FF', marginTop: 6, fontFamily: 'monospace' }}>
+              Overscan: {calibrationBanner.overscanPct}% · Rotation: {calibrationBanner.rotationDeg}° · {hudStats.viewportW}x{hudStats.viewportH}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Remote Audio Chime Test Pill */}
+      {audioTestBanner && (
+        <div
+          className="no-print"
+          data-tv-audio-test-banner="1"
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'fixed',
+            top: 28,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 119,
+            background: '#0A1829',
+            border: '2px solid #1054AE',
+            borderRadius: 999,
+            padding: '12px 26px',
+            color: '#FFFFFF',
+            fontSize: 18,
+            fontWeight: 800,
+            boxShadow: '0 12px 32px rgba(0, 0, 0, 0.65)',
+          }}
+        >
+          Audio Chime Test Playing · {audioTestBanner.deviceName}
         </div>
       )}
 

@@ -24,6 +24,9 @@ function createPairBackend() {
   const devices: Array<Record<string, unknown>> = [];
   const heartbeats: Array<{ headers: Record<string, string>; body: Record<string, unknown> }> = [];
   const announces: Array<Record<string, unknown>> = [];
+  const configPatches: Array<{ deviceId: string; body: Record<string, unknown> }> = [];
+  const claims: Array<Record<string, unknown>> = [];
+  const takeoverPosts: Array<Record<string, unknown>> = [];
 
   async function installOn(context: BrowserContext, origin: string) {
     await context.route('**/*', async (route) => {
@@ -122,6 +125,7 @@ function createPairBackend() {
             });
           }
           if (body.action === 'claim') {
+            claims.push(body);
             const code = String(body.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
             const entry = pending.get(code);
             if (!entry) {
@@ -205,11 +209,53 @@ function createPairBackend() {
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: devices }) });
       }
       if (path === '/displays/takeover') {
+        if (method === 'POST') {
+          takeoverPosts.push(body);
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              success: true,
+              data: {
+                active_takeover: body.action === 'trigger'
+                  ? { id: 'tk-e2e', kind: body.kind, headline: body.headline, target_zone: body.target_zone || null, expires_at: new Date(Date.now() + 20_000).toISOString() }
+                  : null,
+                reload_nonce: String(Date.now()),
+                devices: [],
+              },
+            }),
+          });
+        }
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { active_takeover: null, active_emergency: null, display_slides: [] } }) });
       }
       const cfgMatch = path.match(/^\/displays\/([^/]+)\/config$/);
       if (cfgMatch) {
-        const dev = devices.find((d) => d.device_id === decodeURIComponent(cfgMatch[1]));
+        const targetId = decodeURIComponent(cfgMatch[1]);
+        const dev = devices.find((d) => d.device_id === targetId);
+        if (method === 'PATCH' && dev) {
+          configPatches.push({ deviceId: targetId, body });
+          const nextCfg = { ...((dev.config as Record<string, unknown>) || {}) };
+          if (body.text_scale !== undefined) nextCfg.text_scale = body.text_scale;
+          if (body.rotation_deg !== undefined) nextCfg.rotation_deg = body.rotation_deg;
+          if (body.overscan_pct !== undefined) nextCfg.overscan_pct = body.overscan_pct;
+          if (body.zone !== undefined) nextCfg.zone = body.zone || undefined;
+          if (body.is_canary !== undefined) nextCfg.is_canary = Boolean(body.is_canary);
+          if (body.sync_playlist !== undefined) nextCfg.sync_playlist = Boolean(body.sync_playlist);
+          if (body.playlist_offset !== undefined) nextCfg.playlist_offset = Number(body.playlist_offset);
+          if (body.action === 'calibration_grid') nextCfg.calibration_until = Date.now() + 20_000;
+          if (body.action === 'test_audio') nextCfg.audio_test_nonce = Date.now();
+          if (body.action === 'hard_repair') nextCfg.hard_repair_nonce = Date.now();
+          if (body.action === 'unpair_stick' || body.unpair_stick === true) {
+            dev.is_online = false;
+            delete nextCfg.pairing_id;
+          }
+          dev.config = nextCfg;
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ success: true, data: { display: dev, ...(body.action === 'unpair_stick' ? { unpaired: true } : {}) } }),
+          });
+        }
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { display: dev || null } }) });
       }
 
@@ -222,7 +268,7 @@ function createPairBackend() {
     });
   }
 
-  return { installOn, heartbeats, devices, announces };
+  return { installOn, heartbeats, devices, announces, configPatches, claims, takeoverPosts };
 }
 
 test('Pair TV Device discovers a live waiting TV, pairs it, and auto-launches with x-device-credential (zero staff login on TV)', async ({ browser, baseURL }) => {
@@ -411,7 +457,7 @@ test('Connect / Cast QR on an existing TV survives parent fetchData refreshes wi
 
   const page = await staffContext.newPage();
   await page.goto(`${origin}/commander/displays`);
-  await expect(page.getByText('Lobby Main TV', { exact: true })).toBeVisible({ timeout: 30000 });
+  await expect(page.locator('#tv-card-tv-101-existing')).toContainText('Lobby Main TV', { timeout: 30000 });
 
   // Open Connect / Cast panel for the existing TV and generate a 1-time QR (triggers parent fetchData!)
   await page.getByRole('button', { name: /Connect Or Cast Lobby Main TV/i }).click();
@@ -448,10 +494,186 @@ test('/commander/displays/pair renders with zero hydration errors and /tv announ
   await expect(tvPage.getByTestId('tv-pair-code')).toHaveText('K7M-4P2', { timeout: 30000 });
   expect(hydrationErrors).toEqual([]);
 
-  // Opening /tv announces its code with source: 'tv_short' so Search For TVs discovers Fire TV Sticks
-  await tvPage.goto(`${origin}/tv`);
+  // Opening /tv?v=101 announces with venue_id for cross-VLAN discovery and displays Room Link badge
+  await tvPage.goto(`${origin}/tv?v=${VENUE.id}`);
   await expect(tvPage.locator('[data-tv-pairing-screen="1"]')).toBeVisible({ timeout: 20000 });
-  await expect.poll(() => backend.announces.some((a) => a.source === 'tv_short'), { timeout: 10000 }).toBe(true);
+  await expect(tvPage.getByTestId('tv-room-link-badge')).toContainText('Room Link Active');
+  await expect.poll(
+    () => backend.announces.some((a) => a.source === 'tv_short' && Number(a.venue_id) === VENUE.id),
+    { timeout: 10000 }
+  ).toBe(true);
 
   await tvContext.close();
+});
+
+test('Phase A hub UX: 1-tap room presets, URL query cleanup after pairing, Text Scale chips, and Unpair Stick (Keep Settings)', async ({ browser, baseURL }) => {
+  const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
+  const backend = createPairBackend();
+  backend.devices.push({
+    device_id: 'tv-101-hub1',
+    device_name: 'Lobby Main TV',
+    device_type: 'tv',
+    display_mode: 'waitlist',
+    rotation_screens: ['waitlist'],
+    rotation_interval: 30,
+    is_online: true,
+    last_heartbeat: new Date().toISOString(),
+    venue_id: VENUE.id,
+    config: { rotation_deg: 0, overscan_pct: 0, text_scale: 100 },
+  });
+
+  // Pre-announce a waiting TV on the TV context so staff can claim via ?pair_code=
+  const tvContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  await backend.installOn(tvContext, origin);
+  const tvPage = await tvContext.newPage();
+  await tvPage.goto(`${origin}/commander/displays/pair?venue=${VENUE.id}`);
+  await expect(tvPage.getByTestId('tv-pair-code')).toHaveText('K7M-4P2', { timeout: 30000 });
+
+  const staffContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await staffContext.addInitScript((venue) => {
+    localStorage.setItem('commander_staff', JSON.stringify({
+      id: 'owner-e2e',
+      role: 'owner',
+      venue_id: venue.id,
+      venue_name: venue.name,
+      auth_type: 'pin',
+      pin_verified: true,
+      sig: 'synthetic',
+      session_ts: Date.now(),
+      expires_at: new Date(Date.now() + 864e5).toISOString(),
+    }));
+    localStorage.setItem('commander_venue', JSON.stringify(venue));
+    localStorage.setItem('commander_subscription', JSON.stringify({ venue_id: venue.id, status: 'active', tier: 'enterprise' }));
+  }, VENUE);
+  await backend.installOn(staffContext, origin);
+  const page = await staffContext.newPage();
+
+  // 1. Open /commander/displays?pair_code=K7M4P2 -> auto-opens panel, apply 1-Tap Portrait Waitlist 90 preset, claim -> URL cleans up!
+  await page.goto(`${origin}/commander/displays?pair_code=K7M4P2`);
+  await expect(page.getByTestId('tv-pair-panel')).toBeVisible({ timeout: 30000 });
+  await page.getByTestId('tv-preset-portrait_waitlist').click();
+  await expect(page.getByTestId('tv-pair-rotation-select')).toHaveValue('90');
+  await expect(page.getByTestId('tv-pair-text-scale-select')).toHaveValue('112');
+
+  await page.getByTestId('tv-claim-code-btn').click();
+  await expect(page.getByTestId('tv-pair-success-banner')).toBeVisible({ timeout: 15000 });
+  expect(backend.claims[0]).toMatchObject({ display_mode: 'waitlist', rotation_deg: 90, text_scale: 112 });
+  await expect(page).toHaveURL(/\/commander\/displays$/);
+
+  // Close panel so TV cards are clear
+  await page.getByRole('button', { name: 'Close Pair TV Panel' }).click();
+
+  // 2. Click Text Scale 125% chip on Lobby Main TV -> PATCH text_scale: 125
+  await page.getByRole('button', { name: /Set Lobby Main TV Text Scale To 125%/i }).click();
+  await expect.poll(() => backend.configPatches.some((p) => p.deviceId === 'tv-101-hub1' && p.body.text_scale === 125), { timeout: 10000 }).toBe(true);
+
+  // 3. Click Unpair Stick -> confirm dialog -> PATCH action: unpair_stick -> card stays saved in hub!
+  await page.getByTestId('unpair-stick-btn-tv-101-hub1').click();
+  await page.getByRole('button', { name: 'Unpair Stick', exact: true }).click();
+  await expect.poll(() => backend.configPatches.some((p) => p.deviceId === 'tv-101-hub1' && p.body.action === 'unpair_stick'), { timeout: 10000 }).toBe(true);
+  await expect(page.locator('#tv-card-tv-101-hub1')).toContainText('Lobby Main TV');
+
+  await staffContext.close();
+  await tvContext.close();
+});
+
+test('Phase B fleet command: Wall-Grid Overview, Degraded Health warnings, Zones, Canary/Rolling reloads, Calibration Grid & Audio Test overlays', async ({ browser, baseURL }) => {
+  const origin = new URL(baseURL || 'http://127.0.0.1:3001').origin;
+  const backend = createPairBackend();
+  backend.devices.push(
+    {
+      device_id: 'tv-101-cash',
+      device_name: 'Cash Floor TV',
+      device_type: 'tv',
+      display_mode: 'rotation',
+      rotation_screens: ['waitlist', 'high_hand'],
+      rotation_interval: 30,
+      is_online: true,
+      last_heartbeat: new Date().toISOString(),
+      venue_id: VENUE.id,
+      config: {
+        zone: 'cash_floor',
+        is_canary: true,
+        telemetry: { build_sha: 'testsha1', is_fire_tv: true, is_fullscreen: false, data_age_sec: 185 },
+      },
+    },
+    {
+      device_id: 'tv-101-tourn',
+      device_name: 'Tournament Wall TV',
+      device_type: 'tv',
+      display_mode: 'live_clock',
+      rotation_screens: ['live_clock'],
+      rotation_interval: 30,
+      is_online: true,
+      last_heartbeat: new Date().toISOString(),
+      venue_id: VENUE.id,
+      config: {
+        zone: 'tournament_wall',
+        telemetry: { build_sha: 'testsha1', is_fullscreen: true, wake_lock: 'screen+video', data_age_sec: 12 },
+      },
+    }
+  );
+
+  const staffContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await staffContext.addInitScript((venue) => {
+    localStorage.setItem('commander_staff', JSON.stringify({
+      id: 'owner-e2e',
+      role: 'owner',
+      venue_id: venue.id,
+      venue_name: venue.name,
+      auth_type: 'pin',
+      pin_verified: true,
+      sig: 'synthetic',
+      session_ts: Date.now(),
+      expires_at: new Date(Date.now() + 864e5).toISOString(),
+    }));
+    localStorage.setItem('commander_venue', JSON.stringify(venue));
+    localStorage.setItem('commander_subscription', JSON.stringify({ venue_id: venue.id, status: 'active', tier: 'enterprise' }));
+  }, VENUE);
+  await backend.installOn(staffContext, origin);
+  const page = await staffContext.newPage();
+
+  await page.goto(`${origin}/commander/displays`);
+  await expect(page.getByTestId('tv-wall-overview')).toBeVisible({ timeout: 30000 });
+  await expect(page.getByTestId('tv-fleet-degraded-count')).toContainText('1 Degraded');
+  await expect(page.getByTestId('tv-degraded-badge-tv-101-cash')).toBeVisible();
+
+  // Filter by Cash Floor zone -> hides Tournament Wall TV card
+  await page.getByTestId('tv-zone-filter-cash_floor').click();
+  await expect(page.getByTestId('tv-wall-tile-tv-101-cash')).toBeVisible();
+  await expect(page.getByTestId('tv-wall-tile-tv-101-tourn')).toBeHidden();
+  await page.getByTestId('tv-zone-filter-all').click();
+
+  // Trigger Canary-First reload & Rolling Reload (3s)
+  await page.getByTestId('tv-reload-canary-btn').click();
+  await expect.poll(() => backend.takeoverPosts.some((p) => p.action === 'reload_all' && p.canary_only === true), { timeout: 10000 }).toBe(true);
+
+  await page.getByTestId('tv-staggered-reload-btn').click();
+  await expect.poll(() => backend.takeoverPosts.some((p) => p.action === 'reload_all' && p.stagger_seconds === 3), { timeout: 10000 }).toBe(true);
+
+  // Trigger Alignment Grid, Test Audio, and Clone Settings on Cash Floor TV
+  await page.getByTestId('tv-calibrate-btn-tv-101-cash').click();
+  await expect.poll(() => backend.configPatches.some((p) => p.deviceId === 'tv-101-cash' && p.body.action === 'calibration_grid'), { timeout: 10000 }).toBe(true);
+
+  await page.getByTestId('tv-test-audio-btn-tv-101-cash').click();
+  await expect.poll(() => backend.configPatches.some((p) => p.deviceId === 'tv-101-cash' && p.body.action === 'test_audio'), { timeout: 10000 }).toBe(true);
+
+  await page.getByTestId('tv-clone-from-select-tv-101-cash').selectOption('tv-101-tourn');
+  await expect.poll(() => backend.configPatches.some((p) => p.deviceId === 'tv-101-cash' && p.body.action === 'clone_from' && p.body.source_device_id === 'tv-101-tourn'), { timeout: 10000 }).toBe(true);
+
+  // Verify TvViewportFitController renders Calibration Grid & Audio Test overlays on a live TV screen
+  const tvContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  await backend.installOn(tvContext, origin);
+  const tvPage = await tvContext.newPage();
+  await tvPage.goto(`${origin}/commander/displays/waitlist?device_id=tv-101-cash&venue_id=${VENUE.id}`);
+  await tvPage.waitForSelector('[data-tv-stage-viewport]', { timeout: 30000 });
+  await tvPage.evaluate(() => {
+    window.dispatchEvent(new CustomEvent('commander-tv-calibrate', { detail: { device_id: 'tv-101-cash', device_name: 'Cash Floor TV', duration_ms: 10000 } }));
+    window.dispatchEvent(new CustomEvent('commander-tv-audio-test', { detail: { device_id: 'tv-101-cash', device_name: 'Cash Floor TV', ts: Date.now() } }));
+  });
+  await expect(tvPage.locator('[data-tv-calibration-grid="1"]')).toBeVisible({ timeout: 10000 });
+  await expect(tvPage.locator('[data-tv-audio-test-banner="1"]')).toBeVisible({ timeout: 10000 });
+
+  await tvContext.close();
+  await staffContext.close();
 });

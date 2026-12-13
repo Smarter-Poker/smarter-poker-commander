@@ -394,6 +394,7 @@ test('Web Serial scanner connects in AddMemberModal, fills PDF417 fields, flags 
   // Close Add Member; shared port stays open (zero Port Is Busy on reopen)
   await dialog.getByRole('button', { name: 'Close Add Member' }).click();
   await expect(page.getByRole('heading', { name: 'New Club Member' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'More Tools' }).click();
   await expect(page.getByRole('button', { name: 'ID Scanner Connected' })).toContainText('Scanner Ready');
 
   await page.getByRole('button', { name: 'Add Member' }).click();
@@ -496,6 +497,7 @@ test('E-Seek M280v2 WebUSB flatbed connects, hides wedge box, scans on button cl
 
   // Close Add Member -> Members toolbar shows "Scan Flatbed" + "Scanner Ready"
   await dialog.getByRole('button', { name: 'Close Add Member' }).click();
+  await page.getByRole('button', { name: 'More Tools' }).click();
   await expect(page.getByRole('button', { name: 'Scan Flatbed' })).toBeVisible();
 
   // Press the physical button on the M280v2 housing -> auto-scans and opens AddMemberModal pre-filled!
@@ -517,6 +519,7 @@ test('Members toolbar ID Scanner connects, opens existing member on MagStripe sw
   await page.setViewportSize({ width: 1280, height: 844 });
   await page.goto('/commander/members');
 
+  await page.getByRole('button', { name: 'More Tools' }).click();
   const toolbarBtn = page.getByRole('button', { name: 'Connect USB ID Scanner' });
   await expect(toolbarBtn).toContainText('ID Scanner');
   await toolbarBtn.click();
@@ -551,6 +554,7 @@ test('Unsupported browser (Safari/iPad) falls back cleanly to Keyboard-Wedge sca
   await page.setViewportSize({ width: 1280, height: 844 });
   await page.goto('/commander/members');
 
+  await page.getByRole('button', { name: 'More Tools' }).click();
   await page.getByRole('button', { name: 'Connect USB ID Scanner' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText(/Require Chrome Or Edge On Mac Or Windows/i)).toBeVisible();
