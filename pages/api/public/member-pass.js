@@ -21,6 +21,14 @@ import { UUID_RE, checkMemberScanEligibility } from '../../../src/lib/commander/
 import { mintMobilePassToken } from '../../../src/lib/commander/mobilePassToken';
 import { resolveEffectiveCardTheme } from '@smarter-poker/commander-shared/components/commander/members/MemberCard';
 
+function isLawfullyErasedMember(member) {
+  if (!member || typeof member !== 'object') return false;
+  return (
+    String(member.notes || '').includes('[LAWFUL-ERASURE-TOMBSTONE:') ||
+    (String(member.first_name || '') === 'REDACTED' && String(member.last_name || '') === 'ERASURE')
+  );
+}
+
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
@@ -45,7 +53,11 @@ export default async function handler(req, res) {
     const verified = verifyMemberPassToken(String(rawToken || ''));
     if (!verified.valid) {
       if (verified.reason === 'signing_unavailable') {
-        return res.status(503).json({ success: false, code: 'PASS_VERIFICATION_UNAVAILABLE', error: verified.error || 'Pass Verification Unavailable' });
+        return res.status(503).json({
+          success: false,
+          code: 'PASS_VERIFICATION_UNAVAILABLE',
+          error: 'Pass Verification Temporarily Unavailable. Please Retry.',
+        });
       }
       return res.status(400).json({ success: false, code: 'INVALID_PASS_TOKEN', error: verified.error || 'Invalid Pass Token' });
     }
@@ -75,24 +87,22 @@ export default async function handler(req, res) {
     if (error) {
       return res.status(503).json({ success: false, code: 'PASS_LOOKUP_UNAVAILABLE', error: 'Unable To Verify Member Pass Right Now' });
     }
-    if (!member) {
-      return res.status(404).json({ success: false, code: 'PASS_NOT_FOUND', error: 'Member Pass Not Found' });
-    }
-
-    const isErased =
-      String(member.notes || '').includes('[LAWFUL-ERASURE-TOMBSTONE:') ||
-      (String(member.first_name || '') === 'REDACTED' && String(member.last_name || '') === 'ERASURE');
-    if (isErased) {
+    if (!member || isLawfullyErasedMember(member)) {
       return res.status(404).json({ success: false, code: 'PASS_NOT_FOUND', error: 'Member Pass Not Found' });
     }
 
     const liveVersion = Math.max(1, Number(member.card_version) || 1);
     const liveStatus = String(member.membership_status || 'active').trim().toLowerCase();
     const isReplaced = liveVersion !== verified.cardVersion;
+
     // Fail-closed compliance check (bans, suspensions, self-exclusions in notes or DB, unpaid kiosk)
     const elig = await checkMemberScanEligibility(sb, { member, venueId: member.venue_id });
     if (!elig.ok && elig.status === 503) {
-      return res.status(503).json({ success: false, code: elig.code || 'EXCLUSION_CHECK_UNAVAILABLE', error: elig.error || 'Pass Verification Temporarily Unavailable' });
+      return res.status(503).json({
+        success: false,
+        code: elig.code || 'EXCLUSION_CHECK_UNAVAILABLE',
+        error: elig.error || 'Pass Verification Temporarily Unavailable. Please Retry.',
+      });
     }
     const isStatusInactive = liveStatus === 'banned' || liveStatus === 'suspended' || liveStatus === 'self_excluded' || liveStatus === 'expired' || liveStatus === 'inactive';
     const isBlocked = isStatusInactive || !elig.ok;
@@ -100,11 +110,15 @@ export default async function handler(req, res) {
       ? 'replaced'
       : (!elig.ok && elig.code === 'SELF_EXCLUDED')
         ? 'self_excluded'
-        : (!elig.ok && elig.code === 'MEMBERSHIP_PAYMENT_REQUIRED')
-          ? 'payment_required'
-          : isStatusInactive
-            ? liveStatus
-            : 'active';
+        : (!elig.ok && elig.code === 'MEMBER_BANNED')
+          ? 'banned'
+          : (!elig.ok && elig.code === 'MEMBER_SUSPENDED')
+            ? 'suspended'
+            : (!elig.ok && elig.code === 'MEMBERSHIP_PAYMENT_REQUIRED')
+              ? 'payment_required'
+              : isStatusInactive
+                ? liveStatus
+                : 'active';
 
     const { data: settingsRow, error: settingsErr } = await sb
       .from('commander_venue_settings')

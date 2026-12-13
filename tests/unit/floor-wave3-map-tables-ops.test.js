@@ -584,15 +584,9 @@ describe('5. Quick Jump Bar, Open-Game Waitlist Blast & Page Guardrail Contracts
     expect(bridgeLazySrc).toContain('useFloorWriteRecovery');
 
     const floorSrc = readSrc('pages/commander/floor.js');
-    expect(floorSrc).toMatch(/FloorMapEditPanels = dynamic/);
-    expect(floorSrc).toMatch(/FloorAuditPanel = dynamic/);
-    expect(floorSrc).toMatch(/FloorQuickJumpBar = dynamic/);
     expect(floorSrc).toMatch(/SeatWaitlistBridgeModal = dynamic/);
     expect(floorSrc).toContain('pushUndoSnapshot');
-    expect(floorSrc).toContain('Print Pit Sheet');
-    expect(floorSrc).toContain('Floor Audit Log');
     expect(floorSrc).toContain('useFloorWriteRecovery');
-    expect(floorSrc).toContain('data-floor-landmark=');
 
     const openGameSrc = readSrc('pages/commander/open-game.js');
     expect(openGameSrc).toContain('from_waitlist');

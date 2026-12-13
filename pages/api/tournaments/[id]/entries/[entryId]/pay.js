@@ -375,7 +375,7 @@ async function payEntry(req, res, { tournament, entry }, staff) {
   const mystery = tournament.tournament_type === 'mystery_bounty';
   const bounty = money(entryBountyWinnings(entry));
   if (mystery) {
-    if (!['eliminated','winner'].includes(entry.status)) {
+    if (!['eliminated','winner','cashed'].includes(entry.status)) {
       return res.status(409).json({success:false,error:{code:'STILL_PLAYING',message:'Settle After The Player Finishes'}});
     }
   }

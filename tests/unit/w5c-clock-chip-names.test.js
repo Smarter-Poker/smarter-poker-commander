@@ -70,6 +70,19 @@ describe('GET /api/tournaments/[id]/clock?include=chips', () => {
     }
   });
 
+  it('shows only a recent committed chest amount and ignores a forged legacy reveal', async () => {
+    const event = harness.db.tables.commander_tournaments[0];
+    event.tournament_type = 'mystery_bounty';
+    const draw = {chest:2, amount_usd:70, drawn_at:new Date(Date.now()-3000).toISOString(), winner_name:'Private Winner', drawn_by:'Private Staff'};
+    event.settings = {mystery_bounty:{draws:[draw]},latest_mystery_reveal:{...draw,amount:9999,revealed_at:draw.drawn_at}};
+    const res = await get();
+    expect(res.body.data.meta.mystery_bounty_reveal).toEqual({amount:70,expires_at:new Date(Date.parse(draw.drawn_at)+12000).toISOString()});
+    expect(JSON.stringify(res.body)).not.toMatch(/Private Winner|Private Staff|"amount":9999/);
+    draw.drawn_at = new Date(Date.now()-14000).toISOString();
+    const expired = await get();
+    expect(expired.body.data.meta.mystery_bounty_reveal).toBeNull();
+  });
+
   it('restricted: staff of another room get aliases', async () => {
     const res = await get(await staffHeader(TD_B));
     expect(res.statusCode).toBe(200);

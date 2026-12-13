@@ -22,6 +22,8 @@ import {
     calculateChipsetBreakdown,
     generateReverseStructure,
     parseImportedStructure,
+    validateStructurePreflight,
+    computePlayabilityCurve,
 } from '../../../lib/commander/tournamentAnalytics';
 
 const DURATION_PRESETS = [10, 12, 15, 20, 30, 40, 60, 90];
@@ -93,6 +95,25 @@ export default function BlindStructureEditor({
             blindStructure: safeStructure,
         }),
         [safeStructure, startingChips, simEntries]
+    );
+
+    const preflight = useMemo(
+        () => validateStructurePreflight({
+            blindStructure: safeStructure,
+            startingChips: startingChips || 20000,
+            lateRegLevels,
+            gameVariant: normalizedVariant,
+            expectedEntries: simEntries || 50,
+        }),
+        [safeStructure, startingChips, lateRegLevels, normalizedVariant, simEntries]
+    );
+
+    const playabilityCurve = useMemo(
+        () => computePlayabilityCurve(safeStructure, startingChips || 20000, {
+            lateRegLevels,
+            expectedEntries: simEntries || 50,
+        }),
+        [safeStructure, startingChips, lateRegLevels, simEntries]
     );
 
     function updateLevel(index, field, value) {
@@ -417,9 +438,60 @@ export default function BlindStructureEditor({
                             </div>
                         </div>
                     )}
+                    {playabilityCurve.length >= 2 && (() => {
+                        const maxBb = Math.max(20, ...playabilityCurve.map((p) => Math.max(p.startingStackBB, p.avgStackBB)));
+                        const w = 520;
+                        const h = 110;
+                        const padX = 24;
+                        const padY = 12;
+                        const plotW = w - padX * 2;
+                        const plotH = h - padY * 2;
+                        const xFor = (idx) => padX + (idx / Math.max(1, playabilityCurve.length - 1)) * plotW;
+                        const yFor = (bb) => padY + plotH - (Math.min(maxBb, bb) / maxBb) * plotH;
+                        const avgPath = playabilityCurve.map((p, i) => `${i === 0 ? 'M' : 'L'}${xFor(i).toFixed(1)},${yFor(p.avgStackBB).toFixed(1)}`).join(' ');
+                        const startPath = playabilityCurve.map((p, i) => `${i === 0 ? 'M' : 'L'}${xFor(i).toFixed(1)},${yFor(p.startingStackBB).toFixed(1)}`).join(' ');
+                        const lrIdx = playabilityCurve.findIndex((p) => p.isLateRegClose);
+                        return (
+                            <div className="p-2 bg-[#0D192E] rounded border border-[#1E3A5F]">
+                                <div className="flex items-center justify-between mb-1">
+                                    <p className="text-[10px] text-[#9FB3C8] uppercase">Playability Curve (Stack Depth In Big Blinds Over Time)</p>
+                                    <span className="text-[10px] text-[#F2F7FF]">Solid: Projected Avg BB | Dashed: Starting Stack BB</span>
+                                </div>
+                                <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-28" role="img" aria-label="Playability Curve">
+                                    <line x1={padX} y1={padY + plotH} x2={w - padX} y2={padY + plotH} stroke="#1E3A5F" strokeWidth="1" />
+                                    <line x1={padX} y1={yFor(20)} x2={w - padX} y2={yFor(20)} stroke="#1E3A5F" strokeDasharray="3 3" strokeWidth="1" />
+                                    <path d={startPath} fill="none" stroke="#9FB3C8" strokeWidth="1.5" strokeDasharray="4 3" />
+                                    <path d={avgPath} fill="none" stroke="#1054AE" strokeWidth="2.2" />
+                                    {lrIdx >= 0 && (
+                                        <g>
+                                            <line x1={xFor(lrIdx)} y1={padY} x2={xFor(lrIdx)} y2={padY + plotH} stroke="#F2F7FF" strokeDasharray="3 2" strokeWidth="1.2" />
+                                            <text x={Math.min(w - 58, xFor(lrIdx) + 4)} y={padY + 10} fill="#F2F7FF" fontSize="9">Late Reg Close</text>
+                                        </g>
+                                    )}
+                                    <text x={padX} y={h - 2} fill="#9FB3C8" fontSize="9">L1</text>
+                                    <text x={w - padX - 24} y={h - 2} fill="#9FB3C8" fontSize="9">L{playabilityCurve.length}</text>
+                                    <text x={2} y={padY + 8} fill="#9FB3C8" fontSize="8">{Math.round(maxBb)}BB</text>
+                                </svg>
+                            </div>
+                        );
+                    })()}
+                    <div className="p-2 bg-[#0D192E] rounded border border-[#1E3A5F] space-y-1">
+                        <div className="flex items-center justify-between">
+                            <span className="text-[10px] text-[#9FB3C8] uppercase">TD Structure Preflight Check</span>
+                            <span className={`text-[11px] font-semibold ${preflight.ok ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`}>
+                                {preflight.ok ? `Passed (Score ${preflight.score}/100)` : `${preflight.errors.length} Error(s) Found`}
+                            </span>
+                        </div>
+                        {preflight.errors.slice(0, 4).map((err, i) => (
+                            <p key={`pf-err-${i}`} className="text-[11px] text-[#EF4444]">Error: {err.message}</p>
+                        ))}
+                        {preflight.warnings.slice(0, 4).map((warn, i) => (
+                            <p key={`pf-warn-${i}`} className="text-[11px] text-[#F2F7FF]">Warning: {warn.message}</p>
+                        ))}
+                    </div>
                     {simulation.steepJumpLevels.length > 0 && (
                         <p className="text-[11px] text-[#EF4444]">
-                            Steep Blind Jumps (&gt;2x): {simulation.steepJumpLevels.map((j) => `L${j.level} (${j.ratio}x)`).join(', ')}
+                            Steep Blind Jumps (&gt;2×): {simulation.steepJumpLevels.map((j) => `L${j.level} (${j.ratio}×)`).join(', ')}
                         </p>
                     )}
                 </div>

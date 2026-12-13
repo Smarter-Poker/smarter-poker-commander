@@ -364,6 +364,7 @@ describe('pages/api/members/index.js & [id].js (PII Preservation & DATE Coercion
         member_number: 'VIP-007',
         date_of_birth: '',
         id_expiry: '   ',
+        waiver_accepted: true,
       },
     });
     await handler(req, res);
@@ -861,7 +862,7 @@ describe('Member and membership plan form save operations', () => {
     const member = type === 'member';
     const { default: handler } = member ? await import('../../pages/api/members/index.js') : await import('../../pages/api/membership-plans.js');
     const table = member ? 'commander_members' : 'commander_membership_plans';
-    const body = member ? { venue_id: 101, first_name: 'Member', last_name: 'Example', member_number: 'QA-123' }
+    const body = member ? { venue_id: 101, first_name: 'Member', last_name: 'Example', member_number: 'QA-123', waiver_accepted: true }
       : { name: 'QA Monthly', tier: 'qa', price_monthly: 12 };
     const rows = [];
     mockTables[table] = state => {

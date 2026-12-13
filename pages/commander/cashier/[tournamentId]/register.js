@@ -8,7 +8,7 @@ import { CLUB_CHANGED, useConfirmationClub } from '../../../../src/lib/commander
  * tournament at the cage. Posts to the shared register
  * endpoint used by the cashier flow.
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -47,6 +47,7 @@ import { apiData, asArray, apiError, apiFailed, readJson } from '../../../../src
 import { CASH_TX_PAYMENT_METHOD_OPTIONS, DEFAULT_PAYMENT_METHOD } from '../../../../src/lib/commander/paymentMethods';
 
 import { ticketNumber, registrationAttempt } from '../../../../src/lib/commander/tournamentTicket';
+import { estimateAlternateWaitMinutes, formatTournamentCurrency } from '../../../../src/lib/commander/tournamentAnalytics';
 const FloorDesk = dynamic(() => import('../../../../src/components/commander/td/FloorDesk'), { ssr: false });
 
 const AUTO_PRINT_STORAGE_KEY = 'commander_td_auto_print_ticket';
@@ -126,6 +127,9 @@ export default function TDRegisterPlayer() {
     // screen threw both away, so the TD registered a player and was never told
     // where they were sitting. The cashier screen has always shown it.
     const [lastResult, setLastResult] = useState(null);
+    const [crossEventWarning, setCrossEventWarning] = useState(null);
+    const [includeDealerBonus, setIncludeDealerBonus] = useState(false);
+    const [includeEarlyBirdBonus, setIncludeEarlyBirdBonus] = useState(false);
     const [copiedReceiptLink, setCopiedReceiptLink] = useState(false);
     const debouncedSearchQuery = useDebounce(searchQuery, 300);
 
@@ -209,6 +213,36 @@ export default function TDRegisterPlayer() {
     }, [router.isReady, tournamentId, reentry]);
 
     useEffect(() => { const _c = new AbortController(); fetchTournament(_c.signal); return () => _c.abort(); }, [fetchTournament]);
+
+    // Sync default 1-tap Dealer Add-On & Early-Bird checkboxes when tournament settings load
+    useEffect(() => {
+        if (!tournament?.settings) return;
+        const db = tournament.settings.dealer_bonus;
+        const eb = tournament.settings.early_bird_bonus;
+        setIncludeDealerBonus(Boolean(db?.enabled));
+        const curPlayLvl = Math.max(1, Number(floorClock?.display_level ?? floorClock?.current_level ?? 1));
+        const ebCutoff = Math.max(1, Number(eb?.cutoff_level) || 1);
+        setIncludeEarlyBirdBonus(Boolean(eb?.enabled && curPlayLvl <= ebCutoff));
+    }, [tournament?.id, tournament?.settings, floorClock?.display_level, floorClock?.current_level]);
+
+    const alternateWaitEta = useMemo(() => {
+        const alternatesCount = Number(floorStats?.players_alternate)
+            || entries.filter((e) => e.status === 'alternate').length;
+        const eliminatedCount = Number(floorStats?.players_eliminated)
+            || entries.filter((e) => e.status === 'eliminated').length;
+        const activePlayers = Number(floorStats?.players_remaining)
+            || entries.filter((e) => ['seated', 'active'].includes(e.status)).length;
+        const startIso = tournament?.actual_start || tournament?.started_at;
+        const elapsedMinutes = startIso
+            ? Math.max(0, Math.round((Date.now() - Date.parse(startIso)) / 60000))
+            : 0;
+        return estimateAlternateWaitMinutes({
+            alternatesCount,
+            eliminatedCount,
+            elapsedMinutes,
+            activePlayers,
+        });
+    }, [floorStats, entries, tournament?.actual_start, tournament?.started_at]);
 
     // Read venue tablet ops auto-print preference (non-blocking)
     useEffect(() => {
@@ -752,6 +786,8 @@ export default function TDRegisterPlayer() {
                     ...(selectedPlayer.member_id ? { member_id: selectedPlayer.member_id } : {}),
                     ...(selectedPlayer.phone ? { player_phone: selectedPlayer.phone } : {}),
                     payment_method: paymentMethod,
+                    ...(tournament?.settings?.dealer_bonus?.enabled ? { dealer_bonus_paid: Boolean(includeDealerBonus) } : {}),
+                    ...(tournament?.settings?.early_bird_bonus?.enabled ? { early_bird_applied: Boolean(includeEarlyBirdBonus) } : {}),
                     // Only sent on a real re-entry. The API validates that the
                     // original entry belongs to this player and is eliminated,
                     // then creates a NEW entry and leaves the busted one (and
@@ -770,6 +806,8 @@ export default function TDRegisterPlayer() {
             const playerName = selectedPlayer.player_name;
             const playerId = selectedPlayer.id;
             const resData = apiData(json);
+            const crossWarn = resData.cross_event_warning || json?.cross_event_warning || null;
+            setCrossEventWarning(crossWarn);
             const entry = resData.entry || {};
             const seat = resData.seat_assignment || null;
             const isAlternate = !!resData.is_alternate;
@@ -1110,6 +1148,58 @@ export default function TDRegisterPlayer() {
                     </div>
                 )}
 
+                {/* Cross-Event Conflict Warning Banner */}
+                {crossEventWarning && (
+                    <div style={{
+                        padding: '12px 14px', borderRadius: 12, marginBottom: 12,
+                        background: 'rgba(239, 68, 68, 0.14)', border: '1px solid rgba(239, 68, 68, 0.5)',
+                        display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10
+                    }}>
+                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                            <AlertTriangle size={16} color="#EF4444" style={{ marginTop: 2, flexShrink: 0 }} />
+                            <div>
+                                <p style={{ fontSize: 12, fontWeight: 700, color: '#EF4444', margin: 0, textTransform: 'uppercase' }}>
+                                    Cross-Event Registration Warning
+                                </p>
+                                <p style={{ fontSize: 12, color: '#F2F7FF', margin: '3px 0 0' }}>
+                                    {typeof crossEventWarning === 'string'
+                                        ? crossEventWarning
+                                        : (crossEventWarning.message || `Player Also Has An Active Entry In ${crossEventWarning.tournament_name || 'Another Event'}.`)}
+                                </p>
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setCrossEventWarning(null)}
+                            aria-label="Dismiss Cross-Event Warning"
+                            style={{ background: 'none', border: 'none', color: '#9FB3C8', cursor: 'pointer', fontSize: 16, lineHeight: 1 }}
+                        >
+                            ×
+                        </button>
+                    </div>
+                )}
+
+                {/* Alternates Queue Live ETA Strip */}
+                {alternateWaitEta.alternatesCount > 0 && (
+                    <div style={{
+                        padding: '10px 14px', borderRadius: 12, marginBottom: 12,
+                        background: '#0D192E', border: '1px solid #1E3A5F',
+                        display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8
+                    }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <Clock size={16} color="#F2F7FF" />
+                            <div>
+                                <p style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF', margin: 0 }}>
+                                    Alternates List Live ETA · {alternateWaitEta.alternatesCount} Waiting
+                                </p>
+                                <p style={{ fontSize: 11, color: '#9FB3C8', margin: '2px 0 0' }}>
+                                    ~{alternateWaitEta.estimatedMinutesPerSeat} Min Per Seat · Full Queue Clears In ~{alternateWaitEta.estimatedQueueClearMinutes} Min ({alternateWaitEta.bustoutsPerHour} Busts/Hr)
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
                 {/* Message Toast */}
                 {message && (
                     <div style={{
@@ -1141,9 +1231,11 @@ export default function TDRegisterPlayer() {
 
                         {lastResult.isAlternate ? (
                             <div style={{ padding: '10px 14px', borderRadius: 10, background: 'rgba(16, 84, 174,0.12)' }}>
-                                <p style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF', margin: 0 }}>On The Alternates List</p>
-                                <p style={{ fontSize: 11, color: '#BDD0E2', margin: '4px 0 0' }}>
-                                    The Field Is Full. This Player Is Seated As Soon As A Seat Opens.
+                                <p style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF', margin: 0 }}>
+                                    On The Alternates List{lastResult.alternateNumber ? ` (#${lastResult.alternateNumber})` : ''}
+                                </p>
+                                <p style={{ fontSize: 11, color: '#A9BDD1', margin: '4px 0 0' }}>
+                                    The Field Is Full. Estimated Wait: ~{Math.max(1, (Number(lastResult.alternateNumber) || alternateWaitEta.alternatesCount || 1) * (alternateWaitEta.estimatedMinutesPerSeat || 10))} Min ({alternateWaitEta.estimatedMinutesPerSeat || 10} Min/Seat).
                                 </p>
                             </div>
                         ) : lastResult.tableNumber && lastResult.seatNumber ? (
@@ -1512,6 +1604,58 @@ export default function TDRegisterPlayer() {
                             );
                         })}
                     </div>
+                    {/* 1-Tap Dealer Add-On & Early-Bird Bonus Checkboxes */}
+                    {(tournament?.settings?.dealer_bonus?.enabled || tournament?.settings?.early_bird_bonus?.enabled) && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
+                            {tournament?.settings?.dealer_bonus?.enabled && (
+                                <label style={{
+                                    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+                                    padding: '10px 12px', borderRadius: 10, cursor: 'pointer',
+                                    background: includeDealerBonus ? 'rgba(16, 84, 174, 0.2)' : '#0D192E',
+                                    border: `1px solid ${includeDealerBonus ? '#1054AE' : '#1E3A5F'}`
+                                }}>
+                                    <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                        <input
+                                            type="checkbox"
+                                            checked={includeDealerBonus}
+                                            onChange={(e) => setIncludeDealerBonus(e.target.checked)}
+                                            style={{ width: 18, height: 18, accentColor: '#1054AE' }}
+                                        />
+                                        <span style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}>
+                                            Dealer Add-On ({formatTournamentCurrency(tournament.settings.dealer_bonus.cost || 0, tournament.settings.currency || 'USD')})
+                                        </span>
+                                    </span>
+                                    <span style={{ fontSize: 12, fontWeight: 700, color: '#A9BDD1' }}>
+                                        +{Number(tournament.settings.dealer_bonus.chips || 0).toLocaleString()} Chips
+                                    </span>
+                                </label>
+                            )}
+                            {tournament?.settings?.early_bird_bonus?.enabled && (
+                                <label style={{
+                                    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+                                    padding: '10px 12px', borderRadius: 10, cursor: 'pointer',
+                                    background: includeEarlyBirdBonus ? 'rgba(16, 84, 174, 0.2)' : '#0D192E',
+                                    border: `1px solid ${includeEarlyBirdBonus ? '#1054AE' : '#1E3A5F'}`
+                                }}>
+                                    <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                        <input
+                                            type="checkbox"
+                                            checked={includeEarlyBirdBonus}
+                                            onChange={(e) => setIncludeEarlyBirdBonus(e.target.checked)}
+                                            style={{ width: 18, height: 18, accentColor: '#1054AE' }}
+                                        />
+                                        <span style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}>
+                                            Early-Bird Bonus (Thru L{tournament.settings.early_bird_bonus.cutoff_level || 1})
+                                        </span>
+                                    </span>
+                                    <span style={{ fontSize: 12, fontWeight: 700, color: '#A9BDD1' }}>
+                                        +{Number(tournament.settings.early_bird_bonus.chips || 0).toLocaleString()} Chips
+                                    </span>
+                                </label>
+                            )}
+                        </div>
+                    )}
+
                     <SatinButton variant={autoPrintTicket ? 'primary' : 'secondary'}
                         type="button"
                         onClick={toggleAutoPrint}

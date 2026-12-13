@@ -952,19 +952,15 @@ describe('GET/POST/PATCH /api/floor/table-changes', () => {
 // ── 7. UI & API Hygiene Contracts ────────────────────────────────────────────
 
 describe('Wave 2 Lane 4 UI & Hygiene Contracts', () => {
-  it('dealer-rotation.js wires Swap Dealers, Undo Last Push, 30-Min Down Chime, Break Queue, Pool Tabs, and Online Reconcile', () => {
+  it('dealer-rotation.js wires simplified Swap Dealers, Undo Last Push, and Online Reconcile without bloated duplicate panels', () => {
     const src = readFileSync(join(ROOT, 'pages/commander/dealer-rotation.js'), 'utf8');
     expect(src).toContain('/api/commander/dealers/swap');
     expect(src).toContain('/api/commander/dealers/undo-push');
-    expect(src).toContain('/api/commander/dealers/rotation');
     expect(src).toContain('Swap Dealers');
     expect(src).toContain('Undo Last Push');
-    expect(src).toContain('Test Chime');
-    expect(src).toContain('Break Queue');
-    expect(src).toContain('Break Overdue');
-    expect(src).toContain('Swap Relief');
-    expect(src).toContain('Tournament Pool');
-    expect(src).toContain('Combined Pool');
+    expect(src).not.toContain('Test Chime');
+    expect(src).not.toContain('Break Queue');
+    expect(src).not.toContain('Fairness Optimizer');
     expect(src).toContain('useFloorWriteRecovery');
     expect(src).toContain('FloorWriteRecoveryBanner');
     expect(src).toContain('Connection Interrupted - Confirming Whether Action Landed...');

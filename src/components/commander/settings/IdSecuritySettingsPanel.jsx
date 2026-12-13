@@ -79,13 +79,17 @@ export default function IdSecuritySettingsPanel({
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState('');
   const [eligibleCount, setEligibleCount] = useState(0);
+  const [retentionTruncated, setRetentionTruncated] = useState(false);
   const [serverRetentionDays, setServerRetentionDays] = useState(null);
   const [auditLogs, setAuditLogs] = useState([]);
   const [purgePin, setPurgePin] = useState('');
   const [purging, setPurging] = useState(false);
+  const [purgeConfirmOpen, setPurgeConfirmOpen] = useState(false);
+  const [purgeProgress, setPurgeProgress] = useState(null);
   const [purgeFeedback, setPurgeFeedback] = useState(null);
 
   const isDirty = JSON.stringify(config) !== JSON.stringify(savedConfig);
+  const hasUnsavedRetentionEdit = isDirty && config.id_retention_days !== savedConfig.id_retention_days;
   const isDirtyRef = useRef(false);
   isDirtyRef.current = isDirty;
 
@@ -120,6 +124,7 @@ export default function IdSecuritySettingsPanel({
       }
       const d = apiData(json);
       setEligibleCount(Number(d.eligible_count) || 0);
+      setRetentionTruncated(Boolean(d.truncated));
       setServerRetentionDays(d.id_retention_days ?? null);
       setAuditLogs(asArray(d.audit_logs));
     } catch {
@@ -137,12 +142,19 @@ export default function IdSecuritySettingsPanel({
 
   const updateField = useCallback((key, value) => {
     setFeedback(null);
+    if (key === 'id_retention_days') {
+      setPurgeConfirmOpen(false);
+      setPurgeProgress(null);
+      setPurgeFeedback(null);
+    }
     setConfig((prev) => ({ ...prev, [key]: value }));
   }, []);
 
   const handleReset = useCallback(() => {
     setConfig(savedConfig);
     setFeedback(null);
+    setPurgeConfirmOpen(false);
+    setPurgeProgress(null);
   }, [savedConfig]);
 
   const handleSave = useCallback(async () => {
@@ -169,6 +181,8 @@ export default function IdSecuritySettingsPanel({
       const persisted = normalizeIdSecurityConfig(d?.desk_customization?.id_security || normalizedPayload);
       setConfig(persisted);
       setSavedConfig(persisted);
+      setPurgeConfirmOpen(false);
+      setPurgeProgress(null);
       setFeedback({ tone: 'ok', text: 'ID Security & Retention Settings Saved' });
       if (typeof onLocalSave === 'function') onLocalSave(persisted);
       if (typeof onSaved === 'function') onSaved(persisted);
@@ -180,14 +194,45 @@ export default function IdSecuritySettingsPanel({
     }
   }, [disabled, isDirty, config, onLocalSave, onSaved, loadRetentionAudit]);
 
-  const handleRunRetentionPurge = useCallback(async () => {
-    if (!venueId || !canManageSettings || purging) return;
+  const handleRequestRetentionPurge = useCallback(() => {
+    if (!venueId || !canManageSettings || purging || eligibleCount === 0) return;
+    if (hasUnsavedRetentionEdit) {
+      setPurgeConfirmOpen(false);
+      setPurgeFeedback({
+        tone: 'error',
+        text: 'Save Your ID Retention Period Change Above Before Running A Bulk Purge.',
+      });
+      return;
+    }
     const cleanPin = purgePin.trim();
     if (!/^\d{4,6}$/.test(cleanPin)) {
+      setPurgeConfirmOpen(false);
       setPurgeFeedback({ tone: 'error', text: 'Enter A Valid 4 To 6 Digit Owner Or Manager PIN' });
       return;
     }
+    setPurgeFeedback(null);
+    setPurgeConfirmOpen(true);
+  }, [venueId, canManageSettings, purging, eligibleCount, hasUnsavedRetentionEdit, purgePin]);
+
+  const handleExecuteRetentionPurge = useCallback(async ({ isContinuation = false } = {}) => {
+    if (!venueId || !canManageSettings || purging) return;
+    if (hasUnsavedRetentionEdit) {
+      setPurgeConfirmOpen(false);
+      setPurgeFeedback({
+        tone: 'error',
+        text: 'Save Your ID Retention Period Change Above Before Running A Bulk Purge.',
+      });
+      return;
+    }
+    const cleanPin = purgePin.trim();
+    if (!/^\d{4,6}$/.test(cleanPin)) {
+      setPurgeConfirmOpen(false);
+      setPurgeFeedback({ tone: 'error', text: 'Enter A Valid 4 To 6 Digit Owner Or Manager PIN' });
+      return;
+    }
+    const prior = isContinuation ? purgeProgress : null;
     setPurging(true);
+    setPurgeConfirmOpen(false);
     setPurgeFeedback(null);
     try {
       const res = await commanderFetch('/api/commander/compliance/id-retention-purge', {
@@ -197,30 +242,68 @@ export default function IdSecuritySettingsPanel({
       });
       const json = await readJson(res);
       if (apiFailed(res, json)) {
-        setPurgePin('');
+        if (res && res.status >= 400 && res.status < 500) {
+          setPurgePin('');
+        }
+        const errMsg = apiError(res, json, 'ID Retention Purge Failed');
         setPurgeFeedback({
           tone: 'error',
-          text: apiError(res, json, 'ID Retention Purge Failed'),
+          text: prior && prior.purgedTotal > 0
+            ? `${errMsg} (Already Purged ${prior.purgedTotal} / ${prior.initialEligible})`
+            : errMsg,
         });
+        loadRetentionAudit();
         return;
       }
       const d = apiData(json);
       const purged = Number(d.purged_count) || 0;
+      const skipped = Number(d.skipped_count) || 0;
       const failed = Number(d.failed_count) || 0;
       const remaining = Number(d.remaining_eligible) || 0;
-      setPurgePin('');
+      const truncated = Boolean(d.truncated);
+      const nextPurgedTotal = (prior?.purgedTotal || 0) + purged;
+      const nextSkippedTotal = (prior?.skippedTotal || 0) + skipped;
+      const nextFailedTotal = (prior?.failedTotal || 0) + failed;
+      const initialEligible = prior?.initialEligible || Math.max(eligibleCount, nextPurgedTotal + nextSkippedTotal + nextFailedTotal + remaining);
       setEligibleCount(remaining);
+      setRetentionTruncated(truncated);
+      setPurgeProgress({
+        purgedTotal: nextPurgedTotal,
+        skippedTotal: nextSkippedTotal,
+        failedTotal: nextFailedTotal,
+        initialEligible,
+        remaining,
+        truncated,
+      });
+      if (remaining === 0 && !truncated) {
+        setPurgePin('');
+      }
+      const statusParts = [];
+      if (nextSkippedTotal > 0) statusParts.push(`${nextSkippedTotal} Skipped`);
+      if (nextFailedTotal > 0) statusParts.push(`${nextFailedTotal} Failed`);
+      const initialEligibleLabel = `${initialEligible}${truncated ? '+' : ''}`;
+      const remainingLabel = `${remaining}${truncated ? '+' : ''}`;
       setPurgeFeedback({
         tone: failed > 0 ? 'error' : 'ok',
-        text: `Purged ${purged} Expired Member ID Image Set(s)${failed > 0 ? ` (${failed} Failed)` : ''}${remaining > 0 ? ` - ${remaining} Remaining` : ''}`,
+        text: `Purged ${nextPurgedTotal} / ${initialEligibleLabel} Expired Member ID Image Set(s)${statusParts.length > 0 ? ` (${statusParts.join(', ')})` : ''}${remaining > 0 ? ` - ${remainingLabel} Remaining` : ''}`,
       });
       loadRetentionAudit();
     } catch {
-      setPurgeFeedback({ tone: 'error', text: 'Network Error Running ID Retention Purge' });
+      setPurgeFeedback({
+        tone: 'error',
+        text: prior && prior.purgedTotal > 0
+          ? `Network Error Running Next Batch (Already Purged ${prior.purgedTotal} / ${prior.initialEligible})`
+          : 'Network Error Running ID Retention Purge',
+      });
+      loadRetentionAudit();
     } finally {
       setPurging(false);
     }
-  }, [venueId, canManageSettings, purging, purgePin, loadRetentionAudit]);
+  }, [venueId, canManageSettings, purging, hasUnsavedRetentionEdit, purgePin, purgeProgress, eligibleCount, loadRetentionAudit]);
+
+  const eligibleCountLabel = `${eligibleCount}${retentionTruncated ? '+' : ''}`;
+  const progressInitialLabel = purgeProgress ? `${purgeProgress.initialEligible}${purgeProgress.truncated ? '+' : ''}` : '';
+  const progressRemainingLabel = purgeProgress ? `${purgeProgress.remaining}${purgeProgress.truncated ? '+' : ''}` : '';
 
   return (
     <section id="id-security" className="cmd-panel scroll-mt-40" aria-labelledby="id-security-heading" data-testid="id-security-settings-panel">
@@ -423,9 +506,14 @@ export default function IdSecuritySettingsPanel({
               </h3>
               <p className="text-xs text-[#BDD0E2]">
                 {serverRetentionDays
-                  ? `Active Saved Policy: ${serverRetentionDays} Days - ${eligibleCount} Expired / Inactive Member Record(s) Eligible For ID Image Purge`
+                  ? `Active Saved Policy: ${serverRetentionDays} Days - ${eligibleCountLabel} Expired / Inactive Member Record(s) Eligible For ID Image Purge`
                   : 'Save A Retention Period (90 To 730 Days) Above To Enable Bulk Purging Of Expired Inactive Member ID Images'}
               </p>
+              {serverRetentionDays && retentionTruncated && (
+                <p data-testid="id-retention-truncated-notice" className="text-[11px] text-[#9FB3C8] mt-0.5">
+                  Scan Limit Reached - Additional Older Records May Remain After Current Batches Complete
+                </p>
+              )}
             </div>
             <SatinButton
               variant="secondary"
@@ -440,37 +528,141 @@ export default function IdSecuritySettingsPanel({
             </SatinButton>
           </div>
 
+          {canManageSettings && hasUnsavedRetentionEdit && (
+            <div
+              role="alert"
+              data-testid="id-retention-unsaved-warning"
+              className="p-2.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs font-semibold text-[#FCA5A5] flex items-center gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" aria-hidden="true" />
+              <span>Save Your ID Retention Period Change Above Before Running A Bulk Purge.</span>
+            </div>
+          )}
+
           {canManageSettings && serverRetentionDays && (
-            <div className="flex flex-wrap items-end gap-2.5 pt-1">
-              <div className="flex-1 min-w-[180px]">
-                <label htmlFor="id-retention-purge-pin" className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
-                  <Lock className="w-3 h-3" aria-hidden="true" /> Owner / Manager PIN Confirmation
-                </label>
-                <input
-                  id="id-retention-purge-pin"
-                  type="password"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  maxLength={6}
-                  value={purgePin}
-                  onChange={(e) => { setPurgePin(e.target.value.replace(/\D/g, '').slice(0, 6)); setPurgeFeedback(null); }}
-                  data-testid="id-retention-purge-pin-input"
-                  placeholder="Enter 4-6 Digit Owner Or Manager PIN"
-                  className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-sm font-mono tracking-widest text-[#F2F7FF] focus:outline-none focus:border-[#1054AE]"
-                />
+            <div className="space-y-2.5 pt-1">
+              <div className="flex flex-wrap items-end gap-2.5">
+                <div className="flex-1 min-w-[180px]">
+                  <label htmlFor="id-retention-purge-pin" className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
+                    <Lock className="w-3 h-3" aria-hidden="true" /> Owner / Manager PIN Confirmation
+                  </label>
+                  <input
+                    id="id-retention-purge-pin"
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={6}
+                    value={purgePin}
+                    onChange={(e) => {
+                      setPurgePin(e.target.value.replace(/\D/g, '').slice(0, 6));
+                      setPurgeFeedback(null);
+                      setPurgeConfirmOpen(false);
+                    }}
+                    data-testid="id-retention-purge-pin-input"
+                    placeholder="Enter 4-6 Digit Owner Or Manager PIN"
+                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-sm font-mono tracking-widest text-[#F2F7FF] focus:outline-none focus:border-[#1054AE]"
+                  />
+                </div>
+                <SatinButton
+                  variant="danger"
+                  size="sm"
+                  type="button"
+                  data-testid="id-retention-purge-run-button"
+                  disabled={purging || hasUnsavedRetentionEdit || eligibleCount === 0 || !/^\d{4,6}$/.test(purgePin.trim())}
+                  onClick={handleRequestRetentionPurge}
+                  className="min-h-[44px] px-4 text-xs font-bold shrink-0"
+                >
+                  {purging ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                  {purging ? 'Purging...' : `Purge Eligible IDs (${eligibleCountLabel})`}
+                </SatinButton>
               </div>
-              <SatinButton
-                variant="danger"
-                size="sm"
-                type="button"
-                data-testid="id-retention-purge-run-button"
-                disabled={purging || eligibleCount === 0 || !/^\d{4,6}$/.test(purgePin.trim())}
-                onClick={handleRunRetentionPurge}
-                className="min-h-[44px] px-4 text-xs font-bold shrink-0"
-              >
-                {purging ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
-                {purging ? 'Purging...' : `Purge Eligible IDs (${eligibleCount})`}
-              </SatinButton>
+
+              {purgeConfirmOpen && !hasUnsavedRetentionEdit && (
+                <div
+                  role="alertdialog"
+                  aria-label="Confirm Permanent ID Image Purge"
+                  data-testid="id-retention-purge-confirm"
+                  className="p-3 rounded-lg bg-[#2A0A0A] border border-[#EF4444]/60 space-y-2.5"
+                >
+                  <div className="flex items-start gap-2 text-xs text-[#F2F7FF]">
+                    <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0 mt-0.5" aria-hidden="true" />
+                    <div className="space-y-0.5">
+                      <p className="font-bold text-[#FCA5A5]">Confirm Permanent ID Image Purge</p>
+                      <p className="text-[#F2F7FF]">
+                        Permanently Delete Stored ID Images For {eligibleCountLabel} Expired / Inactive Member Record(s) Older Than Your Saved {serverRetentionDays}-Day Retention Policy? Membership And Financial Records Stay Intact.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      type="button"
+                      disabled={purging}
+                      onClick={() => setPurgeConfirmOpen(false)}
+                      className="min-h-[40px] px-3 text-xs"
+                    >
+                      Cancel
+                    </SatinButton>
+                    <SatinButton
+                      variant="danger"
+                      size="sm"
+                      type="button"
+                      disabled={purging}
+                      data-testid="id-retention-purge-confirm-button"
+                      onClick={() => handleExecuteRetentionPurge({ isContinuation: false })}
+                      className="min-h-[40px] px-4 text-xs font-bold"
+                    >
+                      {purging ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                      Confirm Permanent Purge
+                    </SatinButton>
+                  </div>
+                </div>
+              )}
+
+              {purgeProgress && purgeProgress.remaining > 0 && !hasUnsavedRetentionEdit && (
+                <div
+                  data-testid="id-retention-purge-progress"
+                  className="p-3 rounded-lg bg-[#0A1829] border border-[#1054AE] flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="font-bold text-[#F2F7FF]">
+                      Purged {purgeProgress.purgedTotal} / {progressInitialLabel}
+                      {purgeProgress.skippedTotal > 0 ? ` (${purgeProgress.skippedTotal} Skipped)` : ''}
+                    </p>
+                    <p className="text-[#BDD0E2]">
+                      {progressRemainingLabel} Remaining Eligible Record(s) Ready For Next Batch
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <SatinButton
+                      variant="danger"
+                      size="sm"
+                      type="button"
+                      data-testid="id-retention-purge-continue-button"
+                      disabled={purging || !/^\d{4,6}$/.test(purgePin.trim())}
+                      onClick={() => handleExecuteRetentionPurge({ isContinuation: true })}
+                      className="min-h-[40px] px-3.5 text-xs font-bold"
+                    >
+                      {purging ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                      {purging ? 'Purging...' : `Continue Next Batch (${progressRemainingLabel})`}
+                    </SatinButton>
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      type="button"
+                      disabled={purging}
+                      onClick={() => {
+                        setPurgeProgress(null);
+                        setPurgePin('');
+                      }}
+                      className="min-h-[40px] px-3 text-xs"
+                    >
+                      Done
+                    </SatinButton>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

@@ -7,18 +7,25 @@
  * code + scannable QR valid for 15 minutes at the front desk.
  * Strictly zero staff auth required, zero existing-member PII exposed.
  */
-import { useState, useEffect, useMemo } from 'react';
-import Head from 'next/head';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import {
-  Mail, Phone, User, ShieldCheck, AlertTriangle, Loader2, QrCode, Check, RotateCcw,
+  Mail, Phone, User, ShieldCheck, AlertTriangle, Loader2, QrCode, Check, RotateCcw, Clock,
 } from 'lucide-react';
 import { suggestEmailCorrection } from '@smarter-poker/commander-shared/lib/commander/emailTypoCheck.mjs';
+import SEOHead from '../../src/components/seo/SEOHead';
 import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
 import { apiData, readJson } from '../../src/lib/commander/apiShape';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function formatCountdownMMSS(totalSeconds) {
+  const sec = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const mins = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
 
 function extractErrText(json, fallback) {
   if (!json || typeof json !== 'object') return fallback;
@@ -41,6 +48,8 @@ export default function LobbyMemberPrefillPage() {
   const [loadingVenue, setLoadingVenue] = useState(true);
   const [venueName, setVenueName] = useState('');
   const [venueError, setVenueError] = useState('');
+  const [canRetry, setCanRetry] = useState(false);
+  const [venueRetryNonce, setVenueRetryNonce] = useState(0);
 
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
@@ -49,11 +58,13 @@ export default function LobbyMemberPrefillPage() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [result, setResult] = useState(null);
+  const [secondsLeft, setSecondsLeft] = useState(null);
 
   useEffect(() => {
     if (!router.isReady) return undefined;
     if (!venueId) {
       setLoadingVenue(false);
+      setCanRetry(false);
       setVenueError('Missing Or Invalid Club Link. Scan The Front Desk QR Code To Start.');
       return undefined;
     }
@@ -61,14 +72,16 @@ export default function LobbyMemberPrefillPage() {
     const controller = new AbortController();
     setLoadingVenue(true);
     setVenueError('');
+    setCanRetry(false);
     fetch(`/api/commander/public/member-prefill?venue=${encodeURIComponent(venueId)}`, {
       cache: 'no-store',
       signal: controller.signal,
     })
-      .then(async (res) => ({ ok: res.ok, json: await readJson(res) }))
-      .then(({ ok, json }) => {
+      .then(async (res) => ({ ok: res.ok, status: res.status, json: await readJson(res) }))
+      .then(({ ok, status, json }) => {
         if (!active) return;
         if (!ok || !json?.success) {
+          setCanRetry(status >= 500 || status === 429 || status === 0);
           setVenueError(extractErrText(json, 'Club Not Found Or Not Enabled For Lobby Pre-Fill.'));
           return;
         }
@@ -77,6 +90,7 @@ export default function LobbyMemberPrefillPage() {
       })
       .catch((err) => {
         if (!active || err?.name === 'AbortError') return;
+        setCanRetry(true);
         setVenueError('Could Not Reach Club Registration Server. Please Try Again.');
       })
       .finally(() => {
@@ -87,11 +101,34 @@ export default function LobbyMemberPrefillPage() {
       active = false;
       controller.abort();
     };
-  }, [router.isReady, venueId]);
+  }, [router.isReady, venueId, venueRetryNonce]);
+
+  // Live 1-second wall-clock countdown driven by result.expiresAt
+  useEffect(() => {
+    if (!result) {
+      setSecondsLeft(null);
+      return undefined;
+    }
+    const parsedExpiry = result.expiresAt ? Date.parse(result.expiresAt) : NaN;
+    const deadlineMs = Number.isFinite(parsedExpiry)
+      ? parsedExpiry
+      : (result.createdAtMs || Date.now()) + 15 * 60 * 1000;
+    const syncRemaining = () => {
+      const remaining = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
+      setSecondsLeft(remaining);
+      return remaining;
+    };
+    if (syncRemaining() <= 0) return undefined;
+    const timer = setInterval(() => {
+      if (syncRemaining() <= 0) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [result]);
 
   const emailSuggestion = useMemo(() => suggestEmailCorrection(email), [email]);
   const phoneDigitsLen = phone.replace(/\D/g, '').length;
   const formValid = EMAIL_RE.test(email.trim()) && phoneDigitsLen >= 10 && phoneDigitsLen <= 15;
+  const isCodeExpired = Boolean(result && secondsLeft !== null && secondsLeft <= 0);
 
   const qrDataUrl = useMemo(() => {
     if (!result?.qr_payload) return '';
@@ -102,14 +139,15 @@ export default function LobbyMemberPrefillPage() {
     }
   }, [result?.qr_payload]);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const submitPrefill = useCallback(async () => {
     if (submitting || !venueId) return;
     if (!EMAIL_RE.test(email.trim())) {
+      setResult(null);
       setFormError('Enter A Valid Email Address');
       return;
     }
     if (phoneDigitsLen < 10 || phoneDigitsLen > 15) {
+      setResult(null);
       setFormError('Enter A Complete Phone Number (10 To 15 Digits)');
       return;
     }
@@ -130,34 +168,43 @@ export default function LobbyMemberPrefillPage() {
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
+        setResult(null);
         setFormError(extractErrText(json, 'Could Not Save Pre-Fill Registration. Please Try Again.'));
         return;
       }
       const d = apiData(json);
       if (!d.code) {
+        setResult(null);
         setFormError('Could Not Generate Pre-Fill Code. Please Try Again.');
         return;
       }
       setResult({
         code: d.code,
         expiresAt: d.expires_at || '',
+        createdAtMs: Date.now(),
         venueName: d.venue_name || venueName || 'Club Commander',
         qr_payload: d.qr_payload || `PREFILL:${venueId}:${d.code}`,
       });
     } catch {
+      setResult(null);
       setFormError('Network Error. Please Try Again.');
     } finally {
       setSubmitting(false);
     }
+  }, [submitting, venueId, email, phone, phoneDigitsLen, firstName, lastName, venueName]);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    await submitPrefill();
   };
 
   return (
     <>
-      <Head>
-        <title>{venueName ? `${venueName} - Fast Member Sign-Up` : 'Fast Member Sign-Up | Club Commander'}</title>
-        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
-        <meta name="robots" content="noindex,nofollow" />
-      </Head>
+      <SEOHead
+        title={venueName ? `${venueName} - Fast Member Sign-Up` : 'Fast Member Sign-Up | Club Commander'}
+        description="Enter Your Contact Details For Faster Front-Desk Member Check-In."
+        noindex={true}
+      />
 
       <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] flex flex-col items-center justify-center p-4">
         <div className="w-full max-w-md space-y-4">
@@ -180,19 +227,70 @@ export default function LobbyMemberPrefillPage() {
               <p className="text-sm text-[#BDD0E2]">Loading Club Registration...</p>
             </div>
           ) : venueError ? (
-            <div className="bg-[#0A1829] border border-[#EF4444]/60 rounded-2xl p-6 text-center space-y-2" role="alert">
+            <div className="bg-[#0A1829] border border-[#EF4444]/60 rounded-2xl p-6 text-center space-y-3" role="alert">
               <AlertTriangle className="w-8 h-8 text-[#EF4444] mx-auto" aria-hidden="true" />
               <h2 className="text-base font-bold text-[#F2F7FF]">Registration Link Unavailable</h2>
               <p className="text-sm text-[#BDD0E2]">{venueError}</p>
+              {canRetry && (
+                <div className="pt-1">
+                  <SatinButton
+                    variant="primary"
+                    size="sm"
+                    type="button"
+                    data-testid="prefill-venue-retry-button"
+                    onClick={() => setVenueRetryNonce((n) => n + 1)}
+                    className="min-h-[44px] px-6 text-xs font-semibold mx-auto"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" /> Retry
+                  </SatinButton>
+                </div>
+              )}
+            </div>
+          ) : result && isCodeExpired ? (
+            <div
+              role="alert"
+              data-testid="prefill-expired-card"
+              className="bg-[#0A1829] border border-[#EF4444]/60 rounded-2xl p-6 text-center space-y-4 shadow-2xl"
+            >
+              <AlertTriangle className="w-8 h-8 text-[#EF4444] mx-auto" aria-hidden="true" />
+              <div className="space-y-1">
+                <h2 className="text-base font-bold text-[#F2F7FF]">Pre-Fill Code Expired</h2>
+                <p className="text-sm text-[#BDD0E2]">
+                  Your 15-Minute Front-Desk Code Has Expired. Tap Below To Generate A Fresh Code.
+                </p>
+              </div>
+              <SatinButton
+                variant="primary"
+                size="sm"
+                type="button"
+                disabled={submitting}
+                data-testid="prefill-generate-new-code-button"
+                onClick={submitPrefill}
+                className="w-full min-h-[48px] justify-center text-sm font-bold"
+              >
+                {submitting ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <RotateCcw className="w-4 h-4" aria-hidden="true" />}
+                {submitting ? 'Generating Code...' : 'Generate New Code'}
+              </SatinButton>
             </div>
           ) : result ? (
             <div
               data-testid="prefill-success-card"
               className="bg-[#0A1829] border border-[#1054AE] rounded-2xl p-6 text-center space-y-4 shadow-2xl"
             >
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1054AE]/25 border border-[#1054AE] text-xs font-semibold text-[#F2F7FF]">
-                <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Ready For Front Desk</span>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1054AE]/25 border border-[#1054AE] text-xs font-semibold text-[#F2F7FF]">
+                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Ready For Front Desk</span>
+                </div>
+                {secondsLeft !== null && (
+                  <div
+                    data-testid="prefill-countdown"
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-xs font-mono font-semibold text-[#F2F7FF]"
+                  >
+                    <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Expires In {formatCountdownMMSS(secondsLeft)}</span>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -266,7 +364,7 @@ export default function LobbyMemberPrefillPage() {
                   value={email}
                   onChange={(e) => { setEmail(e.target.value); setFormError(''); }}
                   placeholder="player@example.com"
-                  className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
+                  className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-base focus:border-[#1054AE] focus:outline-none"
                 />
                 {emailSuggestion && (
                   <div className="mt-1.5">
@@ -297,7 +395,7 @@ export default function LobbyMemberPrefillPage() {
                   value={phone}
                   onChange={(e) => { setPhone(e.target.value); setFormError(''); }}
                   placeholder="(555) 123-4567"
-                  className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
+                  className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-base focus:border-[#1054AE] focus:outline-none"
                 />
               </div>
 
@@ -314,7 +412,7 @@ export default function LobbyMemberPrefillPage() {
                     value={firstName}
                     onChange={(e) => setFirstName(e.target.value)}
                     placeholder="First Name"
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
+                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-base focus:border-[#1054AE] focus:outline-none"
                   />
                 </div>
                 <div>
@@ -329,7 +427,7 @@ export default function LobbyMemberPrefillPage() {
                     value={lastName}
                     onChange={(e) => setLastName(e.target.value)}
                     placeholder="Last Name"
-                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
+                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-base focus:border-[#1054AE] focus:outline-none"
                   />
                 </div>
               </div>

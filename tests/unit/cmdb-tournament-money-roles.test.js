@@ -16,7 +16,7 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harne
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
 vi.mock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {}, write: {} } }));
 vi.mock('../../src/lib/apiErrorHandler', () => ({ reportApiError: vi.fn() }));
-vi.mock('../../src/lib/commander/rateLimit', () => ({ checkMemoryRateLimit: () => ({ allowed: true }) }));
+vi.mock('../../src/lib/commander/rateLimit', () => ({ withRateLimit: (handler) => handler, checkMemoryRateLimit: () => ({ allowed: true }) }));
 vi.mock('@supabase/auth-helpers-nextjs', () => ({
   createPagesServerClient: () => ({ auth: { getUser: async () => ({ data: { user: null } }) } }),
 }));
@@ -25,7 +25,9 @@ vi.mock('../../src/lib/commander/twilio', () => ({ sendSMS: vi.fn(), isTwilioCon
 vi.mock('../../src/lib/commander/pushNotifications', () => ({ sendPushNotification: vi.fn(), isOneSignalConfigured: () => false }));
 vi.mock('../../src/lib/commander/socialAutoPost', () => ({ publishVenueSocialEvent: vi.fn() }));
 vi.mock('../../src/lib/commander/leagueStandings', () => ({ applyTournamentToLeagues: vi.fn() }));
-vi.mock('../../src/lib/commander/taxEvents', () => ({ recordTournamentTaxEvent: vi.fn(async () => null) }));
+vi.mock('../../src/lib/commander/taxEvents', async (original) => ({
+  ...await original(), recordTournamentTaxEvent: vi.fn(async () => null),
+}));
 vi.mock('../../src/lib/commander/audit', () => ({ logAction: vi.fn(async () => null), AuditActions: {} }));
 
 const { default: payout } = await import(process.env.CMDB_PAYOUT || '../../pages/api/tournaments/[id]/payout.js');
@@ -114,6 +116,25 @@ describe('tournament payout and pay routes answer the roles of their screens', (
     expect((await payPrize(CASHIER)).statusCode).toBe(409);
     expect(cash()).toHaveLength(1);
     expect(cash()[0].amount).toBe(550);
+  });
+
+  it('counts a bounty-only finish and a recorded second place once in closeout, payout flags and cage payments', async () => {
+    const {default:closeout} = await import('../../pages/api/tournaments/[id]/closeout-pack.js');
+    harness.db.tables.commander_tournaments[0].tournament_type = 'mystery_bounty';
+    harness.db.tables.commander_chest_draws = [];
+    Object.assign(entry('e-1'), {status:'eliminated', bounty_winnings:5500});
+    Object.assign(entry('e-2'), {status:'cashed', bounty_winnings:4900});
+    const options = {method:'GET', query:{id:'t-1'}, headers:await staffHeader(CASHIER)};
+    const pack = await call(closeout, options);
+    expect(pack.statusCode).toBe(200);
+    expect(pack.body.data.financial_summary.total_paid).toBe(10900);
+    expect(pack.body.data.w2g_log.map(r => r.gross_payout)).toEqual([5500,5400]);
+    const payouts = await call(payout, options);
+    expect(payouts.statusCode).toBe(200);
+    expect(payouts.body.data.payouts.filter(e=>e.w2g_required).map(e=>e.cage_gross).sort()).toEqual([5400,5500]);
+    expect((await payPrize(CASHIER)).statusCode).toBe(200);
+    expect(cash()[0].amount).toBe(5400);
+    expect(entry('e-2').payout_amount).toBe(500);
   });
 
   it('settles a mystery bounty without a ladder prize only after the winner finishes', async () => {

@@ -28,6 +28,7 @@ import { playScanTone, recordScanTelemetry } from '../../../../src/lib/commander
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import ChipPlaybackChart from '../../../../src/components/commander/tournaments/ChipPlaybackChart';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
+import { auditChipsInPlay } from '../../../../src/lib/commander/tournamentAnalytics';
 
 /** One shape for this screen's answer, whatever the server sent (2026-11-28). */
 function normalise(d) {
@@ -450,9 +451,38 @@ export default function TDChipCounts() {
     // Match rebuy.js & addon.js fallback to starting_chips when null/0
     const rebuyChips = Number(t.rebuy_chips) || startingChips;
     const addonChips = Number(t.addon_chips) || startingChips;
+    const earlyBirdChipsTotal = nonCancelledEntries.reduce(
+      (sum, e) => sum + (Number(e.metadata?.early_bird_chips) || 0),
+      0
+    );
+    const dealerBonusChipsTotal = nonCancelledEntries.reduce(
+      (sum, e) => sum + (Number(e.metadata?.dealer_bonus_chips) || 0),
+      0
+    );
     const hasExpected = startingChips > 0;
     const expected = hasExpected
-      ? (entriesCount * startingChips) + (rebuysCount * rebuyChips) + (addonsCount * addonChips)
+      ? (entriesCount * startingChips) + (rebuysCount * rebuyChips) + (addonsCount * addonChips) + earlyBirdChipsTotal + dealerBonusChipsTotal
+      : null;
+
+    const countedStacks = allPlayers.map((p) => {
+      const n = parsedValue(p);
+      return {
+        id: p.entry_id,
+        name: p.player_name || 'Player',
+        chips: n === null ? (Number(p.current_chips) || 0) : n,
+      };
+    });
+
+    const audit = hasExpected
+      ? auditChipsInPlay({
+          startingChips,
+          totalEntries: entriesCount,
+          rebuyChipsTotal: rebuysCount * rebuyChips,
+          addonChipsTotal: addonsCount * addonChips,
+          earlyBirdChipsTotal,
+          dealerBonusChipsTotal,
+          countedStacks,
+        })
       : null;
 
     return {
@@ -465,7 +495,8 @@ export default function TDChipCounts() {
       addonsCount,
       startingChips,
       rebuyChips,
-      addonChips
+      addonChips,
+      audit,
     };
   }, [allPlayers, parsedValue, floor]);
 
@@ -820,6 +851,46 @@ ${unseatedBlock}
                   {accounting.addonsCount > 0 ? ` + ${accounting.addonsCount.toLocaleString()} Add-Ons × ${accounting.addonChips.toLocaleString()}` : ''}
                   {' = '}<span className="font-semibold text-[#F2F7FF]" style={{ color: varianceColor }}>{accounting.expected.toLocaleString()}</span>
                 </p>
+                {accounting.audit && (
+                  <div className={`mt-2 p-3 rounded-lg border ${
+                    accounting.audit.status === 'discrepancy' || accounting.audit.outliers.length > 0
+                      ? 'bg-[#EF4444]/10 border-[#EF4444]/40'
+                      : 'bg-[#0D192E] border-[#1E3A5F]'
+                  }`}>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-xs font-bold uppercase tracking-wider text-white">
+                        Chips-In-Play Vs. Chips-Issued Audit
+                      </span>
+                      <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                        accounting.audit.status === 'balanced'
+                          ? 'bg-[#1054AE]/25 text-[#F2F7FF]'
+                          : accounting.audit.status === 'minor_variance'
+                            ? 'bg-[#0D192E] text-[#F2F7FF]'
+                            : 'bg-[#EF4444]/20 text-[#EF4444]'
+                      }`}>
+                        {accounting.audit.status === 'balanced'
+                          ? 'Reconciled (0% Variance)'
+                          : `${accounting.audit.variancePct}% Variance (${accounting.audit.delta > 0 ? '+' : ''}${accounting.audit.delta.toLocaleString()})`}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#A9BDD1] mt-1">
+                      Counted {accounting.audit.countedTotalChips.toLocaleString()} Across {accounting.audit.countedPlayers} Stacks Vs. {accounting.audit.expectedTotalChips.toLocaleString()} Issued.
+                    </p>
+                    {accounting.audit.outliers.length > 0 && (
+                      <div className="mt-2 pt-2 border-t border-[#EF4444]/30 space-y-1">
+                        <p className="text-xs font-bold text-[#EF4444]">
+                          Outlier Stack Warning ({accounting.audit.outliers.length} Flagged For Typo Check):
+                        </p>
+                        {accounting.audit.outliers.map((out) => (
+                          <div key={out.id} className="flex items-center justify-between text-xs text-[#F2F7FF]">
+                            <span className="font-semibold">{out.name}</span>
+                            <span className="font-mono font-bold text-[#EF4444]">{out.chips.toLocaleString()} Chips</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
             {accounting.expected === null && (

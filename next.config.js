@@ -369,6 +369,20 @@ const nextConfig = {
         headers: strictPageHeaders,
       },
       {
+        source: '/commander/pass/:path*',
+        headers: [
+          ...strictPageHeaders,
+          { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+        ],
+      },
+      {
+        source: '/commander/prefill',
+        headers: [
+          ...strictPageHeaders,
+          { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+        ],
+      },
+      {
         source: '/commander/displays/embed',
         headers: embedPageHeaders,
       },

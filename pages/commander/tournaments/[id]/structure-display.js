@@ -6,7 +6,7 @@
  * structure sheet support, Late Reg / Color-Up badges, auto-scrolling active level,
  * and authenticated commanderFetch with automatic public TV fallback.
  */
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
 import { Maximize2, Printer, RefreshCw } from 'lucide-react';
@@ -28,7 +28,8 @@ import { requestElementFullscreen } from '../../../../src/lib/commander/tvViewpo
 import { getVenueId } from '../../../../src/lib/commander/clientAuth';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 import { getGameVariantLabel } from '../../../../src/components/commander/tournaments/tournamentTemplates';
-import { formatTournamentCurrency, simulateTournamentRun } from '../../../../src/lib/commander/tournamentAnalytics';
+import { formatTournamentCurrency, simulateTournamentRun, normalizeShotClockConfig } from '../../../../src/lib/commander/tournamentAnalytics';
+import { generateQrPath } from '../../../../src/lib/commander/qrSvg';
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
@@ -86,6 +87,21 @@ export default function StructureDisplay() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [now, setNow] = useClientNow();
+  const [publicOrigin, setPublicOrigin] = useState('https://commander.smarter.poker');
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.location?.origin) {
+      setPublicOrigin(window.location.origin);
+    }
+  }, []);
+  const publicQrUrl = id ? `${publicOrigin.replace(/\/+$/, '')}/commander/tournaments/${encodeURIComponent(String(id))}/public` : '';
+  const publicQr = useMemo(() => {
+    if (!publicQrUrl) return null;
+    try {
+      return generateQrPath(publicQrUrl, { quietZone: 3, ecLevel: 'M' });
+    } catch {
+      return null;
+    }
+  }, [publicQrUrl]);
   const isPreview = router.query.preview === '1' || router.query.preview === 'true';
   const venueId = tournament?.venue_id || router.query.venue_id || router.query.venue || getVenueId() || null;
   useWakeLock();
@@ -236,7 +252,7 @@ export default function StructureDisplay() {
   const currency = tSettings.currency || 'USD';
   const tableMax = tSettings.table_max || 9;
   const redrawLevels = asArray(tSettings.redraw_levels);
-  const shotClock = tSettings.shot_clock?.enabled ? tSettings.shot_clock : null;
+  const shotClock = normalizeShotClockConfig(tournament || {});
   const dealerBonus = tSettings.dealer_bonus?.enabled ? tSettings.dealer_bonus : null;
   const flightLabel = tournament?.flight_label || tSettings.flight_label || null;
   const playLevelsOnly = levels.filter(l => !l?.is_break);
@@ -330,9 +346,9 @@ export default function StructureDisplay() {
                     {tableMax}-Max
                   </span>
                 )}
-                {shotClock && (
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#040D18]/40 border border-white/25 text-[#F2F7FF] text-xs font-bold">
-                    {shotClock.seconds || 30}s Shot Clock
+                {shotClock.enabled && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#0A1829]/70 border border-white/25 text-[#F2F7FF] text-xs font-bold">
+                    Table-Tablet Shot Clock: {shotClock.seconds}s
                   </span>
                 )}
                 {isBbaStructure && (
@@ -548,15 +564,41 @@ export default function StructureDisplay() {
         </div>
 
         {/* Footer */}
-        <div className="cmd-device-band border-t border-[#445E77]/60 px-6 py-3 flex items-center justify-between flex-shrink-0 bg-[#0A1829]">
-          <div className="flex gap-6 text-sm text-[#BDD0E2] flex-wrap">
+        <div className="cmd-device-band border-t border-[#445E77]/60 px-6 py-3 flex items-center justify-between gap-4 flex-shrink-0 bg-[#0A1829]">
+          <div className="flex gap-5 text-sm text-[#A9BDD1] flex-wrap items-center">
             {tournament?.allows_rebuys && <span>Rebuys Thru Level {tournament.rebuy_end_level}</span>}
             {tournament?.allows_addon && <span>Add-On Available At Break</span>}
             {tournament?.late_registration_levels > 0 && <span>Late Reg Thru Level {tournament.late_registration_levels}</span>}
             {redrawLevels.length > 0 && <span>Redraws At {redrawLevels.join(' / ')} Players</span>}
+            {shotClock.enabled && <span>Table-Tablet Shot Clock: {shotClock.seconds}s ({shotClock.time_bank_chips} Time Banks)</span>}
             <span>TDA 2024 Rules · {tableMax}-Max</span>
           </div>
-          <p className="text-[#9FB3C8] text-xs tracking-wider">Powered By Smarter.Poker</p>
+          <div className="flex items-center gap-3 flex-shrink-0">
+            {publicQr && (
+              <div
+                data-testid="structure-display-public-qr"
+                className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl bg-[#0D192E] border border-[#445E77]"
+              >
+                <svg
+                  width="54"
+                  height="54"
+                  viewBox={`0 0 ${publicQr.viewSize} ${publicQr.viewSize}`}
+                  shapeRendering="crispEdges"
+                  role="img"
+                  aria-label="Scan For Live Clock And Seat Card"
+                  className="rounded flex-shrink-0"
+                >
+                  <rect width={publicQr.viewSize} height={publicQr.viewSize} fill="#FFFFFF" />
+                  <path d={publicQr.path} fill="#0A1829" />
+                </svg>
+                <div className="text-left leading-tight">
+                  <p className="text-xs font-extrabold text-[#F2F7FF]">Scan For Live Clock &amp; Seat Card</p>
+                  <p className="text-[10px] text-[#9FB3C8]">Live Blinds, Payouts &amp; Redraw</p>
+                </div>
+              </div>
+            )}
+            <p className="text-[#9FB3C8] text-xs tracking-wider hidden sm:block">Powered By Smarter.Poker</p>
+          </div>
         </div>
       </div>
       </TvDisplayShell>

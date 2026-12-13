@@ -38,7 +38,11 @@ import { publicAlias } from '../../../../src/lib/commander/publicAlias';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import {
   getActiveMixedGame,
-  getMilestoneAnnouncement
+  getMilestoneAnnouncement,
+  normalizeShotClockConfig,
+  calculateChipsetBreakdown,
+  calculateRegistrationVelocityAndOverlay,
+  validateStructurePreflight
 } from '../../../../src/lib/commander/tournamentAnalytics';
 import { publicMysteryCounts } from '../../../../src/lib/commander/mysteryBounty';
 import { sanitizePauseReason } from '../../../../src/lib/commander/announcementVoices';
@@ -284,7 +288,7 @@ const CLOCK_TOURNAMENT_COLUMNS = [
   'guaranteed_pool', 'actual_prizepool', 'payout_structure', 'paying_places',
   'final_payouts', 'tournament_type', 'bounty_amount',
   'variant', 'is_multi_day', 'total_days', 'current_day', 'flight_label',
-  'resume_time', 'late_registration_levels', 'starting_chips',
+  'resume_time', 'late_registration_levels', 'late_reg_open', 'starting_chips',
   'poker_venues(id,name,logo_url)'
 ].join(', ');
 
@@ -659,6 +663,87 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
     const isBba = isBigBlindAnte(currentBlind);
     const nextColorUp = findNextColorUp(blindStructure, currentLevel, remainingSeconds);
     const nextBlind = blindStructure[currentLevel + 1] || null;
+    const currentPlayLevel = displayLevelNumber(blindStructure, currentLevel) || 1;
+    const lateRegLevels = Number(tournament.late_registration_levels) || 0;
+
+    // Color-up prep alert when the next break within 1 play level has color_up > 0
+    let colorUpPrepAlert = null;
+    {
+      let playLevelsAhead = 0;
+      for (let i = Math.max(0, currentLevel); i < blindStructure.length; i += 1) {
+        const row = blindStructure[i];
+        if (!row) continue;
+        if (row.is_break) {
+          const retiredDenom = Number(row.color_up) || 0;
+          if (retiredDenom > 0 && playLevelsAhead <= 1) {
+            const liveEntries = Math.max(1, Number(tournament.current_entries) || 1);
+            const breakdown = calculateChipsetBreakdown({
+              startingChips: Number(tournament.starting_chips) || 20000,
+              expectedEntries: liveEntries,
+              blindStructure,
+              reentryRate: 0,
+            });
+            const matchedCu = (breakdown.colorUps || []).find((cu) => Number(cu.retiredDenomination) === retiredDenom);
+            const replacementDenom = matchedCu?.replacementDenomination || retiredDenom * 5;
+            const replacementChips = matchedCu?.replacementChips || 0;
+            colorUpPrepAlert = {
+              label: row.label || `Color Up ${retiredDenom}`,
+              retired_denomination: retiredDenom,
+              replacement_denomination: replacementDenom,
+              replacement_chips: replacementChips,
+              replacement_racks: Math.ceil(replacementChips / 100),
+              levels_away: playLevelsAhead,
+              minutes_until: nextColorUp?.minutes_until ?? null,
+            };
+          }
+          break;
+        }
+        if (i > currentLevel) {
+          playLevelsAhead += 1;
+          if (playLevelsAhead > 1) break;
+        }
+      }
+    }
+
+    // Live late-reg velocity & guarantee overlay forecast while late reg is still open
+    const isLateRegStillOpen = ['scheduled', 'registration', 'registering', 'running', 'paused'].includes(tournament.status)
+      && tournament.late_reg_open !== false
+      && (lateRegLevels === 0 || currentPlayLevel <= lateRegLevels);
+    const overlayForecast = (Number(tournament.guaranteed_pool) > 0 && isLateRegStillOpen)
+      ? calculateRegistrationVelocityAndOverlay({
+          guarantee: Number(tournament.guaranteed_pool) || 0,
+          buyinAmount: Number(tournament.buyin_amount) || 0,
+          bountyAmount: Number(tournament.bounty_amount) || 0,
+          staffPoolPct: Number(settings.fee_breakdown?.staff_pool_pct ?? settings.staff_pool_pct ?? 0) || 0,
+          promoDropPct: Number(settings.fee_breakdown?.promo_drop_pct ?? settings.promo_drop_pct ?? 0) || 0,
+          currentEntries: Number(tournament.current_entries) || 0,
+          currentLevel: currentPlayLevel,
+          lateRegLevels: lateRegLevels || 8,
+        })
+      : null;
+
+    // Publish only the committed award during the same short reveal as the paired screens.
+    // A generic settings update must never be able to display a staff-supplied winner or prize.
+    const latestDraw = tournament.tournament_type === 'mystery_bounty' ? settings.mystery_bounty?.draws?.[0] : null;
+    const drawnAt = Date.parse(latestDraw?.drawn_at);
+    const mysteryBountyReveal = latestDraw?.chest && Number(latestDraw.amount_usd) > 0 &&
+      drawnAt <= serverNowMs && serverNowMs < drawnAt + 12000
+      ? { amount: Number(latestDraw.amount_usd), expires_at: new Date(drawnAt + 12000).toISOString() }
+      : null;
+
+    // Structure preflight check before shuffle-up (scheduled / registration)
+    const preflight = ['scheduled', 'registration', 'registering'].includes(tournament.status)
+      ? validateStructurePreflight({
+          blindStructure,
+          startingChips: Number(tournament.starting_chips) || 20000,
+          lateRegLevels,
+          gameVariant: settings.game_variant || tournament.variant || 'nlh',
+          tournamentType: tournament.tournament_type || 'freezeout',
+          bountyAmount: Number(tournament.bounty_amount) || 0,
+          expectedEntries: Number(tournament.current_entries) || 50,
+          // Private envelope totals belong in the staff preflight only.
+        })
+      : null;
 
     // Optional public live-event data (TableCaptain live page parity):
     // ?include=chips,payouts adds per-player chip counts and the live payout
@@ -891,7 +976,11 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           table_max: settings.table_max || 9,
           redraw_levels: Array.isArray(settings.redraw_levels) ? settings.redraw_levels : [27, 18, 9],
           currency: settings.currency || 'USD',
-          shot_clock: settings.shot_clock || null,
+          shot_clock: normalizeShotClockConfig(tournament),
+          color_up_prep_alert: colorUpPrepAlert,
+          overlay_forecast: overlayForecast,
+          mystery_bounty_reveal: mysteryBountyReveal,
+          preflight,
           mixed_game: getActiveMixedGame(
             settings.game_variant || tournament.variant || 'nlh',
             Math.max(0, (displayLevelNumber(blindStructure, currentLevel) || 1) - 1)

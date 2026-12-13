@@ -16,7 +16,7 @@ export function createRequestId(req, venue, staff, table) {
   return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join('-');
 }
 
-export async function replayCreate(db, table, id, venueId, expected, responseName, res) {
+export async function replayCreate(db, table, id, venueId, expected, responseName, res, { transform } = {}) {
   if (!id) return false;
   const { data, error } = await db.from(table).select('*').eq('id', id).eq('venue_id', venueId).maybeSingle();
   if (error) throw error;
@@ -25,7 +25,8 @@ export async function replayCreate(db, table, id, venueId, expected, responseNam
   if (!matches) {
     res.status(409).json({ success: false, error: 'This Save Already Created A Record With Different Details. Review The Existing Record.' });
   } else {
-    res.status(200).json({ success: true, data: { [responseName]: data } });
+    const out = typeof transform === 'function' ? transform(data) : data;
+    res.status(200).json({ success: true, data: { [responseName]: out } });
   }
   return true;
 }

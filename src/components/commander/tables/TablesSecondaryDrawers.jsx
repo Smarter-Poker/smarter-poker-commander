@@ -11,8 +11,7 @@
  *  - TableMaintenanceModal + TableHistoryPanel Drawer + ConfirmDialog Host
  */
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
-import { Wrench, Search, Wifi, WifiOff, RefreshCw, History, X, AlertTriangle, ArrowRightLeft } from 'lucide-react';
+import { Wrench, Search, Wifi, WifiOff, RefreshCw, History, X, AlertTriangle } from 'lucide-react';
 import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
 import TestDataFilter from '../shared/TestDataFilter';
 import Pagination from '../shared/Pagination';
@@ -155,7 +154,6 @@ function MaintenanceSummaryBanner({ tables, onOpenMaintenance, onFilterMaintenan
 function FilterAndSearchBar({
   tablesCount,
   allActiveCount,
-  maintenanceCount,
   filterMode,
   onFilterMode,
   testData,
@@ -170,7 +168,6 @@ function FilterAndSearchBar({
     { key: 'live', label: `Live (${allActiveCount})` },
     { key: 'idle', label: `Idle (${tablesCount - allActiveCount})` },
     { key: 'tournament', label: 'Tournament' },
-    { key: 'maintenance', label: maintenanceCount > 0 ? `Maintenance (${maintenanceCount})` : 'Maintenance' },
   ];
 
   return (
@@ -194,36 +191,30 @@ function FilterAndSearchBar({
           </SatinButton>
         ))}
       </div>
-      <TestDataFilter value={testData} onChange={onTestData} />
-      <Link
-        href="/commander/must-move?tab=changes"
-        className="inline-flex items-center gap-1.5 rounded-lg border border-[#1054AE]/40 bg-[#0A1829] px-3 text-xs font-bold text-[#F2F7FF] hover:border-[#1054AE]"
-        style={{ minHeight: 44 }}
-      >
-        <ArrowRightLeft size={14} aria-hidden="true" />
-        Table-Change Queue
-      </Link>
-      <div style={{ position: 'relative', minWidth: 220, flex: '0 1 280px' }}>
-        <Search size={15} color="#9FB3C8" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
-        <input
-          ref={searchInputRef}
-          type="text"
-          value={searchQuery}
-          onChange={(e) => onSearchQuery(e.target.value)}
-          placeholder="Search Table, Game, Or Player"
-          aria-label="Search Table, Game, Or Player"
-          style={{
-            width: '100%',
-            minHeight: 44,
-            padding: '0 12px 0 36px',
-            background: 'var(--sd-field-bg, #0A1829)',
-            border: '1px solid var(--sd-line, #2A4560)',
-            borderRadius: 8,
-            color: 'var(--sd-text, #F2F7FF)',
-            fontSize: 13,
-            outline: 'none',
-          }}
-        />
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', flex: '1 1 320px', justifyContent: 'flex-end' }}>
+        <TestDataFilter value={testData} onChange={onTestData} />
+        <div style={{ position: 'relative', minWidth: 220, flex: '0 1 280px' }}>
+          <Search size={15} color="#9FB3C8" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => onSearchQuery(e.target.value)}
+            placeholder="Search Table, Game, Or Player"
+            aria-label="Search Table, Game, Or Player"
+            style={{
+              width: '100%',
+              minHeight: 44,
+              padding: '0 12px 0 36px',
+              background: 'var(--sd-field-bg, #0A1829)',
+              border: '1px solid var(--sd-line, #2A4560)',
+              borderRadius: 8,
+              color: 'var(--sd-text, #F2F7FF)',
+              fontSize: 13,
+              outline: 'none',
+            }}
+          />
+        </div>
       </div>
     </div>
   );
@@ -307,22 +298,25 @@ function IdleTablesGrid({
               </SatinButton>
 
               <div className="flex items-center gap-1.5">
-                <SatinButton
-                  variant={openIssue || table.status === 'maintenance' ? 'danger' : 'secondary'}
-                  onClick={() => onOpenMaintenance(table)}
-                  aria-label={`Maintenance Log For Table ${table.table_number}`}
-                  style={{ flex: 1, minHeight: 44, padding: '0 10px', gap: 5, fontSize: 12, fontWeight: 700 }}
-                >
-                  <Wrench className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  {openIssue || table.status === 'maintenance' ? 'Resolve Issue' : 'Maintenance Log'}
-                </SatinButton>
+                {(openIssue || table.status === 'maintenance') && (
+                  <SatinButton
+                    variant="danger"
+                    onClick={() => onOpenMaintenance(table)}
+                    aria-label={`Resolve Maintenance For Table ${table.table_number}`}
+                    style={{ flex: 1, minHeight: 44, padding: '0 10px', gap: 5, fontSize: 12, fontWeight: 700 }}
+                  >
+                    <Wrench className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    Resolve Issue
+                  </SatinButton>
+                )}
                 <SatinButton
                   variant="ghost"
                   onClick={() => onOpenHistory(table)}
                   aria-label={`History For Table ${table.table_number}`}
-                  style={{ minWidth: 44, minHeight: 44, padding: '0 10px' }}
+                  style={{ flex: (openIssue || table.status === 'maintenance') ? undefined : 1, minWidth: 44, minHeight: 44, padding: '0 10px', gap: 6, fontSize: 12, fontWeight: 600 }}
                 >
                   <History className="h-4 w-4 text-[#F2F7FF]" aria-hidden="true" />
+                  {!(openIssue || table.status === 'maintenance') && <span>Table History</span>}
                 </SatinButton>
               </div>
             </SatinPanel>

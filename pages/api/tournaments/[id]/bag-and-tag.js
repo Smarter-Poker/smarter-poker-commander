@@ -39,6 +39,8 @@ import { frozenDayClockState } from '../../../../src/lib/commander/dayClock';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import { runInBatches } from '../../../../src/lib/commander/batchAsync';
+import { auditChipsInPlay } from '../../../../src/lib/commander/tournamentAnalytics';
+import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 
 let _supabase = null;
 function getSupabase() {
@@ -77,22 +79,53 @@ function normalizeChipCounts(raw) {
   return {};
 }
 
+function buildChipAudit(tournament, allEntries = [], countedStacks = []) {
+  const nonCancelled = (Array.isArray(allEntries) ? allEntries : []).filter(
+    (e) => e && e.status !== 'cancelled' && e.status !== 'alternate'
+  );
+  const startingChips = Math.max(0, Number(tournament?.starting_chips) || 0);
+  const rebuyChipsPer = Math.max(0, Number(tournament?.rebuy_chips) || startingChips);
+  const addonChipsPer = Math.max(0, Number(tournament?.addon_chips) || 0);
+  const rebuyChipsTotal = nonCancelled.reduce((s, e) => s + (Math.max(0, Number(e.rebuy_count) || 0) * rebuyChipsPer), 0);
+  const addonChipsTotal = nonCancelled.filter((e) => e.addon_taken).length * addonChipsPer;
+  const defaultEarlyBird = Math.max(0, Number(tournament?.settings?.early_bird_bonus?.chips) || 0);
+  const defaultDealerBonus = Math.max(0, Number(tournament?.settings?.dealer_bonus?.chips) || 0);
+  const earlyBirdChipsTotal = nonCancelled.reduce(
+    (s, e) => s + (e?.metadata?.early_bird_applied ? (Math.max(0, Number(e.metadata.early_bird_chips ?? defaultEarlyBird) || 0)) : 0),
+    0
+  );
+  const dealerBonusChipsTotal = nonCancelled.reduce(
+    (s, e) => s + (e?.metadata?.dealer_bonus_paid ? (Math.max(0, Number(e.metadata.dealer_bonus_chips ?? defaultDealerBonus) || 0)) : 0),
+    0
+  );
+
+  return auditChipsInPlay({
+    startingChips,
+    totalEntries: nonCancelled.length,
+    rebuyChipsTotal,
+    addonChipsTotal,
+    earlyBirdChipsTotal,
+    dealerBonusChipsTotal,
+    countedStacks,
+  });
+}
+
 export default async function handler(req, res) {
   try {
-    if (req.method !== 'POST') {
-      res.setHeader('Allow', ['POST']);
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      res.setHeader('Allow', ['GET', 'POST']);
       return res.status(405).json({
         success: false,
         error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' }
       });
     }
-    if (!applyRateLimit(req, res, LIMITS.write)) return;
+    if (!applyRateLimit(req, res, req.method === 'GET' ? LIMITS.read : LIMITS.write)) return;
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
     // 2026-12-10 (lane CMD-C): directing an event is for the Tournament Director roles the screens allow
     // (owner, manager, dual rate, floor). This route answered any staff session.
-    if (denyNonDirector(res, staff)) return;
+    if (req.method === 'POST' && denyNonDirector(res, staff)) return;
 
     res.setHeader('Cache-Control', 'private, no-store');
 
@@ -106,7 +139,7 @@ export default async function handler(req, res) {
 
     const { data: tournament, error: tErr } = await getSupabase()
       .from('commander_tournaments')
-      .select('id, venue_id, name, status, is_multi_day, total_days, current_day, flight_label, settings, resume_time, day_end_chip_counts')
+      .select('id, venue_id, name, status, is_multi_day, total_days, current_day, flight_label, settings, resume_time, day_end_chip_counts, starting_chips, rebuy_chips, addon_chips')
       .eq('id', tournamentId)
       .maybeSingle();
 
@@ -132,6 +165,46 @@ export default async function handler(req, res) {
     // this one fell OPEN on a null or 0 venue_id.
     if (denyCrossVenue(res, staff, tournament)) return;
 
+    const currentDay = Number(tournament.current_day) || 1;
+    const totalDays = Number(tournament.total_days) || null;
+
+    if (req.method === 'GET') {
+      let allEntries = [];
+      try {
+        ({ rows: allEntries } = await readAllPages(
+          () => getSupabase()
+            .from('commander_tournament_entries')
+            .select('id, player_id, player_name, status, table_number, seat_number, current_chips, rebuy_count, addon_taken, metadata')
+            .eq('tournament_id', tournamentId)
+            .neq('status', 'cancelled'),
+          { maxRows: 50000 }
+        ));
+      } catch (eErr) {
+        console.error('[bag-and-tag] GET entries read failed', {
+          tournamentId, code: eErr.code, message: eErr.message
+        });
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DB_ERROR', message: 'Failed To Read Tournament Entries' }
+        });
+      }
+
+      const activeOrBagged = (allEntries || []).filter((e) =>
+        LIVE_ENTRY_STATUSES.includes(e.status)
+      );
+      const chipAudit = buildChipAudit(tournament, allEntries, activeOrBagged);
+      return res.status(200).json({
+        success: true,
+        data: {
+          day: currentDay,
+          total_days: totalDays,
+          day_end_chip_counts: normalizeChipCounts(tournament.day_end_chip_counts),
+          players: activeOrBagged,
+          chip_audit: chipAudit,
+        }
+      });
+    }
+
     if (!tournament.is_multi_day) {
       return res.status(400).json({
         success: false,
@@ -147,9 +220,6 @@ export default async function handler(req, res) {
         error: { code: 'INVALID_STATUS', message: 'This Tournament Has Already Finished' }
       });
     }
-
-    const currentDay = Number(tournament.current_day) || 1;
-    const totalDays = Number(tournament.total_days) || null;
 
     // Optional subset. Anything that is not a non-empty string is dropped
     // rather than sent to PostgREST as a malformed uuid filter.
@@ -444,6 +514,30 @@ export default async function handler(req, res) {
       req
     });
 
+    // Compute chips-in-play audit across all tournament entries vs bagged/live stacks
+    let chipAudit = null;
+    try {
+      const { rows: allAuditEntries } = await readAllPages(
+        () => getSupabase()
+          .from('commander_tournament_entries')
+          .select('id, player_name, status, current_chips, rebuy_count, addon_taken, metadata')
+          .eq('tournament_id', tournamentId)
+          .neq('status', 'cancelled'),
+        { maxRows: 50000 }
+      );
+      const countedStacks = (allAuditEntries || []).filter((e) =>
+        LIVE_ENTRY_STATUSES.includes(e.status)
+      );
+      chipAudit = buildChipAudit(
+        tournament,
+        allAuditEntries && allAuditEntries.length > 0 ? allAuditEntries : toBag,
+        countedStacks.length > 0 ? countedStacks : bagged
+      );
+    } catch (auditCalcErr) {
+      console.warn('[bag-and-tag] chip audit computation fallback:', auditCalcErr?.message || auditCalcErr);
+      chipAudit = buildChipAudit(tournament, toBag, bagged);
+    }
+
     return res.status(200).json({
       // A partial bag is NOT a success: some players are still holding seats
       // and the TD has to see which ones failed.
@@ -455,6 +549,7 @@ export default async function handler(req, res) {
         tables_released: tablesReleased,
         total_chips: bagged.reduce((sum, b) => sum + (b.chips || 0), 0),
         bagged,
+        chip_audit: chipAudit,
         print_job_id: job?.id || null,
         players_failed: errors.length,
         write_collisions: countCollisions(errors),

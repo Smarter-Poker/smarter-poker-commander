@@ -55,6 +55,11 @@ import { SatinButton, SatinPanel } from '../shared/Satin';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, apiError } from '../../../lib/commander/apiShape';
 import { formatLastSeen } from '../../../lib/commander/floorAttention';
+import {
+  normalizeShotClockConfig,
+  computeTableBreakingOrder,
+  formatTournamentCurrency,
+} from '../../../lib/commander/tournamentAnalytics';
 
 export function extractDeviceTelemetry(device) {
   const tel = device?.telemetry && typeof device.telemetry === 'object' ? device.telemetry : {};
@@ -765,6 +770,74 @@ export function FullscreenTableChrome({
   }, []);
 
   const fullscreenTableNum = fullscreenTable ? (fullscreenTable.table_number || fullscreenTable.number) : null;
+  const shotClockCfg = useMemo(
+    () => normalizeShotClockConfig(fullscreenTable?._tournamentData || {}),
+    [fullscreenTable?._tournamentData]
+  );
+  const [seatTimeBanks, setSeatTimeBanks] = useState({});
+  const [selectedTimeBankSeat, setSelectedTimeBankSeat] = useState(null);
+
+  useEffect(() => {
+    setSeatTimeBanks({});
+    setSelectedTimeBankSeat(null);
+  }, [fullscreenTableNum, fullscreenTable?.tournament_id, shotClockCfg.time_bank_chips]);
+
+  const fullscreenSeats = useMemo(() => {
+    if (!fullscreenTable) return [];
+    const tNum = Number(fullscreenTable.table_number || fullscreenTable.number);
+    const direct = asArray(fullscreenTable.players).length > 0
+      ? asArray(fullscreenTable.players)
+      : asArray(fullscreenTable.seats);
+    if (direct.length > 0) return direct;
+    const tbls = asArray(fullscreenTable._tournamentData?.tables);
+    const match = tbls.find((t) => Number(t.table_number ?? t.number) === tNum);
+    return asArray(match?.players);
+  }, [fullscreenTable]);
+
+  const isNextToBreak = useMemo(() => {
+    if (!fullscreenTable || !isTournamentTable(fullscreenTable)) return false;
+    const tNum = Number(fullscreenTable.table_number || fullscreenTable.number);
+    const td = fullscreenTable._tournamentData;
+    if (fullscreenTable.is_next_to_break === true) return true;
+    if (Number(td?.next_to_break_table) === tNum) return true;
+    const bOrder = asArray(td?.breaking_order || td?.alerts?.breaking_order || td?.clock?.breaking_order);
+    if (bOrder.length > 0) {
+      const first = bOrder[0];
+      const firstNum = typeof first === 'object' ? Number(first?.table_number ?? first?.number) : Number(first);
+      if (firstNum === tNum) return true;
+    }
+    const tbls = asArray(td?.tables);
+    if (tbls.length > 1) {
+      const order = computeTableBreakingOrder(tbls);
+      if (order[0]?.table_number === tNum) return true;
+    }
+    return false;
+  }, [fullscreenTable, isTournamentTable]);
+
+  const getSeatTimeBanksLeft = useCallback((seatNum) => {
+    const key = String(seatNum);
+    if (Object.prototype.hasOwnProperty.call(seatTimeBanks, key)) {
+      return seatTimeBanks[key];
+    }
+    return shotClockCfg.time_bank_chips;
+  }, [seatTimeBanks, shotClockCfg.time_bank_chips]);
+
+  const spendSeatTimeBank = useCallback((seatNum) => {
+    const key = String(seatNum);
+    const current = Object.prototype.hasOwnProperty.call(seatTimeBanks, key)
+      ? seatTimeBanks[key]
+      : shotClockCfg.time_bank_chips;
+    if (current <= 0) return;
+    haptic?.();
+    clearShotClockResetTimeout();
+    shotClockVoiceFired.current = false;
+    const addSecs = shotClockCfg.time_bank_seconds || 30;
+    setSeatTimeBanks((prev) => ({ ...prev, [key]: Math.max(0, current - 1) }));
+    setSelectedTimeBankSeat(seatNum);
+    setShotClockSeconds((prev) => (prev === null ? (shotClockCfg.seconds + addSecs) : (prev + addSecs)));
+    setToast?.({ type: 'success', text: `Seat ${seatNum} Used +${addSecs}s Time Bank (${current - 1} Left)` });
+  }, [seatTimeBanks, shotClockCfg, haptic, clearShotClockResetTimeout, shotClockVoiceFired, setShotClockSeconds, setToast]);
+
   useEffect(() => () => {
     clearShotClockResetTimeout();
   }, [fullscreenTableNum, clearShotClockResetTimeout]);
@@ -776,12 +849,32 @@ export function FullscreenTableChrome({
   const pickedUp = ['acknowledged', 'en_route'].includes(callFloorStatus);
   const clockActive = callClockSeconds !== null;
   const clockDanger = clockActive && callClockSeconds <= 10;
+  const tournamentCurrency = fullscreenTable._tournamentData?.settings?.currency || 'USD';
+  const defaultBountyAmt = Number(fullscreenTable._tournamentData?.bounty_amount || 0);
+  const isBountyMode = defaultBountyAmt > 0
+    || ['bounty', 'pko', 'progressive_knockout'].includes(String(fullscreenTable._tournamentData?.tournament_type || '').toLowerCase());
 
   return (
     <div data-dark-surface="true" className="tt-fullscreen" style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#1a1f22', display: 'flex', flexDirection: 'column', animation: 'fullscreenIn 0.2s ease-out', overscrollBehavior: 'none', touchAction: 'manipulation', overflow: 'hidden', height: '100vh', width: '100vw' }}>
       <header className="tt-header"><strong>Table {String(n).padStart(2, '0')}</strong>
         <span>{isTournamentTable(fullscreenTable) ? fullscreenTable._tournamentData?.name || fullscreenTable.tournament?.name || 'Tournament' : fullscreenTable.stakes || 'Cash Game'}</span>
       </header>
+      {isNextToBreak && (
+        <div
+          data-testid="fullscreen-next-to-break-badge"
+          style={{
+            position: 'absolute', top: 52, left: 12, zIndex: 70,
+            display: 'inline-flex', alignItems: 'center', gap: 6,
+            padding: '6px 12px', borderRadius: 999,
+            background: 'rgba(239, 68, 68, 0.22)', border: '1.5px solid #EF4444',
+            color: '#F2F7FF', fontSize: 12, fontWeight: 800, letterSpacing: '0.04em',
+            textTransform: 'uppercase',
+          }}
+        >
+          <AlertTriangle size={14} color="#EF4444" aria-hidden="true" />
+          Next To Break
+        </div>
+      )}
       {!lockedTable && (
         <div style={{ position: 'absolute', top: 8, right: 8, zIndex: 70, display: 'flex', alignItems: 'center', gap: 10 }}>
           <SatinButton
@@ -962,9 +1055,9 @@ export function FullscreenTableChrome({
           </div>
         </div>
 
-        {/* Shot Clock Button */}
-        {isTournamentTable(fullscreenTable) && fullscreenTable._tournamentData?.settings?.shot_clock_enabled && (() => {
-          const scDuration = fullscreenTable._tournamentData.settings.shot_clock_seconds || 30;
+        {/* Shot Clock Button (Table-Tablet Live Action Clock via normalizeShotClockConfig) */}
+        {isTournamentTable(fullscreenTable) && shotClockCfg.enabled && (() => {
+          const scDuration = shotClockCfg.seconds || 30;
           const scActive = shotClockSeconds !== null;
           return (
             <SatinButton
@@ -1010,12 +1103,12 @@ export function FullscreenTableChrome({
               }}
               style={{
                 position: 'fixed', top: 6, left: '50%', transform: 'translateX(-50%)',
-                zIndex: 60, minWidth: 72, minHeight: 48,
+                zIndex: 60, minWidth: 86, minHeight: 48,
               }}
             >
               <Timer size={18} aria-hidden="true" />
               <span style={{ fontSize: 14, fontWeight: 800 }}>
-                {scActive ? shotClockSeconds : scDuration}
+                {scActive ? `${shotClockSeconds}s` : `${scDuration}s Shot Clock`}
               </span>
             </SatinButton>
           );
@@ -1097,16 +1190,23 @@ export function FullscreenTableChrome({
         );
       })()}
 
-      {/* Shot Clock Overlay */}
+      {/* Shot Clock Overlay (Table-Tablet Only, With Per-Seat Time-Bank Chips & PKO Bounty Values) */}
       {shotClockSeconds !== null && (() => {
         const secs = shotClockSeconds;
-        const scDuration = fullscreenTable?._tournamentData?.settings?.shot_clock_seconds || 30;
+        const scDuration = shotClockCfg.seconds || 30;
+        const tbSeconds = shotClockCfg.time_bank_seconds || 30;
         const isUrgent = secs <= 5;
         const isExpired = secs <= 0;
-        const pct = Math.max(0, secs / scDuration);
-        const radius = 110;
+        const pct = Math.max(0, Math.min(1, secs / Math.max(scDuration, secs || 1)));
+        const radius = 104;
         const circumference = 2 * Math.PI * radius;
         const dashOffset = circumference * (1 - pct);
+        const maxSeatsCount = Number(fullscreenTable?.max_seats || fullscreenTable?._tournamentData?.settings?.table_max || 9);
+        const seatEntries = fullscreenSeats.length > 0
+          ? fullscreenSeats
+            .filter((s) => s && Number(s.seat_number) > 0 && s.status !== 'eliminated')
+            .sort((a, b) => Number(a.seat_number) - Number(b.seat_number))
+          : Array.from({ length: maxSeatsCount }, (_, idx) => ({ seat_number: idx + 1, player_name: `Seat ${idx + 1}` }));
 
         if (shotClockCollapsed) {
           return (
@@ -1114,16 +1214,16 @@ export function FullscreenTableChrome({
               onClick={() => { haptic('light'); setShotClockCollapsed(false); }}
               style={{
                 position: 'fixed', top: 6, left: '50%', transform: 'translateX(-50%)',
-                zIndex: 9999, width: 80, height: 50,
-                background: isUrgent ? 'rgba(239,68,68,0.95)' : 'rgba(10,20,40,0.92)',
+                zIndex: 9999, width: 88, height: 50,
+                background: isUrgent ? 'rgba(239,68,68,0.95)' : 'rgba(10,24,41,0.94)',
                 borderRadius: 14, display: 'flex', alignItems: 'center', justifyContent: 'center',
                 cursor: 'pointer', border: `2px solid ${isUrgent ? '#EF4444' : '#1054AE'}`,
                 boxShadow: '0 4px 20px rgba(0,0,0,0.5)',
                 animation: isUrgent ? 'pulse 0.5s infinite alternate' : 'none',
               }}
             >
-              <span style={{ fontSize: 26, fontWeight: 900, color: '#fff', fontVariantNumeric: 'tabular-nums' }}>{secs}</span>
-              <span style={{ fontSize: 10, fontWeight: 600, color: 'rgba(255,255,255,0.5)', marginLeft: 2 }}>s</span>
+              <span style={{ fontSize: 26, fontWeight: 900, color: '#FFFFFF', fontVariantNumeric: 'tabular-nums' }}>{secs}</span>
+              <span style={{ fontSize: 11, fontWeight: 700, color: '#A9BDD1', marginLeft: 2 }}>s</span>
             </div>
           );
         }
@@ -1131,19 +1231,19 @@ export function FullscreenTableChrome({
         return (
           <div style={{
             position: 'absolute', inset: 0, zIndex: 9999,
-            background: isExpired ? 'rgba(239,68,68,0.92)' : isUrgent ? 'rgba(30,10,10,0.95)' : 'rgba(10,20,40,0.95)',
+            background: isExpired ? 'rgba(239,68,68,0.94)' : isUrgent ? 'rgba(30,10,10,0.96)' : 'rgba(10,24,41,0.96)',
             display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-            transition: 'background 0.5s',
+            padding: 16, overflowY: 'auto', transition: 'background 0.5s',
             animation: isUrgent && !isExpired ? 'pulse 0.5s infinite alternate' : 'none',
           }}>
-            <div style={{ fontSize: 20, fontWeight: 800, color: '#FFFFFF', letterSpacing: 3, textTransform: 'uppercase', marginBottom: 20, opacity: 0.9 }}>
-              {isExpired ? "TIME'S UP" : 'SHOT CLOCK'}
+            <div style={{ fontSize: 18, fontWeight: 800, color: '#FFFFFF', letterSpacing: 3, textTransform: 'uppercase', marginBottom: 14, opacity: 0.92 }}>
+              {isExpired ? "TIME'S UP" : `TABLE ${n} SHOT CLOCK`}
             </div>
-            <div style={{ position: 'relative', width: 260, height: 260, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <svg width="260" height="260" style={{ position: 'absolute', transform: 'rotate(-90deg)' }}>
-                <circle cx="130" cy="130" r={radius} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="8" />
+            <div style={{ position: 'relative', width: 236, height: 236, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <svg width="236" height="236" style={{ position: 'absolute', transform: 'rotate(-90deg)' }}>
+                <circle cx="118" cy="118" r={radius} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="8" />
                 <circle
-                  cx="130" cy="130" r={radius} fill="none"
+                  cx="118" cy="118" r={radius} fill="none"
                   stroke={isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#1054AE'}
                   strokeWidth="8" strokeLinecap="round"
                   strokeDasharray={circumference} strokeDashoffset={dashOffset}
@@ -1152,15 +1252,15 @@ export function FullscreenTableChrome({
               </svg>
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
                 <span style={{
-                  fontSize: isExpired ? 64 : 88, fontWeight: 900, fontVariantNumeric: 'tabular-nums',
+                  fontSize: isExpired ? 58 : 82, fontWeight: 900, fontVariantNumeric: 'tabular-nums',
                   color: isExpired ? '#FFFFFF' : isUrgent ? '#EF4444' : '#FFFFFF',
                   textShadow: isUrgent ? '0 0 40px rgba(239,68,68,0.6)' : '0 0 20px rgba(16, 84, 174,0.3)',
                   lineHeight: 1, transition: 'color 0.5s',
                 }}>{secs}</span>
-                <span style={{ fontSize: 16, fontWeight: 600, color: 'rgba(255,255,255,0.5)', marginTop: 4, letterSpacing: 2 }}>SECONDS</span>
+                <span style={{ fontSize: 14, fontWeight: 700, color: '#9FB3C8', marginTop: 4, letterSpacing: 2 }}>SECONDS</span>
               </div>
             </div>
-            <div style={{ marginTop: 28, display: 'flex', gap: 16, alignItems: 'center' }}>
+            <div style={{ marginTop: 18, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
               <SatinButton variant="secondary" size="md" style={{ minHeight: 44 }} onClick={(e) => { e.stopPropagation(); haptic('light'); setShotClockCollapsed(true); }}>
                 Minimize
               </SatinButton>
@@ -1175,7 +1275,7 @@ export function FullscreenTableChrome({
                   setShotClockSeconds(scDuration);
                 }}
               >
-                Reset
+                Reset ({scDuration}s)
               </SatinButton>
               <SatinButton
                 variant="danger"
@@ -1192,6 +1292,68 @@ export function FullscreenTableChrome({
                 Stop
               </SatinButton>
             </div>
+
+            {/* Per-Seat Time-Bank Chips (+30s) & Live PKO Bounty Values */}
+            {shotClockCfg.time_bank_chips > 0 && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  marginTop: 18, width: '100%', maxWidth: 680,
+                  background: '#0D192E', border: '1px solid #445E77', borderRadius: 14, padding: 12,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 12, fontWeight: 800, color: '#F2F7FF', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+                    Per-Seat Time Bank (+{tbSeconds}s Per Chip)
+                  </span>
+                  <span style={{ fontSize: 11, color: '#9FB3C8', fontWeight: 600 }}>
+                    Tap A Seat To Spend 1 Time-Bank Chip
+                  </span>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(126px, 1fr))', gap: 8 }}>
+                  {seatEntries.map((entry) => {
+                    const seatNum = Number(entry.seat_number);
+                    const remaining = getSeatTimeBanksLeft(seatNum);
+                    const liveBounty = Number(entry.bounty_value || 0) || (isBountyMode ? defaultBountyAmt : 0);
+                    const isActiveSeat = selectedTimeBankSeat === seatNum;
+                    return (
+                      <SatinButton
+                        key={seatNum}
+                        variant={isActiveSeat ? 'primary' : 'secondary'}
+                        size="sm"
+                        disabled={remaining <= 0}
+                        onClick={() => spendSeatTimeBank(seatNum)}
+                        style={{
+                          minHeight: 54,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'flex-start',
+                          justifyContent: 'center',
+                          padding: '6px 10px',
+                          gap: 2,
+                          opacity: remaining <= 0 ? 0.45 : 1,
+                        }}
+                      >
+                        <div style={{ display: 'flex', width: '100%', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
+                          <span style={{ fontSize: 12, fontWeight: 800, color: '#FFFFFF' }}>S{seatNum}</span>
+                          <span style={{ fontSize: 11, fontWeight: 800, color: remaining > 0 ? '#F2F7FF' : '#EF4444' }}>
+                            +{tbSeconds}s ({remaining}×)
+                          </span>
+                        </div>
+                        <span style={{ fontSize: 11, color: '#A9BDD1', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {entry.player_name || `Seat ${seatNum}`}
+                        </span>
+                        {liveBounty > 0 && (
+                          <span style={{ fontSize: 10, fontWeight: 700, color: '#F2F7FF' }}>
+                            Bounty {formatTournamentCurrency(liveBounty, tournamentCurrency)}
+                          </span>
+                        )}
+                      </SatinButton>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         );
       })()}
@@ -1428,6 +1590,25 @@ export default function TabletFleetPanels({
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>Table {tNum}</span>
+                    {table.is_next_to_break === true && (
+                      <span
+                        data-testid={`next-to-break-badge-${tNum}`}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          padding: '2px 8px',
+                          borderRadius: 999,
+                          fontSize: 11,
+                          fontWeight: 800,
+                          background: 'rgba(239,68,68,0.2)',
+                          border: '1px solid #EF4444',
+                          color: '#F2F7FF',
+                        }}
+                      >
+                        Next To Break
+                      </span>
+                    )}
                     {devices.length > 0 && (
                       <span
                         style={{

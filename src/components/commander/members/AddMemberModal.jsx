@@ -62,6 +62,7 @@ import {
   normalizeIdSecurityConfig,
   computeAgeYears,
   isIsoDateInPast,
+  normalizeIdNumberToken,
 } from '../../../lib/commander/idSecurityConfig';
 import { playToneSequence } from '../../../lib/commander/soundEngine';
 import { qrImageUrl } from '../../../lib/commander/qrSymbol';
@@ -91,7 +92,20 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PIN_ENTRY_RE = /^\d{4,6}$/;
 const PORTRAIT_QUALITY_REGION = Object.freeze({ xRatio: 0.03, yRatio: 0.16, wRatio: 0.30, hRatio: 0.66 });
 const ID_UPLOAD_RETRY_DELAYS_MS = Object.freeze([1500, 4000]);
+const MIN_WAIVER_STROKE_PX = 24;
 const DEFAULT_WAIVER_SUMMARY = 'By Signing Below, The Member Confirms They Meet The Club Minimum Age Requirement, Agrees To Follow All Posted House Rules And Floor Rulings, And Consents To Private Club ID Verification For Membership Compliance.';
+
+function isDuplicateMemberExpiredOrInactive(existing) {
+  if (!existing || typeof existing !== 'object') return false;
+  const status = String(existing.membership_status || '').trim().toLowerCase();
+  if (status && status !== 'active') return true;
+  if (existing.membership_active === false) return true;
+  if (existing.membership_expires) {
+    const expMs = Date.parse(existing.membership_expires);
+    if (Number.isFinite(expMs) && expMs < Date.now()) return true;
+  }
+  return false;
+}
 
 function playFrontCaptureChime() {
   try {
@@ -410,6 +424,7 @@ export default function AddMemberModal({
   const [expiredIdOverridePin, setExpiredIdOverridePin] = useState('');
   const [preCheckState, setPreCheckState] = useState({
     loading: false,
+    resolvedKey: '',
     excluded: false,
     exclusionReason: '',
     duplicateMember: null,
@@ -420,6 +435,7 @@ export default function AddMemberModal({
   // Step 2: Lobby Pre-Fill Code lookup
   const [prefillCode, setPrefillCode] = useState('');
   const [prefillLoading, setPrefillLoading] = useState(false);
+  const prefillLoadingRef = useRef(false);
   const [prefillFeedback, setPrefillFeedback] = useState(null);
 
   // Step 3: Digital Club Rules & Membership Waiver Signature Pad (RAM-only)
@@ -428,6 +444,9 @@ export default function AddMemberModal({
   const [waiverCapturedInMemory, setWaiverCapturedInMemory] = useState(false);
   const waiverCanvasRef = useRef(null);
   const waiverDrawingRef = useRef(false);
+  const waiverLastPointRef = useRef(null);
+  const waiverStrokeLengthRef = useRef(0);
+  const waiverDprRef = useRef(1);
 
   // Step 4: Digital Pass Link copy feedback
   const [copiedPassLink, setCopiedPassLink] = useState(false);
@@ -463,6 +482,7 @@ export default function AddMemberModal({
   const [printError, setPrintError] = useState('');
   const [retryingIdUpload, setRetryingIdUpload] = useState(false);
   const [idUploadRetrySuccess, setIdUploadRetrySuccess] = useState(false);
+  const [idUploadRetrySuccessText, setIdUploadRetrySuccessText] = useState('ID Images Saved To Club Database.');
 
   const stepRef = useRef(step);
   stepRef.current = step;
@@ -493,13 +513,37 @@ export default function AddMemberModal({
   const phoneReady = isCompletePhone(form.phone);
   const emailSuggestion = useMemo(() => suggestEmailCorrection(form.email), [form.email]);
 
+  // Step 1 debounced (350ms) Instant Pre-Check key (hoisted so step1Ready gates in-flight/debounce window)
+  const preCheckTriggerKey = useMemo(() => {
+    const idNum = normalizeIdNumberToken(form.id_number);
+    const fn = form.first_name.trim();
+    const ln = form.last_name.trim();
+    const dob = form.date_of_birth.trim();
+    const ready = idNum.length >= 4 || Boolean(fn && ln && dob);
+    if (!ready) return '';
+    return JSON.stringify([idNum, form.id_state, fn, ln, dob]);
+  }, [form.id_number, form.id_state, form.first_name, form.last_name, form.date_of_birth]);
+
+  const debouncedPreCheckKey = useDebounce(preCheckTriggerKey, 350);
+  const preCheckHasCurrentError = Boolean(
+    preCheckState.error
+    && !preCheckState.loading
+    && preCheckTriggerKey === debouncedPreCheckKey
+  );
+  const preCheckPending = Boolean(preCheckTriggerKey) && !preCheckHasCurrentError && (
+    preCheckState.loading
+    || preCheckTriggerKey !== debouncedPreCheckKey
+    || preCheckState.resolvedKey !== preCheckTriggerKey
+  );
+
   // Step 1 hard compliance gates: age gate, expired-ID override, RG block, Front+Back ID capture
   const isPassport = form.id_type === 'passport';
   const minAgeYears = Number(idSecurity.minimum_age) === 18 ? 18 : 21;
   const minAgeYearsRef = useRef(minAgeYears);
   minAgeYearsRef.current = minAgeYears;
   const computedAgeYears = form.date_of_birth ? computeAgeYears(form.date_of_birth) : null;
-  const isUnderMinimumAge = computedAgeYears !== null && computedAgeYears < minAgeYears;
+  const dobReady = computedAgeYears !== null;
+  const isUnderMinimumAge = dobReady && computedAgeYears < minAgeYears;
   const isIdExpired = Boolean(form.id_expiry && isIsoDateInPast(form.id_expiry));
   const expiredOverrideValid = !isIdExpired || PIN_ENTRY_RE.test(expiredIdOverridePin.trim());
   const requireFrontAndBack = idSecurity.require_front_and_back !== false;
@@ -511,13 +555,16 @@ export default function AddMemberModal({
   const hasRequiredIdImages = isPassport
     ? idImagesAttached.front
     : (idImagesAttached.front && idImagesAttached.back);
+  const normalIdCaptureComplete = normalizeIdNumberToken(form.id_number).length >= 4 && hasRequiredIdImages;
   const idCaptureSatisfied = !requireFrontAndBack
-    || (Boolean(form.id_number.trim()) && hasRequiredIdImages)
+    || normalIdCaptureComplete
     || idExceptionValid;
   const step1Ready = Boolean(
     form.first_name.trim() &&
     form.last_name.trim() &&
+    dobReady &&
     idCaptureSatisfied &&
+    !preCheckPending &&
     !preCheckState.excluded &&
     !preCheckState.error &&
     !isUnderMinimumAge &&
@@ -552,6 +599,8 @@ export default function AddMemberModal({
   const clearWaiverSignature = useCallback(() => {
     pendingWaiverSigRef.current = null;
     waiverDrawingRef.current = false;
+    waiverLastPointRef.current = null;
+    waiverStrokeLengthRef.current = 0;
     waiverCanvasDirtyRef.current = false;
     setWaiverHasInk(false);
     setWaiverCapturedInMemory(false);
@@ -564,15 +613,44 @@ export default function AddMemberModal({
     }
   }, []);
 
-  // M6: Whenever Step 3 mounts its fresh blank canvas, reset local canvas-ink flag
-  // so "Signature Ready In Memory (Clear To Re-Sign)" displays accurately while
-  // allowing new strokes on the canvas to overwrite the previous buffered signature.
+  // M6 + H5: Whenever Step 3 mounts its fresh blank canvas, dynamically size the
+  // backing store to rect * dpr (uniform aspect ratio, crisp Retina strokes) and
+  // reset local stroke tracking so "Signature Ready In Memory (Clear To Re-Sign)"
+  // displays accurately while requiring >= 24px of drawn stroke for a new signature.
   useEffect(() => {
-    if (step === 3) {
-      waiverCanvasDirtyRef.current = false;
-      setWaiverHasInk(false);
-    }
-  }, [step]);
+    if (step !== 3) return undefined;
+    waiverCanvasDirtyRef.current = false;
+    waiverDrawingRef.current = false;
+    waiverLastPointRef.current = null;
+    waiverStrokeLengthRef.current = 0;
+    setWaiverHasInk(false);
+    if (!requireWaiver) return undefined;
+
+    const syncCanvasSize = () => {
+      const canvas = waiverCanvasRef.current;
+      if (!canvas || waiverCanvasDirtyRef.current) return;
+      const rect = canvas.getBoundingClientRect();
+      const cssW = Math.max(1, rect.width || 480);
+      const cssH = Math.max(1, rect.height || 112);
+      const dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
+      waiverDprRef.current = dpr;
+      const targetW = Math.max(1, Math.round(cssW * dpr));
+      const targetH = Math.max(1, Math.round(cssH * dpr));
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+    };
+    syncCanvasSize();
+    const rafId = typeof requestAnimationFrame === 'function'
+      ? requestAnimationFrame(syncCanvasSize)
+      : null;
+    return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+    };
+  }, [step, requireWaiver]);
 
   const clearPendingIdImages = useCallback(() => {
     pendingIdImagesRef.current = null;
@@ -666,24 +744,13 @@ export default function AddMemberModal({
   }, [isOpen, venueId, loadMembershipPlans]);
 
   // Step 1 debounced (350ms) Instant Pre-Check: RG exclusion block + returning/expired member shortcut
-  const preCheckTriggerKey = useMemo(() => {
-    const idNum = form.id_number.trim();
-    const fn = form.first_name.trim();
-    const ln = form.last_name.trim();
-    const dob = form.date_of_birth.trim();
-    const ready = idNum.length >= 4 || Boolean(fn && ln && dob);
-    if (!ready) return '';
-    return JSON.stringify([idNum, form.id_state, fn, ln, dob]);
-  }, [form.id_number, form.id_state, form.first_name, form.last_name, form.date_of_birth]);
-
-  const debouncedPreCheckKey = useDebounce(preCheckTriggerKey, 350);
-
   useEffect(() => {
     if (!isOpen || !venueId || step !== 1) return undefined;
     if (!debouncedPreCheckKey) {
       preCheckSeqRef.current += 1;
       setPreCheckState({
         loading: false,
+        resolvedKey: '',
         excluded: false,
         exclusionReason: '',
         duplicateMember: null,
@@ -717,6 +784,7 @@ export default function AddMemberModal({
         if (!res.ok || !json?.success) {
           setPreCheckState({
             loading: false,
+            resolvedKey: '',
             excluded: false,
             exclusionReason: '',
             duplicateMember: null,
@@ -733,6 +801,7 @@ export default function AddMemberModal({
         }
         setPreCheckState({
           loading: false,
+          resolvedKey: debouncedPreCheckKey,
           excluded: Boolean(d.excluded),
           exclusionReason: typeof d.exclusion_reason === 'string' ? d.exclusion_reason : '',
           duplicateMember: isPlainObject(d.duplicate_member) ? d.duplicate_member : null,
@@ -744,6 +813,7 @@ export default function AddMemberModal({
         setPreCheckState((prev) => ({
           ...prev,
           loading: false,
+          resolvedKey: '',
           error: 'Could Not Reach Member Pre-Check',
         }));
       });
@@ -938,7 +1008,7 @@ export default function AddMemberModal({
     if (authoritativeBarcode && fields && Object.keys(fields).length > 0) {
       backBarcodeFieldsRef.current = fields;
     }
-    const isPassportResult = fields?.id_type === 'passport' || meta?.source === 'mrz' || formRef.current?.id_type === 'passport';
+    const isPassportResult = fields?.id_type === 'passport' || (meta?.source === 'mrz' && fields?.id_type !== 'id_card' && formRef.current?.id_type === 'passport');
     if (!isPassportResult && frontOcrFieldsRef.current && backBarcodeFieldsRef.current) {
       setCrossCheckResult(compareFrontAndBackId(frontOcrFieldsRef.current, backBarcodeFieldsRef.current));
     }
@@ -1078,12 +1148,14 @@ export default function AddMemberModal({
     setExpiredIdOverridePin('');
     setPreCheckState({
       loading: false,
+      resolvedKey: '',
       excluded: false,
       exclusionReason: '',
       duplicateMember: null,
       error: '',
     });
     setPrefillCode('');
+    prefillLoadingRef.current = false;
     setPrefillLoading(false);
     setPrefillFeedback(null);
     setWaiverAccepted(false);
@@ -1108,6 +1180,7 @@ export default function AddMemberModal({
     setPrintError('');
     setRetryingIdUpload(false);
     setIdUploadRetrySuccess(false);
+    setIdUploadRetrySuccessText('ID Images Saved To Club Database.');
     setError('');
   }, [stopCamera, clearPendingIdImages, clearWaiverSignature]);
 
@@ -1137,8 +1210,9 @@ export default function AddMemberModal({
         initialIdData.idImages || null,
         {
           portraitPhotoUrl: initialIdData.portraitPhotoUrl || null,
+          portraitQuality: initialIdData.portraitQuality || null,
           flatbedSide: initialIdData.flatbedSide || null,
-          isBarcode: initialIdData.flatbedSide === 'back',
+          isBarcode: initialIdData.flatbedSide === 'back' || initialIdData.meta?.source === 'mrz',
         },
       );
     }
@@ -1266,8 +1340,15 @@ export default function AddMemberModal({
         return;
       }
 
-      // Guard against accidentally scanning the exact same side twice without flipping the card
-      const detectedSide = decoded.detectedSide || ((decoded.via === 'face' || decoded.mode === 'face') ? 'front' : 'back');
+      // Guard against accidentally scanning the exact same side twice without flipping the card.
+      // TD1 Passport Cards (`id_card`) carry their 3-line MRZ on the BACK side and portrait on the FRONT.
+      const isBackMrzIdCard = Boolean(
+        (decoded.detectedSide === 'back' && decoded.mode === 'mrz')
+        || (decoded.fields?.id_type === 'id_card' && (decoded.mode === 'mrz' || decoded.meta?.source === 'mrz'))
+      );
+      const detectedSide = isBackMrzIdCard
+        ? 'back'
+        : (decoded.detectedSide || ((decoded.via === 'face' || decoded.mode === 'face') ? 'front' : 'back'));
       if (flatbedSidesScannedRef.current.front && !flatbedSidesScannedRef.current.back && detectedSide === 'front') {
         setIdNotice({
           tone: 'warn',
@@ -1283,8 +1364,9 @@ export default function AddMemberModal({
         return;
       }
 
-      const isFace = detectedSide === 'front' || detectedSide === 'passport' || decoded.via === 'face' || decoded.mode === 'face';
+      const isFace = !isBackMrzIdCard && (detectedSide === 'front' || detectedSide === 'passport' || decoded.via === 'face' || decoded.mode === 'face');
       const sideKey = isFace ? 'front' : 'back';
+      const isAuthoritativeScan = !isFace || decoded.mode === 'mrz' || decoded.meta?.source === 'mrz';
       let flatbedImages = null;
       let portraitPhotoUrl = null;
       let flatbedPortraitQuality = null;
@@ -1306,7 +1388,7 @@ export default function AddMemberModal({
             }
             if (isFace) {
               portraitPhotoUrl = encodeIdPortraitPhoto(frontCanvas);
-              flatbedPortraitQuality = assessPortraitImageQuality(frontCanvas, PORTRAIT_QUALITY_REGION);
+              flatbedPortraitQuality = decoded.portraitQuality || assessPortraitImageQuality(frontCanvas, PORTRAIT_QUALITY_REGION);
             }
           } finally {
             rendered.dispose();
@@ -1319,7 +1401,7 @@ export default function AddMemberModal({
         portraitPhotoUrl,
         portraitQuality: flatbedPortraitQuality,
         flatbedSide: sideKey,
-        isBarcode: !isFace,
+        isBarcode: isAuthoritativeScan,
       });
     } finally {
       flatbedDecodingRef.current = false;
@@ -1419,7 +1501,8 @@ export default function AddMemberModal({
 
   const handleApplyPrefillCode = useCallback(async () => {
     const clean = prefillCode.trim();
-    if (!clean || !venueId || prefillLoading) return;
+    if (!clean || !venueId || prefillLoadingRef.current) return;
+    prefillLoadingRef.current = true;
     setPrefillLoading(true);
     setPrefillFeedback(null);
     try {
@@ -1429,6 +1512,7 @@ export default function AddMemberModal({
         body: JSON.stringify({ venue_id: venueId, code: clean }),
       });
       const json = await res.json().catch(() => null);
+      if (!mountedRef.current) return;
       if (!res.ok || !json?.success) {
         setPrefillFeedback({
           tone: 'error',
@@ -1447,19 +1531,26 @@ export default function AddMemberModal({
       setPrefillCode('');
       setPrefillFeedback({ tone: 'ok', text: 'Pre-Fill Contact Details Applied' });
     } catch {
-      setPrefillFeedback({ tone: 'error', text: 'Could Not Reach Pre-Fill Lookup' });
+      if (mountedRef.current) {
+        setPrefillFeedback({ tone: 'error', text: 'Could Not Reach Pre-Fill Lookup' });
+      }
     } finally {
-      setPrefillLoading(false);
+      prefillLoadingRef.current = false;
+      if (mountedRef.current) setPrefillLoading(false);
     }
-  }, [prefillCode, venueId, prefillLoading]);
+  }, [prefillCode, venueId]);
 
   const getCanvasPoint = (e, canvas) => {
     const rect = canvas.getBoundingClientRect();
-    const scaleX = rect.width > 0 ? canvas.width / rect.width : 1;
-    const scaleY = rect.height > 0 ? canvas.height / rect.height : 1;
+    const cssX = e.clientX - rect.left;
+    const cssY = e.clientY - rect.top;
+    const scaleX = rect.width > 0 ? canvas.width / rect.width : waiverDprRef.current;
+    const scaleY = rect.height > 0 ? canvas.height / rect.height : waiverDprRef.current;
     return {
-      x: (e.clientX - rect.left) * scaleX,
-      y: (e.clientY - rect.top) * scaleY,
+      cssX,
+      cssY,
+      x: cssX * scaleX,
+      y: cssY * scaleY,
     };
   };
 
@@ -1468,20 +1559,22 @@ export default function AddMemberModal({
     if (!canvas) return;
     e.preventDefault();
     try { e.currentTarget.setPointerCapture?.(e.pointerId); } catch { /* ignore */ }
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
     const pt = getCanvasPoint(e, canvas);
-    ctx.strokeStyle = '#040D18';
-    ctx.lineWidth = 2.5;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    ctx.moveTo(pt.x, pt.y);
-    ctx.lineTo(pt.x + 0.1, pt.y + 0.1);
-    ctx.stroke();
+    waiverLastPointRef.current = pt;
     waiverDrawingRef.current = true;
     waiverCanvasDirtyRef.current = true;
-    setWaiverHasInk(true);
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const strokeScale = waiverDprRef.current || 1;
+      ctx.strokeStyle = '#040D18';
+      ctx.lineWidth = 2.5 * strokeScale;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pt.x, pt.y);
+      ctx.lineTo(pt.x + 0.1, pt.y + 0.1);
+      ctx.stroke();
+    }
     setError('');
   };
 
@@ -1493,13 +1586,35 @@ export default function AddMemberModal({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const pt = getCanvasPoint(e, canvas);
-    ctx.lineTo(pt.x, pt.y);
-    ctx.stroke();
+    const last = waiverLastPointRef.current || pt;
+    const dist = Math.hypot(pt.cssX - last.cssX, pt.cssY - last.cssY);
+    if (dist > 0) {
+      const strokeScale = waiverDprRef.current || 1;
+      ctx.strokeStyle = '#040D18';
+      ctx.lineWidth = 2.5 * strokeScale;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(last.x, last.y);
+      ctx.lineTo(pt.x, pt.y);
+      ctx.stroke();
+      waiverStrokeLengthRef.current += dist;
+      if (waiverStrokeLengthRef.current >= MIN_WAIVER_STROKE_PX) {
+        setWaiverHasInk(true);
+      }
+    }
+    waiverLastPointRef.current = pt;
   };
 
-  const handleWaiverPointerEnd = () => {
+  const handleWaiverPointerEnd = (e) => {
     if (!waiverDrawingRef.current) return;
     waiverDrawingRef.current = false;
+    waiverLastPointRef.current = null;
+    try {
+      if (e?.pointerId !== undefined) {
+        e.currentTarget?.releasePointerCapture?.(e.pointerId);
+      }
+    } catch { /* ignore */ }
   };
 
   const validateStep = (s) => {
@@ -1508,12 +1623,20 @@ export default function AddMemberModal({
         setError('First And Last Name Are Required');
         return false;
       }
+      if (!dobReady) {
+        setError('Valid Date Of Birth Is Required');
+        return false;
+      }
       if (preCheckState.excluded) {
         setError('Player Is Banned Or Self-Excluded - Cannot Enroll');
         return false;
       }
-      if (preCheckState.error) {
+      if (preCheckState.error && !preCheckPending) {
         setError('Member Pre-Check Could Not Be Completed. Retry Before Continuing.');
+        return false;
+      }
+      if (preCheckPending) {
+        setError('Checking Member Eligibility...');
         return false;
       }
       if (isUnderMinimumAge) {
@@ -1558,7 +1681,7 @@ export default function AddMemberModal({
           setError('Member Must Agree To Club Rules & Membership Terms Before Continuing');
           return false;
         }
-        if (waiverCanvasDirtyRef.current || !pendingWaiverSigRef.current) {
+        if (waiverHasInk && (waiverCanvasDirtyRef.current || !pendingWaiverSigRef.current)) {
           const encoded = waiverCanvasRef.current
             ? encodeWaiverSignatureCanvas(waiverCanvasRef.current)
             : null;
@@ -1572,6 +1695,9 @@ export default function AddMemberModal({
             waiverCanvasDirtyRef.current = false;
             setWaiverCapturedInMemory(true);
           }
+        } else if (!pendingWaiverSigRef.current) {
+          setError('Member Signature Is Required Before Continuing');
+          return false;
         }
       }
     }
@@ -1586,7 +1712,7 @@ export default function AddMemberModal({
   };
 
   const prevStep = () => {
-    if (step === 3 && waiverCanvasDirtyRef.current && waiverCanvasRef.current) {
+    if (step === 3 && waiverHasInk && waiverCanvasDirtyRef.current && waiverCanvasRef.current) {
       const encoded = encodeWaiverSignatureCanvas(waiverCanvasRef.current);
       if (encoded) {
         pendingWaiverSigRef.current = encoded;
@@ -1778,7 +1904,7 @@ export default function AddMemberModal({
           operation_id: requestId.current,
           send_sms: sendSmsInvite,
           ...(isIdExpired && expiredOverrideValid ? { expired_id_override_pin: expiredIdOverridePin.trim() } : {}),
-          ...(idExceptionValid ? {
+          ...(requireFrontAndBack && !normalIdCaptureComplete && idExceptionValid ? {
             id_exception_reason: idExceptionReason.trim(),
             id_exception_pin: idExceptionPin.trim(),
           } : {}),
@@ -1810,6 +1936,7 @@ export default function AddMemberModal({
         ...(pendingWaiver ? { waiver: pendingWaiver } : {}),
       };
       if ((docsPayload.front || docsPayload.back || docsPayload.waiver) && createdMember.id) {
+        const waiverOnlyDocs = !docsPayload.front && !docsPayload.back && Boolean(docsPayload.waiver);
         const uploadRes = await uploadPendingIdImages(createdMember.id, docsPayload, { autoRetry: true });
         if (uploadRes.ok) {
           createdMember = { ...createdMember, ...uploadRes.mergedMeta };
@@ -1817,7 +1944,9 @@ export default function AddMemberModal({
           // Retain pendingIdImagesRef / pendingWaiverSigRef in RAM so staff can retry upload from the completion screen.
           createdMember = {
             ...createdMember,
-            id_images_upload_warning: `Member Created, But ID Images Could Not Be Saved (${uploadRes.error}).`,
+            id_images_upload_warning: waiverOnlyDocs
+              ? `Member Created, But Waiver Signature Could Not Be Saved (${uploadRes.error}).`
+              : `Member Created, But ID Images Could Not Be Saved (${uploadRes.error}).`,
           };
         }
       }
@@ -1922,6 +2051,7 @@ export default function AddMemberModal({
       ...(pendingWaiver ? { waiver: pendingWaiver } : {}),
     };
     if (!docsPayload.front && !docsPayload.back && !docsPayload.waiver) return;
+    const waiverOnlyDocs = !docsPayload.front && !docsPayload.back && Boolean(docsPayload.waiver);
     setRetryingIdUpload(true);
     setIdUploadRetrySuccess(false);
     try {
@@ -1933,6 +2063,9 @@ export default function AddMemberModal({
           id_images_upload_warning: null,
         };
         setEnrollmentComplete((prev) => (prev ? { ...prev, member: updatedMember } : prev));
+        setIdUploadRetrySuccessText(
+          waiverOnlyDocs ? 'Waiver Signature Saved To Club Database.' : 'ID Images Saved To Club Database.',
+        );
         setIdUploadRetrySuccess(true);
         onMemberSynced?.(updatedMember);
         broadcastChange('members');
@@ -1941,7 +2074,9 @@ export default function AddMemberModal({
           ...prev,
           member: {
             ...prev.member,
-            id_images_upload_warning: `Member Created, But ID Images Could Not Be Saved (${uploadRes.error}).`,
+            id_images_upload_warning: waiverOnlyDocs
+              ? `Member Created, But Waiver Signature Could Not Be Saved (${uploadRes.error}).`
+              : `Member Created, But ID Images Could Not Be Saved (${uploadRes.error}).`,
           },
         } : prev));
       }
@@ -2129,7 +2264,7 @@ export default function AddMemberModal({
       ? 'Front Only'
       : 'Back Only';
 
-  const needBackScan = flatbedSidesScanned.front && !flatbedSidesScanned.back;
+  const needBackScan = !isPassport && flatbedSidesScanned.front && !flatbedSidesScanned.back;
   const needFrontScan = flatbedSidesScanned.back && !flatbedSidesScanned.front;
   const flatbedPrimaryButtonLabel = flatbedState.status === 'scanning'
     ? 'Scanning Flatbed...'
@@ -2142,17 +2277,22 @@ export default function AddMemberModal({
           : 'Scan ID On Flatbed';
 
   const handleHandoffNavigation = useCallback((url) => {
-    const completedMember = enrollmentComplete?.member || null;
+    const wasDirty = dirty;
     resetAndClose();
-    if (completedMember) onSubmit?.(completedMember);
     if (typeof onHandoffNavigate === 'function') {
       onHandoffNavigate(url);
       return;
     }
     if (router && typeof router.push === 'function') {
-      router.push(url).catch(() => {});
+      if (wasDirty) {
+        setTimeout(() => {
+          router.push(url).catch(() => {});
+        }, 0);
+      } else {
+        router.push(url).catch(() => {});
+      }
     }
-  }, [enrollmentComplete, resetAndClose, onSubmit, onHandoffNavigate, router]);
+  }, [dirty, resetAndClose, onHandoffNavigate, router]);
 
   const handleCopyDigitalPassLink = useCallback(async () => {
     const url = enrollmentComplete?.digitalPassUrl;
@@ -2349,26 +2489,31 @@ export default function AddMemberModal({
                     <AlertCircle className="w-4 h-4 flex-shrink-0" />
                     <span>{enrollmentComplete.member.id_images_upload_warning}</span>
                   </div>
-                  {(idImagesAttached.front || idImagesAttached.back || waiverCapturedInMemory) && (
-                    <SatinButton
-                      variant="secondary"
-                      size="sm"
-                      disabled={retryingIdUpload}
-                      onClick={handleRetryIdImagesUpload}
-                      data-testid="retry-id-image-upload-button"
-                      className="w-full min-h-[40px] justify-center text-xs"
-                    >
-                      {retryingIdUpload ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                      {retryingIdUpload ? 'Retrying ID Image Upload...' : 'Retry ID Image Upload'}
-                    </SatinButton>
-                  )}
+                  {(idImagesAttached.front || idImagesAttached.back || waiverCapturedInMemory) && (() => {
+                    const pendingWaiverOnly = !idImagesAttached.front && !idImagesAttached.back && waiverCapturedInMemory;
+                    return (
+                      <SatinButton
+                        variant="secondary"
+                        size="sm"
+                        disabled={retryingIdUpload}
+                        onClick={handleRetryIdImagesUpload}
+                        data-testid="retry-id-image-upload-button"
+                        className="w-full min-h-[40px] justify-center text-xs"
+                      >
+                        {retryingIdUpload ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                        {retryingIdUpload
+                          ? (pendingWaiverOnly ? 'Retrying Waiver Upload...' : 'Retrying ID Image Upload...')
+                          : (pendingWaiverOnly ? 'Retry Waiver Upload' : 'Retry ID Image Upload')}
+                      </SatinButton>
+                    );
+                  })()}
                 </div>
               )}
 
               {idUploadRetrySuccess && (
                 <div role="status" className="p-2.5 bg-[#0C55C0]/15 border border-[#1054AE]/50 rounded-lg flex items-center gap-2 text-xs text-[#F2F7FF]">
                   <ShieldCheck className="w-4 h-4 flex-shrink-0" />
-                  <span>ID Images Saved To Club Database.</span>
+                  <span>{idUploadRetrySuccessText}</span>
                 </div>
               )}
 
@@ -2451,7 +2596,8 @@ export default function AddMemberModal({
                       data-testid="handoff-buy-time-button"
                       onClick={() => {
                         const memberId = encodeURIComponent(enrollmentComplete.member.id);
-                        handleHandoffNavigation(`/commander/cashier?memberId=${memberId}&action=buy_time`);
+                        const fullName = encodeURIComponent(`${enrollmentComplete.member.first_name || ''} ${enrollmentComplete.member.last_name || ''}`.trim());
+                        handleHandoffNavigation(`/commander/cashier?action=addtime&member=${fullName}&member_id=${memberId}`);
                       }}
                       className="min-h-[44px] justify-center text-xs"
                     >
@@ -2463,7 +2609,8 @@ export default function AddMemberModal({
                       data-testid="handoff-tournament-button"
                       onClick={() => {
                         const memberId = encodeURIComponent(enrollmentComplete.member.id);
-                        handleHandoffNavigation(`/commander/tournaments?memberId=${memberId}`);
+                        const fullName = encodeURIComponent(`${enrollmentComplete.member.first_name || ''} ${enrollmentComplete.member.last_name || ''}`.trim());
+                        handleHandoffNavigation(`/commander/cashier?action=register_tournament&member=${fullName}&member_id=${memberId}`);
                       }}
                       className="min-h-[44px] justify-center text-xs"
                     >
@@ -2917,7 +3064,7 @@ export default function AddMemberModal({
                         )}
                       </div>
 
-                      {requireFrontAndBack && !hasRequiredIdImages && (
+                      {requireFrontAndBack && !normalIdCaptureComplete && (
                         <div>
                           <SatinButton
                             variant="ghost"
@@ -2991,6 +3138,18 @@ export default function AddMemberModal({
                       </div>
                     )}
 
+                    {/* Instant Pre-Check: Checking Member Eligibility Indicator */}
+                    {preCheckPending && (
+                      <div
+                        role="status"
+                        data-testid="precheck-loading-indicator"
+                        className="p-2.5 rounded-lg bg-[#0C55C0]/10 border border-[#1054AE]/40 flex items-center gap-2 text-xs text-[#BDD0E2]"
+                      >
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#F2F7FF] flex-shrink-0" />
+                        <span>Checking Member Eligibility...</span>
+                      </div>
+                    )}
+
                     {/* Instant Pre-Check: Banned / Self-Excluded Block */}
                     {preCheckState.excluded && (
                       <div
@@ -3035,48 +3194,86 @@ export default function AddMemberModal({
                     )}
 
                     {/* Instant Pre-Check: Returning / Expired Existing Member Fast-Path */}
-                    {preCheckState.duplicateMember && !preCheckState.excluded && (
-                      <div
-                        data-testid="precheck-duplicate-member-card"
-                        className="p-3 rounded-lg bg-[#0C55C0]/15 border border-[#1054AE] space-y-2"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="text-xs font-bold text-[#F2F7FF]">
-                              Existing Club Member Found: {preCheckState.duplicateMember.first_name} {preCheckState.duplicateMember.last_name}
-                            </p>
-                            <p className="text-[11px] text-[#BDD0E2] mt-0.5">
-                              {preCheckState.duplicateMember.member_number ? `Member #${preCheckState.duplicateMember.member_number} - ` : ''}
-                              Status: {String(preCheckState.duplicateMember.membership_status || 'Unknown').toUpperCase()}
-                              {preCheckState.duplicateMember.membership_tier ? ` - Tier: ${String(preCheckState.duplicateMember.membership_tier).toUpperCase()}` : ''}
-                              {preCheckState.duplicateMember.membership_expires
-                                ? ` - Expires ${new Date(preCheckState.duplicateMember.membership_expires).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`
-                                : ''}
-                            </p>
-                          </div>
-                        </div>
-                        <SatinButton
-                          variant="primary"
-                          size="sm"
-                          type="button"
-                          data-testid="open-existing-member-button"
-                          onClick={() => {
-                            const existing = preCheckState.duplicateMember;
-                            if (typeof onOpenExistingMember === 'function') {
-                              onOpenExistingMember(existing);
-                              return;
-                            }
-                            if (existing?.id && router && typeof router.push === 'function') {
-                              resetAndClose();
-                              router.push(`/commander/members/${encodeURIComponent(existing.id)}`).catch(() => {});
-                            }
-                          }}
-                          className="w-full min-h-[40px] justify-center text-xs font-semibold"
+                    {preCheckState.duplicateMember && !preCheckState.excluded && (() => {
+                      const existing = preCheckState.duplicateMember;
+                      const existingNeedsRenewal = isDuplicateMemberExpiredOrInactive(existing);
+                      const existingFullName = `${existing.first_name || ''} ${existing.last_name || ''}`.trim();
+                      const openExistingProfile = () => {
+                        if (typeof onOpenExistingMember === 'function') {
+                          onOpenExistingMember(existing);
+                          return;
+                        }
+                        if (existing?.id && router && typeof router.push === 'function') {
+                          handleHandoffNavigation(`/commander/members/${encodeURIComponent(existing.id)}`);
+                        }
+                      };
+                      const openOneTapRenewal = () => {
+                        if (!existing?.id) {
+                          openExistingProfile();
+                          return;
+                        }
+                        handleHandoffNavigation(
+                          `/commander/cashier?action=membership&member=${encodeURIComponent(existingFullName)}&member_id=${encodeURIComponent(existing.id)}`,
+                        );
+                      };
+                      return (
+                        <div
+                          data-testid="precheck-duplicate-member-card"
+                          className="p-3 rounded-lg bg-[#0C55C0]/15 border border-[#1054AE] space-y-2"
                         >
-                          <UserCheck className="w-3.5 h-3.5" /> Open Existing Member &amp; Renew Membership
-                        </SatinButton>
-                      </div>
-                    )}
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-[#F2F7FF]">
+                                Existing Club Member Found: {existing.first_name} {existing.last_name}
+                              </p>
+                              <p className="text-[11px] text-[#BDD0E2] mt-0.5">
+                                {existing.member_number ? `Member #${existing.member_number} - ` : ''}
+                                Status: {String(existing.membership_status || 'Unknown').toUpperCase()}
+                                {existing.membership_tier ? ` - Tier: ${String(existing.membership_tier).toUpperCase()}` : ''}
+                                {existing.membership_expires
+                                  ? ` - Expires ${new Date(existing.membership_expires).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`
+                                  : ''}
+                              </p>
+                            </div>
+                          </div>
+                          {existingNeedsRenewal ? (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <SatinButton
+                                variant="primary"
+                                size="sm"
+                                type="button"
+                                data-testid="open-existing-member-button"
+                                onClick={openOneTapRenewal}
+                                className="w-full min-h-[40px] justify-center text-xs font-semibold"
+                              >
+                                <CreditCard className="w-3.5 h-3.5" /> Renew Membership
+                              </SatinButton>
+                              <SatinButton
+                                variant="secondary"
+                                size="sm"
+                                type="button"
+                                data-testid="view-existing-member-profile-button"
+                                onClick={openExistingProfile}
+                                className="w-full min-h-[40px] justify-center text-xs font-semibold"
+                              >
+                                <UserCheck className="w-3.5 h-3.5" /> View Member Profile
+                              </SatinButton>
+                            </div>
+                          ) : (
+                            <SatinButton
+                              variant="primary"
+                              size="sm"
+                              type="button"
+                              data-testid="open-existing-member-button"
+                              onClick={openExistingProfile}
+                              className="w-full min-h-[40px] justify-center text-xs font-semibold"
+                            >
+                              <UserCheck className="w-3.5 h-3.5" /> View Member Profile
+                            </SatinButton>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {/* Hard Under-Minimum-Age Block */}
                     {isUnderMinimumAge && (
@@ -3206,10 +3403,12 @@ export default function AddMemberModal({
                   {/* DOB */}
                   <div>
                     <label className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
-                      <Calendar className="w-3 h-3" /> Date Of Birth
+                      <Calendar className="w-3 h-3" /> Date Of Birth *
                     </label>
                     <input
                       type="date"
+                      aria-label="Date Of Birth"
+                      data-testid="member-dob-input"
                       value={form.date_of_birth}
                       onChange={(e) => updateForm('date_of_birth', e.target.value)}
                       className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
@@ -3252,6 +3451,9 @@ export default function AddMemberModal({
                         className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
                       >
                         <option value="">Select...</option>
+                        {form.id_state && !US_STATES.includes(form.id_state) && (
+                          <option value={form.id_state}>{form.id_state}</option>
+                        )}
                         {US_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
                       </select>
                     </div>
@@ -3674,12 +3876,11 @@ export default function AddMemberModal({
                           <canvas
                             ref={waiverCanvasRef}
                             width={480}
-                            height={120}
+                            height={112}
                             data-testid="waiver-signature-canvas"
                             onPointerDown={handleWaiverPointerDown}
                             onPointerMove={handleWaiverPointerMove}
                             onPointerUp={handleWaiverPointerEnd}
-                            onPointerLeave={handleWaiverPointerEnd}
                             onPointerCancel={handleWaiverPointerEnd}
                             style={{ touchAction: 'none' }}
                             className="w-full h-28 block cursor-crosshair"
@@ -3904,7 +4105,7 @@ export default function AddMemberModal({
               portraitPhotoUrl: portraitPhotoUrl || null,
               portraitQuality: capturedPortraitQuality || null,
               frontFields: frontFields || null,
-              isBarcode: source === 'camera' && meta?.source !== 'face' && Object.keys(fields || {}).length > 0,
+              isBarcode: source === 'camera' && (meta?.source !== 'face' || meta?.source === 'mrz') && Object.keys(fields || {}).length > 0,
             },
           );
         }}

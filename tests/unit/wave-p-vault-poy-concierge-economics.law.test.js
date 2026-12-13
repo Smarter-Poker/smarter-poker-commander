@@ -726,8 +726,8 @@ describe('Wave P.3 — Player Table-Side QR Food/Drink, Chip-Runner & Floor Serv
     expect(panelSrc).toContain('Complete');
     expect(panelSrc).toContain('Cancel');
 
+    // TableConciergeQueuePanel stays lazy-loaded on tablet/[tableNumber].js (removed from floor-calls.js per owner direction)
     for (const pagePath of [
-      'pages/commander/floor-calls.js',
       'pages/commander/tablet/[tableNumber].js',
     ]) {
       const src = read(pagePath);

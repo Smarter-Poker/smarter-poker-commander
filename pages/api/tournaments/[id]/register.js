@@ -16,7 +16,7 @@ import {
 } from '../../../../src/lib/commander/pushNotifications';
 import { logAction } from '../../../../src/lib/commander/audit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
-import { claimOpenSeat } from '../../../../src/lib/commander/tournamentSeating';
+import { claimOpenSeat, LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { isUniqueViolation, conflictError } from '../../../../src/lib/commander/dbErrors';
 import {
   CASH_TX_PAYMENT_METHODS,
@@ -336,7 +336,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     if (reentryOf) {
       const { data: prior, error: priorErr } = await getSupabase()
         .from('commander_tournament_entries')
-        .select('id, player_id, player_name, status, finish_position, payout_amount, metadata')
+        .select('id, player_id, player_name, status, table_number, finish_position, payout_amount, metadata')
         .eq('id', reentryOf)
         .eq('tournament_id', tournamentId)
         .maybeSingle();
@@ -646,6 +646,83 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       }
     }
 
+    // Cross-Event Conflict Guard: detect if player is currently seated/active
+    // in another running tournament at the same venue.
+    let crossEventWarning = null;
+    if (player_id) {
+      try {
+        const { data: otherEntries, error: ceErr } = await getSupabase()
+          .from('commander_tournament_entries')
+          .select('id, tournament_id, table_number, seat_number, status')
+          .eq('player_id', player_id)
+          .neq('tournament_id', tournamentId)
+          .in('status', ['seated', 'active'])
+          .limit(10);
+        if (!ceErr && Array.isArray(otherEntries) && otherEntries.length > 0) {
+          const otherIds = [...new Set(otherEntries.map((e) => e.tournament_id).filter(Boolean))];
+          const { data: otherTourneys, error: otErr } = await getSupabase()
+            .from('commander_tournaments')
+            .select('id, name, venue_id, status')
+            .in('id', otherIds)
+            .eq('venue_id', tournament.venue_id)
+            .in('status', ['running', 'paused', 'final_table']);
+          if (!otErr && Array.isArray(otherTourneys) && otherTourneys.length > 0) {
+            const conflictTourney = otherTourneys[0];
+            const conflictEntry = otherEntries.find((e) => String(e.tournament_id) === String(conflictTourney.id));
+            if (conflictEntry) {
+              const seatPart = conflictEntry.table_number
+                ? ` (Table ${conflictEntry.table_number}${conflictEntry.seat_number ? `, Seat ${conflictEntry.seat_number}` : ''})`
+                : '';
+              crossEventWarning = {
+                tournament_id: conflictTourney.id,
+                tournament_name: conflictTourney.name || 'Another Tournament',
+                table_number: conflictEntry.table_number ?? null,
+                seat_number: conflictEntry.seat_number ?? null,
+                message: `Player Is Already Active In ${conflictTourney.name || 'Another Tournament'}${seatPart}.`,
+              };
+            }
+          }
+        }
+      } catch (ceCatchErr) {
+        console.warn('[register.js] Cross-event conflict check skipped:', ceCatchErr?.message || ceCatchErr);
+      }
+      if (crossEventWarning && body?.block_cross_event_conflict === true) {
+        return _result(409, {
+          success: false,
+          error: {
+            code: 'CROSS_EVENT_CONFLICT',
+            message: crossEventWarning.message,
+            conflict: crossEventWarning,
+          },
+        });
+      }
+    }
+
+    // Dealer Bonus & Early Bird Chip Bonuses
+    const dealerBonusCfg = tournament.settings?.dealer_bonus;
+    const applyDealerBonus = Boolean(body?.dealer_bonus_paid === true && dealerBonusCfg?.enabled);
+    const dealerBonusChips = applyDealerBonus ? Math.max(0, Number(dealerBonusCfg?.chips) || 0) : 0;
+    const dealerBonusCost = applyDealerBonus
+      ? Math.max(0, Number(dealerBonusCfg?.cost ?? dealerBonusCfg?.price ?? dealerBonusCfg?.amount) || 0)
+      : 0;
+
+    const earlyBirdCfg = tournament.settings?.early_bird_bonus;
+    const currentPlayLevelForBonus = tournament.status === 'running'
+      ? displayPlayLevelNumber(tournament.blind_structure, tournament.current_level || 0)
+      : 1;
+    const earlyBirdCutoff = Number(earlyBirdCfg?.cutoff_level ?? 1);
+    const applyEarlyBird = Boolean(
+      body?.early_bird_applied === true
+      && earlyBirdCfg?.enabled
+      && Number.isFinite(earlyBirdCutoff)
+      && currentPlayLevelForBonus <= earlyBirdCutoff
+    );
+    const earlyBirdChips = applyEarlyBird ? Math.max(0, Number(earlyBirdCfg?.chips) || 0) : 0;
+
+    const bonusChipsTotal = dealerBonusChips + earlyBirdChips;
+    const baseStartingChips = Math.max(0, Number(tournament.starting_chips) || 0);
+    const openingChips = baseStartingChips > 0 ? baseStartingChips + bonusChipsTotal : bonusChipsTotal;
+
     // 2026-07-28: cashier attribution comes ONLY from the verified staff session
     // (guardStaff -> verifyStaffSession). It is never read from the request body,
     // which would make the control forgeable.
@@ -664,6 +741,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         status: registerAsAlternate ? 'alternate' : 'registered',
         cashier_staff_id: cashierStaffId,
         payment_method: paymentMethod,
+        ...(bonusChipsTotal > 0 ? { current_chips: openingChips } : {}),
         // Re-entry marker. Stored on the row itself so the link travels with the
         // entry and is visible without joining the audit log. The ORIGINAL entry
         // is deliberately not touched: it keeps its finish_position and its
@@ -677,6 +755,15 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         metadata: {
           cage_registered_at: new Date().toISOString(),
           ...(venueMemberId ? { member_id: venueMemberId } : {}),
+          ...(applyDealerBonus ? {
+            dealer_bonus_paid: true,
+            dealer_bonus_cost: dealerBonusCost,
+            dealer_bonus_chips: dealerBonusChips,
+          } : {}),
+          ...(applyEarlyBird ? {
+            early_bird_applied: true,
+            early_bird_chips: earlyBirdChips,
+          } : {}),
           ...(priorEntry ? {
             is_reentry: true,
             reentry_of: priorEntry.id,
@@ -830,6 +917,71 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
           const seat = await claimOpenSeat(getSupabase(), tournamentId, entry.id, 'registered');
           if (seat) {
             seatAssignment = seat;
+
+            // Re-Entry Same-Table Avoidance: when >= 3 active tables exist and
+            // auto-seat landed on the busted entry's same table, move to an open
+            // seat at another table when available.
+            if (reentryOf && priorEntry?.table_number != null && Number(seat.table_number) === Number(priorEntry.table_number)) {
+              try {
+                const { data: activeTables, error: atErr } = await getSupabase()
+                  .from('commander_tables')
+                  .select('table_number, max_seats, status')
+                  .eq('venue_id', tournament.venue_id)
+                  .eq('tournament_id', tournamentId)
+                  .limit(100);
+                const usableTables = (!atErr && Array.isArray(activeTables))
+                  ? activeTables.filter((t) => t && t.table_number != null && t.status !== 'maintenance')
+                  : [];
+                if (usableTables.length >= 3) {
+                  const { data: liveSeated, error: lsErr } = await getSupabase()
+                    .from('commander_tournament_entries')
+                    .select('id, table_number, seat_number')
+                    .eq('tournament_id', tournamentId)
+                    .in('status', LIVE_SEAT_STATUSES)
+                    .limit(1000);
+                  if (!lsErr && Array.isArray(liveSeated)) {
+                    const tplCap = Number(tournament.settings?.table_max);
+                    const effCap = Number.isFinite(tplCap) && tplCap >= 2 && tplCap <= 10 ? tplCap : null;
+                    const candidates = usableTables
+                      .filter((t) => Number(t.table_number) !== Number(priorEntry.table_number))
+                      .map((t) => {
+                        const tn = Number(t.table_number);
+                        const physMax = Number(t.max_seats) || 9;
+                        const maxSeats = effCap ? Math.min(physMax, effCap) : physMax;
+                        const occupied = new Set(
+                          liveSeated
+                            .filter((e) => Number(e.table_number) === tn && e.seat_number != null)
+                            .map((e) => Number(e.seat_number))
+                        );
+                        let freeSeat = null;
+                        for (let s = 1; s <= maxSeats; s += 1) {
+                          if (!occupied.has(s)) { freeSeat = s; break; }
+                        }
+                        return { table_number: tn, occupiedCount: occupied.size, freeSeat };
+                      })
+                      .filter((c) => c.freeSeat != null)
+                      .sort((a, b) => a.occupiedCount - b.occupiedCount || a.table_number - b.table_number);
+
+                    if (candidates.length > 0) {
+                      const alt = candidates[0];
+                      const { data: moved, error: moveErr } = await getSupabase()
+                        .from('commander_tournament_entries')
+                        .update({ table_number: alt.table_number, seat_number: alt.freeSeat })
+                        .eq('id', entry.id)
+                        .eq('tournament_id', tournamentId)
+                        .select('table_number, seat_number')
+                        .maybeSingle();
+                      if (!moveErr && moved) {
+                        seatAssignment = { table_number: moved.table_number, seat_number: moved.seat_number };
+                      }
+                    }
+                  }
+                }
+              } catch (avoidErr) {
+                console.warn('[register.js] Re-entry same-table avoidance skipped:', avoidErr?.message || avoidErr);
+              }
+            }
+
             const { data: seatedEntry, error: seatedEntryErr } = await getSupabase()
               .from('commander_tournament_entries')
               .select()
@@ -838,11 +990,12 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
             if (seatedEntryErr) {
               console.error('[register.js] Seated entry lookup error:', seatedEntryErr.message || seatedEntryErr);
             } else if (seatedEntry) {
-              // Ensure current_chips is populated with starting_chips on auto-seat
-              if (!(Number(seatedEntry.current_chips) > 0) && Number(tournament.starting_chips) > 0) {
+              // Ensure current_chips is populated with openingChips (starting_chips + dealer/early-bird bonuses) on auto-seat
+              const targetChips = openingChips > 0 ? openingChips : Number(tournament.starting_chips) || 0;
+              if (targetChips > 0 && (!(Number(seatedEntry.current_chips) > 0) || (bonusChipsTotal > 0 && Number(seatedEntry.current_chips) < targetChips))) {
                 const { data: chippedEntry, error: chipErr } = await getSupabase()
                   .from('commander_tournament_entries')
-                  .update({ current_chips: Number(tournament.starting_chips) })
+                  .update({ current_chips: targetChips })
                   .eq('id', entry.id)
                   .eq('tournament_id', tournamentId)
                   .select()
@@ -971,6 +1124,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         is_reentry: priorEntry ? true : undefined,
         reentry_of: priorEntry ? priorEntry.id : undefined,
         original_finish_position: priorEntry ? (priorEntry.finish_position ?? null) : undefined,
+        ...(crossEventWarning ? { cross_event_warning: crossEventWarning } : {}),
         message: registerAsAlternate
           ? 'Field Is Full. Player Added To The Alternates List.'
           : seatAssignment

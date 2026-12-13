@@ -9,7 +9,7 @@ import { DirectorNav } from '../../../../src/components/commander/td/DirectorUI'
  * Full clock controls, break management, H4H, final table mode
  * Can open in fullscreen for projector display
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
@@ -17,7 +17,7 @@ import LoadError from '../../../../src/components/commander/shared/LoadError';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import useClientNow from '../../../../src/hooks/useClientNow';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
-import { Trophy, LayoutGrid, Users, Monitor, Play, Pause, SkipForward, SkipBack, Loader2, RefreshCw, Maximize, Minimize, Coffee, Hand, Star, Volume2, VolumeX, Plus, Minus, DollarSign, FileText, Square, Timer, UserPlus, Coins, Megaphone, Clock, RotateCcw, Keyboard, Layers, CheckCircle2, TrendingUp } from 'lucide-react';
+import { Trophy, LayoutGrid, Users, Monitor, Play, Pause, SkipForward, SkipBack, Loader2, RefreshCw, Maximize, Minimize, Coffee, Hand, Star, Volume2, VolumeX, Plus, Minus, DollarSign, FileText, Square, Timer, UserPlus, Coins, Megaphone, Clock, RotateCcw, Keyboard, Layers, CheckCircle2, TrendingUp, BookOpen, ShieldAlert, WifiOff, Bell, Gift, Shuffle, Search, X, Archive } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
@@ -41,7 +41,20 @@ import {
   previewAnnouncerVoice,
 } from '../../../../src/lib/commander/announcementVoices';
 import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
+import {
+  TDA_2024_QUICK_RULES,
+  formatTournamentCurrency,
+  getActiveMixedGame,
+} from '../../../../src/lib/commander/tournamentAnalytics';
 import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
+
+const SCHEDULE_PUSH_ACTIONS = [
+  { type: 'late_reg_closing', label: 'Late Reg Closing' },
+  { type: 'dinner_break', label: 'Dinner Break' },
+  { type: 'dinner_break_ending', label: 'Dinner Ending' },
+  { type: 'bag_and_tag', label: 'Bag & Tag' },
+  { type: 'day2_seat_draw', label: 'Day 2 Seat Draw' },
+];
 
 const triggerTvTournamentMoment = (vid, payload) => {
   if (!vid) return;
@@ -309,6 +322,27 @@ export default function TDClock() {
   const [h4hState, setH4hState] = useState(null);
   const [h4hBusy, setH4hBusy] = useState('');
 
+  // Wave 2: Offline resilience, Schedule Push Notify, Mixed-Game Orbit Override, TDA 2024 & Seat Penalties
+  const [isOnline, setIsOnline] = useState(true);
+  const [pushBusyType, setPushBusyType] = useState(null);
+  const [mixedGameStepOffset, setMixedGameStepOffset] = useState(0);
+  const [advancingMixedGame, setAdvancingMixedGame] = useState(false);
+  const [tdaDrawerOpen, setTdaDrawerOpen] = useState(false);
+  const [tdaSearch, setTdaSearch] = useState('');
+  const [penaltyTable, setPenaltyTable] = useState('1');
+  const [penaltySeat, setPenaltySeat] = useState('1');
+  const [seatPenalties, setSeatPenalties] = useState([]);
+
+  const filteredTdaRules = useMemo(() => {
+    const q = tdaSearch.trim().toLowerCase();
+    if (!q) return TDA_2024_QUICK_RULES;
+    return TDA_2024_QUICK_RULES.filter(
+      (r) => r.rule.toLowerCase().includes(q)
+        || r.title.toLowerCase().includes(q)
+        || r.summary.toLowerCase().includes(q)
+    );
+  }, [tdaSearch]);
+
   // ── Toast notification state ──
   const [toast, setToast] = useState(null);
 
@@ -433,7 +467,8 @@ export default function TDClock() {
         setClockMeta({
           is_bba: Boolean(cData.is_bba),
           next_color_up: cData.next_color_up || null,
-          currentBlind: cData.currentBlind || null
+          currentBlind: cData.currentBlind || null,
+          meta: cData.meta || null,
         });
       }
 
@@ -486,6 +521,26 @@ export default function TDClock() {
       if (err?.name !== 'AbortError') console.warn('Clock H4H fetch error:', err);
     }
   }, [router.isReady, tournamentId]);
+
+  // Offline Clock Resilience: track navigator.onLine and resync on reconnect
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    setIsOnline(navigator.onLine !== false);
+    const onOnline = () => {
+      setIsOnline(true);
+      fetchFloor();
+      setToast({ type: 'success', text: 'Connection Restored. Clock Resynced With Server.' });
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [fetchFloor]);
 
   // Realtime first: 30s fallback while the channel is unproven, 5 minutes
   // once it has delivered. The countdown ticks locally in between either way.
@@ -1126,6 +1181,99 @@ export default function TDClock() {
     }
   };
 
+  const sendSchedulePush = async (type, customMessage = null) => {
+    if (!tournamentId || pushBusyType) return;
+    setPushBusyType(type);
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/notify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type,
+          ...(customMessage ? { message: customMessage } : {}),
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Could Not Send Schedule Push Notification.') });
+        return;
+      }
+      const d = apiData(json);
+      const count = Number(d?.in_app ?? d?.sent ?? 0);
+      setToast({
+        type: 'success',
+        text: `Schedule Push Sent (${count} Player${count === 1 ? '' : 's'} Notified).`,
+      });
+    } catch (err) {
+      console.warn('Schedule push error:', err);
+      setToast({ type: 'error', text: 'Could Not Send Schedule Push Notification.' });
+    } finally {
+      setPushBusyType(null);
+    }
+  };
+
+  const handleAdvanceMixedGame = async () => {
+    if (advancingMixedGame) return;
+    setAdvancingMixedGame(true);
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'advance_mixed_game' }),
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success) {
+        setMixedGameStepOffset(0);
+        await fetchFloor();
+        broadcastChange('tournaments');
+        setToast({ type: 'success', text: 'Mixed-Game Rotation Advanced.' });
+      } else {
+        setMixedGameStepOffset((v) => v + 1);
+        setToast({ type: 'success', text: 'Local Mixed-Game Orbit Advanced.' });
+      }
+    } catch {
+      setMixedGameStepOffset((v) => v + 1);
+      setToast({ type: 'success', text: 'Local Mixed-Game Orbit Advanced.' });
+    } finally {
+      setAdvancingMixedGame(false);
+    }
+  };
+
+  const addSeatPenalty = (label, durationSeconds) => {
+    const tbl = Math.max(1, parseInt(penaltyTable, 10) || 1);
+    const seat = Math.max(1, parseInt(penaltySeat, 10) || 1);
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const startedMs = Date.now();
+    setSeatPenalties((prev) => [
+      {
+        id,
+        table: tbl,
+        seat,
+        label,
+        endsAtMs: startedMs + durationSeconds * 1000,
+        pausedRemainingSec: null,
+      },
+      ...prev,
+    ]);
+    setToast({ type: 'success', text: `Penalty Started: Table ${tbl} Seat ${seat} (${label}).` });
+  };
+
+  const togglePenaltyPause = (penaltyId) => {
+    const now = Date.now();
+    setSeatPenalties((prev) => prev.map((p) => {
+      if (p.id !== penaltyId) return p;
+      if (p.pausedRemainingSec != null) {
+        return { ...p, endsAtMs: now + p.pausedRemainingSec * 1000, pausedRemainingSec: null };
+      }
+      const rem = Math.max(0, Math.ceil((p.endsAtMs - now) / 1000));
+      return { ...p, pausedRemainingSec: rem };
+    }));
+  };
+
+  const removeSeatPenalty = (penaltyId) => {
+    setSeatPenalties((prev) => prev.filter((p) => p.id !== penaltyId));
+  };
+
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
       containerRef.current?.requestFullscreen?.();
@@ -1273,6 +1421,21 @@ export default function TDClock() {
   );
   const h4hRoundNumber = Math.max(1, Number(h4hState?.round_number) || 1);
 
+  // Wave 2 runtime metadata from /api/commander/tournaments/[id]/clock
+  const runtimeMeta = clockMeta?.meta || {};
+  const metaCurrency = runtimeMeta.currency || tournament.settings?.currency || 'USD';
+  const metaVariant = String(runtimeMeta.game_variant || tournament.settings?.game_variant || tournament.variant || 'nlh').toLowerCase();
+  const baseMixedGame = runtimeMeta.mixed_game
+    || getActiveMixedGame(metaVariant, Math.max(0, (clock.display_level || 1) - 1));
+  const activeMixedGame = baseMixedGame && mixedGameStepOffset > 0
+    ? getActiveMixedGame(metaVariant, (baseMixedGame.index || 0) + mixedGameStepOffset)
+    : baseMixedGame;
+  const bagAndTagAlert = Boolean(runtimeMeta.bag_and_tag_alert);
+  const colorUpPrepAlert = runtimeMeta.color_up_prep_alert || null;
+  const overlayForecast = runtimeMeta.overlay_forecast || null;
+  const mysteryBountySummary = runtimeMeta.mystery_bounty_summary || null;
+  const mysteryRemainingCount = Number(mysteryBountySummary?.remaining_envelopes ?? mysteryBountySummary?.remaining_count) || 0;
+
   return (
     <CommanderLayout title="Commander - Clock" backHref={`/commander/td/${tournamentId}`}>
       {tournament.tournament_type === 'mystery_bounty' && <ChestStage key={tournamentId} id={tournamentId} />}
@@ -1322,6 +1485,18 @@ export default function TDClock() {
                 {isBba && (
                   <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF]">
                     BBA
+                  </span>
+                )}
+                {!isOnline && (
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#EF4444] flex items-center gap-1">
+                    <WifiOff className="w-3 h-3" />
+                    Offline Local Clock Active
+                  </span>
+                )}
+                {mysteryBountySummary && (
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#1054AE]/20 border border-[#1054AE]/50 text-[#F2F7FF] flex items-center gap-1">
+                    <Gift className="w-3 h-3" />
+                    Mystery Bounties Remaining: {mysteryRemainingCount}
                   </span>
                 )}
                 {overlayRadar && overlayBadge && (
@@ -1400,6 +1575,108 @@ export default function TDClock() {
                 </div>
               )}
             </div>
+
+            {/* Active Mixed-Game Rotation Switcher (H.O.R.S.E. / Mixed NLH-PLO) */}
+            {activeMixedGame && (
+              <div className="w-full max-w-lg mb-4 p-3.5 rounded-xl bg-[#0D192E] border border-[#1054AE]/50 flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Shuffle className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2 py-0.5 rounded bg-[#1054AE] text-[11px] font-bold text-white uppercase">
+                        Now: {activeMixedGame.current?.code}
+                      </span>
+                      <span className="text-sm font-bold text-white truncate">{activeMixedGame.current?.label}</span>
+                    </div>
+                    <p className="text-xs text-[#9FB3C8] mt-0.5">
+                      Next In Rotation: {activeMixedGame.next?.label} ({activeMixedGame.next?.code})
+                    </p>
+                  </div>
+                </div>
+                <SatinButton
+                  variant="primary"
+                  type="button"
+                  disabled={advancingMixedGame}
+                  onClick={handleAdvanceMixedGame}
+                  className="min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold text-white flex items-center gap-1.5 flex-shrink-0"
+                >
+                  {advancingMixedGame ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <SkipForward className="w-3.5 h-3.5" />}
+                  Advance Game
+                </SatinButton>
+              </div>
+            )}
+
+            {/* Bag & Tag Countdown Banner */}
+            {bagAndTagAlert && (
+              <div className="w-full max-w-lg mb-4 p-3.5 rounded-xl bg-[#1054AE]/20 border-2 border-[#1054AE] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Archive className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
+                  <div>
+                    <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+                      Bag &amp; Tag Countdown Active{runtimeMeta.flight_label ? ` · ${runtimeMeta.flight_label}` : ''}
+                    </h3>
+                    <p className="text-xs text-[#A9BDD1]">
+                      Prepare Chip Bags And Receipts For End-Of-Day Verification.
+                    </p>
+                  </div>
+                </div>
+                <span className="text-xl font-mono font-bold text-white tabular-nums flex-shrink-0">
+                  {formatClock(breakSecondsLeft)}
+                </span>
+              </div>
+            )}
+
+            {/* Pre-Break Color-Up Cage Prep Alert */}
+            {colorUpPrepAlert && (
+              <div className="w-full max-w-lg mb-4 p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F] flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Coins className="w-5 h-5 text-[#F2F7FF] flex-shrink-0" />
+                  <div className="min-w-0">
+                    <h3 className="text-xs font-bold text-white uppercase tracking-wider">
+                      Pre-Break Color-Up Cage Prep
+                    </h3>
+                    <p className="text-xs text-[#A9BDD1] mt-0.5">
+                      {colorUpPrepAlert.message || `Retiring ${colorUpPrepAlert.retired_denomination || colorUpPrepAlert.color_up || ''} Chips`}
+                      {colorUpPrepAlert.replacement_chips
+                        ? ` · Pull ${Number(colorUpPrepAlert.replacement_chips).toLocaleString()} × ${colorUpPrepAlert.replacement_denomination || ''} Chips (${colorUpPrepAlert.replacement_racks || Math.ceil(colorUpPrepAlert.replacement_chips / 100)} Racks)`
+                        : ''}
+                    </p>
+                  </div>
+                </div>
+                {colorUpPrepAlert.minutes_until != null && (
+                  <span className="px-2.5 py-1 rounded bg-[#0D192E] text-xs font-bold text-[#F2F7FF] flex-shrink-0">
+                    {colorUpPrepAlert.minutes_until === 0 ? 'Now' : `In ${colorUpPrepAlert.minutes_until} Min`}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* Live Overlay Risk Banner with 1-Click Last-Call Alert */}
+            {overlayForecast?.riskLevel === 'overlay_risk' && (
+              <div className="w-full max-w-lg mb-4 p-3.5 rounded-xl bg-[#EF4444]/15 border-2 border-[#EF4444]/60 flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <ShieldAlert className="w-5 h-5 text-[#EF4444] flex-shrink-0" />
+                  <div className="min-w-0">
+                    <h3 className="text-xs font-bold text-white uppercase tracking-wider">
+                      Live Overlay Risk · Est. {formatTournamentCurrency(overlayForecast.projectedOverlay, metaCurrency)} Shortfall
+                    </h3>
+                    <p className="text-xs text-[#F2F7FF] mt-0.5">
+                      {overlayForecast.entriesNeededForGuarantee} More Entr{overlayForecast.entriesNeededForGuarantee === 1 ? 'y' : 'ies'} Needed To Cover {formatTournamentCurrency(overlayForecast.guarantee, metaCurrency)} Guarantee.
+                    </p>
+                  </div>
+                </div>
+                <SatinButton
+                  variant="danger"
+                  type="button"
+                  disabled={Boolean(pushBusyType)}
+                  onClick={() => sendSchedulePush('late_reg_closing', `Last Call! ${overlayForecast.entriesNeededForGuarantee} Entries Needed For The ${formatTournamentCurrency(overlayForecast.guarantee, metaCurrency)} Guarantee.`)}
+                  className="min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold text-white flex items-center gap-1.5 flex-shrink-0"
+                >
+                  {pushBusyType === 'late_reg_closing' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Bell className="w-3.5 h-3.5" />}
+                  Send Last-Call Alert
+                </SatinButton>
+              </div>
+            )}
 
             {/* Late Reg indicator + approximate wall-clock close time */}
             {stats.late_reg_open && (() => {
@@ -1733,8 +2010,10 @@ export default function TDClock() {
               <ActionChip icon={Star} label="Final" onClick={triggerFinalTable}
                 active={floor?.tournament?.status === 'final_table'} activeColor="#1054AE"
                 disabled={stats.players_remaining > 10} />
-              <ActionChip icon={Clock} label="Shot Clock" onClick={() => setShotClockOpen(v => !v)}
+              <ActionChip icon={Clock} label="Table-Tablet Shot Clock" onClick={() => setShotClockOpen(v => !v)}
                 active={shotClockOpen} activeColor="#0C55C0" />
+              <ActionChip icon={BookOpen} label="TDA 2024 & Penalties" onClick={() => setTdaDrawerOpen(v => !v)}
+                active={tdaDrawerOpen} activeColor="#1054AE" />
               <ActionChip icon={Volume2} label="Announce" onClick={() => setShowMessage(true)} />
               <ActionChip icon={Maximize} label="Fullscreen" onClick={toggleFullscreen} />
               <ActionChip icon={Square} label="End Event" onClick={() => setShowEndConfirm(true)}
@@ -1811,13 +2090,185 @@ export default function TDClock() {
               </div>
             )}
 
+            {/* 1-Click Schedule Push Notify Bar */}
+            <div className="w-full max-w-lg mt-4 p-3.5 rounded-2xl bg-[#0A1829] border border-[#1E3A5F] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Bell className="w-4 h-4 text-[#F2F7FF]" />
+                  <h3 className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">1-Click Schedule Push Notify</h3>
+                </div>
+                <span className="text-[11px] text-[#9FB3C8]">Instant Player Alerts</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {SCHEDULE_PUSH_ACTIONS.map((item) => {
+                  const busy = pushBusyType === item.type;
+                  return (
+                    <SatinButton
+                      key={item.type}
+                      variant="secondary"
+                      type="button"
+                      disabled={Boolean(pushBusyType)}
+                      onClick={() => sendSchedulePush(item.type)}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Bell className="w-3.5 h-3.5" />}
+                      {item.label}
+                    </SatinButton>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Collapsible TDA 2024 Floor Ruling Reference & Penalty Timer Drawer */}
+            {tdaDrawerOpen && (
+              <div className="w-full max-w-lg mt-4 p-4 rounded-2xl bg-[#0A1829] border-2 border-[#1054AE]/50 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <BookOpen className="w-5 h-5 text-[#F2F7FF]" />
+                    <h3 className="text-sm font-bold text-white uppercase tracking-wider">TDA 2024 Rulings &amp; Seat Penalty Timers</h3>
+                  </div>
+                  <SatinButton
+                    variant="secondary"
+                    type="button"
+                    onClick={() => setTdaDrawerOpen(false)}
+                    aria-label="Close TDA Drawer"
+                    className="p-1.5 rounded-lg text-[#A9BDD1]"
+                  >
+                    <X className="w-4 h-4" />
+                  </SatinButton>
+                </div>
+
+                {/* Seat Penalty Countdown Timers */}
+                <div className="p-3 rounded-xl bg-[#0D192E] border border-[#1E3A5F] space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">Active Seat Penalty Timers</span>
+                    <span className="text-[11px] text-[#9FB3C8]">{seatPenalties.length} Active</span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    <input
+                      type="number"
+                      min="1"
+                      value={penaltyTable}
+                      onChange={(e) => setPenaltyTable(e.target.value)}
+                      placeholder="Table"
+                      aria-label="Penalty Table Number"
+                      className="px-2.5 py-1.5 bg-[#0A1829] border border-[#1E3A5F] rounded-lg text-xs text-white"
+                    />
+                    <input
+                      type="number"
+                      min="1"
+                      max="10"
+                      value={penaltySeat}
+                      onChange={(e) => setPenaltySeat(e.target.value)}
+                      placeholder="Seat"
+                      aria-label="Penalty Seat Number"
+                      className="px-2.5 py-1.5 bg-[#0A1829] border border-[#1E3A5F] rounded-lg text-xs text-white"
+                    />
+                    <SatinButton
+                      variant="secondary"
+                      type="button"
+                      onClick={() => addSeatPenalty('1-Orbit', 15 * 60)}
+                      className="py-1.5 px-2 rounded-lg text-xs font-bold text-[#F2F7FF]"
+                    >
+                      1-Orbit
+                    </SatinButton>
+                    <SatinButton
+                      variant="secondary"
+                      type="button"
+                      onClick={() => addSeatPenalty('10-Min', 10 * 60)}
+                      className="py-1.5 px-2 rounded-lg text-xs font-bold text-[#F2F7FF]"
+                    >
+                      10-Min
+                    </SatinButton>
+                    <SatinButton
+                      variant="danger"
+                      type="button"
+                      onClick={() => addSeatPenalty('20-Min', 20 * 60)}
+                      className="py-1.5 px-2 rounded-lg text-xs font-bold text-white"
+                    >
+                      20-Min
+                    </SatinButton>
+                  </div>
+                  {seatPenalties.length > 0 && (
+                    <div className="space-y-1.5 pt-1">
+                      {seatPenalties.map((p) => {
+                        const remSec = p.pausedRemainingSec != null
+                          ? p.pausedRemainingSec
+                          : Math.max(0, Math.ceil((p.endsAtMs - (nowMs || Date.now())) / 1000));
+                        const expired = remSec <= 0;
+                        return (
+                          <div key={p.id} className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border ${expired ? 'bg-[#1054AE]/20 border-[#1054AE]' : 'bg-[#0A1829] border-[#0D192E]'}`}>
+                            <div className="text-xs font-semibold text-white">
+                              Table {p.table} · Seat {p.seat} <span className="text-[#9FB3C8]">({p.label})</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className={`font-mono text-sm font-bold tabular-nums ${expired ? 'text-[#F2F7FF]' : 'text-[#EF4444]'}`}>
+                                {expired ? 'Complete' : formatClock(remSec)}
+                              </span>
+                              {!expired && (
+                                <SatinButton
+                                  variant="secondary"
+                                  type="button"
+                                  onClick={() => togglePenaltyPause(p.id)}
+                                  className="px-2 py-1 rounded text-[11px] font-semibold text-[#F2F7FF]"
+                                >
+                                  {p.pausedRemainingSec != null ? 'Resume' : 'Pause'}
+                                </SatinButton>
+                              )}
+                              <SatinButton
+                                variant="secondary"
+                                type="button"
+                                onClick={() => removeSeatPenalty(p.id)}
+                                aria-label="Remove Penalty Timer"
+                                className="px-2 py-1 rounded text-[11px] font-semibold text-[#9FB3C8]"
+                              >
+                                Clear
+                              </SatinButton>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* TDA 2024 Quick-Reference Search */}
+                <div className="space-y-2">
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={tdaSearch}
+                      onChange={(e) => setTdaSearch(e.target.value)}
+                      placeholder="Search TDA 2024 Rules (BBA, String Bet, Chip Race, Dead Button)..."
+                      aria-label="Search TDA 2024 Rules"
+                      className="w-full pl-9 pr-3 py-2 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-white"
+                    />
+                  </div>
+                  <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+                    {filteredTdaRules.map((item) => (
+                      <div key={item.rule} className="p-2.5 rounded-lg bg-[#0D192E] border border-[#0D192E]">
+                        <div className="flex items-center gap-2">
+                          <span className="px-1.5 py-0.5 rounded bg-[#1054AE]/25 text-[10px] font-bold text-[#F2F7FF] uppercase">
+                            {item.rule}
+                          </span>
+                          <span className="text-xs font-bold text-white">{item.title}</span>
+                        </div>
+                        <p className="text-xs text-[#A9BDD1] mt-1 leading-relaxed">{item.summary}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Optional Shot Clock Widget */}
             {shotClockOpen && (
               <div className="w-full max-w-lg mt-4 p-4 rounded-2xl bg-[#0A1829] border-2 border-[#1054AE]/40">
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-2">
                     <Clock className="w-5 h-5 text-[#F2F7FF]" />
-                    <h3 className="text-sm font-bold text-white uppercase tracking-wider">Shot Clock</h3>
+                    <h3 className="text-sm font-bold text-white uppercase tracking-wider">Table-Tablet Shot Clock</h3>
                   </div>
                   <div className="flex gap-1.5">
                     {[15, 30, 60].map(sec => (

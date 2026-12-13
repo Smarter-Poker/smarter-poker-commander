@@ -317,14 +317,14 @@ describe('1. Member Creation & Directory user_id Wiring (GET/POST /api/members)'
     const missingProf = await call(membersIndex, {
       method: 'POST',
       headers: await staffHeader(MANAGER),
-      body: { venue_id: VENUE_A, first_name: 'New', last_name: 'MissingProf', user_id: MISSING_UUID },
+      body: { venue_id: VENUE_A, first_name: 'New', last_name: 'MissingProf', user_id: MISSING_UUID, waiver_accepted: true },
     });
     expect(missingProf.statusCode).toBe(404);
 
     const dupInVenue = await call(membersIndex, {
       method: 'POST',
       headers: await staffHeader(MANAGER),
-      body: { venue_id: VENUE_A, first_name: 'Duplicate', last_name: 'Link', user_id: USER_ALICE },
+      body: { venue_id: VENUE_A, first_name: 'Duplicate', last_name: 'Link', user_id: USER_ALICE, waiver_accepted: true },
     });
     expect(dupInVenue.statusCode).toBe(409);
     expect(dupInVenue.body.code).toBe('ALREADY_LINKED');
@@ -333,7 +333,7 @@ describe('1. Member Creation & Directory user_id Wiring (GET/POST /api/members)'
     const created = await call(membersIndex, {
       method: 'POST',
       headers: await staffHeader(MANAGER),
-      body: { venue_id: VENUE_A, first_name: 'Solo', last_name: 'Linked', user_id: USER_UNLINKED_ACCOUNT },
+      body: { venue_id: VENUE_A, first_name: 'Solo', last_name: 'Linked', user_id: USER_UNLINKED_ACCOUNT, waiver_accepted: true },
     });
     expect(created.statusCode).toBe(201);
     expect(created.body.data.member.user_id).toBe(USER_UNLINKED_ACCOUNT);
@@ -343,7 +343,7 @@ describe('1. Member Creation & Directory user_id Wiring (GET/POST /api/members)'
     const otherVenue = await call(membersIndex, {
       method: 'POST',
       headers: await staffHeader(OTHER_MANAGER),
-      body: { venue_id: VENUE_B, first_name: 'Alice', last_name: 'Dallas', user_id: USER_ALICE },
+      body: { venue_id: VENUE_B, first_name: 'Alice', last_name: 'Dallas', user_id: USER_ALICE, waiver_accepted: true },
     });
     expect(otherVenue.statusCode).toBe(201);
     expect(otherVenue.body.data.member.user_id).toBe(USER_ALICE);

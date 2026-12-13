@@ -378,29 +378,29 @@ for (const tablet of TABLETS) {
   test.describe(`${tablet.name} floor writes on slow/dropping connection`, () => {
     test.use({ viewport: tablet.viewport, userAgent: tablet.userAgent, hasTouch: true });
 
-    test('Floor Call Claim double-tap lands once, and dropped claim surfaces reconnect recovery', async ({ page, context, baseURL }) => {
+    test('Floor Call On My Way double-tap lands once, and dropped write surfaces reconnect recovery', async ({ page, context, baseURL }) => {
       const state = await setupFloorRoom(context, baseURL);
       await page.goto('/commander/floor-calls');
       await expect(page.getByText('Player Ruling On Table 1')).toBeVisible({ timeout: 25_000 });
 
-      // 1. Drop first claim attempt -> verify recovery banner and zero server writes
+      // 1. Drop first attempt -> verify recovery banner and zero server writes
       state.net.dropNextWrite = true;
-      await page.getByRole('button', { name: /^Claim$/i }).first().tap();
+      await page.getByRole('button', { name: /^On My Way$/i }).first().tap();
       await expect(page.getByText(/Connection Interrupted|Network|Failed/i).first()).toBeVisible({ timeout: SLOW_MS + 8_000 });
       expect(state.writes.filter((w) => w.startsWith('PUT /floor-calls'))).toHaveLength(0);
 
       // 2. Retry with rapid double-tap -> reaches server exactly once
-      const claimBtn = page.getByRole('button', { name: /^Claim$/i }).first();
-      await claimBtn.tap();
-      await claimBtn.tap({ force: true, timeout: 400 }).catch(() => {});
-      await expect(page.getByText(/Claimed By|Call Claimed/i).first()).toBeVisible({ timeout: SLOW_MS + 8_000 });
+      const enRouteBtn = page.getByRole('button', { name: /^On My Way$/i }).first();
+      await enRouteBtn.tap();
+      await enRouteBtn.tap({ force: true, timeout: 400 }).catch(() => {});
+      await expect(page.getByText(/Claimed By|Marked En Route/i).first()).toBeVisible({ timeout: SLOW_MS + 8_000 });
       expect(state.writes.filter((w) => w.startsWith('PUT /floor-calls'))).toHaveLength(1);
     });
 
     test('Dealer Rotation Advance Entire String double-tap reaches server once', async ({ page, context, baseURL }) => {
       const state = await setupFloorRoom(context, baseURL);
       await page.goto('/commander/dealer-rotation');
-      const advance = page.getByRole('button', { name: /Advance Entire String/i }).first();
+      const advance = page.getByRole('button', { name: /^Push String$/i }).first();
       await expect(advance).toBeVisible({ timeout: 25_000 });
       await advance.tap();
       const confirmDialog = page.getByRole('dialog');
@@ -496,10 +496,10 @@ test.describe('Tables & Floor 44px touch-target guardrail across Phone & Tablet'
 
       const routeChecks: Array<{ path: string; control: RegExp; label: string }> = [
         { path: '/commander/table-tablets', control: /Test Floor Readiness/i, label: 'Test Floor Readiness' },
-        { path: '/commander/dealer-rotation', control: /Swap Dealers/i, label: 'Swap Dealers' },
+        { path: '/commander/dealer-rotation', control: /Push String/i, label: 'Push String' },
         { path: '/commander/must-move', control: /Table-Change Requests/i, label: 'Table-Change Requests' },
-        { path: '/commander/floor', control: /Pit Boss Wallboard/i, label: 'Pit Boss Wallboard' },
-        { path: '/commander/tables', control: /Filter Maintenance/i, label: 'Filter Maintenance' },
+        { path: '/commander/floor', control: /Edit Layout/i, label: 'Edit Layout' },
+        { path: '/commander/tables', control: /Table Advisor/i, label: 'Table Advisor' },
         { path: '/commander/displays/floor-wallboard?preview=1', control: /Back To Floor Map|Fullscreen|Compact|Standard/i, label: 'Pit Boss Wallboard Action' },
       ];
 
@@ -515,14 +515,15 @@ test.describe('Tables & Floor 44px touch-target guardrail across Phone & Tablet'
 });
 
 test.describe('Tables & Floor Wave 3 controls: Quick Jump, Wallboard TV & Tablet Directives/Ping', () => {
-  test('Quick Floor Jump Bar opens with Ctrl+K on Floor Map and resolves table jump links', async ({ page, context, baseURL }) => {
+  test('Quick Floor Jump Bar opens via Pit Tools and Ctrl+K on Tables and resolves table jump links', async ({ page, context, baseURL }) => {
     const state = await setupFloorRoom(context, baseURL);
     state.net.slowWrites = false;
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto('/commander/floor');
-    await expect(page.getByText(/Pit Boss Wallboard/i).first()).toBeVisible({ timeout: 25_000 });
-
-    await page.getByRole('button', { name: /Quick Jump Bar/i }).first().click();
+    await page.goto('/commander/tables');
+    const pitToolsBtn = page.getByRole('button', { name: /Pit Tools/i }).first();
+    await expect(pitToolsBtn).toBeVisible({ timeout: 25_000 });
+    await pitToolsBtn.click();
+    await page.getByRole('menuitem', { name: /Quick Jump/i }).click();
     const searchInput = page.getByRole('textbox', { name: /Quick Floor Jump Input/i }).first();
     await expect(searchInput).toBeVisible({ timeout: 10_000 });
     await searchInput.fill('1');

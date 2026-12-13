@@ -12,6 +12,8 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { denyNonDirector } from '../../../src/lib/commander/tournamentRoles';
+import { STARTER_ROOM_PACKS } from '../../../src/lib/commander/tournamentAnalytics';
+import { TOURNAMENT_TEMPLATES } from '../../../src/components/commander/tournaments/tournamentTemplates';
 
 let _supabase = null;
 function getSupabase() {
@@ -82,6 +84,7 @@ function hydrateTemplate(row, calibrationMap = null) {
         is_locked: Boolean(settings.is_locked),
         archived: Boolean(settings.archived),
         template_version: Number(settings.template_version) || 1,
+        version_history: Array.isArray(settings.version_history) ? settings.version_history : [],
         calibration_stats: stats,
     };
 }
@@ -188,6 +191,109 @@ async function createTemplate(req, res, staff) {
         res.setHeader('Cache-Control', 'private, no-store');
         if (!staff || staff === true) {
             return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Staff Authentication Required' } });
+        }
+
+        // Starter Room Pack batch import
+        if (req.body?.action === 'import_pack') {
+            const resolvedVenueId = req.body.venue_id || staff.venue_id;
+            if (!resolvedVenueId) {
+                return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Venue ID Required' } });
+            }
+            if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Templates')) return;
+
+            const packId = String(req.body.pack_id || '').trim();
+            const pack = STARTER_ROOM_PACKS.find((p) => p.id === packId);
+            if (!pack) {
+                return res.status(400).json({ success: false, error: { code: 'INVALID_PACK', message: 'Starter Room Pack Not Found' } });
+            }
+
+            const { data: existingTemplates, error: existingErr } = await getSupabase()
+                .from('commander_tournament_templates')
+                .select('id, name')
+                .eq('venue_id', resolvedVenueId)
+                .limit(500);
+            if (existingErr) throw existingErr;
+
+            const existingNames = new Set(
+                (existingTemplates || []).map((t) => String(t?.name || '').trim().toLowerCase()).filter(Boolean)
+            );
+
+            const importedTemplates = [];
+            const skipped = [];
+
+            for (const tplId of pack.templateIds) {
+                const tpl = TOURNAMENT_TEMPLATES.find((t) => t.id === tplId);
+                if (!tpl) continue;
+                const cleanName = String(tpl.name || '').trim();
+                const nameKey = cleanName.toLowerCase();
+                if (!cleanName || existingNames.has(nameKey)) {
+                    skipped.push({ id: tpl.id, name: cleanName, reason: 'already_exists' });
+                    continue;
+                }
+
+                const packSettings = {
+                    game_variant: tpl.game_variant || tpl.variant || 'nlh',
+                    variant: tpl.game_variant || tpl.variant || 'nlh',
+                    tour: tpl.tour || null,
+                    currency: String(tpl.currency || 'USD').toUpperCase(),
+                    table_max: Number(tpl.table_max) || 9,
+                    redraw_levels: Array.isArray(tpl.redraw_levels) ? tpl.redraw_levels : [27, 18, 9],
+                    payout_preset: tpl.payout_preset || null,
+                    is_multi_day: Boolean(tpl.is_multi_day),
+                    total_days: Number(tpl.total_days) || (tpl.is_multi_day ? 2 : 1),
+                    bag_and_tag_level: tpl.bag_and_tag_level ?? null,
+                    structure_notes: tpl.structure_notes || null,
+                    ...(tpl.shot_clock && typeof tpl.shot_clock === 'object' ? { shot_clock: tpl.shot_clock } : {}),
+                    ...(tpl.tda_rules && typeof tpl.tda_rules === 'object' ? { tda_rules: tpl.tda_rules } : {}),
+                    ...(tpl.dealer_bonus && typeof tpl.dealer_bonus === 'object' ? { dealer_bonus: tpl.dealer_bonus } : {}),
+                    template_version: 1,
+                    version_history: [],
+                    imported_from_pack: pack.id,
+                    source_template_id: tpl.id,
+                };
+
+                const { data: inserted, error: insErr } = await insertTemplateRow({
+                    venue_id: resolvedVenueId,
+                    name: cleanName,
+                    tournament_type: tpl.tournament_type || 'freezeout',
+                    buyin_amount: Number(tpl.buyin_amount) || 0,
+                    buyin_fee: Number(tpl.buyin_fee) || 0,
+                    starting_chips: Number(tpl.starting_chips) || 20000,
+                    blind_structure: Array.isArray(tpl.blind_structure) ? normalizeStructure(tpl.blind_structure) : [],
+                    break_schedule: tpl.break_schedule || [],
+                    payout_structure: tpl.payout_structure || [],
+                    late_registration_levels: tpl.late_registration_levels ?? 6,
+                    allows_rebuys: Boolean(tpl.allows_rebuys),
+                    rebuy_amount: tpl.rebuy_amount ?? null,
+                    rebuy_chips: tpl.rebuy_chips ?? null,
+                    max_rebuys: tpl.max_rebuys ?? null,
+                    rebuy_end_level: tpl.rebuy_end_level ?? null,
+                    allows_addon: Boolean(tpl.allows_addon),
+                    addon_amount: tpl.addon_amount ?? null,
+                    addon_chips: tpl.addon_chips ?? null,
+                    max_entries: tpl.max_entries ?? null,
+                    bounty_amount: tpl.bounty_amount ?? null,
+                    settings: packSettings,
+                });
+
+                if (insErr) throw insErr;
+                if (inserted) {
+                    existingNames.add(nameKey);
+                    importedTemplates.push(hydrateTemplate(inserted));
+                }
+            }
+
+            return res.status(201).json({
+                success: true,
+                data: {
+                    pack_id: pack.id,
+                    pack_name: pack.name,
+                    imported: importedTemplates.length,
+                    skipped: skipped.length,
+                    skipped_templates: skipped,
+                    templates: importedTemplates,
+                }
+            });
         }
 
         const {

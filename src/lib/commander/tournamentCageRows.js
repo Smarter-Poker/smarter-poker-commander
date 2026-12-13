@@ -1,14 +1,21 @@
 import { isEntryPaid, entryPayoutStatus } from './payoutPayments';
 import { entryTotalInvested } from './taxEvents';
 
+// Keep the ladder separate from cash handed over at the cage. Fixed/PKO
+// knockouts were already paid at the table and are never added here.
+export function tournamentCageGross(event, entry, placePrize = entry?.payout_amount) {
+    const credit = event?.tournament_type === 'mystery_bounty'
+        ? Math.max(0, Number(entry?.bounty_winnings ?? entry?.metadata?.bounty_winnings) || 0) : 0;
+    return Math.round(((Number(placePrize) || 0) + credit + Number.EPSILON) * 100) / 100;
+}
+
 // Re-entry clears a previous finish position, not that entry's earned draw.
 // Results and Payouts must use the same recorded entries for cage settlement.
 export function tournamentCageRows(tournamentInfo, entries) {
     const mystery = tournamentInfo?.tournament_type === 'mystery_bounty';
     return (entries || [])
-        .filter(e => !mystery || ['winner','eliminated'].includes(e.status))
-        .map(e => mystery ? { ...e, payout_amount: (Number(e.payout_amount) || 0)
-            + (Number(e.bounty_winnings ?? e.metadata?.bounty_winnings) || 0) } : e)
+        .filter(e => !mystery || ['winner','eliminated','cashed'].includes(e.status))
+        .map(e => mystery ? { ...e, payout_amount: tournamentCageGross(tournamentInfo,e) } : e)
         .filter(e => e.status !== 'cancelled' && Number(e.payout_amount) > 0)
         .map(e => ({
             entry_id: e.id,

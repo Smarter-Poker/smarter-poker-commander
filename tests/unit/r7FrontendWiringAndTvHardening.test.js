@@ -203,8 +203,17 @@ describe('3. P1-1: /commander/pass/[token] proxy-safe API, WCAG viewport, retry 
     };
 
     expect(runBoot({ pathname: '/commander/pass/tok-abc', osPrefersLight: true })).toBe('light');
+    expect(runBoot({ pathname: '/commander/prefill', osPrefersLight: true })).toBe('light');
     expect(runBoot({ pathname: '/tv', venue: { default_theme: 'light', display_theme: 'dark' }, osPrefersLight: true })).toBe('dark');
     expect(runBoot({ pathname: '/commander/tv', venue: { default_theme: 'light', display_theme: 'dark' }, osPrefersLight: true })).toBe('dark');
+  });
+
+  it('pages/commander/prefill.js uses SEOHead (noindex, no maximum-scale=1) and 16px inputs for mobile accessibility', () => {
+    const src = read('pages/commander/prefill.js');
+    expect(src).toContain('<SEOHead');
+    expect(src).toContain('noindex={true}');
+    expect(src).not.toContain('maximum-scale=1');
+    expect(src).toContain('text-base');
   });
 });
 
@@ -378,15 +387,19 @@ describe('4. P1-3: ThemeSyncBridge.jsx paired TV hydration (x-device-credential)
     }
   });
 
-  it('classifies and syncs /commander/pass/* as public and /tv & /commander/tv as tv', () => {
+  it('classifies and syncs /commander/pass/* and /commander/prefill as public and /tv & /commander/tv as tv', () => {
     expect(classifyAppThemeRoute('/commander/pass/tok-1')).toBe('public');
     expect(classifyAppThemeRoute('/commander/pass/[token]')).toBe('public');
+    expect(classifyAppThemeRoute('/commander/prefill')).toBe('public');
     expect(classifyAppThemeRoute('/tv')).toBe('tv');
     expect(classifyAppThemeRoute('/commander/tv')).toBe('tv');
 
     globalThis.localStorage.setItem('commander_venue_theme', JSON.stringify({ default_theme: 'light', display_theme: 'dark' }));
 
     expect(syncAppDocumentTheme({ pathname: '/commander/pass/tok-1' })).toBe('light');
+    expect(globalThis.document.documentElement.dataset.sdTheme).toBe('light');
+
+    expect(syncAppDocumentTheme({ pathname: '/commander/prefill' })).toBe('light');
     expect(globalThis.document.documentElement.dataset.sdTheme).toBe('light');
 
     expect(syncAppDocumentTheme({ pathname: '/tv' })).toBe('dark');

@@ -32,6 +32,9 @@ import {
   calculateTournamentEconomics,
   formatTournamentCurrency,
   generateMysteryEnvelopePool,
+  buildShotClockSettingsPatch,
+  normalizeShotClockConfig,
+  validateStructurePreflight,
 } from '../../../lib/commander/tournamentAnalytics';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { toDateTimeLocalValue } from '../../../lib/commander/businessDate';
@@ -162,6 +165,12 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
   const [shotClockEnabled, setShotClockEnabled] = useState(false);
   const [shotClockSeconds, setShotClockSeconds] = useState(30);
   const [timeBankChips, setTimeBankChips] = useState(6);
+  const [earlyBirdEnabled, setEarlyBirdEnabled] = useState(false);
+  const [earlyBirdChips, setEarlyBirdChips] = useState(2000);
+  const [earlyBirdCutoffLevel, setEarlyBirdCutoffLevel] = useState(1);
+  const [repeatWeeks, setRepeatWeeks] = useState(1);
+  const [targetEventName, setTargetEventName] = useState('');
+  const [milestoneChipTarget, setMilestoneChipTarget] = useState('');
 
   // Club Page sync
   const [postToClubPage, setPostToClubPage] = useState(true);
@@ -240,9 +249,16 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
     setDealerBonusEnabled(Boolean(template.dealer_bonus?.enabled));
     setDealerBonusCost(template.dealer_bonus?.cost || 20);
     setDealerBonusChips(template.dealer_bonus?.chips || 5000);
-    setShotClockEnabled(Boolean(template.shot_clock?.enabled));
-    setShotClockSeconds(template.shot_clock?.seconds || 30);
-    setTimeBankChips(template.shot_clock?.time_bank_chips || 6);
+    const sc = normalizeShotClockConfig(template);
+    setShotClockEnabled(sc.enabled);
+    setShotClockSeconds(sc.seconds);
+    setTimeBankChips(sc.time_bank_chips || 6);
+    setEarlyBirdEnabled(Boolean(template.early_bird_bonus?.enabled));
+    setEarlyBirdChips(template.early_bird_bonus?.chips || 2000);
+    setEarlyBirdCutoffLevel(template.early_bird_bonus?.cutoff_level || 1);
+    setRepeatWeeks(1);
+    setTargetEventName(template.target_event_name || '');
+    setMilestoneChipTarget(template.milestone_chip_target ? String(template.milestone_chip_target) : '');
     setStep(2);
   }
 
@@ -271,6 +287,10 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
     setPromoDropPct(0);
     setDealerBonusEnabled(false);
     setShotClockEnabled(false);
+    setEarlyBirdEnabled(false);
+    setRepeatWeeks(1);
+    setTargetEventName('');
+    setMilestoneChipTarget('');
     setStep(2);
   }
 
@@ -343,9 +363,20 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
           dealer_bonus: dealerBonusEnabled
             ? { enabled: true, cost: dealerBonusCost, chips: dealerBonusChips }
             : { enabled: false, cost: 0, chips: 0 },
-          shot_clock: shotClockEnabled
-            ? { enabled: true, seconds: shotClockSeconds, time_bank_chips: timeBankChips }
-            : { enabled: false, seconds: 30, time_bank_chips: 0 },
+          early_bird_bonus: earlyBirdEnabled
+            ? { enabled: true, chips: earlyBirdChips, cutoff_level: earlyBirdCutoffLevel }
+            : { enabled: false, chips: 0, cutoff_level: 1 },
+          ...buildShotClockSettingsPatch({
+            enabled: shotClockEnabled,
+            seconds: shotClockSeconds,
+            time_bank_chips: timeBankChips,
+          }),
+          ...(tournamentType === 'satellite' && targetEventName.trim()
+            ? { target_event_name: targetEventName.trim() }
+            : {}),
+          ...(tournamentType === 'satellite' && Number(milestoneChipTarget) > 0
+            ? { milestone_chip_target: parseInt(milestoneChipTarget, 10) }
+            : {}),
           mystery_bounty_envelopes: tournamentType === 'mystery_bounty' && bountyAmount > 0
             ? generateMysteryEnvelopePool(bountyAmount * 50, 15)
             : null,
@@ -366,7 +397,7 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
         : '/api/commander/tournaments';
       const requestBody = isBatchMultiFlight
         ? { ...payload, flights: selectedFlights, include_day2: true }
-        : payload;
+        : { ...payload, ...(repeatWeeks > 1 ? { repeat_weeks: repeatWeeks } : {}) };
 
       const res = await commanderFetch(endpoint, {
         method: 'POST',
@@ -1057,7 +1088,15 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
                     checked={shotClockEnabled}
                     onChange={(e) => setShotClockEnabled(e.target.checked)}
                   />
-                  Action Shot Clock
+                  Table-Tablet Shot Clock
+                </label>
+                <label className="flex items-center gap-2 text-xs text-white cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={earlyBirdEnabled}
+                    onChange={(e) => setEarlyBirdEnabled(e.target.checked)}
+                  />
+                  Early-Bird On-Time Bonus
                 </label>
               </div>
               {dealerBonusEnabled && (
@@ -1072,10 +1111,22 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
                   </div>
                 </div>
               )}
+              {earlyBirdEnabled && (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-xs text-[#9FB3C8]">Early-Bird Chips</label>
+                    <input type="number" step="500" value={earlyBirdChips} onChange={(e) => setEarlyBirdChips(parseInt(e.target.value, 10) || 0)} className="cmd-input w-full h-8 text-xs text-center" />
+                  </div>
+                  <div>
+                    <label className="text-xs text-[#9FB3C8]">Seated Before End Of Level</label>
+                    <input type="number" min="1" max="4" value={earlyBirdCutoffLevel} onChange={(e) => setEarlyBirdCutoffLevel(parseInt(e.target.value, 10) || 1)} className="cmd-input w-full h-8 text-xs text-center" />
+                  </div>
+                </div>
+              )}
               {shotClockEnabled && (
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="text-xs text-[#9FB3C8]">Shot Clock (Sec)</label>
+                    <label className="text-xs text-[#9FB3C8]">Table-Tablet Clock (Sec)</label>
                     <input type="number" min="15" max="60" value={shotClockSeconds} onChange={(e) => setShotClockSeconds(parseInt(e.target.value, 10) || 30)} className="cmd-input w-full h-8 text-xs text-center" />
                   </div>
                   <div>
@@ -1084,6 +1135,49 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
                   </div>
                 </div>
               )}
+              {tournamentType === 'satellite' && (
+                <div className="grid grid-cols-2 gap-2 pt-1 border-t border-[#1E3A5F]">
+                  <div>
+                    <label className="text-xs text-[#9FB3C8]">Target Event Name</label>
+                    <input type="text" value={targetEventName} onChange={(e) => setTargetEventName(e.target.value)} placeholder="e.g., Main Event Seat" className="cmd-input w-full h-8 text-xs" />
+                  </div>
+                  <div>
+                    <label className="text-xs text-[#9FB3C8]">Milestone Chip Target (Optional)</label>
+                    <input type="number" step="10000" value={milestoneChipTarget} onChange={(e) => setMilestoneChipTarget(e.target.value)} placeholder="e.g., 100000" className="cmd-input w-full h-8 text-xs text-center" />
+                  </div>
+                </div>
+              )}
+              {!isMultiDay && (
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#1E3A5F]">
+                  <label className="text-xs text-[#9FB3C8]">Recurring Weekly Schedule</label>
+                  <select
+                    value={repeatWeeks}
+                    onChange={(e) => setRepeatWeeks(parseInt(e.target.value, 10) || 1)}
+                    className="cmd-input h-8 text-xs px-2 w-44"
+                  >
+                    <option value={1}>Single Event (1 Week)</option>
+                    <option value={4}>Weekly × 4 Weeks</option>
+                    <option value={8}>Weekly × 8 Weeks</option>
+                    <option value={12}>Weekly × 12 Weeks</option>
+                  </select>
+                </div>
+              )}
+              {(() => {
+                const pf = validateStructurePreflight({
+                  blindStructure,
+                  startingChips,
+                  lateRegLevels,
+                  gameVariant,
+                  tournamentType,
+                  bountyAmount: BOUNTY_TYPES.has(tournamentType) ? bountyAmount : 0,
+                });
+                if (pf.errors.length === 0) return null;
+                return (
+                  <p className="text-xs text-[#EF4444]">
+                    Structure Preflight Error: {pf.errors[0].message}
+                  </p>
+                );
+              })()}
               {economics.breakEvenEntries > 0 && (
                 <p className="text-xs text-[#F2F7FF]">
                   Guarantee Break-Even: <strong>{economics.breakEvenEntries} Entries</strong> ({formatTournamentCurrency(economics.netPrizePerEntry, currency)} Net Prize / Entry)

@@ -14,10 +14,8 @@ import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
-  RefreshCw, Users, Loader2, Lock, Unlock, Save, AlertTriangle, Activity,
-  ZoomIn, ZoomOut, RotateCw, Grid, LayoutGrid, Bell, Check, Undo2, Redo2,
-  Layers, Wrench, Monitor, Trash2, X, Printer, ShieldCheck, Search, MapPin,
-  Banknote, ClipboardList, DoorOpen, Tv, Wine, Navigation, CheckSquare, UserPlus,
+  RefreshCw, Users, Loader2, Lock, Unlock, Save, Activity,
+  RotateCw, LayoutGrid, Bell, Check, Wrench, UserPlus,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
@@ -27,7 +25,7 @@ import { createFloorRefresh } from '../../src/lib/commander/floorRefresh';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
-import { SatinButton, SatinChip, SatinPanel } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
@@ -40,49 +38,14 @@ import {
   FloorWriteRecoveryBanner,
   isNetworkInterruptionError,
 } from '../../src/lib/commander/floorReconnectRecovery';
-import {
-  buildPitSheetSnapshot,
-  savePitSheetSnapshot,
-  loadPitSheetSnapshot,
-  openPrintablePitSheet,
-} from '../../src/lib/commander/pitSheetSnapshot';
 
 const FloorTableActionSheet = dynamic(
   () => import('../../src/components/commander/tables/FloorTableActionSheet'),
   { ssr: false }
 );
 
-const FloorHeatmapBar = dynamic(
-  () => import('../../src/components/commander/floor/FloorHeatmapBar'),
-  { ssr: false }
-);
-
-const TableDemandAdvisorPanel = dynamic(
-  () => import('../../src/components/commander/floor/TableDemandAdvisorPanel'),
-  { ssr: false }
-);
-const TableBalanceAdvisorDrawer = dynamic(
-  () => import('../../src/components/commander/floor/TableBalanceAdvisorDrawer'),
-  { ssr: false }
-);
-const FloorMapEditPanels = dynamic(
-  () => import('../../src/components/commander/floor/FloorMapEditPanels'),
-  { ssr: false }
-);
-const FloorAuditPanel = dynamic(
-  () => import('../../src/components/commander/floor/FloorAuditPanel'),
-  { ssr: false }
-);
-const FloorQuickJumpBar = dynamic(
-  () => import('../../src/components/commander/floor/FloorQuickJumpBar'),
-  { ssr: false }
-);
 const SeatWaitlistBridgeModal = dynamic(
   () => import('../../src/components/commander/tables/SeatWaitlistBridgeModal'),
-  { ssr: false }
-);
-const FloorTvRemoteDrawer = dynamic(
-  () => import('../../src/components/commander/floor/FloorTvRemoteDrawer'),
   { ssr: false }
 );
 
@@ -197,41 +160,17 @@ export default function FloorMap() {
   const [loadError, setLoadError] = useState(null);
   const [missingFeeds, setMissingFeeds] = useState([]);
   const [editMode, setEditMode] = useState(false);
-  const [snapToGrid, setSnapToGrid] = useState(true);
+  const snapToGrid = true;
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [canEdit, setCanEdit] = useState(false);
   const [venueId, setVenueId] = useState(null);
-  const [venueName, setVenueName] = useState('');
-  const [rawWaitlist, setRawWaitlist] = useState([]);
-  const [activeGamesList, setActiveGamesList] = useState([]);
   const lastGood = useLastGoodData();
   const { succeed: markLoaded, fail: keepLastGood } = lastGood;
   const [selectedTableId, setSelectedTableId] = useState(null);
   const [zoom, setZoom] = useState(1);
   const [heatmapMode, setHeatmapMode] = useState('normal');
-  const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
-  const [showBalanceAdvisor, setShowBalanceAdvisor] = useState(false);
-  const [showAuditPanel, setShowAuditPanel] = useState(false);
-  const [showQuickJump, setShowQuickJump] = useState(false);
-  const [showTvRemote, setShowTvRemote] = useState(false);
   const [waitlistBridge, setWaitlistBridge] = useState(null); // { table, seatNumber, openSeatNumbers }
-
-  // Room Landmarks, Named Pit Zones & Multi-Select Align/Distribute state
-  const [landmarks, setLandmarks] = useState([]);
-  const [zones, setZones] = useState([]);
-  const [activeZoneId, setActiveZoneId] = useState('all');
-  const [showEditToolsPanel, setShowEditToolsPanel] = useState(false);
-  const [editToolsTab, setEditToolsTab] = useState('align');
-  const [savingAnnotations, setSavingAnnotations] = useState(false);
-  const [multiSelectMode, setMultiSelectMode] = useState(false);
-  const [multiSelectedIds, setMultiSelectedIds] = useState([]);
-  const [draggingLandmarkId, setDraggingLandmarkId] = useState(null);
-  const landmarkDragOffsetRef = useRef({ x: 0, y: 0 });
-  const landmarksRef = useRef([]);
-  landmarksRef.current = landmarks;
-  const zonesRef = useRef([]);
-  zonesRef.current = zones;
 
   // Minute-precision hydration-safe clock (avoids 1s full-canvas re-renders)
   const [now] = useClientNow({ intervalMs: 15000 });
@@ -244,20 +183,12 @@ export default function FloorMap() {
   const [hasChanges, setHasChanges] = useState(false);
   const [toast, setToast] = useState(null);
 
-  // Multi-step Undo / Redo (up to 30 layout steps) + pinch/pan gesture tracking
+  // Multi-step Undo / Redo (Cmd+Z / Cmd+Shift+Z in edit mode) + pinch/pan gesture tracking
   const [undoStack, setUndoStack] = useState([]);
   const [redoStack, setRedoStack] = useState([]);
   const dragSnapshotRef = useRef(null);
   const dragPushedUndoRef = useRef(false);
   const pinchRef = useRef(null);
-
-  // Saved Layout Templates state
-  const [layoutTemplates, setLayoutTemplates] = useState([]);
-  const [showTemplatesPanel, setShowTemplatesPanel] = useState(false);
-  const [templateName, setTemplateName] = useState('');
-  const [templateDesc, setTemplateDesc] = useState('');
-  const [savingTemplate, setSavingTemplate] = useState(false);
-  const [deletingTemplateId, setDeletingTemplateId] = useState(null);
 
   const stageTable = useCallback(id => {
     if (!dirtyTables.current.has(id)) dirtyTables.current.set(id, persistedLayout.current.get(id));
@@ -353,7 +284,6 @@ export default function FloorMap() {
       }
       setCanEdit(hasPermission(parsed, 'manage_games'));
       setVenueId(parsed.venue_id);
-      if (parsed.venue_name) setVenueName(parsed.venue_name);
     } catch {
       router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
     }
@@ -434,7 +364,6 @@ export default function FloorMap() {
       });
 
       setTables(rawTables);
-      setActiveGamesList(activeGames);
 
       // Sync saved positions & rotations from server whenever there are no unsaved local edits
       const posMap = {};
@@ -478,21 +407,17 @@ export default function FloorMap() {
       }
 
       // Waitlist counts
-      let waitingEntries = [];
       if (waitlistRes?.success) {
         const grouped = {};
         const arr = Array.isArray(waitlistRes.data) ? waitlistRes.data : [];
-        waitingEntries = arr.filter((w) => w.status === 'waiting' || w.status === 'called');
         arr.filter((w) => w.status === 'waiting').forEach((w) => {
           const g = (w.game_type || 'Unknown').toUpperCase();
           grouped[g] = (grouped[g] || 0) + 1;
         });
         setWaitlists(grouped);
-        setRawWaitlist(waitingEntries);
       }
 
       // Active dealers map
-      let nextDealerMap = {};
       if (rotRes?.success) {
         const rots = asArray(apiData(rotRes).rotations).length > 0
           ? asArray(apiData(rotRes).rotations)
@@ -503,12 +428,10 @@ export default function FloorMap() {
             dMap[r.table_number] = r.dealer_name || r.commander_dealers?.name || 'Dealer';
           }
         });
-        nextDealerMap = dMap;
         setDealerMap(dMap);
       }
 
       // Active floor calls per table
-      let nextCallsMap = {};
       if (fcRes?.success) {
         const directCalls = asArray(fcRes?.data);
         const fcList = directCalls.length > 0 ? directCalls : asArray(apiData(fcRes).calls);
@@ -519,7 +442,6 @@ export default function FloorMap() {
             fcMap[c.table_number].push(c);
           }
         });
-        nextCallsMap = fcMap;
         setFloorCallsMap(fcMap);
       }
 
@@ -532,7 +454,6 @@ export default function FloorMap() {
       }
 
       // Batched live sessions for per-seat dots around active ovals
-      let nextSessionsMap = {};
       const activeNums = rawTables
         .filter((t) => t.status === 'in_use')
         .map((t) => t.table_number ?? t.number)
@@ -545,7 +466,6 @@ export default function FloorMap() {
           );
           if (outdated()) return;
           if (batchJson?.success && batchJson.data && typeof batchJson.data === 'object') {
-            nextSessionsMap = batchJson.data;
             setSessionsMap(batchJson.data);
           } else unavailable.push('Seat Sessions');
         } catch { unavailable.push('Seat Sessions'); }
@@ -554,19 +474,6 @@ export default function FloorMap() {
       }
       if (!outdated()) {
         setMissingFeeds(unavailable);
-        savePitSheetSnapshot(
-          venueId,
-          buildPitSheetSnapshot({
-            venueId,
-            venueName,
-            tables: rawTables,
-            games: activeGames,
-            sessions: nextSessionsMap,
-            dealerMap: nextDealerMap,
-            floorCalls: nextCallsMap,
-            waitlist: waitingEntries,
-          })
-        );
       }
     } catch (err) {
       if (!outdated() && err?.name !== 'AbortError') {
@@ -576,7 +483,7 @@ export default function FloorMap() {
     } finally {
       if (!outdated()) setLoading(false);
     }
-  }, [venueId, venueName, markLoaded, keepLastGood]);
+  }, [venueId, markLoaded, keepLastGood]);
 
   const fetchAll = useCallback(() => mapRefresh.current?.refresh(), []);
 
@@ -602,217 +509,6 @@ export default function FloorMap() {
   }, [venueId, readMap, fetchAll]);
 
   useCommanderSync(venueId, fetchAll, { entities: ['tables', 'games', 'floor_calls', 'dealers', 'waitlist'] });
-
-  const fetchLayoutTemplates = useCallback(async (signal) => {
-    if (!venueId) return;
-    try {
-      const opts = signal instanceof AbortSignal ? { signal } : {};
-      const res = await commanderFetch(`/api/commander/floor/presets?kind=floor_layout&venue_id=${venueId}`, opts);
-      if (!res.ok) return;
-      const json = await res.json().catch(() => null);
-      if (signal?.aborted || !json?.success) return;
-      const d = apiData(json);
-      setLayoutTemplates(asArray(d.floor_layout_templates));
-      if (d.floor_map_annotations && typeof d.floor_map_annotations === 'object') {
-        setLandmarks(asArray(d.floor_map_annotations.landmarks));
-        setZones(asArray(d.floor_map_annotations.zones));
-      }
-    } catch {
-      // Templates are secondary layout tools; keep floor map running.
-    }
-  }, [venueId]);
-
-  const handleSaveAnnotations = useCallback(async ({ landmarks: nextLandmarks, zones: nextZones }) => {
-    if (!venueId || savingAnnotations) return;
-    setSavingAnnotations(true);
-    try {
-      const res = await commanderFetch('/api/commander/floor/presets', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          venue_id: venueId,
-          kind: 'map_annotations',
-          landmarks: nextLandmarks,
-          zones: nextZones,
-        }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) {
-        if (isNetworkInterruptionError({ status: res.status })) {
-          writeRecovery.recordInterrupted({
-            actionLabel: 'Save Floor Map Annotations',
-            operationKey: `annotations:${venueId}`,
-            meta: { kind: 'annotations', landmarks: nextLandmarks, zones: nextZones },
-          });
-          return;
-        }
-        setToast({ type: 'error', text: extractErr(json, 'Could Not Save Floor Map Annotations') });
-        return;
-      }
-      const savedAnn = apiData(json)?.floor_map_annotations || { landmarks: nextLandmarks, zones: nextZones };
-      setLandmarks(asArray(savedAnn.landmarks));
-      setZones(asArray(savedAnn.zones));
-      setToast({ type: 'success', text: 'Saved Floor Map Landmarks And Pit Zones' });
-    } catch (err) {
-      if (isNetworkInterruptionError(err)) {
-        writeRecovery.recordInterrupted({
-          actionLabel: 'Save Floor Map Annotations',
-          operationKey: `annotations:${venueId}`,
-          meta: { kind: 'annotations', landmarks: nextLandmarks, zones: nextZones },
-        });
-      } else {
-        setToast({ type: 'error', text: 'Could Not Save Floor Map Annotations. Please Try Again.' });
-      }
-    } finally {
-      setSavingAnnotations(false);
-    }
-  }, [venueId, savingAnnotations, writeRecovery]);
-
-  const handleApplyAlignment = useCallback(async (operation) => {
-    if (!editMode || saving || multiSelectedIds.length < 2) return;
-    try {
-      const { computeMultiSelectAlignment } = await import('../../src/components/commander/floor/FloorMapEditPanels');
-      const { nextPositions, changedIds } = computeMultiSelectAlignment(operation, multiSelectedIds, positions, {
-        snapToGrid,
-        gridPx: GRID_SNAP_PX,
-      });
-      if (!changedIds.length) {
-        setToast({ type: 'success', text: 'Selected Tables Are Already Aligned' });
-        return;
-      }
-      pushUndoSnapshot(cloneLayoutSnapshot(positions, rotations));
-      changedIds.forEach((id) => stageTable(id));
-      setPositions(nextPositions);
-      setToast({ type: 'success', text: `Aligned ${changedIds.length} ${changedIds.length === 1 ? 'Table' : 'Tables'}. Tap Save Layout To Persist.` });
-    } catch {
-      setToast({ type: 'error', text: 'Could Not Align Selected Tables' });
-    }
-  }, [editMode, saving, multiSelectedIds, positions, rotations, snapToGrid, pushUndoSnapshot, stageTable]);
-
-  const handlePrintPitSheet = useCallback(() => {
-    const snap = !loadError && tables.length > 0
-      ? buildPitSheetSnapshot({
-          venueId,
-          venueName,
-          tables,
-          games: activeGamesList,
-          sessions: sessionsMap,
-          dealerMap,
-          floorCalls: floorCallsMap,
-          waitlist: rawWaitlist,
-        })
-      : loadPitSheetSnapshot(venueId);
-    if (!snap) {
-      setToast({ type: 'error', text: 'No Pit Sheet Snapshot Available Yet' });
-      return;
-    }
-    openPrintablePitSheet(snap, {
-      venueName,
-      offline: Boolean(loadError) || (typeof navigator !== 'undefined' && navigator.onLine === false),
-    });
-  }, [loadError, tables, venueId, venueName, activeGamesList, sessionsMap, dealerMap, floorCallsMap, rawWaitlist]);
-
-  useEffect(() => {
-    if (!venueId) return undefined;
-    const ctrl = new AbortController();
-    fetchLayoutTemplates(ctrl.signal);
-    return () => ctrl.abort();
-  }, [venueId, fetchLayoutTemplates]);
-
-  const handleSaveTemplate = async (e) => {
-    e.preventDefault();
-    if (savingTemplate || !venueId || !tables.length) return;
-    const cleanName = templateName.trim();
-    if (!cleanName) {
-      setToast({ type: 'error', text: 'Enter A Template Name Before Saving' });
-      return;
-    }
-    setSavingTemplate(true);
-    try {
-      const payloadPositions = tables.map((t) => {
-        const pos = positions[t.id] || { x: 0, y: 0 };
-        return {
-          table_id: t.id,
-          table_number: t.table_number ?? t.number ?? null,
-          position_x: Math.round(pos.x),
-          position_y: Math.round(pos.y),
-          rotation: Number(rotations[t.id]) || 0,
-        };
-      });
-      const res = await commanderFetch('/api/commander/floor/presets', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          venue_id: venueId,
-          kind: 'floor_layout',
-          name: cleanName,
-          description: templateDesc.trim(),
-          positions: payloadPositions,
-        }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) {
-        setToast({ type: 'error', text: extractErr(json, 'Could Not Save Layout Template') });
-        return;
-      }
-      setLayoutTemplates(asArray(apiData(json).floor_layout_templates));
-      setTemplateName('');
-      setTemplateDesc('');
-      setToast({ type: 'success', text: `Saved Layout Template "${cleanName}"` });
-    } catch {
-      setToast({ type: 'error', text: 'Could Not Save Layout Template. Please Try Again.' });
-    } finally {
-      setSavingTemplate(false);
-    }
-  };
-
-  const handleApplyTemplate = (tpl) => {
-    if (!tpl || !Array.isArray(tpl.positions) || !tables.length) return;
-    pushUndoSnapshot(cloneLayoutSnapshot(positions, rotations));
-    const byId = new Map(tpl.positions.filter((p) => p.table_id).map((p) => [String(p.table_id), p]));
-    const byNum = new Map(tpl.positions.filter((p) => p.table_number != null).map((p) => [String(p.table_number), p]));
-    const nextPos = { ...positions };
-    const nextRot = { ...rotations };
-    let applied = 0;
-    for (const t of tables) {
-      const tNum = t.table_number ?? t.number;
-      const match = byId.get(String(t.id)) || (tNum != null ? byNum.get(String(tNum)) : null);
-      if (!match) continue;
-      nextPos[t.id] = { x: Number(match.position_x) || 0, y: Number(match.position_y) || 0 };
-      nextRot[t.id] = Number(match.rotation) || 0;
-      stageTable(t.id);
-      applied += 1;
-    }
-    if (applied === 0) {
-      setToast({ type: 'error', text: 'Template Did Not Match Any Tables In This Room' });
-      return;
-    }
-    setPositions(nextPos);
-    setRotations(nextRot);
-    setShowTemplatesPanel(false);
-    setToast({ type: 'success', text: `Applied "${tpl.name}" As Draft (${applied} ${applied === 1 ? 'Table' : 'Tables'}). Tap Save Layout To Persist.` });
-  };
-
-  const handleDeleteTemplate = async (tplId, name) => {
-    if (!tplId || deletingTemplateId) return;
-    setDeletingTemplateId(tplId);
-    try {
-      const res = await commanderFetch(`/api/commander/floor/presets?kind=floor_layout&id=${encodeURIComponent(tplId)}&venue_id=${venueId}`, {
-        method: 'DELETE',
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) {
-        setToast({ type: 'error', text: extractErr(json, 'Could Not Delete Layout Template') });
-        return;
-      }
-      setLayoutTemplates(asArray(apiData(json).floor_layout_templates));
-      setToast({ type: 'success', text: `Deleted Layout Template "${name}"` });
-    } catch {
-      setToast({ type: 'error', text: 'Could Not Delete Layout Template. Please Try Again.' });
-    } finally {
-      setDeletingTemplateId(null);
-    }
-  };
 
   const savePositions = async () => {
     const updates = Array.from(dirtyTables.current)
@@ -925,12 +621,6 @@ export default function FloorMap() {
   const handleDragStart = (e, tableId) => {
     if (!editMode || saving) return;
     if (e.touches && e.touches.length >= 2) return;
-    if (multiSelectMode || e.shiftKey) {
-      e.preventDefault();
-      e.stopPropagation();
-      setMultiSelectedIds((prev) => (prev.includes(tableId) ? prev.filter((id) => id !== tableId) : [...prev, tableId]));
-      return;
-    }
     e.preventDefault();
     const pos = positions[tableId] || { x: 0, y: 0 };
     const { clientX, clientY } = getEventPos(e);
@@ -1035,56 +725,8 @@ export default function FloorMap() {
     };
   }, [draggingId, handleDragMove, handleDragEnd]);
 
-  useEffect(() => {
-    if (!draggingLandmarkId) return undefined;
-    const onMove = (e) => {
-      if (!canvasRef.current) return;
-      e.preventDefault();
-      const { clientX, clientY } = getEventPos(e);
-      const canvasRect = canvasRef.current.getBoundingClientRect();
-      const scrollTop = canvasRef.current.scrollTop || 0;
-      const scrollLeft = canvasRef.current.scrollLeft || 0;
-      let nextX = Math.max(0, (clientX - canvasRect.left + scrollLeft - landmarkDragOffsetRef.current.x) / zoom);
-      let nextY = Math.max(0, (clientY - canvasRect.top + scrollTop - landmarkDragOffsetRef.current.y) / zoom);
-      if (snapToGrid) {
-        nextX = Math.round(nextX / GRID_SNAP_PX) * GRID_SNAP_PX;
-        nextY = Math.round(nextY / GRID_SNAP_PX) * GRID_SNAP_PX;
-      }
-      setLandmarks((prev) => prev.map((lm) => (lm.id === draggingLandmarkId ? { ...lm, x: Math.round(nextX), y: Math.round(nextY) } : lm)));
-    };
-    const onEnd = () => {
-      setDraggingLandmarkId(null);
-      handleSaveAnnotations({ landmarks: landmarksRef.current, zones: zonesRef.current });
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onEnd);
-    window.addEventListener('touchmove', onMove, { passive: false });
-    window.addEventListener('touchend', onEnd);
-    window.addEventListener('touchcancel', onEnd);
-    return () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onEnd);
-      window.removeEventListener('touchmove', onMove);
-      window.removeEventListener('touchend', onEnd);
-      window.removeEventListener('touchcancel', onEnd);
-    };
-  }, [draggingLandmarkId, zoom, snapToGrid, handleSaveAnnotations]);
-
-  // Zone-filtered tables
-  const visibleTables = (() => {
-    if (!activeZoneId || activeZoneId === 'all' || zones.length === 0) return tables;
-    if (activeZoneId === 'unassigned') {
-      const assigned = new Set();
-      zones.forEach((z) => asArray(z.table_numbers).forEach((n) => assigned.add(Number(n))));
-      return tables.filter((t) => !assigned.has(Number(t.table_number ?? t.number)));
-    }
-    const z = zones.find((item) => String(item.id) === String(activeZoneId));
-    if (!z) return tables;
-    const allowed = new Set(asArray(z.table_numbers).map(Number));
-    return tables.filter((t) => allowed.has(Number(t.table_number ?? t.number)));
-  })();
-
   // Computed stats
+  const visibleTables = tables;
   const activeTables = visibleTables.filter((t) => t.status === 'in_use');
   const cashActive = activeTables.filter((t) => (t.mode || t.table_purpose || 'cash') !== 'tournament').length;
   const tournamentActive = activeTables.filter((t) => (t.mode || t.table_purpose) === 'tournament').length;
@@ -1106,20 +748,6 @@ export default function FloorMap() {
       }
     }
     return count;
-  };
-
-  const openSeatsTotal = tables
-    .filter((t) => t.status !== 'maintenance' && t.status !== 'breaking')
-    .reduce((s, t) => s + Math.max(0, (t.max_seats || 9) - (t.current_players || 0)), 0);
-  const lowTimeTablesCount = tables.reduce((s, t) => s + (getLowTimeCount(t) > 0 ? 1 : 0), 0);
-  const occupancyPct = totalSeats > 0 ? Math.round((occupiedSeats / totalSeats) * 100) : 0;
-  const heatmapSummary = {
-    activeTables: activeTables.length,
-    openSeats: openSeatsTotal,
-    floorCalls: totalActiveCalls,
-    lowTimeTables: lowTimeTablesCount,
-    occupancyPct,
-    totalTables: tables.length,
   };
 
   const selectedTable = tables.find((t) => t.id === selectedTableId) || null;
@@ -1219,520 +847,142 @@ export default function FloorMap() {
       <SEOHead title="Commander - Floor Map" description="Spatial Poker Room Floor Map." noindex={true} />
       <div style={{ minHeight: '100vh', background: '#040D18', color: '#F2F7FF', fontFamily: 'Inter, sans-serif', display: 'flex', flexDirection: 'column' }}>
 
-        {/* Top bar */}
-        <div data-page-bar="" style={{ padding: '6px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, background: '#0A1829', borderBottom: '1px solid #2A4560', flexShrink: 0 }}>
+        {/* Compact Top Bar — 3-4 controls max */}
+        <div data-page-bar="" style={{ padding: '8px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, background: '#0A1829', borderBottom: '1px solid #2A4560', flexShrink: 0 }}>
           <p role="status" style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600, margin: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
             <Activity size={14} color="#F2F7FF" aria-hidden="true" />
-            {loading ? 'Loading Floor Map…' : loadError ? 'Floor Map Unavailable' : <>{formatClientTime(now, { hour: 'numeric', minute: '2-digit' })} · {tables.length} Tables</>}
+            {loading ? 'Loading Floor Map…' : loadError ? 'Floor Map Unavailable' : <>{formatClientTime(now, { hour: 'numeric', minute: '2-digit' })} · {tables.length} Tables · {occupiedSeats}/{totalSeats} Seats</>}
           </p>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-            <SatinButton disabled={!tables.length} onClick={fitRoom} style={{ ...btnStyle, width: 'auto', padding: '0 10px' }}>
-              Fit Room
-            </SatinButton>
-            {/* Zoom controls (44px touch targets) */}
-            <SatinButton onClick={() => setZoom((z) => Math.min(z, Math.max(0.1, +(z - 0.1).toFixed(1))))} aria-label="Zoom Out" style={btnStyle}>
-              <ZoomOut size={16} color="#BDD0E2" />
-            </SatinButton>
-            <SatinButton
-              onClick={() => setZoom(1)}
-              aria-label="Reset Zoom To 100 Percent"
-              style={{ ...btnStyle, width: 'auto', padding: '0 10px', fontSize: 12, fontWeight: 700, color: '#BDD0E2' }}
-            >
-              {Math.round(zoom * 100)}%
-            </SatinButton>
-            <SatinButton onClick={() => setZoom((z) => Math.min(1.5, +(z + 0.1).toFixed(1)))} aria-label="Zoom In" style={btnStyle}>
-              <ZoomIn size={16} color="#BDD0E2" />
-            </SatinButton>
-
-            <div style={{ width: 1, height: 24, background: '#2A4560', margin: '0 2px' }} />
-
-            {/* Snap-To-Grid, Auto-Arrange, Undo/Redo & Templates (Edit Mode) */}
-            {editMode && (
+            {!editMode ? (
               <>
-                <SatinButton
-                  pressed={snapToGrid}
-                  onClick={() => setSnapToGrid((v) => !v)}
-                  aria-label="Toggle Snap-To-Grid"
-                  style={{
-                    ...btnStyle,
-                    width: 'auto',
-                    padding: '0 10px',
-                    gap: 5,
-                    color: snapToGrid ? '#FFFFFF' : '#BDD0E2',
-                    fontSize: 12,
-                    fontWeight: 700,
-                  }}
-                >
-                  <Grid size={14} /> Snap-To-Grid
+                <div role="group" aria-label="Floor Map Filter" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                  {[
+                    { key: 'normal', label: 'All' },
+                    { key: 'open_seats', label: 'Open Seats' },
+                    { key: 'floor_calls', label: totalActiveCalls > 0 ? `Floor Calls (${totalActiveCalls})` : 'Floor Calls' },
+                  ].map((f) => (
+                    <SatinChip
+                      key={f.key}
+                      selected={heatmapMode === f.key}
+                      tone={f.key === 'floor_calls' && totalActiveCalls > 0 ? 'danger' : 'default'}
+                      onClick={() => setHeatmapMode(f.key)}
+                      style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}
+                    >
+                      {f.label}
+                    </SatinChip>
+                  ))}
+                </div>
+                <SatinButton disabled={!tables.length} onClick={fitRoom} style={{ ...btnStyle, width: 'auto', padding: '0 12px' }}>
+                  Fit Room
                 </SatinButton>
+                {canEdit && (
+                  <SatinButton
+                    disabled={loading || Boolean(loadError) || saving}
+                    onClick={() => {
+                      setEditMode(true);
+                      setSelectedTableId(null);
+                    }}
+                    aria-label="Edit Layout"
+                    style={{ ...btnStyle, width: 'auto', padding: '0 12px', gap: 6 }}
+                  >
+                    <Lock size={15} color="#9FB3C8" />
+                    Edit Layout
+                  </SatinButton>
+                )}
+              </>
+            ) : (
+              <>
                 <SatinButton
                   disabled={saving}
                   onClick={handleAutoArrange}
                   aria-label="Auto-Arrange Grid"
-                  style={{ ...btnStyle, width: 'auto', padding: '0 10px', gap: 5, color: '#BDD0E2', fontSize: 12, fontWeight: 700 }}
+                  style={{ ...btnStyle, width: 'auto', padding: '0 12px', gap: 5, color: '#BDD0E2', fontSize: 12, fontWeight: 700 }}
                 >
                   <LayoutGrid size={14} /> Auto-Arrange
                 </SatinButton>
+                {hasChanges && (
+                  <SatinButton
+                    disabled={saving}
+                    style={{ ...btnStyle, width: 'auto', padding: '0 12px' }}
+                    onClick={() => {
+                      dirtyTables.current.clear();
+                      setUndoStack([]);
+                      setRedoStack([]);
+                      setPositions(savedLayout.current.positions);
+                      setRotations(savedLayout.current.rotations);
+                      setHasChanges(false);
+                      setEditMode(false);
+                      fetchAll();
+                    }}
+                  >
+                    Discard
+                  </SatinButton>
+                )}
+                {hasChanges && (
+                  <SatinButton
+                    variant="primary"
+                    onClick={savePositions}
+                    disabled={saving || Boolean(loadError)}
+                    style={{ ...btnStyle, width: 'auto', padding: '0 14px', gap: 5 }}
+                  >
+                    {saving ? <Loader2 size={14} color="#fff" style={{ animation: 'spin 1s linear infinite' }} /> : <Save size={14} color="#fff" />}
+                    <span style={{ fontSize: 12, fontWeight: 700, color: '#fff' }}>{saving ? 'Saving...' : 'Save Layout'}</span>
+                  </SatinButton>
+                )}
                 <SatinButton
-                  disabled={saving || undoStack.length === 0}
-                  onClick={handleUndo}
-                  aria-label="Undo Layout Change"
-                  style={{ ...btnStyle, width: 'auto', padding: '0 10px', gap: 5, color: '#BDD0E2', fontSize: 12, fontWeight: 700 }}
+                  pressed={true}
+                  disabled={saving || hasChanges}
+                  onClick={() => {
+                    setEditMode(false);
+                    setSelectedTableId(null);
+                  }}
+                  aria-label="Done Editing Layout"
+                  style={{ ...btnStyle, width: 'auto', padding: '0 12px', gap: 6 }}
                 >
-                  <Undo2 size={14} aria-hidden="true" /> Undo
-                </SatinButton>
-                <SatinButton
-                  disabled={saving || redoStack.length === 0}
-                  onClick={handleRedo}
-                  aria-label="Redo Layout Change"
-                  style={{ ...btnStyle, width: 'auto', padding: '0 10px', gap: 5, color: '#BDD0E2', fontSize: 12, fontWeight: 700 }}
-                >
-                  <Redo2 size={14} aria-hidden="true" /> Redo
-                </SatinButton>
-                <SatinButton
-                  pressed={showTemplatesPanel}
-                  disabled={saving}
-                  onClick={() => setShowTemplatesPanel((v) => !v)}
-                  aria-expanded={showTemplatesPanel}
-                  aria-label="Layout Templates"
-                  style={{ ...btnStyle, width: 'auto', padding: '0 10px', gap: 5, color: '#FFFFFF', fontSize: 12, fontWeight: 700 }}
-                >
-                  <Layers size={14} aria-hidden="true" /> Templates
-                </SatinButton>
-                <SatinButton
-                  pressed={showEditToolsPanel}
-                  disabled={saving}
-                  onClick={() => setShowEditToolsPanel((v) => !v)}
-                  aria-expanded={showEditToolsPanel}
-                  aria-label="Zones, Landmarks, And Align Tools"
-                  style={{ ...btnStyle, width: 'auto', padding: '0 10px', gap: 5, color: showEditToolsPanel ? '#FFFFFF' : '#F2F7FF', fontSize: 12, fontWeight: 700 }}
-                >
-                  <MapPin size={14} aria-hidden="true" /> Zones &amp; Align
+                  <Unlock size={15} color="#F2F7FF" />
+                  Done
                 </SatinButton>
               </>
             )}
 
-            {/* Edit/View toggle */}
-            {canEdit && <SatinButton
-              pressed={editMode}
-              disabled={loading || Boolean(loadError) || saving || (editMode && hasChanges)}
-              onClick={() => {
-                const next = !editMode;
-                setEditMode(next);
-                setSelectedTableId(null);
-                setShowTemplatesPanel(false);
-                setShowEditToolsPanel(next);
-                if (!next) {
-                  setMultiSelectMode(false);
-                  setMultiSelectedIds([]);
-                }
-              }}
-              title={editMode ? 'Lock Layout' : 'Unlock To Edit'}
-              aria-label={editMode ? 'Lock Layout' : 'Unlock To Edit'}
-              style={{ ...btnStyle, width: 'auto', padding: '0 12px', gap: 6 }}
-            >
-              {editMode ? <Unlock size={18} color="#F2F7FF" /> : <Lock size={18} color="#9FB3C8" />}
-              {editMode ? 'Lock Layout' : 'Edit Layout'}
-            </SatinButton>}
-
-            {editMode && hasChanges && (
-              <SatinButton disabled={saving} style={{ ...btnStyle, width: 'auto', padding: '0 12px' }}
-                onClick={() => {
-                  dirtyTables.current.clear();
-                  setUndoStack([]);
-                  setRedoStack([]);
-                  setPositions(savedLayout.current.positions);
-                  setRotations(savedLayout.current.rotations);
-                  setHasChanges(false);
-                  setEditMode(false);
-                  setShowTemplatesPanel(false);
-                  fetchAll();
-                }}>
-                Discard Edits
-              </SatinButton>
-            )}
-            {/* Save button */}
-            {editMode && hasChanges && (
-              <SatinButton
-                variant="primary"
-                onClick={savePositions}
-                disabled={saving || Boolean(loadError)}
-                style={{ ...btnStyle, width: 'auto', padding: '0 14px', gap: 5 }}
-              >
-                {saving ? <Loader2 size={14} color="#fff" style={{ animation: 'spin 1s linear infinite' }} /> : <Save size={14} color="#fff" />}
-                <span style={{ fontSize: 12, fontWeight: 700, color: '#fff' }}>{saving ? 'Saving...' : 'Save Layout'}</span>
-              </SatinButton>
-            )}
             {saved && (
               <span style={{ fontSize: 12, color: '#F2F7FF', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
                 <Check size={14} /> Saved
               </span>
             )}
 
-            <SatinButton
-              pressed={showBalanceAdvisor}
-              onClick={() => setShowBalanceAdvisor((v) => !v)}
-              aria-expanded={showBalanceAdvisor}
-              aria-label="Toggle Table Balance Advisor"
-              style={{
-                ...btnStyle,
-                width: 'auto',
-                padding: '0 10px',
-                gap: 5,
-                color: showBalanceAdvisor ? '#FFFFFF' : '#F2F7FF',
-                fontSize: 12,
-                fontWeight: 700,
-              }}
-            >
-              Balance
-            </SatinButton>
-
-            <SatinButton
-              pressed={showDemandAdvisor}
-              onClick={() => setShowDemandAdvisor((v) => !v)}
-              aria-expanded={showDemandAdvisor}
-              aria-label="Toggle Demand Advisor"
-              style={{
-                ...btnStyle,
-                width: 'auto',
-                padding: '0 10px',
-                gap: 5,
-                color: showDemandAdvisor ? '#FFFFFF' : '#F2F7FF',
-                fontSize: 12,
-                fontWeight: 700,
-              }}
-            >
-              <Activity size={14} aria-hidden="true" /> Demand Advisor
-            </SatinButton>
-
-            <SatinButton
-              onClick={() => router.push('/commander/must-move?tab=changes').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e))}
-              aria-label="Open Table-Change Queue"
-              style={{
-                ...btnStyle,
-                width: 'auto',
-                padding: '0 10px',
-                gap: 5,
-                color: '#F2F7FF',
-                fontSize: 12,
-                fontWeight: 700,
-              }}
-            >
-              Table-Change Queue
-            </SatinButton>
-
-            <SatinButton
-              onClick={() => router.push('/commander/displays/floor-wallboard?preview=1').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e))}
-              aria-label="Open Pit Boss Wallboard"
-              style={{
-                ...btnStyle,
-                width: 'auto',
-                padding: '0 10px',
-                gap: 5,
-                color: '#F2F7FF',
-                fontSize: 12,
-                fontWeight: 700,
-              }}
-            >
-              <Monitor size={14} aria-hidden="true" /> Pit Boss Wallboard
-            </SatinButton>
-
-            <SatinButton
-              onClick={() => setShowTvRemote(true)}
-              aria-label="Open TV Remote Control"
-              data-testid="floor-tv-remote-btn"
-              style={{
-                ...btnStyle,
-                width: 'auto',
-                padding: '0 10px',
-                gap: 5,
-                color: '#F2F7FF',
-                fontSize: 12,
-                fontWeight: 700,
-              }}
-            >
-              <Tv size={14} aria-hidden="true" /> TV Remote
-            </SatinButton>
-
-            <SatinButton
-              onClick={() => setShowAuditPanel(true)}
-              aria-label="Open Floor Audit Log"
-              style={{
-                ...btnStyle,
-                width: 'auto',
-                padding: '0 10px',
-                gap: 5,
-                color: '#F2F7FF',
-                fontSize: 12,
-                fontWeight: 700,
-              }}
-            >
-              <ShieldCheck size={14} aria-hidden="true" /> Floor Audit Log
-            </SatinButton>
-
-            <SatinButton
-              onClick={handlePrintPitSheet}
-              aria-label="Print Pit Sheet"
-              style={{
-                ...btnStyle,
-                width: 'auto',
-                padding: '0 10px',
-                gap: 5,
-                color: '#F2F7FF',
-                fontSize: 12,
-                fontWeight: 700,
-              }}
-            >
-              <Printer size={14} aria-hidden="true" /> Print Pit Sheet
-            </SatinButton>
-
-            <SatinButton
-              onClick={() => setShowQuickJump(true)}
-              aria-label="Quick Jump Bar"
-              style={{
-                ...btnStyle,
-                width: 'auto',
-                padding: '0 10px',
-                gap: 5,
-                color: '#F2F7FF',
-                fontSize: 12,
-                fontWeight: 700,
-              }}
-            >
-              <Search size={14} aria-hidden="true" /> Quick Jump
-            </SatinButton>
-
             <SatinButton onClick={() => fetchAll()} style={btnStyle} aria-label="Refresh Floor Map">
               <RefreshCw size={15} color="#BDD0E2" />
             </SatinButton>
             <PageHelp
               title="Floor Map"
-              summary="A Live Map Of The Room Laid Out Like The Real Floor. Each Table Oval Shows Live Seat Dots, Active Dealer, And Pulsing Floor Call Alerts. Tap Any Table For Quick Actions Or Unlock The Padlock To Drag, Snap-To-Grid, And Save Layout."
+              summary="Live Map Of The Poker Room. Tap Any Table For Quick Actions Or Tap Edit Layout To Drag And Save Table Positions."
             />
           </div>
         </div>
-
-        {!loadError && !editMode && tables.length > 0 && <label className="px-4 py-2 flex items-center gap-3 text-sm text-[#BDD0E2]">
-          Find Table
-          <select style={{ maxWidth: '100%', minWidth: 0, minHeight: 44 }} value={selectedTableId ?? ''} onChange={event => setSelectedTableId(tables.find(t => String(t.id) === event.target.value)?.id ?? null)} className="rounded-lg border border-[#445E77] bg-[#10263a] px-3 py-2 text-white">
-            <option value="">Select A Table</option>
-            {tables.map(t => <option key={t.id} value={t.id}>{t.table_number ?? t.number}{t.table_name && t.table_name !== `Table ${t.table_number ?? t.number}` ? ` · ${t.table_name}` : ''}</option>)}
-          </select>
-        </label>}
 
         {missingFeeds.length > 0 && !loadError && <p role="status" className="px-4 py-2 text-sm text-white">
           Could Not Refresh {missingFeeds.join(', ')}. Refresh The Floor Map To Retry.
         </p>}
-        {!loading && !loadError && <>
-        {/* Stats & Legend strip */}
-        <div style={{ padding: '8px 16px', display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', background: '#040D18', borderBottom: '1px solid #2A4560', flexShrink: 0 }}>
-          <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
-            <StatPill label="Cash" value={cashActive} color="#F2F7FF" />
-            <StatPill label="Tourney" value={tournamentActive} color="#F2F7FF" />
-            <StatPill label="Open" value={openCount} color="#F2F7FF" />
-            <StatPill label="Seats" value={`${occupiedSeats}/${totalSeats}`} color="#F2F7FF" />
-            {totalWaiting > 0 && <StatPill label="Waiting" value={totalWaiting} color="#F2F7FF" />}
-            {totalActiveCalls > 0 && <StatPill label="Floor Calls" value={totalActiveCalls} color="#EF4444" />}
-            {Object.entries(waitlists || {}).map(([g, c]) => (
-              <span key={g} style={{ fontSize: 11, color: '#F2F7FF', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4 }}>
-                <AlertTriangle size={11} /> {g}: {c}
-              </span>
-            ))}
+        {!loading && !loadError && (
+          <div style={{ padding: '6px 16px', display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', background: '#040D18', borderBottom: '1px solid #2A4560', flexShrink: 0 }}>
+            <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+              <StatPill label="Cash" value={cashActive} color="#F2F7FF" />
+              <StatPill label="Tourney" value={tournamentActive} color="#F2F7FF" />
+              <StatPill label="Open" value={openCount} color="#F2F7FF" />
+              {totalWaiting > 0 && <StatPill label="Waiting" value={totalWaiting} color="#F2F7FF" />}
+              {totalActiveCalls > 0 && <StatPill label="Floor Calls" value={totalActiveCalls} color="#EF4444" />}
+            </div>
+            <div aria-label="Seat Legend" role="group" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', fontSize: 11, color: '#9FB3C8' }}>
+              {SEAT_STATE_ORDER.map((state) => (
+                <span key={state} data-seat-legend={state} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <SeatMark dot={{ state, ...SEAT_STATES[state] }} legend />
+                  {SEAT_STATES[state].label}
+                </span>
+              ))}
+            </div>
           </div>
-          <div aria-label="Seat Legend" role="group" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', fontSize: 11, color: '#9FB3C8' }}>
-            {SEAT_STATE_ORDER.map((state) => (
-              <span key={state} data-seat-legend={state} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <SeatMark dot={{ state, ...SEAT_STATES[state] }} legend />
-                {SEAT_STATES[state].label}
-              </span>
-            ))}
-          </div>
-        </div>
-
-        {/* Heatmap Controls & Live Room Summary */}
-        {!missingFeeds.length && <FloorHeatmapBar
-          mode={heatmapMode}
-          onModeChange={setHeatmapMode}
-          summary={heatmapSummary}
-        />}
-        </>}
-
-        {/* Saved Layout Templates Picker & Save Current Layout Panel */}
-        {editMode && showTemplatesPanel && (
-          <div style={{ padding: '12px 16px', background: '#040D18', borderBottom: '1px solid #2A4560', flexShrink: 0 }}>
-            <SatinPanel depth="raised" aria-label="Saved Layout Templates" className="rounded-2xl border border-[#445E77] p-4 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Layers size={16} color="#F2F7FF" aria-hidden="true" />
-                  <h2 className="text-sm font-bold text-white">Saved Layout Templates ({layoutTemplates.length}/12)</h2>
-                </div>
-                <SatinButton
-                  variant="ghost"
-                  onClick={() => setShowTemplatesPanel(false)}
-                  aria-label="Close Templates Panel"
-                  style={{ minWidth: 44, minHeight: 44, padding: 0 }}
-                >
-                  <X size={16} color="#BDD0E2" aria-hidden="true" />
-                </SatinButton>
-              </div>
-
-              {layoutTemplates.length === 0 ? (
-                <p className="text-xs text-[#9FB3C8]">No Saved Layout Templates Yet. Save Your Current Floor Arrangement Below.</p>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                  {layoutTemplates.map((tpl) => (
-                    <SatinPanel key={tpl.id} depth="row" className="rounded-xl border border-[#2A4560] p-3 flex flex-col gap-2">
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-white truncate">{tpl.name}</p>
-                        {tpl.description && <p className="text-xs text-[#9FB3C8] truncate">{tpl.description}</p>}
-                        <p className="text-xs text-[#F2F7FF] mt-0.5">{asArray(tpl.positions).length} Table Positions</p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <SatinButton
-                          variant="primary"
-                          onClick={() => handleApplyTemplate(tpl)}
-                          style={{ flex: 1, minHeight: 44, padding: '0 10px', fontSize: 12, fontWeight: 700 }}
-                        >
-                          Apply As Draft
-                        </SatinButton>
-                        <SatinButton
-                          variant="ghost"
-                          disabled={deletingTemplateId === tpl.id}
-                          onClick={() => handleDeleteTemplate(tpl.id, tpl.name)}
-                          aria-label={`Delete Template ${tpl.name}`}
-                          style={{ minWidth: 44, minHeight: 44, padding: 0 }}
-                        >
-                          <Trash2 size={15} color="#EF4444" aria-hidden="true" />
-                        </SatinButton>
-                      </div>
-                    </SatinPanel>
-                  ))}
-                </div>
-              )}
-
-              <form onSubmit={handleSaveTemplate} className="border-t border-[#2A4560] pt-3 flex flex-wrap items-end gap-2.5">
-                <label className="flex flex-col text-xs font-semibold text-[#BDD0E2] flex-1 min-w-[180px] gap-1">
-                  Save Current Layout As Template
-                  <input
-                    type="text"
-                    maxLength={80}
-                    required
-                    value={templateName}
-                    onChange={(e) => setTemplateName(e.target.value)}
-                    placeholder="Weekend Cash Peak Layout"
-                    className="min-h-11 rounded-xl border border-[#445E77] bg-[#040D18] px-3 text-sm text-white"
-                  />
-                </label>
-                <label className="flex flex-col text-xs font-semibold text-[#BDD0E2] flex-1 min-w-[180px] gap-1">
-                  Description (Optional)
-                  <input
-                    type="text"
-                    maxLength={240}
-                    value={templateDesc}
-                    onChange={(e) => setTemplateDesc(e.target.value)}
-                    placeholder="12 Cash Tables Plus Feature Pit"
-                    className="min-h-11 rounded-xl border border-[#445E77] bg-[#040D18] px-3 text-sm text-white"
-                  />
-                </label>
-                <SatinButton
-                  type="submit"
-                  variant="primary"
-                  disabled={savingTemplate || !tables.length}
-                  style={{ minHeight: 44, padding: '0 16px', gap: 6, fontSize: 12, fontWeight: 700 }}
-                >
-                  <Save size={14} aria-hidden="true" />
-                  {savingTemplate ? 'Saving...' : 'Save Current Layout As Template'}
-                </SatinButton>
-              </form>
-            </SatinPanel>
-          </div>
-        )}
-
-        {/* Lazy-Loaded Smart Table-Starter Demand Advisor */}
-        {showDemandAdvisor && venueId && (
-          <div style={{ padding: '10px 16px', background: '#040D18', borderBottom: '1px solid #2A4560', flexShrink: 0 }}>
-            <TableDemandAdvisorPanel
-              venueId={venueId}
-              compact
-              onClose={() => setShowDemandAdvisor(false)}
-            />
-          </div>
-        )}
-
-        {/* Lazy-Loaded Cash Must-Move & Table Balance Advisor */}
-        {showBalanceAdvisor && venueId && (
-          <div style={{ padding: '10px 16px', background: '#040D18', borderBottom: '1px solid #2A4560', flexShrink: 0 }}>
-            <TableBalanceAdvisorDrawer
-              venueId={venueId}
-              onClose={() => setShowBalanceAdvisor(false)}
-            />
-          </div>
-        )}
-
-        {/* Zone Filter Pills Bar (shared across floor views) */}
-        {!loadError && zones.length > 0 && (
-          <div
-            role="group"
-            aria-label="Filter Floor Map By Pit Zone"
-            style={{
-              padding: '8px 16px',
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: 6,
-              alignItems: 'center',
-              background: '#0A1829',
-              borderBottom: '1px solid #2A4560',
-              flexShrink: 0,
-            }}
-          >
-            <span style={{ fontSize: 11, fontWeight: 700, color: '#F2F7FF', marginRight: 4, textTransform: 'uppercase' }}>
-              Pit Zones:
-            </span>
-            <SatinChip
-              selected={activeZoneId === 'all'}
-              onClick={() => setActiveZoneId('all')}
-              style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}
-            >
-              All Zones ({tables.length})
-            </SatinChip>
-            {zones.map((z) => (
-              <SatinChip
-                key={z.id}
-                selected={activeZoneId === z.id}
-                onClick={() => setActiveZoneId(z.id)}
-                style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}
-              >
-                {z.name} ({asArray(z.table_numbers).length})
-              </SatinChip>
-            ))}
-            <SatinChip
-              selected={activeZoneId === 'unassigned'}
-              onClick={() => setActiveZoneId('unassigned')}
-              style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}
-            >
-              Unassigned
-            </SatinChip>
-          </div>
-        )}
-
-        {/* Lazy-Loaded Multi-Select Align, Landmarks & Pit Zones Panels */}
-        {editMode && showEditToolsPanel && (
-          <FloorMapEditPanels
-            tables={tables}
-            landmarks={landmarks}
-            zones={zones}
-            multiSelectMode={multiSelectMode}
-            selectedTableIds={multiSelectedIds}
-            onToggleMultiSelect={() => setMultiSelectMode((v) => !v)}
-            onClearMultiSelect={() => setMultiSelectedIds([])}
-            onSelectAllTables={() => setMultiSelectedIds(visibleTables.map((t) => t.id))}
-            onApplyAlignment={handleApplyAlignment}
-            onSaveAnnotations={handleSaveAnnotations}
-            savingAnnotations={savingAnnotations}
-            activeTab={editToolsTab}
-            onTabChange={setEditToolsTab}
-            onClose={() => setShowEditToolsPanel(false)}
-          />
         )}
 
         {/* Open-Seat Waitlist Bridge Bar for Selected Live Table */}
@@ -1781,9 +1031,7 @@ export default function FloorMap() {
               state={writeRecovery.state}
               onRetry={(st) => {
                 writeRecovery.clear();
-                if (st?.meta?.kind === 'annotations') {
-                  handleSaveAnnotations({ landmarks: st.meta.landmarks, zones: st.meta.zones });
-                } else if (st?.meta?.kind === 'layout') {
+                if (st?.meta?.kind === 'layout') {
                   savePositions();
                 } else {
                   fetchAll();
@@ -1795,29 +1043,20 @@ export default function FloorMap() {
         )}
 
         <FloorDataStatus lastGood={lastGood} onRetry={() => fetchAll()} />
-        {/* Error banner (keeps Print Pit Sheet accessible even offline!) */}
+        {/* Error banner */}
         {loadError && (
           <div style={{
             padding: '10px 16px', background: 'rgba(239,68,68,0.15)', borderBottom: '1px solid #EF444450',
             display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12,
           }}>
             <span style={{ fontSize: 13, fontWeight: 600, color: '#EF4444' }}>{loadError}</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <SatinButton
-                variant="secondary"
-                onClick={handlePrintPitSheet}
-                style={{ minHeight: 44, padding: '0 14px', fontWeight: 700, fontSize: 12, gap: 6, color: '#F2F7FF' }}
-              >
-                <Printer size={14} aria-hidden="true" /> Print Pit Sheet
-              </SatinButton>
-              <SatinButton
-                variant="danger"
-                onClick={() => fetchAll()}
-                style={{ minHeight: 44, padding: '0 14px', fontWeight: 700, fontSize: 12 }}
-              >
-                Retry
-              </SatinButton>
-            </div>
+            <SatinButton
+              variant="danger"
+              onClick={() => fetchAll()}
+              style={{ minHeight: 44, padding: '0 14px', fontWeight: 700, fontSize: 12 }}
+            >
+              Retry
+            </SatinButton>
           </div>
         )}
 
@@ -1850,64 +1089,6 @@ export default function FloorMap() {
             }}
           >
             <div style={{ width: canvasWidth * zoom, height: canvasHeight * zoom, position: 'relative', transformOrigin: '0 0' }}>
-              {/* Room Landmarks rendered on canvas */}
-              {landmarks.map((lm) => (
-                <div
-                  key={lm.id}
-                  data-floor-landmark={lm.kind}
-                  onMouseDown={(e) => {
-                    if (!editMode || savingAnnotations) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    const { clientX, clientY } = getEventPos(e);
-                    const canvasRect = canvasRef.current?.getBoundingClientRect();
-                    const scrollTop = canvasRef.current?.scrollTop || 0;
-                    const scrollLeft = canvasRef.current?.scrollLeft || 0;
-                    landmarkDragOffsetRef.current = {
-                      x: clientX - (canvasRect?.left || 0) + scrollLeft - (Number(lm.x) || 0) * zoom,
-                      y: clientY - (canvasRect?.top || 0) + scrollTop - (Number(lm.y) || 0) * zoom,
-                    };
-                    setDraggingLandmarkId(lm.id);
-                  }}
-                  onTouchStart={(e) => {
-                    if (!editMode || savingAnnotations || (e.touches && e.touches.length >= 2)) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    const { clientX, clientY } = getEventPos(e);
-                    const canvasRect = canvasRef.current?.getBoundingClientRect();
-                    const scrollTop = canvasRef.current?.scrollTop || 0;
-                    const scrollLeft = canvasRef.current?.scrollLeft || 0;
-                    landmarkDragOffsetRef.current = {
-                      x: clientX - (canvasRect?.left || 0) + scrollLeft - (Number(lm.x) || 0) * zoom,
-                      y: clientY - (canvasRect?.top || 0) + scrollTop - (Number(lm.y) || 0) * zoom,
-                    };
-                    setDraggingLandmarkId(lm.id);
-                  }}
-                  style={{
-                    position: 'absolute',
-                    left: (Number(lm.x) || 0) * zoom,
-                    top: (Number(lm.y) || 0) * zoom,
-                    padding: `${Math.max(4, 6 * zoom)}px ${Math.max(8, 12 * zoom)}px`,
-                    borderRadius: 10,
-                    background: 'rgba(13, 25, 46, 0.94)',
-                    border: `1.5px solid ${draggingLandmarkId === lm.id ? '#1054AE' : '#1054AE'}`,
-                    color: '#F2F7FF',
-                    fontSize: Math.max(10, 12 * zoom),
-                    fontWeight: 700,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    zIndex: draggingLandmarkId === lm.id ? 90 : 4,
-                    cursor: editMode ? 'grab' : 'default',
-                    userSelect: 'none',
-                    boxShadow: '0 4px 12px rgba(0,0,0,0.45)',
-                  }}
-                >
-                  <LandmarkIcon kind={lm.kind} size={Math.max(12, 14 * zoom)} />
-                  <span>{lm.label}</span>
-                </div>
-              ))}
-
               {visibleTables.map((table) => {
                 const tNum = table.table_number ?? table.number;
                 const status = table.status || 'available';
@@ -1920,7 +1101,6 @@ export default function FloorMap() {
                 const pos = positions[table.id] || { x: 0, y: 0 };
                 const rot = rotations[table.id] || 0;
                 const isDragging = draggingId === table.id;
-                const isMultiSelected = editMode && multiSelectedIds.includes(table.id);
                 const dealerName = dealerMap[tNum] || '';
                 const activeCalls = floorCallsMap[tNum] || [];
                 const hasCall = activeCalls.length > 0;
@@ -1940,17 +1120,13 @@ export default function FloorMap() {
                   lowTimeCount,
                   floorCallCount: activeCalls.length,
                 });
-                const ovalBorderColor = isMultiSelected
-                  ? '#1054AE'
-                  : heatmapStyle.active && heatmapStyle.borderColor
-                    ? heatmapStyle.borderColor
-                    : (hasCall ? '#EF4444' : isSelected ? '#1054AE' : cfg.color);
-                const ovalBorderSuffix = (isMultiSelected || heatmapStyle.active || isActive || hasCall || isSelected) ? '' : '88';
-                const statusGlow = isMultiSelected
-                  ? '0 0 18px rgba(16,84,174,0.65)'
-                  : heatmapStyle.active
-                    ? heatmapStyle.glow
-                    : hasCall ? '0 0 18px rgba(239,68,68,0.65)' : cfg.glow;
+                const ovalBorderColor = heatmapStyle.active && heatmapStyle.borderColor
+                  ? heatmapStyle.borderColor
+                  : (hasCall ? '#EF4444' : isSelected ? '#1054AE' : cfg.color);
+                const ovalBorderSuffix = (heatmapStyle.active || isActive || hasCall || isSelected) ? '' : '88';
+                const statusGlow = heatmapStyle.active
+                  ? heatmapStyle.glow
+                  : hasCall ? '0 0 18px rgba(239,68,68,0.65)' : cfg.glow;
                 const ovalBoxShadow = [
                   'var(--sd-key-depth)',
                   isDragging && (heatmapStyle.active || !hasCall) && '0 8px 32px rgba(0,0,0,0.55)',
@@ -2152,18 +1328,7 @@ export default function FloorMap() {
                       </div>
                     )}
 
-                    {/* Edit mode: multi-select badge, drag handle + rotate button */}
-                    {editMode && isMultiSelected && (
-                      <div style={{
-                        position: 'absolute', top: -8, left: -8,
-                        width: 22, height: 22, borderRadius: 11,
-                        background: '#1054AE', color: '#FFFFFF',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        zIndex: 15, boxShadow: '0 2px 6px rgba(0,0,0,0.5)',
-                      }}>
-                        <CheckSquare size={13} aria-hidden="true" />
-                      </div>
-                    )}
+                    {/* Edit mode: drag handle + rotate button */}
                     {editMode && (
                       <>
                         <div style={{
@@ -2242,34 +1407,6 @@ export default function FloorMap() {
           />
         )}
 
-        {/* Lazy-Loaded Room-Wide Floor Audit Trail Modal */}
-        {showAuditPanel && venueId && (
-          <FloorAuditPanel
-            open={true}
-            venueId={venueId}
-            onClose={() => setShowAuditPanel(false)}
-          />
-        )}
-
-        {/* Lazy-Loaded Floor-Tablet Instant TV Remote Control Drawer */}
-        {showTvRemote && venueId && (
-          <FloorTvRemoteDrawer
-            open={true}
-            venueId={venueId}
-            onClose={() => setShowTvRemote(false)}
-            onToast={setToast}
-          />
-        )}
-
-        {/* Shared Quick Floor Jump Bar (Cmd+K / Ctrl+K / /) */}
-        <FloorQuickJumpBar
-          open={showQuickJump}
-          onOpenChange={setShowQuickJump}
-          tables={tables}
-          onPrintPitSheet={handlePrintPitSheet}
-          onOpenAuditLog={() => setShowAuditPanel(true)}
-        />
-
         {/* Edit mode instructions */}
         {editMode && (
           <div style={{
@@ -2281,7 +1418,7 @@ export default function FloorMap() {
           }}>
             <Unlock size={14} color="#F2F7FF" />
             <span style={{ fontSize: 12, color: '#F2F7FF', fontWeight: 600 }}>
-              Drag Tables To Match Your Room Layout · {snapToGrid ? 'Snap-To-Grid On' : 'Free Placement'} · {hasChanges ? 'Unsaved Changes' : 'Saved'}
+              Drag Tables To Match Your Room Layout · {hasChanges ? 'Unsaved Changes' : 'Saved'}
             </span>
           </div>
         )}
@@ -2315,17 +1452,6 @@ export default function FloorMap() {
       )}
     </CommanderLayout>
   );
-}
-
-function LandmarkIcon({ kind, size = 14 }) {
-  const props = { size, color: '#F2F7FF', 'aria-hidden': true };
-  if (kind === 'cage') return <Banknote {...props} />;
-  if (kind === 'brush') return <ClipboardList {...props} />;
-  if (kind === 'entrance') return <DoorOpen {...props} />;
-  if (kind === 'stage') return <Tv {...props} />;
-  if (kind === 'bar') return <Wine {...props} />;
-  if (kind === 'restrooms') return <Navigation {...props} />;
-  return <MapPin {...props} />;
 }
 
 function StatPill({ label, value, color }) {
