@@ -2739,21 +2739,21 @@ function MemberProfileView({ id, staffSession }) {
                   <X className="w-5 h-5" />
                 </button>
               </div>
+              {m.earned_tier_label && (
+                <div className="mb-3 flex items-center justify-center">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full bg-[#1054AE]/25 border border-[#1054AE]/60 text-[#F2F7FF]">
+                    <Award className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Earned Venue Rewards</span>
+                    <span>· {m.earned_tier_label}</span>
+                  </span>
+                </div>
+              )}
               <div className="flex justify-center">
                 <MemberCard
                   member={{
                     ...m,
                     ...(linkedProfile ? { linked_profile: linkedProfile } : {}),
-                    membership_tier: (() => {
-                      const earnedLbl = String(m.earned_tier_label || '').trim();
-                      if (!earnedLbl) return m.membership_tier || formatTier(m.membership_tier);
-                      const baseRaw = String(m.membership_tier || '').trim().toLowerCase();
-                      const baseFmt = formatTier(m.membership_tier);
-                      if (!baseRaw || baseRaw === 'standard' || baseRaw === 'none' || baseFmt.toUpperCase() === earnedLbl.toUpperCase()) {
-                        return earnedLbl;
-                      }
-                      return `${baseFmt} · ${earnedLbl}`;
-                    })(),
+                    membership_tier: m.membership_tier || formatTier(m.membership_tier),
                   }}
                   venueName={venueName}
                   onPrint={() => handlePrintCard()}
