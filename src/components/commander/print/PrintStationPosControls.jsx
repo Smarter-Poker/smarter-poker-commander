@@ -21,6 +21,7 @@ import {
 import { SatinButton, SatinChip } from '../shared/Satin';
 import {
   TOURNAMENT_RECEIPT_TEMPLATES,
+  STANDARD_TOURNAMENT_RECEIPT,
   buildBuyinReceiptHtml,
   buildBuyinThermalPayload,
   buildSampleTournamentReceipt,
@@ -28,8 +29,6 @@ import {
   autoPrintReceipt,
 } from '../../../lib/commander/receiptTemplates';
 import {
-  getTournamentReceiptTemplate,
-  setTournamentReceiptTemplate,
   getPosPrintSettings,
   setPosPrintSettings,
   isValidPrivateLanIpv4,
@@ -185,7 +184,6 @@ export default function PrintStationPosControls({
   desktopLanSupported = false,
   onToast,
 }) {
-  const [selectedTemplate, setSelectedTemplate] = useState('classic-casino');
   const [posSettings, setPosSettingsState] = useState(() => getPosPrintSettings());
   const [roleDraft, setRoleDraft] = useState({ cage: '', tournament: '', floor: '' });
   const [printHistory, setPrintHistory] = useState([]);
@@ -199,9 +197,7 @@ export default function PrintStationPosControls({
   const [latestDesktopVersion, setLatestDesktopVersion] = useState('');
 
   useEffect(() => {
-    const tpl = getTournamentReceiptTemplate();
     const s = getPosPrintSettings();
-    setSelectedTemplate(tpl);
     setPosSettingsState(s);
     setRoleDraft({
       cage: s.rolePrinters?.cage || '',
@@ -214,7 +210,6 @@ export default function PrintStationPosControls({
 
     const unsub = subscribePosPrintSettings((snapshot) => {
       if (!snapshot) return;
-      setSelectedTemplate(snapshot.templateId);
       setPosSettingsState(snapshot.settings);
       if (snapshot.settings?.rolePrinters) {
         setRoleDraft({
@@ -248,16 +243,6 @@ export default function PrintStationPosControls({
       .catch(() => {});
     return () => { cancelled = true; };
   }, [desktopLanSupported]);
-
-  const handleSelectTemplate = (templateId) => {
-    const saved = setTournamentReceiptTemplate(templateId);
-    setSelectedTemplate(saved);
-    const meta = TOURNAMENT_RECEIPT_TEMPLATES.find((t) => t.id === saved);
-    onToast?.({
-      type: 'success',
-      text: `Standard Tournament Receipt Set To ${meta?.name || saved}.`,
-    });
-  };
 
   const handlePrintSampleTemplate = async (templateId) => {
     setSampleBusyId(templateId);
@@ -557,7 +542,7 @@ export default function PrintStationPosControls({
               Casino Tournament Buy-In Receipt Templates
             </h2>
             <p className="text-xs text-[#BDD0E2] mt-0.5">
-              Choose Your Standard Casino Receipt Design Across Registration, Cashier, Re-Entry, And Print Station.
+              The Classic Casino Layout Is Standard Across Clubs. Other Layouts Are Available As Print Samples.
             </p>
           </div>
           <SatinButton
@@ -575,7 +560,7 @@ export default function PrintStationPosControls({
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {TOURNAMENT_RECEIPT_TEMPLATES.map((tpl) => {
-            const isActive = selectedTemplate === tpl.id;
+            const isActive = STANDARD_TOURNAMENT_RECEIPT === tpl.id;
             return (
               <div
                 key={tpl.id}
@@ -608,17 +593,7 @@ export default function PrintStationPosControls({
                   <p className="text-xs text-[#BDD0E2] leading-relaxed">{tpl.description}</p>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  <SatinButton
-                    type="button"
-                    variant={isActive ? 'primary' : 'secondary'}
-                    size="sm"
-                    data-testid={`select-template-${tpl.id}`}
-                    aria-pressed={isActive}
-                    onClick={() => handleSelectTemplate(tpl.id)}
-                  >
-                    {isActive ? 'Standard Active' : 'Use As Standard'}
-                  </SatinButton>
+                <div className="pt-1">
                   <SatinButton
                     type="button"
                     variant="secondary"

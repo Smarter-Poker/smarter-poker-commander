@@ -617,7 +617,7 @@ test('Regular web browser Print Station connects to localhost Companion Print Br
   expect(bridgeRawCalls[0].port).toBe(9100);
 });
 
-test('Print Station lets staff pick among 3 casino tournament receipt templates, checks Star ASB health, kicks cash drawer, logs audit reprints, and Downloads shows live Print Bridge Connected badge', async ({ page, context, baseURL }) => {
+test('Print Station keeps one tournament receipt standard and offers 3 print samples, checks Star ASB health, kicks cash drawer, logs audit reprints, and Downloads shows live Print Bridge Connected badge', async ({ page, context, baseURL }) => {
   const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
   await installStaffSession(context, { withMockStarPrinter: false, withMockLanStarPrinter: false });
 
@@ -699,11 +699,10 @@ test('Print Station lets staff pick among 3 casino tournament receipt templates,
   await expect(page.getByTestId('template-card-championship-mspt')).toBeVisible();
   await expect(page.getByTestId('template-card-modern-high-contrast')).toBeVisible();
 
-  // Select Championship MSPT as standard and verify persistence across reload
-  await page.getByTestId('select-template-championship-mspt').click();
-  await expect(page.getByTestId('standard-badge-championship-mspt')).toBeVisible();
+  // The production standard is fixed across workstations and reloads.
+  await expect(page.getByTestId('standard-badge-classic-casino')).toBeVisible();
   await page.reload();
-  await expect(page.getByTestId('standard-badge-championship-mspt')).toBeVisible();
+  await expect(page.getByTestId('standard-badge-classic-casino')).toBeVisible();
 
   // Live Star ASB diagnostic health check
   await page.getByTestId('check-star-health-btn').click();

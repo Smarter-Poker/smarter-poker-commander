@@ -8,6 +8,7 @@
  * - PIN-gated Stop & idempotent Payment recording with Cash/Card/Time Balance/Comp tender
  * - Clean HTML-escaped 80mm thermal receipts
  */
+import useClubBranding from '../../src/lib/commander/useClubBranding';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -42,7 +43,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
-import { autoPrintReceipt } from '../../src/lib/commander/receiptTemplates';
+import { autoPrintReceipt, receiptLogoHtml } from '../../src/lib/commander/receiptTemplates';
 import useClientNow from '../../src/hooks/useClientNow';
 import useDebounce from '../../src/hooks/useDebounce';
 import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/apiShape';
@@ -127,6 +128,7 @@ function makeIdempotencyKey(prefix, sessionId) {
 }
 
 export default function TimeBilling() {
+  const { clubName: receiptClubName, logoUrl: receiptClubLogo } = useClubBranding();
   useEffect(() => { busEmit.sessionStart('commander-time-billing'); }, []);
   const router = useRouter();
 
@@ -711,7 +713,8 @@ export default function TimeBilling() {
   .row { display: flex; justify-content: space-between; margin: 1mm 0; }
 </style></head><body>
 <div class="receipt">
-  <div class="center bold med">SMARTER.POKER</div>
+  ${receiptLogoHtml(receiptClubLogo)}
+  <div class="center bold med">${escapeHtml(receiptClubName)}</div>
   <div class="center sm">${isPayment ? 'Time Billing Payment Receipt' : 'Time Billing Session Summary'}</div>
   <div class="divider"></div>
   <div class="row sm"><span>Player:</span><span class="bold">${safePlayer}</span></div>
@@ -730,7 +733,8 @@ export default function TimeBilling() {
 </div></body></html>`;
 
     const thermalReceipts = [{
-      venueName: 'Smarter.Poker',
+      venueName: receiptClubName,
+      venueLogoUrl: receiptClubLogo,
       title: isPayment ? 'TIME BILLING PAYMENT RECEIPT' : 'TIME BILLING SESSION SUMMARY',
       lines: [
         { label: 'Player', value: receipt.player_name || 'Guest' },

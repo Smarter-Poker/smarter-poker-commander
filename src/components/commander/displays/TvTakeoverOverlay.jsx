@@ -19,6 +19,7 @@ import {
 import { playUrgentFloorCall, playLevelEnd } from '../../../lib/commander/soundEngine';
 import { triggerTvAudioAlert } from '../../../lib/commander/tvAudio';
 import { matchesTvZone } from '../../../lib/commander/tvZones';
+import { getSyncedServerNowMs } from '../../../lib/commander/tvClockSync';
 import InlineStyle from '../shared/InlineStyle';
 
 export const TV_TAKEOVER_EMERGENCY_Z_INDEX = 110;
@@ -87,8 +88,10 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
   const [remainingMs, setRemainingMs] = useState(0);
   const initialNonceRef = useRef(undefined);
   const playedIdRef = useRef(null);
+  const lastActiveSnapRef = useRef(null);
   const deviceConfigRef = useRef(deviceConfig);
   deviceConfigRef.current = deviceConfig;
+  const currentDeviceZone = String(deviceConfig?.config?.zone || deviceConfig?.zone || '').trim().toLowerCase();
 
   useEffect(() => {
     if (!venueId) return undefined;
@@ -104,6 +107,7 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
       }
 
       const active = snap.activeTakeover;
+      lastActiveSnapRef.current = active || null;
       if (active && active.id && active.expires_at) {
         const isEmerg = isEmergencyTakeover(active);
         const zoneMatched = !active.target_zone
@@ -115,7 +119,7 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
           return;
         }
         const expiresMs = new Date(active.expires_at).getTime();
-        const left = Number.isFinite(expiresMs) ? expiresMs - Date.now() : 0;
+        const left = Number.isFinite(expiresMs) ? expiresMs - getSyncedServerNowMs() : 0;
         if (left > 0) {
           setTakeover(active);
           setRemainingMs(left);
@@ -168,7 +172,26 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
     enabled: Boolean(venueId),
   });
 
-  // Countdown tick + auto-dismiss at expires_at
+  // Re-evaluate zone targeting if deviceConfig arrives or changes while a takeover is active.
+  useEffect(() => {
+    const active = lastActiveSnapRef.current;
+    if (!active || !active.id || !active.target_zone || !deviceConfig) return;
+    const isEmerg = isEmergencyTakeover(active);
+    const matched = matchesTvZone(deviceConfig, active.target_zone, { isEmergency: isEmerg });
+    if (!matched) {
+      setTakeover(null);
+      setRemainingMs(0);
+    } else if (active.expires_at) {
+      const expiresMs = new Date(active.expires_at).getTime();
+      const left = Number.isFinite(expiresMs) ? expiresMs - getSyncedServerNowMs() : 0;
+      if (left > 0) {
+        setTakeover((prev) => (prev?.id === active.id ? prev : active));
+        setRemainingMs(left);
+      }
+    }
+  }, [currentDeviceZone, deviceConfig]);
+
+  // Countdown tick + auto-dismiss at expires_at (immune to Fire TV local clock drift)
   useEffect(() => {
     if (!takeover?.expires_at) return undefined;
     const expiresMs = new Date(takeover.expires_at).getTime();
@@ -178,7 +201,7 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
     }
 
     const tick = () => {
-      const left = expiresMs - Date.now();
+      const left = expiresMs - getSyncedServerNowMs();
       if (left <= 0) {
         setRemainingMs(0);
         setTakeover(null);

@@ -5,6 +5,7 @@ import { escapeHtml, formatDurationMinutes } from './compsShared';
 import {
   buildReceiptVerificationHtmlBlock,
   resolveReceiptVerificationUrl,
+  receiptLogoHtml,
 } from '../../../../lib/commander/receiptTemplates';
 
 export function buildCompReceiptPayload(data) {
@@ -45,8 +46,9 @@ export function buildCompReceiptPayload(data) {
     </head>
     <body>
       <div class="center">
+        ${receiptLogoHtml(data.venueLogoUrl)}
+        <p style="font-size:16px;font-weight:bold;margin:0;">${escapeHtml(data.venueName || 'Club Commander')}</p>
         <h2>COMP AWARD RECEIPT</h2>
-        <p style="font-size:11px;margin:0;">Smarter.Poker Club Commander</p>
       </div>
       <div class="divider"></div>
       <div class="row"><span>Date:</span><span>${safeTime}</span></div>
@@ -67,7 +69,8 @@ export function buildCompReceiptPayload(data) {
     </html>`;
 
   const thermalReceipts = [{
-    venueName: 'Club Commander',
+    venueName: data.venueName || 'Club Commander',
+    venueLogoUrl: data.venueLogoUrl,
     title: 'COMP AWARD RECEIPT',
     lines: [
       { label: 'Date', value: data.timestamp || new Date().toLocaleString() },
@@ -125,8 +128,9 @@ export function buildRedemptionVoucherPayload(v) {
     </head>
     <body>
       <div class="center">
+        ${receiptLogoHtml(v.venueLogoUrl)}
+        <p style="font-size:16px;font-weight:bold;margin:0;">${escapeHtml(v.venueName || 'Club Commander')}</p>
         <h2 style="margin:0;font-size:16px;">COMP REDEMPTION VOUCHER</h2>
-        <p style="font-size:11px;margin:2px 0 0;">Smarter.Poker Club Commander</p>
         <div class="code">${safeCode}</div>
       </div>
       <div class="divider"></div>
@@ -150,7 +154,8 @@ export function buildRedemptionVoucherPayload(v) {
     </html>`;
 
   const thermalReceipts = [{
-    venueName: 'Club Commander',
+    venueName: v.venueName || 'Club Commander',
+    venueLogoUrl: v.venueLogoUrl,
     title: 'COMP REDEMPTION VOUCHER',
     lines: [
       { label: 'Voucher Code', value: v.voucher_code || 'VOUCHER' },

@@ -67,6 +67,7 @@ import {
   buildSampleTournamentReceipt,
   buildThermalPayloadFallbackHtml,
   buildThermalReceiptsForJob,
+  buildSeatChangeCardsHtml,
   printHtml,
   autoPrintReceipt,
 } from '../../src/lib/commander/receiptTemplates.js';
@@ -158,6 +159,39 @@ describe('Star TSP100III WebUSB recognition & Star Graphic Mode encoder', () => 
     else delete globalThis.navigator;
     if (origDocument === undefined) delete globalThis.document;
     else globalThis.document = origDocument;
+  });
+
+  it('keeps club branding and the destination on both table-break copies', () => {
+    const receipt = {
+      venue_name: 'Example Cardroom',
+      venue_logo_url: 'https://example.com/logo.png',
+      player_name: 'Example Player',
+      tournament_name: 'Sunday Main',
+      from_table: 4,
+      from_seat: 6,
+      to_table: 12,
+      to_seat: 3,
+      chips: 25000,
+    };
+    const html = buildSeatChangeCardsHtml([receipt]);
+    const cards = buildThermalReceiptsForJob({ job_type: 'table_break', payload: { receipts: [receipt] } });
+    expect(html.match(/src="https:\/\/example.com\/logo.png"/g)).toHaveLength(2);
+    expect(html.indexOf(receipt.venue_logo_url)).toBeLessThan(html.indexOf(receipt.venue_name));
+    expect(cards.map((card) => card.footer[0])).toEqual(["Dealer's Copy", "Player's Copy"]);
+    for (const card of cards) {
+      expect(card.venueLogoUrl).toBe(receipt.venue_logo_url);
+      expect(card.highlightBoxes).toEqual([{ label: 'Table', value: 12 }, { label: 'Seat', value: 3 }]);
+      expect(card.lines).toContainEqual({ label: 'Chip Count', value: '25,000' });
+    }
+  });
+
+  it('writes the logo raster before receipt text in Star and ESC/POS', () => {
+    const logo = Uint8Array.from({ length: 48 }, () => 0xa5);
+    const receipt = { venueName: 'Example Cardroom', paperWidth: '58mm' };
+    const star = buildStarGraphicReceipt(receipt, [logo]);
+    const escpos = buildEscPosReceipt(receipt, [logo]);
+    expect(Array.from(star.slice(21, 72))).toEqual([0x62, 48, 0, ...logo]);
+    expect(Array.from(escpos.slice(0, 58))).toEqual([0x1b, 0x40, 0x1d, 0x76, 0x30, 0, 48, 0, 1, 0, ...logo]);
   });
 
   it('includes Star Micronics VID 0x0519, TSP100III PID 0x0003, and USB Printer Class 7 in USB_PRINTER_FILTERS', () => {

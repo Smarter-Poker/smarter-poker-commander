@@ -30,6 +30,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { getVenueId, getStaffData } from '../../src/lib/commander/clientAuth';
 import {
   buildJobHtml,
+  receiptLogoHtml,
   buildCashierReceiptHtml,
   buildThermalReceiptsForJob,
   autoPrintReceipt,
@@ -145,6 +146,7 @@ export function buildCashSeatReceiptHtml(data = {}) {
   const copies = Array.isArray(data.copies) && data.copies.length > 0 ? data.copies : ["Dealer's Copy", "Player's Copy"];
 
   const body = copies.map(copyLabel => `<div class="slip">
+    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url)}
     <div class="venue">${escapeHtml(venueName)}</div>
     <div class="title">Cash Game Seat Receipt</div>
     <div class="c b" style="font-size:16px;margin-bottom:2mm;">${escapeHtml(gameLabel)}</div>
@@ -212,6 +214,7 @@ export function buildW2GReceiptHtml(data = {}) {
   const stamp = data.timestamp ? new Date(data.timestamp) : new Date();
 
   const body = `<div class="slip">
+    ${receiptLogoHtml(data.venueLogoUrl || data.venue_logo_url)}
     <div class="venue">${escapeHtml(payerName)}</div>
     <div class="title">IRS Form W-2G Tax Receipt${taxYear ? ` (${escapeHtml(taxYear)})` : ''}</div>
     <div class="row"><span>Winner:</span><span class="b">${escapeHtml(winnerName)}</span></div>
@@ -349,6 +352,7 @@ export default function PrintStation() {
 
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
+  const [receiptBrand, setReceiptBrand] = useState(null);
   const [queued, setQueued] = useState([]);
   const [allQueued, setAllQueued] = useState([]);
   const [recent, setRecent] = useState([]);
@@ -715,8 +719,38 @@ export default function PrintStation() {
     return job;
   }, []);
 
+  useEffect(() => {
+    if (!venueId) return undefined;
+    let current = true;
+    commanderFetch('/api/commander/settings', {})
+      .then((res) => res.ok ? res.json() : null)
+      .then((json) => {
+        if (current && json?.success) {
+          const settings = apiData(json);
+          setReceiptBrand({ venueId, logoUrl: settings?.club_logo_url || '' });
+          if (settings?.venue_profile?.name) setVenueName(settings.venue_profile.name);
+        }
+      })
+      .catch(() => {});
+    return () => { current = false; };
+  }, [venueId]);
+
   const printJob = useCallback(async (jobArg, { silent = false, isReprint = false } = {}) => {
-    const job = await withReceipts(jobArg);
+    const loaded = await withReceipts(jobArg);
+    const loadedReceipts = loaded?.payload?.receipts;
+    const stationLogo = receiptBrand?.venueId === venueId &&
+      String(loaded?.venue_id) === String(venueId) ? receiptBrand.logoUrl : '';
+    const job = Array.isArray(loadedReceipts) ? {
+      ...loaded,
+      payload: {
+        ...loaded.payload,
+        receipts: loadedReceipts.map((receipt) => ({
+          ...receipt,
+          venue_name: receipt.venue_name || receipt.venueName || venueName,
+          venue_logo_url: receipt.venue_logo_url || receipt.venueLogoUrl || stationLogo,
+        })),
+      },
+    } : loaded;
     const html = buildHtmlForAnyJob(job);
     if (!html) {
       if (!silent) setToast({ type: 'error', text: 'This Job Has No Receipts To Print.' });
@@ -784,7 +818,7 @@ export default function PrintStation() {
 
     await fetchJobs();
     return true;
-  }, [act, fetchJobs, withReceipts, venueName]);
+  }, [act, fetchJobs, withReceipts, venueName, receiptBrand, venueId]);
 
   // Auto Print
   useEffect(() => {
@@ -1105,6 +1139,7 @@ export default function PrintStation() {
     }
     const data = {
       venue_name: venueName || 'Poker Room',
+      venue_logo_url: receiptBrand?.venueId === venueId ? receiptBrand.logoUrl : '',
       ...cashForm,
     };
     const html = buildCashSeatReceiptHtml(data);
@@ -1196,6 +1231,7 @@ export default function PrintStation() {
     const data = {
       ...ev,
       payer_name: venueName || 'Poker Room',
+      venue_logo_url: receiptBrand?.venueId === venueId ? receiptBrand.logoUrl : '',
       winner_name: ev.player_name || 'Player',
     };
     const html = buildW2GReceiptHtml(data);

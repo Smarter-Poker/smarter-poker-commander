@@ -20,7 +20,7 @@ import { normalizeSdColor } from '../../../lib/commander/sdPaletteRuntime';
  * - Daily Cage Drawer reconciliation calculator
  */
 import { cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
-import { autoPrintReceipt, printHtml } from '../../../lib/commander/receiptTemplates';
+import { autoPrintReceipt, printHtml, receiptLogoHtml } from '../../../lib/commander/receiptTemplates';
 
 /**
  * Safely extract a displayable string from any API error payload.
@@ -354,6 +354,7 @@ export function buildThermalReceiptHtml(tx, options = {}) {
 
   const renderCopy = (copyLabel) => `<div class="receipt">
   ${isReprint ? '<div class="reprint-banner">*** REPRINT ***</div>' : ''}
+  ${receiptLogoHtml(options.venueLogoUrl || tx?.venue_logo_url)}
   <div class="center bold med">${venueName}</div>
   <div class="center sm">${escapeHtml(meta.title)}</div>
   <div class="divider"></div>
@@ -441,6 +442,7 @@ export function buildCashierThermalPayload(tx, options = {}) {
 
   return {
     venueName,
+    venueLogoUrl: options.venueLogoUrl || tx?.venue_logo_url,
     title: meta.heading || meta.title,
     lines,
     total: formatCurrency(amountNum),

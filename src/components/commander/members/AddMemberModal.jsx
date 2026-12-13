@@ -16,6 +16,7 @@
  * Step 4: Payment Collection + Employee PIN Verification -> Atomic Enrollment ->
  *         Instant Payment Receipt Print + Auto-Printed Member QR Code Sticker.
  */
+import useClubBranding from '../../../lib/commander/useClubBranding';
 import '../../../lib/idscan/registerPdf417Fallback';
 import '../../../lib/idscan/registerFaceReader';
 import { releaseFaceReader } from '../../../lib/idscan/registerFaceReader';
@@ -281,6 +282,7 @@ export default function AddMemberModal({
   initialIdData = null,
   initialOpenScanner = false,
 }) {
+  const { logoUrl: venueReceiptLogo } = useClubBranding();
   const [step, setStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -1247,6 +1249,7 @@ export default function AddMemberModal({
         ...payload.transaction,
         type: 'membership',
         venue_name: resolvedVenue,
+        venue_logo_url: venueReceiptLogo,
         player_name: `${createdMember.first_name || ''} ${createdMember.last_name || ''}`.trim() || 'Member',
         staff_name: payload.cashier_name || 'Staff',
         tier: payload.plan_name || selectedPlan.label,
