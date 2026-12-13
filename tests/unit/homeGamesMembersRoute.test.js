@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { promiseLike } from './helpers/memoryDb';
 
 const state = {
   caller: { id: '11111111-1111-4111-8111-111111111111' },
@@ -18,9 +19,9 @@ function queryFor(table) {
     eq() { return query; },
     order() { return query; },
     limit() { return query; },
-    async maybeSingle() {
+    maybeSingle() {
       if (table === 'commander_home_groups') {
-        return {
+        return promiseLike({
           data: {
             id: state.groupId,
             owner_id: state.groupOwnerId,
@@ -29,17 +30,17 @@ function queryFor(table) {
             invite_code: 'INVITE88',
           },
           error: null,
-        };
+        });
       }
       if (table === 'profiles') {
-        return { data: { id: state.targetId }, error: null };
+        return promiseLike({ data: { id: state.targetId }, error: null });
       }
       if (table === 'commander_home_members' && projection.trim() === 'role, status') {
         // Exercise the canonical owner_id fallback: no redundant owner row.
-        return { data: null, error: null };
+        return promiseLike({ data: null, error: null });
       }
       if (table === 'commander_home_members') {
-        return {
+        return promiseLike({
           data: {
             id: '44444444-4444-4444-8444-444444444444',
             user_id: state.targetId,
@@ -59,7 +60,7 @@ function queryFor(table) {
             },
           },
           error: null,
-        };
+        });
       }
       throw new Error(`Unexpected table ${table}`);
     },
@@ -97,7 +98,7 @@ let handler;
 beforeEach(async () => {
   vi.clearAllMocks();
   state.groupOwnerId = state.caller.id;
-  rpc.mockResolvedValue({ data: { success: true }, error: null });
+  rpc.mockImplementation(() => promiseLike({ data: { success: true }, error: null }));
   handler = (await import('../../pages/api/home-games/groups/[id]/members.js')).default;
 });
 
@@ -140,7 +141,7 @@ describe('home-game member invitations', () => {
 
   it('supports the World group page no-body self-join and both response aliases', async () => {
     state.groupOwnerId = '66666666-6666-4666-8666-666666666666';
-    rpc.mockResolvedValue({
+    rpc.mockImplementation(() => promiseLike({
       data: {
         success: true,
         status: 'pending',
@@ -148,7 +149,7 @@ describe('home-game member invitations', () => {
         member_id: '55555555-5555-4555-8555-555555555555',
       },
       error: null,
-    });
+    }));
     const req = {
       method: 'POST',
       headers: { authorization: 'Bearer caller-jwt' },
@@ -190,10 +191,10 @@ describe('home-game member invitations', () => {
   });
 
   it('returns a stable conflict when the audited invite detects an existing member', async () => {
-    rpc.mockResolvedValue({
+    rpc.mockImplementation(() => promiseLike({
       data: null,
       error: { code: '23505', message: 'ALREADY_MEMBER' },
-    });
+    }));
     const req = {
       method: 'POST',
       headers: { authorization: 'Bearer caller-jwt' },

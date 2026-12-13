@@ -1012,7 +1012,7 @@ describe('5. Phase 5 Atomic RPC, Signed QR, W-2G TIN & Heartbeat Telemetry Harde
     expect(bbjPay.body.verification_url).toContain('/commander/verify-receipt?t=');
     expect(verifyReceiptVerificationToken(bbjPay.body.verification_token)).toEqual({
       valid: true,
-      payload: { k: 'award', id: bbjPay.body.data.entry.id, v: VENUE, a: 250000 },
+      payload: { k: 'jackpot', id: bbjPay.body.data.entry.id, v: VENUE, a: 250000 },
     });
 
     const bbjRpc = db.rpcCalls.find((c) => c.fn === 'fn_commander_jackpot_ledger_mutate');
@@ -1029,7 +1029,7 @@ describe('5. Phase 5 Atomic RPC, Signed QR, W-2G TIN & Heartbeat Telemetry Harde
     expect(bbjTax.notes).toContain(`[RECORD_ID:${bbjPay.body.data.entry.id}]`);
     expect(bbjTax.notes).toContain(`[Source: pool-payout:${VENUE}:`);
 
-    // 2. High-hand pool payout emits 'high_hand' event_type and 'hh' receipt kind
+    // 2. High-hand pool payout emits 'high_hand' event_type and 'jackpot' receipt kind (pointing to commander_jackpot_ledger)
     const hhPoolPay = await call(jackpotLedgerHandler, {
       method: 'POST',
       headers: { ...(await staffHeader(MANAGER_1)), 'idempotency-key': 'idem-p5-hhpool-1' },
@@ -1045,7 +1045,7 @@ describe('5. Phase 5 Atomic RPC, Signed QR, W-2G TIN & Heartbeat Telemetry Harde
     });
     expect(hhPoolPay.statusCode).toBe(200);
     expect(hhPoolPay.body.data.w2g_event.event_type).toBe('high_hand');
-    expect(verifyReceiptVerificationToken(hhPoolPay.body.verification_token).payload.k).toBe('hh');
+    expect(verifyReceiptVerificationToken(hhPoolPay.body.verification_token).payload.k).toBe('jackpot');
 
     // 3. Verify IRS W-2G Box 3 wagerTypeLabel for EVERY RPC-emitted event_type (never falls into 'Poker Tournament')
     const csv = buildIrsIrisW2gCsv([bbjTax, hhPoolPay.body.data.w2g_event], { name: 'Proof Club' });

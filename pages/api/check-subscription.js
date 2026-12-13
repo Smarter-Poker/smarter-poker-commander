@@ -9,6 +9,11 @@ import { checkMemoryRateLimit } from '../../src/lib/commander/rateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { staffSubscriptionView } from '../../src/lib/commander/subscriptionView';
+import {
+  parseVenueIdInt,
+  resolveOwnerDisplayName,
+  resolveStaffDisplayName,
+} from '../../src/lib/commander/ownerDisplayName';
 // Note: No auth guard - this route is called during login BEFORE staff session exists.
 // It has its own inline JWT validation below.
 
@@ -35,43 +40,6 @@ async function readVenueSecurityGate(venueId) {
   } catch {
     return null;
   }
-}
-
-async function resolveOwnerDisplayName(user) {
-  let profile = null;
-  try {
-    const { data, error } = await getSupabase()
-      .from('profiles')
-      .select('display_name, full_name, first_name, last_name')
-      .eq('id', user.id)
-      .maybeSingle();
-    if (!error && data) {
-      profile = data;
-    } else if (error) {
-      console.warn('[check-subscription] owner profile lookup warning:', error.message || error);
-    }
-  } catch (err) {
-    console.warn('[check-subscription] owner profile lookup exception:', err?.message || err);
-  }
-
-  const combinedName = [profile?.first_name, profile?.last_name]
-    .map((part) => (typeof part === 'string' ? part.trim() : ''))
-    .filter(Boolean)
-    .join(' ');
-  const candidates = [
-    profile?.display_name,
-    profile?.full_name,
-    combinedName,
-    user?.user_metadata?.full_name,
-    user?.user_metadata?.display_name,
-    user?.email,
-  ];
-  for (const candidate of candidates) {
-    if (typeof candidate === 'string' && candidate.trim()) {
-      return candidate.trim();
-    }
-  }
-  return 'Owner';
 }
 
 async function resolveVenueSubscriptionForStaff(venueId) {
@@ -164,8 +132,12 @@ export default async function handler(req, res) {
       const sid = tokenSessionId(token);
 
       try {
-          const preferredVenueId = req.body?.preferred_venue_id;
-          const hasPreferred = preferredVenueId !== undefined && preferredVenueId !== null && preferredVenueId !== '';
+          const rawPreferredVenueId = req.body?.preferred_venue_id;
+          const hasPreferred = rawPreferredVenueId !== undefined && rawPreferredVenueId !== null && rawPreferredVenueId !== '';
+          const preferredVenueId = hasPreferred ? parseVenueIdInt(rawPreferredVenueId) : null;
+          if (hasPreferred && preferredVenueId === null) {
+              return res.status(400).json({ error: 'Invalid Preferred Venue ID' });
+          }
 
           // Path 1: Owner subscription check (honoring preferred_venue_id)
           let query = getSupabase()
@@ -209,13 +181,14 @@ export default async function handler(req, res) {
                   }
 
                   if (resolvedSub) {
+                      const staffDisplayName = await resolveStaffDisplayName(getSupabase(), user, prefStaff);
                       const staff_session = signStaffSession({
                           sid,
                           id: prefStaff.id,
                           user_id: userId,
                           venue_id: prefStaff.venue_id,
                           role: prefStaff.role || 'staff',
-                          display_name: prefStaff.display_name || user.user_metadata?.full_name || user.email,
+                          display_name: staffDisplayName,
                           permissions: prefStaff.permissions || {},
                           venue_name: sessionVenueName(resolvedSub),
                       });
@@ -244,7 +217,7 @@ export default async function handler(req, res) {
           const subscription = subs?.[0] || null;
 
           if (subscription) {
-              const ownerDisplayName = await resolveOwnerDisplayName(user);
+              const ownerDisplayName = await resolveOwnerDisplayName(getSupabase(), user, subscription.venue_id);
               const staff_session = signStaffSession({
                           sid,
                   user_id: userId,
@@ -289,13 +262,14 @@ export default async function handler(req, res) {
                   }
 
                   if (resolvedSub) {
+                      const staffDisplayName = await resolveStaffDisplayName(getSupabase(), user, staffRow);
                       const staff_session = signStaffSession({
                           sid,
                           id: staffRow.id,
                           user_id: userId,
                           venue_id: staffRow.venue_id,
                           role: staffRow.role || 'staff',
-                          display_name: staffRow.display_name || user.user_metadata?.full_name || user.email,
+                          display_name: staffDisplayName,
                           permissions: staffRow.permissions || {},
                           venue_name: sessionVenueName(resolvedSub),
                       });

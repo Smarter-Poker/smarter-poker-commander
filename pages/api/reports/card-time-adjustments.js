@@ -1,10 +1,11 @@
 /**
  * Card Time Adjustments Report API
- * GET /api/commander/reports/card-time-adjustments?venue_id=X&date=YYYY-MM-DD|today&range=today|7d|30d|custom&start_date=&end_date=&kind=all|manual|reversal|adjustment&actor=&limit=500
+ * GET /api/commander/reports/card-time-adjustments?venue_id=X&date=YYYY-MM-DD|today&range=today|7d|30d|custom&start_date=&end_date=&kind=all|manual|reversal|adjustment&actor=&actor_id=&limit=500&export=1&format=csv
  *
  * Manager-only venue-scoped audit report of commander_card_time_receipts:
  * manual additions, manual deductions, manager reversals, and cashier/system
- * balance changes with batched member enrichment, summary totals, and per-staff breakdown.
+ * balance changes with DB-level kind pushdown, deterministic newest-first
+ * pagination, batched member enrichment, reconciled summary totals, and per-staff breakdown.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
@@ -19,14 +20,29 @@ import {
   isDateKey,
 } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
-import { readAllPages, sortRows } from '../../../src/lib/commander/pagedRead';
+import { READ_PAGE_SIZE, sortRows } from '../../../src/lib/commander/pagedRead';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { buildCsvString } from '../../../src/lib/commander/reportExport';
 
 const DEFAULT_LIMIT = 500;
 const MAX_LIMIT = 2000;
-const MAX_SCAN_ROWS = 10000;
+export const MAX_SCAN_ROWS = 10000;
 const MEMBER_CHUNK_SIZE = 200;
 const ALLOWED_KINDS = new Set(['all', 'manual', 'reversal', 'adjustment', 'balance_change']);
+
+const CSV_HEADERS = [
+  'Timestamp',
+  'Member',
+  'Card Number',
+  'Before Minutes',
+  'After Minutes',
+  'Delta Minutes',
+  'Formatted Change',
+  'Kind',
+  'Reason',
+  'Staff',
+  'Status',
+];
 
 let _supabase = null;
 function getSupabase() {
@@ -43,17 +59,20 @@ function firstParam(val) {
   return val;
 }
 
-function parseLimit(raw) {
-  if (raw === undefined || raw === null || String(raw).trim() === '') return DEFAULT_LIMIT;
+function parseLimit(raw, { isExport = false } = {}) {
+  const cap = isExport ? MAX_SCAN_ROWS : MAX_LIMIT;
+  const fallback = isExport ? MAX_SCAN_ROWS : DEFAULT_LIMIT;
+  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
   const parsed = Number.parseInt(String(raw), 10);
-  if (!Number.isFinite(parsed) || parsed < 1) return DEFAULT_LIMIT;
-  return Math.min(parsed, MAX_LIMIT);
+  if (!Number.isFinite(parsed) || parsed < 1) return fallback;
+  return Math.min(parsed, cap);
 }
 
 /**
  * Resolve business-day date window using venue timezone and rollover hour.
- * Supports: date (today or YYYY-MM-DD), range (today, 7d/week, 30d/month, 90d/quarter, custom),
- * and start_date/end_date (or start/end aliases).
+ * Supports: date (today case-insensitive or YYYY-MM-DD), range (today, 7d/week,
+ * 30d/month, 90d/quarter, custom), and start_date/end_date (plus start/end,
+ * from/to, and startDate/endDate aliases).
  */
 export function resolveCardTimeDateWindow(query = {}, timeZone, rolloverHour = 0, now = new Date()) {
   const todayKey = businessDateKey(now, timeZone, rolloverHour);
@@ -61,8 +80,21 @@ export function resolveCardTimeDateWindow(query = {}, timeZone, rolloverHour = 0
 
   const rawRange = String(firstParam(query.range) || '').trim().toLowerCase();
   const rawDate = String(firstParam(query.date) || '').trim();
-  const rawStart = String(firstParam(query.start_date) || firstParam(query.start) || '').trim();
-  const rawEnd = String(firstParam(query.end_date) || firstParam(query.end) || '').trim();
+  const rawDateLower = rawDate.toLowerCase();
+  const rawStart = String(
+    firstParam(query.start_date)
+    || firstParam(query.start)
+    || firstParam(query.from)
+    || firstParam(query.startDate)
+    || '',
+  ).trim();
+  const rawEnd = String(
+    firstParam(query.end_date)
+    || firstParam(query.end)
+    || firstParam(query.to)
+    || firstParam(query.endDate)
+    || '',
+  ).trim();
 
   let startKey = '';
   let endKey = '';
@@ -81,7 +113,7 @@ export function resolveCardTimeDateWindow(query = {}, timeZone, rolloverHour = 0
     startKey = addDaysToKey(todayKey, -89);
     endKey = todayKey;
   } else if (rawRange === '' || rawRange === 'today') {
-    if (rawDate && rawDate !== 'today' && !isDateKey(rawDate)) return null;
+    if (rawDate && rawDateLower !== 'today' && !isDateKey(rawDate)) return null;
     const key = isDateKey(rawDate) ? rawDate : todayKey;
     startKey = key;
     endKey = key;
@@ -105,6 +137,14 @@ export function resolveCardTimeDateWindow(query = {}, timeZone, rolloverHour = 0
   };
 }
 
+function applyKindFilter(query, filterKind) {
+  if (filterKind === 'manual') return query.eq('kind', 'manual');
+  if (filterKind === 'reversal') return query.eq('kind', 'reversal');
+  if (filterKind === 'adjustment') return query.in('kind', ['adjustment', 'balance_change']);
+  if (filterKind === 'balance_change') return query.eq('kind', 'balance_change');
+  return query;
+}
+
 function matchesKindFilter(rowKind, filterKind) {
   if (filterKind === 'all') return true;
   if (filterKind === 'adjustment') {
@@ -113,10 +153,156 @@ function matchesKindFilter(rowKind, filterKind) {
   return rowKind === filterKind;
 }
 
+/**
+ * Deterministic newest-first pagination (created_at DESC, id DESC) in
+ * PostgREST-safe chunks (<= 1,000 rows/request) up to `maxRows`.
+ * If a high-volume venue exceeds `maxRows`, the newest entries are always
+ * preserved deterministically rather than an arbitrary UUID-ordered slice.
+ */
+export async function readNewestReceipts(buildQuery, { maxRows = MAX_SCAN_ROWS, pageSize = READ_PAGE_SIZE } = {}) {
+  const size = Math.max(1, Math.min(READ_PAGE_SIZE, Math.floor(Number(pageSize) || READ_PAGE_SIZE)));
+  const ceiling = Number.isFinite(Number(maxRows)) && Number(maxRows) > 0
+    ? Math.floor(Number(maxRows))
+    : MAX_SCAN_ROWS;
+  const rows = [];
+  const seenIds = new Set();
+  let offset = 0;
+
+  for (;;) {
+    const { data, error } = await buildQuery()
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(offset, offset + size - 1);
+    if (error) throw error;
+
+    const page = Array.isArray(data) ? data : [];
+    for (const row of page) {
+      const key = row?.id !== null && row?.id !== undefined ? String(row.id) : null;
+      if (key !== null && seenIds.has(key)) continue;
+      if (rows.length >= ceiling) {
+        return { rows, scanCapped: true };
+      }
+      if (key !== null) seenIds.add(key);
+      rows.push(row);
+    }
+
+    if (page.length < size) {
+      return { rows, scanCapped: false };
+    }
+    offset += size;
+  }
+}
+
+function normalizeActorId(value) {
+  if (value === null || value === undefined) return null;
+  const trimmed = String(value).trim();
+  return trimmed || null;
+}
+
+function aggregateStaffBuckets(rows) {
+  const staffBuckets = new Map();
+
+  for (const row of rows) {
+    const beforeMin = Number(row.before_minutes) || 0;
+    const afterMin = Number(row.after_minutes) || 0;
+    const delta = afterMin - beforeMin;
+    const actorId = normalizeActorId(row.actor_id);
+    const actorName = String(row.actor_name || '').trim() || 'System';
+    const staffKey = actorId ? `id:${actorId}` : `name:${actorName}`;
+
+    let bucket = staffBuckets.get(staffKey);
+    if (!bucket) {
+      bucket = {
+        actor_id: actorId,
+        actor_name: actorName,
+        count: 0,
+        manual_added_minutes: 0,
+        manual_deducted_minutes: 0,
+        system_net_minutes: 0,
+        added_minutes: 0,
+        deducted_minutes: 0,
+        reversed_minutes: 0,
+        net_minutes: 0,
+      };
+      staffBuckets.set(staffKey, bucket);
+    } else if (bucket.actor_name === 'System' && actorName !== 'System') {
+      bucket.actor_name = actorName;
+    }
+
+    bucket.count += 1;
+    bucket.net_minutes += delta;
+    if (row.kind === 'manual') {
+      if (delta > 0) {
+        bucket.manual_added_minutes += delta;
+        bucket.added_minutes += delta;
+      } else if (delta < 0) {
+        bucket.manual_deducted_minutes += Math.abs(delta);
+        bucket.deducted_minutes += Math.abs(delta);
+      }
+    } else if (row.kind === 'reversal') {
+      bucket.reversed_minutes += Math.abs(delta);
+    } else {
+      bucket.system_net_minutes += delta;
+      if (delta > 0) {
+        bucket.added_minutes += delta;
+      } else if (delta < 0) {
+        bucket.deducted_minutes += Math.abs(delta);
+      }
+    }
+  }
+
+  return Array.from(staffBuckets.values()).sort((a, b) => {
+    if (b.count !== a.count) return b.count - a.count;
+    const aActivity = a.added_minutes + a.deducted_minutes + a.reversed_minutes;
+    const bActivity = b.added_minutes + b.deducted_minutes + b.reversed_minutes;
+    if (bActivity !== aActivity) return bActivity - aActivity;
+    const nameCmp = a.actor_name.localeCompare(b.actor_name);
+    if (nameCmp !== 0) return nameCmp;
+    return String(a.actor_id || '').localeCompare(String(b.actor_id || ''));
+  });
+}
+
 function formatMemberName(member) {
   if (!member) return 'Unknown Member';
   const full = `${String(member.first_name || '').trim()} ${String(member.last_name || '').trim()}`.trim();
   return full || 'Unknown Member';
+}
+
+function formatSignedMinutes(value) {
+  const n = Math.round(Number(value) || 0);
+  if (n > 0) return `+${n}m`;
+  if (n < 0) return `${n}m`;
+  return '0m';
+}
+
+function formatKindLabel(kind) {
+  const k = String(kind || '').toLowerCase();
+  if (k === 'manual') return 'Manual';
+  if (k === 'reversal') return 'Reversal';
+  if (k === 'adjustment' || k === 'balance_change') return 'Cashier / System';
+  return 'Adjustment';
+}
+
+function formatCsvTimestamp(stamp, timeZone) {
+  if (!stamp) return '--';
+  const d = new Date(stamp);
+  if (Number.isNaN(d.getTime())) return '--';
+  try {
+    return d.toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      ...(timeZone ? { timeZone } : {}),
+    });
+  } catch {
+    return d.toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
 }
 
 export default async function handler(req, res) {
@@ -157,7 +343,13 @@ export default async function handler(req, res) {
 
     const actorFilter = String(firstParam(req.query.actor) || '').trim();
     const actorFilterLower = actorFilter.toLowerCase();
-    const limit = parseLimit(firstParam(req.query.limit));
+    const actorIdFilter = String(firstParam(req.query.actor_id) || '').trim();
+    const actorNameExactFilter = String(firstParam(req.query.actor_name) || '').trim();
+    const actorNameExactLower = actorNameExactFilter.toLowerCase();
+    const rawExport = String(firstParam(req.query.export) || '').trim().toLowerCase();
+    const rawFormat = String(firstParam(req.query.format) || '').trim().toLowerCase();
+    const isExport = rawExport === '1' || rawExport === 'true' || rawFormat === 'csv';
+    const limit = parseLimit(firstParam(req.query.limit), { isExport });
 
     const db = getSupabase();
     const { timeZone, rolloverHour } = await fetchVenueBusinessContext(db, venueId);
@@ -166,26 +358,43 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Invalid Date Range' });
     }
 
-    const { rows: windowRows, truncated: readTruncated } = await readAllPages(
-      () => db
-        .from('commander_card_time_receipts')
-        .select('id, venue_id, member_id, member_number, before_minutes, after_minutes, actor_id, actor_name, reason, kind, operation_id, reverses_id, created_at')
-        .eq('venue_id', venueId)
-        .gte('created_at', window.startIso)
-        .lt('created_at', window.endExclusiveIso),
-      { maxRows: MAX_SCAN_ROWS },
+    const { rows: windowRows, scanCapped: readScanCapped } = await readNewestReceipts(
+      () => applyKindFilter(
+        db
+          .from('commander_card_time_receipts')
+          .select('id, venue_id, member_id, member_number, before_minutes, after_minutes, actor_id, actor_name, reason, kind, operation_id, reverses_id, created_at')
+          .eq('venue_id', venueId)
+          .gte('created_at', window.startIso)
+          .lt('created_at', window.endExclusiveIso),
+        rawKind,
+      ),
+      { maxRows: MAX_SCAN_ROWS, pageSize: READ_PAGE_SIZE },
     );
 
-    const allWindowRows = sortRows(Array.isArray(windowRows) ? windowRows : [], [
+    const kindWindowRows = sortRows(Array.isArray(windowRows) ? windowRows : [], [
       ['created_at', 'desc'],
       ['id', 'desc'],
-    ]);
+    ]).filter((row) => matchesKindFilter(row.kind, rawKind));
 
-    const filteredRows = allWindowRows.filter((row) => {
-      if (!matchesKindFilter(row.kind, rawKind)) return false;
-      if (actorFilterLower) {
-        const displayActor = String(row.actor_name || '').trim() || 'System';
-        if (!displayActor.toLowerCase().includes(actorFilterLower)) return false;
+    // Preserve the full date+kind staff list so UI filter chips remain selectable
+    // after narrowing to a single staff member.
+    const availableStaff = aggregateStaffBuckets(kindWindowRows);
+
+    const filteredRows = kindWindowRows.filter((row) => {
+      const rowActorId = normalizeActorId(row.actor_id);
+      const displayActor = String(row.actor_name || '').trim() || 'System';
+      if (actorIdFilter) {
+        if (actorIdFilter === '__null__') {
+          if (rowActorId !== null) return false;
+        } else if (rowActorId !== actorIdFilter) {
+          return false;
+        }
+      }
+      if (actorNameExactLower && displayActor.toLowerCase() !== actorNameExactLower) {
+        return false;
+      }
+      if (actorFilterLower && !displayActor.toLowerCase().includes(actorFilterLower)) {
+        return false;
       }
       return true;
     });
@@ -198,70 +407,59 @@ export default async function handler(req, res) {
       manual_deduct_minutes: 0,
       reversal_count: 0,
       reversal_minutes: 0,
+      reversal_net_minutes: 0,
       net_manual_minutes: 0,
+      system_adjustment_count: 0,
+      system_added_minutes: 0,
+      system_deducted_minutes: 0,
+      system_net_minutes: 0,
+      total_added_minutes: 0,
+      total_deducted_minutes: 0,
+      total_net_minutes: 0,
     };
-
-    const staffBuckets = new Map();
 
     for (const row of filteredRows) {
       const beforeMin = Number(row.before_minutes) || 0;
       const afterMin = Number(row.after_minutes) || 0;
       const delta = afterMin - beforeMin;
-      const actorName = String(row.actor_name || '').trim() || 'System';
 
+      summary.total_net_minutes += delta;
       if (row.kind === 'manual') {
         if (delta > 0) {
           summary.manual_add_count += 1;
           summary.manual_add_minutes += delta;
+          summary.total_added_minutes += delta;
         } else if (delta < 0) {
           summary.manual_deduct_count += 1;
           summary.manual_deduct_minutes += Math.abs(delta);
+          summary.total_deducted_minutes += Math.abs(delta);
         }
         summary.net_manual_minutes += delta;
       } else if (row.kind === 'reversal') {
         summary.reversal_count += 1;
         summary.reversal_minutes += Math.abs(delta);
+        summary.reversal_net_minutes += delta;
         summary.net_manual_minutes += delta;
-      }
-
-      let bucket = staffBuckets.get(actorName);
-      if (!bucket) {
-        bucket = {
-          actor_name: actorName,
-          count: 0,
-          added_minutes: 0,
-          deducted_minutes: 0,
-          reversed_minutes: 0,
-          net_minutes: 0,
-        };
-        staffBuckets.set(actorName, bucket);
-      }
-
-      bucket.count += 1;
-      bucket.net_minutes += delta;
-      if (row.kind === 'reversal') {
-        bucket.reversed_minutes += Math.abs(delta);
-      } else if (delta > 0) {
-        bucket.added_minutes += delta;
-      } else if (delta < 0) {
-        bucket.deducted_minutes += Math.abs(delta);
+      } else {
+        summary.system_adjustment_count += 1;
+        summary.system_net_minutes += delta;
+        if (delta > 0) {
+          summary.system_added_minutes += delta;
+          summary.total_added_minutes += delta;
+        } else if (delta < 0) {
+          summary.system_deducted_minutes += Math.abs(delta);
+          summary.total_deducted_minutes += Math.abs(delta);
+        }
       }
     }
 
-    const byStaff = Array.from(staffBuckets.values()).sort((a, b) => {
-      if (b.count !== a.count) return b.count - a.count;
-      const aActivity = a.added_minutes + a.deducted_minutes + a.reversed_minutes;
-      const bActivity = b.added_minutes + b.deducted_minutes + b.reversed_minutes;
-      if (bActivity !== aActivity) return bActivity - aActivity;
-      return a.actor_name.localeCompare(b.actor_name);
-    });
-
+    const byStaff = aggregateStaffBuckets(filteredRows);
     const pageRows = filteredRows.slice(0, limit);
 
     // Track reversals already visible in the window, then check the venue for any
     // reversals recorded outside the window or excluded by kind/actor filters.
     const reversedIdSet = new Set();
-    for (const row of allWindowRows) {
+    for (const row of kindWindowRows) {
       if (row.reverses_id) reversedIdSet.add(String(row.reverses_id));
     }
 
@@ -317,7 +515,7 @@ export default async function handler(req, res) {
         before_minutes: beforeMin,
         after_minutes: afterMin,
         delta_minutes: afterMin - beforeMin,
-        actor_id: row.actor_id || null,
+        actor_id: normalizeActorId(row.actor_id),
         actor_name: String(row.actor_name || '').trim() || 'System',
         reason: row.reason || '',
         kind: row.kind,
@@ -327,6 +525,35 @@ export default async function handler(req, res) {
         created_at: row.created_at,
       };
     });
+
+    if (rawFormat === 'csv') {
+      const csvRows = receipts.map((r) => {
+        const statusLabel = r.is_reversed
+          ? 'Reversed'
+          : (r.kind === 'reversal' ? 'Reversal Entry' : 'Active');
+        return [
+          formatCsvTimestamp(r.created_at, timeZone),
+          r.member_name || 'Unknown Member',
+          r.member_number || '',
+          String(r.before_minutes),
+          String(r.after_minutes),
+          String(Math.round(r.delta_minutes)),
+          formatSignedMinutes(r.delta_minutes),
+          formatKindLabel(r.kind),
+          r.reason || '',
+          r.actor_name || 'System',
+          statusLabel,
+        ];
+      });
+      const csv = buildCsvString({ headers: CSV_HEADERS, rows: csvRows });
+      const datePart = window.startKey === window.endKey
+        ? window.startKey
+        : `${window.startKey}-to-${window.endKey}`;
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Disposition', `attachment; filename="manual-time-adjustments-${datePart}-${rawKind}.csv"`);
+      return res.status(200).send(`\uFEFF${csv}`);
+    }
 
     return res.status(200).json({
       success: true,
@@ -343,13 +570,18 @@ export default async function handler(req, res) {
         filters: {
           kind: rawKind,
           actor: actorFilter,
+          actor_id: actorIdFilter,
           limit,
+          export: isExport,
         },
         summary,
         by_staff: byStaff,
+        available_staff: availableStaff,
         receipts,
         total_matching: filteredRows.length,
-        truncated: filteredRows.length > limit || Boolean(readTruncated),
+        truncated: filteredRows.length > limit,
+        scan_capped: Boolean(readScanCapped),
+        scan_limit: MAX_SCAN_ROWS,
       },
     });
   } catch (err) {

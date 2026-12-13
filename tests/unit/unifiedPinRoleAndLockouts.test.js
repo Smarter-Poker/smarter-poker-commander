@@ -45,7 +45,7 @@ const {
 const { MANAGER_ROLES, CASHIER_VIEW_ROLES } = await import('../../src/lib/commander/roleGuard.js');
 const { COMP_ROLES } = await import('../../src/components/commander/comps/tabs/compsShared.js');
 const { SATIN_DIALOG_IDS } = await import('../../src/components/commander/shared/staffRouteRegistry.js');
-const { default: pinLockoutsHandler, belongsToVenue } = await import('../../pages/api/staff/pin-lockouts.js');
+const { default: pinLockoutsHandler, belongsToVenue, classifyLockoutTier } = await import('../../pages/api/staff/pin-lockouts.js');
 const { default: myAccountsHandler } = await import('../../pages/api/my-commander-accounts.js');
 const { default: checkSubHandler } = await import('../../pages/api/check-subscription.js');
 const { default: StaffPinModal } = await import('../../src/components/commander/shared/StaffPinModal.jsx');
@@ -61,6 +61,83 @@ const CASHIER_V1 = staffRow('44444444-4444-4444-8444-444444444444', 101, 'cashie
 const FLOOR_V1 = staffRow('55555555-5555-4555-8555-555555555555', 101, 'floor', { display_name: 'Floor One' });
 const DEALER_V1 = staffRow('66666666-6666-4666-8666-666666666666', 101, 'dealer', { display_name: 'Dealer One' });
 const OWNER_V2 = staffRow('77777777-7777-4777-8777-777777777777', 202, 'owner', { display_name: 'Owner Two' });
+
+function sqlLikeToRegex(pattern) {
+  let out = '^';
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === '\\' && i + 1 < pattern.length) {
+      out += pattern[i + 1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      i += 1;
+    } else if (ch === '%') {
+      out += '.*';
+    } else if (ch === '_') {
+      out += '.';
+    } else {
+      out += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  out += '$';
+  return new RegExp(out);
+}
+
+function matchesOrLikeExpression(row, expr) {
+  return String(expr).split(',').some((part) => {
+    const [col, op, ...rest] = part.split('.');
+    const val = rest.join('.');
+    if (op === 'eq') return String(row[col]) === val;
+    if (op === 'like') return typeof row[col] === 'string' && sqlLikeToRegex(val).test(row[col]);
+    return false;
+  });
+}
+
+function installRateLimitOrSupport(db) {
+  const queries = [];
+  const baseFrom = db.client.from;
+  db.client.from = (tableName) => {
+    const builder = baseFrom(tableName);
+    if (tableName !== 'commander_rate_limits') return builder;
+    const record = { op: 'select', eqs: [], ins: [], gts: [], ors: [], limit: null };
+    queries.push(record);
+    const origEq = builder.eq.bind(builder);
+    const origIn = builder.in.bind(builder);
+    const origGt = builder.gt.bind(builder);
+    const origOr = builder.or.bind(builder);
+    const origLimit = builder.limit.bind(builder);
+    const origDelete = builder.delete.bind(builder);
+    builder.delete = () => {
+      record.op = 'delete';
+      return origDelete();
+    };
+    builder.eq = (c, v) => {
+      record.eqs.push([c, v]);
+      return origEq(c, v);
+    };
+    builder.in = (c, v) => {
+      record.ins.push([c, v]);
+      return origIn(c, v);
+    };
+    builder.gt = (c, v) => {
+      record.gts.push([c, v]);
+      return origGt(c, v);
+    };
+    builder.limit = (n) => {
+      record.limit = n;
+      return origLimit(n);
+    };
+    builder.or = (expr) => {
+      record.ors.push(expr);
+      if (String(expr).includes('.like.')) {
+        const rows = db.tables.commander_rate_limits || [];
+        const matchedIds = rows.filter((r) => matchesOrLikeExpression(r, expr)).map((r) => r.id);
+        return origIn('id', matchedIds.length > 0 ? matchedIds : ['__no_matching_rate_limit_id__']);
+      }
+      return origOr(expr);
+    };
+    return builder;
+  };
+  return queries;
+}
 
 describe('staffPinCache: role-aware 5-minute verified Staff PIN cache', () => {
   beforeEach(() => {
@@ -218,6 +295,83 @@ describe('staffPinCache: role-aware 5-minute verified Staff PIN cache', () => {
       delete globalThis.window;
     }
   });
+
+  it('prevents owner fingerprint collisions, honors override switches, requires identity, and caps cache at server expiry', () => {
+    const makeStorage = () => {
+      const map = new Map();
+      return {
+        get length() { return map.size; },
+        key: (i) => Array.from(map.keys())[i] ?? null,
+        getItem: (k) => (map.has(k) ? map.get(k) : null),
+        setItem: (k, v) => { map.set(String(k), String(v)); },
+        removeItem: (k) => { map.delete(String(k)); },
+        clear: () => { map.clear(); },
+      };
+    };
+    const origWindow = globalThis.window;
+    const ls = makeStorage();
+    const ss = makeStorage();
+    globalThis.window = { localStorage: ls, sessionStorage: ss };
+
+    try {
+      // Missing both id and user_id is rejected
+      expect(cacheVerifiedStaffPin(1996, { venue_id: 1996, role: 'owner', sig: 'sig-no-id' })).toBe(false);
+
+      // Two subscription-only owners at same venue (no staff row id, distinct user_id) never collide
+      const ts1 = Date.now();
+      ls.setItem('commander_staff', JSON.stringify({ user_id: 'owner-a', venue_id: 1996, role: 'owner', session_ts: ts1 }));
+      const verified = { id: 'staff-mgr-1', venue_id: 1996, role: 'manager', sig: 'sig-mgr-1' };
+      expect(cacheVerifiedStaffPin(1996, verified)).toBe(true);
+      expect(getCachedVerifiedStaffPin(1996, MANAGER_ROLES)?.id).toBe('staff-mgr-1');
+
+      ls.setItem('commander_staff', JSON.stringify({ user_id: 'owner-b', venue_id: 1996, role: 'owner', session_ts: ts1 }));
+      expect(getCachedVerifiedStaffPin(1996, MANAGER_ROLES)).toBeNull();
+
+      // Re-login by same owner with newer session_ts invalidates cached PIN
+      expect(cacheVerifiedStaffPin(1996, verified)).toBe(true);
+      ls.setItem('commander_staff', JSON.stringify({ user_id: 'owner-b', venue_id: 1996, role: 'owner', session_ts: ts1 + 5000 }));
+      expect(getCachedVerifiedStaffPin(1996, MANAGER_ROLES)).toBeNull();
+
+      // Override switch in sessionStorage invalidates cached PIN
+      expect(cacheVerifiedStaffPin(1996, verified)).toBe(true);
+      ss.setItem('commander_staff_override', JSON.stringify({
+        session: { id: 'mgr-override', venue_id: 1996, role: 'manager', session_ts: ts1 + 6000 },
+        expires_at: Date.now() + 60_000,
+      }));
+      expect(getCachedVerifiedStaffPin(1996, MANAGER_ROLES)).toBeNull();
+      ss.removeItem('commander_staff_override');
+
+      // Server-expiry cap: override session with only 60s left before server expiry expires at 60s, not 5m
+      const now = Date.now();
+      const shortSessionTs = now - 12 * 60 * 60 * 1000 + 60_000;
+      const nearExpiry = {
+        id: 'staff-short',
+        venue_id: 1996,
+        role: 'manager',
+        sig: 'sig-short',
+        session_ts: shortSessionTs,
+        override: true,
+      };
+      expect(cacheVerifiedStaffPin(1996, nearExpiry)).toBe(true);
+      vi.advanceTimersByTime(59_000);
+      expect(getCachedVerifiedStaffPin(1996, MANAGER_ROLES)?.id).toBe('staff-short');
+      vi.advanceTimersByTime(1_000);
+      expect(getCachedVerifiedStaffPin(1996, MANAGER_ROLES)).toBeNull();
+
+      // Already-expired server session cannot be cached
+      const expiredSession = {
+        id: 'staff-exp',
+        venue_id: 1996,
+        role: 'manager',
+        sig: 'sig-exp',
+        session_ts: Date.now() - 12 * 60 * 60 * 1000 - 1000,
+        override: true,
+      };
+      expect(cacheVerifiedStaffPin(1996, expiredSession)).toBe(false);
+    } finally {
+      globalThis.window = origWindow;
+    }
+  });
 });
 
 describe('pages/api/staff/pin-lockouts.js: RBAC, cross-venue isolation, IP masking, and clearing', () => {
@@ -225,13 +379,25 @@ describe('pages/api/staff/pin-lockouts.js: RBAC, cross-venue isolation, IP maski
   const FUTURE_LONG = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
   const PAST = new Date(Date.now() - 5 * 60 * 1000).toISOString();
 
+  const LOCK_V1_VENUE = '11111111-aaaa-4111-8111-111111111101';
+  const LOCK_V1_DEVICE = '11111111-aaaa-4111-8111-111111111102';
+  const LOCK_V1_IP = '11111111-aaaa-4111-8111-111111111103';
+  const LOCK_V1_STAFF = '11111111-aaaa-4111-8111-111111111104';
+  const LOCK_V1_EXPIRED = '11111111-aaaa-4111-8111-111111111105';
+  const LOCK_V1_NON_PIN = '11111111-aaaa-4111-8111-111111111106';
+  const LOCK_V1_UNBLOCKED = '11111111-aaaa-4111-8111-111111111107';
+  const LOCK_V2_VENUE = '22222222-bbbb-4222-8222-222222222201';
+  const LOCK_V2_IP = '22222222-bbbb-4222-8222-222222222202';
+
+  let rateLimitQueries = [];
+
   beforeEach(() => {
     logActionMock.mockClear();
-    harness.reset({
+    const db = harness.reset({
       commander_staff: [OWNER_V1, MANAGER_V1, ADMIN_V1, CASHIER_V1, FLOOR_V1, DEALER_V1, OWNER_V2],
       commander_rate_limits: [
         {
-          id: 'lock-v1-venue',
+          id: LOCK_V1_VENUE,
           identifier: 'venue:101',
           identifier_type: 'venue',
           endpoint: 'staff/verify-pin:fail',
@@ -242,7 +408,7 @@ describe('pages/api/staff/pin-lockouts.js: RBAC, cross-venue isolation, IP maski
           block_reason: 'Rate Limit Exceeded',
         },
         {
-          id: 'lock-v1-device',
+          id: LOCK_V1_DEVICE,
           identifier: 'device:dev-secret-token-99:101',
           identifier_type: 'ip',
           endpoint: 'staff/verify-pin:known-fail',
@@ -253,7 +419,7 @@ describe('pages/api/staff/pin-lockouts.js: RBAC, cross-venue isolation, IP maski
           block_reason: null,
         },
         {
-          id: 'lock-v1-ip',
+          id: LOCK_V1_IP,
           identifier: '203.0.113.42:101',
           identifier_type: 'ip',
           endpoint: 'staff/verify-pin',
@@ -264,7 +430,7 @@ describe('pages/api/staff/pin-lockouts.js: RBAC, cross-venue isolation, IP maski
           block_reason: 'Blocked IP 203.0.113.42',
         },
         {
-          id: 'lock-v1-staff',
+          id: LOCK_V1_STAFF,
           identifier: 'staff:55555555-5555-4555-8555-555555555555:101',
           identifier_type: 'ip',
           endpoint: 'staff/verify-pin:known-fail:day',
@@ -275,7 +441,7 @@ describe('pages/api/staff/pin-lockouts.js: RBAC, cross-venue isolation, IP maski
           block_reason: null,
         },
         {
-          id: 'lock-v1-expired',
+          id: LOCK_V1_EXPIRED,
           identifier: 'venue:101',
           identifier_type: 'venue',
           endpoint: 'staff/verify-pin:fail:hour',
@@ -286,7 +452,18 @@ describe('pages/api/staff/pin-lockouts.js: RBAC, cross-venue isolation, IP maski
           block_reason: null,
         },
         {
-          id: 'lock-v1-non-pin',
+          id: LOCK_V1_UNBLOCKED,
+          identifier: 'venue:101',
+          identifier_type: 'venue',
+          endpoint: 'staff/verify-pin:fail',
+          request_count: 2,
+          max_requests: 6,
+          is_blocked: false,
+          blocked_until: FUTURE,
+          block_reason: null,
+        },
+        {
+          id: LOCK_V1_NON_PIN,
           identifier: 'venue:101',
           identifier_type: 'venue',
           endpoint: 'notifications/send',
@@ -297,7 +474,7 @@ describe('pages/api/staff/pin-lockouts.js: RBAC, cross-venue isolation, IP maski
           block_reason: null,
         },
         {
-          id: 'lock-v2-venue',
+          id: LOCK_V2_VENUE,
           identifier: 'venue:202',
           identifier_type: 'venue',
           endpoint: 'staff/verify-pin:fail',
@@ -308,7 +485,7 @@ describe('pages/api/staff/pin-lockouts.js: RBAC, cross-venue isolation, IP maski
           block_reason: null,
         },
         {
-          id: 'lock-v2-ip',
+          id: LOCK_V2_IP,
           identifier: '198.51.100.77:202',
           identifier_type: 'ip',
           endpoint: 'staff/verify-pin',
@@ -320,6 +497,7 @@ describe('pages/api/staff/pin-lockouts.js: RBAC, cross-venue isolation, IP maski
         },
       ],
     });
+    rateLimitQueries = installRateLimitOrSupport(db);
   });
 
   it('rejects unauthenticated callers (401) and non-manager roles (403 for dealer, cashier, floor)', async () => {
@@ -335,27 +513,34 @@ describe('pages/api/staff/pin-lockouts.js: RBAC, cross-venue isolation, IP maski
     }
   });
 
-  it('allows owner, manager, and admin GET with strict venue scoping and zero raw IP / identifier leakage', async () => {
+  it('allows owner, manager, and admin GET with DB-level venue/blocked filtering, tier_label, and zero raw IP / identifier leakage', async () => {
     for (const staff of [OWNER_V1, MANAGER_V1, ADMIN_V1]) {
+      rateLimitQueries.length = 0;
       const res = await call(pinLockoutsHandler, { method: 'GET', headers: await staffHeader(staff) });
       expect(res.statusCode, `GET for ${staff.role}`).toBe(200);
       expect(res.body.success).toBe(true);
       expect(res.headers['cache-control']).toBe('private, no-store');
 
+      // Verify DB-level blocked + venue filter + limit(500)
+      expect(rateLimitQueries[0].eqs).toContainEqual(['is_blocked', true]);
+      expect(rateLimitQueries[0].ors).toContain('identifier.eq.venue:101,identifier.like.%:101');
+      expect(rateLimitQueries[0].limit).toBe(500);
+
       const list = res.body.data.lockouts;
       expect(list.map((l) => l.id).sort()).toEqual([
-        'lock-v1-device',
-        'lock-v1-ip',
-        'lock-v1-staff',
-        'lock-v1-venue',
-      ]);
+        LOCK_V1_VENUE,
+        LOCK_V1_DEVICE,
+        LOCK_V1_IP,
+        LOCK_V1_STAFF,
+      ].sort());
 
-      // Venue 2 lockouts, expired lockouts, and non-PIN endpoints never appear
+      // Venue 2 lockouts, expired lockouts, unblocked rows, and non-PIN endpoints never appear
       const serialized = JSON.stringify(res.body);
-      expect(serialized).not.toContain('lock-v2-venue');
-      expect(serialized).not.toContain('lock-v2-ip');
-      expect(serialized).not.toContain('lock-v1-expired');
-      expect(serialized).not.toContain('lock-v1-non-pin');
+      expect(serialized).not.toContain(LOCK_V2_VENUE);
+      expect(serialized).not.toContain(LOCK_V2_IP);
+      expect(serialized).not.toContain(LOCK_V1_EXPIRED);
+      expect(serialized).not.toContain(LOCK_V1_UNBLOCKED);
+      expect(serialized).not.toContain(LOCK_V1_NON_PIN);
 
       // Raw IPs, device tokens, and raw identifier fields must never leak
       expect(serialized).not.toContain('203.0.113.42');
@@ -365,13 +550,21 @@ describe('pages/api/staff/pin-lockouts.js: RBAC, cross-venue isolation, IP maski
         expect(item).not.toHaveProperty('identifier');
         expect(['venue', 'staff', 'device', 'terminal']).toContain(item.scope);
         expect(item.remaining_seconds).toBeGreaterThan(0);
+        expect(typeof item.tier_label).toBe('string');
       }
-      expect(list.find((l) => l.id === 'lock-v1-venue').scope).toBe('venue');
-      expect(list.find((l) => l.id === 'lock-v1-device').scope).toBe('device');
-      expect(list.find((l) => l.id === 'lock-v1-staff').scope).toBe('staff');
-      expect(list.find((l) => l.id === 'lock-v1-ip').scope).toBe('terminal');
-      expect(list.find((l) => l.id === 'lock-v1-ip').block_reason).toBe('Too Many Failed PIN Attempts');
+      expect(list.find((l) => l.id === LOCK_V1_VENUE).scope).toBe('venue');
+      expect(list.find((l) => l.id === LOCK_V1_VENUE).tier_label).toBe('Short Lockout');
+      expect(list.find((l) => l.id === LOCK_V1_DEVICE).scope).toBe('device');
+      expect(list.find((l) => l.id === LOCK_V1_DEVICE).tier_label).toBe('Short Lockout');
+      expect(list.find((l) => l.id === LOCK_V1_STAFF).scope).toBe('staff');
+      expect(list.find((l) => l.id === LOCK_V1_STAFF).tier_label).toBe('24-Hour Lockout');
+      expect(list.find((l) => l.id === LOCK_V1_IP).scope).toBe('terminal');
+      expect(list.find((l) => l.id === LOCK_V1_IP).tier_label).toBe('Rate Limit Lockout');
+      expect(list.find((l) => l.id === LOCK_V1_IP).block_reason).toBe('Too Many Failed PIN Attempts');
     }
+
+    expect(classifyLockoutTier('staff/verify-pin:fail:hour')).toBe('1-Hour Lockout');
+    expect(classifyLockoutTier('staff/verify-pin:fail:day')).toBe('24-Hour Lockout');
 
     // Venue 101 must never match venue 1101 or 202
     expect(belongsToVenue('venue:101', 101)).toBe(true);
@@ -380,41 +573,74 @@ describe('pages/api/staff/pin-lockouts.js: RBAC, cross-venue isolation, IP maski
     expect(belongsToVenue('staff:abc:2101', 101)).toBe(false);
   });
 
-  it('blocks cross-venue single DELETE (404) and allows clearing a single venue-owned row with audit', async () => {
+  it('rejects malformed or array lockout IDs (400), blocks cross-venue/expired single DELETE (404), and clears a single active venue row with audit', async () => {
     const headers = await staffHeader(MANAGER_V1);
+
+    // Non-UUID & array IDs return 400 VALIDATION_ERROR (never Postgres 22P02 500)
+    const badId = await call(pinLockoutsHandler, {
+      method: 'DELETE',
+      query: { id: 'not-a-uuid' },
+      headers,
+    });
+    expect(badId.statusCode).toBe(400);
+    expect(badId.body.error.code).toBe('VALIDATION_ERROR');
+    expect(badId.body.error.message).toBe('Invalid Lockout ID');
+
+    const arrayId = await call(pinLockoutsHandler, {
+      method: 'DELETE',
+      query: { id: [LOCK_V1_DEVICE, LOCK_V1_VENUE] },
+      headers,
+    });
+    expect(arrayId.statusCode).toBe(400);
+    expect(arrayId.body.error.code).toBe('VALIDATION_ERROR');
 
     // Attempt to delete venue 2 lockout from venue 1 -> 404, row remains
     const cross = await call(pinLockoutsHandler, {
       method: 'DELETE',
-      query: { id: 'lock-v2-venue' },
+      query: { id: LOCK_V2_VENUE },
       headers,
     });
     expect(cross.statusCode).toBe(404);
-    expect(harness.db.tables.commander_rate_limits.some((r) => r.id === 'lock-v2-venue')).toBe(true);
+    expect(harness.db.tables.commander_rate_limits.some((r) => r.id === LOCK_V2_VENUE)).toBe(true);
 
     // Attempt to delete non-PIN endpoint row -> 404, row remains
     const nonPin = await call(pinLockoutsHandler, {
       method: 'DELETE',
-      query: { id: 'lock-v1-non-pin' },
+      query: { id: LOCK_V1_NON_PIN },
       headers,
     });
     expect(nonPin.statusCode).toBe(404);
-    expect(harness.db.tables.commander_rate_limits.some((r) => r.id === 'lock-v1-non-pin')).toBe(true);
+    expect(harness.db.tables.commander_rate_limits.some((r) => r.id === LOCK_V1_NON_PIN)).toBe(true);
+
+    // Attempt to delete already-expired or unblocked row -> 404
+    const expired = await call(pinLockoutsHandler, {
+      method: 'DELETE',
+      query: { id: LOCK_V1_EXPIRED },
+      headers,
+    });
+    expect(expired.statusCode).toBe(404);
+
+    const unblocked = await call(pinLockoutsHandler, {
+      method: 'DELETE',
+      query: { id: LOCK_V1_UNBLOCKED },
+      headers,
+    });
+    expect(unblocked.statusCode).toBe(404);
 
     // Delete venue 1 device lockout -> 200, only that row deleted, audited
     const ok = await call(pinLockoutsHandler, {
       method: 'DELETE',
-      query: { id: 'lock-v1-device' },
+      query: { id: LOCK_V1_DEVICE },
       headers,
     });
     expect(ok.statusCode).toBe(200);
-    expect(ok.body.data).toEqual({ cleared: 1, cleared_ids: ['lock-v1-device'] });
-    expect(harness.db.tables.commander_rate_limits.some((r) => r.id === 'lock-v1-device')).toBe(false);
-    expect(harness.db.tables.commander_rate_limits.some((r) => r.id === 'lock-v1-venue')).toBe(true);
+    expect(ok.body.data).toEqual({ cleared: 1, cleared_ids: [LOCK_V1_DEVICE] });
+    expect(harness.db.tables.commander_rate_limits.some((r) => r.id === LOCK_V1_DEVICE)).toBe(false);
+    expect(harness.db.tables.commander_rate_limits.some((r) => r.id === LOCK_V1_VENUE)).toBe(true);
     expect(logActionMock).toHaveBeenCalledTimes(1);
   });
 
-  it('DELETE all and POST { action: clear } clear only caller venue active PIN lockouts', async () => {
+  it('DELETE all and POST { action: clear } clear only caller venue active PIN lockouts with DB-level filtering', async () => {
     const headers = await staffHeader(OWNER_V1);
 
     const badPost = await call(pinLockoutsHandler, {
@@ -424,28 +650,34 @@ describe('pages/api/staff/pin-lockouts.js: RBAC, cross-venue isolation, IP maski
     });
     expect(badPost.statusCode).toBe(400);
 
+    rateLimitQueries.length = 0;
     const res = await call(pinLockoutsHandler, {
       method: 'POST',
       body: { action: 'clear' },
       headers,
     });
     expect(res.statusCode).toBe(200);
+    expect(rateLimitQueries[0].eqs).toContainEqual(['is_blocked', true]);
+    expect(rateLimitQueries[0].ors).toContain('identifier.eq.venue:101,identifier.like.%:101');
+    expect(rateLimitQueries[0].limit).toBe(500);
+
     expect(res.body.data.cleared).toBe(4);
     expect(res.body.data.cleared_ids.sort()).toEqual([
-      'lock-v1-device',
-      'lock-v1-ip',
-      'lock-v1-staff',
-      'lock-v1-venue',
-    ]);
+      LOCK_V1_VENUE,
+      LOCK_V1_DEVICE,
+      LOCK_V1_IP,
+      LOCK_V1_STAFF,
+    ].sort());
 
-    // Venue 2 lockouts and venue 1 non-PIN rows remain completely untouched
+    // Venue 2 lockouts, expired, unblocked, and venue 1 non-PIN rows remain completely untouched
     const remainingIds = harness.db.tables.commander_rate_limits.map((r) => r.id).sort();
     expect(remainingIds).toEqual([
-      'lock-v1-expired',
-      'lock-v1-non-pin',
-      'lock-v2-ip',
-      'lock-v2-venue',
-    ]);
+      LOCK_V1_EXPIRED,
+      LOCK_V1_NON_PIN,
+      LOCK_V1_UNBLOCKED,
+      LOCK_V2_VENUE,
+      LOCK_V2_IP,
+    ].sort());
     expect(logActionMock).toHaveBeenCalledTimes(1);
   });
 });
@@ -545,8 +777,10 @@ describe('Static & contract verification for StaffPinModal, role parity, and Pin
     expect(src).toContain('hasRole(verifiedStaff, requiredRoles)');
     expect(src).toContain('cacheVerifiedStaffPin(venueId, verifiedStaff)');
     expect(src).toContain("e.key === 'Backspace'");
-    expect(src).toContain("e.key === 'Escape'");
+    expect(src).toContain('disableEscape={verifying}');
     expect(src).toContain("e.key === 'Enter'");
+    expect(src).toContain('isContentEditable');
+    expect(src).toContain("activeTag === 'BUTTON'");
     expect(src).not.toMatch(/<input[\s>]/);
     expect(src).not.toMatch(/[\u2014\u2013]/);
   });

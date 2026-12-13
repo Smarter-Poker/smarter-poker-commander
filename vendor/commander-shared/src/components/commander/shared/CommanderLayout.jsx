@@ -425,6 +425,18 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
     };
   }, [staff, staffLoaded, router.asPath, gateSyncTick]);
 
+  // Clear any cached PIN verifications and pending card-adjustment keys when an
+  // elevated override expires or is ended manually so the lower-role terminal
+  // cannot reuse the departing manager's cached PIN window.
+  const clearOverridePinCaches = () => {
+    try {
+      const prefixes = ['cmd_verified_pin_', 'commander.card_adj.'];
+      Object.keys(sessionStorage || {}).forEach((k) => {
+        if (prefixes.some((p) => k.startsWith(p))) sessionStorage.removeItem(k);
+      });
+    } catch { /* private mode */ }
+  };
+
   // The override ends on time even if nobody touches the screen: drop it and
   // reload, which puts the PIN gate back in front of the page.
   useEffect(() => {
@@ -432,6 +444,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
     const ms = Math.max(0, Number(override.expires_at) - Date.now());
     const t = setTimeout(() => {
       clearStaffOverride();
+      clearOverridePinCaches();
       window.location.reload();
     }, ms + 250);
     return () => clearTimeout(t);
@@ -439,6 +452,7 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
 
   const endOverride = () => {
     clearStaffOverride();
+    clearOverridePinCaches();
     window.location.reload();
   };
 
@@ -705,9 +719,12 @@ export default function CommanderLayout({ children, title, renderGlobalHeader })
     setPinLoading(true);
     setPinError('');
     try {
+      const rawStaffSession = typeof window !== 'undefined' ? localStorage.getItem('commander_staff') : null;
+      const pinHeaders = { 'Content-Type': 'application/json' };
+      if (rawStaffSession) pinHeaders['x-staff-session'] = rawStaffSession;
       const res = await fetch('/api/commander/staff/verify-pin', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: pinHeaders,
         body: JSON.stringify({
           venue_id: venueId,
           pin_code: pinInput,

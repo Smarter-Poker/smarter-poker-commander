@@ -39,6 +39,8 @@ const BLANK_DRAFT = {
 export default function TvSlidesManager({ venueId, onToast }) {
   const [slides, setSlides] = useState([]);
   const [impressionsBySlide, setImpressionsBySlide] = useState({});
+  const [last7dBySlide, setLast7dBySlide] = useState({});
+  const [impressionsByZone, setImpressionsByZone] = useState({});
   const [totalImpressions, setTotalImpressions] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -61,6 +63,8 @@ export default function TvSlidesManager({ venueId, onToast }) {
         const d = apiData(json);
         setSlides(asArray(d.slides));
         setImpressionsBySlide(d.impressions_by_slide && typeof d.impressions_by_slide === 'object' ? d.impressions_by_slide : {});
+        setLast7dBySlide(d.last_7d_by_slide && typeof d.last_7d_by_slide === 'object' ? d.last_7d_by_slide : {});
+        setImpressionsByZone(d.impressions_by_zone && typeof d.impressions_by_zone === 'object' ? d.impressions_by_zone : {});
         setTotalImpressions(Number(d.total_impressions) || 0);
       }
     } catch (err) {
@@ -201,7 +205,10 @@ export default function TvSlidesManager({ venueId, onToast }) {
 
   const handleExportProofOfPlay = () => {
     if (typeof window === 'undefined' || slides.length === 0) return;
-    const csv = buildSlideProofOfPlayCsv(slides, impressionsBySlide);
+    const csv = buildSlideProofOfPlayCsv(slides, impressionsBySlide, {
+      last7dBySlide,
+      impressionsByZone,
+    });
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -475,6 +482,11 @@ export default function TvSlidesManager({ venueId, onToast }) {
                         >
                           {Number(impressionsBySlide[slide.id]) || 0} Verified Plays
                         </span>
+                        {Number(last7dBySlide[slide.id]) > 0 && (
+                          <span className="font-semibold text-[#BDD0E2]">
+                            ({Number(last7dBySlide[slide.id])} Last 7d)
+                          </span>
+                        )}
                         {(slide.start_date || slide.end_date) && (
                           <span className="inline-flex items-center gap-1">
                             <Calendar className="w-3 h-3" aria-hidden="true" />

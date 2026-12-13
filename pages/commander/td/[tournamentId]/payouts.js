@@ -10,7 +10,7 @@ import dynamic from 'next/dynamic';
 import { returnToPreviousPage } from '../../../../src/lib/commander/returnToPreviousPage';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
-import { SatinButton } from '../../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
 
 const MysteryBountyDrawer = dynamic(
     () => import('../../../../src/components/commander/td/MysteryBountyDrawer'),
@@ -1183,8 +1183,15 @@ td.date { width: 14%; }
     };
 
     return (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center" onClick={onClose}>
-            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg max-h-[90vh] overflow-hidden flex flex-col" onClick={e => e.stopPropagation()}>
+        <SatinDialog
+            id="td-payouts-deal-calculator"
+            open
+            onDismiss={() => { if (!applying) onClose(); }}
+            disableEscape={applying}
+            labelledBy="td-deal-calculator-title"
+            className="items-end sm:items-center justify-center p-0 sm:p-4"
+            sheetClassName="w-full max-w-lg max-h-[90vh] overflow-hidden flex flex-col p-0 rounded-t-2xl sm:rounded-2xl"
+        >
                 {/* Header */}
                 <div className="flex items-center justify-between px-5 py-4 border-b border-[#445E77]">
                     <div className="flex items-center gap-3">
@@ -1192,11 +1199,11 @@ td.date { width: 14%; }
                             <Handshake className="w-5 h-5 text-[#F2F7FF]" />
                         </div>
                         <div>
-                            <h3 className="text-lg font-bold text-white">Deal Calculator</h3>
+                            <h3 id="td-deal-calculator-title" className="text-lg font-bold text-white">Deal Calculator</h3>
                             <p className="text-xs text-[#BDD0E2]">{n} Player{n === 1 ? '' : 's'} Remaining</p>
                         </div>
                     </div>
-                    <SatinButton variant="secondary" onClick={onClose} aria-label="Close Deal Calculator"
+                    <SatinButton variant="secondary" onClick={onClose} disabled={applying} aria-label="Close Deal Calculator"
                         className="w-11 h-11 rounded-full flex items-center justify-center active:bg-[#1B3753]">
                         <X className="w-5 h-5 text-[#F2F7FF]" />
                     </SatinButton>
@@ -1295,7 +1302,7 @@ td.date { width: 14%; }
                         <Printer className="w-4 h-4" /> Print Deal Agreement
                     </SatinButton>
                     <div className="flex gap-3">
-                        <SatinButton variant="secondary" onClick={onClose}
+                        <SatinButton variant="secondary" onClick={onClose} disabled={applying}
                             className="flex-1 min-h-[44px] py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Close</SatinButton>
                         <SatinButton variant="primary" onClick={applyDeal} disabled={!canApply}
                             className="flex-1 min-h-[44px] py-3 rounded-xl text-white font-bold active:scale-[0.98] transition-transform disabled:opacity-50 flex items-center justify-center gap-2">
@@ -1303,8 +1310,7 @@ td.date { width: 14%; }
                         </SatinButton>
                     </div>
                 </div>
-            </div>
-        </div>
+        </SatinDialog>
     );
 }
 
@@ -1554,7 +1560,7 @@ function InlineDealCalculatorPanel({ tournamentName, entries, calcData, override
                 </div>
 
                 {/* Totals Verification Row */}
-                <div className="grid grid-cols-[1fr_5.5rem_5.5rem_5.5rem] gap-2 px-3 py-2.5 border-t border-[#445E77] bg-[#132240]/60 items-center">
+                <div className="grid grid-cols-[1fr_5.5rem_5.5rem_5.5rem] gap-2 px-3 py-2.5 border-t border-[#445E77] bg-[var(--cmd-surface-2)] items-center">
                     <span className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
                         Total (100%)
                     </span>

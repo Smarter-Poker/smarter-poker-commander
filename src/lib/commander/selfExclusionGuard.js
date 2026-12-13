@@ -13,8 +13,55 @@
 
 import { readAllPages } from './pagedRead';
 
-const EXCLUDED_MEMBER_STATUSES = new Set(['self_excluded', 'banned', 'suspended']);
+const EXCLUDED_MEMBER_STATUSES = new Set(['self_excluded', 'excluded', 'banned', 'suspended']);
+const GLOBAL_EXCLUSION_SCOPES = new Set(['network', 'global', 'all']);
 const NOTE_EXCLUSION_RE = /\[SELF_EXCLUSION:([^\]]+)\]/i;
+
+const MEMBER_SELECT_WITH_USER =
+  'id, user_id, venue_id, first_name, last_name, phone, email, membership_status, membership_active, notes';
+const MEMBER_SELECT_LEGACY =
+  'id, venue_id, first_name, last_name, phone, email, membership_status, membership_active, notes';
+const EXCLUSION_SELECT_WITH_MEMBER =
+  'id, player_id, member_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at';
+const EXCLUSION_SELECT_LEGACY =
+  'id, player_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at';
+
+function escapeLikeExact(value) {
+  return String(value ?? '').replace(/[%_\\]/g, (c) => '\\' + c);
+}
+
+export function buildPhoneLookupVariants(rawPhone) {
+  const trimmed = String(rawPhone ?? '').trim();
+  if (!trimmed) return [];
+  const variants = new Set([trimmed]);
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length >= 7) {
+    variants.add(digits);
+    variants.add(`+${digits}`);
+  }
+  const addTenDigitVariants = (ten) => {
+    const a = ten.slice(0, 3);
+    const b = ten.slice(3, 6);
+    const c = ten.slice(6, 10);
+    variants.add(ten);
+    variants.add(`1${ten}`);
+    variants.add(`+1${ten}`);
+    variants.add(`${a}-${b}-${c}`);
+    variants.add(`(${a}) ${b}-${c}`);
+    variants.add(`(${a})${b}-${c}`);
+    variants.add(`${a}.${b}.${c}`);
+    variants.add(`${a} ${b} ${c}`);
+    variants.add(`+1 ${a}-${b}-${c}`);
+    variants.add(`+1 (${a}) ${b}-${c}`);
+    variants.add(`1-${a}-${b}-${c}`);
+  };
+  if (digits.length === 10) {
+    addTenDigitVariants(digits);
+  } else if (digits.length === 11 && digits.startsWith('1')) {
+    addTenDigitVariants(digits.slice(1));
+  }
+  return Array.from(variants);
+}
 
 export function buildSelfExclusionNoteTag({ exclusionType = 'cooling_off', expiresAt = null } = {}) {
   const safeType = String(exclusionType || 'cooling_off').replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
@@ -53,10 +100,35 @@ export function parseSelfExclusionNoteTag(notes) {
  */
 export function exclusionAppliesToVenue(row, venueId) {
   if (!row) return false;
-  if (String(row.scope || '').toLowerCase() === 'network') return true;
+  if (GLOBAL_EXCLUSION_SCOPES.has(String(row.scope || '').trim().toLowerCase())) return true;
   if (venueId === null || venueId === undefined || venueId === '') return true;
   if (row.venue_id === null || row.venue_id === undefined) return false;
   return String(row.venue_id) === String(venueId);
+}
+
+/**
+ * Pure evaluator for `[SELF_EXCLUSION:...]` note tags on a member record.
+ */
+export function evaluateMemberSelfExclusionNotes(member, nowMs = Date.now()) {
+  if (!member || typeof member !== 'object') {
+    return { excluded: false, source: null, exclusion_type: null, expires_at: null, reason: null };
+  }
+  const parsedTag = parseSelfExclusionNoteTag(member.notes);
+  if (parsedTag) {
+    const expMs = parsedTag.expires_at ? new Date(parsedTag.expires_at).getTime() : null;
+    if (!expMs || Number.isNaN(expMs) || expMs > nowMs) {
+      return {
+        excluded: true,
+        source: 'commander_members_note',
+        member_id: member.id || null,
+        exclusion_type: parsedTag.exclusion_type,
+        scope: 'venue',
+        expires_at: parsedTag.expires_at,
+        reason: 'Active Responsible Gaming Cooling-Off Or Self-Exclusion',
+      };
+    }
+  }
+  return { excluded: false, source: null, exclusion_type: null, expires_at: null, reason: null };
 }
 
 /**
@@ -82,21 +154,8 @@ export function evaluateMemberExclusionRecord({ member = null, exclusionRow = nu
   }
 
   if (member && typeof member === 'object') {
-    const parsedTag = parseSelfExclusionNoteTag(member.notes);
-    if (parsedTag) {
-      const expMs = parsedTag.expires_at ? new Date(parsedTag.expires_at).getTime() : null;
-      if (!expMs || Number.isNaN(expMs) || expMs > nowMs) {
-        return {
-          excluded: true,
-          source: 'commander_members_note',
-          member_id: member.id || null,
-          exclusion_type: parsedTag.exclusion_type,
-          scope: 'venue',
-          expires_at: parsedTag.expires_at,
-          reason: 'Active Responsible Gaming Cooling-Off Or Self-Exclusion',
-        };
-      }
-    }
+    const noteVerdict = evaluateMemberSelfExclusionNotes(member, nowMs);
+    if (noteVerdict.excluded) return noteVerdict;
 
     const memberStatus = String(member.membership_status || '').trim().toLowerCase();
     if (EXCLUDED_MEMBER_STATUSES.has(memberStatus)) {
@@ -130,12 +189,114 @@ export function evaluateMemberExclusionRecord({ member = null, exclusionRow = nu
  */
 export const EXCLUSION_CHECK_UNAVAILABLE_MESSAGE = 'Could Not Verify Responsible Gaming Status, Please Try Again';
 
+async function querySelfExclusionsByColumn(supabase, column, ids, { allowMissingColumn = false } = {}) {
+  if (!ids || ids.length === 0) return { rows: [], error: null };
+
+  const runForBatch = async (selectCols) => {
+    const base = supabase
+      .from('commander_self_exclusions')
+      .select(selectCols);
+    if (ids.length === 1 || typeof base?.in !== 'function') {
+      const collected = [];
+      for (const id of ids) {
+        const { data, error } = await supabase
+          .from('commander_self_exclusions')
+          .select(selectCols)
+          .eq(column, id)
+          .is('lifted_at', null)
+          .limit(20);
+        if (error) return { data: null, error };
+        if (Array.isArray(data)) collected.push(...data);
+      }
+      return { data: collected, error: null };
+    }
+    const { data, error } = await base
+      .in(column, ids)
+      .is('lifted_at', null)
+      .limit(50);
+    return { data, error };
+  };
+
+  let res = await runForBatch(EXCLUSION_SELECT_WITH_MEMBER);
+  if (res.error && String(res.error.code || '') === '42703') {
+    if (allowMissingColumn && column === 'member_id') {
+      return { rows: [], error: null };
+    }
+    res = await runForBatch(EXCLUSION_SELECT_LEGACY);
+  }
+  return { rows: Array.isArray(res.data) ? res.data : [], error: res.error || null };
+}
+
+async function querySelfExclusionsByIds(supabase, ids, venueId, nowMs) {
+  let unavailable = false;
+  if (!ids || ids.length === 0) return { verdict: null, unavailable: false };
+
+  // Check player_id first, then member_id so both platform-linked and member-only rows are enforced.
+  const playerRes = await querySelfExclusionsByColumn(supabase, 'player_id', ids);
+  if (playerRes.error) {
+    console.warn('[selfExclusionGuard] Self-exclusions player_id lookup warning:', playerRes.error.message || playerRes.error);
+    unavailable = true;
+  } else {
+    for (const row of playerRes.rows) {
+      if (!exclusionAppliesToVenue(row, venueId)) continue;
+      const verdict = evaluateMemberExclusionRecord({ exclusionRow: row, nowMs });
+      if (verdict.excluded) return { verdict, unavailable: false };
+    }
+  }
+
+  const memberRes = await querySelfExclusionsByColumn(supabase, 'member_id', ids, { allowMissingColumn: true });
+  if (memberRes.error) {
+    console.warn('[selfExclusionGuard] Self-exclusions member_id lookup warning:', memberRes.error.message || memberRes.error);
+    unavailable = true;
+  } else {
+    for (const row of memberRes.rows) {
+      if (!exclusionAppliesToVenue(row, venueId)) continue;
+      const verdict = evaluateMemberExclusionRecord({ exclusionRow: row, nowMs });
+      if (verdict.excluded) return { verdict, unavailable: false };
+    }
+  }
+
+  return { verdict: null, unavailable };
+}
+
+async function runMemberLookup(
+  supabase,
+  venueId,
+  applyFilter,
+  { allowMissingUserIdColumn = false, scopeToVenue = true, limit = 10 } = {}
+) {
+  const exec = async (selectCols) => {
+    let q = supabase.from('commander_members').select(selectCols);
+    if (scopeToVenue && venueId !== null && venueId !== undefined && venueId !== '') {
+      q = q.eq('venue_id', venueId);
+    }
+    q = applyFilter(q);
+    if (!q) return { data: [], error: null };
+    const { data, error } = await q.limit(limit);
+    return { data, error };
+  };
+
+  let res = await exec(MEMBER_SELECT_WITH_USER);
+  if (res.error && String(res.error.code || '') === '42703') {
+    if (allowMissingUserIdColumn) {
+      return { rows: [], error: null };
+    }
+    res = await exec(MEMBER_SELECT_LEGACY);
+  }
+  return { rows: Array.isArray(res.data) ? res.data : [], error: res.error || null };
+}
+
 export async function checkPlayerSelfExclusion(
   supabase,
   { venueId = null, playerId = null, memberId = null, playerPhone = null, playerEmail = null } = {}
 ) {
-  if (!supabase || (!playerId && !memberId && !playerPhone && !playerEmail)) {
-    return { excluded: false, source: null, exclusion_type: null, expires_at: null, reason: null };
+  const cleanPlayerId = playerId !== null && playerId !== undefined ? String(playerId).trim() : '';
+  const cleanMemberId = memberId !== null && memberId !== undefined ? String(memberId).trim() : '';
+  const cleanPhone = playerPhone !== null && playerPhone !== undefined ? String(playerPhone).trim() : '';
+  const cleanEmail = playerEmail !== null && playerEmail !== undefined ? String(playerEmail).trim() : '';
+
+  if (!supabase || (!cleanPlayerId && !cleanMemberId && !cleanPhone && !cleanEmail)) {
+    return { excluded: false, unavailable: false, source: null, exclusion_type: null, expires_at: null, reason: null };
   }
 
   const nowMs = Date.now();
@@ -146,54 +307,112 @@ export async function checkPlayerSelfExclusion(
   let unavailable = false;
 
   try {
-    // 1. Check `commander_self_exclusions` by playerId (venue or network scope)
-    if (playerId) {
-      let exQuery = supabase
-        .from('commander_self_exclusions')
-        .select('id, player_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at')
-        .eq('player_id', playerId)
-        .is('lifted_at', null)
-        .limit(10);
+    const checkedExclusionIds = new Set();
+    const initialIds = Array.from(new Set([cleanPlayerId, cleanMemberId].filter(Boolean)));
 
-      const { data: exRows, error: exErr } = await exQuery;
-      if (exErr) {
-        console.warn('[selfExclusionGuard] Self-exclusions lookup warning:', exErr.message || exErr);
-        unavailable = true;
-      } else if (Array.isArray(exRows)) {
-        for (const row of exRows) {
-          if (!exclusionAppliesToVenue(row, venueId)) continue;
-          const verdict = evaluateMemberExclusionRecord({ exclusionRow: row, nowMs });
-          if (verdict.excluded) return verdict;
+    // 1. Direct lookup in `commander_self_exclusions` across BOTH player_id and member_id.
+    if (initialIds.length > 0) {
+      const directRes = await querySelfExclusionsByIds(supabase, initialIds, venueId, nowMs);
+      if (directRes.verdict?.excluded) return directRes.verdict;
+      if (directRes.unavailable) unavailable = true;
+      for (const id of initialIds) checkedExclusionIds.add(id);
+    }
+
+    // 2. Resolve ALL matching `commander_members` rows across EVERY provided identifier
+    //    (never mutually exclusive `else if`): memberId, playerId (both id & user_id),
+    //    normalized phone variants, and case-insensitive escaped email.
+    const memberTasks = [];
+    if (cleanMemberId) {
+      memberTasks.push(
+        runMemberLookup(supabase, venueId, (q) => q.eq('id', cleanMemberId))
+      );
+    }
+    if (cleanPlayerId) {
+      // Query user_id across venues so legacy network-scoped exclusions keyed on a
+      // member.id from another club are still discovered; local member status/notes
+      // are ONLY evaluated for rows belonging to the requesting venueId below.
+      memberTasks.push(
+        runMemberLookup(supabase, venueId, (q) => q.eq('user_id', cleanPlayerId), {
+          allowMissingUserIdColumn: true,
+          scopeToVenue: false,
+          limit: 50,
+        })
+      );
+      if (cleanPlayerId !== cleanMemberId) {
+        memberTasks.push(
+          runMemberLookup(supabase, venueId, (q) => q.eq('id', cleanPlayerId))
+        );
+      }
+    }
+    if (cleanPhone) {
+      const phoneVariants = buildPhoneLookupVariants(cleanPhone);
+      if (phoneVariants.length > 0) {
+        memberTasks.push(
+          runMemberLookup(supabase, venueId, (q) => (
+            phoneVariants.length > 1 && typeof q?.in === 'function'
+              ? q.in('phone', phoneVariants)
+              : q.eq('phone', phoneVariants[0])
+          ))
+        );
+      }
+    }
+    if (cleanEmail) {
+      const escapedEmail = escapeLikeExact(cleanEmail);
+      memberTasks.push(
+        runMemberLookup(supabase, venueId, (q) => (
+          typeof q?.ilike === 'function'
+            ? q.ilike('email', escapedEmail)
+            : q.eq('email', cleanEmail)
+        ))
+      );
+    }
+
+    const newlyDiscoveredIds = new Set();
+    if (memberTasks.length > 0) {
+      const memberResults = await Promise.all(memberTasks);
+      const seenMemberIds = new Set();
+      for (const res of memberResults) {
+        if (res.error) {
+          console.warn('[selfExclusionGuard] Member lookup warning:', res.error.message || res.error);
+          unavailable = true;
+          continue;
+        }
+        for (const member of res.rows) {
+          if (!member || typeof member !== 'object') continue;
+          const mKey = member.id ? String(member.id) : null;
+          if (mKey && seenMemberIds.has(mKey)) continue;
+          if (mKey) seenMemberIds.add(mKey);
+
+          const hasVenueFilter = venueId !== null && venueId !== undefined && venueId !== '';
+          const belongsToRequestedVenue = !hasVenueFilter || String(member.venue_id) === String(venueId);
+          if (belongsToRequestedVenue) {
+            const verdict = evaluateMemberExclusionRecord({ member, nowMs });
+            if (verdict.excluded) return verdict;
+          }
+
+          if (member.id) {
+            const idStr = String(member.id).trim();
+            if (idStr && !checkedExclusionIds.has(idStr)) newlyDiscoveredIds.add(idStr);
+          }
+          if (member.user_id) {
+            const uidStr = String(member.user_id).trim();
+            if (uidStr && !checkedExclusionIds.has(uidStr)) newlyDiscoveredIds.add(uidStr);
+          }
         }
       }
     }
 
-    // 2. Check `commander_members` by memberId, phone, or email within venue
-    if (venueId && (memberId || playerPhone || playerEmail)) {
-      let mQuery = supabase
-        .from('commander_members')
-        .select('id, venue_id, first_name, last_name, phone, email, membership_status, membership_active, notes')
-        .eq('venue_id', venueId)
-        .limit(5);
-
-      if (memberId) {
-        mQuery = mQuery.eq('id', memberId);
-      } else if (playerPhone) {
-        mQuery = mQuery.eq('phone', String(playerPhone).trim());
-      } else if (playerEmail) {
-        mQuery = mQuery.eq('email', String(playerEmail).trim());
-      }
-
-      const { data: memberRows, error: memberErr } = await mQuery;
-      if (memberErr) {
-        console.warn('[selfExclusionGuard] Member lookup warning:', memberErr.message || memberErr);
-        unavailable = true;
-      } else if (Array.isArray(memberRows)) {
-        for (const member of memberRows) {
-          const verdict = evaluateMemberExclusionRecord({ member, nowMs });
-          if (verdict.excluded) return verdict;
-        }
-      }
+    // 3. Follow every newly resolved member.id and member.user_id into `commander_self_exclusions`
+    //    so exclusions keyed on member.id block playerId/phone/email joins and vice versa.
+    if (newlyDiscoveredIds.size > 0) {
+      const followRes = await querySelfExclusionsByIds(
+        supabase,
+        Array.from(newlyDiscoveredIds),
+        venueId,
+        nowMs
+      );
+      if (followRes.verdict?.excluded) return followRes.verdict;
+      if (followRes.unavailable) unavailable = true;
     }
   } catch (err) {
     console.warn('[selfExclusionGuard] Guard evaluation warning:', err?.message || err);
@@ -204,12 +423,13 @@ export async function checkPlayerSelfExclusion(
 }
 
 /**
- * Queries active excluded player/member IDs for a venue (plus network-scoped exclusions)
+ * Queries active excluded player/member IDs for a venue (plus network/global/all-scoped exclusions)
  * so promotional broadcasts/blasts/win-back campaigns exclude self-excluded players automatically.
  *
- * 2026-12-12 (R6-2): Filters in SQL to this venue or network scope, paginates
- * via `readAllPages` (never truncated at 500), and FAILS CLOSED (throws) on
- * database errors so callers never silently treat an outage as "nobody excluded".
+ * 2026-12-12 (R6-2) / 2026-12-13 (R7-1): Filters in SQL to this venue or network/global/all scope,
+ * paginates via `readAllPages` (never truncated at 500/1,000), collects BOTH `player_id` and `member_id`,
+ * and FAILS CLOSED (throws) on database errors or truncation so callers never silently treat an outage
+ * as "nobody excluded".
  */
 export async function getExcludedPlayerIdsForVenue(supabase, venueId) {
   if (!supabase || venueId === null || venueId === undefined || venueId === '') return [];
@@ -217,17 +437,39 @@ export async function getExcludedPlayerIdsForVenue(supabase, venueId) {
   if (!safeVenueId) return [];
 
   const nowMs = Date.now();
-  const { rows } = await readAllPages(
-    () => supabase
-      .from('commander_self_exclusions')
-      .select('id, player_id, member_id, venue_id, exclusion_status, scope, expires_at, lifted_at')
-      .is('lifted_at', null)
-      .or(`venue_id.eq.${safeVenueId},scope.eq.network`),
-    { maxRows: 50000 }
-  );
+  const scopeFilter = `venue_id.eq.${safeVenueId},scope.eq.network,scope.eq.global,scope.eq.all`;
+
+  let pageResult;
+  try {
+    pageResult = await readAllPages(
+      () => supabase
+        .from('commander_self_exclusions')
+        .select('id, player_id, member_id, venue_id, exclusion_status, scope, expires_at, lifted_at')
+        .is('lifted_at', null)
+        .or(scopeFilter),
+      { maxRows: 50000 }
+    );
+  } catch (err) {
+    if (String(err?.code || '') === '42703') {
+      pageResult = await readAllPages(
+        () => supabase
+          .from('commander_self_exclusions')
+          .select('id, player_id, venue_id, exclusion_status, scope, expires_at, lifted_at')
+          .is('lifted_at', null)
+          .or(scopeFilter),
+        { maxRows: 50000 }
+      );
+    } else {
+      throw err;
+    }
+  }
+
+  if (pageResult?.truncated) {
+    throw new Error('Self-Exclusion Registry Exceeded Safe Pagination Limit (Fail-Closed)');
+  }
 
   const excludedIds = new Set();
-  for (const row of rows || []) {
+  for (const row of pageResult?.rows || []) {
     if (!row) continue;
     if (!exclusionAppliesToVenue(row, venueId)) continue;
     const verdict = evaluateMemberExclusionRecord({ exclusionRow: row, nowMs });
@@ -254,7 +496,9 @@ export default {
   buildSelfExclusionNoteTag,
   stripSelfExclusionNoteTag,
   parseSelfExclusionNoteTag,
+  buildPhoneLookupVariants,
   exclusionAppliesToVenue,
+  evaluateMemberSelfExclusionNotes,
   evaluateMemberExclusionRecord,
   checkPlayerSelfExclusion,
   getExcludedPlayerIdsForVenue,
