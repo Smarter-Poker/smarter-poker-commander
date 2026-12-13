@@ -29,6 +29,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { getVenueId, getStaffData } from '../../src/lib/commander/clientAuth';
 import {
   buildJobHtml,
+  buildCashierReceiptHtml,
   buildThermalReceiptsForJob,
   autoPrintReceipt,
   printHtml,
@@ -332,6 +333,7 @@ function buildHtmlForAnyJob(job) {
   if (firstKind === 'member_card') return buildMemberCardReceiptHtml(receipts[0]);
   if (firstKind === 'w2g') return buildW2GReceiptHtml(receipts[0]);
   if (firstKind === 'test_slip') return buildTestReceiptHtml(receipts[0]);
+  if (firstKind === 'cashier_receipt') return buildCashierReceiptHtml(receipts, { title: titleFor(job) });
   return buildJobHtml(job);
 }
 

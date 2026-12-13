@@ -14046,5 +14046,13 @@
   "Overscan Inset": "Margen De Sobreescaneo",
   "Overscan Safe Area For {{1}}": "Área Segura De Sobreescaneo Para {{1}}",
   "{{1}} Overscan Set To {{2}}%": "Sobreescaneo De {{1}} Configurado En {{2}}%",
-  "0% Default": "0% Predeterminado"
+  "0% Default": "0% Predeterminado",
+  "Could Not Print Member QR Sticker. Check Your Printer Connection And Try Again": "No Se Pudo Imprimir La Etiqueta QR Del Miembro. Verifica La Conexión De La Impresora E Intenta De Nuevo",
+  "Could Not Print Payment Receipt. Check Your Printer Connection And Try Again": "No Se Pudo Imprimir El Recibo De Pago. Verifica La Conexión De La Impresora E Intenta De Nuevo",
+  "Front ID Photo Captured. Using Verified Back Barcode Details": "Foto Frontal De Identificación Capturada. Usando Datos Verificados Del Código De Barras Trasero",
+  "Member Enrolled": "Miembro Inscrito",
+  "Phone Number Must Be 15 Digits Or Fewer": "El Número De Teléfono Debe Tener 15 Dígitos O Menos",
+  "Phone Number Must Be 15 Digits Or Fewer ({{1}} Entered": "El Número De Teléfono Debe Tener 15 Dígitos O Menos ({{1}} Ingresados",
+  "Retry ID Image Upload": "Reintentar Carga De Imágenes De Identificación",
+  "Retrying ID Image Upload": "Reintentando Carga De Imágenes De Identificación"
 }

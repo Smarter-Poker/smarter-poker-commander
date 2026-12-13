@@ -52,6 +52,11 @@ import {
   isValidIdImagePayload,
 } from '@smarter-poker/commander-shared/lib/idscan/ephemeralIdImage.mjs';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { getStaffData } from '../../../lib/commander/clientAuth';
+import { hasRole, PRINT_QUEUE_ROLES } from '../../../lib/commander/roleGuard';
+import { broadcastChange } from '../../../lib/commander/useCommanderSync';
+import { tryReconnectThermalPrinter } from '../../../lib/commander/escposPrinter';
+import useDebounce from '../../../hooks/useDebounce';
 import {
   pricedMembershipTiers,
   buildThermalReceiptHtml,
@@ -61,6 +66,7 @@ import {
 import {
   autoPrintEnrollmentDocs,
   autoPrintMemberCard,
+  getMemberCardPrintPrefs,
 } from '../../../lib/commander/memberCardPrint';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
 import { SatinButton, SatinDialog, SatinPanel } from '../shared/Satin';
@@ -139,18 +145,41 @@ function planDurationText(days) {
   return Number.isFinite(n) && n > 0 ? `${n}-Day Membership` : 'Paid Membership';
 }
 
-function rotateCanvas180(sourceCanvas) {
-  if (!sourceCanvas || typeof document === 'undefined') return sourceCanvas;
-  const rotated = document.createElement('canvas');
-  rotated.width = sourceCanvas.width;
-  rotated.height = sourceCanvas.height;
-  const ctx = rotated.getContext('2d');
-  if (!ctx) return sourceCanvas;
-  ctx.translate(rotated.width, rotated.height);
-  ctx.rotate(Math.PI);
-  ctx.drawImage(sourceCanvas, 0, 0);
-  return rotated;
+function generateOperationUuid() {
+  const cryptoObj = typeof window !== 'undefined'
+    ? window.crypto
+    : (typeof globalThis !== 'undefined' ? globalThis.crypto : null);
+  if (cryptoObj && typeof cryptoObj.randomUUID === 'function') {
+    return cryptoObj.randomUUID();
+  }
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    cryptoObj.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (ch) => {
+    const r = Math.floor(Math.random() * 16);
+    const v = ch === 'x' ? r : ((r & 0x3) | 0x8);
+    return v.toString(16);
+  });
 }
+
+const AUTHORITATIVE_BARCODE_FIELDS = new Set([
+  'first_name',
+  'last_name',
+  'date_of_birth',
+  'id_type',
+  'id_number',
+  'id_state',
+  'id_expiry',
+  'address_street',
+  'address_city',
+  'address_state',
+  'address_zip',
+]);
 
 const ID_TYPES = [
   { value: 'drivers_license', label: "Driver's License" },
@@ -206,6 +235,7 @@ export default function AddMemberModal({
   isOpen,
   onClose,
   onSubmit,
+  onMemberSynced,
   venueId,
   venueName = 'Club Commander',
   initialIdData = null,
@@ -240,17 +270,22 @@ export default function AddMemberModal({
   const flatbedDecodingRef = useRef(false);
   const [flatbedError, setFlatbedError] = useState('');
   const [flatbedSidesScanned, setFlatbedSidesScanned] = useState({ front: false, back: false });
+  const flatbedSidesScannedRef = useRef({ front: false, back: false });
+  flatbedSidesScannedRef.current = flatbedSidesScanned;
+  const flatbedStateRef = useRef(flatbedState);
+  flatbedStateRef.current = flatbedState;
   const [pingingSlot, setPingingSlot] = useState(false);
   const [idImagesAttached, setIdImagesAttached] = useState({ front: false, back: false });
   const videoRef = useRef(null);
   const streamRef = useRef(null);
+  const mountedRef = useRef(true);
   const wedgeRef = useRef(null);
   const wedgeTimerRef = useRef(null);
   const serialRef = useRef(null);
   const flatbedRef = useRef(null);
   const appliedInitialIdRef = useRef(null);
   // In-memory only (never persisted to device storage). Cleared on Clear,
-  // modal close, unmount, and immediately after private club database upload.
+  // modal close, unmount, and immediately after a successful private club DB upload.
   const pendingIdImagesRef = useRef(null);
 
   const [form, setForm] = useState(EMPTY_FORM);
@@ -260,6 +295,7 @@ export default function AddMemberModal({
   // Step 2: Smarter.Poker Player Account Search
   const [selectedProfile, setSelectedProfile] = useState(null);
   const [profileQuery, setProfileQuery] = useState('');
+  const debouncedProfileQuery = useDebounce(profileQuery, 250);
   const [profileResults, setProfileResults] = useState([]);
   const [profileSearching, setProfileSearching] = useState(false);
   const [profileSearchError, setProfileSearchError] = useState('');
@@ -276,9 +312,18 @@ export default function AddMemberModal({
   const [staffPin, setStaffPin] = useState('');
   const [enrollmentComplete, setEnrollmentComplete] = useState(null);
   const [reprinting, setReprinting] = useState('');
+  const [printError, setPrintError] = useState('');
+  const [retryingIdUpload, setRetryingIdUpload] = useState(false);
+  const [idUploadRetrySuccess, setIdUploadRetrySuccess] = useState(false);
+
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  const enrollmentCompleteRef = useRef(enrollmentComplete);
+  enrollmentCompleteRef.current = enrollmentComplete;
 
   const saving = useRef(false);
   const requestId = useRef(null);
+  const requestFingerprint = useRef(null);
 
   const selectedPlan = plans.find((p) => String(p.planId) === String(selectedPlanId)) || null;
   const parsedCollected = Number(amountCollected);
@@ -316,12 +361,6 @@ export default function AddMemberModal({
     pendingIdImagesRef.current = null;
     setIdImagesAttached({ front: false, back: false });
     setFlatbedSidesScanned({ front: false, back: false });
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      pendingIdImagesRef.current = null;
-    };
   }, []);
 
   const loadMembershipPlans = useCallback(async () => {
@@ -368,6 +407,7 @@ export default function AddMemberModal({
   }, [isOpen, venueId, loadMembershipPlans]);
 
   // Keep amountCollected synced to the selected plan price whenever plan changes
+  // or when switching away from cash so non-cash never carries leftover cash tender.
   useEffect(() => {
     if (selectedPlan && selectedPlan.price > 0) {
       setAmountCollected(selectedPlan.price.toFixed(2));
@@ -375,8 +415,14 @@ export default function AddMemberModal({
   }, [selectedPlan]);
 
   useEffect(() => {
+    if (paymentMethod !== 'cash' && selectedPlan && selectedPlan.price > 0) {
+      setAmountCollected(selectedPlan.price.toFixed(2));
+    }
+  }, [paymentMethod, selectedPlan]);
+
+  useEffect(() => {
     if (!isOpen || step !== 2) return undefined;
-    const trimmed = profileQuery.trim();
+    const trimmed = debouncedProfileQuery.trim();
     if (trimmed.length < 2) {
       setProfileResults([]);
       setProfileSearchError('');
@@ -385,9 +431,9 @@ export default function AddMemberModal({
     }
     const controller = new AbortController();
     let active = true;
-    const timer = setTimeout(async () => {
-      setProfileSearching(true);
-      setProfileSearchError('');
+    setProfileSearching(true);
+    setProfileSearchError('');
+    (async () => {
       try {
         const res = await commanderFetch(
           `/api/commander/members/profiles-search?q=${encodeURIComponent(trimmed)}&venue_id=${encodeURIComponent(venueId || '')}&limit=8`,
@@ -409,13 +455,12 @@ export default function AddMemberModal({
       } finally {
         if (active) setProfileSearching(false);
       }
-    }, 250);
+    })();
     return () => {
       active = false;
-      clearTimeout(timer);
       controller.abort();
     };
-  }, [isOpen, step, profileQuery, venueId]);
+  }, [isOpen, step, debouncedProfileQuery, venueId]);
 
   const updateForm = (field, value) => {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -423,6 +468,9 @@ export default function AddMemberModal({
   };
 
   const stopCamera = useCallback(() => {
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
@@ -430,11 +478,35 @@ export default function AddMemberModal({
     setShowCamera(false);
   }, []);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    tryReconnectThermalPrinter().catch(() => {});
+    return () => {
+      mountedRef.current = false;
+      pendingIdImagesRef.current = null;
+      stopCamera();
+    };
+  }, [stopCamera]);
+
+  useEffect(() => {
+    if (showCamera && videoRef.current && streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+    }
+  }, [showCamera]);
+
   const startCamera = useCallback(async () => {
     try {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
       });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
@@ -512,8 +584,8 @@ export default function AddMemberModal({
         if (!(key in next)) continue;
         const current = String(next[key] || '').trim();
         const untouched = !current || current === FIELD_DEFAULTS[key];
-        // Upgrade OCR fields with authoritative AAMVA barcode values (especially id_number)
-        if (untouched || (authoritativeBarcode && (key === 'id_number' || key === 'date_of_birth' || key === 'id_expiry' || key === 'id_state'))) {
+        // Upgrade OCR fields with authoritative AAMVA barcode values across all ID fields
+        if (untouched || (authoritativeBarcode && AUTHORITATIVE_BARCODE_FIELDS.has(key))) {
           next[key] = value;
         }
       }
@@ -528,7 +600,7 @@ export default function AddMemberModal({
     for (const [key] of incomingEntries) {
       const current = String(currentForm[key] || '').trim();
       const untouched = !current || current === FIELD_DEFAULTS[key];
-      if (untouched || (authoritativeBarcode && key === 'id_number')) populatedCount += 1;
+      if (untouched || (authoritativeBarcode && AUTHORITATIVE_BARCODE_FIELDS.has(key))) populatedCount += 1;
       else keptCount += 1;
     }
     setIdSource(source);
@@ -568,7 +640,11 @@ export default function AddMemberModal({
       setIdNotice({ tone: 'warn', text: 'That Scan Could Not Be Read As An ID.' });
       return false;
     }
-    applyIdFields(record.fields, record.meta, 'scanner', null, { isBarcode: true, flatbedSide: 'back' });
+    const flatbedConnected = flatbedStateRef.current.status === 'connected' || flatbedStateRef.current.status === 'scanning';
+    applyIdFields(record.fields, record.meta, 'scanner', null, {
+      isBarcode: true,
+      ...(flatbedConnected ? { flatbedSide: 'back' } : {}),
+    });
     return true;
   }, [applyIdFields]);
 
@@ -664,6 +740,7 @@ export default function AddMemberModal({
   }, [isOpen, processScannerPayload]);
 
   const handleScanFlatbed = useCallback(async () => {
+    if (enrollmentCompleteRef.current || stepRef.current !== 1) return;
     const flatbed = flatbedRef.current || getSharedFlatbedScanner();
     if (!flatbed || flatbedDecodingRef.current) return;
     flatbedDecodingRef.current = true;
@@ -678,7 +755,8 @@ export default function AddMemberModal({
         return;
       }
       // Snapshot pixels before decodeM280FlatbedFrame zeros frame.rgba on dispose
-      // so a successful scan can encode the cropped image for private club DB storage.
+      // so a successful scan (or glare-tolerant front photo capture after a back
+      // barcode scan) can encode the cropped image for private club DB storage.
       rgbaSnapshot = frame.rgba ? new Uint8ClampedArray(frame.rgba) : null;
       const decoded = await decodeM280FlatbedFrame(frame, {
         decodePdf417FromCandidates,
@@ -687,6 +765,46 @@ export default function AddMemberModal({
         hasFaceReader,
       });
       if (!decoded.ok) {
+        // Back-first workflow fallback: if the Back barcode is already scanned and
+        // Front OCR failed (e.g. laminate/hologram glare), still capture the front
+        // ID image and headshot from the flatbed frame instead of discarding it.
+        if (
+          flatbedSidesScannedRef.current.back &&
+          !flatbedSidesScannedRef.current.front &&
+          rgbaSnapshot &&
+          frame.width > 0 &&
+          frame.height > 0
+        ) {
+          const rendered = renderM280FrameToCanvases(
+            rgbaSnapshot,
+            frame.width,
+            frame.height,
+            frame.info,
+          );
+          if (rendered) {
+            try {
+              const encodedFront = encodeEphemeralIdCanvas(rendered.croppedCanvas);
+              const portraitPhotoUrl = encodeIdPortraitPhoto(rendered.croppedCanvas);
+              if (encodedFront || portraitPhotoUrl) {
+                if (encodedFront) {
+                  attachPendingIdImages({ front: encodedFront });
+                }
+                if (portraitPhotoUrl) {
+                  setForm((prev) => (prev.photo_url ? prev : { ...prev, photo_url: portraitPhotoUrl }));
+                }
+                setFlatbedSidesScanned((prev) => ({ ...prev, front: true }));
+                setIdSource('scanner');
+                setIdNotice({
+                  tone: 'ok',
+                  text: 'Front ID Photo Captured. Using Verified Back Barcode Details.',
+                });
+                return;
+              }
+            } finally {
+              rendered.dispose();
+            }
+          }
+        }
         setIdNotice({
           tone: 'warn',
           text: 'No ID Detected On Flatbed Glass - Place Front Or Back Of ID Face-Down On The Glass And Click Scan.',
@@ -705,25 +823,18 @@ export default function AddMemberModal({
           frame.info,
         );
         if (rendered) {
-          let uprightCanvas = null;
           try {
-            const encoded = encodeEphemeralIdCanvas(rendered.croppedCanvas);
+            const frontCanvas = (isFace && decoded.orientation === 'rotated180' && rendered.rotated180Canvas)
+              ? rendered.rotated180Canvas
+              : rendered.croppedCanvas;
+            const encoded = encodeEphemeralIdCanvas(frontCanvas);
             if (encoded) {
               flatbedImages = { [sideKey]: encoded };
             }
             if (isFace) {
-              if (decoded.orientation === 'rotated180') {
-                uprightCanvas = rotateCanvas180(rendered.croppedCanvas);
-                portraitPhotoUrl = encodeIdPortraitPhoto(uprightCanvas);
-              } else {
-                portraitPhotoUrl = encodeIdPortraitPhoto(rendered.croppedCanvas);
-              }
+              portraitPhotoUrl = encodeIdPortraitPhoto(frontCanvas);
             }
           } finally {
-            if (uprightCanvas && uprightCanvas !== rendered.croppedCanvas) {
-              uprightCanvas.width = 0;
-              uprightCanvas.height = 0;
-            }
             rendered.dispose();
           }
         }
@@ -740,7 +851,7 @@ export default function AddMemberModal({
         try { rgbaSnapshot.fill(0); } catch (_err) { /* ignore */ }
       }
     }
-  }, [applyIdFields]);
+  }, [applyIdFields, attachPendingIdImages]);
 
   useEffect(() => {
     const supported = isWebUsbSupported();
@@ -759,6 +870,7 @@ export default function AddMemberModal({
         setFlatbedError(msg);
       },
       onCaptureButton: () => {
+        if (enrollmentCompleteRef.current || stepRef.current !== 1) return;
         handleScanFlatbed();
       },
     });
@@ -840,8 +952,13 @@ export default function AddMemberModal({
         setError('Enter A Valid Email Address Before Continuing');
         return false;
       }
-      if (!isCompletePhone(form.phone)) {
+      const digitsLen = phoneDigits(form.phone).length;
+      if (digitsLen < 10) {
         setError('Enter A Complete 10-Digit Phone Number Before Continuing');
+        return false;
+      }
+      if (digitsLen > 15) {
+        setError('Phone Number Must Be 15 Digits Or Fewer');
         return false;
       }
     }
@@ -868,6 +985,7 @@ export default function AddMemberModal({
 
   const resetAndClose = useCallback(() => {
     requestId.current = null;
+    requestFingerprint.current = null;
     stopCamera();
     clearPendingIdImages();
     if (wedgeTimerRef.current) {
@@ -893,6 +1011,9 @@ export default function AddMemberModal({
     setStaffPin('');
     setEnrollmentComplete(null);
     setReprinting('');
+    setPrintError('');
+    setRetryingIdUpload(false);
+    setIdUploadRetrySuccess(false);
     setError('');
     onClose();
   }, [stopCamera, clearPendingIdImages, onClose]);
@@ -907,6 +1028,14 @@ export default function AddMemberModal({
     if (!saving.current && canLeave()) resetAndClose();
   }, [enrollmentComplete, canLeave, resetAndClose, onSubmit]);
 
+  const canQueuePrintStation = useCallback(() => {
+    try {
+      return hasRole(getStaffData(), PRINT_QUEUE_ROLES);
+    } catch {
+      return false;
+    }
+  }, []);
+
   const queueToPrintStation = useCallback(async (receiptObj) => {
     try {
       const res = await commanderFetch('/api/commander/print-jobs', {
@@ -917,7 +1046,8 @@ export default function AddMemberModal({
           title: receiptObj?.receipt_kind === 'member_card'
             ? `Member QR Sticker: ${receiptObj.member_name || 'Member'}`
             : `Membership Receipt: ${receiptObj.venue_name || venueName}`,
-          payload: { receipts: [receiptObj] },
+          receipts: [receiptObj],
+          source: 'member_enrollment',
         }),
       });
       return res.ok;
@@ -925,6 +1055,43 @@ export default function AddMemberModal({
       return false;
     }
   }, [venueId, venueName]);
+
+  const uploadPendingIdImages = useCallback(async (memberId, images) => {
+    try {
+      const imgRes = await commanderFetch(
+        `/api/commander/members/${encodeURIComponent(memberId)}/id-images`,
+        {
+          method: 'POST',
+          body: JSON.stringify(images),
+        },
+      );
+      const imgJson = await imgRes.json().catch(() => null);
+      if (imgRes.ok && imgJson?.success) {
+        const imgData = apiData(imgJson);
+        const metaSource = isPlainObject(imgData.member) ? imgData.member : imgData;
+        const mergedMeta = {};
+        if (metaSource.id_front_storage_path !== undefined) {
+          mergedMeta.id_front_storage_path = metaSource.id_front_storage_path;
+        }
+        if (metaSource.id_back_storage_path !== undefined) {
+          mergedMeta.id_back_storage_path = metaSource.id_back_storage_path;
+        }
+        if (metaSource.id_images_captured_at !== undefined) {
+          mergedMeta.id_images_captured_at = metaSource.id_images_captured_at;
+        }
+        pendingIdImagesRef.current = null;
+        setIdImagesAttached({ front: false, back: false });
+        return { ok: true, mergedMeta };
+      }
+      const uploadErr = extractError(imgJson, `ID Image Upload Failed (${imgRes.status})`);
+      console.warn('[AddMemberModal] Private ID image upload failed:', uploadErr);
+      return { ok: false, error: uploadErr };
+    } catch (imgErr) {
+      const uploadErr = imgErr?.message || 'Network Error';
+      console.warn('[AddMemberModal] Private ID image upload error:', uploadErr);
+      return { ok: false, error: uploadErr };
+    }
+  }, []);
 
   const handleSubmit = async () => {
     if (saving.current) return;
@@ -942,9 +1109,25 @@ export default function AddMemberModal({
     saving.current = true;
     setSubmitting(true);
     setError('');
+    setPrintError('');
+    setIdUploadRetrySuccess(false);
 
     try {
-      requestId.current ??= window.crypto.randomUUID();
+      const fingerprint = [
+        form.first_name.trim().toLowerCase(),
+        form.last_name.trim().toLowerCase(),
+        form.email.trim().toLowerCase(),
+        phoneDigits(form.phone),
+        selectedProfile?.id || '',
+        selectedPlan.planId,
+        paymentMethod,
+        cleanPin,
+      ].join('|');
+      if (!requestId.current || requestFingerprint.current !== fingerprint) {
+        requestId.current = generateOperationUuid();
+        requestFingerprint.current = fingerprint;
+      }
+
       const res = await commanderFetch('/api/commander/members/enroll', {
         method: 'POST',
         headers: { 'Idempotency-Key': `membership_${requestId.current}` },
@@ -990,49 +1173,22 @@ export default function AddMemberModal({
       let createdMember = payload.member;
       const pendingImages = pendingIdImagesRef.current;
       if (pendingImages && (pendingImages.front || pendingImages.back) && createdMember.id) {
-        try {
-          const imgRes = await commanderFetch(
-            `/api/commander/members/${encodeURIComponent(createdMember.id)}/id-images`,
-            {
-              method: 'POST',
-              body: JSON.stringify(pendingImages),
-            },
-          );
-          const imgJson = await imgRes.json().catch(() => null);
-          if (imgRes.ok && imgJson?.success) {
-            const imgData = apiData(imgJson);
-            const metaSource = isPlainObject(imgData.member) ? imgData.member : imgData;
-            const mergedMeta = {};
-            if (metaSource.id_front_storage_path !== undefined) {
-              mergedMeta.id_front_storage_path = metaSource.id_front_storage_path;
-            }
-            if (metaSource.id_back_storage_path !== undefined) {
-              mergedMeta.id_back_storage_path = metaSource.id_back_storage_path;
-            }
-            if (metaSource.id_images_captured_at !== undefined) {
-              mergedMeta.id_images_captured_at = metaSource.id_images_captured_at;
-            }
-            createdMember = { ...createdMember, ...mergedMeta };
-          } else {
-            const uploadErr = extractError(imgJson, `ID Image Upload Failed (${imgRes.status})`);
-            console.warn('[AddMemberModal] Private ID image upload failed:', uploadErr);
-            createdMember = {
-              ...createdMember,
-              id_images_upload_warning: `Member Created, But ID Images Could Not Be Saved (${uploadErr}).`,
-            };
-          }
-        } catch (imgErr) {
-          const uploadErr = imgErr?.message || 'Network Error';
-          console.warn('[AddMemberModal] Private ID image upload error:', uploadErr);
+        const uploadRes = await uploadPendingIdImages(createdMember.id, pendingImages);
+        if (uploadRes.ok) {
+          createdMember = { ...createdMember, ...uploadRes.mergedMeta };
+        } else {
+          // Retain pendingIdImagesRef so staff can retry upload from the completion screen.
           createdMember = {
             ...createdMember,
-            id_images_upload_warning: `Member Created, But ID Images Could Not Be Saved (${uploadErr}).`,
+            id_images_upload_warning: `Member Created, But ID Images Could Not Be Saved (${uploadRes.error}).`,
           };
-        } finally {
-          pendingIdImagesRef.current = null;
-          setIdImagesAttached({ front: false, back: false });
         }
       }
+
+      // Immediately sync the created member into the directory and broadcast across tabs
+      // while keeping MemberDetailPanel closed until staff clicks "Done".
+      onMemberSynced?.(createdMember);
+      broadcastChange('members');
 
       // Immediately print Payment Receipt AND auto-print Member QR Code Sticker
       const resolvedVenue = payload.venue_name || venueName || 'Club Commander';
@@ -1056,6 +1212,7 @@ export default function AddMemberModal({
 
       const receiptHtml = buildThermalReceiptHtml(receiptTx, { venueName: resolvedVenue });
       const receiptThermal = buildCashierThermalPayload(receiptTx, { venueName: resolvedVenue });
+      const eligibleQueueFn = canQueuePrintStation() ? queueToPrintStation : undefined;
 
       let printOutcome = { receiptPrinted: false, qrStickerPrinted: false, method: 'none' };
       try {
@@ -1064,7 +1221,7 @@ export default function AddMemberModal({
           receiptThermal,
           member: createdMember,
           venueName: resolvedVenue,
-          queueFn: queueToPrintStation,
+          queueFn: eligibleQueueFn,
         });
       } catch (printErr) {
         console.warn('[AddMemberModal] Auto-print warning:', printErr?.message || printErr);
@@ -1080,6 +1237,7 @@ export default function AddMemberModal({
         amountDue: payload.amount_due ?? selectedPlan.price,
         amountCollected: payload.amount_collected ?? parsedCollected,
         changeDue: payload.change_due ?? changeDue,
+        paymentMethod: payload.payment_method || paymentMethod,
         cashierName: payload.cashier_name || 'Staff',
         accountLink: payload.account_link || null,
         printOutcome,
@@ -1092,13 +1250,71 @@ export default function AddMemberModal({
     }
   };
 
+  const handleRetryIdImagesUpload = async () => {
+    if (!enrollmentComplete?.member?.id || retryingIdUpload) return;
+    const pendingImages = pendingIdImagesRef.current;
+    if (!pendingImages || (!pendingImages.front && !pendingImages.back)) return;
+    setRetryingIdUpload(true);
+    setIdUploadRetrySuccess(false);
+    try {
+      const uploadRes = await uploadPendingIdImages(enrollmentComplete.member.id, pendingImages);
+      if (uploadRes.ok) {
+        const updatedMember = {
+          ...enrollmentComplete.member,
+          ...uploadRes.mergedMeta,
+          id_images_upload_warning: null,
+        };
+        setEnrollmentComplete((prev) => (prev ? { ...prev, member: updatedMember } : prev));
+        setIdUploadRetrySuccess(true);
+        onMemberSynced?.(updatedMember);
+        broadcastChange('members');
+      } else {
+        setEnrollmentComplete((prev) => (prev ? {
+          ...prev,
+          member: {
+            ...prev.member,
+            id_images_upload_warning: `Member Created, But ID Images Could Not Be Saved (${uploadRes.error}).`,
+          },
+        } : prev));
+      }
+    } finally {
+      setRetryingIdUpload(false);
+    }
+  };
+
   const handleReprintReceipt = async () => {
     if (!enrollmentComplete || reprinting) return;
     setReprinting('receipt');
+    setPrintError('');
     try {
-      await autoPrintThermalReceipt(enrollmentComplete.receiptTx, {
-        venueName: enrollmentComplete.venueName,
-      });
+      let printed = false;
+      const prefs = getMemberCardPrintPrefs();
+      if (prefs.mode === 'print_station' && canQueuePrintStation()) {
+        const thermalPayload = buildCashierThermalPayload(enrollmentComplete.receiptTx, {
+          venueName: enrollmentComplete.venueName,
+        });
+        printed = await queueToPrintStation({
+          receipt_kind: 'cashier_receipt',
+          ...thermalPayload,
+          venue_name: enrollmentComplete.venueName,
+          timestamp: new Date().toISOString(),
+        });
+      }
+      if (!printed) {
+        printed = await autoPrintThermalReceipt(enrollmentComplete.receiptTx, {
+          venueName: enrollmentComplete.venueName,
+        });
+      }
+      if (printed) {
+        setEnrollmentComplete((prev) => (prev ? {
+          ...prev,
+          printOutcome: { ...(prev.printOutcome || {}), receiptPrinted: true },
+        } : prev));
+      } else {
+        setPrintError('Could Not Print Payment Receipt. Check Your Printer Connection And Try Again.');
+      }
+    } catch (err) {
+      setPrintError(err?.message || 'Could Not Print Payment Receipt. Check Your Printer Connection And Try Again.');
     } finally {
       setReprinting('');
     }
@@ -1107,11 +1323,22 @@ export default function AddMemberModal({
   const handleReprintQrSticker = async () => {
     if (!enrollmentComplete || reprinting) return;
     setReprinting('qr');
+    setPrintError('');
     try {
-      await autoPrintMemberCard(enrollmentComplete.member, {
+      const res = await autoPrintMemberCard(enrollmentComplete.member, {
         venueName: enrollmentComplete.venueName,
-        queueFn: queueToPrintStation,
+        queueFn: canQueuePrintStation() ? queueToPrintStation : undefined,
       });
+      if (res?.printed) {
+        setEnrollmentComplete((prev) => (prev ? {
+          ...prev,
+          printOutcome: { ...(prev.printOutcome || {}), qrStickerPrinted: true },
+        } : prev));
+      } else {
+        setPrintError(res?.error || 'Could Not Print Member QR Sticker. Check Your Printer Connection And Try Again.');
+      }
+    } catch (err) {
+      setPrintError(err?.message || 'Could Not Print Member QR Sticker. Check Your Printer Connection And Try Again.');
     } finally {
       setReprinting('');
     }
@@ -1167,7 +1394,7 @@ export default function AddMemberModal({
               </h2>
               <p className="text-xs text-[#BDD0E2]">
                 {enrollmentComplete
-                  ? `${enrollmentComplete.member.member_number || 'Active Member'} - Paid & Printed`
+                  ? `${enrollmentComplete.member.member_number || 'Active Member'} - ${(enrollmentComplete.printOutcome?.receiptPrinted || enrollmentComplete.printOutcome?.qrStickerPrinted) ? 'Paid & Printed' : 'Member Enrolled'}`
                   : `Step ${step} Of 4`}
               </p>
             </div>
@@ -1222,7 +1449,7 @@ export default function AddMemberModal({
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-[#BDD0E2]">
-                  <span>Amount Paid ({paymentMethod.toUpperCase()})</span>
+                  <span>Amount Paid ({(enrollmentComplete.paymentMethod || paymentMethod).toUpperCase()})</span>
                   <span className="font-semibold text-[#F2F7FF]">{formatMoney(enrollmentComplete.amountDue)}</span>
                 </div>
                 {enrollmentComplete.changeDue > 0 && (
@@ -1263,9 +1490,38 @@ export default function AddMemberModal({
               </SatinPanel>
 
               {enrollmentComplete.member.id_images_upload_warning && (
+                <div role="alert" className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg space-y-2 text-xs text-[#FCA5A5]">
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                    <span>{enrollmentComplete.member.id_images_upload_warning}</span>
+                  </div>
+                  {(idImagesAttached.front || idImagesAttached.back) && (
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      disabled={retryingIdUpload}
+                      onClick={handleRetryIdImagesUpload}
+                      data-testid="retry-id-image-upload-button"
+                      className="w-full min-h-[40px] justify-center text-xs"
+                    >
+                      {retryingIdUpload ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                      {retryingIdUpload ? 'Retrying ID Image Upload...' : 'Retry ID Image Upload'}
+                    </SatinButton>
+                  )}
+                </div>
+              )}
+
+              {idUploadRetrySuccess && (
+                <div role="status" className="p-2.5 bg-[#0C55C0]/15 border border-[#1054AE]/50 rounded-lg flex items-center gap-2 text-xs text-[#F2F7FF]">
+                  <ShieldCheck className="w-4 h-4 flex-shrink-0" />
+                  <span>ID Images Saved To Club Database.</span>
+                </div>
+              )}
+
+              {printError && (
                 <div role="alert" className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg flex items-center gap-2 text-xs text-[#FCA5A5]">
                   <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                  <span>{enrollmentComplete.member.id_images_upload_warning}</span>
+                  <span>{printError}</span>
                 </div>
               )}
 
@@ -1694,7 +1950,7 @@ export default function AddMemberModal({
                     <div className="border-t border-[#445E77] pt-3">
                       {showCamera ? (
                         <div className="space-y-3">
-                          <video ref={videoRef} autoPlay playsInline className="w-full rounded-lg bg-black" />
+                          <video ref={videoRef} autoPlay playsInline muted className="w-full rounded-lg bg-black" />
                           <div className="flex gap-2">
                             <SatinButton variant="primary" onClick={capturePhoto} className="flex-1 min-h-[44px]">
                               <Camera className="w-4 h-4" /> Capture Photo
@@ -1735,6 +1991,7 @@ export default function AddMemberModal({
                       <label className="block text-xs text-[#BDD0E2] mb-1">First Name *</label>
                       <input
                         type="text"
+                        maxLength={100}
                         value={form.first_name}
                         onChange={(e) => updateForm('first_name', e.target.value)}
                         className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
@@ -1745,6 +2002,7 @@ export default function AddMemberModal({
                       <label className="block text-xs text-[#BDD0E2] mb-1">Last Name *</label>
                       <input
                         type="text"
+                        maxLength={100}
                         value={form.last_name}
                         onChange={(e) => updateForm('last_name', e.target.value)}
                         className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
@@ -1784,6 +2042,7 @@ export default function AddMemberModal({
                       <label className="block text-xs text-[#BDD0E2] mb-1">ID Number</label>
                       <input
                         type="text"
+                        maxLength={64}
                         value={form.id_number}
                         onChange={(e) => updateForm('id_number', e.target.value)}
                         className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
@@ -1829,6 +2088,7 @@ export default function AddMemberModal({
                     <input
                       type="email"
                       required
+                      maxLength={254}
                       value={form.email}
                       onChange={(e) => updateForm('email', e.target.value)}
                       className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
@@ -1850,6 +2110,7 @@ export default function AddMemberModal({
                     <input
                       type="tel"
                       required
+                      maxLength={32}
                       value={form.phone}
                       onChange={(e) => updateForm('phone', e.target.value)}
                       className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
@@ -1858,7 +2119,9 @@ export default function AddMemberModal({
                     {!phoneReady && (
                       <p className="text-[11px] text-[#FCA5A5] mt-1">
                         {form.phone.trim().length > 0
-                          ? `Enter A Complete 10-Digit Phone Number (${phoneDigits(form.phone).length}/10 Digits).`
+                          ? (phoneDigits(form.phone).length > 15
+                            ? `Phone Number Must Be 15 Digits Or Fewer (${phoneDigits(form.phone).length} Entered).`
+                            : `Enter A Complete 10-Digit Phone Number (${phoneDigits(form.phone).length}/10 Digits).`)
                           : 'Complete Phone Number Is Required To Continue.'}
                       </p>
                     )}
@@ -1872,6 +2135,7 @@ export default function AddMemberModal({
                     <label className="block text-xs text-[#BDD0E2] mb-1">Street</label>
                     <input
                       type="text"
+                      maxLength={200}
                       value={form.address_street}
                       onChange={(e) => updateForm('address_street', e.target.value)}
                       className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
@@ -1884,6 +2148,7 @@ export default function AddMemberModal({
                       <label className="block text-xs text-[#BDD0E2] mb-1">City</label>
                       <input
                         type="text"
+                        maxLength={100}
                         value={form.address_city}
                         onChange={(e) => updateForm('address_city', e.target.value)}
                         className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
@@ -1909,7 +2174,7 @@ export default function AddMemberModal({
                         onChange={(e) => updateForm('address_zip', e.target.value)}
                         className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
                         placeholder="40202"
-                        maxLength={10}
+                        maxLength={20}
                       />
                     </div>
                   </div>
@@ -1919,6 +2184,7 @@ export default function AddMemberModal({
                       <FileText className="w-3 h-3" /> Notes
                     </label>
                     <textarea
+                      maxLength={2000}
                       value={form.notes}
                       onChange={(e) => updateForm('notes', e.target.value)}
                       className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none resize-none"
@@ -1988,7 +2254,7 @@ export default function AddMemberModal({
                         {profileSearchError && (
                           <p className="text-xs text-[#EF4444]" role="alert">{profileSearchError}</p>
                         )}
-                        {!profileSearching && !profileSearchError && profileQuery.trim().length >= 2 && profileResults.length === 0 && (
+                        {!profileSearching && !profileSearchError && debouncedProfileQuery.trim().length >= 2 && debouncedProfileQuery.trim() === profileQuery.trim() && profileResults.length === 0 && (
                           <p className="text-xs text-[#9FB3C8]">No Matching Player Accounts Found.</p>
                         )}
                         {profileResults.length > 0 && (
@@ -2185,7 +2451,13 @@ export default function AddMemberModal({
                             key={m.value}
                             variant={paymentMethod === m.value ? 'primary' : 'secondary'}
                             size="sm"
-                            onClick={() => { setPaymentMethod(m.value); setError(''); }}
+                            onClick={() => {
+                              setPaymentMethod(m.value);
+                              if (m.value !== 'cash' && selectedPlan && selectedPlan.price > 0) {
+                                setAmountCollected(selectedPlan.price.toFixed(2));
+                              }
+                              setError('');
+                            }}
                             className="py-2 text-xs justify-center"
                           >
                             {m.label}
@@ -2289,7 +2561,10 @@ export default function AddMemberModal({
           meta,
           source,
           idImages,
-          { portraitPhotoUrl: portraitPhotoUrl || null, isBarcode: source === 'camera' && Boolean(meta?.via !== 'face') },
+          {
+            portraitPhotoUrl: portraitPhotoUrl || null,
+            isBarcode: source === 'camera' && meta?.source !== 'face' && Object.keys(fields || {}).length > 0,
+          },
         )}
         onUseHardwareScanner={() => setWedgeOpen(true)}
         onReleaseFaceReader={releaseFaceReader}

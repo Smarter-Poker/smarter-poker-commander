@@ -776,6 +776,77 @@ function isCompVoucherReceipt(receipt) {
   return !!receipt && receipt.receipt_kind === 'comp_voucher';
 }
 
+/** A custom job is a cashier/membership payment receipt when its receipts say so. */
+function isCashierReceipt(receipt) {
+  return !!receipt && receipt.receipt_kind === 'cashier_receipt';
+}
+
+const CASHIER_RECEIPT_CSS = `
+@page { margin: 0; size: 80mm auto; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: 'Courier New', monospace; background: #fff; color: #000; -webkit-print-color-adjust: exact; }
+.r { width: 72mm; padding: 4mm; margin: 0 auto; page-break-after: always; border-bottom: 1px dashed #000; }
+.r:last-child { page-break-after: avoid; border-bottom: none; }
+.c { text-align: center; }
+.b { font-weight: bold; }
+.venue { text-align: center; font-size: 16px; font-weight: bold; text-transform: uppercase; line-height: 1.2; }
+.sub { text-align: center; font-size: 11px; margin-top: 1mm; }
+.title { text-align: center; font-size: 14px; font-weight: bold; text-transform: uppercase; margin: 2mm 0; }
+.d { border-top: 1px dashed #000; margin: 2.5mm 0; }
+.rw { display: flex; justify-content: space-between; gap: 6px; font-size: 11px; line-height: 1.5; margin-bottom: 1mm; }
+.rw-val { font-weight: bold; text-align: right; word-break: break-word; }
+.line { font-size: 11px; line-height: 1.5; margin-bottom: 1mm; word-break: break-word; }
+.total { text-align: center; font-size: 22px; font-weight: bold; margin: 2mm 0; }
+.foot { text-align: center; font-size: 10px; color: #333; margin-top: 1.5mm; line-height: 1.4; }
+`.trim();
+
+function cashierReceiptFragment(receipt) {
+  const r = receipt || {};
+  const venueName = r.venueName ?? r.venue_name ?? 'Club Commander';
+  const subtitle = r.subtitle ? String(r.subtitle).trim() : '';
+  const title = r.title ? String(r.title).trim() : 'PAYMENT RECEIPT';
+  const lines = Array.isArray(r.lines) ? r.lines.filter((x) => x !== null && x !== undefined) : [];
+  const total = r.total !== null && r.total !== undefined ? String(r.total).trim() : '';
+  const footerList = Array.isArray(r.footer)
+    ? r.footer.filter(Boolean).map((s) => String(s).trim())
+    : (r.footer ? String(r.footer).split('\n').map((s) => s.trim()).filter(Boolean) : ['Smarter.Poker Club Commander']);
+
+  const lineHtml = lines.map((item) => {
+    if (item && typeof item === 'object') {
+      const label = String(item.label ?? item.key ?? '').trim();
+      const value = String(item.value ?? '').trim();
+      return `<div class="rw"><span>${escapeHtml(label ? `${label}:` : '')}</span><span class="rw-val">${escapeHtml(value)}</span></div>`;
+    }
+    return `<div class="line">${escapeHtml(String(item))}</div>`;
+  }).join('\n  ');
+
+  const footerHtml = footerList
+    .map((line) => `<div class="foot">${escapeHtml(line)}</div>`)
+    .join('\n  ');
+
+  return `<div class="r">
+  <div class="venue">${escapeHtml(venueName)}</div>
+  ${subtitle ? `<div class="sub">${escapeHtml(subtitle)}</div>` : ''}
+  <div class="d"></div>
+  <div class="title">${escapeHtml(title)}</div>
+  <div class="d"></div>
+  ${lineHtml}
+  ${total ? `<div class="d"></div><div class="total">${escapeHtml(total)}</div>` : ''}
+  <div class="d"></div>
+  ${footerHtml}
+</div>`;
+}
+
+/**
+ * Render cashier / membership payment receipts (`receipt_kind: 'cashier_receipt'`)
+ * into an 80mm plain black-on-white thermal HTML document for Print Station.
+ */
+export function buildCashierReceiptHtml(receipts, options = {}) {
+  const list = Array.isArray(receipts) ? receipts : [receipts].filter(Boolean);
+  const title = options.title || list[0]?.title || 'Payment Receipt';
+  return htmlDoc(title, CASHIER_RECEIPT_CSS, list.map(cashierReceiptFragment).join('\n'));
+}
+
 export function buildCompVoucherHtml(receipts, options = {}) {
   const list = Array.isArray(receipts) ? receipts : [receipts].filter(Boolean);
   const body = list.map((r) => `
@@ -858,9 +929,15 @@ export function buildJobHtml(job) {
       );
     case 'custom':
     case 'chip_race':
-      // Bag-and-tag and kiosk comp vouchers file under 'custom' because
-      // commander_print_jobs_job_type_check accepts only the installed enum.
-      // Each dispatches on receipt_kind so genuine custom cards stay untouched.
+      // Cashier/membership receipts, bag-and-tag, and kiosk comp vouchers file
+      // under 'custom' because commander_print_jobs_job_type_check accepts only
+      // the installed enum. Each dispatches on receipt_kind cleanly.
+      if (receipts.some(isCashierReceipt)) {
+        return buildCashierReceiptHtml(
+          receipts.filter(isCashierReceipt),
+          { title: job?.title || 'Payment Receipt' }
+        );
+      }
       if (receipts.some(isCompVoucherReceipt)) {
         return buildCompVoucherHtml(
           receipts.filter(isCompVoucherReceipt),
@@ -1001,6 +1078,22 @@ export function buildThermalReceiptsForJob(job, options = {}) {
   if (receipts.length === 0) return [];
   const fallbackVenue = options.venueName || 'Club Commander Poker Room';
   const firstKind = receipts[0]?.receipt_kind;
+
+  if (firstKind === 'cashier_receipt' || receipts.some(isCashierReceipt)) {
+    return receipts.filter(isCashierReceipt).map((r) => {
+      const footer = Array.isArray(r.footer)
+        ? r.footer.filter(Boolean).map((s) => String(s))
+        : (r.footer ? [String(r.footer)] : ['Smarter.Poker Club Commander']);
+      return {
+        venueName: r.venueName || r.venue_name || fallbackVenue,
+        ...(r.subtitle ? { subtitle: String(r.subtitle) } : {}),
+        title: String(r.title || 'PAYMENT RECEIPT'),
+        lines: Array.isArray(r.lines) ? r.lines : [],
+        total: r.total !== null && r.total !== undefined ? String(r.total) : '',
+        footer,
+      };
+    });
+  }
 
   if (firstKind === 'cash_seat') {
     const d = receipts[0] || {};
