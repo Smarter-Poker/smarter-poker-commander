@@ -21,16 +21,17 @@ import { returnToPreviousPage } from '../../../src/lib/commander/returnToPreviou
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
-  Clock, DollarSign, Users, Calendar, Loader2, Plus, Ban, Check,
+  Clock, DollarSign, Users, Calendar, Loader2, Plus, Minus, Ban, Check,
   ShieldAlert, ShieldCheck, Printer, Lock, AlertTriangle, Save, X, ArrowLeft,
   CreditCard, Award, FileText, Eye, EyeOff, ScanLine, QrCode, ExternalLink, RefreshCw,
+  ChevronDown, ChevronUp, RotateCcw,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
-import { hasRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
+import { hasRole, CASHIER_VIEW_ROLES, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
@@ -40,6 +41,7 @@ import { apiData, apiError, apiFailed, asArray, readJson } from '../../../src/li
 import { formatDateKey } from '../../../src/lib/commander/businessDate';
 import { displayTxNotes } from '../../../src/components/commander/cashier/cashierUtils';
 import { compLogSign } from '../../../src/lib/commander/compRules';
+import { formatHoursMinutes, printCardTimeSlip } from '../../../src/lib/commander/cardTimeSlip';
 
 function formatSafeDate(raw) {
   if (!raw) return '--';
@@ -195,11 +197,39 @@ export default function MemberProfile() {
   const [receipts, setReceipts] = useState([]);
   const [cardReason, setCardReason] = useState('');
   const [reverseReceipt, setReverseReceipt] = useState(null);
+  const [timeAdjustMode, setTimeAdjustMode] = useState('add');
+  const [showTimeHistory, setShowTimeHistory] = useState(false);
+  const [lastReceipt, setLastReceipt] = useState(null);
+  const [loyaltySyncSeq, setLoyaltySyncSeq] = useState(0);
   const cardAttempt = useRef(null);
+  function cardOperationSlot(action, value, reason) {
+    return `commander.card_adj.${JSON.stringify([venueId, id, action, value, reason])}`;
+  }
   function cardOperation(action, value, reason) {
-    const key = JSON.stringify([venueId, id, action, value, reason]);
-    if (cardAttempt.current?.key !== key) cardAttempt.current = { key, id: generateOperationUuid() };
-    return cardAttempt.current.id;
+    const slot = cardOperationSlot(action, value, reason);
+    try {
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        const stored = window.sessionStorage.getItem(slot);
+        if (stored) return { slot, id: stored };
+        const fresh = generateOperationUuid();
+        window.sessionStorage.setItem(slot, fresh);
+        return { slot, id: fresh };
+      }
+    } catch {
+      // Fall back to in-memory ref if sessionStorage is unavailable.
+    }
+    if (cardAttempt.current?.key !== slot) cardAttempt.current = { key: slot, id: generateOperationUuid() };
+    return { slot, id: cardAttempt.current.id };
+  }
+  function clearCardOperation(slot) {
+    if (!slot || cardAttempt.current?.key === slot) cardAttempt.current = null;
+    try {
+      if (typeof window !== 'undefined' && window.sessionStorage && slot) {
+        window.sessionStorage.removeItem(slot);
+      }
+    } catch {
+      // Ignore storage cleanup errors.
+    }
   }
   const [addTimeAmount, setAddTimeAmount] = useState('');
   const [showAddTime, setShowAddTime] = useState(false);
@@ -247,7 +277,7 @@ export default function MemberProfile() {
   }, [id, collapseIdImageCanvases]);
 
   // PIN modal state
-  const [pinModal, setPinModal] = useState(null); // { title, subtitle, action }
+  const [pinModal, setPinModal] = useState(null); // { title, subtitle, action, requiredRoles }
   const [pinValue, setPinValue] = useState('');
   const [pinError, setPinError] = useState('');
   const [pinLoading, setPinLoading] = useState(false);
@@ -272,7 +302,7 @@ export default function MemberProfile() {
   const [toast, setToast] = useState(null);
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
+    const t = setTimeout(() => setToast(null), toast.receipt ? 7000 : 4000);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -295,10 +325,10 @@ export default function MemberProfile() {
     }
   }, [router]);
 
-  const fetchMember = useCallback(async (signal) => {
+  const fetchMember = useCallback(async (signal, { silent = false } = {}) => {
     if (!id || !venueId) return;
     const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
-    setLoading(true);
+    if (!silent) setLoading(true);
     setLoadError(null);
     try {
       const [memberRes, sessionsRes, tournamentsRes, compsRes] = await Promise.all([
@@ -411,6 +441,12 @@ export default function MemberProfile() {
     setRgStatus(null);
     setRgError(false);
     setReceipts([]);
+    setLastReceipt(null);
+    setReverseReceipt(null);
+    setShowTimeHistory(false);
+    setTimeAdjustMode('add');
+    setCardReason('');
+    setAddTimeAmount('');
     setShowCardModal(false);
     setShowAddTime(false);
     setShowIdImages(false);
@@ -584,10 +620,10 @@ export default function MemberProfile() {
   }, [member, showIdImages]);
 
   // Open Staff PIN modal for protected mutations
-  const openPinPrompt = (title, subtitle, action) => {
+  const openPinPrompt = (title, subtitle, action, { requiredRoles = CASHIER_VIEW_ROLES } = {}) => {
     setPinValue('');
     setPinError('');
-    setPinModal({ title, subtitle, action });
+    setPinModal({ title, subtitle, action, requiredRoles });
     setTimeout(() => pinInputRef.current?.focus(), 80);
   };
 
@@ -617,6 +653,13 @@ export default function MemberProfile() {
         setPinError('Insufficient Role Permissions');
         return;
       }
+      const requiredRoles = pinModal.requiredRoles || CASHIER_VIEW_ROLES;
+      if (verifiedStaff.role && !hasRole(verifiedStaff, requiredRoles)) {
+        const managerOnly = requiredRoles === MANAGER_ROLES
+          || (Array.isArray(requiredRoles) && requiredRoles.length > 0 && requiredRoles.every((r) => MANAGER_ROLES.includes(r)));
+        setPinError(managerOnly ? 'Manager PIN Required For This Action' : 'Insufficient Role Permissions');
+        return;
+      }
 
       setSubmittingAction(true);
       await pinModal.action(verifiedStaff);
@@ -630,25 +673,67 @@ export default function MemberProfile() {
     }
   };
 
-  // PIN-protected Add Time (atomic delta; reason is optional)
-  const requestAddTime = () => {
+  const handlePrintTimeSlip = async (receipt) => {
+    if (!receipt || !member) return;
+    try {
+      const res = await printCardTimeSlip(receipt, member, venueName || 'Club Commander');
+      if (res?.printed) {
+        setToast({ type: 'success', text: 'Card Time Slip Sent To Printer' });
+      } else {
+        setToast({ type: 'error', text: 'Could Not Print Card Time Slip' });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Print Card Time Slip' });
+    }
+  };
+
+  const triggerWalletPassSyncIfRelevant = (targetMember) => {
+    if (!id || !targetMember) return;
+    const hasLinkedOrPass = Boolean(
+      targetMember.user_id
+      || targetMember.wallet_pass_serial
+      || targetMember.apple_pass_serial
+      || targetMember.google_pass_id
+    );
+    if (!hasLinkedOrPass) return;
+    commanderFetch('/api/commander/members/loyalty-sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ member_id: id, action: 'sync' }),
+    })
+      .then(() => setLoyaltySyncSeq((n) => n + 1))
+      .catch(() => {});
+  };
+
+  // PIN-protected Add Time / Manager-Gated Deduct Time (atomic delta; reason is optional)
+  const requestTimeAdjustment = () => {
+    const isDeduct = timeAdjustMode === 'deduct';
     const minutes = Number(addTimeAmount);
     if (!Number.isInteger(minutes) || minutes <= 0 || minutes > 100000) {
       setToast({ type: 'error', text: 'Enter A Valid Number Of Minutes' });
       return;
     }
+    const currentBalance = Number(member?.time_balance_minutes || 0);
+    if (isDeduct && minutes > currentBalance) {
+      setToast({ type: 'error', text: 'Deduction Exceeds Current Time Balance' });
+      return;
+    }
     const reason = cardReason.trim();
-    const operation = cardOperation('manual', minutes, reason);
+    const cardAction = isDeduct ? 'manual_deduct' : 'manual';
+    const delta = isDeduct ? -minutes : minutes;
+    const { slot, id: operation } = cardOperation(cardAction, minutes, reason);
     openPinPrompt(
-      'Verify Staff PIN',
-      `Add ${minutes} Minutes To ${member.first_name} ${member.last_name}, Card #${member.member_number || member.id}?`,
+      isDeduct ? 'Manager PIN Required' : 'Verify Staff PIN',
+      isDeduct
+        ? `Deduct ${minutes} Minutes From ${member.first_name} ${member.last_name}, Card #${member.member_number || member.id}?`
+        : `Add ${minutes} Minutes To ${member.first_name} ${member.last_name}, Card #${member.member_number || member.id}?`,
       async (verifiedStaff) => {
         const res = await commanderFetch(`/api/commander/members/${id}`, {
           method: 'PUT',
           headers: buildPinOverrideHeaders(verifiedStaff),
           body: JSON.stringify({
-            time_balance_delta: minutes,
-            card_action: 'manual',
+            time_balance_delta: delta,
+            card_action: cardAction,
             ...(reason ? { card_reason: reason } : {}),
             card_operation_id: operation,
             override_staff_session: verifiedStaff?.sig ? verifiedStaff : undefined,
@@ -656,42 +741,127 @@ export default function MemberProfile() {
         });
         const json = await readJson(res);
         if (!res.ok || !json?.success) {
-          throw new Error(extractErrText(json, 'Failed To Add Time'));
+          throw new Error(extractErrText(json, isDeduct ? 'Failed To Deduct Time' : 'Failed To Add Time'));
         }
-        cardAttempt.current = null;
+        const payload = apiData(json);
+        const updatedMember = payload.member || null;
+        const returnedReceipt = payload.receipt || null;
+        const wasReplayed = Boolean(payload.replayed);
+
+        clearCardOperation(slot);
+        if (updatedMember) {
+          setMember((prev) => (prev ? { ...prev, ...updatedMember } : updatedMember));
+        }
+        if (returnedReceipt) {
+          setReceipts((prev) => [returnedReceipt, ...prev.filter((r) => r.id !== returnedReceipt.id)]);
+          setLastReceipt(returnedReceipt);
+        }
         setCardReason('');
         setShowAddTime(false);
         setAddTimeAmount('');
-        setToast({ type: 'success', text: `Added ${minutes} Minutes` });
-        await fetchMember();
+
+        const beforeMins = typeof returnedReceipt?.before_minutes === 'number'
+          ? returnedReceipt.before_minutes
+          : currentBalance;
+        const afterMins = typeof returnedReceipt?.after_minutes === 'number'
+          ? returnedReceipt.after_minutes
+          : (typeof updatedMember?.time_balance_minutes === 'number'
+            ? updatedMember.time_balance_minutes
+            : currentBalance + delta);
+        const toastText = wasReplayed
+          ? 'Adjustment Already Applied - Balance Confirmed'
+          : `${isDeduct ? 'Deducted' : 'Added'} ${minutes} Minutes (${formatHoursMinutes(beforeMins)} -> ${formatHoursMinutes(afterMins)})`;
+        setToast({ type: 'success', text: toastText, receipt: returnedReceipt || null });
+
         broadcastChange('members');
-      }
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('commander:member-balance-updated', {
+            detail: {
+              memberId: id,
+              venueId,
+              timeBalanceMinutes: afterMins,
+              receipt: returnedReceipt || null,
+            },
+          }));
+        }
+        if (!wasReplayed) {
+          triggerWalletPassSyncIfRelevant(updatedMember || member);
+        }
+        void fetchMember(undefined, { silent: true });
+      },
+      { requiredRoles: isDeduct ? MANAGER_ROLES : CASHIER_VIEW_ROLES },
     );
   };
 
   const requestReversal = () => {
     if (!reverseReceipt) return;
     const reason = cardReason.trim();
-    const operation = cardOperation('reversal', reverseReceipt, reason);
-    openPinPrompt('Manager PIN Required', `Reverse This Adjustment On Card #${member.member_number || member.id}?`, async (verifiedStaff) => {
-      const res = await commanderFetch(`/api/commander/members/${id}`, {
-        method: 'PUT', headers: buildPinOverrideHeaders(verifiedStaff),
-        body: JSON.stringify({
-          reverse_receipt_id: reverseReceipt,
-          ...(reason ? { card_reason: reason } : {}),
-          card_operation_id: operation,
-          override_staff_session: verifiedStaff?.sig ? verifiedStaff : undefined,
-        }),
-      });
-      const json = await readJson(res);
-      if (!res.ok || !json?.success) throw new Error(extractErrText(json, 'Reversal Failed'));
-      cardAttempt.current = null;
-      setReverseReceipt(null);
-      setCardReason('');
-      setToast({ type: 'success', text: 'Card Adjustment Reversed' });
-      await fetchMember();
-      broadcastChange('members');
-    });
+    const currentBalance = Number(member?.time_balance_minutes || 0);
+    const { slot, id: operation } = cardOperation('reversal', reverseReceipt, reason);
+    openPinPrompt(
+      'Manager PIN Required',
+      `Reverse This Adjustment On Card #${member.member_number || member.id}?`,
+      async (verifiedStaff) => {
+        const res = await commanderFetch(`/api/commander/members/${id}`, {
+          method: 'PUT',
+          headers: buildPinOverrideHeaders(verifiedStaff),
+          body: JSON.stringify({
+            reverse_receipt_id: reverseReceipt,
+            ...(reason ? { card_reason: reason } : {}),
+            card_operation_id: operation,
+            override_staff_session: verifiedStaff?.sig ? verifiedStaff : undefined,
+          }),
+        });
+        const json = await readJson(res);
+        if (!res.ok || !json?.success) throw new Error(extractErrText(json, 'Reversal Failed'));
+
+        const payload = apiData(json);
+        const updatedMember = payload.member || null;
+        const returnedReceipt = payload.receipt || null;
+        const wasReplayed = Boolean(payload.replayed);
+
+        clearCardOperation(slot);
+        if (updatedMember) {
+          setMember((prev) => (prev ? { ...prev, ...updatedMember } : updatedMember));
+        }
+        if (returnedReceipt) {
+          setReceipts((prev) => [returnedReceipt, ...prev.filter((r) => r.id !== returnedReceipt.id)]);
+          setLastReceipt(returnedReceipt);
+        }
+        setReverseReceipt(null);
+        setCardReason('');
+
+        const beforeMins = typeof returnedReceipt?.before_minutes === 'number'
+          ? returnedReceipt.before_minutes
+          : currentBalance;
+        const afterMins = typeof returnedReceipt?.after_minutes === 'number'
+          ? returnedReceipt.after_minutes
+          : (typeof updatedMember?.time_balance_minutes === 'number'
+            ? updatedMember.time_balance_minutes
+            : currentBalance);
+        const toastText = wasReplayed
+          ? 'Adjustment Already Applied - Balance Confirmed'
+          : `Card Adjustment Reversed (${formatHoursMinutes(beforeMins)} -> ${formatHoursMinutes(afterMins)})`;
+        setToast({ type: 'success', text: toastText, receipt: returnedReceipt || null });
+
+        broadcastChange('members');
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('commander:member-balance-updated', {
+            detail: {
+              memberId: id,
+              venueId,
+              timeBalanceMinutes: afterMins,
+              receipt: returnedReceipt || null,
+            },
+          }));
+        }
+        if (!wasReplayed) {
+          triggerWalletPassSyncIfRelevant(updatedMember || member);
+        }
+        void fetchMember(undefined, { silent: true });
+      },
+      { requiredRoles: MANAGER_ROLES },
+    );
   };
 
   // Confirm + PIN-protected status transition (Active / Suspended / Banned)
@@ -700,12 +870,15 @@ export default function MemberProfile() {
     const label = formatStatus(newStatus);
     const memberName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'This Member';
     const variant = newStatus === 'banned' ? 'danger' : newStatus === 'suspended' ? 'warning' : 'info';
+    const needsManagerRole = newStatus === 'banned'
+      || member.membership_status === 'banned'
+      || member.membership_status === 'self_excluded';
 
     requestConfirm(
       `Change ${memberName} Status To ${label}?`,
       () => {
         openPinPrompt(
-          'Staff PIN Required',
+          needsManagerRole ? 'Manager PIN Required' : 'Staff PIN Required',
           `Confirm Setting Status To ${label}`,
           async (verifiedStaff) => {
             const res = await commanderFetch(`/api/commander/members/${id}`, {
@@ -723,7 +896,8 @@ export default function MemberProfile() {
             setToast({ type: 'success', text: `Member Status Updated To ${label}` });
             await fetchMember();
             broadcastChange('members');
-          }
+          },
+          { requiredRoles: needsManagerRole ? MANAGER_ROLES : CASHIER_VIEW_ROLES },
         );
       },
       { confirmLabel: `Set ${label}`, variant }
@@ -756,7 +930,8 @@ export default function MemberProfile() {
         } finally {
           setSavingNotes(false);
         }
-      }
+      },
+      { requiredRoles: CASHIER_VIEW_ROLES },
     );
   };
 
@@ -1279,28 +1454,56 @@ export default function MemberProfile() {
                 )}
               </div>
 
-              {/* Add Time Panel (PIN-protected) */}
+              {/* Time Adjustment Panel (PIN-protected Add / Manager-Gated Deduct) */}
               {showAddTime && (
                 <div className="px-4 mt-3">
-                  <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4">
-                    <div className="flex items-center justify-between mb-2">
-                      <p className="text-sm font-semibold text-white">Add Time (Minutes)</p>
-                      <span className="inline-flex items-center gap-1 text-[11px] text-[#F2F7FF]">
-                        <Lock className="w-3 h-3" /> Staff PIN Required
+                  <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-sm font-semibold text-white">
+                        {timeAdjustMode === 'deduct' ? 'Deduct Time (Minutes)' : 'Add Time (Minutes)'}
+                      </p>
+                      <span
+                        className={`inline-flex items-center gap-1 text-[11px] font-semibold ${
+                          timeAdjustMode === 'deduct' ? 'text-[#EF4444]' : 'text-[#F2F7FF]'
+                        }`}
+                      >
+                        <Lock className="w-3 h-3" />
+                        {timeAdjustMode === 'deduct' ? 'Manager PIN Required' : 'Staff PIN Required'}
                       </span>
                     </div>
-                    <label className="block mb-3 text-sm text-white">Reason (Optional)
-                      <input
-                        className="block w-full mt-1 px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-white text-sm focus:outline-none focus:border-[#1054AE]"
-                        maxLength={240}
-                        placeholder="Optional Note"
-                        value={cardReason}
-                        onChange={e => setCardReason(e.target.value)}
-                      />
-                    </label>
-                    <div className="grid grid-cols-4 gap-2 mb-3">
+
+                    <div className="flex items-center gap-2" role="group" aria-label="Time Adjustment Mode">
+                      <SatinChip
+                        selected={timeAdjustMode === 'add'}
+                        onClick={() => setTimeAdjustMode('add')}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Add Time
+                      </SatinChip>
+                      <SatinChip
+                        selected={timeAdjustMode === 'deduct'}
+                        tone="danger"
+                        onClick={() => setTimeAdjustMode('deduct')}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold"
+                      >
+                        <Minus className="w-3.5 h-3.5" /> Deduct Time
+                      </SatinChip>
+                    </div>
+
+                    {timeAdjustMode === 'deduct' && (
+                      <p className="text-xs text-[#BDD0E2]">
+                        Current Balance: {formatHoursMinutes(m.time_balance_minutes || 0)} - Manager PIN Required
+                      </p>
+                    )}
+
+                    <div className="grid grid-cols-4 gap-2">
                       {[30, 60, 120, 180].map((mins) => (
-                        <SatinButton variant={addTimeAmount === String(mins) ? 'primary' : 'secondary'}
+                        <SatinButton
+                          variant={
+                            addTimeAmount === String(mins)
+                              ? (timeAdjustMode === 'deduct' ? 'danger' : 'primary')
+                              : 'secondary'
+                          }
                           key={mins}
                           type="button"
                           onClick={() => setAddTimeAmount(String(mins))}
@@ -1310,6 +1513,7 @@ export default function MemberProfile() {
                         </SatinButton>
                       ))}
                     </div>
+
                     <div className="flex gap-2">
                       <input
                         type="number"
@@ -1319,32 +1523,212 @@ export default function MemberProfile() {
                         placeholder="Custom Minutes"
                         className="flex-1 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1054AE]"
                       />
-                      <SatinButton variant="primary"
+                      <SatinButton
+                        variant={timeAdjustMode === 'deduct' ? 'danger' : 'primary'}
                         type="button"
-                        onClick={requestAddTime}
+                        onClick={requestTimeAdjustment}
                         disabled={submittingAction}
                         className="px-4 py-2 rounded-lg text-white text-sm font-semibold disabled:opacity-50"
                       >
-                        Add With PIN
+                        {timeAdjustMode === 'deduct' ? 'Deduct With Manager PIN' : 'Add With PIN'}
                       </SatinButton>
+                    </div>
+
+                    <label className="block text-sm text-white">Reason (Optional)
+                      <input
+                        className="block w-full mt-1 px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-white text-sm focus:outline-none focus:border-[#1054AE]"
+                        maxLength={240}
+                        placeholder="Optional Note"
+                        value={cardReason}
+                        onChange={(e) => setCardReason(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {/* Latest Confirmed Receipt Quick Print Bar */}
+              {lastReceipt && (
+                <div className="px-4 mt-3">
+                  <div className="bg-[#0A1829] border border-[#1054AE]/60 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-[#F2F7FF]">Last Card Time Receipt</p>
+                      <p className="text-xs text-[#BDD0E2]">
+                        {formatHoursMinutes(lastReceipt.before_minutes)} -&gt; {formatHoursMinutes(lastReceipt.after_minutes)}
+                        {lastReceipt.reason ? ` - ${lastReceipt.reason}` : ''}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <SatinButton
+                        variant="primary"
+                        size="sm"
+                        type="button"
+                        onClick={() => handlePrintTimeSlip(lastReceipt)}
+                        className="inline-flex items-center gap-1.5 text-xs"
+                      >
+                        <Printer className="w-3.5 h-3.5" /> Print Slip
+                      </SatinButton>
+                      <button
+                        type="button"
+                        onClick={() => setLastReceipt(null)}
+                        aria-label="Dismiss Receipt Banner"
+                        className="p-1.5 rounded-lg bg-transparent text-[#BDD0E2] hover:text-[#F2F7FF]"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
                     </div>
                   </div>
                 </div>
               )}
 
-              {receipts.length > 0 && <details className="mx-4 mt-4 text-sm text-white">
-                <summary>Card Time History</summary>
-                <ul>{receipts.map(receipt => <li key={receipt.id} className="py-2 border-b border-[#445E77]">
-                  <div>{receipt.before_minutes} → {receipt.after_minutes} Minutes · {receipt.reason}</div>
-                  <small>{new Date(receipt.created_at).toLocaleString()} · {receipt.actor_name || 'System'}</small>
-                  {receipt.kind === 'manual' && !receipts.some(r => r.reverses_id === receipt.id) &&
-                    <button type="button" className="ml-3 underline" onClick={() => { setReverseReceipt(receipt.id); setCardReason(''); setShowAddTime(false); }}>Reverse Adjustment</button>}
-                </li>)}</ul>
-                {receipts.some(r => r.id === reverseReceipt) && <div className="py-2">
-                  <label>Reason For Reversal (Optional) <input className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2 py-1 text-white" placeholder="Optional Note" value={cardReason} maxLength={240} onChange={e => setCardReason(e.target.value)} /></label>
-                  <button type="button" className="ml-2 underline" disabled={submittingAction} onClick={requestReversal}>Reverse With Manager PIN</button>
-                </div>}
-              </details>}
+              {/* Collapsible Satin Card Time History & Inline Reversal */}
+              {receipts.length > 0 && (
+                <div className="px-4 mt-4">
+                  <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4">
+                    <button
+                      type="button"
+                      onClick={() => setShowTimeHistory((v) => !v)}
+                      aria-expanded={showTimeHistory}
+                      className="w-full flex items-center justify-between gap-2 text-left bg-transparent"
+                    >
+                      <span className="inline-flex items-center gap-2 text-sm font-bold text-[#F2F7FF]">
+                        <Clock className="w-4 h-4 text-[#F2F7FF]" />
+                        <span>Card Time History</span>
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#132A42] border border-[#445E77] text-[#F2F7FF]">
+                          {receipts.length}
+                        </span>
+                      </span>
+                      {showTimeHistory
+                        ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" />
+                        : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
+                    </button>
+
+                    {showTimeHistory && (
+                      <ul className="mt-3 space-y-2.5">
+                        {receipts.map((receipt) => {
+                          const deltaMins = (Number(receipt.after_minutes) || 0) - (Number(receipt.before_minutes) || 0);
+                          const isPositive = deltaMins >= 0;
+                          const deltaLabel = deltaMins > 0 ? `+${deltaMins}m` : `${deltaMins}m`;
+                          const isReversed = receipts.some((r) => r.reverses_id === receipt.id);
+                          const canReverse = receipt.kind === 'manual' && !isReversed;
+                          const isSelectedForReversal = reverseReceipt === receipt.id;
+                          return (
+                            <li
+                              key={receipt.id}
+                              className="rounded-xl bg-[#040D18] border border-[#445E77]/80 p-3 space-y-2"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                  <span
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold border ${
+                                      isPositive
+                                        ? 'bg-[#1054AE]/25 border-[#1054AE]/60 text-[#F2F7FF]'
+                                        : 'bg-[#EF4444]/15 border-[#EF4444]/50 text-[#EF4444]'
+                                    }`}
+                                  >
+                                    {deltaLabel}
+                                  </span>
+                                  <span className="text-sm font-semibold text-[#F2F7FF]">
+                                    {formatHoursMinutes(receipt.before_minutes)} -&gt; {formatHoursMinutes(receipt.after_minutes)}
+                                  </span>
+                                  {receipt.kind === 'reversal' && (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-[#BDD0E2]">
+                                      Reversal
+                                    </span>
+                                  )}
+                                  {isReversed && (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-[#9FB3C8]">
+                                      Reversed
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <SatinButton
+                                    variant="secondary"
+                                    size="sm"
+                                    type="button"
+                                    onClick={() => handlePrintTimeSlip(receipt)}
+                                    className="inline-flex items-center gap-1 text-xs"
+                                  >
+                                    <Printer className="w-3.5 h-3.5" /> Print Slip
+                                  </SatinButton>
+                                  {canReverse && (
+                                    <SatinButton
+                                      variant="danger"
+                                      size="sm"
+                                      type="button"
+                                      onClick={() => {
+                                        setReverseReceipt(isSelectedForReversal ? null : receipt.id);
+                                        setCardReason('');
+                                        setShowAddTime(false);
+                                      }}
+                                      className="inline-flex items-center gap-1 text-xs"
+                                    >
+                                      <RotateCcw className="w-3.5 h-3.5" /> Reverse
+                                    </SatinButton>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="space-y-0.5">
+                                <p className="text-xs text-[#F2F7FF]">
+                                  {receipt.reason || 'Card Time Adjustment'}
+                                </p>
+                                <p className="text-[11px] text-[#9FB3C8]">
+                                  {receipt.created_at ? new Date(receipt.created_at).toLocaleString() : '--'} · {receipt.actor_name || 'System'}
+                                </p>
+                              </div>
+
+                              {isSelectedForReversal && (
+                                <div className="mt-2 pt-2.5 border-t border-[#445E77]/70 space-y-2.5">
+                                  <div className="flex items-center justify-between text-xs">
+                                    <span className="font-semibold text-[#F2F7FF]">Reverse Adjustment</span>
+                                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#EF4444]">
+                                      <Lock className="w-3 h-3" /> Manager PIN Required
+                                    </span>
+                                  </div>
+                                  <label className="block text-xs text-[#BDD0E2]">
+                                    Reason For Reversal (Optional)
+                                    <input
+                                      className="block w-full mt-1 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1054AE]"
+                                      placeholder="Optional Note"
+                                      value={cardReason}
+                                      maxLength={240}
+                                      onChange={(e) => setCardReason(e.target.value)}
+                                    />
+                                  </label>
+                                  <div className="flex items-center justify-end gap-2">
+                                    <SatinButton
+                                      variant="secondary"
+                                      size="sm"
+                                      type="button"
+                                      onClick={() => { setReverseReceipt(null); setCardReason(''); }}
+                                      disabled={submittingAction}
+                                      className="text-xs"
+                                    >
+                                      Cancel
+                                    </SatinButton>
+                                    <SatinButton
+                                      variant="danger"
+                                      size="sm"
+                                      type="button"
+                                      disabled={submittingAction}
+                                      onClick={requestReversal}
+                                      className="text-xs"
+                                    >
+                                      Reverse With Manager PIN
+                                    </SatinButton>
+                                  </div>
+                                </div>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Tabs */}
               <div className="mt-4 border-b border-[#445E77] flex overflow-x-auto px-4">
@@ -1507,6 +1891,7 @@ export default function MemberProfile() {
                     <MemberPlayRewards key={m.id} venueId={venueId} memberId={m.id} />
 
                     <LoyaltyWalletPassCard
+                      key={`${m.id}-${loyaltySyncSeq}`}
                       memberId={m.id}
                       venueId={venueId}
                       memberName={memberName || 'Member'}
@@ -1923,18 +2308,29 @@ export default function MemberProfile() {
             background: toast.type === 'success' ? '#1054AE' : '#EF4444',
             color: '#fff', fontSize: 13, fontWeight: 600,
             boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-            display: 'flex', alignItems: 'center', gap: 8,
-            maxWidth: 360,
+            display: 'flex', alignItems: 'center', gap: 10,
+            maxWidth: 460,
           }}
         >
           <span>{toast.text}</span>
+          {toast.receipt && (
+            <SatinButton
+              variant="secondary"
+              size="sm"
+              type="button"
+              onClick={() => handlePrintTimeSlip(toast.receipt)}
+              className="inline-flex items-center gap-1 text-xs flex-shrink-0"
+            >
+              <Printer className="w-3.5 h-3.5" /> Print Slip
+            </SatinButton>
+          )}
           <button
             type="button"
             onClick={() => setToast(null)}
             aria-label="Dismiss Notification"
             style={{
               background: 'none', border: 'none', color: '#fff',
-              cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
+              cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 4,
             }}
           >
             <X className="w-4 h-4" />
