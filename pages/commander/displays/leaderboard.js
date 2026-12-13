@@ -21,6 +21,7 @@ import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import { getScoringLabel } from '../../../src/lib/commander/leagueConfig';
 import { prizePlaceTitle, prizeTextOf } from '../../../src/lib/commander/leaderboardPrizes';
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
@@ -366,7 +367,7 @@ export default function LeaderboardDisplay() {
                 leagueBuilt.push({
                   id: `league-${lg.id}`,
                   title: lg.name,
-                  subtitle: `${standings.length} Players · ${typeof lg.scoring_system === 'string' && !lg.scoring_system.startsWith('{') ? lg.scoring_system : 'Custom Points'} System${lg.prize_pool ? ` · $${Number(lg.prize_pool).toLocaleString()} Prize Pool` : ''}`,
+                  subtitle: `${standings.length} Players · ${getScoringLabel(lg.scoring_system)}${lg.prize_pool ? ` · $${Number(lg.prize_pool).toLocaleString()} Prize Pool` : ''}`,
                   scoreHeader: 'POINTS',
                   source: 'league',
                   prizePoolTotal: Number(lg.prize_pool || 0) || null,
