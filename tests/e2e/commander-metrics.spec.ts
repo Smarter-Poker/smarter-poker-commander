@@ -238,8 +238,16 @@ for (const width of [390, 1440]) {
     await page.goto('/commander/tournaments');
     const metric = page.locator('button.cmd-metric-card').filter({ hasText: 'Upcoming' });
     await expect(metric).toBeVisible();
-    const size = await metric.locator('.cmd-metric-value').evaluate(el => getComputedStyle(el).fontSize);
-    await expect(metric.locator('.cmd-metric-label')).toHaveCSS('font-size', size);
+    const size = await metric.locator('.cmd-metric-value').evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    const caption = metric.locator('.cmd-metric-label');
+    await expect(caption).toContainText('Today and beyond');
+    expect(size).toBeGreaterThan(await caption.evaluate(el => parseFloat(getComputedStyle(el).fontSize)));
+    await expect(metric.locator('svg')).toHaveCount(0);
+    const actionBar = page.locator('[data-page-bar]').filter({ has: page.getByRole('button', { name: 'Refresh Tournaments' }) });
+    const dimensions = await actionBar.locator('button').evaluateAll(buttons =>
+      buttons.slice(0, 4).map(button => [button.offsetWidth, button.offsetHeight]));
+    expect(dimensions).toHaveLength(4);
+    for (const pair of dimensions) expect(pair).toEqual(dimensions[0]);
     await expect(metric).not.toHaveCSS('box-shadow', 'none');
     const director = page.getByRole('button', { name: /Tournament Director.*Open Director/ });
     await expect(director).not.toHaveCSS('background-image', 'none');

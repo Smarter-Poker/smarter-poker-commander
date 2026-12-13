@@ -94,6 +94,7 @@ export function routeForPageFile(file) {
  * The id is the SatinDialog `id` prop, rendered as data-satin-dialog.
  */
 export const SATIN_DIALOG_IDS = {
+  'tournament-manager-details': 'pages/commander/tournaments/index.js',
   'confirm-action': 'src/components/commander/shared/ConfirmSheet.jsx',
   'staff-pin-verify': 'src/components/commander/shared/StaffPinModal.jsx',
   'accounting-account-map': 'src/components/commander/exports/AccountingConnections.jsx',

@@ -1,3 +1,4 @@
+import { COMPLETED_WINDOW_MS } from '../../../src/lib/commander/tournamentManager';
 import { filterBatchQuery } from '../../../src/lib/commander/testDataFilter';
 /**
  * Tournament CRUD API
@@ -71,6 +72,11 @@ async function listTournaments(req, res) {
     const { venue_id, status, from_date, to_date, sort, limit: rawLimit = '50' } = req.query;
     const limit = Math.min(parseInt(rawLimit, 10) || 50, 500);
 
+    const manager = req.query.view === 'manager';
+    if (manager && !venue_id) {
+      return res.status(400).json({ success: false, error: { code: 'VENUE_REQUIRED', message: 'Select A Venue' } });
+    }
+
     // 2026-07-25 audit fix: the player hub needs a cross-venue list - when
     // venue_id is absent, return upcoming/active tournaments across venues
     // (public fields only) instead of a 400.
@@ -111,6 +117,10 @@ async function listTournaments(req, res) {
       res.setHeader('Cache-Control', 'private, no-store');
     }
 
+    if (manager && !isVenueStaff) {
+      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Venue Staff Session Required' } });
+    }
+
     const PUBLIC_COLUMNS = `
         id, venue_id, name, description, tournament_type, variant,
         buyin_amount, buyin_fee, starting_chips, scheduled_start,
@@ -131,9 +141,25 @@ async function listTournaments(req, res) {
     let query = getSupabase()
       .from('commander_tournaments')
       .select(isVenueStaff ? `*, poker_venues (id, name, city, state)` : PUBLIC_COLUMNS)
-      .eq('venue_id', venue_id)
-      .order('scheduled_start', { ascending: !sortDescending })
-      .limit(limit);
+      .eq('venue_id', venue_id);
+
+    // Only the staff manager walks the full schedule. A stable id cursor avoids
+    // skipping tied starts and doesn't change the contract for player lists.
+    const pageSize = 100;
+    if (manager) {
+      const { after, history } = req.query;
+      if (after !== undefined && (typeof after !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(after))) {
+        return res.status(400).json({ success: false, error: { code: 'INVALID_CURSOR', message: 'Invalid Tournament Cursor' } });
+      }
+      if (after) query = query.gt('id', after);
+      if (history !== '1') {
+        const cutoff = new Date(Date.now() - COMPLETED_WINDOW_MS).toISOString();
+        query = query.or('status.not.in.(completed,cancelled),and(status.eq.completed,ended_at.gte.' + cutoff + ')');
+      }
+      query = query.order('id', { ascending: true }).limit(pageSize + 1);
+    } else {
+      query = query.order('scheduled_start', { ascending: !sortDescending }).limit(limit);
+    }
 
     if (isVenueStaff) query = filterBatchQuery(query, 'settings->>test_batch', req.query.test_data);
     if (status && typeof status === 'string') {
@@ -189,6 +215,13 @@ async function listTournaments(req, res) {
 
     if (error) throw error;
 
+    if (manager) {
+      const rows = (data || []).slice(0, pageSize);
+      return res.status(200).json({ success: true, data: {
+        tournaments: await withPrizePools(rows),
+        next_cursor: data?.length > pageSize ? rows[pageSize - 1].id : null,
+      } });
+    }
     return res.status(200).json({ success: true, data: { tournaments: await withPrizePools(data || []) } });
   } catch (error) {
     captureException(error, { action: 'list_tournaments', endpoint: '/api/commander/tournaments' });

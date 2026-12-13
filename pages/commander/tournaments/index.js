@@ -10,8 +10,7 @@ import styles from '../../../styles/TournamentManager.module.css';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
-  Plus, Trophy, Clock, Users, DollarSign, Calendar, Play, ChevronRight,
-  Filter, Loader2, RefreshCw, Sliders, Copy, X, Search, Bookmark, Layers, Sparkles
+  Plus, LayoutGrid, MoreHorizontal, ChevronDown, Loader2, RefreshCw, SlidersHorizontal, Copy, X, Search
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import CreateTournamentModal from '../../../src/components/commander/modals/CreateTournamentModal';
@@ -23,10 +22,10 @@ import { getStaffSession } from '../../../src/lib/commander/clientAuth';
 import TestDataFilter from '../../../src/components/commander/shared/TestDataFilter';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
-import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../../src/components/commander/shared/Satin';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, apiFailed, readJson } from '../../../src/lib/commander/apiShape';
-import { businessDateKey } from '../../../src/lib/commander/businessDate';
+import { ACTIVE_STATUSES, UPCOMING_STATUSES, tournamentGroups, filterSchedule } from '../../../src/lib/commander/tournamentManager';
 import { useBusinessDate } from '../../../src/hooks/useVenueTimeZone';
 import dynamic from 'next/dynamic';
 import { isTournamentDirector } from '../../../src/lib/commander/tournamentRoles';
@@ -39,32 +38,97 @@ import { isBountyFormat } from '../../../src/lib/commander/tournamentFormat';
 const UnfinishedEventsBanner = dynamic(() => import('../../../src/components/commander/tournaments/UnfinishedEventsBanner'), { ssr: false });
 const CopyDayModal = dynamic(() => import('../../../src/components/commander/tournaments/CopyDayModal'), { ssr: false });
 
-/* ─── Status Config ─────────────────────────────────────────── */
-const STATUS_CONFIG = {
-  scheduled: { color: '#BDD0E2', bg: 'rgba(159,179,200,0.14)', label: 'Scheduled' },
-  registration: { color: '#F2F7FF', bg: 'rgba(16, 84, 174,0.12)', label: 'Registration' },
-  registering: { color: '#F2F7FF', bg: 'rgba(16, 84, 174,0.12)', label: 'Registration' },
-  running: { color: '#F2F7FF', bg: 'rgba(16, 84, 174,0.12)', label: 'Running' },
-  paused: { color: '#F2F7FF', bg: 'rgba(16, 84, 174,0.12)', label: 'Paused' },
-  break: { color: '#F2F7FF', bg: 'rgba(16, 84, 174,0.12)', label: 'On Break' },
-  hand_for_hand: { color: '#EF4444', bg: 'rgba(239,68,68,0.14)', label: 'Hand-For-Hand' },
-  final_table: { color: '#F2F7FF', bg: 'rgba(16, 84, 174,0.12)', label: 'Final Table' },
-  completed: { color: '#BDD0E2', bg: 'rgba(159,179,200,0.10)', label: 'Completed' },
-  cancelled: { color: '#EF4444', bg: 'rgba(239,68,68,0.10)', label: 'Cancelled' }
+const STATUS = {
+  scheduled: 'Scheduled', registration: 'Registration open', registering: 'Registration open',
+  running: 'Running', paused: 'Paused', break: 'On break', hand_for_hand: 'Hand for hand',
+  final_table: 'Final table', completed: 'Completed', cancelled: 'Cancelled',
 };
 
-const ACTIVE_STATUSES = ['running', 'paused', 'break', 'hand_for_hand', 'final_table'];
-const UPCOMING_STATUSES = ['scheduled', 'registration', 'registering'];
-const COMPLETED_STATUSES = ['completed'];
+const VIEWS = {
+  today: 'Later today', active: 'Active', future: 'Future events', upcoming: 'All upcoming',
+  completed: 'Completed (last 30 days)', current_future: 'Current & future',
+  waiting: 'Awaiting start', cancelled: 'Cancelled', all: 'All tournaments',
+};
 
-const FILTER_OPTIONS = [
-  { value: 'current_future', label: 'Current & Future' },
-  { value: 'all', label: 'All' },
-  { value: 'upcoming', label: 'Upcoming' },
-  { value: 'active', label: 'Active' },
-  { value: 'completed', label: 'Completed' },
-  { value: 'cancelled', label: 'Cancelled' },
+const METRICS = [
+  ['active', 'Active', 'In progress'],
+  ['upcoming', 'Upcoming', 'Today and beyond'],
+  ['completed', 'Completed', 'Last 30 days'],
 ];
+const CATEGORIES = [
+  ['active', 'Active', 'In progress', 'commander-chip-counts'],
+  ['today', 'Upcoming', 'Later today', 'tournament-calendar'],
+  ['future', 'Future Events', 'Tomorrow onward', 'commander-tables'],
+];
+
+const scene = art => (process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '') + '/images/smarterdesign/headers/' + art + '-scene.webp';
+const ITEMS_PER_PAGE = 25;
+
+function zoneLabel(zone) {
+  return new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'shortGeneric' })
+    .formatToParts(new Date()).find(part => part.type === 'timeZoneName')?.value || zone;
+}
+
+function poolText(t) {
+  const prize = t.prize_pool != null ? Number(t.prize_pool) : NaN;
+  return Number.isFinite(prize) ? '$' + prize.toLocaleString('en-US', { maximumFractionDigits: 2 }) : 'Unavailable';
+}
+
+function stackText(chips) {
+  if (chips == null) return 'Unavailable';
+  return chips >= 1000 && chips % 1000 === 0 ? chips / 1000 + 'K' : Number(chips).toLocaleString('en-US');
+}
+
+function flight(t) {
+  return t.flight_label || (t.is_multi_day ? 'Day ' + (t.current_day || 1) + ' / ' + (t.total_days || 2) : '');
+}
+
+function EventDetails({ t, start, date, venueTz, canDirect, onOpen, onReady, onSchedule, onClone, onSave, saving, onClose }) {
+  const [more, setMore] = useState(false);
+  const live = ACTIVE_STATUSES.includes(t.status);
+  const upcoming = UPCOMING_STATUSES.includes(t.status);
+  const status = STATUS[t.status] || t.status;
+  const { isBba, startingBB } = getStructureBadges(t);
+  const format = t.tournament_type === 'pko' ? 'PKO' : t.tournament_type?.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+  const facts = [
+    ['Buy-in + fee', formatBuyinSummary(t) || 'Unavailable'],
+    ['Entries', String(t.current_entries ?? 0) + (t.max_entries > 0 ? ' / ' + t.max_entries : '')],
+    ['Prize pool', poolText(t)],
+    ['Starting stack', stackText(t.starting_chips)],
+  ];
+  if (t.bounty_amount > 0 && isBountyFormat(t.tournament_type)) facts.push(['Bounty', '$' + t.bounty_amount]);
+  if (live) facts.push(['Clock', levelLabel(t)], ['Remaining', t.players_remaining ?? t.current_entries ?? 'Unavailable']);
+
+  return (
+    <>
+      <div className={styles.hero}>
+        <img src={scene('commander-td-control')} alt="" />
+        {onClose && <SatinButton className={styles.close} aria-label="Close details" onClick={onClose}><X size={18} /></SatinButton>}
+        <time dateTime={t.scheduled_start || undefined}>{date && date + ' · '}{start}</time>
+        <h3>{t.name}</h3>
+        <p>{[flight(t), format, startingBB && startingBB + ' BB', isBba && 'BBA'].filter(Boolean).join('  ·  ')}</p>
+      </div>
+      <div className={styles.body}>
+        <div className={styles.statusRow}>
+          <span className={styles.badge} data-live={live || status === 'Registration open'}>{status === 'Registration open' ? 'Reg. open' : status}</span>
+          <SatinButton size="sm" aria-label="More tournament actions" aria-expanded={more} onClick={() => setMore(!more)}>
+            <MoreHorizontal size={17} />
+          </SatinButton>
+        </div>
+        {more && <div className={styles.more}>
+          <p>{tournamentStartLabel(t.scheduled_start, venueTz)}</p>
+          {canDirect && upcoming && Date.parse(t.scheduled_start) > Date.now() &&
+            <SatinButton onClick={onSchedule}>Edit Schedule</SatinButton>}
+          <SatinButton onClick={onClone}>Clone Tournament</SatinButton>
+          <SatinButton disabled={saving} onClick={onSave}>Save As Venue Template</SatinButton>
+        </div>}
+        <dl>{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+        <SatinButton variant="primary" aria-label={'Open ' + t.name + ' In Director'} onClick={onOpen}>Open in Director</SatinButton>
+        {canDirect && (live || upcoming) && <SatinButton aria-label="Event Readiness" onClick={onReady}>Event readiness</SatinButton>}
+      </div>
+    </>
+  );
+}
 
 const FORMAT_FILTERS = [
   { value: 'all', label: 'All Formats' },
@@ -72,6 +136,8 @@ const FORMAT_FILTERS = [
   { value: 'rebuy', label: 'Rebuy' },
   { value: 'bounty', label: 'Bounty' },
   { value: 'pko', label: 'PKO' },
+  { value: 'mystery_bounty', label: 'Mystery Bounty' },
+  { value: 'hyper', label: 'Hyper' },
   { value: 'turbo', label: 'Turbo' },
   { value: 'deepstack', label: 'Deepstack' },
   { value: 'satellite', label: 'Satellite' },
@@ -92,22 +158,25 @@ function extractError(json, fallback) {
   return fallback;
 }
 
+const businessYear = (date, timeZone) => date.toLocaleDateString('en-US', { year: 'numeric', timeZone });
+
 function formatDate(dateStr, timeZone) {
   if (!dateStr) return '';
   const d = new Date(dateStr);
   if (Number.isNaN(d.getTime())) return '';
-  const opts = { weekday: 'short', month: 'short', day: 'numeric' };
+  const opts = { ...(timeZone && businessYear(d, timeZone) !== businessYear(new Date(), timeZone) ? { year: 'numeric' } : {}), weekday: 'short', month: 'short', day: 'numeric' };
   if (timeZone) opts.timeZone = timeZone;
   return d.toLocaleDateString('en-US', opts);
 }
 
 function formatBuyinSummary(t) {
-  const buyin = Number(t?.buyin_amount);
+  if (t?.buyin_amount == null) return '';
+  const buyin = Number(t.buyin_amount);
   const fee = Number(t?.buyin_fee) || 0;
   if (!Number.isFinite(buyin)) return '';
   if (buyin === 0 && fee === 0) return 'Freeroll';
   if (buyin === 0 && fee > 0) return `Freeroll +$${fee}`;
-  return fee > 0 ? `$${buyin}+$${fee}` : `$${buyin}`;
+  return fee > 0 ? `$${buyin} + $${fee}` : `$${buyin}`;
 }
 
 function parseBlindStructure(raw) {
@@ -160,13 +229,18 @@ export default function CommanderTournamentsPage() {
   const [venueId, setVenueId] = useState(null);
   const [venue, setVenue] = useState(null);
   const [tournaments, setTournaments] = useState([]);
-  // Set after mount so the server and first client render agree.
-  const [bannerNow, setBannerNow] = useState(0);
-  useEffect(() => { setBannerNow(Date.now()); }, [tournaments]);
+  // Only rendered after the signed staff session loads.
+  const [now, setNow] = useState(Date.now);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [filter, setFilter] = useState('current_future');
+  const [filter, setFilter] = useState(null);
+  const [selectedId, setSelectedId] = useState(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [localTime, setLocalTime] = useState(false);
+  const [compact, setCompact] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const includeHistory = filter === 'cancelled' || filter === 'all';
   const [testData, setTestData] = useState('all');
   const tournamentRequest = useRef(0);
   const [formatFilter, setFormatFilter] = useState('all');
@@ -208,22 +282,26 @@ export default function CommanderTournamentsPage() {
       view = JSON.parse(sessionStorage.getItem('commander_tournament_list_' + window.history.state?.key));
     } catch { /* Storage may be disabled. */ }
     if (view) {
-      setFilter(view.filter);
+      setFilter(Object.hasOwn(VIEWS, view.filter) ? view.filter : null);
+      setFiltersOpen(Boolean(view.filtersOpen));
+      setSelectedId(view.selectedId || null);
+      setLocalTime(Boolean(view.localTime));
+      setDetailsOpen(Boolean(view.detailsOpen));
       setReadinessId(view.readinessId || null);
       setTestData(['hide', 'only'].includes(view.testData) ? view.testData : 'all');
-      setFormatFilter(view.formatFilter);
-      setSearchQuery(view.searchQuery);
-      setPage(view.page);
+      setFormatFilter(view.formatFilter || 'all');
+      setSearchQuery(typeof view.searchQuery === 'string' ? view.searchQuery : '');
+      setPage(Number.isInteger(view.page) ? view.page : 1);
     }
     setListRestored(true);
   }, []);
   useEffect(() => {
     if (listRestored && router.pathname === '/commander/tournaments') {
       try {
-        sessionStorage.setItem('commander_tournament_list_' + window.history.state?.key, JSON.stringify({ filter, testData, formatFilter, searchQuery, page, readinessId }));
+        sessionStorage.setItem('commander_tournament_list_' + window.history.state?.key, JSON.stringify({ filter, testData, formatFilter, searchQuery, page, readinessId, selectedId, filtersOpen, localTime, detailsOpen }));
       } catch { /* The list remains usable with storage disabled. */ }
     }
-  }, [listRestored, router.pathname, filter, testData, formatFilter, searchQuery, page, readinessId]);
+  }, [listRestored, router.pathname, filter, testData, formatFilter, searchQuery, page, readinessId, selectedId, filtersOpen, localTime, detailsOpen]);
 
   /* ─── Init staff session ─── */
   useEffect(() => {
@@ -246,17 +324,29 @@ export default function CommanderTournamentsPage() {
     const request = ++tournamentRequest.current;
     if (showRefreshing) setRefreshing(true);
     try {
-      const params = new URLSearchParams({ venue_id: String(venueId), limit: '250', sort: 'desc' });
+      const params = new URLSearchParams({ venue_id: String(venueId), view: 'manager' });
+      if (includeHistory) params.set('history', '1');
       if (testData !== 'all') params.set('test_data', testData);
-      const res = await commanderFetch(`/api/commander/tournaments?${params}`, signal ? { signal } : {});
-      const json = await readJson(res);
-      if (signal?.aborted || request !== tournamentRequest.current) return;
-      if (apiFailed(res, json)) {
-        setLoadError(extractError(json, 'Could Not Load Tournaments'));
-        return;
+      const rows = [];
+      for (;;) {
+        const res = await commanderFetch('/api/commander/tournaments?' + params, signal ? { signal } : {});
+        const json = await readJson(res);
+        if (signal?.aborted || request !== tournamentRequest.current) return;
+        const data = apiData(json);
+        if (apiFailed(res, json) || !Array.isArray(data.tournaments)) {
+          setLoadError(extractError(json, 'Could Not Load Tournaments'));
+          return;
+        }
+        rows.push(...data.tournaments.filter(t => t?.id));
+        if (!data.next_cursor) break;
+        if (typeof data.next_cursor !== 'string' || data.next_cursor <= (params.get('after') || '')) {
+          throw new Error('Invalid tournament cursor');
+        }
+        params.set('after', data.next_cursor);
       }
       setLoadError(null);
-      setTournaments(asArray(apiData(json).tournaments));
+      setTournaments(rows);
+      setNow(Date.now());
     } catch (err) {
       if (err?.name === 'AbortError' || request !== tournamentRequest.current) return;
       console.warn('Fetch tournaments:', err);
@@ -267,11 +357,12 @@ export default function CommanderTournamentsPage() {
         setRefreshing(false);
       }
     }
-  }, [venueId, testData]);
+  }, [venueId, testData, includeHistory]);
 
   useEffect(() => {
     if (!venueId) return;
     const c = new AbortController();
+    setLoading(true);
     fetchTournaments(false, c.signal);
     return () => c.abort();
   }, [venueId, fetchTournaments]);
@@ -279,61 +370,65 @@ export default function CommanderTournamentsPage() {
   /* ─── Real-time sync (never pass entity string as signal/boolean!) ─── */
   useCommanderSync(venueId, () => { fetchTournaments(false); }, { entities: ['tournaments'] });
 
-  /* ─── Computed groups ─── */
-  const activeTournaments = useMemo(
-    () => tournaments.filter(t => ACTIVE_STATUSES.includes(t.status)),
-    [tournaments]
+  const { lists, initial, nextChange } = useMemo(
+    () => tournamentGroups(tournaments, now, venueTz || 'UTC'), [tournaments, now, venueTz]
   );
-  const upcomingTournaments = useMemo(
-    () => tournaments
-      .filter(t => UPCOMING_STATUSES.includes(t.status))
-      .sort((a, b) => new Date(a.scheduled_start || 0) - new Date(b.scheduled_start || 0)),
-    [tournaments]
-  );
-  const completedTournaments = useMemo(
-    () => tournaments.filter(t => COMPLETED_STATUSES.includes(t.status)),
-    [tournaments]
-  );
-  const cancelledTournaments = useMemo(
-    () => tournaments.filter(t => t.status === 'cancelled'),
-    [tournaments]
-  );
-
-  const ITEMS_PER_PAGE = 25;
-  const filteredTournaments = useMemo(() => {
-    let list;
-    switch (filter) {
-      case 'active': list = activeTournaments; break;
-      case 'upcoming': list = upcomingTournaments; break;
-      case 'completed': list = tournaments.filter(t => t.status === 'completed'); break;
-      case 'cancelled': list = cancelledTournaments; break;
-      case 'current_future': list = [...activeTournaments, ...upcomingTournaments]; break;
-      case 'all':
-      default: list = tournaments; break;
-    }
-    if (formatFilter !== 'all') {
-      list = list.filter(t => String(t.tournament_type || '').toLowerCase() === formatFilter);
-    }
-    const q = searchQuery.trim().toLowerCase();
-    if (q) {
-      list = list.filter(t =>
-        String(t.name || '').toLowerCase().includes(q)
-        || String(t.flight_label || '').toLowerCase().includes(q)
-        || String(t.tournament_type || '').toLowerCase().includes(q)
-      );
-    }
-    return list;
-  }, [tournaments, activeTournaments, upcomingTournaments, cancelledTournaments, filter, formatFilter, searchQuery]);
-
-  const totalPages = Math.ceil(filteredTournaments.length / ITEMS_PER_PAGE);
-  const paginated = useMemo(
-    () => filteredTournaments.slice((page - 1) * ITEMS_PER_PAGE, page * ITEMS_PER_PAGE),
-    [filteredTournaments, page]
-  );
+  // Reclassify locally at the next start, venue midnight or rolling expiry.
+  useEffect(() => {
+    const advance = () => setNow(Date.now());
+    const timer = setTimeout(advance, Math.max(1, nextChange - Date.now()));
+    document.addEventListener('visibilitychange', advance);
+    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', advance); };
+  }, [nextChange]);
 
   useEffect(() => {
-    if (page > totalPages && totalPages > 0) setPage(totalPages);
-  }, [totalPages, page]);
+    const media = window.matchMedia('(max-width: 720px)');
+    const resize = () => { setCompact(media.matches); setDetailsOpen(false); };
+    setCompact(media.matches);
+    media.addEventListener('change', resize);
+    return () => media.removeEventListener('change', resize);
+  }, []);
+
+  const view = filter || initial;
+  const results = useMemo(() => filterSchedule(lists[view], formatFilter, searchQuery), [lists, view, formatFilter, searchQuery]);
+  const totalPages = Math.ceil(results.length / ITEMS_PER_PAGE);
+  const currentPage = Math.max(1, Math.min(page, totalPages));
+  const paginated = results.slice((currentPage - 1) * ITEMS_PER_PAGE, currentPage * ITEMS_PER_PAGE);
+  useEffect(() => {
+    if (!loading && !loadError && page !== currentPage) setPage(currentPage);
+  }, [currentPage, page, loading, loadError]);
+  const selected = paginated.find(t => t.id === selectedId) || paginated[0];
+  const choose = (key) => {
+    setFilter(key);
+    setPage(1);
+    setSelectedId(null);
+    setDetailsOpen(false);
+  };
+  const reset = () => {
+    setFormatFilter('all');
+    setSearchQuery('');
+    setTestData('all');
+    choose(null);
+  };
+  const activeFilters = Number(formatFilter !== 'all') + Number(testData !== 'all');
+  const zone = localTime ? Intl.DateTimeFormat().resolvedOptions().timeZone : venueTz || 'UTC';
+  const timeFormat = useMemo(() => new Intl.DateTimeFormat('en-US', {
+    timeZone: zone, hour: 'numeric', minute: '2-digit',
+  }), [zone]);
+  const timeOf = t => Number.isFinite(Date.parse(t.scheduled_start)) ? timeFormat.format(new Date(t.scheduled_start)) : 'TBD';
+  const showDate = view !== 'today' || localTime;
+  const dateOf = t => showDate ? formatDate(t.scheduled_start, zone) : '';
+
+  const details = selected && (
+    <EventDetails key={selected.id} t={selected} start={timeOf(selected)} date={dateOf(selected)} venueTz={venueTz}
+      canDirect={isTournamentDirector(staff)} saving={Boolean(savingTplId)}
+      onClose={compact ? () => setDetailsOpen(false) : null}
+      onReady={() => { setDetailsOpen(false); setReadinessId(selected.id); }}
+      onOpen={() => router.push('/commander/td/' + selected.id)}
+      onSchedule={() => { setDetailsOpen(false); setEditSchedule(selected); }}
+      onClone={() => { setDetailsOpen(false); openCloneModal(selected); }}
+      onSave={() => { setDetailsOpen(false); saveAsTemplate(selected); }} />
+  );
 
   /* ─── Clone handlers ─── */
   const openCloneModal = (t) => {
@@ -429,366 +524,119 @@ export default function CommanderTournamentsPage() {
   return (
     <CommanderLayout title={`Tournaments | ${venue?.name || 'Commander'}`} backHref="/commander/dashboard?card=tournaments">
       <SEOHead title="Commander - Tournaments" description="Club Commander Tournament Management" noindex={true} />
-      <div style={S.page}>
-
-        {/* ── Top Action Bar ── */}
-        <div data-page-bar="" style={{ background: '#0A1829', borderBottom: '1px solid #2A4560', padding: '6px 16px', gap: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-          <p role="status" style={{ fontSize: 13, fontWeight: 600, color: '#BDD0E2', margin: 0, minWidth: 0 }}>{venue?.name || 'Club Commander'}</p>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <SatinButton variant="secondary"
-              onClick={() => fetchTournaments(true)}
-              disabled={refreshing}
-              style={{ padding: 0, minHeight: 44, minWidth: 44, width: 44, height: 44, color: '#BDD0E2' }}
-              title="Refresh"
-              aria-label="Refresh Tournaments"
-            >
-              <RefreshCw size={16} style={{ animation: refreshing ? 'spin 1s linear infinite' : 'none' }} />
-            </SatinButton>
-            <SatinButton variant="secondary"
-              onClick={() => router.push('/commander/tournament-settings')}
-              style={{ padding: '8px 14px', color: '#F2F7FF', fontSize: 13, fontWeight: 700, gap: 6 }}
-            >
-              <Sparkles size={15} /> From Template
-            </SatinButton>
-            <SatinButton variant="secondary"
-              onClick={() => setCopyDayOpen(true)}
-              style={{ padding: '8px 14px', color: '#F2F7FF', fontSize: 13, fontWeight: 700, gap: 6 }}
-            >
-              <Calendar size={15} /> Copy A Day
-            </SatinButton>
-            <SatinButton variant="primary"
-              onClick={() => setShowCreate(true)}
-              style={{ padding: '8px 18px', color: '#fff', fontSize: 13, fontWeight: 700, gap: 6 }}
-            >
-              <Plus size={15} /> Create
-            </SatinButton>
-            <PageHelp
-              title="Tournaments"
-              summary="Every Tournament At Your Venue: Live, Upcoming And Finished. Create Builds A New One, From Template Launches Saved Venue Structures With Multi-Flight Linking, And Tapping A Tournament Opens Its Director Console."
-            />
-          </div>
-        </div>
-
-        <div style={{ maxWidth: 860, margin: '0 auto', padding: '20px 16px', display: 'flex', flexDirection: 'column', gap: 16 }}>
-
-          {loadError && (
-            <LoadError message={loadError} onRetry={() => fetchTournaments(true)} />
-          )}
-
-          {/* ── Tournament Director Shortcut ── */}
-          <button
-            onClick={() => router.push('/commander/tournament-controls')}
-            className={`cmd-panel ${styles.director}`}
-          >
+      <div className={styles.manager}>
+        <PageHelp title="Tournaments"
+          summary="Choose Active, Upcoming for later today, or Future Events. Select a tournament to see details and open Director. Use Filters for formats, test data and history. The Upcoming total includes every future start." />
+        <div data-page-bar="" className={styles.actions}>
+          <SatinButton onClick={() => fetchTournaments(true)} disabled={refreshing} aria-label="Refresh Tournaments">
+            <RefreshCw size={17} style={{ animation: refreshing ? 'spin 1s linear infinite' : 'none' }} /> Refresh
+          </SatinButton>
+          <SatinButton onClick={() => router.push('/commander/tournament-settings')}><LayoutGrid size={17} /> From Template</SatinButton>
+          <SatinButton onClick={() => setCopyDayOpen(true)}><Copy size={16} /> Copy a Day</SatinButton>
+          <SatinButton variant="primary" onClick={() => setShowCreate(true)}><Plus size={19} /> Create</SatinButton>
+          <SatinButton onClick={() => router.push('/commander/tournament-controls')}
+            aria-label="Tournament Director, Open Director" className={styles.director}>
             <PokerToolArtwork feature={{ art: 'tournament-controls', href: '/commander/tournament-controls' }} className={styles.directorArt} />
-            <span className={styles.directorCopy}>
-              <strong>Tournament Director</strong>
-              <span>Clock · Structure · Payouts · Players · Tables</span>
-            </span>
-            <span className={styles.openDirector}><Sliders size={14} /> Open Director</span>
-          </button>
-
-          <UnfinishedEventsBanner tournaments={tournaments} nowMs={bannerNow} onOpen={(id) => router.push(`/commander/td/${id}`)} />
-
-          {/* ── Stats Row (Always reflects full venue counts) ── */}
-          <div className={styles.metrics}>
-            {[
-              { label: 'Active', count: activeTournaments.length, color: '#F2F7FF', icon: Play, filterKey: 'active' },
-              { label: 'Upcoming', count: upcomingTournaments.length, color: '#F2F7FF', icon: Calendar, filterKey: 'upcoming' },
-              { label: 'Completed', count: completedTournaments.length, color: '#F2F7FF', icon: Trophy, filterKey: 'completed' },
-            ].map(({ label, count, color, icon: Icon, filterKey }) => (
-              <CommanderMetricCard
-                as="button" type="button" key={filterKey}
-                className={styles.metric} label={label} value={count}
-                aria-pressed={filter === filterKey}
-                header={<Icon size={20} color={filter === filterKey ? '#F2F7FF' : color} aria-hidden="true" />}
-                onClick={() => { setFilter(filter === filterKey ? 'current_future' : filterKey); setPage(1); }}
-              />
-            ))}
-          </div>
-
-          {/* ── Search & Filter Controls ── */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ position: 'relative' }}>
-              <Search size={16} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#93A9C0' }} />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={e => { setSearchQuery(e.target.value); setPage(1); }}
-                placeholder="Search Tournaments By Name, Flight, Or Format..."
-                style={{ ...S.input, paddingLeft: 38, paddingRight: searchQuery ? 36 : 14 }}
-              />
-              {searchQuery && (
-                <button
-                  onClick={() => { setSearchQuery(''); setPage(1); }}
-                  aria-label="Clear Search"
-                  style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#93A9C0', cursor: 'pointer', padding: 4 }}
-                >
-                  <X size={15} />
-                </button>
-              )}
-            </div>
-
-            <TestDataFilter value={testData} onChange={value => { setLoading(true); setTournaments([]); setTestData(value); setPage(1); }} />
-            {/* Status Filter Pills */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, overflowX: 'auto', paddingBottom: 2 }}>
-              <Filter size={14} style={{ color: '#93A9C0', flexShrink: 0 }} />
-              {FILTER_OPTIONS.map(opt => (
-                <SatinChip
-                  key={opt.value}
-                  selected={filter === opt.value}
-                  onClick={() => { setFilter(opt.value); setPage(1); }}
-                  style={{
-                    padding: '6px 14px',
-                    fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', flexShrink: 0,
-                    color: filter === opt.value ? '#fff' : '#BDD0E2',
-                  }}
-                >
-                  {opt.label}
-                </SatinChip>
-              ))}
-            </div>
-
-            {/* Format Filter Chips */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, overflowX: 'auto', paddingBottom: 2 }}>
-              {FORMAT_FILTERS.map(opt => (
-                <SatinButton
-                  key={opt.value}
-                  size="sm"
-                  pressed={formatFilter === opt.value}
-                  onClick={() => { setFormatFilter(opt.value); setPage(1); }}
-                  style={{
-                    padding: '5px 12px',
-                    fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', flexShrink: 0,
-                    color: formatFilter === opt.value ? '#fff' : '#9FB3C8',
-                  }}
-                >
-                  {opt.label}
-                </SatinButton>
-              ))}
-            </div>
-          </div>
-
-          {/* ── Tournament List ── */}
-          {!loadError && filteredTournaments.length === 0 ? (
-            <div style={{ ...S.panel, padding: '48px 24px', textAlign: 'center' }}>
-              <Trophy size={48} style={{ color: '#2A4560', margin: '0 auto 16px', display: 'block' }} />
-              <h2 style={{ fontSize: 17, fontWeight: 700, color: '#F2F7FF', margin: '0 0 8px' }}>
-                {searchQuery.trim() || formatFilter !== 'all'
-                  ? 'No Matching Tournaments'
-                  : tournaments.length === 0
-                    ? 'No Tournaments Yet'
-                    : filter === 'current_future' ? 'No Active Or Upcoming Tournaments'
-                    : `No ${filter.charAt(0).toUpperCase() + filter.slice(1)} Tournaments`}
-              </h2>
-              <p style={{ fontSize: 13, color: '#9FB3C8', margin: '0 0 20px' }}>
-                {searchQuery.trim() || formatFilter !== 'all'
-                  ? 'Try Clearing Your Search Or Format Filter'
-                  : tournaments.length === 0
-                    ? 'Create Your First Tournament To Get Started'
-                    : 'Try A Different Filter Or Create A New Tournament'}
-              </p>
-              <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
-                {(searchQuery.trim() || formatFilter !== 'all') && (
-                  <SatinButton variant="secondary"
-                    onClick={() => { setSearchQuery(''); setFormatFilter('all'); setFilter('all'); setPage(1); }}
-                    style={{ padding: '10px 20px', color: '#F2F7FF', fontSize: 14, fontWeight: 700 }}
-                  >
-                    Clear Filters
-                  </SatinButton>
-                )}
-                {filter === 'current_future' && !searchQuery.trim() && formatFilter === 'all' && completedTournaments.length > 0 && (
-                  <SatinButton variant="secondary" onClick={() => { setFilter('completed'); setPage(1); }}
-                    style={{ padding: '10px 20px', color: '#F2F7FF' }}>
-                    View Completed
-                  </SatinButton>
-                )}
-                <SatinButton variant="primary"
-                  onClick={() => setShowCreate(true)}
-                  style={{ padding: '10px 24px', color: '#fff', fontSize: 14, fontWeight: 700, gap: 6 }}
-                >
-                  <Plus size={15} /> Create Tournament
-                </SatinButton>
-              </div>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {paginated.map(t => {
-                const st = STATUS_CONFIG[t.status] || STATUS_CONFIG.scheduled;
-                const isActive = ACTIVE_STATUSES.includes(t.status);
-                const prize = t.prize_pool != null ? Number(t.prize_pool) : (t.actual_prizepool || (t.current_entries || 0) * (Number(t.buyin_amount) || 0));
-                const tDateKey = t.scheduled_start && venueTz ? businessDateKey(t.scheduled_start, venueTz) : null;
-                const isTodayEvt = Boolean(tDateKey && businessToday && tDateKey === businessToday);
-                const remainingCount = t.players_remaining ?? t.current_entries ?? 0;
-                const { isBba, startingBB } = getStructureBadges(t);
-
-                // The card is a pointer shortcut to the Director, not a button:
-                // it holds its own keys (Save As Template, Open In Director,
-                // Clone, Event Readiness), and a button may not contain
-                // buttons (axe nested-interactive, 2026-12-11). Keyboard and
-                // screen reader users open the Director with its own key.
-                return (
-                  <div
-                    key={t.id}
-                    data-tournament-card=""
-                    onClick={() => router.push(`/commander/td/${t.id}`)}
-                    style={{
-                      ...S.panel,
-                      width: '100%', padding: '16px 18px', textAlign: 'left', cursor: 'pointer',
-                      borderLeft: isActive ? '3px solid #1054AE' : '1px solid #2A4560'
-                    }}
-                    onMouseEnter={e => { e.currentTarget.style.borderColor = '#1054AE'; }}
-                    onMouseLeave={e => { e.currentTarget.style.borderColor = isActive ? '#1054AE' : '#2A4560'; }}
-                  >
-                    {/* Header row */}
-                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 12, gap: 8 }}>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: 15, fontWeight: 700, color: '#F2F7FF', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {t.name || 'Tournament'}
-                          </span>
-                          <span style={{ flexShrink: 0, padding: '2px 8px', borderRadius: 6, fontSize: 12, fontWeight: 700, letterSpacing: 0.4, background: st.bg, color: st.color }}>
-                            {st.label}
-                          </span>
-                          {isBba && (
-                            <span style={{ flexShrink: 0, padding: '2px 7px', borderRadius: 6, fontSize: 11, fontWeight: 800, letterSpacing: 0.4, background: 'rgba(16, 84, 174,0.14)', border: '1px solid rgba(16, 84, 174,0.35)', color: '#F2F7FF' }}>
-                              BBA
-                            </span>
-                          )}
-                          {startingBB > 0 && (
-                            <span style={{ flexShrink: 0, padding: '2px 7px', borderRadius: 6, fontSize: 11, fontWeight: 700, background: 'rgba(16, 84, 174,0.12)', border: '1px solid rgba(16, 84, 174,0.3)', color: '#F2F7FF' }}>
-                              {startingBB} BB
-                            </span>
-                          )}
-                          {(t.is_multi_day || t.flight_label) && (
-                            <span style={{ flexShrink: 0, padding: '2px 8px', borderRadius: 6, fontSize: 12, fontWeight: 700, background: 'rgba(16, 84, 174,0.12)', color: '#F2F7FF', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                              <Layers size={12} /> {t.flight_label || `Day ${t.current_day || 1}/${t.total_days || 2}`}
-                            </span>
-                          )}
-                        </div>
-                        <p style={{ fontSize: 12, color: '#9FB3C8', margin: 0 }}>
-                          {t.tournament_type ? t.tournament_type.charAt(0).toUpperCase() + t.tournament_type.slice(1) : 'NLH'}
-                          {formatBuyinSummary(t) ? ` · ${formatBuyinSummary(t)}` : ''}
-                          {t.bounty_amount > 0 && isBountyFormat(t.tournament_type) ? ` · $${t.bounty_amount} Bounty` : ''}
-                        </p>
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                        <span
-                          role="button"
-                          tabIndex={0}
-                          title="Save As Venue Template"
-                          aria-label="Save As Venue Template"
-                          onClick={e => { e.stopPropagation(); saveAsTemplate(t); }}
-                          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); saveAsTemplate(t); } }}
-                          style={{
-                            width: 34, height: 34, borderRadius: 9, background: '#132A42',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            cursor: 'pointer', flexShrink: 0
-                          }}
-                        >
-                          {savingTplId === t.id
-                            ? <Loader2 size={14} style={{ color: '#F2F7FF', animation: 'spin 1s linear infinite' }} />
-                            : <Bookmark size={14} style={{ color: '#F2F7FF' }} />}
-                        </span>
-                        <span
-                          role="button"
-                          tabIndex={0}
-                          title="Tournament Director"
-                          aria-label={`Open ${t.name || 'Tournament'} In Director`}
-                          onClick={e => { e.stopPropagation(); router.push(`/commander/td/${t.id}`); }}
-                          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); router.push(`/commander/td/${t.id}`); } }}
-                          style={{
-                            padding: '0 8px', minHeight: 36, gap: 4, borderRadius: 9, background: 'rgba(16, 84, 174,0.14)',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            cursor: 'pointer', flexShrink: 0
-                          }}
-                        >
-                          <Sliders size={15} style={{ color: '#F2F7FF' }} /> Open In Director
-                        </span>
-                        <span
-                          role="button"
-                          tabIndex={0}
-                          title="Clone Tournament"
-                          aria-label="Clone Tournament"
-                          onClick={e => { e.stopPropagation(); openCloneModal(t); }}
-                          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openCloneModal(t); } }}
-                          style={{
-                            width: 34, height: 34, borderRadius: 9, background: '#2A4560',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            cursor: 'pointer', flexShrink: 0
-                          }}
-                        >
-                          <Copy size={15} style={{ color: '#BDD0E2' }} />
-                        </span>
-                        <ChevronRight size={18} style={{ color: '#7F97B0', flexShrink: 0 }} />
-                      </div>
-                    </div>
-
-                    {/* Stats grid */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 8 }}>
-                      {[
-                        { icon: Calendar, label: isTodayEvt ? 'Today' : formatDate(t.scheduled_start, venueTz), sub: tournamentStartLabel(t.scheduled_start, venueTz), color: '#BDD0E2' },
-                        { icon: Users, label: `${t.current_entries || 0}${t.max_entries ? `/${t.max_entries}` : ''}`, sub: 'Entries', color: '#F2F7FF' },
-                        { icon: DollarSign, label: `$${(prize || 0).toLocaleString()}`, sub: 'Prize Pool', color: '#F2F7FF' },
-                        { icon: Clock, label: t.starting_chips ? `${(t.starting_chips / 1000).toFixed(0)}K` : '--', sub: startingBB > 0 ? `${startingBB} BB Start` : 'Chips', color: '#BDD0E2' },
-                      ].map(({ icon: Icon, label, sub, color }, idx) => (
-                        <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <Icon size={14} style={{ color: '#93A9C0', flexShrink: 0 }} />
-                          <div>
-                            <p style={{ fontSize: 12, fontWeight: 700, color, margin: 0 }}>{label}</p>
-                            <p style={{ fontSize: 12, color: '#93A9C0', margin: 0 }}>{sub}</p>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-
-                    {isTournamentDirector(staff) && (isActive || UPCOMING_STATUSES.includes(t.status)) && (
-                      <span role="button" tabIndex={0} className="mt-3 mr-2 inline-block rounded border border-slate-600 px-3 py-1 text-sm"
-                        onClick={e => { e.stopPropagation(); setReadinessId(t.id); }}
-                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); setReadinessId(t.id); } }}>
-                        Event Readiness
-                      </span>
-                    )}
-                    {isTournamentDirector(staff) && UPCOMING_STATUSES.includes(t.status) && Date.parse(t.scheduled_start) > Date.now() && (
-                      <span role="button" tabIndex={0} className="mt-3 inline-block rounded border border-slate-600 px-3 py-1 text-sm"
-                        onClick={e => { e.stopPropagation(); setEditSchedule(t); }}
-                        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); setEditSchedule(t); } }}>
-                        Edit Schedule
-                      </span>
-                    )}
-                    {/* Active live bar */}
-                    {isActive && (
-                      <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid #2A4560', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-                          <span style={{ fontSize: 12, color: '#9FB3C8' }}>{levelLabel(t)}</span>
-                          <span style={{ fontSize: 12, color: '#9FB3C8' }}>{remainingCount} Remaining</span>
-                        </div>
-                        <span style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF', display: 'flex', alignItems: 'center', gap: 5 }}>
-                          <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#1054AE', display: 'inline-block', boxShadow: '0 0 6px #1054AE', animation: 'pulse 1.5s infinite' }} />
-                          LIVE
-                        </span>
-                      </div>
-                    )}
-
-                    {/* Guaranteed overlay */}
-                    {(t.guaranteed_pool > 0 && prize < t.guaranteed_pool) && (
-                      <div style={{ marginTop: 8, padding: '4px 10px', background: 'rgba(16, 84, 174,0.1)', borderRadius: 6, display: 'inline-block' }}>
-                        <span style={{ fontSize: 12, color: '#F2F7FF', fontWeight: 700 }}>${t.guaranteed_pool.toLocaleString()} GTD</span>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-
-              <Pagination
-                className="mt-4"
-                currentPage={page}
-                totalPages={totalPages}
-                onPageChange={setPage}
-              />
-            </div>
-          )}
+            Open Director
+          </SatinButton>
         </div>
+
+        {loadError && <LoadError message={loadError} onRetry={() => fetchTournaments(true)} />}
+        {!loadError && <UnfinishedEventsBanner tournaments={tournaments} nowMs={now} onOpen={id => router.push('/commander/td/' + id)} />}
+
+        <div className={styles.metrics}>
+          {METRICS.map(([key, label, hint]) => (
+            <CommanderMetricCard as="button" type="button" key={key} className={styles.metric}
+              value={loadError ? '?' : lists[key].length} label={<><b>{label}</b><small>{hint}</small></>}
+              aria-pressed={view === key} onClick={() => choose(key)} />
+          ))}
+        </div>
+
+        <div className={styles.categories} role="group" aria-label="Tournament groups">
+          {CATEGORIES.map(([key, label, hint, art]) => (
+            <SatinButton className={styles.category} key={key} pressed={view === key} onClick={() => choose(key)}>
+              <img src={scene(art)} alt="" draggable={false} />
+              <b>{label}</b><strong>{loadError ? '?' : lists[key].length}</strong><small>{hint}</small>
+            </SatinButton>
+          ))}
+        </div>
+
+        <div className={styles.find}>
+          <div className={styles.search}>
+            <Search size={20} aria-hidden="true" />
+            <input data-bare-input="" type="search" value={searchQuery} placeholder="Search tournaments"
+              aria-label="Search tournaments by name, flight or format"
+              onChange={e => { setSearchQuery(e.target.value); setPage(1); setSelectedId(null); }} />
+          </div>
+          <SatinButton aria-expanded={filtersOpen} pressed={filtersOpen || activeFilters > 0} onClick={() => setFiltersOpen(!filtersOpen)}>
+            <SlidersHorizontal size={17} /> Filters{activeFilters > 0 && ' (' + activeFilters + ')'}
+          </SatinButton>
+        </div>
+        {filtersOpen && (
+          <div className={styles.filters}>
+            <select aria-label="Tournament group" value={view} onChange={e => choose(e.target.value)}>
+              {Object.entries(VIEWS).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
+            </select>
+            <select aria-label="Tournament format" value={formatFilter} onChange={e => { setFormatFilter(e.target.value); setPage(1); setSelectedId(null); }}>
+              {FORMAT_FILTERS.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}
+            </select>
+            <TestDataFilter value={testData} onChange={value => { setTestData(value); setPage(1); setSelectedId(null); }} />
+            <SatinButton onClick={reset}>Reset</SatinButton>
+          </div>
+        )}
+
+        <div className={styles.section}>
+          <div>
+            <h2>{VIEWS[view]}</h2>
+            {view === 'today' && <span>{formatDate(now, venueTz)}</span>}
+          </div>
+          <label className={styles.zone}>
+            <select aria-label="Display time zone" value={localTime ? 'local' : 'venue'} onChange={e => setLocalTime(e.target.value === 'local')}>
+              <option value="venue">Venue time ({zoneLabel(venueTz || 'UTC')})</option>
+              <option value="local">Local time ({zoneLabel(Intl.DateTimeFormat().resolvedOptions().timeZone)})</option>
+            </select>
+            <ChevronDown size={17} aria-hidden="true" />
+          </label>
+        </div>
+        {!loadError && (selected ? (
+          <div className={styles.split}>
+            <div className={styles.left}>
+              <div className={styles.schedule}>
+                <div className={styles.columns}><span>Start</span><span>Tournament</span><span>Prize pool</span></div>
+                {paginated.map(t => (
+                  <SatinButton key={t.id} data-tournament-card="" className={styles.row}
+                    pressed={selected.id === t.id} aria-haspopup={compact ? 'dialog' : undefined}
+                    onClick={() => { setSelectedId(t.id); setFilter(view); setDetailsOpen(compact); }}>
+                    <time title={tournamentStartLabel(t.scheduled_start, venueTz)} dateTime={t.scheduled_start || undefined}>
+                      {dateOf(t) && <small>{dateOf(t)}</small>}{timeOf(t)}
+                    </time>
+                    <span className={styles.event}>
+                      <b>{t.name}{flight(t) && ' · ' + flight(t)}</b>
+                      <span>{STATUS[t.status] || t.status}</span>
+                    </span>
+                    <strong>{poolText(t)}</strong>
+                  </SatinButton>
+                ))}
+              </div>
+              <Pagination className="mt-4" currentPage={currentPage} totalPages={totalPages}
+                onPageChange={n => { setPage(n); setSelectedId(null); setDetailsOpen(false); }} />
+            </div>
+            {compact ? (
+              <SatinDialog id="tournament-manager-details" open={detailsOpen && selectedId === selected.id} label="Tournament details"
+                sheetClassName={styles.sheet} onDismiss={() => setDetailsOpen(false)}>
+                {details}
+              </SatinDialog>
+            ) : <aside className={styles.inspector} aria-label="Tournament details">{details}</aside>}
+          </div>
+        ) : (
+          <div className={styles.empty}>
+            <h2>{searchQuery.trim() || activeFilters ? 'No Matching Tournaments'
+              : view === 'current_future' ? 'No Active Or Upcoming Tournaments' : 'No Events In This Group'}</h2>
+            {(searchQuery.trim() || activeFilters > 0) && <SatinButton onClick={reset}>Clear Filters</SatinButton>}
+            {view === 'current_future' && lists.completed.length > 0 && <SatinButton onClick={() => choose('completed')}>View Completed</SatinButton>}
+            <SatinButton variant="primary" onClick={() => setShowCreate(true)}><Plus size={16} /> Create Tournament</SatinButton>
+          </div>
+        ))}
       </div>
 
       <InlineStyle css={`
@@ -938,7 +786,7 @@ export default function CommanderTournamentsPage() {
       {/* TOAST */}
       {toast && (
         <div style={{
-          position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
+          position: 'fixed', top: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
           background: toast.type === 'success' ? '#1054AE' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
