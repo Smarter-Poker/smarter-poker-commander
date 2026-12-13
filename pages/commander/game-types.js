@@ -22,7 +22,7 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 import SdSwatchPicker from '../../src/components/commander/shared/SdSwatchPicker';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
 import { apiData, apiError, asArray, readJson } from '../../src/lib/commander/apiShape';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 
 const PRESET_GAMES = [
   { name: "No Limit Hold'em", short_code: 'NLH', stakes: '$1/$3', min_buyin: 100, max_buyin: 500, max_players: 9, color: '#F2F7FF' },
@@ -455,15 +455,20 @@ export default function GameTypesPage() {
                   <p className="text-xs text-[#BDD0E2] uppercase mb-2">Quick Start Presets</p>
                   <div className="flex flex-wrap gap-2">
                     {PRESET_GAMES.map(p => (
-                      <button
+                      <SatinChip
                         key={p.short_code}
-                        type="button"
+                        selected={form.short_code === p.short_code && form.name === p.name}
+                        tone={p.color === '#EF4444' ? 'danger' : 'default'}
                         onClick={() => applyPreset(p)}
-                        className="px-3 py-2 rounded-lg text-xs font-semibold border transition-colors"
-                        style={{ borderColor: `${p.color}50`, color: p.color, backgroundColor: `${p.color}15` }}
+                        className="px-3 py-2 text-xs font-semibold"
                       >
+                        <span
+                          className="w-2 h-2 rounded-full flex-shrink-0"
+                          style={{ backgroundColor: p.color }}
+                          aria-hidden="true"
+                        />
                         {p.short_code} · {p.name}
-                      </button>
+                      </SatinChip>
                     ))}
                   </div>
                 </div>

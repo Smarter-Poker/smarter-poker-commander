@@ -2,12 +2,14 @@
  * BlindStructureEditor — Visual Tournament Structure Builder
  * Supports Big Blind Ante (BBA) 1-tap apply, +5 Levels TDA Auto-Extend,
  * Bulk Duration Scaler, Editable Break Labels & Color-Up Chip Denomination tags,
- * Reordering, and Live Structure Analytics (Starting BB, Late-Reg Close Time & BB).
+ * Dinner & Day Breaks, Limit/Stud betting limits, Duration & Chipset Simulator,
+ * Constraint-Driven Reverse Structure Builder, and TTD/CSV/JSON Import & Export.
  * UI: #SMARTERDESIGN dark steel & cyan theme, Title Case labels, zero emoji.
  */
 import { useState, useMemo } from 'react';
 import {
-    Plus, Trash2, Coffee, ChevronUp, ChevronDown, Sparkles, Clock, ShieldCheck, Layers, Utensils, CalendarDays
+    Plus, Trash2, Coffee, ChevronUp, ChevronDown, Sparkles, Clock, ShieldCheck,
+    Layers, Utensils, CalendarDays, Wand2, Upload, Download, Calculator
 } from 'lucide-react';
 import {
     applyBigBlindAnte,
@@ -15,6 +17,12 @@ import {
     scaleBlindDurations,
     analyzeBlindStructure,
 } from './tournamentTemplates';
+import {
+    simulateTournamentRun,
+    calculateChipsetBreakdown,
+    generateReverseStructure,
+    parseImportedStructure,
+} from '../../../lib/commander/tournamentAnalytics';
 
 const DURATION_PRESETS = [10, 12, 15, 20, 30, 40, 60, 90];
 const COLOR_UP_DENOMS = [
@@ -41,14 +49,50 @@ export default function BlindStructureEditor({
     readOnly = false,
     startingChips = 0,
     lateRegLevels = 0,
+    gameVariant = 'nlh',
+    expectedEntries = 50,
+    dealerBonusChips = 0,
 }) {
     const [editingIndex, setEditingIndex] = useState(null);
+    const [activeTool, setActiveTool] = useState(null); // 'simulator' | 'reverse' | 'import' | null
+    const [simEntries, setSimEntries] = useState(expectedEntries || 50);
+    const [revTargetMinutes, setRevTargetMinutes] = useState(300);
+    const [revPace, setRevPace] = useState('regular');
+    const [revDinner, setRevDinner] = useState(false);
+    const [importText, setImportText] = useState('');
+    const [importFeedback, setImportFeedback] = useState(null);
 
     const safeStructure = Array.isArray(structure) ? structure : [];
+    const normalizedVariant = String(gameVariant || 'nlh').toLowerCase();
+    const isLimitOrStud = normalizedVariant === 'lhe'
+        || normalizedVariant === 'horse'
+        || safeStructure.some((r) => !r?.is_break && (Number(r?.big_bet) > 0 || Number(r?.bring_in) > 0));
+    const showBringIn = normalizedVariant === 'horse'
+        || safeStructure.some((r) => !r?.is_break && Number(r?.bring_in) > 0);
 
     const stats = useMemo(
         () => analyzeBlindStructure(safeStructure, startingChips, lateRegLevels),
         [safeStructure, startingChips, lateRegLevels]
+    );
+
+    const simulation = useMemo(
+        () => simulateTournamentRun({
+            startingChips: startingChips || 20000,
+            expectedEntries: simEntries || 50,
+            blindStructure: safeStructure,
+            lateRegLevels,
+            dealerBonusChips,
+        }),
+        [safeStructure, startingChips, simEntries, lateRegLevels, dealerBonusChips]
+    );
+
+    const chipset = useMemo(
+        () => calculateChipsetBreakdown({
+            startingChips: startingChips || 20000,
+            expectedEntries: simEntries || 50,
+            blindStructure: safeStructure,
+        }),
+        [safeStructure, startingChips, simEntries]
     );
 
     function updateLevel(index, field, value) {
@@ -104,8 +148,58 @@ export default function BlindStructureEditor({
 
     function addDayBreak() {
         const updated = [...safeStructure];
-        updated.push({ is_break: true, duration: 15, label: 'End Of Day 1 — Bag & Tag', is_day_break: true });
+        updated.push({ is_break: true, duration: 15, label: 'End Of Day 1 - Bag & Tag', is_day_break: true });
         onChange(updated);
+    }
+
+    function handleReverseBuild() {
+        const result = generateReverseStructure({
+            targetMinutes: revTargetMinutes,
+            expectedEntries: simEntries || 50,
+            startingChips: startingChips || 25000,
+            pace: revPace,
+            gameVariant: normalizedVariant,
+            includeDinnerBreak: revDinner,
+            lateRegLevels: lateRegLevels || 8,
+        });
+        if (result.structure.length > 0) {
+            onChange(result.structure);
+            setActiveTool('simulator');
+        }
+    }
+
+    function handleRunImport() {
+        const res = parseImportedStructure(importText, { defaultDuration: 20 });
+        if (res.structure.length > 0) {
+            onChange(res.structure);
+            setImportFeedback({
+                type: 'success',
+                message: `Imported ${res.parsedCount} Rows.${res.warnings.length > 0 ? ` ${res.warnings.length} Skipped.` : ''}`,
+            });
+            setImportText('');
+        } else {
+            setImportFeedback({
+                type: 'error',
+                message: res.warnings[0] || 'Could Not Parse Blind Schedule.',
+            });
+        }
+    }
+
+    function handleExportJson() {
+        const json = JSON.stringify(safeStructure, null, 2);
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(json).catch(() => {});
+        }
+        if (typeof window !== 'undefined' && typeof Blob !== 'undefined') {
+            const blob = new Blob([json], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'tournament-blind-structure.json';
+            a.click();
+            URL.revokeObjectURL(url);
+        }
+        setImportFeedback({ type: 'success', message: 'Exported Structure JSON.' });
     }
 
     function removeLevel(index) {
@@ -225,6 +319,33 @@ export default function BlindStructureEditor({
                             <CalendarDays className="w-3.5 h-3.5" />
                             + Day Break
                         </button>
+                        <button
+                            type="button"
+                            onClick={() => setActiveTool(activeTool === 'simulator' ? null : 'simulator')}
+                            className={`px-2.5 py-1.5 rounded-md text-xs font-semibold border transition-colors flex items-center gap-1.5 ${activeTool === 'simulator' ? 'bg-[#1054AE] text-white border-[#1054AE]' : 'bg-[#0A1829] text-[#F2F7FF] border-[#1E3A5F] hover:border-[#1054AE]'}`}
+                            title="Duration Simulator And Chipset Calculator"
+                        >
+                            <Calculator className="w-3.5 h-3.5" />
+                            Simulator &amp; Chips
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setActiveTool(activeTool === 'reverse' ? null : 'reverse')}
+                            className={`px-2.5 py-1.5 rounded-md text-xs font-semibold border transition-colors flex items-center gap-1.5 ${activeTool === 'reverse' ? 'bg-[#1054AE] text-white border-[#1054AE]' : 'bg-[#0A1829] text-[#F2F7FF] border-[#1E3A5F] hover:border-[#1054AE]'}`}
+                            title="Auto-Build Blind Structure From Target Runtime"
+                        >
+                            <Wand2 className="w-3.5 h-3.5" />
+                            Auto-Build
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => { setActiveTool(activeTool === 'import' ? null : 'import'); setImportFeedback(null); }}
+                            className={`px-2.5 py-1.5 rounded-md text-xs font-semibold border transition-colors flex items-center gap-1.5 ${activeTool === 'import' ? 'bg-[#1054AE] text-white border-[#1054AE]' : 'bg-[#0A1829] text-[#F2F7FF] border-[#1E3A5F] hover:border-[#1054AE]'}`}
+                            title="Import TTD, CSV, Text, Or JSON Structure"
+                        >
+                            <Upload className="w-3.5 h-3.5" />
+                            Import / Export
+                        </button>
                     </div>
                     <div className="flex items-center gap-1 flex-wrap">
                         <span className="text-[11px] text-[#9FB3C8] flex items-center gap-1 mr-1">
@@ -245,6 +366,180 @@ export default function BlindStructureEditor({
                 </div>
             )}
 
+            {/* Collapsible Tool Drawers */}
+            {activeTool === 'simulator' && (
+                <div className="p-3 bg-[#0A1829] border border-[#1054AE]/50 rounded-lg space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-white uppercase tracking-wider">Duration &amp; Chipset Simulator</span>
+                        <label className="flex items-center gap-2 text-[#9FB3C8]">
+                            Expected Entries:
+                            <input
+                                type="number"
+                                min="2"
+                                max="10000"
+                                value={simEntries}
+                                onChange={(e) => setSimEntries(Math.max(2, parseInt(e.target.value, 10) || 50))}
+                                className="w-20 h-7 bg-[#0D192E] border border-[#1E3A5F] rounded px-2 text-white text-right"
+                            />
+                        </label>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className="p-2 bg-[#0D192E] rounded border border-[#1E3A5F]">
+                            <p className="text-[10px] text-[#9FB3C8] uppercase">Est. Finish</p>
+                            <p className="text-sm font-bold text-white">{simulation.projectedFinishLabel}</p>
+                            <p className="text-[10px] text-[#A9BDD1]">~Level {simulation.projectedFinishLevel}</p>
+                        </div>
+                        <div className="p-2 bg-[#0D192E] rounded border border-[#1E3A5F]">
+                            <p className="text-[10px] text-[#9FB3C8] uppercase">Max Late Reg</p>
+                            <p className="text-sm font-bold text-white">{simulation.maxLateRegBB > 0 ? `${simulation.maxLateRegBB} BB` : 'N/A'}</p>
+                            <p className="text-[10px] text-[#A9BDD1]">Avg {simulation.avgStackLateRegBB} BB @ Close</p>
+                        </div>
+                        <div className="p-2 bg-[#0D192E] rounded border border-[#1E3A5F]">
+                            <p className="text-[10px] text-[#9FB3C8] uppercase">Total Chips In Play</p>
+                            <p className="text-sm font-bold text-white">{simulation.totalChipsInPlay.toLocaleString()}</p>
+                            <p className="text-[10px] text-[#A9BDD1]">~{simulation.effectiveEntries} Total Buy-Ins</p>
+                        </div>
+                        <div className="p-2 bg-[#0D192E] rounded border border-[#1E3A5F]">
+                            <p className="text-[10px] text-[#9FB3C8] uppercase">Cage Inventory</p>
+                            <p className="text-sm font-bold text-white">{chipset.totalRacks} Racks</p>
+                            <p className="text-[10px] text-[#A9BDD1]">{chipset.totalChipsPerPlayer} Chips / Stack</p>
+                        </div>
+                    </div>
+                    {chipset.perPlayer.length > 0 && (
+                        <div className="p-2 bg-[#0D192E] rounded border border-[#1E3A5F]">
+                            <p className="text-[10px] text-[#9FB3C8] uppercase mb-1">Starting Stack Barrel Breakdown ({chipset.startingChips.toLocaleString()} Chips)</p>
+                            <div className="flex flex-wrap gap-2">
+                                {chipset.perPlayer.map((row) => (
+                                    <span key={row.denomination} className="px-2 py-0.5 rounded bg-[#1054AE]/20 border border-[#1054AE]/40 text-[#F2F7FF] font-mono">
+                                        {row.count} × {row.denomination >= 1000 ? `${row.denomination / 1000}K` : row.denomination}
+                                    </span>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                    {simulation.steepJumpLevels.length > 0 && (
+                        <p className="text-[11px] text-[#EF4444]">
+                            Steep Blind Jumps (&gt;2x): {simulation.steepJumpLevels.map((j) => `L${j.level} (${j.ratio}x)`).join(', ')}
+                        </p>
+                    )}
+                </div>
+            )}
+
+            {!readOnly && activeTool === 'reverse' && (
+                <div className="p-3 bg-[#0A1829] border border-[#1054AE]/50 rounded-lg space-y-3 text-xs">
+                    <p className="font-semibold text-white uppercase tracking-wider">Reverse Structure Builder (Auto-Build From Target Runtime)</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div>
+                            <label className="text-[11px] text-[#9FB3C8] block mb-1">Target Runtime (Min)</label>
+                            <input
+                                type="number"
+                                min="90"
+                                max="1440"
+                                step="30"
+                                value={revTargetMinutes}
+                                onChange={(e) => setRevTargetMinutes(Math.max(90, parseInt(e.target.value, 10) || 300))}
+                                className="w-full h-8 bg-[#0D192E] border border-[#1E3A5F] rounded px-2 text-white"
+                            />
+                            <div className="flex gap-1 mt-1 flex-wrap">
+                                {[180, 240, 300, 360, 480].map((m) => (
+                                    <button
+                                        key={m}
+                                        type="button"
+                                        onClick={() => setRevTargetMinutes(m)}
+                                        className={`px-1.5 py-0.5 rounded text-[10px] ${revTargetMinutes === m ? 'bg-[#1054AE] text-white' : 'bg-[#0D192E] text-[#9FB3C8]'}`}
+                                    >
+                                        {m / 60}h
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                        <div>
+                            <label className="text-[11px] text-[#9FB3C8] block mb-1">Expected Entries</label>
+                            <input
+                                type="number"
+                                min="4"
+                                max="5000"
+                                value={simEntries}
+                                onChange={(e) => setSimEntries(Math.max(4, parseInt(e.target.value, 10) || 50))}
+                                className="w-full h-8 bg-[#0D192E] border border-[#1E3A5F] rounded px-2 text-white"
+                            />
+                        </div>
+                        <div>
+                            <label className="text-[11px] text-[#9FB3C8] block mb-1">Blind Pace</label>
+                            <div className="grid grid-cols-3 gap-1">
+                                {['turbo', 'regular', 'deep'].map((p) => (
+                                    <button
+                                        key={p}
+                                        type="button"
+                                        onClick={() => setRevPace(p)}
+                                        className={`h-8 rounded capitalize font-medium ${revPace === p ? 'bg-[#1054AE] text-white' : 'bg-[#0D192E] text-[#A9BDD1]'}`}
+                                    >
+                                        {p}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="flex items-center gap-2 text-[#A9BDD1] cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={revDinner}
+                                onChange={(e) => setRevDinner(e.target.checked)}
+                            />
+                            Include 45m Dinner Break
+                        </label>
+                        <button
+                            type="button"
+                            onClick={handleReverseBuild}
+                            className="px-3 py-1.5 rounded-md bg-[#1054AE] text-white font-semibold hover:bg-[#0C55C0] transition-colors flex items-center gap-1.5"
+                        >
+                            <Wand2 className="w-3.5 h-3.5" />
+                            Generate TDA Structure
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            {!readOnly && activeTool === 'import' && (
+                <div className="p-3 bg-[#0A1829] border border-[#1054AE]/50 rounded-lg space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-white uppercase tracking-wider">Import From TTD / CSV / Text / JSON</span>
+                        <button
+                            type="button"
+                            onClick={handleExportJson}
+                            className="px-2.5 py-1 rounded bg-[#0D192E] border border-[#1E3A5F] text-[#F2F7FF] hover:border-[#1054AE] flex items-center gap-1"
+                        >
+                            <Download className="w-3.5 h-3.5" />
+                            Export JSON
+                        </button>
+                    </div>
+                    <textarea
+                        rows={4}
+                        value={importText}
+                        onChange={(e) => setImportText(e.target.value)}
+                        placeholder="Paste Levels (e.g., Level 1: 100/200 (200) 20m, CSV Rows, Or Exported JSON)"
+                        className="w-full bg-[#0D192E] border border-[#1E3A5F] rounded p-2 text-white font-mono text-xs"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                        {importFeedback ? (
+                            <span className={importFeedback.type === 'error' ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}>
+                                {importFeedback.message}
+                            </span>
+                        ) : (
+                            <span className="text-[#9FB3C8]">Supports The Tournament Director, Bravo, PokerAtlas, CSV, And JSON.</span>
+                        )}
+                        <button
+                            type="button"
+                            onClick={handleRunImport}
+                            className="px-3 py-1.5 rounded-md bg-[#1054AE] text-white font-semibold hover:bg-[#0C55C0] transition-colors"
+                        >
+                            Import Schedule
+                        </button>
+                    </div>
+                </div>
+            )}
+
             {/* Level Table */}
             <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -254,6 +549,8 @@ export default function BlindStructureEditor({
                             <th className="px-2 py-2 text-right text-[#9FB3C8] font-medium">SB</th>
                             <th className="px-2 py-2 text-right text-[#9FB3C8] font-medium">BB</th>
                             <th className="px-2 py-2 text-right text-[#9FB3C8] font-medium">Ante</th>
+                            {isLimitOrStud && <th className="px-2 py-2 text-right text-[#9FB3C8] font-medium">Limits</th>}
+                            {showBringIn && <th className="px-2 py-2 text-right text-[#9FB3C8] font-medium">Bring-In</th>}
                             <th className="px-2 py-2 text-right text-[#9FB3C8] font-medium w-16">Min</th>
                             {!readOnly && <th className="px-2 py-2 text-right text-[#9FB3C8] font-medium w-28">Actions</th>}
                         </tr>
@@ -266,7 +563,7 @@ export default function BlindStructureEditor({
                                 const BreakIcon = isDayEnd ? CalendarDays : (isDinner ? Utensils : Coffee);
                                 return (
                                     <tr key={`break-${idx}`} className={`${isDayEnd ? 'bg-[#1054AE]/25' : isDinner ? 'bg-[#0C55C0]/20' : 'bg-[#1E3A5F]/30'} border-b border-[#1E3A5F]/60`}>
-                                        <td colSpan={readOnly ? 4 : 4} className="px-2 py-2">
+                                        <td colSpan={4 + (isLimitOrStud ? 1 : 0) + (showBringIn ? 1 : 0)} className="px-2 py-2">
                                             <div className="flex flex-wrap items-center gap-2">
                                                 <BreakIcon className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
                                                 {isDinner && (
@@ -423,6 +720,47 @@ export default function BlindStructureEditor({
                                             Number(item.ante || 0) > 0 ? Number(item.ante).toLocaleString() : '-'
                                         )}
                                     </td>
+                                    {isLimitOrStud && (
+                                        <td className="px-2 py-2 text-right text-[#A9BDD1] font-mono text-xs">
+                                            {!readOnly && isEditing ? (
+                                                <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+                                                    <input
+                                                        type="number"
+                                                        value={item.small_bet || item.big_blind || 0}
+                                                        onChange={(e) => updateLevel(idx, 'small_bet', parseInt(e.target.value, 10) || 0)}
+                                                        aria-label="Small Bet"
+                                                        className="w-16 h-7 bg-[#0D192E] border border-[#1E3A5F] rounded text-right text-white text-xs px-1"
+                                                    />
+                                                    <span>/</span>
+                                                    <input
+                                                        type="number"
+                                                        value={item.big_bet || (item.big_blind ? item.big_blind * 2 : 0)}
+                                                        onChange={(e) => updateLevel(idx, 'big_bet', parseInt(e.target.value, 10) || 0)}
+                                                        aria-label="Big Bet"
+                                                        className="w-16 h-7 bg-[#0D192E] border border-[#1E3A5F] rounded text-right text-white text-xs px-1"
+                                                    />
+                                                </div>
+                                            ) : (
+                                                `${Number(item.small_bet || item.big_blind || 0).toLocaleString()}/${Number(item.big_bet || (item.big_blind || 0) * 2).toLocaleString()}`
+                                            )}
+                                        </td>
+                                    )}
+                                    {showBringIn && (
+                                        <td className="px-2 py-2 text-right text-[#A9BDD1] font-mono text-xs">
+                                            {!readOnly && isEditing ? (
+                                                <input
+                                                    type="number"
+                                                    value={item.bring_in || 0}
+                                                    onChange={(e) => updateLevel(idx, 'bring_in', parseInt(e.target.value, 10) || 0)}
+                                                    onClick={(e) => e.stopPropagation()}
+                                                    aria-label="Bring In"
+                                                    className="w-16 h-7 bg-[#0D192E] border border-[#1E3A5F] rounded text-right text-white text-xs px-1"
+                                                />
+                                            ) : (
+                                                Number(item.bring_in || 0) > 0 ? Number(item.bring_in).toLocaleString() : '-'
+                                            )}
+                                        </td>
+                                    )}
                                     <td className="px-2 py-2 text-right text-[#F2F7FF]">
                                         {!readOnly && isEditing ? (
                                             <input

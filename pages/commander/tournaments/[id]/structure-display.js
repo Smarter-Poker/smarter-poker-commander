@@ -27,6 +27,8 @@ import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../../src/lib/co
 import { requestElementFullscreen } from '../../../../src/lib/commander/tvViewportFit';
 import { getVenueId } from '../../../../src/lib/commander/clientAuth';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
+import { getGameVariantLabel } from '../../../../src/components/commander/tournaments/tournamentTemplates';
+import { formatTournamentCurrency, simulateTournamentRun } from '../../../../src/lib/commander/tournamentAnalytics';
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
@@ -197,6 +199,17 @@ export default function StructureDisplay() {
     }
   }, [currentLevel]);
 
+  // Auto-open print dialog when accessed with ?print=1 once tournament loaded
+  const printTriggeredRef = useRef(false);
+  useEffect(() => {
+    if (!router.isReady || router.query.print !== '1' || printTriggeredRef.current || !tournament) return;
+    printTriggeredRef.current = true;
+    const timer = setTimeout(() => {
+      if (typeof window !== 'undefined') window.print();
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [router.isReady, router.query.print, tournament]);
+
   const goFullscreen = () => requestElementFullscreen(document.documentElement);
   const handlePrint = () => {
     if (typeof window !== 'undefined') window.print();
@@ -206,13 +219,26 @@ export default function StructureDisplay() {
     small_blind: b.small_blind ?? b.smallBlind,
     big_blind: b.big_blind ?? b.bigBlind,
     ante: b.ante || 0,
+    small_bet: b.small_bet ?? b.smallBet ?? null,
+    big_bet: b.big_bet ?? b.bigBet ?? null,
+    bring_in: b.bring_in ?? b.bringIn ?? null,
     duration: b.duration ?? b.duration_minutes,
     is_break: b.is_break ?? b.isBreak,
+    is_dinner_break: b.is_dinner_break ?? b.isDinnerBreak ?? false,
+    is_day_break: b.is_day_break ?? b.isDayBreak ?? false,
     label: b.label,
-    color_up: b.color_up,
+    color_up: b.color_up ?? b.colorUp ?? null,
   }));
   const parsedBlinds = parseBlinds(tournament?.blind_structure);
   const levels = parsedBlinds.length > 0 ? parsedBlinds : clockLevels;
+  const tSettings = asObject(tournament?.settings);
+  const gameVariant = tSettings.game_variant || tournament?.variant || 'nlh';
+  const currency = tSettings.currency || 'USD';
+  const tableMax = tSettings.table_max || 9;
+  const redrawLevels = asArray(tSettings.redraw_levels);
+  const shotClock = tSettings.shot_clock?.enabled ? tSettings.shot_clock : null;
+  const dealerBonus = tSettings.dealer_bonus?.enabled ? tSettings.dealer_bonus : null;
+  const flightLabel = tournament?.flight_label || tSettings.flight_label || null;
   const playLevelsOnly = levels.filter(l => !l?.is_break);
   const anteLevels = playLevelsOnly.filter(l => Number(l?.ante) > 0);
   const isBbaStructure = anteLevels.length > 0 && anteLevels.every(l => Number(l.ante) === Number(l.big_blind));
@@ -220,6 +246,12 @@ export default function StructureDisplay() {
   const startingBB = firstBigBlind > 0 && Number(tournament?.starting_chips) > 0
     ? Math.round(Number(tournament.starting_chips) / firstBigBlind)
     : 0;
+  const simSummary = simulateTournamentRun({
+    startingChips: Number(tournament?.starting_chips) || 20000,
+    expectedEntries: Number(tournament?.current_entries) || 50,
+    blindStructure: levels,
+    lateRegLevels: Number(tournament?.late_registration_levels) || 0,
+  });
   const startingChipsText = tournament?.starting_chips
     ? `${Number(tournament.starting_chips).toLocaleString()} Chips${startingBB > 0 ? ` (${startingBB} BB)` : ''}`
     : '-- Chips';
@@ -285,6 +317,24 @@ export default function StructureDisplay() {
             <div className="min-w-0">
               <div className="flex items-center gap-2.5 flex-wrap">
                 <h1 className="text-2xl font-bold text-white truncate">{tournament?.name || 'Tournament Structure'}</h1>
+                <span className="px-2.5 py-0.5 rounded-full bg-[#040D18]/40 border border-white/30 text-[#F2F7FF] text-xs font-extrabold tracking-wide">
+                  {getGameVariantLabel(gameVariant)}
+                </span>
+                {flightLabel && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#1054AE]/40 border border-white/35 text-white text-xs font-extrabold tracking-wide">
+                    {flightLabel}
+                  </span>
+                )}
+                {tableMax && tableMax !== 9 && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#040D18]/40 border border-white/25 text-[#F2F7FF] text-xs font-bold">
+                    {tableMax}-Max
+                  </span>
+                )}
+                {shotClock && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#040D18]/40 border border-white/25 text-[#F2F7FF] text-xs font-bold">
+                    {shotClock.seconds || 30}s Shot Clock
+                  </span>
+                )}
                 {isBbaStructure && (
                   <span className="px-2.5 py-0.5 rounded-full bg-[#1054AE]/25 border border-[#1054AE]/60 text-[#F2F7FF] text-xs font-extrabold tracking-wide">
                     BBA
@@ -292,7 +342,9 @@ export default function StructureDisplay() {
                 )}
               </div>
               <p className="text-sm text-[#F2F7FF]">
-                ${tournament?.buyin_amount ?? 0}+${tournament?.buyin_fee ?? 0} · {startingChipsText}
+                {formatTournamentCurrency(tournament?.buyin_amount ?? 0, currency)}+{formatTournamentCurrency(tournament?.buyin_fee ?? 0, currency)} · {startingChipsText}
+                {simSummary.maxLateRegBB > 0 ? ` · Max LR ${simSummary.maxLateRegBB} BB` : ''}
+                {dealerBonus ? ` · +${formatTournamentCurrency(dealerBonus.cost, currency)} Bonus (${Number(dealerBonus.chips).toLocaleString()} Chips)` : ''}
               </p>
             </div>
           </div>
@@ -372,18 +424,34 @@ export default function StructureDisplay() {
                   <div className="space-y-1 pt-2">
                     {colItems.map(({ level, idx: i, levelNum, isCurrent, isPast, isLateRegEnd, isRebuyEnd, isRowBba, colorUpTag }) => {
                       if (level.is_break) {
+                        const isDinnerBreak = Boolean(level.is_dinner_break) || /dinner/i.test(String(level.label || ''));
+                        const isDayBreak = Boolean(level.is_day_break) || /bag\s*&\s*tag|end\s+of\s+day/i.test(String(level.label || ''));
+                        const badgeCode = isDayBreak ? 'DAY' : (isDinnerBreak ? 'DIN' : 'BRK');
                         return (
                           <div
                             key={i}
                             ref={isCurrent ? currentRef : null}
                             className={`grid grid-cols-[36px_1fr_52px] sm:grid-cols-[72px_1fr_100px] cmd-tv-desktop-break-row gap-2 sm:gap-4 items-center px-4 ${rowPadClass} rounded-lg ${
-                              isCurrent ? 'bg-[#1054AE]/20 border-2 border-[#1054AE] current-level' :
-                              isPast ? 'opacity-35 bg-[#1054AE]/5' : 'bg-[#1054AE]/10 border border-[#1054AE]/30'
+                              isCurrent ? 'bg-[#1054AE]/25 border-2 border-[#1054AE] current-level' :
+                              isPast ? 'opacity-35 bg-[#1054AE]/5' :
+                              isDayBreak ? 'bg-[#0C55C0]/25 border border-[#1054AE]' :
+                              isDinnerBreak ? 'bg-[#1054AE]/20 border border-[#1054AE]/70' :
+                              'bg-[#1054AE]/10 border border-[#1054AE]/30'
                             }`}
                           >
-                            <span className="text-[#F2F7FF] font-extrabold">BRK</span>
+                            <span className="text-[#F2F7FF] font-extrabold">{badgeCode}</span>
                             <div className="flex items-center gap-3 flex-wrap">
-                              <span className="text-[#F2F7FF] font-bold text-lg">{level.label || 'Break'}</span>
+                              <span className="text-[#F2F7FF] font-bold text-lg">{level.label || (isDinnerBreak ? 'Dinner Break' : isDayBreak ? 'End Of Day - Bag & Tag' : 'Break')}</span>
+                              {isDinnerBreak && (
+                                <span className="px-2 py-0.5 rounded-full bg-[#1054AE]/40 border border-white/30 text-white text-xs font-extrabold uppercase tracking-wide">
+                                  Dinner Break
+                                </span>
+                              )}
+                              {isDayBreak && (
+                                <span className="px-2 py-0.5 rounded-full bg-[#0C55C0] border border-white/40 text-white text-xs font-extrabold uppercase tracking-wide">
+                                  Bag &amp; Tag
+                                </span>
+                              )}
                               {colorUpTag && (
                                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#0C55C0]/40 border border-[#1054AE]/60 text-[#F2F7FF] text-xs font-extrabold tracking-wide">
                                   <span className="w-2 h-2 rounded-full bg-[#1054AE]" aria-hidden="true" />
@@ -424,9 +492,16 @@ export default function StructureDisplay() {
                                 </span>
                               )}
                             </div>
-                            <span className={`text-xl font-semibold ${isCurrent ? 'text-white font-extrabold' : ''}`}>
-                              {level.big_blind?.toLocaleString()}
-                            </span>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className={`text-xl font-semibold ${isCurrent ? 'text-white font-extrabold' : ''}`}>
+                                {level.big_blind?.toLocaleString()}
+                              </span>
+                              {Number(level.big_bet) > 0 && (
+                                <span className="text-xs text-[#BDD0E2] font-mono">
+                                  (Limits {Number(level.small_bet || level.big_blind).toLocaleString()}/{Number(level.big_bet).toLocaleString()}{Number(level.bring_in) > 0 ? ` · BI ${Number(level.bring_in).toLocaleString()}` : ''})
+                                </span>
+                              )}
+                            </div>
                             <div className="flex items-center gap-2 flex-wrap">
                               <span className={`text-xl ${level.ante > 0 ? 'text-[#F2F7FF]' : 'text-white/25'} ${isCurrent ? 'font-extrabold' : ''}`}>
                                 {level.ante > 0 ? level.ante.toLocaleString() : '-'}
@@ -478,6 +553,8 @@ export default function StructureDisplay() {
             {tournament?.allows_rebuys && <span>Rebuys Thru Level {tournament.rebuy_end_level}</span>}
             {tournament?.allows_addon && <span>Add-On Available At Break</span>}
             {tournament?.late_registration_levels > 0 && <span>Late Reg Thru Level {tournament.late_registration_levels}</span>}
+            {redrawLevels.length > 0 && <span>Redraws At {redrawLevels.join(' / ')} Players</span>}
+            <span>TDA 2024 Rules · {tableMax}-Max</span>
           </div>
           <p className="text-[#9FB3C8] text-xs tracking-wider">Powered By Smarter.Poker</p>
         </div>

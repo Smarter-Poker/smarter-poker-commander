@@ -28,6 +28,8 @@ import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
 import ChipPlaybackChart from '../../../../src/components/commander/tournaments/ChipPlaybackChart';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
+import { getGameVariantLabel } from '../../../../src/components/commander/tournaments/tournamentTemplates';
+import { simulateTournamentRun, formatTournamentCurrency } from '../../../../src/lib/commander/tournamentAnalytics';
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
@@ -78,7 +80,7 @@ export function computePublicPrizePool(tournament, entries, publicPayouts) {
   const list = asArray(entries);
   const entryCount = list.length || Number(t.current_entries) || 0;
   const buyin = Number(t.buyin_amount) || 0;
-  const bounty = ['bounty', 'pko'].includes(t.tournament_type) ? Math.min(buyin, Number(t.bounty_amount) || 0) : 0;
+  const bounty = ['bounty', 'pko', 'mystery_bounty'].includes(t.tournament_type) ? Math.min(buyin, Number(t.bounty_amount) || 0) : 0;
   const netBuyin = Math.max(0, buyin - bounty);
   const rebuys = list.reduce((sum, e) => sum + (Number(e?.rebuy_count) || 0), 0);
   const addons = list.filter((e) => e?.addon_taken).length;
@@ -418,6 +420,19 @@ export default function TournamentPublic() {
   const isCompleted = t.status === 'completed';
   const isLive = ['running', 'break', 'paused', 'hand_for_hand', 'final_table'].includes(t.status);
 
+  const tSettings = asObject(t.settings);
+  const publicGameVariant = tSettings.game_variant || t.variant || 'nlh';
+  const publicCurrency = tSettings.currency || 'USD';
+  const publicTableMax = tSettings.table_max || 9;
+  const publicFlightLabel = t.flight_label || tSettings.flight_label || null;
+  const publicShotClock = tSettings.shot_clock?.enabled ? tSettings.shot_clock : null;
+  const publicSim = simulateTournamentRun({
+    startingChips: Number(t.starting_chips) || 20000,
+    expectedEntries: allEntries || 50,
+    blindStructure,
+    lateRegLevels: Number(t.late_registration_levels) || 0,
+  });
+
   const finalStandings = [...entries]
     .filter(e => e.finish_position)
     .sort((a, b) => a.finish_position - b.finish_position);
@@ -487,6 +502,29 @@ export default function TournamentPublic() {
               {posting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : posted ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               {posted ? 'Shared' : 'Post To My Page'}
             </SatinButton>
+            {id && (
+              <a
+                href={`/commander/tournaments/${id}/structure-display?print=1`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#445E77] bg-[#0A1829] text-[#F2F7FF] text-xs font-semibold hover:border-[#1054AE]"
+              >
+                Structure Sheet
+              </a>
+            )}
+          </div>
+          <div className="flex items-center justify-center gap-2 flex-wrap mt-2 text-xs text-[#BDD0E2]">
+            <span className="px-2 py-0.5 rounded bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] font-semibold">
+              {getGameVariantLabel(publicGameVariant)}
+            </span>
+            {publicFlightLabel && (
+              <span className="px-2 py-0.5 rounded bg-[#1054AE]/25 border border-[#1054AE]/60 text-white font-semibold">
+                {publicFlightLabel}
+              </span>
+            )}
+            <span>{publicTableMax}-Max</span>
+            {publicSim.maxLateRegBB > 0 && <span>· Max Late Reg {publicSim.maxLateRegBB} BB</span>}
+            {publicShotClock && <span>· {publicShotClock.seconds || 30}s Shot Clock</span>}
           </div>
         </div>
 
@@ -534,7 +572,7 @@ export default function TournamentPublic() {
           <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
             <DollarSign className="w-5 h-5 text-[#F2F7FF] mx-auto mb-1" />
             <p className="text-lg font-bold text-white">
-              ${t.buyin_amount ?? 0}{t.buyin_fee ? `+$${t.buyin_fee}` : ''}
+              {formatTournamentCurrency(t.buyin_amount ?? 0, publicCurrency)}{t.buyin_fee ? `+${formatTournamentCurrency(t.buyin_fee, publicCurrency)}` : ''}
             </p>
             <p className="text-xs text-[#BDD0E2]">Buy-In</p>
           </div>

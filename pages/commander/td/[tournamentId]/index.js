@@ -36,7 +36,7 @@ import {
   hasSavedLocalAnnouncerVoice,
 } from '../../../../src/lib/commander/announcementVoices';
 import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
-import { SatinButton } from '../../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
 const TdQrActionBar = dynamic(() => import('../../../../src/components/commander/td/TdQrActionBar'), { ssr: false });
 
 function computeLateRegRemainingMinutes(structure, currentIndex, remainingSeconds, lateRegLevels) {
@@ -1876,57 +1876,67 @@ export default function TDControlCenter() {
             Opened from the header icon row. The floating button that used to
             open it covered the Next Color-Up bar (2026-12-07 QA, B-22). */}
         {showActivityLog && (
-          <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center" onClick={() => setShowActivityLog(false)}>
-            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg max-h-[70vh] flex flex-col pointer-events-auto" onClick={e => e.stopPropagation()}>
-              <div className="flex items-center justify-between px-5 py-4 border-b border-[#445E77]">
-                <h3 className="text-lg font-bold text-white">Activity Log</h3>
-                <SatinButton variant="secondary" onClick={() => setShowActivityLog(false)} className="w-10 h-10 rounded-full flex items-center justify-center">
-                  <X className="w-5 h-5 text-white" />
-                </SatinButton>
-              </div>
-              <div className="overflow-y-auto px-2 py-2">
-                {floor.entries && floor.entries.length > 0 ? (
-                  <div className="divide-y divide-[#445E77]">
-                    {sortedActivityEntries.map((e, i) => {
-                      const isEliminated = e.status === 'eliminated';
-                      const isAlternate = e.status === 'alternate';
-                      // Seat-holding statuses only. A bagged player is still in
-                      // the tournament but is not in a chair, so they get their
-                      // own line rather than being shown "Seated T?-S?".
-                      const isActive = ['active', 'seated'].includes(e.status);
-                      const isBagged = e.status === 'bagged';
-                      const time = e.eliminated_at || e.registered_at;
-                      const timeStr = time ? new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-
-                      return (
-                        <div key={e.entry_id + '-' + i} className="px-4 py-3 flex items-center gap-3">
-                          <span className={`w-2 h-2 rounded-full flex-shrink-0 ${isEliminated ? 'bg-[#EF4444]' :
-                            isAlternate || isBagged ? 'bg-[#1054AE]' :
-                              isActive ? 'bg-[#0C55C0]' : 'bg-[#0C55C0]'
-                            }`} />
-                          <div className="flex-1 min-w-0">
-                            <p className="text-sm text-[#F2F7FF] truncate">{e.player_name}</p>
-                            <p className="text-xs text-[#BDD0E2] mt-0.5">
-                              {isEliminated ? `Eliminated #${e.finish_position || '?'}` :
-                                isAlternate ? 'Added To Alternates' :
-                                  isBagged ? `Bagged ${formatChips(e.current_chips)}` :
-                                    isActive ? `Seated T${e.table_number || '?'}-S${e.seat_number || '?'}` :
-                                      'Registered'}
-                              {e.rebuy_count > 0 ? ` • ${e.rebuy_count}R` : ''}
-                              {e.addon_taken ? ' • Add-On' : ''}
-                            </p>
-                          </div>
-                          <span className="text-xs text-[#BDD0E2] flex-shrink-0">{timeStr}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="p-8 text-center text-[#BDD0E2]">No Activity Yet</div>
-                )}
-              </div>
+          <SatinDialog
+            id="td-control-activity-log"
+            open
+            onDismiss={() => setShowActivityLog(false)}
+            labelledBy="td-activity-log-title"
+            className="items-end sm:items-center p-0 sm:p-4"
+            sheetClassName="w-full max-w-lg max-h-[70vh] flex flex-col p-0 overflow-hidden rounded-t-2xl sm:rounded-2xl"
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#445E77]">
+              <h3 id="td-activity-log-title" className="text-lg font-bold text-white">Activity Log</h3>
+              <SatinButton
+                variant="secondary"
+                onClick={() => setShowActivityLog(false)}
+                aria-label="Close Activity Log"
+                className="w-10 h-10 rounded-full flex items-center justify-center"
+              >
+                <X className="w-5 h-5 text-white" />
+              </SatinButton>
             </div>
-          </div>
+            <div className="overflow-y-auto px-2 py-2">
+              {floor.entries && floor.entries.length > 0 ? (
+                <div className="divide-y divide-[#445E77]">
+                  {sortedActivityEntries.map((e, i) => {
+                    const isEliminated = e.status === 'eliminated';
+                    const isAlternate = e.status === 'alternate';
+                    // Seat-holding statuses only. A bagged player is still in
+                    // the tournament but is not in a chair, so they get their
+                    // own line rather than being shown "Seated T?-S?".
+                    const isActive = ['active', 'seated'].includes(e.status);
+                    const isBagged = e.status === 'bagged';
+                    const time = e.eliminated_at || e.registered_at;
+                    const timeStr = time ? new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+
+                    return (
+                      <div key={e.entry_id + '-' + i} className="px-4 py-3 flex items-center gap-3">
+                        <span className={`w-2 h-2 rounded-full flex-shrink-0 ${isEliminated ? 'bg-[#EF4444]' :
+                          isAlternate || isBagged ? 'bg-[#1054AE]' :
+                            isActive ? 'bg-[#0C55C0]' : 'bg-[#0C55C0]'
+                          }`} />
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm text-[#F2F7FF] truncate">{e.player_name}</p>
+                          <p className="text-xs text-[#BDD0E2] mt-0.5">
+                            {isEliminated ? `Eliminated #${e.finish_position || '?'}` :
+                              isAlternate ? 'Added To Alternates' :
+                                isBagged ? `Bagged ${formatChips(e.current_chips)}` :
+                                  isActive ? `Seated T${e.table_number || '?'}-S${e.seat_number || '?'}` :
+                                    'Registered'}
+                            {e.rebuy_count > 0 ? ` • ${e.rebuy_count}R` : ''}
+                            {e.addon_taken ? ' • Add-On' : ''}
+                          </p>
+                        </div>
+                        <span className="text-xs text-[#BDD0E2] flex-shrink-0">{timeStr}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="p-8 text-center text-[#BDD0E2]">No Activity Yet</div>
+              )}
+            </div>
+          </SatinDialog>
         )}
 
         {/* ===== MULTI-DAY CONFIRMATION MODAL =====
@@ -1935,237 +1945,255 @@ export default function TDControlCenter() {
             button: bag-and-tag RELEASES the tables, and resume needs them
             back before it will run. */}
         {multiDayAction && (
-          <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center p-4"
-            onClick={() => !multiDayBusy && setMultiDayAction(null)}>
-            <div className="bg-[#0A1829] rounded-2xl w-full max-w-lg p-5 space-y-4"
-              onClick={e => e.stopPropagation()}>
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-full flex items-center justify-center"
-                  style={{ backgroundColor: multiDayAction === 'bag' ? 'rgba(16, 84, 174,0.2)' : 'rgba(16, 84, 174,0.2)' }}>
-                  {multiDayAction === 'bag'
-                    ? <Package className="w-5 h-5 text-[#F2F7FF]" />
-                    : <Play className="w-5 h-5 text-[#F2F7FF]" />}
-                </div>
-                <h3 className="text-lg font-bold text-white">
-                  {multiDayAction === 'bag'
-                    ? `End Day ${tournament.current_day || 1}?`
-                    : `Start Day ${(tournament.current_day || 1) + 1}?`}
-                </h3>
+          <SatinDialog
+            id="td-control-multi-day"
+            open
+            onDismiss={() => { if (!multiDayBusy) setMultiDayAction(null); }}
+            disableEscape={multiDayBusy}
+            labelledBy="td-multi-day-title"
+            className="items-end sm:items-center"
+            sheetClassName="w-full max-w-lg p-5 space-y-4"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-full flex items-center justify-center bg-[#1054AE]/20">
+                {multiDayAction === 'bag'
+                  ? <Package className="w-5 h-5 text-[#F2F7FF]" />
+                  : <Play className="w-5 h-5 text-[#F2F7FF]" />}
               </div>
-              {multiDayAction === 'bag' ? (
-                <div className="text-[#BDD0E2] text-sm space-y-2">
-                  <p>
-                    Every Seated Player Is Bagged With Their Current Chip Count
-                    ({stats.players_seated ? stats.players_seated.toLocaleString() : 0} Player
-                    {stats.players_seated === 1 ? '' : 's'}, {formatChips(stats.total_chips)} In Play).
-                  </p>
-                  <p>Bag Tags Are Sent To The Print Station, One Per Player.</p>
-                  <p>The Tournament Is Paused And Its Tables Are Released Back To The Room.</p>
-                  <p className="text-[#F2F7FF]">
-                    You Will Need To Assign Tables Again Before The Next Day Can Start.
-                  </p>
-                </div>
-              ) : (
-                <div className="text-[#BDD0E2] text-sm space-y-2">
-                  <p>
-                    {stats.players_bagged.toLocaleString()} Bagged Player
-                    {stats.players_bagged === 1 ? '' : 's'} Return With The Chip Count They Bagged.
-                  </p>
-                  <p>A Fresh Random Seat Draw Is Run Across The Assigned Tables.</p>
-                  <p>Seat Cards Are Sent To The Print Station And The Tournament Goes Back To Running.</p>
-                  <p>Start The Clock From The Clock Screen When The Field Is Seated.</p>
-                  {tableSetup && tableSetup.assigned_count < 1 && (
-                    <p className="text-[#EF4444]">
-                      No Tables Are Assigned Yet. Assign Tables First Or This Will Be Refused.
-                    </p>
-                  )}
-                </div>
-              )}
-              <div className="flex gap-3">
-                <SatinButton variant="secondary" onClick={() => setMultiDayAction(null)} disabled={multiDayBusy}
-                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] text-base font-medium active:bg-[#1B3753] disabled:opacity-50">
-                  Cancel
-                </SatinButton>
-                <SatinButton variant="primary" onClick={runMultiDayAction} disabled={multiDayBusy}
-                  className="flex-1 py-3 rounded-xl text-base font-bold active:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2"
-                  style={{ color: multiDayAction === 'bag' ? '#000' : '#fff' }}>
-                  {multiDayBusy
-                    ? <Loader2 className="w-4 h-4 animate-spin" />
-                    : (multiDayAction === 'bag' ? <Package className="w-4 h-4" /> : <Play className="w-4 h-4" />)}
-                  {multiDayAction === 'bag' ? 'Bag And Tag' : 'Start The Day'}
-                </SatinButton>
-              </div>
+              <h3 id="td-multi-day-title" className="text-lg font-bold text-white">
+                {multiDayAction === 'bag'
+                  ? `End Day ${tournament.current_day || 1}?`
+                  : `Start Day ${(tournament.current_day || 1) + 1}?`}
+              </h3>
             </div>
-          </div>
+            {multiDayAction === 'bag' ? (
+              <div className="text-[#BDD0E2] text-sm space-y-2">
+                <p>
+                  Every Seated Player Is Bagged With Their Current Chip Count
+                  ({stats.players_seated ? stats.players_seated.toLocaleString() : 0} Player
+                  {stats.players_seated === 1 ? '' : 's'}, {formatChips(stats.total_chips)} In Play).
+                </p>
+                <p>Bag Tags Are Sent To The Print Station, One Per Player.</p>
+                <p>The Tournament Is Paused And Its Tables Are Released Back To The Room.</p>
+                <p className="text-[#F2F7FF]">
+                  You Will Need To Assign Tables Again Before The Next Day Can Start.
+                </p>
+              </div>
+            ) : (
+              <div className="text-[#BDD0E2] text-sm space-y-2">
+                <p>
+                  {stats.players_bagged.toLocaleString()} Bagged Player
+                  {stats.players_bagged === 1 ? '' : 's'} Return With The Chip Count They Bagged.
+                </p>
+                <p>A Fresh Random Seat Draw Is Run Across The Assigned Tables.</p>
+                <p>Seat Cards Are Sent To The Print Station And The Tournament Goes Back To Running.</p>
+                <p>Start The Clock From The Clock Screen When The Field Is Seated.</p>
+                {tableSetup && tableSetup.assigned_count < 1 && (
+                  <p className="text-[#EF4444]">
+                    No Tables Are Assigned Yet. Assign Tables First Or This Will Be Refused.
+                  </p>
+                )}
+              </div>
+            )}
+            <div className="flex gap-3">
+              <SatinButton variant="secondary" onClick={() => setMultiDayAction(null)} disabled={multiDayBusy}
+                className="flex-1 py-3 rounded-xl text-[#F2F7FF] text-base font-medium active:bg-[#1B3753] disabled:opacity-50">
+                Cancel
+              </SatinButton>
+              <SatinButton variant="primary" onClick={runMultiDayAction} disabled={multiDayBusy}
+                className="flex-1 py-3 rounded-xl text-white text-base font-bold active:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2">
+                {multiDayBusy
+                  ? <Loader2 className="w-4 h-4 animate-spin" />
+                  : (multiDayAction === 'bag' ? <Package className="w-4 h-4" /> : <Play className="w-4 h-4" />)}
+                {multiDayAction === 'bag' ? 'Bag And Tag' : 'Start The Day'}
+              </SatinButton>
+            </div>
+          </SatinDialog>
         )}
 
         {/* ===== ASSIGN TABLES MODAL ===== */}
         {assignModal && (
-          <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center p-4"
-            onClick={() => !assigning && setAssignModal(false)}>
-            <div className="bg-[#0A1829] rounded-2xl w-full max-w-lg p-5 space-y-4"
-              onClick={e => e.stopPropagation()}>
-              <h3 className="text-lg font-bold text-white">Assign Tables</h3>
-              <p className="text-[#BDD0E2] text-sm">
-                Reserves Free Tables In Table Number Order For This Tournament.
-                A Table Running A Cash Game Or Another Tournament Is Never Taken.
+          <SatinDialog
+            id="td-control-assign-tables"
+            open
+            onDismiss={() => { if (!assigning) setAssignModal(false); }}
+            disableEscape={assigning}
+            labelledBy="td-assign-tables-title"
+            className="items-end sm:items-center"
+            sheetClassName="w-full max-w-lg p-5 space-y-4"
+          >
+            <h3 id="td-assign-tables-title" className="text-lg font-bold text-white">Assign Tables</h3>
+            <p className="text-[#BDD0E2] text-sm">
+              Reserves Free Tables In Table Number Order For This Tournament.
+              A Table Running A Cash Game Or Another Tournament Is Never Taken.
+            </p>
+            <div>
+              <label htmlFor="td-assign-table-count" className="block text-xs font-bold text-[#BDD0E2] uppercase tracking-wider mb-2">
+                How Many Tables
+              </label>
+              <input
+                id="td-assign-table-count"
+                type="number"
+                min="1"
+                max="100"
+                value={assignCount}
+                onChange={e => setAssignCount(e.target.value)}
+                className="w-full h-12 bg-[#132A42] border border-[#5A7590] rounded-xl px-4 text-[#F2F7FF] text-base focus:outline-none focus:border-[#1054AE]"
+              />
+              <p className="text-[#BDD0E2] text-xs mt-2">
+                Currently Assigned: {tableSetup?.assigned_count || 0}. Free In The Room: {tableSetup?.available_count || 0}.
               </p>
-              <div>
-                <label className="block text-xs font-bold text-[#BDD0E2] uppercase tracking-wider mb-2">
-                  How Many Tables
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  max="100"
-                  value={assignCount}
-                  onChange={e => setAssignCount(e.target.value)}
-                  className="w-full h-12 bg-[#132A42] border border-[#5A7590] rounded-xl px-4 text-[#F2F7FF] text-base focus:outline-none focus:border-[#1054AE]"
-                />
-                <p className="text-[#BDD0E2] text-xs mt-2">
-                  Currently Assigned: {tableSetup?.assigned_count || 0}. Free In The Room: {tableSetup?.available_count || 0}.
-                </p>
-              </div>
-              <div className="flex gap-3">
-                <SatinButton variant="secondary" onClick={() => setAssignModal(false)} disabled={assigning}
-                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] text-base font-medium active:bg-[#1B3753] disabled:opacity-50">
-                  Cancel
-                </SatinButton>
-                <SatinButton variant="primary" onClick={handleAssignTables} disabled={assigning}
-                  className="flex-1 py-3 rounded-xl text-white text-base font-bold active:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2">
-                  {assigning ? <Loader2 className="w-4 h-4 animate-spin" /> : <LayoutGrid className="w-4 h-4" />}
-                  Assign
-                </SatinButton>
-              </div>
             </div>
-          </div>
+            <div className="flex gap-3">
+              <SatinButton variant="secondary" onClick={() => setAssignModal(false)} disabled={assigning}
+                className="flex-1 py-3 rounded-xl text-[#F2F7FF] text-base font-medium active:bg-[#1B3753] disabled:opacity-50">
+                Cancel
+              </SatinButton>
+              <SatinButton variant="primary" onClick={handleAssignTables} disabled={assigning}
+                className="flex-1 py-3 rounded-xl text-white text-base font-bold active:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2">
+                {assigning ? <Loader2 className="w-4 h-4 animate-spin" /> : <LayoutGrid className="w-4 h-4" />}
+                Assign
+              </SatinButton>
+            </div>
+          </SatinDialog>
         )}
 
         {/* ===== BROADCAST MESSAGE MODAL ===== */}
         {messageModal && (
-          <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center p-4"
-            onClick={() => setMessageModal(false)}>
-            <div className="bg-[#0A1829] rounded-2xl w-full max-w-lg p-5 space-y-4 border border-[#445E77]"
-              onClick={e => e.stopPropagation()}>
-              <div className="flex items-center justify-between">
-                <h3 className="text-lg font-bold text-white">Broadcast Announcement</h3>
-                <SatinButton variant="primary" onClick={() => { setMessageModal(false); setPushModal(true); }}
-                  className="px-3 py-1.5 rounded-lg text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5">
-                  <Bell className="w-3.5 h-3.5" /> Push To Players
-                </SatinButton>
-              </div>
-              <textarea
-                value={messageText}
-                onChange={e => setMessageText(e.target.value)}
-                placeholder="Enter Message For Clock Displays..."
-                rows={3}
-                className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-[#F2F7FF] text-base placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE] resize-none"
-                autoFocus
-              />
-              <div className="flex gap-2 flex-wrap">
-                {ANNOUNCEMENT_PRESETS.map(q => (
-                  <SatinButton variant="secondary" key={q} onClick={() => setMessageText(q)}
-                    className="px-3 py-2 rounded-lg text-[#BDD0E2] text-xs active:bg-[#1B3753]">
-                    {q}
-                  </SatinButton>
-                ))}
-              </div>
-              <div className="flex gap-3">
-                <SatinButton variant="secondary" onClick={() => setMessageModal(false)}
-                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] text-base font-medium active:bg-[#1B3753]">
-                  Cancel
-                </SatinButton>
-                <SatinButton variant="primary" onClick={handleSendMessage}
-                  disabled={!messageText.trim() || sendingMessage}
-                  className="flex-1 py-3 rounded-xl text-white text-base font-medium active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2">
-                  {sendingMessage ? <Loader2 className="w-4 h-4 animate-spin" /> : <Volume2 className="w-4 h-4" />}
-                  Broadcast
-                </SatinButton>
-              </div>
+          <SatinDialog
+            id="td-control-broadcast-message"
+            open
+            onDismiss={() => { if (!sendingMessage) setMessageModal(false); }}
+            disableEscape={sendingMessage}
+            labelledBy="td-broadcast-message-title"
+            className="items-end sm:items-center"
+            sheetClassName="w-full max-w-lg p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 id="td-broadcast-message-title" className="text-lg font-bold text-white">Broadcast Announcement</h3>
+              <SatinButton variant="primary" onClick={() => { setMessageModal(false); setPushModal(true); }}
+                className="px-3 py-1.5 rounded-lg text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5">
+                <Bell className="w-3.5 h-3.5" /> Push To Players
+              </SatinButton>
             </div>
-          </div>
+            <textarea
+              value={messageText}
+              onChange={e => setMessageText(e.target.value)}
+              placeholder="Enter Message For Clock Displays..."
+              rows={3}
+              className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-[#F2F7FF] text-base placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE] resize-none"
+              autoFocus
+            />
+            <div className="flex gap-2 flex-wrap">
+              {ANNOUNCEMENT_PRESETS.map(q => (
+                <SatinButton variant="secondary" key={q} onClick={() => setMessageText(q)}
+                  className="px-3 py-2 rounded-lg text-[#BDD0E2] text-xs active:bg-[#1B3753]">
+                  {q}
+                </SatinButton>
+              ))}
+            </div>
+            <div className="flex gap-3">
+              <SatinButton variant="secondary" onClick={() => setMessageModal(false)}
+                className="flex-1 py-3 rounded-xl text-[#F2F7FF] text-base font-medium active:bg-[#1B3753]">
+                Cancel
+              </SatinButton>
+              <SatinButton variant="primary" onClick={handleSendMessage}
+                disabled={!messageText.trim() || sendingMessage}
+                className="flex-1 py-3 rounded-xl text-white text-base font-medium active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2">
+                {sendingMessage ? <Loader2 className="w-4 h-4 animate-spin" /> : <Volume2 className="w-4 h-4" />}
+                Broadcast
+              </SatinButton>
+            </div>
+          </SatinDialog>
         )}
 
         {/* ===== PLAYER PUSH NOTIFICATION MODAL ===== */}
         {pushModal && (
-          <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center p-4"
-            onClick={() => !sendingPush && setPushModal(false)}>
-            <div className="bg-[#0A1829] rounded-2xl w-full max-w-lg p-5 space-y-4 border border-[#445E77]"
-              onClick={e => e.stopPropagation()}>
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-[#0C55C0]/20 flex items-center justify-center">
-                  <Bell className="w-5 h-5 text-[#F2F7FF]" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-bold text-white">Push Alert To Players</h3>
-                  <p className="text-xs text-[#BDD0E2]">Sends A Push And In-App Alert To All Active And Bagged Players.</p>
-                </div>
+          <SatinDialog
+            id="td-control-push-alert"
+            open
+            onDismiss={() => { if (!sendingPush) setPushModal(false); }}
+            disableEscape={sendingPush}
+            labelledBy="td-push-alert-title"
+            className="items-end sm:items-center"
+            sheetClassName="w-full max-w-lg p-5 space-y-4"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-[#0C55C0]/20 flex items-center justify-center">
+                <Bell className="w-5 h-5 text-[#F2F7FF]" />
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                {PUSH_ALERT_TYPES.map(pt => (
-                  <SatinButton variant={pushType === pt.key ? 'primary' : 'secondary'}
-                    key={pt.key}
-                    onClick={() => setPushType(pt.key)}
-                    className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold text-left border ${pushType === pt.key
-                      ? 'border-[#1054AE] text-white'
-                      : 'border-[#445E77] text-[#BDD0E2]'
-                      }`}
-                  >
-                    {pt.label}
-                  </SatinButton>
-                ))}
-              </div>
-              <textarea
-                value={pushText}
-                onChange={e => setPushText(e.target.value)}
-                placeholder={pushType === 'custom' ? 'Enter Custom Player Alert...' : 'Optional Custom Message Override...'}
-                rows={2}
-                className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-[#F2F7FF] text-sm placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE] resize-none"
-              />
-              <div className="flex gap-3">
-                <SatinButton variant="secondary" onClick={() => setPushModal(false)} disabled={sendingPush}
-                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] text-base font-medium active:bg-[#1B3753] disabled:opacity-50">
-                  Cancel
-                </SatinButton>
-                <SatinButton variant="primary" onClick={handleSendPush}
-                  disabled={sendingPush || (pushType === 'custom' && !pushText.trim())}
-                  className="flex-1 py-3 rounded-xl text-white text-base font-bold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2">
-                  {sendingPush ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                  {sendingPush ? 'Sending...' : 'Send Push Alert'}
-                </SatinButton>
+              <div>
+                <h3 id="td-push-alert-title" className="text-lg font-bold text-white">Push Alert To Players</h3>
+                <p className="text-xs text-[#BDD0E2]">Sends A Push And In-App Alert To All Active And Bagged Players.</p>
               </div>
             </div>
-          </div>
+            <div className="grid grid-cols-2 gap-2">
+              {PUSH_ALERT_TYPES.map(pt => (
+                <SatinButton variant={pushType === pt.key ? 'primary' : 'secondary'}
+                  key={pt.key}
+                  onClick={() => setPushType(pt.key)}
+                  className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold text-left border ${pushType === pt.key
+                    ? 'border-[#1054AE] text-white'
+                    : 'border-[#445E77] text-[#BDD0E2]'
+                    }`}
+                >
+                  {pt.label}
+                </SatinButton>
+              ))}
+            </div>
+            <textarea
+              value={pushText}
+              onChange={e => setPushText(e.target.value)}
+              placeholder={pushType === 'custom' ? 'Enter Custom Player Alert...' : 'Optional Custom Message Override...'}
+              rows={2}
+              className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-[#F2F7FF] text-sm placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1054AE] resize-none"
+            />
+            <div className="flex gap-3">
+              <SatinButton variant="secondary" onClick={() => setPushModal(false)} disabled={sendingPush}
+                className="flex-1 py-3 rounded-xl text-[#F2F7FF] text-base font-medium active:bg-[#1B3753] disabled:opacity-50">
+                Cancel
+              </SatinButton>
+              <SatinButton variant="primary" onClick={handleSendPush}
+                disabled={sendingPush || (pushType === 'custom' && !pushText.trim())}
+                className="flex-1 py-3 rounded-xl text-white text-base font-bold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2">
+                {sendingPush ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                {sendingPush ? 'Sending...' : 'Send Push Alert'}
+              </SatinButton>
+            </div>
+          </SatinDialog>
         )}
 
         {/* ===== FINAL TABLE CONFIRMATION MODAL ===== */}
         {confirmFinalTable && (
-          <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
-            onClick={() => !floorControlBusy && setConfirmFinalTable(false)}>
-            <div className="bg-[#0A1829] rounded-2xl w-full max-w-sm p-6 border border-[#445E77]"
-              onClick={e => e.stopPropagation()}>
-              <div className="text-center mb-4">
-                <div className="w-12 h-12 rounded-full bg-[#0C55C0]/20 mx-auto mb-3 flex items-center justify-center">
-                  <Star className="w-6 h-6 text-[#F2F7FF]" />
-                </div>
-                <h3 className="text-lg font-bold text-white">Start Final Table?</h3>
-                <p className="text-sm text-[#BDD0E2] mt-1">
-                  Combines All Remaining Players Onto Table 1 And Activates Final Table Mode.
-                </p>
+          <SatinDialog
+            id="td-control-final-table"
+            open
+            onDismiss={() => { if (!floorControlBusy) setConfirmFinalTable(false); }}
+            disableEscape={Boolean(floorControlBusy)}
+            labelledBy="td-final-table-title"
+            sheetClassName="w-full max-w-sm p-6"
+          >
+            <div className="text-center mb-4">
+              <div className="w-12 h-12 rounded-full bg-[#0C55C0]/20 mx-auto mb-3 flex items-center justify-center">
+                <Star className="w-6 h-6 text-[#F2F7FF]" />
               </div>
-              <div className="flex gap-3">
-                <SatinButton variant="secondary" onClick={() => setConfirmFinalTable(false)} disabled={!!floorControlBusy}
-                  className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753] disabled:opacity-50">
-                  Cancel
-                </SatinButton>
-                <SatinButton variant="primary" onClick={handleFinalTable} disabled={!!floorControlBusy}
-                  className="flex-1 py-3 rounded-xl text-white font-bold active:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2">
-                  {floorControlBusy === 'final_table' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Star className="w-4 h-4" />}
-                  Confirm
-                </SatinButton>
-              </div>
+              <h3 id="td-final-table-title" className="text-lg font-bold text-white">Start Final Table?</h3>
+              <p className="text-sm text-[#BDD0E2] mt-1">
+                Combines All Remaining Players Onto Table 1 And Activates Final Table Mode.
+              </p>
             </div>
-          </div>
+            <div className="flex gap-3">
+              <SatinButton variant="secondary" onClick={() => setConfirmFinalTable(false)} disabled={!!floorControlBusy}
+                className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753] disabled:opacity-50">
+                Cancel
+              </SatinButton>
+              <SatinButton variant="primary" onClick={handleFinalTable} disabled={!!floorControlBusy}
+                className="flex-1 py-3 rounded-xl text-white font-bold active:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2">
+                {floorControlBusy === 'final_table' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Star className="w-4 h-4" />}
+                Confirm
+              </SatinButton>
+            </div>
+          </SatinDialog>
         )}
 
         {/* ===== BOTTOM NAV BAR ===== */}
