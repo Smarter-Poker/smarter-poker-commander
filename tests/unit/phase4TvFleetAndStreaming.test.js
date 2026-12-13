@@ -721,7 +721,7 @@ describe('Item #16: Burn-In Pixel-Shift Orbiter, Emergency Override & Per-TV Chi
     expect(sanitized.chimes.high_hand).toEqual({ enabled: true, volume: 0.5 });
     expect(sanitized.chimes.bbj).toEqual({ enabled: false, volume: 1 });
     expect(sanitized.chimes.table_break).toEqual({ enabled: true, volume: 0 });
-    expect(sanitized.quiet_hours).toEqual({ enabled: true, start: '22:00', end: '08:00', mute_emergency: false });
+    expect(sanitized.quiet_hours).toEqual({ enabled: true, start: '22:00', end: '08:00', mute_emergency: false, mute_voice: true });
 
     // Overnight quiet hours check (23:30 UTC inside 22:00-08:00 UTC; 14:00 UTC outside)
     expect(isWithinTvQuietHours(sanitized.quiet_hours, new Date('2026-12-13T23:30:00Z'), 'UTC')).toBe(true);

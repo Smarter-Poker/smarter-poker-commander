@@ -32,6 +32,7 @@ import {
 } from '../lib/commander/displayPrefs';
 import {
   updateServerClockOffset,
+  getServerClockOffsetMs,
   getSyncedServerNowMs,
   computePhaseLockedSlot,
   msUntilNextPhaseBoundary,
@@ -40,7 +41,7 @@ import {
   COMMANDER_HEALTH_PATH,
   extractVerifiedHealthVersion,
 } from '../lib/commander/versionSkew';
-import { clearTvBoardSnapshots } from '../lib/commander/tvOfflineCache';
+import { clearTvBoardSnapshots, clearTvMediaCache } from '../lib/commander/tvOfflineCache';
 import { useTvRealtime } from '../lib/commander/tvRealtime';
 import {
   getCachedDeviceConfig,
@@ -413,6 +414,7 @@ export default function useDisplayHeartbeat({
       window.localStorage.removeItem('commander_tv_overnight_refresh_date');
       window.sessionStorage.removeItem('commander_tv_remote_scale');
       clearTvBoardSnapshots();
+      await clearTvMediaCache();
     } catch { /* ignore */ }
     window.location.reload();
   }, []);
@@ -520,6 +522,9 @@ export default function useDisplayHeartbeat({
               ...(tvTele && Number.isFinite(tvTele.text_scale) ? { text_scale: tvTele.text_scale } : {}),
               ...(tvTele && typeof tvTele.is_fire_tv === 'boolean' ? { is_fire_tv: tvTele.is_fire_tv } : {}),
               ...(tvTele && typeof tvTele.audio_unlocked === 'boolean' ? { audio_unlocked: tvTele.audio_unlocked } : {}),
+              ...(tvTele && typeof tvTele.voice_pa_enabled === 'boolean' ? { voice_pa_enabled: tvTele.voice_pa_enabled } : {}),
+              ...(tvTele && typeof tvTele.announcer_voice === 'string' && tvTele.announcer_voice ? { announcer_voice: tvTele.announcer_voice } : {}),
+              ...(tvTele && typeof tvTele.last_announcement_at === 'string' && tvTele.last_announcement_at ? { last_announcement_at: tvTele.last_announcement_at } : {}),
               ...(tvTele && Number.isFinite(tvTele.fps) ? { fps: tvTele.fps } : {}),
               ...(tvTele && Number.isFinite(tvTele.heap_mb) ? { heap_mb: tvTele.heap_mb } : {}),
               ...(tvTele && Number.isFinite(tvTele.ws_reconnects) ? { ws_reconnects: tvTele.ws_reconnects } : {}),
@@ -537,6 +542,9 @@ export default function useDisplayHeartbeat({
               ...(nativeInfo && nativeInfo.lan_ip ? { lan_ip: nativeInfo.lan_ip } : {}),
               ...(nativeInfo && Number.isFinite(Number(nativeInfo.wifi_rssi)) ? { wifi_rssi: Number(nativeInfo.wifi_rssi) } : {}),
               ...(nativeInfo && nativeInfo.app_version ? { native_app_version: nativeInfo.app_version } : {}),
+              ...(nativeInfo && typeof nativeInfo.hdmi_connected === 'boolean' ? { hdmi_connected: nativeInfo.hdmi_connected } : {}),
+              ...(nativeInfo && Number.isFinite(Number(nativeInfo.render_crashes)) ? { render_crashes: Number(nativeInfo.render_crashes) } : {}),
+              clock_drift_ms: getServerClockOffsetMs(),
               ...(pendingImpressions ? { slide_impressions: pendingImpressions } : {}),
             }),
             signal: controller.signal,

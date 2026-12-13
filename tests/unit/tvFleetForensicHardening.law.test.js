@@ -385,9 +385,10 @@ describe('Forensic Hardening — Structural Source-Contract Anti-Regression Laws
     expect(hb).toMatch(/const clearIfCredentialRevoked = async[\s\S]{0,900}source:\s*credentialSource/);
     expect(hb).not.toMatch(/const clearIfCredentialRevoked = async[\s\S]{0,900}source:\s*'tv_short'/);
 
-    // #2: Hard Repair clears tvOfflineCache snapshots
-    expect(hb).toContain("import { clearTvBoardSnapshots } from '../lib/commander/tvOfflineCache';");
+    // #2: Hard Repair clears tvOfflineCache snapshots + media CacheStorage
+    expect(hb).toMatch(/import \{[^}]*clearTvBoardSnapshots[^}]*\} from '\.\.\/lib\/commander\/tvOfflineCache';/);
     expect(hb).toContain('clearTvBoardSnapshots();');
+    expect(hb).toContain('clearTvMediaCache();');
 
     // #3: Live native APK telemetry query on every heartbeat
     expect(hb).toContain('window.CommanderNativeKiosk.getDeviceInfoJson()');

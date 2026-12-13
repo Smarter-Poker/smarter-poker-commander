@@ -31,7 +31,11 @@ import PageHelp from '../../../../src/components/commander/shared/PageHelp';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, apiError, apiFailed, asArray, asObject, isPlainObject, readJson } from '../../../../src/lib/commander/apiShape';
 import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
-import { getSelectedAnnouncerVoice } from '../../../../src/lib/commander/announcementVoices';
+import {
+  getSelectedAnnouncerVoice,
+  hasSavedLocalAnnouncerVoice,
+  setSelectedAnnouncerVoice,
+} from '../../../../src/lib/commander/announcementVoices';
 import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 const TdQrActionBar = dynamic(() => import('../../../../src/components/commander/td/TdQrActionBar'), { ssr: false });
@@ -258,6 +262,9 @@ export default function TDControlCenter() {
   // 'resume' -> bring the bagged field back and redraw seats
   const [multiDayAction, setMultiDayAction] = useState(null);
   const [multiDayBusy, setMultiDayBusy] = useState(false);
+  const [pausedElapsedSeconds, setPausedElapsedSeconds] = useState(0);
+  const [venueDefaultVoice, setVenueDefaultVoice] = useState('');
+  const undoToastTimerRef = useRef(null);
 
   // ── Live synced clock state ──
   const [clockMeta, setClockMeta] = useState(null);
@@ -355,19 +362,57 @@ export default function TDControlCenter() {
     }
   }, [tournamentId]);
 
-  // Keep the TD Overview clock display live and drift-free while running
+  // Keep the TD Overview clock display live and drift-free while running,
+  // and tick elapsed pause duration while paused.
+  const pausedAtIso = floor?.clock?.clock_state?.pausedAt || null;
   useEffect(() => {
     if (clockTimerRef.current) clearInterval(clockTimerRef.current);
     const status = floor?.clock?.clock_state?.status;
     if (status === 'running') {
+      setPausedElapsedSeconds(0);
       clockTimerRef.current = setInterval(() => {
         if (targetEndServerMsRef.current == null) return;
         const nextSecs = Math.max(0, Math.round((targetEndServerMsRef.current - (Date.now() + serverOffsetRef.current)) / 1000));
         setClockSeconds(prev => (prev === nextSecs ? prev : nextSecs));
       }, 500);
+    } else if ((status === 'paused' || floor?.tournament?.status === 'paused') && pausedAtIso) {
+      const updatePaused = () => {
+        const startedMs = new Date(pausedAtIso).getTime();
+        if (!Number.isFinite(startedMs)) return;
+        setPausedElapsedSeconds(Math.max(0, Math.floor((Date.now() + serverOffsetRef.current - startedMs) / 1000)));
+      };
+      updatePaused();
+      clockTimerRef.current = setInterval(updatePaused, 1000);
+    } else {
+      setPausedElapsedSeconds(0);
     }
     return () => { if (clockTimerRef.current) clearInterval(clockTimerRef.current); };
-  }, [floor?.clock?.clock_state?.status]);
+  }, [floor?.clock?.clock_state?.status, floor?.tournament?.status, pausedAtIso]);
+
+  // Inherit venue default announcer voice when operator has no local override
+  useEffect(() => {
+    const venueId = floor?.tournament?.venue_id;
+    if (!venueId) return;
+    let cancelled = false;
+    commanderFetch(`/api/commander/settings?venue_id=${encodeURIComponent(venueId)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (cancelled) return;
+        const defVoice = json?.data?.default_announcer_voice;
+        if (typeof defVoice === 'string' && defVoice.trim()) {
+          setVenueDefaultVoice(defVoice);
+          if (!hasSavedLocalAnnouncerVoice()) {
+            setSelectedAnnouncerVoice(defVoice);
+          }
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [floor?.tournament?.venue_id]);
+
+  useEffect(() => () => {
+    if (undoToastTimerRef.current) clearTimeout(undoToastTimerRef.current);
+  }, []);
 
   // Initial load + Realtime subscription + adaptive fallback poll.
   // The Control Center is the one screen that genuinely reads every section
@@ -649,7 +694,7 @@ export default function TDControlCenter() {
     }
   };
 
-  const handleClockPauseResume = async () => {
+  const handleClockPauseResume = async (overrideAction = null) => {
     if (!floor?.tournament || floorControlBusy) return;
     const tStatus = floor.tournament.status;
     const cs = floor.clock?.clock_state || {};
@@ -659,7 +704,9 @@ export default function TDControlCenter() {
       cs.status === 'running' ||
       (['running', 'final_table', 'hand_for_hand'].includes(tStatus) && cs.status !== 'paused')
     );
-    const action = notStarted ? 'start' : running ? 'pause' : 'resume';
+    const action = typeof overrideAction === 'string' && overrideAction
+      ? overrideAction
+      : (notStarted ? 'start' : running ? 'pause' : 'resume');
     setFloorControlBusy('clock');
     try {
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, {
@@ -675,14 +722,25 @@ export default function TDControlCenter() {
         });
         return;
       }
+      if (undoToastTimerRef.current) clearTimeout(undoToastTimerRef.current);
+      const isUndoable = !overrideAction && (action === 'pause' || action === 'resume');
       setToast({
         type: 'success',
         text: action === 'pause'
           ? 'Tournament Clock Paused.'
           : action === 'resume'
             ? 'Tournament Clock Resumed.'
-            : 'Tournament Clock Started.'
+            : 'Tournament Clock Started.',
+        ...(isUndoable ? {
+          undoAction: action === 'pause' ? 'resume' : 'pause',
+          undoLabel: action === 'pause' ? 'Undo Pause' : 'Undo Resume',
+        } : {}),
       });
+      if (isUndoable) {
+        undoToastTimerRef.current = setTimeout(() => {
+          setToast((prev) => (prev?.undoAction ? null : prev));
+        }, 5500);
+      }
       await fetchFloor();
       broadcastChange('tournaments');
     } catch (err) {
@@ -940,10 +998,13 @@ export default function TDControlCenter() {
 
   const handleAnnounceBlinds = () => {
     const msg = buildBlindsAnnouncement(currentBlindRow, displayLevel);
+    const voiceId = hasSavedLocalAnnouncerVoice()
+      ? getSelectedAnnouncerVoice()
+      : (venueDefaultVoice || getSelectedAnnouncerVoice());
     const spoken = announceCustom(msg, {
       force: true,
       clipKey: currentBlindRow?.is_break ? 'break_started' : 'level_up',
-      voiceId: getSelectedAnnouncerVoice(),
+      voiceId,
     });
     setToast({
       type: spoken ? 'success' : 'error',
@@ -1087,7 +1148,7 @@ export default function TDControlCenter() {
               <p className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider mb-2">Floor Controls</p>
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 <SatinButton variant={isClockRunning ? 'danger' : 'primary'}
-                  onClick={handleClockPauseResume}
+                  onClick={() => handleClockPauseResume()}
                   disabled={!!floorControlBusy}
                   aria-label={isClockRunning ? 'Pause Clock' : 'Resume Clock'}
                   className="min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold text-white flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-50"
@@ -1485,7 +1546,12 @@ export default function TDControlCenter() {
                     )}
                     {isClockPaused && (
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#DC2626]/20 border border-[#EF4444]/50 text-[#F2F7FF]">
-                        PAUSED
+                        {pausedElapsedSeconds > 0 ? `PAUSED ${formatClock(pausedElapsedSeconds)}` : 'PAUSED'}
+                      </span>
+                    )}
+                    {isClockPaused && clock?.clock_state?.pause_reason && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#132A42] border border-[#445E77] text-[#F2F7FF]">
+                        {clock.clock_state.pause_reason}
                       </span>
                     )}
                   </div>
@@ -1530,7 +1596,7 @@ export default function TDControlCenter() {
                   variant={isClockRunning ? 'danger' : 'primary'}
                   type="button"
                   disabled={!!floorControlBusy}
-                  onClick={handleClockPauseResume}
+                  onClick={() => handleClockPauseResume()}
                   aria-label={isClockRunning ? 'Pause Tournament Clock' : isClockPaused ? 'Resume Tournament Clock' : 'Start Tournament Clock'}
                   className="min-h-[44px] px-3 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50"
                 >
@@ -2142,6 +2208,30 @@ export default function TDControlCenter() {
           maxWidth: 360,
         }}>
           <span>{toast.text}</span>
+          {toast.undoAction && (
+            <button
+              type="button"
+              onClick={() => {
+                const nextAction = toast.undoAction;
+                if (undoToastTimerRef.current) clearTimeout(undoToastTimerRef.current);
+                setToast(null);
+                handleClockPauseResume(nextAction);
+              }}
+              style={{
+                background: 'transparent',
+                border: '1px solid rgba(255,255,255,0.65)',
+                borderRadius: 8,
+                color: '#fff',
+                cursor: 'pointer',
+                fontSize: 12,
+                fontWeight: 700,
+                padding: '4px 8px',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {toast.undoLabel || 'Undo'}
+            </button>
+          )}
           <button onClick={() => setToast(null)} style={{
             background: 'none', border: 'none', color: '#fff',
             cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
