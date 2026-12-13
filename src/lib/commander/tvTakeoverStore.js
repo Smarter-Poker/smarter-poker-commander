@@ -41,10 +41,12 @@ async function refreshVenue(key) {
     const rawBilingual = String(d.bilingual_tv_mode || 'off').trim().toLowerCase();
     const bilingualTvMode = ['off', 'rotate', 'dual'].includes(rawBilingual) ? rawBilingual : 'off';
     const rewardsLadder = d.rewards_ladder && typeof d.rewards_ladder === 'object' ? d.rewards_ladder : null;
+    const activePaCallout = d.active_pa_callout || null;
 
     entry.state = {
       activeTakeover,
       activeEmergency,
+      activePaCallout,
       reloadNonce,
       displaySlides,
       bilingualTvMode,
@@ -89,6 +91,7 @@ export function subscribeTvTakeoverStore(venueId, listener) {
       state: {
         activeTakeover: null,
         activeEmergency: null,
+        activePaCallout: null,
         reloadNonce: null,
         displaySlides: [],
         bilingualTvMode: 'off',

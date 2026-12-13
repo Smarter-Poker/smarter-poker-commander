@@ -548,16 +548,18 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
     const nextMinutes = typeof adjustedMember?.time_balance_minutes === 'number'
       ? adjustedMember.time_balance_minutes
       : null;
-    const replayed = Boolean(
-      data?.replayed === true
-      || (hasReceiptBounds
-        && returnedReceipt.before_minutes !== returnedReceipt.after_minutes
-        && (
-          (returnedReceipt.after_minutes === priorMinutes && returnedReceipt.before_minutes !== priorMinutes)
-          || (nextMinutes !== null && nextMinutes === priorMinutes)
-        ))
-      || (!reverse && delta !== 0 && nextMinutes !== null && nextMinutes === priorMinutes)
-    );
+    const replayed = typeof data?.replayed === 'boolean'
+      ? data.replayed
+      : Boolean(
+        hasReceiptBounds
+          ? (
+            returnedReceipt.before_minutes !== returnedReceipt.after_minutes
+            && returnedReceipt.after_minutes === priorMinutes
+            && returnedReceipt.before_minutes !== priorMinutes
+            && (nextMinutes === null || nextMinutes === priorMinutes)
+          )
+          : (!reverse && delta !== 0 && nextMinutes !== null && nextMinutes === priorMinutes)
+      );
     if (!replayed) {
       try {
         const { data: activeSessions, error: sessErr } = await getSupabase()
@@ -571,14 +573,33 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
           console.warn('[members/[id]] active table session lookup warning:', sessErr.message || sessErr);
         } else if (Array.isArray(activeSessions) && activeSessions.length > 0) {
           const notifiedTables = new Set();
+          const broadcastPromises = [];
           for (const s of activeSessions) {
             if (s?.table_number !== null && s?.table_number !== undefined && !notifiedTables.has(String(s.table_number))) {
               notifiedTables.add(String(s.table_number));
-              broadcastTableSync({
-                venueId: existingMember.venue_id,
-                tableNumber: s.table_number,
-                reason: 'member_card_time_updated',
-              });
+              broadcastPromises.push(
+                Promise.resolve(
+                  broadcastTableSync({
+                    venueId: existingMember.venue_id,
+                    tableNumber: s.table_number,
+                    reason: 'member_card_time_updated',
+                  }),
+                ),
+              );
+            }
+          }
+          if (broadcastPromises.length > 0) {
+            let syncTimer;
+            try {
+              await Promise.race([
+                Promise.allSettled(broadcastPromises),
+                new Promise((resolve) => {
+                  syncTimer = setTimeout(resolve, 800);
+                  if (syncTimer && typeof syncTimer.unref === 'function') syncTimer.unref();
+                }),
+              ]);
+            } finally {
+              if (syncTimer) clearTimeout(syncTimer);
             }
           }
         }

@@ -92,7 +92,44 @@ function requireServiceRoleKey(label) {
 }
 
 /**
- * Patched createClient that wraps auth.getUser with local JWT fallback.
+ * Pre-execution-503 retry (2026-08-31 PGRST002 outage; ported from upstream
+ * commander-shared / club-arena pgrstRetryFetch). PostgREST returns 503 with
+ * code PGRST001/PGRST002/PGRST003 BEFORE the statement executes (no DB
+ * connection / schema cache loading / pool acquisition timed out), so
+ * replaying those is safe for any method, POSTs included - the statement
+ * never ran. Any other 503, a non-JSON 503, or a network throw is NOT retried.
+ */
+const PGRST_RETRYABLE = new Set(['PGRST001', 'PGRST002', 'PGRST003']);
+const PGRST_RETRY_DELAYS_MS = [300, 1200];
+
+function withPgrstRetry(baseFetch) {
+  const doFetch = baseFetch || ((input, init) => fetch(input, init));
+  return async function pgrstRetryFetch(input, init) {
+    let attempt = 0;
+    for (;;) {
+      // A Request object's body stream is consumed by fetch - clone per
+      // attempt so a retry never replays a consumed stream.
+      const attemptInput =
+        typeof Request !== 'undefined' && input instanceof Request ? input.clone() : input;
+      const resp = await doFetch(attemptInput, init);
+      if (resp.status !== 503 || attempt >= PGRST_RETRY_DELAYS_MS.length) return resp;
+      let code;
+      try {
+        const body = await resp.clone().json();
+        code = body && body.code;
+      } catch (_e) {
+        return resp; // non-JSON 503 (gateway/maintenance) - do not retry
+      }
+      if (typeof code !== 'string' || !PGRST_RETRYABLE.has(code)) return resp;
+      await new Promise((r) => setTimeout(r, PGRST_RETRY_DELAYS_MS[attempt] + Math.random() * 200));
+      attempt++;
+    }
+  };
+}
+
+/**
+ * Patched createClient that wraps auth.getUser with local JWT fallback and
+ * retries pre-execution PostgREST 503s (PGRST001/PGRST002/PGRST003).
  *
  * Sync - returns a SupabaseClient synchronously. The internal
  * patched auth.getUser is async (always was - no behavior change for callers).
@@ -103,7 +140,14 @@ export function createClient(url, key, options) {
   // key or a loud error, never the public anon key (2026-12-09).
   const resolvedKey = key || requireServiceRoleKey('supabaseServerClient');
 
-  const client = originalCreateClient(resolvedUrl, resolvedKey, options);
+  // Thread the pre-execution-503 retry under every client built here (~all
+  // API routes). If a caller supplied its own global.fetch, wrap it rather
+  // than replace it.
+  const mergedOptions = { ...(options || {}) };
+  mergedOptions.global = { ...(mergedOptions.global || {}) };
+  mergedOptions.global.fetch = withPgrstRetry(mergedOptions.global.fetch);
+
+  const client = originalCreateClient(resolvedUrl, resolvedKey, mergedOptions);
 
   // Reference original getUser
   const originalGetUser = client.auth.getUser.bind(client.auth);
@@ -195,7 +239,7 @@ export function createClient(url, key, options) {
   return client;
 }
 
-export { decodeSupabaseJWT };
+export { decodeSupabaseJWT, withPgrstRetry };
 
 // CommonJS-compatibility wrapper - some legacy callers use require()
 // pattern via Next.js bundler (635 files import this module). All of

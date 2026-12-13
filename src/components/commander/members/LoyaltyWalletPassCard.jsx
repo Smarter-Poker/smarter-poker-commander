@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { commanderFetchJSON } from '../../../lib/commander/commanderFetch';
 import { apiData, asObject } from '../../../lib/commander/apiShape';
+import { formatHoursMinutes } from '../../../lib/commander/cardTimeSlip';
 
 const TIER_THRESHOLDS = {
   Bronze: { min: 0, max: 200, color: '#BDD0E2', bg: '#132A42' },
@@ -72,6 +73,7 @@ export default function LoyaltyWalletPassCard({
   memberId,
   venueId,
   memberName = 'Club Member',
+  timeBalanceMinutes,
   onSynced,
 }) {
   const [loading, setLoading] = useState(true);
@@ -120,7 +122,26 @@ export default function LoyaltyWalletPassCard({
   }, [memberId, venueId, loadLoyalty]);
 
   const tierInfo = loyaltyData?.tierInfo || null;
-  const walletPass = loyaltyData?.walletPass || null;
+  const walletPass = loyaltyData?.walletPass || loyaltyData?.wallet_pass || null;
+  const resolvedTimeBalanceMinutes = useMemo(() => {
+    if (typeof timeBalanceMinutes === 'number' && Number.isFinite(timeBalanceMinutes)) {
+      return Math.max(0, Math.round(timeBalanceMinutes));
+    }
+    const fetchedMinutes =
+      loyaltyData?.wallet_pass?.time_balance_minutes
+      ?? loyaltyData?.walletPass?.time_balance_minutes
+      ?? loyaltyData?.member?.time_balance_minutes
+      ?? loyaltyData?.time_balance_minutes;
+    if (typeof fetchedMinutes === 'number' && Number.isFinite(fetchedMinutes)) {
+      return Math.max(0, Math.round(fetchedMinutes));
+    }
+    return null;
+  }, [timeBalanceMinutes, loyaltyData]);
+  const effectiveWalletPass = useMemo(() => {
+    if (!walletPass) return null;
+    if (resolvedTimeBalanceMinutes === null) return walletPass;
+    return { ...walletPass, time_balance_minutes: resolvedTimeBalanceMinutes };
+  }, [walletPass, resolvedTimeBalanceMinutes]);
   const tierMeta = TIER_THRESHOLDS[tierInfo?.tier] || TIER_THRESHOLDS.Bronze;
   const progressPct = useMemo(() => computeTierProgressPct(tierInfo), [tierInfo]);
 
@@ -464,6 +485,18 @@ export default function LoyaltyWalletPassCard({
                 </div>
               )}
 
+              {resolvedTimeBalanceMinutes !== null && (
+                <div className="rounded-lg bg-[#040D18]/60 border border-[#445E77]/60 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#BDD0E2]">
+                    <Clock className="w-3.5 h-3.5 text-[#F2F7FF]" />
+                    Card Time Balance
+                  </span>
+                  <span className="text-sm font-mono font-bold text-[#F2F7FF]">
+                    {formatHoursMinutes(resolvedTimeBalanceMinutes)}
+                  </span>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#BDD0E2]">
                 <span className="inline-flex items-center gap-1 text-[#F2F7FF] font-semibold">
                   <ShieldCheck className="w-3.5 h-3.5" />
@@ -488,7 +521,7 @@ export default function LoyaltyWalletPassCard({
                 </button>
                 <button
                   type="button"
-                  onClick={() => triggerPassDownload(walletPass)}
+                  onClick={() => triggerPassDownload(effectiveWalletPass)}
                   className="py-2.5 px-3.5 rounded-xl bg-[#132A42] hover:bg-[#0D192E] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <Download className="w-3.5 h-3.5" />

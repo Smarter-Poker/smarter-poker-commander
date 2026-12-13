@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mintProbeTicket, verifyProbeTicket } from '../../src/lib/probe/ticket.js';
+import { promiseLike } from './helpers/memoryDb';
 
 const probeResult = { current: null };
 
@@ -21,7 +22,7 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
   createClient: () => ({
     from: (table) => ({
       insert: (row) => ({
-        abortSignal: async () => { db.inserts.push({ table, row }); return { error: null }; },
+        abortSignal: () => { db.inserts.push({ table, row }); return promiseLike({ error: null }); },
       }),
     }),
   }),
@@ -221,7 +222,7 @@ describe('probe heartbeat route contracts', () => {
     expect(block, 'heartbeatTargets must be declared in loginBridgeProbe.mjs').toBeTruthy();
 
     const urls = [...block[1].matchAll(/url:\s*`\$\{CMD\}\/api\/commander\/([^`?]+)/g)].map((m) => m[1]);
-    expect(urls.length).toBeGreaterThanOrEqual(6);
+    expect(urls.length).toBeGreaterThanOrEqual(10);
 
     for (const rawPath of urls) {
       const normalized = rawPath.replace(/\$\{venueId\}/g, '[venueId]');

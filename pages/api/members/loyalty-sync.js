@@ -119,6 +119,7 @@ export function buildDigitalWalletPass({ member, venue, tierInfo, earnedRewards 
     && earnedRewards.configured === true
     && earnedRewards.enabled === true
   );
+  const timeBalanceMinutes = Math.round(toSafeNumber(safeMember.time_balance_minutes, 10000000));
 
   return {
     formatVersion: 1,
@@ -130,6 +131,7 @@ export function buildDigitalWalletPass({ member, venue, tierInfo, earnedRewards 
     memberNumber,
     tier: safeTier.tier || 'Bronze',
     combinedScore: Number(safeTier.combinedScore || 0),
+    time_balance_minutes: timeBalanceMinutes,
     barcodeValue,
     barcodeFormat: 'PKBarcodeFormatQR',
     venueLocation,
@@ -375,6 +377,7 @@ export default async function handler(req, res) {
         tournamentsPlayed: ctx.tournamentsPlayed,
       });
       const walletPass = buildDigitalWalletPass({ member, venue: ctx.venue, tierInfo, earnedRewards });
+      const timeBalanceMinutes = Math.round(toSafeNumber(member.time_balance_minutes, 10000000));
 
       return res.status(200).json({
         success: true,
@@ -385,6 +388,14 @@ export default async function handler(req, res) {
           membership_status: member.membership_status || 'active',
           comp_balance: Number(member.comp_balance || 0),
           comp_lifetime_earned: Number(member.comp_lifetime_earned || 0),
+          time_balance_minutes: timeBalanceMinutes,
+          member: {
+            id: member.id,
+            member_number: member.member_number || '',
+            membership_status: member.membership_status || 'active',
+            comp_balance: Number(member.comp_balance || 0),
+            time_balance_minutes: timeBalanceMinutes,
+          },
           club_arena_handle: ctx.savedHandle,
           last_synced_at: ctx.lastSyncedAt,
           last_pass_issued_at: ctx.lastPassIssuedAt,
@@ -392,6 +403,7 @@ export default async function handler(req, res) {
           tierInfo,
           earnedRewards,
           walletPass,
+          wallet_pass: walletPass,
         },
       });
     }
@@ -492,6 +504,8 @@ export default async function handler(req, res) {
       return res.status(500).json({ success: false, error: 'Failed To Record Loyalty Sync' });
     }
 
+    const timeBalanceMinutes = Math.round(toSafeNumber(member.time_balance_minutes, 10000000));
+
     return res.status(200).json({
       success: true,
       data: {
@@ -502,6 +516,14 @@ export default async function handler(req, res) {
         membership_status: member.membership_status || 'active',
         comp_balance: Number(member.comp_balance || 0),
         comp_lifetime_earned: Number(member.comp_lifetime_earned || 0),
+        time_balance_minutes: timeBalanceMinutes,
+        member: {
+          id: member.id,
+          member_number: member.member_number || '',
+          membership_status: member.membership_status || 'active',
+          comp_balance: Number(member.comp_balance || 0),
+          time_balance_minutes: timeBalanceMinutes,
+        },
         club_arena_handle: nextHandle,
         last_synced_at: action === 'sync' ? nowIso : ctx.lastSyncedAt,
         last_pass_issued_at: action === 'issue_wallet_pass' ? nowIso : ctx.lastPassIssuedAt,
@@ -509,6 +531,7 @@ export default async function handler(req, res) {
         tierInfo,
         earnedRewards,
         walletPass,
+        wallet_pass: walletPass,
       },
     });
   } catch (err) {

@@ -17,7 +17,7 @@ import {
   refreshTvTakeoverStore,
 } from '../../../lib/commander/tvTakeoverStore';
 import { playUrgentFloorCall, playLevelEnd } from '../../../lib/commander/soundEngine';
-import { triggerTvAudioAlert } from '../../../lib/commander/tvAudio';
+import { triggerTvAudioAlert, playZonePaCallout } from '../../../lib/commander/tvAudio';
 import { matchesTvZone } from '../../../lib/commander/tvZones';
 import { getSyncedServerNowMs } from '../../../lib/commander/tvClockSync';
 import InlineStyle from '../shared/InlineStyle';
@@ -106,10 +106,20 @@ export default function TvTakeoverOverlay({ venueId, deviceConfig = null }) {
         return;
       }
 
+      if (snap.activePaCallout && snap.activePaCallout.id) {
+        playZonePaCallout(snap.activePaCallout, deviceConfigRef.current, {
+          now: getSyncedServerNowMs(),
+          timeZone: deviceConfigRef.current?.time_zone,
+        });
+      }
+
       const active = snap.activeTakeover;
       lastActiveSnapRef.current = active || null;
       if (active && active.id && active.expires_at) {
         const isEmerg = isEmergencyTakeover(active);
+        if (isEmerg && typeof window !== 'undefined' && typeof window.CommanderNativeKiosk?.setClosedHoursWakeLock === 'function') {
+          try { window.CommanderNativeKiosk.setClosedHoursWakeLock(false); } catch { /* ignore */ }
+        }
         const zoneMatched = !active.target_zone
           || !deviceConfigRef.current
           || matchesTvZone(deviceConfigRef.current, active.target_zone, { isEmergency: isEmerg });

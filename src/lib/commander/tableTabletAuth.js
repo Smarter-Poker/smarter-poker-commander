@@ -363,14 +363,14 @@ export function broadcastTableSync({
   all_devices = false,
 } = {}) {
   try {
-    if (venueId === undefined || venueId === null || venueId === '') return;
+    if (venueId === undefined || venueId === null || venueId === '') return Promise.resolve();
     const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || '').replace(/\/+$/, '');
     const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-    if (!supabaseUrl || !serviceKey || typeof fetch !== 'function') return;
+    if (!supabaseUrl || !serviceKey || typeof fetch !== 'function') return Promise.resolve();
 
     // Skip live network calls to RFC 2606 .invalid placeholder hosts in tests unless fetch is mocked.
     const isPlaceholderHost = /^https?:\/\/[^/]*\.invalid(?:\/|$)/i.test(supabaseUrl);
-    if (isPlaceholderHost && !fetch.mock && typeof fetch.mockClear !== 'function') return;
+    if (isPlaceholderHost && !fetch.mock && typeof fetch.mockClear !== 'function') return Promise.resolve();
 
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = controller
@@ -421,7 +421,7 @@ export function broadcastTableSync({
       ],
     });
 
-    Promise.resolve(
+    return Promise.resolve(
       fetch(`${supabaseUrl}/realtime/v1/api/broadcast`, {
         method: 'POST',
         headers: {
@@ -439,6 +439,7 @@ export function broadcastTableSync({
       });
   } catch {
     // Non-fatal by contract: never throw or block HTTP responses.
+    return Promise.resolve();
   }
 }
 

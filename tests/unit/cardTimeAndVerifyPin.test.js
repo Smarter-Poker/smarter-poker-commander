@@ -126,6 +126,7 @@ describe('PUT /api/members/[id] optional card_reason for manual Add Time and Rev
             actor_id: args.p_actor,
             actor_name: args.p_actor_name,
           },
+          replayed: false,
         },
         error: null,
       };
