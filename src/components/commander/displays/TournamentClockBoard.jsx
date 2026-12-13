@@ -34,6 +34,7 @@ export default function TournamentClockBoard({ countdown, level, status, totalEn
   prizePool, payouts = [], nextBreak, colorUp, leaders = [], qr, onTimerClick,
   showPrizePool = true, showPayouts = true, denominations, payoutPage = 0 }) {
   const top10 = leaders.slice(0, 10);
+  const anteLabel = typeof ante === 'string' ? (/^BBA\s+/.test(ante) ? <><span>Big Blind Ante</span> {ante.replace(/^BBA\s+/, '')}</> : ante) : ante;
   return <>
     <div className={styles.main} data-clock-board="premium">
       <aside className={styles.stats} aria-label="Tournament Statistics">
@@ -44,13 +45,13 @@ export default function TournamentClockBoard({ countdown, level, status, totalEn
         <div className={styles.timeFrame} data-clock-section="timer">
           <div className={styles.level}>Level {level}</div>
           {status && <div className={styles.status}>{status}</div>}
-          <div role="timer" aria-label="Tournament Countdown" className={styles.timer} style={String(countdown).length > 5 ? { fontSize: `${73 / String(countdown).length}cqw` } : undefined} onClick={onTimerClick}>{countdown}</div>
+          <div role="timer" aria-label="Tournament Countdown" className={styles.timer} style={String(countdown).length >= 5 ? { fontSize: `${87.5 / String(countdown).length}cqw` } : undefined} onClick={onTimerClick}>{countdown}</div>
           {registration && <div className={styles.registration}>{registration}</div>}
           <div className={styles.progress} aria-label="Level Progress"><span style={{ width: `${Math.max(0, Math.min(100, progress))}%` }} /></div>
         </div>
         <div className={styles.blindsFrame} data-clock-section="blinds">
-          <h2>Current Blinds</h2><strong className={styles.blinds} style={String(blinds).length > 11 ? { fontSize: `${58 / String(blinds).length}cqw` } : undefined}>{blinds}</strong>
-          {ante && <div className={styles.ante}>{ante}</div>}
+          <h2>Current Blinds</h2><strong className={styles.blinds} style={String(blinds).length > 11 ? { fontSize: `${68 / String(blinds).length}cqw` } : undefined}>{blinds}</strong>
+          {anteLabel && <div className={styles.ante}>{anteLabel}</div>}
           {nextRound && <div className={styles.nextRound}>{nextRound}</div>}
           {denominations}
         </div>
@@ -68,7 +69,7 @@ export default function TournamentClockBoard({ countdown, level, status, totalEn
       </aside>
     </div>
     <div className={styles.bottom}>
-      <section className={styles.leaders} aria-label="Top 10 Chip Leaders"><h2>Chip Leaders <small>Top 10</small></h2>
+      <section className={styles.leaders} aria-label="Top 10 Chip Leaders"><h2>Chip Leaders <small>· Top 10</small></h2>
         <ContinuousClockTicker axis="x" count={top10.length} viewportClass={styles.leaderViewport} label="Chip Leader List">
           {top10.length ? top10.map((p, i) => <span className={styles.leader} key={i}>
             <span>{i + 1}</span><strong>{p.name || 'Player'}</strong><b>{chips(p.chips)}</b>
@@ -88,6 +89,6 @@ export function ClockThemePreview({ theme, displayOptions = {}, venueName = 'Clu
       prizePool={5000} payouts={[{place:1,amount:2500},{place:2,amount:1500},{place:3,amount:1000}]} nextBreak="60:00"
       showPrizePool={displayOptions.show_prize_pool !== false} showPayouts={displayOptions.show_payouts !== false}
       leaders={[{name:'Sample Player',chips:45000},{name:'Next Player',chips:40000}]} />
-    <div className={styles.previewFooter}>Dealer Rotation <span>Powered By Smarter.Poker</span></div>
+    <div className={styles.previewFooter}>Dealer Rotation <span>Powered By Smarter Poker</span></div>
   </div>;
 }

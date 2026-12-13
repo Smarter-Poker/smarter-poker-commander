@@ -609,7 +609,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
           {router.query.device_id && !isPreview && <span>· Reconnecting Automatically</span>}
           {venueId && <button onClick={e => { e.stopPropagation(); fetchData(); }}><RefreshCw size={15} /> Retry</button>}
         </div>}
-        <section className={styles.grid} aria-label="Game Queues" ref={boardRef} style={{ '--columns': capacity.columns }}>
+        <section className={styles.grid} aria-label="Game Queues" ref={boardRef} style={{ '--columns': Math.max(1, visibleGames.length) }}>
           {gameEntries.length === 0 && <div className={styles.empty}><Users size={36} />
             <p>{fetchError && !boardLoaded ? 'Waiting For Live Connection' : 'No Games Currently Running'}</p>
           </div>}

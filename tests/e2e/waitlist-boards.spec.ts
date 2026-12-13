@@ -1368,6 +1368,48 @@ for (const size of [{width:1920,height:1080},{width:1280,height:720}]) {
 }
 
 
+for (const palette of ['saved-black','standard-navy']) {
+test('three cash queues fill the chrome board with centered headers and one QR footer band '+palette,async ({page,context,baseURL})=>{
+  await page.setViewportSize({width:960,height:540});
+  const labels=['NLH 1/2','NLH 2/5','PLO 1/2'];
+  const names=[['Sophia Z.','Ethan B.','Isabella F.'],['Liam O.'],['Ava S.','Noah P.']];
+  const entries=labels.flatMap((label,g)=>names[g].map((name,i)=>entry('cash-material-'+g+'-'+i,name,label,i+1)));
+  await room(page,context,baseURL,entries,'Live Waitlist - Test Message');
+  await page.route('**/api/commander/settings',route=>route.fulfill({json:{success:true,data:{
+    venue_profile:{id:venueId,name:'Club JAQK',logo_url:'/fixture-jaqk-logo.png',public_waitlist_available:true},show_player_names_on_display:true,
+    desk_customization:{gameTypes:labels,...(palette==='saved-black'?{bgColor:'#000000',cardBgColor:'#050505',textColor:'#E0E0E0',borderColor:'#666666',headerColor:'#B8860B',accentColor:'#D4AF37'}:{bgColor:'#040D18',cardBgColor:'#0A1829',textColor:'#F2F7FF',borderColor:'#445E77',headerColor:'#1054AE',accentColor:'#BDD0E2'}),tickerMessage:'Live Waitlist - Test Message'}
+  }}}));
+  await page.route('**/api/commander/tables?*',route=>route.fulfill({json:{success:true,data:{tables:[tables[0],tables[1],tables[3]].map((t,i)=>({...t,table_number:i+1}))}}}));
+  await page.route('**/displays/room-board?*',route=>route.fulfill({json:{success:true,data:{dealer_rotation_tables:[1,2,3,4,5],table_breaks:[]}}}));
+  await page.route('**/fixture-jaqk-logo.png',route=>route.fulfill(process.env.CLOCK_MATERIAL_LOGO ? {path:process.env.CLOCK_MATERIAL_LOGO,contentType:'image/png'} : {body:'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><path d="M20 2L4 22Q0 34 16 32L12 39H28L24 32Q40 34 36 22Z" fill="silver"/></svg>',contentType:'image/svg+xml'}));
+  await page.goto('/commander/displays/waitlist?venue_id='+venueId);
+  const grid=page.getByRole('region',{name:'Game Queues'}),cards=grid.getByRole('article');
+  await expect(cards).toHaveCount(3);
+  await expect(page.getByLabel('Room Announcement')).toContainText('Live Waitlist - Test Message');
+  for(let g=0;g<3;g++)await expect(cards.nth(g).locator('li')).toHaveCount(names[g].length);
+  await page.keyboard.press('Enter');
+  const area=await bounds(grid),first=await bounds(cards.first()),last=await bounds(cards.last());
+  expect(last.x+last.width).toBeGreaterThan(area.x+area.width-8);
+  expect(first.width/area.width).toBeGreaterThan(.31);
+  const heading=await bounds(cards.first().getByRole('heading'));
+  const count=await bounds(cards.first().getByText('3 Waiting',{exact:true}));
+  expect(count.y).toBeGreaterThanOrEqual(heading.y+heading.height-1);
+  expect(Math.abs((heading.x+heading.width/2)-(first.x+first.width/2))).toBeLessThan(5);
+  const bar=page.locator('[data-tv-bottom-bar]');
+  expect((await bar.evaluate(el=>getComputedStyle(el).gridTemplateRows)).split(' ').length).toBe(1);
+  const powered=await bounds(page.locator('[data-tv-powered-by]')),join=await bounds(page.getByRole('link',{name:'Scan To Join',exact:true}));
+  expect(powered.x+powered.width).toBeLessThanOrEqual(join.x);
+  expect(join.x-powered.x-powered.width).toBeLessThan(24);
+  const qr=page.getByRole('link',{name:'Scan To Join',exact:true}).locator('svg');
+  await expect(qr.locator('path')).toHaveAttribute('d',/M/);
+  const codes=await readBarcodes(await qr.screenshot(),{formats:['QRCode']});
+  expect(codes.map(code=>code.text)).toContain('https://smarter.poker/hub/commander/waitlist/'+venueId);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.screenshot({path:(process.env.CLOCK_MATERIAL_SHOTS || 'test-results')+'/waitlist-material-'+palette+'-960.png'});
+});
+
+}
+
 for (const rotation of [0, 90]) {
   test(`Fire TV ten-name queues refit wrapped headers after a page change at rotation ${rotation}`, async ({ page, context, baseURL }) => {
     await page.setViewportSize({ width: 960, height: 484 });

@@ -2,18 +2,22 @@
 # ==============================================================================
 # Club Commander — One-Command Fire TV Stick LAN Provisioner (ADB)
 #
-# Configures an Amazon Fire TV Stick over local Wi-Fi/Ethernet so it:
-#   1. NEVER enters sleep mode or shuts off its HDMI display (sleep_timeout=0,
+# Configures supported Android/Fire OS sticks over local Wi-Fi/Ethernet:
+#   1. Sets Fire OS sleep and screen-off preferences (sleep_timeout=0,
 #      screen_off_timeout=2147460000, stay_on_while_plugged_in=7).
-#   2. NEVER triggers Fire OS Screensaver or Ambient Experience.
+#   2. Disables the configured Fire OS screensaver activation paths.
 #   3. Optionally sideloads and launches the native Smarter.Poker Commander TV
-#      Kiosk APK (zero browser bar, auto-launch on boot, hardware wake lock)
+#      Kiosk APK (zero browser bar and active display wake lock). Fire OS may
+#      require manually opening Commander TV after restarting.
 #      or opens https://commander.smarter.poker/tv in Amazon Silk.
 #
 # Usage:
 #   bash scripts/ops/provision-firetv.sh <FIRE_TV_IP> [--install-apk] [--url <URL>] [--dry-run]
 #
-# Prerequisites on the Fire TV Stick (1-time):
+# Prerequisites: Android/Fire OS (not Vega OS), same LAN as Mac, installed
+# Android Platform Tools and the packaged published APK (no rebuild required).
+# Authorize adb connect on the TV before running; adb devices must say device.
+# On the Fire TV Stick (one-time):
 #   Settings -> My Fire TV -> About -> click device name 7 times
 #   Settings -> My Fire TV -> Developer Options -> ADB Debugging: ON
 #   (and Apps from Unknown Sources: ON if using --install-apk)
@@ -33,11 +37,14 @@ usage() {
 Usage: bash scripts/ops/provision-firetv.sh <FIRE_TV_IP> [options]
 
 Options:
-  --install-apk         Install & launch native Commander Fire TV Kiosk APK
+  --install-apk         Install packaged APK & launch Commander TV (no rebuild)
   --apk <path>          Custom path to commander-tv-kiosk.apk
   --url <https://...>   URL to open in Silk when --install-apk is not set
   --dry-run             Print ADB commands without connecting
   -h, --help            Show this help message
+
+Requires supported Android/Fire OS, authorized ADB and the published APK.
+Fire OS may require opening Commander TV manually after a restart.
 EOF
 }
 
@@ -132,12 +139,12 @@ run_cmd "${ADB_BIN}" -s "${SERIAL}" shell settings put secure screensaver_activa
 
 if [[ "${INSTALL_APK}" -eq 1 ]]; then
   if [[ "${DRY_RUN}" -eq 0 && ! -f "${APK_PATH}" ]]; then
-    echo "Error: APK not found at ${APK_PATH}. Run bash apps/firetv-kiosk/build-apk.sh first." >&2
+    echo "Error: APK not found at ${APK_PATH}. Download the published APK from https://commander.smarter.poker/downloads/commander-tv-kiosk.apk and pass --apk <path>." >&2
     exit 1
   fi
   echo "==> Installing Smarter.Poker Commander TV Kiosk APK (${APK_PATH})"
   run_cmd "${ADB_BIN}" -s "${SERIAL}" install -r "${APK_PATH}"
-  echo "==> Launching Commander TV Kiosk (zero browser chrome, auto-boot enabled)"
+  echo "==> Launching Commander TV Kiosk (zero browser chrome; manual reopen after Fire OS restart may be required)"
   run_cmd "${ADB_BIN}" -s "${SERIAL}" shell am start -n poker.smarter.commandertv/.KioskActivity
 else
   echo "==> Launching ${TARGET_URL} in Amazon Silk Browser"

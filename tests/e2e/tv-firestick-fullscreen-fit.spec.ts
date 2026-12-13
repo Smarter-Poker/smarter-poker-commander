@@ -172,7 +172,7 @@ test('Tournament Clock fits 100% inside Fire TV 960x540 and 960x484 (with Silk b
       'Level 3', 'Total Entries', 'Players Remaining', 'Chips In Play',
       'Average Stack', 'Prize Pool', 'Current Blinds', '300 / 600',
       'Next Level', 'Chip Leaders', 'Next Break', 'Payouts',
-      'Live Updates', 'Powered By Smarter.Poker',
+      'Live Updates', 'Powered By Smarter Poker',
     ];
     for (const marker of requiredMarkers) {
       const loc = page.getByText(marker, { exact: false }).first();
@@ -332,7 +332,7 @@ test('Dealer Rotation and attribution share one locked bottom frame, with the Wa
       const dealerStrip = bar.getByRole('complementary', { name: 'Dealer Rotation And Table Breaks' });
       await expect(dealerStrip, `${name} @ ${vw}x${vh}: dealer rotation inside bottom bar`).toContainText('Dealer Rotation');
       const poweredBy = bar.locator('[data-tv-powered-by="1"]');
-      await expect(poweredBy, `${name} @ ${vw}x${vh}: Powered By inside same bottom bar`).toHaveText('Powered By Smarter.Poker');
+      await expect(poweredBy, `${name} @ ${vw}x${vh}: Powered By inside same bottom bar`).toHaveText('Powered By Smarter Poker');
 
       const geom = await page.evaluate(() => {
         const bar = document.querySelector('[data-tv-bottom-bar="1"]')!;
