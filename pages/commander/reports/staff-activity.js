@@ -254,10 +254,14 @@ export default function StaffActivity() {
   }, [venueId, auditFilters]);
 
   const fetchShiftSummary = useCallback(async (signal) => {
-    if (!venueId || !isDateKey(shiftStart) || !isDateKey(shiftEnd)) return;
+    if (!venueId || !isDateKey(shiftStart) || !isDateKey(shiftEnd)) {
+      setShiftLoading(false);
+      return;
+    }
     if (shiftStart > shiftEnd) {
       setShiftData(null);
       setShiftError('Start Date Must Be On Or Before End Date');
+      setShiftLoading(false);
       return;
     }
     setShiftLoading(true);

@@ -2631,11 +2631,6 @@
     "commander_audit_chain_nightly": {
       "params": []
     },
-    "commander_verify_audit_chain_since_checkpoint": {
-      "params": [
-        "p_venue_id"
-      ]
-    },
     "commander_claim_finish_position": {
       "params": [
         "p_entry_id",
@@ -2655,6 +2650,15 @@
         "p_expected_status"
       ]
     },
+    "commander_clear_owned_cash_table": {
+      "params": [
+        "p_venue_id",
+        "p_table_id",
+        "p_game_id",
+        "p_closed_at"
+      ],
+      "sourceMigration": "20261211023500_commander_commit_day2_seating.sql"
+    },
     "commander_clock_write": {
       "params": [
         "p_tournament_id",
@@ -2662,28 +2666,45 @@
         "p_updates"
       ]
     },
-    "commander_member_play_rewards": {
+    "commander_commit_day2_seating": {
       "params": [
-        "p_member",
-        "p_venue"
+        "p_tournament_id",
+        "p_venue_id",
+        "p_expected_status",
+        "p_source_ids",
+        "p_source_entries",
+        "p_entries",
+        "p_updates",
+        "p_actor_id"
       ],
-      "sourceMigration": "20261211190000_commander_rewards_session_cap_and_expired_play.sql"
-    },
-    "commander_purge_expired_exports": {
-      "params": [],
-      "sourceMigration": "20261211203049_commander_purge_expired_exports.sql"
-    },
-    "commander_verify_audit_chain": {
-      "params": [
-        "p_venue_id"
-      ],
-      "sourceMigration": "20261211203040_commander_audit_hash_chain.sql"
+      "sourceMigration": "20261211023500_commander_commit_day2_seating.sql"
     },
     "commander_end_table_session": {
       "params": [
         "p_session_id",
         "p_ended_by"
       ]
+    },
+    "commander_enroll_member_with_payment": {
+      "params": [
+        "p_venue",
+        "p_member",
+        "p_plan",
+        "p_price",
+        "p_method",
+        "p_actor",
+        "p_actor_name",
+        "p_operation",
+        "p_day",
+        "p_timezone"
+      ],
+      "sourceMigration": "20261213013913_commander_member_enrollment_and_invites.sql"
+    },
+    "commander_find_profile_by_email": {
+      "params": [
+        "p_email"
+      ],
+      "sourceMigration": "20261213031334_commander_enrollment_hardening_v2.sql"
     },
     "commander_floor_allocate": {
       "params": [
@@ -2749,6 +2770,12 @@
       ],
       "sourceMigration": "20261211000100_commander_floor_operations.sql"
     },
+    "commander_floor_sandbox_audit": {
+      "params": [
+        "p_venue"
+      ],
+      "sourceMigration": "20261211203500_commander_floor_sandbox_flag.sql"
+    },
     "commander_floor_swap_dealers": {
       "params": [
         "p_change",
@@ -2782,27 +2809,12 @@
       ],
       "sourceMigration": "20261210235510_commander_freeroll_attendance.sql"
     },
-    "commander_clear_owned_cash_table": {
+    "commander_member_play_rewards": {
       "params": [
-        "p_venue_id",
-        "p_table_id",
-        "p_game_id",
-        "p_closed_at"
+        "p_member",
+        "p_venue"
       ],
-      "sourceMigration": "20261211023500_commander_commit_day2_seating.sql"
-    },
-    "commander_commit_day2_seating": {
-      "params": [
-        "p_tournament_id",
-        "p_venue_id",
-        "p_expected_status",
-        "p_source_ids",
-        "p_source_entries",
-        "p_entries",
-        "p_updates",
-        "p_actor_id"
-      ],
-      "sourceMigration": "20261211023500_commander_commit_day2_seating.sql"
+      "sourceMigration": "20261211190000_commander_rewards_session_cap_and_expired_play.sql"
     },
     "commander_merge_day2_stacks": {
       "params": [
@@ -2840,6 +2852,10 @@
       ],
       "sourceMigration": "20261211010000_commander_membership_cash_settlement.sql"
     },
+    "commander_purge_expired_exports": {
+      "params": [],
+      "sourceMigration": "20261211203049_commander_purge_expired_exports.sql"
+    },
     "commander_record_clock_correction": {
       "params": [
         "p_tournament_id",
@@ -2871,6 +2887,17 @@
       ],
       "sourceMigration": "20261211222000_commander_ctr_filings.sql"
     },
+    "commander_reschedule_tournaments": {
+      "params": [
+        "p_venue_id",
+        "p_id",
+        "p_scope",
+        "p_local_start",
+        "p_zone",
+        "p_expected"
+      ],
+      "sourceMigration": "20261210234000_commander_tournament_schedule.sql"
+    },
     "commander_seat_waitlist_atomic": {
       "params": [
         "p_buyin",
@@ -2885,6 +2912,15 @@
         "p_venue"
       ],
       "sourceMigration": "20261210233000_commander_waitlist_deadlines.sql"
+    },
+    "commander_test_batch_review": {
+      "params": [
+        "p_venue",
+        "p_batch",
+        "p_operator",
+        "p_confirm"
+      ],
+      "sourceMigration": "20261211002000_commander_test_batch_retirement.sql"
     },
     "commander_txn_award_comp": {
       "params": [
@@ -2950,6 +2986,17 @@
         "p_idempotency_key"
       ]
     },
+    "commander_verify_audit_chain": {
+      "params": [
+        "p_venue_id"
+      ],
+      "sourceMigration": "20261211203040_commander_audit_hash_chain.sql"
+    },
+    "commander_verify_audit_chain_since_checkpoint": {
+      "params": [
+        "p_venue_id"
+      ]
+    },
     "commander_void_card_time_purchase": {
       "params": [
         "p_venue",
@@ -2989,6 +3036,21 @@
         "p_session_id"
       ]
     },
+    "fn_commander_comp_liability_aging": {
+      "params": [
+        "p_venue_id",
+        "p_expiry_days",
+        "p_warning_days",
+        "p_now",
+        "p_member_limit"
+      ],
+      "sourceMigration": "20261213014636_commander_promo_comp_atomic_rpcs.sql"
+    },
+    "fn_commander_comp_totals": {
+      "params": [
+        "p_venue_id"
+      ]
+    },
     "fn_commander_desk_patch": {
       "params": [
         "p_expected_updated_at",
@@ -2998,36 +3060,26 @@
         "p_venue_id"
       ]
     },
-    "commander_reschedule_tournaments": {
+    "fn_commander_jackpot_ledger_mutate": {
       "params": [
         "p_venue_id",
-        "p_id",
-        "p_scope",
-        "p_local_start",
-        "p_zone",
-        "p_expected"
+        "p_pool_key",
+        "p_entry_type",
+        "p_amount_cents",
+        "p_notes",
+        "p_created_by",
+        "p_backup_pool_key",
+        "p_seed_amount_cents",
+        "p_cage_player_name",
+        "p_cage_processed_by",
+        "p_cage_idempotency_key",
+        "p_tax_player_id",
+        "p_tax_event_date",
+        "p_tax_threshold",
+        "p_tax_notes",
+        "p_now"
       ],
-      "sourceMigration": "20261210234000_commander_tournament_schedule.sql"
-    },
-    "commander_test_batch_review": {
-      "params": [
-        "p_venue",
-        "p_batch",
-        "p_operator",
-        "p_confirm"
-      ],
-      "sourceMigration": "20261211002000_commander_test_batch_retirement.sql"
-    },
-    "commander_floor_sandbox_audit": {
-      "params": [
-        "p_venue"
-      ],
-      "sourceMigration": "20261211203500_commander_floor_sandbox_flag.sql"
-    },
-    "fn_commander_comp_totals": {
-      "params": [
-        "p_venue_id"
-      ]
+      "sourceMigration": "20261213014636_commander_promo_comp_atomic_rpcs.sql"
     },
     "fn_commander_open_day": {
       "params": [
@@ -3036,6 +3088,30 @@
         "p_updated_by"
       ],
       "sourceMigration": "20261210155200_commander_open_day_uses_atomic_desk_owner.sql"
+    },
+    "fn_commander_promo_payout_atomic": {
+      "params": [
+        "p_venue_id",
+        "p_source_kind",
+        "p_record_id",
+        "p_action",
+        "p_prize_amount",
+        "p_player_name",
+        "p_player_id",
+        "p_table_number",
+        "p_promotion_id",
+        "p_staff_id",
+        "p_staff_name",
+        "p_notes",
+        "p_metadata",
+        "p_cage_idempotency_key",
+        "p_tax_event_type",
+        "p_tax_event_date",
+        "p_tax_threshold",
+        "p_print_payload",
+        "p_now"
+      ],
+      "sourceMigration": "20261213014636_commander_promo_comp_atomic_rpcs.sql"
     },
     "fn_commander_record_tournament_payouts": {
       "params": [
@@ -3196,27 +3272,6 @@
         "p_pin_hash"
       ]
     },
-    "commander_enroll_member_with_payment": {
-      "params": [
-        "p_venue",
-        "p_member",
-        "p_plan",
-        "p_price",
-        "p_method",
-        "p_actor",
-        "p_actor_name",
-        "p_operation",
-        "p_day",
-        "p_timezone"
-      ],
-      "sourceMigration": "20261213013913_commander_member_enrollment_and_invites.sql"
-    },
-    "commander_find_profile_by_email": {
-      "params": [
-        "p_email"
-      ],
-      "sourceMigration": "20261213031334_commander_enrollment_hardening_v2.sql"
-    },
     "commander_claim_seat_open_call": {
       "params": [
         "p_venue",
@@ -3276,5 +3331,5 @@
       "sourceMigration": "20261213063000_commander_prelude_suppression.sql"
     }
   },
-  "rpcCount": 86
+  "rpcCount": 89
 }

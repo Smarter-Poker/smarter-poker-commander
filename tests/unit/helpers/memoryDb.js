@@ -15,7 +15,7 @@
  * 20261210071238 are installed.
  */
 import { isDeepStrictEqual } from 'node:util';
-import { installDeskPatch, installTournamentPayouts } from './cmdRpcHarness';
+import { installDeskPatch, installTournamentPayouts, installPhase4AtomicRpcs } from './cmdRpcHarness';
 
 export function createMemoryDb(seed = {}) {
   const db = {
@@ -31,6 +31,7 @@ export function createMemoryDb(seed = {}) {
   for (const [name, rows] of Object.entries(seed)) db.tables[name] = rows.map((r) => ({ ...r }));
   installDeskPatch(db);
   installTournamentPayouts(db);
+  installPhase4AtomicRpcs(db);
 
   const matches = (row, filters) => filters.every(([kind, col, val]) => {
     const cell = typeof col === 'string' && col.startsWith('metadata->>')

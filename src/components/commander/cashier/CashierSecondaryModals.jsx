@@ -17,7 +17,7 @@ import { resolveTxType, getTxDisplayMeta, displayTxNotes } from './cashierUtils'
 export function CashierPinSubmitButton({
   action,
   label,
-  color = '#F2F7FF',
+  color = '#0C55C0',
   disabled = false,
   pinCached,
   verifiedStaff,
@@ -320,7 +320,7 @@ export function CashierAddTimeModal({
 
         <CashierPinSubmitButton
           action="addtime"
-          color="#F2F7FF"
+          color="#0C55C0"
           label={
             timePricingUnavailable
               ? timeRateUnavailableLabel
@@ -815,7 +815,7 @@ export function CashierMembershipModal({
         {pinSubmitNode || (
           <CashierPinSubmitButton
             action="membership"
-            color="#F2F7FF"
+            color="#0C55C0"
             label={
               membershipPricingUnavailable
                 ? 'Pricing Unavailable'

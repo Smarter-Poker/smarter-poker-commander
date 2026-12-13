@@ -114,11 +114,11 @@ export const COMMANDER_ROUTE_CATALOG = [
   // Tournaments & Leagues
   { label: 'Tournament Manager', href: '/commander/tournaments', group: 'Tournaments', keywords: 'events mtt sng create' },
   { label: 'Tournament Controls', href: '/commander/tournament-controls', group: 'Tournaments', keywords: 'clock td live' },
-  { label: 'Tournament Templates', href: '/commander/tournament-templates', group: 'Tournaments', keywords: 'structures reusable' },
+  { label: 'Tournament Calendar', href: '/commander/tournament-maintenance', group: 'Tournaments', keywords: 'calendar schedule maintenance recurring' },
   { label: 'Clock Setup & Themes', href: '/commander/clock-setup', group: 'Tournaments', keywords: 'blinds colors sounds presets' },
   { label: 'Tournament Leaderboards', href: '/commander/tournament-leaderboards', group: 'Tournaments', keywords: 'poy points standings' },
   { label: 'Leagues & Series', href: '/commander/leagues', group: 'Tournaments', keywords: 'season standings' },
-  { label: 'Tournament Settings', href: '/commander/tournament-settings', group: 'Tournaments', keywords: 'rules defaults receipts' },
+  { label: 'Tournament Settings & Templates', href: '/commander/tournament-settings', group: 'Tournaments', keywords: 'rules defaults receipts templates structures reusable' },
 
   // Displays, Promotions & Comms
   { label: 'TV Displays Hub', href: '/commander/displays', group: 'Displays & Comms', keywords: 'screens monitors signage' },

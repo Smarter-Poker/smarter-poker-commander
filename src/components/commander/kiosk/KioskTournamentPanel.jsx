@@ -12,6 +12,16 @@ import { Trophy, ArrowLeft, CheckCircle2, Loader2, Users, DollarSign } from 'luc
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 
+function extractKioskError(json, fallback) {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error;
+  if (json.error && typeof json.error === 'object' && typeof json.error.message === 'string' && json.error.message.trim()) {
+    return json.error.message;
+  }
+  if (typeof json.message === 'string' && json.message.trim()) return json.message;
+  return fallback;
+}
+
 export default function KioskTournamentPanel({ venueId, member = null, onBack }) {
   const [tournaments, setTournaments] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -35,7 +45,7 @@ export default function KioskTournamentPanel({ venueId, member = null, onBack })
         setTournaments(asArray(payload?.tournaments ?? payload));
         setError('');
       } else {
-        setError(json?.error || 'Unable To Load Tournaments');
+        setError(extractKioskError(json, 'Unable To Load Tournaments'));
       }
     } catch {
       setError('Unable To Load Tournaments');
@@ -72,8 +82,10 @@ export default function KioskTournamentPanel({ venueId, member = null, onBack })
           setReceipt(payload);
         }
       } else {
-        setError(json?.error || 'Registration Could Not Be Completed');
+        setError(extractKioskError(json, 'Registration Could Not Be Completed'));
       }
+    } catch {
+      setError('Connection Error - Registration Could Not Be Completed');
     } finally {
       setSubmitting(false);
     }
