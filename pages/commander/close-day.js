@@ -46,6 +46,7 @@ import useClientNow, { formatClientDate } from '../../src/hooks/useClientNow';
 import { apiData, asArray, asObject, asNumber, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 import { businessDateKey, formatDateKey } from '../../src/lib/commander/businessDate';
 import {
+  buildCloseDayAccountingSummary,
   buildQuickBooksJournalCsv,
   buildXeroJournalCsv,
   triggerTextDownload,
@@ -221,7 +222,9 @@ export default function CloseDay() {
 
   // Z-Report & revenue state
   const [dayStats, setDayStats] = useState({});
-  const [cageStats, setCageStats] = useState({});
+  const [cageStats, setCageStats] = useState({ promo_payout_cash: 0 });
+  const [promotionsTieOut, setPromotionsTieOut] = useState(null);
+  const [adjustmentsNetDelta, setAdjustmentsNetDelta] = useState(0);
   const [startingBankInput, setStartingBankInput] = useState('');
   const [actualCashCount, setActualCashCount] = useState('');
   const [varianceThreshold, setVarianceThreshold] = useState(DEFAULT_VARIANCE_THRESHOLD_USD);
@@ -429,7 +432,16 @@ export default function CloseDay() {
         opening_bank_recorded: Boolean(cage.opening_bank_recorded),
         total_promo_payouts: asNumber(cage.total_promo_payouts, 0),
         promo_payout_count: asNumber(cage.promo_payout_count, 0),
+        promo_payout_cash: asNumber(cage.promo_payout_cash, 0),
       });
+      setPromotionsTieOut(
+        liveSummary.promotions && typeof liveSummary.promotions === 'object'
+          ? liveSummary.promotions
+          : null
+      );
+      setAdjustmentsNetDelta(
+        asNumber(liveSummary.adjustments_net_delta ?? revenue.adjustments_net_delta, 0)
+      );
 
       setActiveTournaments(asArray(readiness.active_tournaments));
       setClockedInStaff(asArray(readiness.clocked_in_staff));
@@ -1014,6 +1026,13 @@ export default function CloseDay() {
       actual_cash_count: hasActualCash ? parsedActualCash : null,
       cash_variance: cashVariance,
     };
+    const srcPromo = record
+      ? asObject(srcTotals.promotions_tie_out ?? asObject(record.report_snapshot).promotions_tie_out)
+      : asObject(promotionsTieOut);
+    const hasPromoTieOut = Object.keys(srcPromo).length > 0;
+    const promoDropsPrint = asNumber(srcPromo.jackpot_drops_total, 0);
+    const promoPayoutsPrint = asNumber(srcPromo.total_promo_payouts ?? srcTotals.total_promo_payouts, 0);
+    const promoCageTieOutVar = asNumber(srcPromo.cage_tie_out_variance, 0);
     const reportDate = record?.close_date
       ? formatDateKey(record.close_date, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
       : (todayKey ? formatDateKey(todayKey, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) : formatClientDate(now, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }));
@@ -1071,6 +1090,13 @@ export default function CloseDay() {
     <tr><td>Player Hours</td><td class="val">${escapeHtml(srcTotals.total_hours ?? 0)}h</td></tr>
     <tr><td>Peak Tables</td><td class="val">${escapeHtml(srcTotals.peak_tables ?? 0)}</td></tr>
   </table>
+  ${hasPromoTieOut ? `<h2>Promotions &amp; Jackpot Tie-Out</h2>
+  <table>
+    <tr><td>Jackpot Drops</td><td class="val">${escapeHtml(formatMoney(promoDropsPrint))}</td></tr>
+    <tr><td>Total Promotion Payouts</td><td class="val">${escapeHtml(formatMoney(promoPayoutsPrint))}</td></tr>
+    <tr><td>Cage Promo Payouts</td><td class="val">${escapeHtml(formatMoney(asNumber(srcPromo.cage_promo_payouts_total, 0)))}</td></tr>
+    <tr class="total"><td>Cage Tie-Out Variance</td><td class="val">${escapeHtml(`${promoCageTieOutVar > 0 ? '+' : ''}${formatMoney(promoCageTieOutVar)}`)}</td></tr>
+  </table>` : ''}
   ${shiftNotes ? `<h2>Shift Notes</h2><div class="notes">${escapeHtml(shiftNotes)}</div>` : ''}
   <div class="sig">
     <div class="sig-line">Manager Signature: ${escapeHtml(closedBy)}</div>
@@ -1090,56 +1116,18 @@ export default function CloseDay() {
     setTimeout(() => win.print(), 250);
   };
 
-  const buildCurrentAccountingSummary = (record = null) => {
-    const srcTotals = record ? asObject(record.totals) : null;
-    const dateKey = record?.close_date || todayKey || businessDateKey(new Date());
-    const timeRev = srcTotals ? asNumber(srcTotals.time_revenue, 0) : asNumber(dayStats.time_revenue, 0);
-    const membershipRev = srcTotals
-      ? asNumber(srcTotals.membership_revenue ?? srcTotals.total_memberships, 0)
-      : asNumber(dayStats.membership_revenue ?? cageStats.total_memberships, 0);
-    const tourneyFees = srcTotals
-      ? asNumber(srcTotals.tournament_fees ?? srcTotals.tournament_revenue, 0)
-      : asNumber(dayStats.tournament_revenue, 0);
-    const compsVal = srcTotals
-      ? asNumber(srcTotals.comps_redeemed ?? srcTotals.comps_awarded, 0)
-      : asNumber(dayStats.comps_awarded, 0);
-    const varianceVal = srcTotals
-      ? asNumber(srcTotals.cage_variance ?? srcTotals.cash_variance, 0)
-      : (hasActualCash ? asNumber(cashVariance, 0) : 0);
-    // Chips sold for cash. total_buy_ins also carries the day's time and
-    // membership sales, which the journal already books as house revenue;
-    // passing it here issued chip liability for money that never became chips.
-    const cageGrossIn = srcTotals
-      ? asNumber(srcTotals.total_cash_in ?? srcTotals.total_buy_ins, 0)
-      : asNumber(cageStats.total_buy_ins, 0);
-    const chipBuyIns = srcTotals ? srcTotals.buy_ins_only : cageStats.buy_ins_only;
-    const cashInVal = chipBuyIns !== undefined && chipBuyIns !== null
-      ? asNumber(chipBuyIns, 0)
-      : Math.max(0, Math.round((cageGrossIn - timeRev - membershipRev) * 100) / 100);
-    const cashOutVal = srcTotals
-      ? asNumber(srcTotals.total_cash_out ?? srcTotals.total_cash_outs, 0)
-      : asNumber(cageStats.total_cash_outs, 0);
-    const peakTablesVal = srcTotals
-      ? asNumber(srcTotals.peak_tables, 0)
-      : asNumber(dayStats.peak_tables || openTables.length, 0);
-    const cageNetVal = srcTotals
-      ? asNumber(srcTotals.net_drop, cashInVal - cashOutVal)
-      : asNumber(cageStats.net_drop, cashInVal - cashOutVal);
-
-    return {
-      date: dateKey,
-      venue_name: staff?.venue_name || 'Poker Room',
-      time_revenue: timeRev,
-      membership_revenue: membershipRev,
-      tournament_fees: tourneyFees,
-      comps_redeemed: compsVal,
-      cage_variance: varianceVal,
-      total_cash_in: cashInVal,
-      total_cash_out: cashOutVal,
-      peak_tables: peakTablesVal,
-      cage_net: cageNetVal,
-    };
-  };
+  const buildCurrentAccountingSummary = (record = null) => buildCloseDayAccountingSummary({
+    record,
+    todayKey,
+    venueName: staff?.venue_name || 'Poker Room',
+    dayStats,
+    cageStats: { ...cageStats, buy_ins_only: cageStats.buy_ins_only },
+    promotionsTieOut,
+    adjustmentsNetDelta,
+    hasActualCash,
+    cashVariance,
+    openTablesCount: openTables.length,
+  });
 
   const handleDownloadQuickBooks = (record = null) => {
     const summary = buildCurrentAccountingSummary(record);
@@ -1938,6 +1926,42 @@ export default function CloseDay() {
                 <StatCard label="Tournament Fees" value={formatMoney(dayStats.tournament_revenue)} color="#1054AE" />
                 <StatCard label="Comps Awarded" value={formatMoney(dayStats.comps_awarded)} color="#EF4444" />
               </div>
+
+              {/* Promotions Tie-Out Summary (Drops, Payouts, Cage Tie-Out Variance) */}
+              {promotionsTieOut && (
+                <div
+                  className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 space-y-2.5"
+                  data-testid="close-day-promotions-tie-out"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold text-white uppercase tracking-wider">
+                      Promotions &amp; Jackpot Tie-Out
+                    </h3>
+                    <span className="text-xs text-[#BDD0E2]">
+                      {asNumber(promotionsTieOut.cage_tie_out_variance, 0) === 0
+                        ? 'Cage Tied Out'
+                        : 'Cage Variance Detected'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <StatCard
+                      label="Jackpot Drops"
+                      value={formatMoney(asNumber(promotionsTieOut.jackpot_drops_total, 0))}
+                      color="#1054AE"
+                    />
+                    <StatCard
+                      label="Promo Payouts"
+                      value={formatMoney(asNumber(promotionsTieOut.total_promo_payouts, 0))}
+                      color="#1054AE"
+                    />
+                    <StatCard
+                      label="Cage Tie-Out Variance"
+                      value={`${asNumber(promotionsTieOut.cage_tie_out_variance, 0) > 0 ? '+' : ''}${formatMoney(asNumber(promotionsTieOut.cage_tie_out_variance, 0))}`}
+                      color={asNumber(promotionsTieOut.cage_tie_out_variance, 0) === 0 ? '#1054AE' : '#EF4444'}
+                    />
+                  </div>
+                </div>
+              )}
 
               {/* Room Activity */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">

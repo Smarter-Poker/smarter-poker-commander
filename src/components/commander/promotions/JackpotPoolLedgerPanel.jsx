@@ -70,7 +70,12 @@ const MAX_POOL_AMOUNT = 5000000;
 const MAX_LEDGER_ROWS = 200;
 
 const POOL_LABEL_MAP = Object.fromEntries(JACKPOT_POOL_DEFS.map((p) => [p.key, p.label]));
-const ACTION_LABEL_MAP = Object.fromEntries(LEDGER_ACTION_DEFS.map((a) => [a.value, a.shortLabel]));
+export const ACTION_LABEL_MAP = {
+  ...Object.fromEntries(LEDGER_ACTION_DEFS.map((a) => [a.value, a.shortLabel])),
+  transfer_out: 'Transfer Out',
+  transfer_in: 'Transfer In',
+  seed_in: 'Auto-Seed In',
+};
 
 function roundMoney(value) {
   const n = Number(value);
@@ -157,17 +162,21 @@ export function applyJackpotLedgerEntry(pools = {}, entry = {}) {
   };
 }
 
-function getActionBadgeClasses(entryType) {
+export function getActionBadgeClasses(entryType) {
   if (entryType === 'drop') {
     return 'bg-[#0C55C0]/15 border border-[#1054AE]/40 text-[#F2F7FF]';
   }
-  if (entryType === 'seed') {
+  if (entryType === 'seed' || entryType === 'seed_in' || entryType === 'transfer_in') {
     return 'bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF]';
   }
-  if (entryType === 'payout') {
+  if (entryType === 'payout' || entryType === 'transfer_out') {
     return 'bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444]';
   }
   return 'bg-[#1054AE]/15 border border-[#1054AE]/40 text-[#F2F7FF]';
+}
+
+export function isDebitLedgerAction(entryType) {
+  return entryType === 'payout' || entryType === 'transfer_out';
 }
 
 export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
@@ -349,8 +358,20 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
       };
       setPools(nextPools);
       setTotalPromoFunds(asNumber(payload.total_promo_funds, localCheck.total_promo_funds));
+      const newRows = [];
+      if (Array.isArray(payload.auto_seed_entries)) {
+        for (const extra of payload.auto_seed_entries) {
+          if (extra && typeof extra === 'object') newRows.push(extra);
+        }
+      }
       if (payload.entry && typeof payload.entry === 'object') {
-        setEntries((prev) => [payload.entry, ...prev].slice(0, MAX_LEDGER_ROWS));
+        newRows.push(payload.entry);
+      }
+      if (newRows.length > 0) {
+        setEntries((prev) => reservePoolEntries([...newRows, ...prev]).slice(0, MAX_LEDGER_ROWS));
+      }
+      if (payload.backup_auto_seed?.seeded) {
+        fetchLedger();
       }
 
       setDualCustodyChallenge(null);
@@ -749,14 +770,12 @@ export default function JackpotPoolLedgerPanel({ venueId, staffRole = '' }) {
                       </td>
                       <td
                         className={`px-3.5 py-2.5 text-right font-mono font-bold whitespace-nowrap ${
-                          row.entry_type === 'payout'
+                          isDebitLedgerAction(row.entry_type)
                             ? 'text-[#EF4444]'
-                            : row.entry_type === 'transfer'
-                              ? 'text-[#F2F7FF]'
-                              : 'text-[#F2F7FF]'
+                            : 'text-[#F2F7FF]'
                         }`}
                       >
-                        {row.entry_type === 'payout' ? '-' : row.entry_type === 'transfer' ? '' : '+'}
+                        {isDebitLedgerAction(row.entry_type) ? '-' : row.entry_type === 'transfer' ? '' : '+'}
                         {formatMoney(row.amount)}
                       </td>
                       <td className="px-3.5 py-2.5 text-right font-mono text-[#F2F7FF] whitespace-nowrap">
