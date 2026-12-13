@@ -23,7 +23,7 @@ import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { getVenueId } from '../../../../src/lib/commander/clientAuth';
 import { useCommanderSync, broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
-import { SatinButton } from '../../../../src/components/commander/shared/Satin';
+import { SatinButton, SatinDialog } from '../../../../src/components/commander/shared/Satin';
 
 /** One shape for this screen's answer, whatever the server sent (2026-11-28). */
 function normalise(d) {
@@ -419,27 +419,36 @@ export default function TDDealers() {
 
         {/* ===== BREAK CONFIRM ===== */}
         {breakConfirm && (
-          <div className="fixed inset-0 bg-black/70 flex items-end sm:items-center justify-center z-50 p-4">
-            <div role="alertdialog" aria-modal="true" aria-labelledby="dealer-break-title" aria-describedby="dealer-break-description" className="cmd-panel bg-[#0A1829] rounded-xl border border-[#445E77] p-4 w-full max-w-md">
-              <div className="flex items-center gap-2 mb-2">
-                <Coffee className="w-5 h-5 text-[#F2F7FF]" />
-                <p id="dealer-break-title" className="text-base font-bold text-white">The Clock Is On Break</p>
-              </div>
-              <p id="dealer-break-description" className="text-sm text-[#BDD0E2] mb-4">{breakConfirm.message}</p>
-              <div className="flex gap-2">
-                <button onClick={() => setBreakConfirm(null)}
-                  className="cmd-device-key flex-1 min-h-[44px] rounded-lg text-sm font-semibold">
-                  Wait
-                </button>
-                <button
-                  onClick={() => push({ ...breakConfirm, force: true })}
-                  data-tone="primary"
-                  className="cmd-device-key flex-1 min-h-[44px] rounded-lg text-sm font-semibold">
-                  Push Anyway
-                </button>
-              </div>
+          <SatinDialog
+            id="td-dealer-break-confirm"
+            open
+            onDismiss={() => setBreakConfirm(null)}
+            labelledBy="dealer-break-title"
+            tone="warning"
+            sheetClassName="w-full max-w-md p-4"
+          >
+            <div className="flex items-center gap-2 mb-2">
+              <Coffee className="w-5 h-5 text-[#F2F7FF]" />
+              <p id="dealer-break-title" className="text-base font-bold text-white">The Clock Is On Break</p>
             </div>
-          </div>
+            <p id="dealer-break-description" className="text-sm text-[#BDD0E2] mb-4">{breakConfirm.message}</p>
+            <div className="flex gap-2">
+              <SatinButton
+                variant="secondary"
+                onClick={() => setBreakConfirm(null)}
+                className="flex-1 min-h-[44px] rounded-lg text-sm font-semibold"
+              >
+                Wait
+              </SatinButton>
+              <SatinButton
+                variant="primary"
+                onClick={() => push({ ...breakConfirm, force: true })}
+                className="flex-1 min-h-[44px] rounded-lg text-sm font-semibold"
+              >
+                Push Anyway
+              </SatinButton>
+            </div>
+          </SatinDialog>
         )}
 
         {/* ===== TOAST ===== */}

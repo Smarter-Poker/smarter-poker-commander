@@ -25,13 +25,30 @@
  * 115 routes registered in `STAFF_ROUTE_REGISTRY` plus interactive pop-ups and
  * optionally writes screenshots + JSON report to `AUDIT_SHOTS_DIR`.
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Route } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PAGE_HEADERS } from '../../src/components/commander/shared/pageHeaders.js';
 import { STAFF_ROUTE_REGISTRY } from '../../src/components/commander/shared/staffRouteRegistry.js';
 
-test.use({ video: 'off', viewport: { width: 1440, height: 900 } });
+test.use({ serviceWorkers: 'block', video: 'off', viewport: { width: 1440, height: 900 } });
+
+function fulfillExternal(route: Route) {
+  const req = route.request();
+  const url = new URL(req.url());
+  if (/supabase\.co$/i.test(url.hostname)) {
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ data: [], error: null }),
+    });
+  }
+  const type = req.resourceType();
+  if (type === 'stylesheet' || type === 'font') {
+    return route.fulfill({ status: 200, contentType: 'text/css', body: '' });
+  }
+  return route.fulfill({ status: 204, body: '' });
+}
 
 const FULL_AUDIT = process.env.FULL_AUDIT === '1';
 const AUDIT_SHOTS_DIR = process.env.AUDIT_SHOTS_DIR || '';
@@ -126,13 +143,14 @@ async function seedMockStaffAndApis(page: Page) {
     sessionStorage.setItem('commander_auto_bridge_ts', String(Date.now()));
   });
 
-  // Fulfill external Supabase traffic deterministically so offline/mock audits never stall
-  await page.route(/^https:\/\/[^/]*supabase\.co\/.*/i, async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ data: [], error: null }),
-    });
+  // Fulfill all non-loopback external requests deterministically so offline/mock audits never stall
+  await page.context().routeWebSocket('**/*', (ws) => ws.close());
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.hostname === '127.0.0.1' || url.hostname === 'localhost') {
+      return route.continue();
+    }
+    return fulfillExternal(route);
   });
 
   // Fulfill Commander API calls with realistic Club JAQK fixtures
@@ -1051,11 +1069,19 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
 
     // 6b. Public /commander/login in Light Mode (unauthenticated context so it does not auto-redirect)
     //     Audits the frosted sign-in card inside the dark entry hero so labels, OAuth button, and inputs keep crisp contrast.
+    const loginOrigin = new URL(page.url()).origin;
     const loginCtx = await page.context().browser()!.newContext({
-      baseURL: new URL(page.url()).origin,
+      baseURL: loginOrigin,
       viewport: { width: 1440, height: 900 },
+      serviceWorkers: 'block',
     });
     try {
+      await loginCtx.routeWebSocket('**/*', (ws) => ws.close());
+      await loginCtx.route('**/*', async (route) => {
+        const url = new URL(route.request().url());
+        if (url.origin === loginOrigin) return route.continue();
+        return fulfillExternal(route);
+      });
       await loginCtx.addInitScript(() => {
         try {
           window.localStorage.setItem('smarter-poker-theme', 'light');

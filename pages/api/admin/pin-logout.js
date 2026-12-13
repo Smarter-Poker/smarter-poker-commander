@@ -52,6 +52,7 @@ function isSameOriginLogoutRequest(req) {
   return true;
 }
 
+// Auth: PUBLIC - clears admin PIN session cookie (same-origin CSRF-verified)
 export default function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');

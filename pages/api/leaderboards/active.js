@@ -44,6 +44,7 @@ function redactPublicName(name) {
   return `${parts[0]} ${parts[parts.length - 1].charAt(0).toUpperCase()}.`;
 }
 
+// Auth: PUBLIC - read-only active venue leaderboards (redacted public display names only)
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   try {

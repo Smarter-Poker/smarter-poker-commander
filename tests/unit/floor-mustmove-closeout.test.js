@@ -16,13 +16,14 @@ import { planMustMoveChain, diffChainPlans, chainRequestSteps, describeChainStep
 import { openTableSuggestions, OPEN_TABLE_WAITLIST_MIN, openTableLabel } from '../../src/lib/commander/waitlistSuggestions';
 import { DEFAULT_DEMAND_THRESHOLDS } from '../../src/lib/commander/tableDemandEngine';
 import { parseChangedTables } from '../../src/lib/commander/floorLabels';
+import { promiseLike } from './helpers/memoryDb';
 
 const ROOT = join(__dirname, '..', '..');
 const db = { tables: {}, ops: [], rpc: vi.fn() };
 
 function builder(table) {
   const ctx = { table, op: 'select', filters: [], payload: null };
-  const run = async () => {
+  const run = () => {
     db.ops.push({ ...ctx, filters: [...ctx.filters] });
     const fn = db.tables[table];
     return typeof fn === 'function' ? fn(ctx) : { data: null, error: null };
@@ -37,9 +38,9 @@ function builder(table) {
     is(c, v) { ctx.filters.push(['is', c, v]); return b; },
     order() { return b; },
     limit() { return b; },
-    maybeSingle: run,
-    single: run,
-    then(ok, bad) { return run().then(ok, bad); },
+    maybeSingle() { return promiseLike(run()); },
+    single() { return promiseLike(run()); },
+    then(ok, bad) { return Promise.resolve(run()).then(ok, bad); },
   };
   return b;
 }
@@ -65,7 +66,7 @@ const KEY = '10000000-0000-4000-8000-000000000001';
 beforeEach(() => {
   db.tables = {};
   db.ops = [];
-  db.rpc = vi.fn(async () => ({ data: null, error: null }));
+  db.rpc = vi.fn(() => promiseLike({ data: null, error: null }));
   process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'test-service-role';
 });
 
@@ -281,7 +282,7 @@ describe('POST must-move-status { action: move_chain }', () => {
 
   it('runs every reviewed step in order through the transactional move with its snapshot and derived request ID', async () => {
     seedRoom();
-    db.rpc.mockImplementation(async (_name, args) => ({ data: { to_seat: args.p_move.target_seat_number }, error: null }));
+    db.rpc.mockImplementation((_name, args) => promiseLike({ data: { to_seat: args.p_move.target_seat_number }, error: null }));
     const res = await post();
     expect(res.statusCode).toBe(200);
     expect(res.body.data.message).toBe('3 Players Moved Up The Chain');
@@ -319,7 +320,7 @@ describe('POST must-move-status { action: move_chain }', () => {
       else out.data = out.data.filter(s => !(s.game_id === 'g2' && s.seat_number === 3)).concat({ game_id: 'g1', seat_number: 2, status: 'occupied' });
       return out;
     };
-    db.rpc.mockImplementation(async () => ({ data: { ok: true }, error: null }));
+    db.rpc.mockImplementation(() => promiseLike({ data: { ok: true }, error: null }));
     const res = await post();
     expect(res.statusCode).toBe(200);
     expect(db.rpc.mock.calls.map(([, a]) => a.p_key)).toEqual([0, 1, 2].map(i => floorStepKey(KEY, i)));
@@ -327,8 +328,8 @@ describe('POST must-move-status { action: move_chain }', () => {
 
   it('stops at a rejected step and reports it in staff wording', async () => {
     seedRoom();
-    db.rpc.mockResolvedValueOnce({ data: { to_seat: 2 }, error: null })
-      .mockResolvedValueOnce({ data: null, error: { code: 'P0409', message: 'The target seat is no longer open.' } });
+    db.rpc.mockImplementationOnce(() => promiseLike({ data: { to_seat: 2 }, error: null }))
+      .mockImplementationOnce(() => promiseLike({ data: null, error: { code: 'P0409', message: 'The target seat is no longer open.' } }));
     const res = await post();
     expect(res.statusCode).toBe(409);
     expect(res.body.error.message).toBe('1 Of 3 Moves Done. The Target Seat Is No Longer Open.');
@@ -459,7 +460,7 @@ describe('Bulk assignment names every changed table', () => {
     db.tables.commander_tables = () => ({ data: [
       { id: 't1', table_number: 1, status: 'available', mode: 'inactive', current_game_id: null, tournament_id: null, game_type: null, stakes: null },
     ], error: null });
-    db.rpc.mockResolvedValueOnce({ data: null, error: { code: 'P0409', message: 'Table 1 changed. Review the assignment again.' } });
+    db.rpc.mockImplementationOnce(() => promiseLike({ data: null, error: { code: 'P0409', message: 'Table 1 changed. Review the assignment again.' } }));
     const res = await put({ table_ids: ['t1'], mode: 'inactive', request_id: KEY, expected: { t1: snap() } });
     expect(db.rpc).toHaveBeenCalledWith('commander_floor_allocate', expect.objectContaining({ p_key: KEY }));
     expect(res.statusCode).toBe(409);

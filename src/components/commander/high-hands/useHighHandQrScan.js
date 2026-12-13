@@ -1,5 +1,6 @@
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
+import { SUPERVISOR_ROLES, hasRole } from '../../../lib/commander/roleGuard';
 import { playScanTone, recordScanTelemetry } from '../../../lib/commander/scanFeedback';
 
 /**
@@ -11,13 +12,19 @@ export async function verifyHighHandSupervisorBadge({ venueId, badgeCode, setFor
     const vRes = await commanderFetch('/api/commander/staff/verify-pin', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ venue_id: venueId, qr_code: badgeCode, purpose: 'high_hand_verify' }),
+      body: JSON.stringify({ venue_id: venueId, qr_code: badgeCode, purpose: 'override' }),
     });
     const vJson = await readJson(vRes);
-    const staffObj = apiData(vJson).staff || vJson?.staff || null;
-    if (!vRes.ok || !vJson?.success || !staffObj) {
+    const payload = apiData(vJson);
+    const staffObj = payload.staff || vJson?.staff || null;
+    if (!vRes.ok || !vJson?.success || payload.valid === false || !staffObj) {
       playScanTone('error');
       setMessage({ type: 'error', text: 'Supervisor Badge Not Recognized' });
+      return;
+    }
+    if (!hasRole(staffObj, SUPERVISOR_ROLES)) {
+      playScanTone('error');
+      setMessage({ type: 'error', text: 'Supervisor Or Manager Badge Required' });
       return;
     }
     const supName = staffObj.display_name || staffObj.name || 'Supervisor';

@@ -118,17 +118,10 @@ describe('popup registry', () => {
   // Migrate a modal to SatinDialog, then lower or delete its entry here.
   // Never add a new file or raise an existing count.
   const LEGACY_UNREGISTERED_MODAL_BACKDROPS = {
-    'pages/commander/leaderboard-builder.js': 1,
     'pages/commander/members/[id].js': 1,
     'pages/commander/td/[tournamentId]/clock.js': 2,
-    'pages/commander/td/[tournamentId]/color-up.js': 1,
-    'pages/commander/td/[tournamentId]/dealers.js': 1,
     'pages/commander/td/[tournamentId]/index.js': 6,
-    'pages/commander/td/[tournamentId]/payouts.js': 1,
-    'pages/commander/td/[tournamentId]/results.js': 1,
-    'pages/commander/td/[tournamentId]/tables.js': 6,
     'pages/commander/time-billing.js': 1,
-    'pages/commander/tournament-maintenance.js': 2,
     'pages/commander/tournament-settings.js': 1,
   };
 

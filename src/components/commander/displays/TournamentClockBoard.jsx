@@ -6,9 +6,19 @@ import { DEFAULT_CLOCK_THEME } from '../../../lib/commander/clockDisplayDefaults
 export { DEFAULT_CLOCK_THEME };
 
 export function clockThemeStyle(theme = {}) {
+  const accent = theme.accent || DEFAULT_CLOCK_THEME.accent;
+  const standardCobalt = String(accent).toUpperCase() === DEFAULT_CLOCK_THEME.accent;
   return { '--clock-bg': theme.background || DEFAULT_CLOCK_THEME.background,
     '--clock-text': theme.text || DEFAULT_CLOCK_THEME.text,
-    '--clock-accent': theme.accent || DEFAULT_CLOCK_THEME.accent,
+    '--clock-accent': accent,
+    // The standard swatch is also stored in existing presets. Shade it with
+    // the display material so saved clocks and their previews receive it together.
+    ...(standardCobalt ? {
+      '--clock-band-face': 'linear-gradient(180deg, #0143b9, #013595 38%, #002469 94%)',
+      '--clock-level-face': 'linear-gradient(180deg, #0043b8, #001c5a 23%, #001339 83%, #03285d)',
+      '--clock-registration-face': 'linear-gradient(180deg, #0351f0, #003ad5 43%, #0126a8 90%)',
+      '--clock-progress-face': 'linear-gradient(180deg, #085efb, #0057fd 42%, #0043f9 82%, #002471)',
+    } : {}),
     '--clock-blinds': theme.blinds || DEFAULT_CLOCK_THEME.blinds,
     '--clock-header': theme.headerBg || DEFAULT_CLOCK_THEME.headerBg };
 }

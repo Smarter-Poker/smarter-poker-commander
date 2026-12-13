@@ -31,10 +31,10 @@ const ROOT = join(__dirname, '..');
 
 const ROUTE_EXT_RE = /\.(js|jsx|ts|tsx)$/;
 
-// Guards in src/lib/commander/auth.js, adminAuth.js and tableTabletAuth.js that
-// unconditionally call `res.setHeader('Cache-Control', 'private, no-store')`.
+// Guards in src/lib/commander/auth.js, adminAuth.js, deviceCredential.js and tableTabletAuth.js
+// that unconditionally call `res.setHeader('Cache-Control', 'private, no-store')`.
 const IMPLICIT_CACHE_CONTROL_GUARDS_RE =
-  /\b(guardStaff|guardManager|guardOwnerStaff|guardUser|requireAuth|requireStaff|requireManager|requireFloor|resolveAdminScope|resolveTableTabletCaller)\s*\(/;
+  /\b(guardStaff|guardManager|guardOwnerStaff|guardUser|guardStaffOrTvRead|requireAuth|requireStaff|requireManager|requireFloor|resolveAdminScope|resolveTableTabletCaller)\s*\(/;
 
 // All server-side authentication / authorization / cryptographic verification patterns.
 const AUTH_GUARD_PATTERNS = [
@@ -43,6 +43,7 @@ const AUTH_GUARD_PATTERNS = [
   { name: 'guardWriteStaff', re: /\bguardWriteStaff\s*\(/ },
   { name: 'guardOwnerStaff', re: /\bguardOwnerStaff\s*\(/ },
   { name: 'guardUser', re: /\bguardUser\s*\(/ },
+  { name: 'guardStaffOrTvRead', re: /\bguardStaffOrTvRead\s*\(/ },
   { name: 'resolveTableTabletCaller', re: /\bresolveTableTabletCaller\s*\(/ },
   { name: 'resolveFloorCaller', re: /\bresolveFloorCaller\s*\(/ },
   { name: 'requireAuth', re: /\brequireAuth\s*\(/ },
@@ -55,6 +56,10 @@ const AUTH_GUARD_PATTERNS = [
   { name: 'verifyPinSession', re: /\bverifyPinSession\s*\(/ },
   { name: 'verifyPin', re: /\bverifyPin\s*\(/ },
   { name: 'verifyStaffPinRpc', re: /\bfn_verify_staff_pin\b/ },
+  { name: 'verifyOAuthState', re: /\bverifyOAuthState\s*\(/ },
+  { name: 'verifyWaitlistSelfToken', re: /\bverifyWaitlistSelfToken\s*\(/ },
+  { name: 'verifyMemberPassToken', re: /\bverifyMemberPassToken\s*\(/ },
+  { name: 'verifyReceiptVerificationToken', re: /\bverifyReceiptVerificationToken\s*\(/ },
   { name: 'ssoBridgeToken', re: /\bsso_bridge_tokens\b/ },
   { name: 'renewOwnerSession', re: /\brenewOwnerSession\s*\(/ },
   { name: 'getUser', re: /\bgetUser\s*\(/ },
@@ -290,20 +295,16 @@ export function auditAllApiRoutes(rootDir = ROOT) {
       matchedGuards.push('middlewareAdminPin');
     }
 
-    const hasExplicitPublicMarker = /\/\/\s*Auth:\s*PUBLIC\b/i.test(src);
-    const hasDocumentedPublicIntent =
-      hasExplicitPublicMarker ||
-      /public\s+(?:endpoint|route|data|tv|venue|league|lead|player|get|live)|no\s+auth\s+required|unauthenticated|\[Public\]|Clear the commander_admin_session cookie|One-time SSO|Health check endpoint|Captures lead information/i.test(
-        src
-      );
+    // Every unauthenticated route (GET or mutating) MUST carry an explicit
+    // standalone `// Auth: PUBLIC` marker line. Prose comments and read-only GET
+    // handlers never bypass the unguarded check.
+    const hasExplicitPublicMarker = /^\s*\/\/\s*Auth:\s*PUBLIC\b/im.test(src);
 
     let authCategory = 'unguarded';
     if (matchedGuards.length > 0) {
       authCategory = 'guarded';
     } else if (hasExplicitPublicMarker) {
       authCategory = 'public_explicit';
-    } else if (hasDocumentedPublicIntent || !isMutating) {
-      authCategory = 'public_documented';
     }
 
     // 2. Rate limiting
@@ -439,7 +440,7 @@ function printHumanReport(report) {
   );
 
   if (f.unguardedRoutes.length > 0) {
-    console.log('\nUnguarded Mutating Routes:');
+    console.log('\nUnguarded Routes:');
     for (const r of f.unguardedRoutes) console.log(`  - ${r}`);
   }
   if (f.rateLimitMissingRoutes.length > 0) {

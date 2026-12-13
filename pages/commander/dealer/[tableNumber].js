@@ -2530,8 +2530,8 @@ export default function DealerTablet() {
   };
 
   const verifyUnlockPin = async () => {
-    if (!unlockPin || unlockPin.length !== 4) {
-      setUnlockPinError('Enter 4-Digit Staff PIN');
+    if (!unlockPin || unlockPin.length < 4 || unlockPin.length > 6) {
+      setUnlockPinError('Enter 4-6 Digit Staff PIN');
       return;
     }
     const vid = resolveVenueId();
@@ -2539,6 +2539,7 @@ export default function DealerTablet() {
       setUnlockPinError('Venue Not Loaded Yet');
       return;
     }
+    const effectivePurpose = screenLocked ? 'unlock' : dealerPinPurpose;
     setUnlockPinBusy(true);
     setUnlockPinError('');
     try {
@@ -2554,6 +2555,10 @@ export default function DealerTablet() {
           purpose: 'override',
         }),
       });
+      if (res.status >= 500) {
+        setUnlockPinError('Server Error Checking PIN. Try Again.');
+        return;
+      }
       const json = await readJson(res);
       const payload = apiData(json);
       const verifiedStaff = payload?.staff || payload?.session || null;
@@ -2566,7 +2571,7 @@ export default function DealerTablet() {
           pin_verified: true,
           ...(payload?.permissions ? { permissions: payload.permissions } : {}),
         };
-        if (dealerPinPurpose === 'pair') {
+        if (effectivePurpose === 'pair') {
           const paired = await pairDevice({
             venueId: pairVid,
             tableNumber: Number(tableNumber),
@@ -2585,7 +2590,7 @@ export default function DealerTablet() {
           }
           return;
         }
-        if (dealerPinPurpose === 'audit') {
+        if (effectivePurpose === 'audit') {
           // Keep audit PIN session strictly in ephemeral React state (never localStorage)
           setPinModalOpen(false);
           setUnlockPin('');
@@ -2610,7 +2615,7 @@ export default function DealerTablet() {
             }
           } catch { /* ignore unavailable storage */ }
         }
-        const wasStaffAction = dealerPinPurpose === 'staff_action';
+        const wasStaffAction = effectivePurpose === 'staff_action';
         const actionLabel = dealerPinActionLabel;
         setScreenLocked(false);
         setPinModalOpen(false);
@@ -3170,12 +3175,12 @@ export default function DealerTablet() {
                 ? 'Staff PIN Required'
                 : 'Screen Locked';
           const pinSub = effectivePurpose === 'pair'
-            ? 'Enter Staff 4-Digit PIN To Pair With This Table'
+            ? 'Enter Staff 4-6 Digit PIN To Pair With This Table'
             : effectivePurpose === 'audit'
-              ? 'Enter Staff 4-Digit PIN To View Table Audit Log'
+              ? 'Enter Staff 4-6 Digit PIN To View Table Audit Log'
               : effectivePurpose === 'staff_action'
-                ? `Enter Staff 4-Digit PIN For ${dealerPinActionLabel || 'Staff Action'}`
-                : 'Enter Staff 4-Digit PIN To Unlock';
+                ? `Enter Staff 4-6 Digit PIN For ${dealerPinActionLabel || 'Staff Action'}`
+                : 'Enter Staff 4-6 Digit PIN To Unlock';
           const pinSubmitLabel = effectivePurpose === 'pair'
             ? 'Verify PIN & Pair Tablet'
             : effectivePurpose === 'audit'
@@ -3186,13 +3191,13 @@ export default function DealerTablet() {
           return (
           <div role="dialog" aria-modal="true" aria-label={`${pinHeading} - Enter Staff PIN`} data-testid="dealer-pin-modal" style={{ zIndex: 100010 }} className="fixed inset-0 z-[100010] bg-black/90 flex items-center justify-center p-5"
             onKeyDown={(e) => {
-              if (/^[0-9]$/.test(e.key) && unlockPin.length < 4 && !unlockPinBusy) {
+              if (/^[0-9]$/.test(e.key) && unlockPin.length < 6 && !unlockPinBusy) {
                 setUnlockPin((v) => v + e.key);
                 setUnlockPinError('');
               } else if (e.key === 'Backspace' && !unlockPinBusy) {
                 setUnlockPin((v) => v.slice(0, -1));
                 setUnlockPinError('');
-              } else if (e.key === 'Enter' && unlockPin.length === 4 && !unlockPinBusy) {
+              } else if (e.key === 'Enter' && unlockPin.length >= 4 && unlockPin.length <= 6 && !unlockPinBusy) {
                 verifyUnlockPin();
               }
             }}
@@ -3204,15 +3209,19 @@ export default function DealerTablet() {
                 <p className="text-xs text-[#BDD0E2] mt-1">{pinSub}</p>
               </div>
 
-              <div className="flex justify-center gap-2.5" aria-label="PIN Progress">
-                {[0, 1, 2, 3].map((i) => (
+              <div className="flex justify-center gap-2" aria-label="PIN Progress">
+                {[0, 1, 2, 3, 4, 5].map((i) => (
                   <div
                     key={i}
-                    className={`w-10 h-12 rounded-xl border-2 flex items-center justify-center ${
-                      unlockPin.length > i ? 'bg-[#0C55C0] border-[#1054AE]' : 'bg-[#040D18] border-[#445E77]'
+                    className={`w-9 h-11 rounded-xl border-2 flex items-center justify-center ${
+                      unlockPin.length > i
+                        ? 'bg-[#0C55C0] border-[#1054AE]'
+                        : i < 4
+                          ? 'bg-[#040D18] border-[#445E77]'
+                          : 'bg-[#040D18] border-[#445E77]/50'
                     }`}
                   >
-                    {unlockPin.length > i && <div className="w-3 h-3 rounded-full bg-white" />}
+                    {unlockPin.length > i && <div className="w-2.5 h-2.5 rounded-full bg-white" />}
                   </div>
                 ))}
               </div>
@@ -3228,7 +3237,7 @@ export default function DealerTablet() {
                     key={d}
                     type="button"
                     disabled={unlockPinBusy}
-                    onClick={() => { if (unlockPin.length < 4) { setUnlockPin((v) => v + d); setUnlockPinError(''); } }}
+                    onClick={() => { if (unlockPin.length < 6) { setUnlockPin((v) => v + d); setUnlockPinError(''); } }}
                     style={{ minHeight: 48 }}
                     className="py-3 rounded-xl border border-[#445E77] text-white text-xl font-bold"
                   >
@@ -3249,7 +3258,7 @@ export default function DealerTablet() {
                   variant="secondary"
                   type="button"
                   disabled={unlockPinBusy}
-                  onClick={() => { if (unlockPin.length < 4) { setUnlockPin((v) => v + '0'); setUnlockPinError(''); } }}
+                  onClick={() => { if (unlockPin.length < 6) { setUnlockPin((v) => v + '0'); setUnlockPinError(''); } }}
                   style={{ minHeight: 48 }}
                   className="py-3 rounded-xl border border-[#445E77] text-white text-xl font-bold"
                 >
@@ -3289,7 +3298,7 @@ export default function DealerTablet() {
                   variant="primary"
                   type="button"
                   onClick={verifyUnlockPin}
-                  disabled={unlockPinBusy || unlockPin.length !== 4}
+                  disabled={unlockPinBusy || unlockPin.length < 4 || unlockPin.length > 6}
                   style={{ minHeight: 48 }}
                   className={`${!screenLocked ? 'flex-1' : 'w-full'} py-3 rounded-xl text-white text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-1.5`}
                 >
@@ -4290,22 +4299,38 @@ export default function DealerTablet() {
 
         {/* CASH SEAT ACTION & ADD TIME MODAL */}
         {addTimePlayer && (() => {
-          const pStatus = addTimePlayer.session_status || addTimePlayer.status || 'active';
+          const livePlayer = displayPlayers.find(
+            (p) => (addTimePlayer.session_id && p.session_id === addTimePlayer.session_id)
+              || (addTimePlayer.seat_number != null && p.seat_number === addTimePlayer.seat_number)
+          ) || seatedPlayers.find(
+            (p) => (addTimePlayer.session_id && p.session_id === addTimePlayer.session_id)
+              || (addTimePlayer.seat_number != null && p.seat_number === addTimePlayer.seat_number)
+          ) || addTimePlayer;
+          const pStatus = livePlayer.session_status || livePlayer.status || 'active';
           const isPaused = pStatus === 'paused' || pStatus === 'meal_break';
           const busy = addingTime || removingPlayer || cashActionBusy !== '';
+          const rawCardBank = livePlayer.member_time_balance_minutes ?? livePlayer.time_balance_minutes ?? addTimePlayer.member_time_balance_minutes ?? addTimePlayer.time_balance_minutes;
+          const cardBankMinutes = typeof rawCardBank === 'number' && Number.isFinite(rawCardBank)
+            ? Math.max(0, Math.round(rawCardBank))
+            : null;
           return (
             <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/75 flex items-end justify-center" onClick={() => setAddTimePlayer(null)}>
               <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-4 max-h-[88vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
                 <div className="flex items-center justify-between">
                   <div>
-                    <h3 className="text-lg font-bold text-white">S{addTimePlayer.seat_number} · {addTimePlayer.player_name}</h3>
+                    <h3 className="text-lg font-bold text-white">S{livePlayer.seat_number} · {livePlayer.player_name}</h3>
                     <p className="text-sm text-[#BDD0E2]">
-                      {addTimePlayer.is_untimed_seat
+                      {livePlayer.is_untimed_seat
                         ? <span className="font-semibold text-white">Seated · No Time Clock</span>
-                        : <>Time: <span className="font-mono font-bold text-white">{formatCountdown(addTimePlayer.time_remaining)}</span></>}
+                        : <>Time: <span className="font-mono font-bold text-white">{formatCountdown(livePlayer.time_remaining)}</span></>}
                       {isPaused ? <span className="ml-2 text-xs font-bold text-[#F2F7FF] uppercase">{pStatus === 'meal_break' ? 'Meal Break' : 'Paused'}</span> : null}
-                      {(addTimePlayer.missed_blinds || 0) > 0 ? <span className="ml-2 text-xs font-bold text-[#EF4444]">MB {addTimePlayer.missed_blinds}</span> : null}
+                      {(livePlayer.missed_blinds || 0) > 0 ? <span className="ml-2 text-xs font-bold text-[#EF4444]">MB {livePlayer.missed_blinds}</span> : null}
                     </p>
+                    {cardBankMinutes !== null && (
+                      <p className="text-xs text-[#BDD0E2] mt-0.5">
+                        Card Bank: <span className="font-mono font-bold text-[#F2F7FF]">{Math.floor(cardBankMinutes / 60)}h {cardBankMinutes % 60}m</span>
+                      </p>
+                    )}
                   </div>
                   <SatinButton variant="secondary" onClick={() => setAddTimePlayer(null)} aria-label="Close" style={{ minWidth: 44, minHeight: 44 }} className="p-2 rounded-lg text-[#BDD0E2]">
                     <X className="w-5 h-5" />

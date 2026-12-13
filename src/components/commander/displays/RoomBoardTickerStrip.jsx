@@ -17,7 +17,7 @@ import {
 } from '../../../lib/commander/deviceCredentialClient';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 
-export default function RoomBoardTickerStrip({ venueId, displayedHighHand = false, displayedJackpot = null }) {
+export default function RoomBoardTickerStrip({ venueId, displayedHighHand = false, displayedJackpot = null, className }) {
   const [board, setBoard] = useState(null);
 
   const load = useCallback(async () => {
@@ -65,7 +65,7 @@ export default function RoomBoardTickerStrip({ venueId, displayedHighHand = fals
   return (
     <div
       aria-label="Room Jackpot Must-Move And Rule Tags Ticker"
-      className="w-full px-4 py-2 bg-[#111318] border-b border-[#2A2E39] flex flex-wrap items-center gap-3 text-xs"
+      className={className || "w-full px-4 py-2 bg-[#111318] border-b border-[#2A2E39] flex flex-wrap items-center gap-3 text-xs"}
     >
       {hasJackpots && (
         <div className="flex items-center gap-2">

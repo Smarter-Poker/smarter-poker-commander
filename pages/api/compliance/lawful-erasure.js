@@ -53,6 +53,7 @@ export const REDACTED_MEMBER_FIELDS = Object.freeze([
   'id_images_captured_at',
   'photo_url',
   'qr_code',
+  'previous_qr_codes',
   'notes',
 ]);
 const MIN_REASON_LENGTH = 10;
@@ -178,11 +179,21 @@ export default async function handler(req, res) {
       });
     }
 
-    const { data: member, error: memberErr } = await supabase
+    let { data: member, error: memberErr } = await supabase
       .from('commander_members')
-      .select('id, venue_id, member_number, first_name, last_name, email, phone, address, date_of_birth, id_type, id_number, id_state, id_expiry, id_front_storage_path, id_back_storage_path, id_images_captured_at, photo_url, qr_code, notes, membership_status, membership_active')
+      .select('id, venue_id, member_number, first_name, last_name, email, phone, address, date_of_birth, id_type, id_number, id_state, id_expiry, id_front_storage_path, id_back_storage_path, id_images_captured_at, photo_url, qr_code, previous_qr_codes, notes, membership_status, membership_active')
       .eq('id', memberId)
       .maybeSingle();
+
+    if (memberErr && String(memberErr.code || '') === '42703') {
+      const retryMember = await supabase
+        .from('commander_members')
+        .select('id, venue_id, member_number, first_name, last_name, email, phone, address, date_of_birth, id_type, id_number, id_state, id_expiry, id_front_storage_path, id_back_storage_path, id_images_captured_at, photo_url, qr_code, notes, membership_status, membership_active')
+        .eq('id', memberId)
+        .maybeSingle();
+      member = retryMember.data;
+      memberErr = retryMember.error;
+    }
 
     if (memberErr) throw memberErr;
     if (!member) {
@@ -209,6 +220,7 @@ export default async function handler(req, res) {
     const nowIso = new Date().toISOString();
     const redactedFields = REDACTED_MEMBER_FIELDS.filter((field) => {
       const val = member[field];
+      if (Array.isArray(val)) return val.length > 0;
       return val !== null && val !== undefined && String(val).trim() !== '';
     });
     const effectiveRedactedFields = redactedFields.length > 0 ? redactedFields : [...REDACTED_MEMBER_FIELDS];
@@ -254,35 +266,144 @@ export default async function handler(req, res) {
       }
     }
 
-    const { data: updatedMember, error: redactErr } = await supabase
+    // Purge/redact ALL commander_member_invites rows for (venue_id, member_id)
+    // BEFORE redacting commander_members and writing the tombstone so invite PII
+    // (email, token_hash) can never linger behind a 409 ALREADY_ERASED tombstone.
+    let purgedInviteCount = 0;
+    const { data: inviteRows, error: inviteFetchErr } = await supabase
+      .from('commander_member_invites')
+      .select('id, created_at')
+      .eq('venue_id', venueId)
+      .eq('member_id', member.id);
+
+    if (inviteFetchErr) {
+      console.error('[compliance/lawful-erasure] Member invites lookup failed:', {
+        venue_id: venueId,
+        member_id: member.id,
+        error: inviteFetchErr.message || inviteFetchErr,
+      });
+      return res.status(500).json({
+        success: false,
+        error: {
+          code: 'INVITE_ERASURE_FAILED',
+          message: 'Could Not Erase Member Invite Records; No Tombstone Was Written',
+        },
+      });
+    }
+
+    if (Array.isArray(inviteRows) && inviteRows.length > 0) {
+      const { error: inviteDelErr } = await supabase
+        .from('commander_member_invites')
+        .delete()
+        .eq('venue_id', venueId)
+        .eq('member_id', member.id);
+
+      if (inviteDelErr) {
+        if (String(inviteDelErr.code || '') === '42501') {
+          // Pre-DELETE-grant fallback: redact every matching invite row in-place
+          // while satisfying NOT NULL, UNIQUE(token_hash), 64-hex hash length, and
+          // expires_at > created_at constraints.
+          const nowMs = Date.parse(nowIso);
+          for (const row of inviteRows) {
+            const createdMs = row?.created_at ? Date.parse(row.created_at) : NaN;
+            const safeExpiresAt = Number.isFinite(createdMs) && nowMs <= createdMs
+              ? new Date(createdMs + 1000).toISOString()
+              : nowIso;
+            const redactedTokenHash = createHash('sha256')
+              .update(`erased:${venueId}:${member.id}:${row.id}:${nowIso}`, 'utf8')
+              .digest('hex');
+            const { error: inviteUpdErr } = await supabase
+              .from('commander_member_invites')
+              .update({
+                email: 'redacted@erased.invalid',
+                token_hash: redactedTokenHash,
+                expires_at: safeExpiresAt,
+                claimed_at: nowIso,
+                claimed_by_user_id: null,
+                invited_by_staff_id: null,
+              })
+              .eq('id', row.id)
+              .eq('venue_id', venueId)
+              .eq('member_id', member.id);
+            if (inviteUpdErr) {
+              console.error('[compliance/lawful-erasure] Member invite redaction failed:', {
+                venue_id: venueId,
+                member_id: member.id,
+                invite_id: row.id,
+                error: inviteUpdErr.message || inviteUpdErr,
+              });
+              return res.status(500).json({
+                success: false,
+                error: {
+                  code: 'INVITE_ERASURE_FAILED',
+                  message: 'Could Not Erase Member Invite Records; No Tombstone Was Written',
+                },
+              });
+            }
+          }
+        } else {
+          console.error('[compliance/lawful-erasure] Member invite deletion failed:', {
+            venue_id: venueId,
+            member_id: member.id,
+            error: inviteDelErr.message || inviteDelErr,
+          });
+          return res.status(500).json({
+            success: false,
+            error: {
+              code: 'INVITE_ERASURE_FAILED',
+              message: 'Could Not Erase Member Invite Records; No Tombstone Was Written',
+            },
+          });
+        }
+      }
+      purgedInviteCount = inviteRows.length;
+    }
+
+    const memberRedactionPatch = {
+      first_name: 'REDACTED',
+      last_name: 'ERASURE',
+      email: null,
+      phone: null,
+      address: null,
+      date_of_birth: null,
+      id_type: null,
+      id_number: null,
+      id_state: null,
+      id_expiry: null,
+      id_front_storage_path: null,
+      id_back_storage_path: null,
+      id_images_captured_at: null,
+      photo_url: null,
+      qr_code: null,
+      previous_qr_codes: [],
+      notes: `[LAWFUL-ERASURE-TOMBSTONE: basis=${normalizedBasis}; sha256=${tombstoneSha256.slice(0, 16)}; at=${nowIso}]`,
+      membership_active: false,
+      membership_status: 'suspended',
+      updated_at: nowIso,
+      last_edited_at: nowIso,
+      last_edited_by_staff_id: authorizingStaffId,
+    };
+
+    let { data: updatedMember, error: redactErr } = await supabase
       .from('commander_members')
-      .update({
-        first_name: 'REDACTED',
-        last_name: 'ERASURE',
-        email: null,
-        phone: null,
-        address: null,
-        date_of_birth: null,
-        id_type: null,
-        id_number: null,
-        id_state: null,
-        id_expiry: null,
-        id_front_storage_path: null,
-        id_back_storage_path: null,
-        id_images_captured_at: null,
-        photo_url: null,
-        qr_code: null,
-        notes: `[LAWFUL-ERASURE-TOMBSTONE: basis=${normalizedBasis}; sha256=${tombstoneSha256.slice(0, 16)}; at=${nowIso}]`,
-        membership_active: false,
-        membership_status: 'suspended',
-        updated_at: nowIso,
-        last_edited_at: nowIso,
-        last_edited_by_staff_id: authorizingStaffId,
-      })
+      .update(memberRedactionPatch)
       .eq('id', member.id)
       .eq('venue_id', venueId)
       .select('id, venue_id, member_number, membership_status, membership_active, updated_at')
       .maybeSingle();
+
+    if (redactErr && String(redactErr.code || '') === '42703') {
+      const { previous_qr_codes: _omitPrev, ...legacyPatch } = memberRedactionPatch;
+      const retryRedact = await supabase
+        .from('commander_members')
+        .update(legacyPatch)
+        .eq('id', member.id)
+        .eq('venue_id', venueId)
+        .select('id, venue_id, member_number, membership_status, membership_active, updated_at')
+        .maybeSingle();
+      updatedMember = retryRedact.data;
+      redactErr = retryRedact.error;
+    }
 
     if (redactErr) throw redactErr;
     if (!updatedMember) {
@@ -302,7 +423,9 @@ export default async function handler(req, res) {
     const requestId = req?.headers?.['x-request-id'] ? String(req.headers['x-request-id']).slice(0, 120) : null;
     const actorName = staff.display_name || staff.name || 'Owner';
     const userId = staff.user_id || staff.linked_user_id || null;
-    const staffId = staff.id != null ? String(staff.id) : null;
+    // Always use verified commander_staff.id (`authorizingStaffId` from pinStaff.id),
+    // never Path-2 JWT session `staff.id` (which is profiles.id and violates FK to commander_staff).
+    const staffId = authorizingStaffId;
 
     const tombstoneMeta = {
       lawful_erasure_tombstone: true,
@@ -311,6 +434,8 @@ export default async function handler(req, res) {
       legal_basis: normalizedBasis,
       erasure_reason: trimmedReason,
       redacted_fields: effectiveRedactedFields,
+      purged_invite_count: purgedInviteCount,
+      authorized_by_staff_id: authorizingStaffId,
       member_number: member.member_number || null,
       erased_at: nowIso,
       tombstone_sha256: tombstoneSha256,
@@ -399,6 +524,7 @@ export default async function handler(req, res) {
           legal_basis: normalizedBasis,
           erasure_reason: trimmedReason,
           redacted_fields: effectiveRedactedFields,
+          purged_invite_count: purgedInviteCount,
           erased_at: nowIso,
           tombstone_sha256: tombstoneSha256,
           tombstone_signature: tombstoneSignature,

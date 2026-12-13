@@ -25,12 +25,12 @@ import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
 
-test.use({ serviceWorkers: 'block', video: 'off' });
+test.use({ serviceWorkers: 'block', video: 'off', timezoneId: 'America/Chicago' });
 
 const AXE_SOURCE = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
 
 const VENUE_ID = 990504;
-const TODAY = new Date().toISOString().slice(0, 10);
+const TODAY = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
 const NOW_ISO = new Date().toISOString();
 
 type MockState = {

@@ -7,6 +7,7 @@
  *
  * Auth: MANAGER / OWNER (`guardStaff` + `MANAGER_ROLES` + verified `commander_staff` membership on target venue)
  */
+import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
@@ -40,26 +41,58 @@ async function verifyTargetVenueManager(supabase, staff, targetVenueId) {
   if (isSameVenue(staff, { venue_id: targetVenueId })) {
     return { allowed: true };
   }
-  const userId = staff?.user_id || null;
-  if (!userId) {
+  const userIds = [
+    ...new Set(
+      [staff?.user_id, staff?.linked_user_id]
+        .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
+        .map((v) => String(v).trim())
+        .filter((v) => !/[,()]/.test(v))
+    ),
+  ];
+  if (userIds.length === 0) {
     return { allowed: false, status: 403, message: 'Cross-Venue Cloning Requires Verified Multi-Venue Manager Access' };
   }
-  const { data: membership, error } = await supabase
+
+  const orClauses = userIds.flatMap((uid) => [`user_id.eq.${uid}`, `linked_user_id.eq.${uid}`]);
+  const { data: memberships, error } = await supabase
     .from('commander_staff')
     .select('id, role, venue_id, is_active')
-    .eq('user_id', userId)
+    .or(orClauses.join(','))
     .eq('venue_id', targetVenueId)
     .eq('is_active', true)
-    .maybeSingle();
+    .limit(20);
 
   if (error) {
     console.warn('[displays/templates] target venue membership error:', error.message || error);
     return { allowed: false, status: 500, message: 'Failed To Verify Target Venue Access' };
   }
-  if (!membership || !MANAGER_ROLES.includes(String(membership.role || '').toLowerCase())) {
-    return { allowed: false, status: 403, message: 'Manager Or Owner Role Required On Target Venue' };
+
+  const hasManagerRow = Array.isArray(memberships) && memberships.some(
+    (row) => row && row.is_active !== false && MANAGER_ROLES.includes(String(row.role || '').toLowerCase())
+  );
+  if (hasManagerRow) {
+    return { allowed: true };
   }
-  return { allowed: true };
+
+  // Match auth.js Path 2: owner-only accounts with an active/trialing subscription
+  // at the target venue and no commander_staff row.
+  const { data: subs, error: subErr } = await supabase
+    .from('commander_subscriptions')
+    .select('id, venue_id, owner_id, status')
+    .in('owner_id', userIds)
+    .eq('venue_id', targetVenueId)
+    .in('status', ['active', 'trialing'])
+    .limit(5);
+
+  if (subErr) {
+    console.warn('[displays/templates] target venue subscription error:', subErr.message || subErr);
+    return { allowed: false, status: 500, message: 'Failed To Verify Target Venue Access' };
+  }
+  if (Array.isArray(subs) && subs.length > 0) {
+    return { allowed: true };
+  }
+
+  return { allowed: false, status: 403, message: 'Manager Or Owner Role Required On Target Venue' };
 }
 
 export default async function handler(req, res) {
@@ -237,7 +270,7 @@ export default async function handler(req, res) {
 
       const { data: targetRows, error: loadTargetErr } = await supabase
         .from('commander_table_displays')
-        .select('id, device_id, device_name, device_type, config')
+        .select('id, device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, clock_tournament_id, config')
         .eq('venue_id', targetVenueId)
         .limit(200);
 
@@ -249,6 +282,38 @@ export default async function handler(req, res) {
       const targetTvs = (Array.isArray(targetRows) ? targetRows : [])
         .filter((d) => ['tv', 'monitor', 'projector', 'kiosk'].includes(String(d.device_type || '').toLowerCase()))
         .sort((a, b) => String(a.device_name || a.device_id).localeCompare(String(b.device_name || b.device_id)));
+
+      if (targetTvs.length > 0 && tpl.slots.length > 0) {
+        const affected = targetTvs.slice(0, tpl.slots.length);
+        const preApplySnap = {
+          id: crypto.randomUUID(),
+          label: `Apply Wall Blueprint: ${tpl.name}`.slice(0, 80),
+          saved_at: new Date().toISOString(),
+          actor: String(staff.display_name || staff.name || staff.email || 'Manager').slice(0, 80),
+          devices: affected.map((d) => {
+            const cfg = d?.config && typeof d.config === 'object' && !Array.isArray(d.config) ? d.config : {};
+            return {
+              device_id: String(d.device_id),
+              device_name: typeof d.device_name === 'string' ? d.device_name.slice(0, 80) : String(d.device_id),
+              display_mode: typeof d.display_mode === 'string' ? d.display_mode : 'rotation',
+              rotation_screens: Array.isArray(d.rotation_screens) ? d.rotation_screens.slice(0, 12) : [],
+              rotation_interval: Number(d.rotation_interval) || 30,
+              clock_tournament_id: d.clock_tournament_id || null,
+              zone: typeof cfg.zone === 'string' ? cfg.zone : '',
+              dim_mode: typeof cfg.dim_mode === 'string' ? cfg.dim_mode : 'branded',
+            };
+          }),
+        };
+        const { error: snapErr } = await setDeskKey(supabase, {
+          venueId: targetVenueId,
+          path: ['tc_config', 'tv_last_fleet_snapshot'],
+          value: preApplySnap,
+          updatedBy: staff.id || null,
+        });
+        if (snapErr) {
+          console.warn('[displays/templates] pre-apply snapshot warning:', snapErr.message || snapErr);
+        }
+      }
 
       const applied = [];
       for (let i = 0; i < targetTvs.length && i < tpl.slots.length; i += 1) {

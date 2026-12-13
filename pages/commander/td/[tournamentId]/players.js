@@ -1617,14 +1617,13 @@ export default function TDPlayers() {
               <div className="flex gap-3">
                 <SatinButton variant="secondary" onClick={() => setConfirmAction(null)}
                   className="flex-1 py-3 rounded-xl text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</SatinButton>
-                <button onClick={executeConfirmedAction}
+                <SatinButton
+                  variant={confirmAction.type === 'eliminate' || confirmAction.color === '#EF4444' ? 'danger' : 'primary'}
+                  onClick={executeConfirmedAction}
                   className="flex-1 py-3 rounded-xl font-bold active:opacity-80"
-                  style={{
-                    backgroundColor: confirmAction.color,
-                    color: confirmAction.color === '#F2F7FF' ? '#040D18' : '#fff'
-                  }}>
+                >
                   Confirm
-                </button>
+                </SatinButton>
               </div>
           </DirectorActionSheet>
         )}
