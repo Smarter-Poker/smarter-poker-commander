@@ -101,6 +101,18 @@ function formatDateOfBirth(value) {
     return parsed.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
 }
 
+function formatShortDate(value) {
+    if (!value) return '';
+    const str = String(value).trim();
+    if (!str) return '';
+    const dateOnly = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    const parsed = dateOnly
+        ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
+        : new Date(str);
+    if (Number.isNaN(parsed.getTime())) return '';
+    return parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
 function buildEditForm(source) {
     if (!source) return {};
     const addr = source.address || {};
@@ -129,6 +141,18 @@ const INVITE_ERROR_FALLBACK = 'Could Not Send Smarter.Poker Invite';
 const DUPLICATE_LINK_ERROR_FALLBACK = 'That Smarter.Poker Account Is Already Linked To Another Member In This Room';
 const PRINT_CARD_ERROR_FALLBACK = 'Could Not Print Member Card. Please Try Again.';
 const RESTRICTED_MEMBER_STATUSES = ['banned', 'suspended', 'self_excluded'];
+const CASHIER_VIEW_ROLES = ['owner', 'manager', 'admin', 'gm', 'dualrate', 'floor', 'cashier'];
+const MANAGER_ROLES = ['owner', 'manager', 'admin'];
+const MANAGER_ONLY_BALANCE_FIELDS = [
+    'time_balance_minutes',
+    'comp_balance',
+    'comp_lifetime_earned',
+    'comp_lifetime_redeemed',
+];
+const PIN_SERVER_ERROR_MESSAGE = 'Server Error Checking PIN. Try Again.';
+const PIN_RATE_LIMIT_FALLBACK = 'Too Many Attempts. Try Again Shortly.';
+const ID_VIEW_AUTO_HIDE_SECONDS = 60;
+const ID_VIEW_AUTH_ERROR_FALLBACK = 'Owner Or Supervisor PIN Required To View ID Images.';
 
 const SMS_REASON_LABELS = {
     sms_suppressed: 'Carrier Refused This Number',
@@ -372,6 +396,203 @@ function navigateCommanderRoute(url, { router, onNavigate } = {}) {
     return false;
 }
 
+function requiresManagerPinForEdit(member, form) {
+    if (!isPlainObject(form)) return false;
+    const existingTier = String(member?.membership_tier || 'daily').trim().toLowerCase();
+    const nextTier = String(form.membership_tier || 'daily').trim().toLowerCase();
+    if (nextTier !== existingTier) return true;
+
+    const existingStatus = String(member?.membership_status || 'active').trim().toLowerCase();
+    const nextStatus = String(form.membership_status || 'active').trim().toLowerCase();
+    if (
+        nextStatus !== existingStatus
+        && (RESTRICTED_MEMBER_STATUSES.includes(nextStatus) || RESTRICTED_MEMBER_STATUSES.includes(existingStatus))
+    ) {
+        return true;
+    }
+
+    for (const field of MANAGER_ONLY_BALANCE_FIELDS) {
+        if (form[field] !== undefined && form[field] !== member?.[field]) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+function classifyMemberPinResponse(status, pinJson) {
+    if (status >= 500) {
+        return {
+            ok: false,
+            kind: 'server_error',
+            preservePin: true,
+            error: PIN_SERVER_ERROR_MESSAGE,
+        };
+    }
+
+    if (status === 429) {
+        return {
+            ok: false,
+            kind: 'rate_limited',
+            preservePin: true,
+            error: extractError(pinJson, PIN_RATE_LIMIT_FALLBACK),
+        };
+    }
+
+    if (status < 200 || status >= 300 || !pinJson?.success) {
+        return {
+            ok: false,
+            kind: 'http_error',
+            preservePin: false,
+            error: extractError(pinJson, `PIN Verification Failed (${status})`),
+        };
+    }
+
+    const pinData = apiData(pinJson);
+    if (!pinData.valid) {
+        return {
+            ok: false,
+            kind: 'invalid_pin',
+            preservePin: false,
+            error: extractError(pinJson, 'Invalid PIN'),
+        };
+    }
+
+    return {
+        ok: true,
+        kind: 'valid',
+        preservePin: false,
+        pinData,
+    };
+}
+
+function formatMemberIdSummary(activeMember, canViewIdImages = false) {
+    if (!isPlainObject(activeMember)) return 'No ID On File';
+    const idTypeLabel = (activeMember.id_type || 'ID').replace(/_/g, ' ');
+    const stateSuffix = activeMember.id_state ? ` (${activeMember.id_state})` : '';
+    const maskedId = sanitizeOptionalText(activeMember.id_number_masked);
+    const rawId = sanitizeOptionalText(activeMember.id_number);
+    const hasIdEvidence = Boolean(
+        activeMember.has_id_on_file
+        || rawId
+        || activeMember.id_front_storage_path
+        || activeMember.id_back_storage_path
+        || activeMember.id_images_captured_at,
+    );
+
+    if (!canViewIdImages) {
+        if (maskedId) return `${idTypeLabel} - ${maskedId}${stateSuffix}`;
+        if (hasIdEvidence) return `${idTypeLabel}${stateSuffix} - ID On File`;
+        if (activeMember.id_state || activeMember.id_expiry) {
+            return `${idTypeLabel}${stateSuffix} - ID Number Not Recorded`;
+        }
+        return 'No ID On File';
+    }
+
+    if (rawId) return `${idTypeLabel} - ${rawId}${stateSuffix}`;
+    if (maskedId) return `${idTypeLabel} - ${maskedId}${stateSuffix}`;
+    if (activeMember.has_id_on_file) return `${idTypeLabel}${stateSuffix} - ID On File`;
+    if (
+        activeMember.id_state
+        || activeMember.id_expiry
+        || activeMember.id_front_storage_path
+        || activeMember.id_back_storage_path
+    ) {
+        return `${idTypeLabel}${stateSuffix} - ID Number Not Recorded`;
+    }
+    return 'No ID On File';
+}
+
+function classifyIdViewAuthorizeResponse(status, authJson, fallbackViewerName = '') {
+    if (status >= 500) {
+        return {
+            ok: false,
+            preservePin: true,
+            error: PIN_SERVER_ERROR_MESSAGE,
+        };
+    }
+    if (status === 429) {
+        return {
+            ok: false,
+            preservePin: true,
+            error: extractError(authJson, PIN_RATE_LIMIT_FALLBACK),
+        };
+    }
+    if (status < 200 || status >= 300 || !authJson?.success) {
+        return {
+            ok: false,
+            preservePin: false,
+            error: extractError(authJson, ID_VIEW_AUTH_ERROR_FALLBACK),
+        };
+    }
+
+    const payload = apiData(authJson);
+    const viewToken = sanitizeOptionalText(payload.view_token) || sanitizeOptionalText(authJson?.view_token);
+    if (!viewToken) {
+        return {
+            ok: false,
+            preservePin: false,
+            error: extractError(authJson, ID_VIEW_AUTH_ERROR_FALLBACK),
+        };
+    }
+
+    const verifierName = (
+        sanitizeOptionalText(payload.verifier_name)
+        || sanitizeOptionalText(payload.staff_name)
+        || sanitizeOptionalText(payload.verified_by)
+        || sanitizeOptionalText(authJson?.verifier_name)
+        || sanitizeOptionalText(fallbackViewerName)
+        || 'Authorized Supervisor'
+    );
+
+    const rawTtl = Number(payload.expires_in_seconds ?? payload.ttl_seconds);
+    const ttlSeconds = Number.isFinite(rawTtl) && rawTtl >= 5
+        ? Math.min(ID_VIEW_AUTO_HIDE_SECONDS, Math.round(rawTtl))
+        : ID_VIEW_AUTO_HIDE_SECONDS;
+
+    return {
+        ok: true,
+        preservePin: false,
+        viewToken,
+        verifierName,
+        ttlSeconds,
+    };
+}
+
+function drawIdImageWatermark(ctx, width, height, verifierName, now = new Date()) {
+    if (!ctx || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+        return '';
+    }
+    const name = sanitizeOptionalText(verifierName) || 'Authorized Supervisor';
+    const stamp = now instanceof Date && !Number.isNaN(now.getTime())
+        ? now.toLocaleString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+        })
+        : '';
+    const text = stamp ? `Viewed by ${name} \u2022 ${stamp}` : `Viewed by ${name}`;
+    const fontSize = Math.max(12, Math.min(28, Math.round(Math.min(width, height) * 0.042)));
+
+    ctx.save();
+    ctx.font = `600 ${fontSize}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.translate(width / 2, height / 2);
+    ctx.rotate(-Math.PI / 6);
+    const stepY = Math.max(Math.round(fontSize * 3.8), Math.round(height * 0.28));
+    for (let y = -height; y <= height; y += stepY) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+        ctx.fillText(text, 1, y + 1);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
+        ctx.fillText(text, 0, y);
+    }
+    ctx.restore();
+    return text;
+}
+
 // Defined at module scope so React never remounts inputs on every keystroke
 function Field({ label, children }) {
     return (
@@ -395,6 +616,9 @@ export default function MemberDetailPanel({
     canResendInvite = true,
     printFormat = '80mm',
     cardTheme = 'light',
+    canViewIdImages = false,
+    canCaptureIdImages = true,
+    viewerName = '',
 }) {
     const router = useRouter();
     const [fullMember, setFullMember] = useState(member || null);
@@ -419,7 +643,8 @@ export default function MemberDetailPanel({
     const [pinLoading, setPinLoading] = useState(false);
     const pinInputRef = useRef(null);
 
-    // Private Club ID Images (canvas-only rendering; zero object URLs, zero downloads)
+    // Private Club ID Images (canvas-only rendering; zero object URLs, zero downloads;
+    // Owner/Supervisor PIN-gated view token held strictly in volatile memory)
     const [showIdImages, setShowIdImages] = useState(false);
     const [loadingIdImages, setLoadingIdImages] = useState(false);
     const [uploadingIdImages, setUploadingIdImages] = useState(false);
@@ -428,8 +653,18 @@ export default function MemberDetailPanel({
     const [idImageSides, setIdImageSides] = useState({ front: false, back: false });
     const [idImagesReloadKey, setIdImagesReloadKey] = useState(0);
     const [showIdCapture, setShowIdCapture] = useState(false);
+    const [showIdViewPin, setShowIdViewPin] = useState(false);
+    const [idViewPin, setIdViewPin] = useState('');
+    const [idViewPinError, setIdViewPinError] = useState('');
+    const [idViewPinLoading, setIdViewPinLoading] = useState(false);
+    const [idViewSecondsLeft, setIdViewSecondsLeft] = useState(0);
+    const [showRescanConfirm, setShowRescanConfirm] = useState(false);
     const frontIdCanvasRef = useRef(null);
     const backIdCanvasRef = useRef(null);
+    const idViewTokenRef = useRef(null);
+    const idViewVerifierRef = useRef('');
+    const idViewTtlRef = useRef(ID_VIEW_AUTO_HIDE_SECONDS);
+    const idViewPinInputRef = useRef(null);
     const mountedRef = useRef(true);
     const memberRef = useRef(member);
     memberRef.current = member;
@@ -444,13 +679,26 @@ export default function MemberDetailPanel({
         setIdImageSides({ front: false, back: false });
     }, []);
 
+    const clearIdImageViewer = useCallback(() => {
+        idViewTokenRef.current = null;
+        idViewVerifierRef.current = '';
+        idViewTtlRef.current = ID_VIEW_AUTO_HIDE_SECONDS;
+        setShowIdImages(false);
+        setShowIdViewPin(false);
+        setIdViewPin('');
+        setIdViewPinError('');
+        setIdViewPinLoading(false);
+        setIdViewSecondsLeft(0);
+        collapseIdImageCanvases();
+    }, [collapseIdImageCanvases]);
+
     const navigateToRoute = useCallback((url) => {
         if (navigateCommanderRoute(url, { router, onNavigate })) {
             onClose?.();
         }
     }, [router, onNavigate, onClose]);
 
-    // Always collapse ID image canvases on unmount.
+    // Always wipe volatile ID view token and collapse ID image canvases on unmount.
     useEffect(() => {
         mountedRef.current = true;
         return () => {
@@ -458,6 +706,8 @@ export default function MemberDetailPanel({
             resendReqIdRef.current += 1;
             printCardReqIdRef.current += 1;
             resendingInviteRef.current = false;
+            idViewTokenRef.current = null;
+            idViewVerifierRef.current = '';
             collapseCanvas(frontIdCanvasRef.current);
             collapseCanvas(backIdCanvasRef.current);
         };
@@ -475,11 +725,20 @@ export default function MemberDetailPanel({
             resendReqIdRef.current += 1;
             printCardReqIdRef.current += 1;
             resendingInviteRef.current = false;
+            idViewTokenRef.current = null;
+            idViewVerifierRef.current = '';
+            idViewTtlRef.current = ID_VIEW_AUTO_HIDE_SECONDS;
             setFullMember(currentProp);
             setEditForm(buildEditForm(currentProp));
             setDetailLoaded(false);
             setEditing(false);
             setShowIdImages(false);
+            setShowIdViewPin(false);
+            setIdViewPin('');
+            setIdViewPinError('');
+            setIdViewPinLoading(false);
+            setIdViewSecondsLeft(0);
+            setShowRescanConfirm(false);
             setShowIdCapture(false);
             setIdImagesError('');
             setIdImagesNotice('');
@@ -540,11 +799,63 @@ export default function MemberDetailPanel({
     const activeBackPath = (fullMember || member)?.id_back_storage_path || null;
     const activeCapturedAt = (fullMember || member)?.id_images_captured_at || null;
 
-    // Fetch and paint private Club ID Images onto ephemeral canvases when opened;
+    // Immediately wipe any open ID viewer if permission is revoked.
+    useEffect(() => {
+        if (!canViewIdImages && (showIdImages || showIdViewPin || idViewTokenRef.current)) {
+            clearIdImageViewer();
+        }
+    }, [canViewIdImages, showIdImages, showIdViewPin, clearIdImageViewer]);
+
+    // 60-second auto-hide countdown + instant tab-switch / window-blur canvas wipe.
+    useEffect(() => {
+        if (!showIdImages) return undefined;
+        const initialSeconds = idViewTtlRef.current || ID_VIEW_AUTO_HIDE_SECONDS;
+        setIdViewSecondsLeft(initialSeconds);
+
+        const interval = setInterval(() => {
+            setIdViewSecondsLeft((prev) => {
+                if (prev <= 1) {
+                    clearInterval(interval);
+                    clearIdImageViewer();
+                    return 0;
+                }
+                return prev - 1;
+            });
+        }, 1000);
+
+        const handleVisibilityChange = () => {
+            if (typeof document !== 'undefined' && document.hidden) {
+                clearIdImageViewer();
+            }
+        };
+        const handleWindowBlur = () => {
+            clearIdImageViewer();
+        };
+
+        if (typeof document !== 'undefined') {
+            document.addEventListener('visibilitychange', handleVisibilityChange);
+        }
+        if (typeof window !== 'undefined') {
+            window.addEventListener('blur', handleWindowBlur);
+        }
+
+        return () => {
+            clearInterval(interval);
+            if (typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', handleVisibilityChange);
+            }
+            if (typeof window !== 'undefined') {
+                window.removeEventListener('blur', handleWindowBlur);
+            }
+        };
+    }, [showIdImages, clearIdImageViewer]);
+
+    // Fetch and paint private Club ID Images onto ephemeral watermarked canvases when unlocked;
     // capture live DOM element references while mounted so cleanup still collapses
     // their GPU backing stores even after React detaches refs on hide/unmount/edit.
     useEffect(() => {
-        if (!showIdImages || editing || !activeMemberId) {
+        const viewToken = idViewTokenRef.current;
+        if (!canViewIdImages || !showIdImages || editing || !activeMemberId || !viewToken) {
             collapseIdImageCanvases();
             setLoadingIdImages(false);
             return undefined;
@@ -553,6 +864,7 @@ export default function MemberDetailPanel({
         const frontCanvas = frontIdCanvasRef.current;
         const backCanvas = backIdCanvasRef.current;
         const controller = new AbortController();
+        const activeVerifier = idViewVerifierRef.current || viewerName || 'Authorized Supervisor';
         let active = true;
         setLoadingIdImages(true);
         setIdImagesError('');
@@ -567,13 +879,17 @@ export default function MemberDetailPanel({
         const paintSide = async (side) => {
             const res = await commanderFetch(
                 `/api/commander/members/${encodeURIComponent(activeMemberId)}/id-images?side=${side}`,
-                { signal: controller.signal },
+                {
+                    signal: controller.signal,
+                    headers: { 'X-Id-View-Token': viewToken },
+                },
             );
             if (res.status === 404) return { ok: false, missing: true };
             if (!res.ok) {
                 const errJson = await res.json().catch(() => null);
                 return {
                     ok: false,
+                    unauthorized: res.status === 401 || res.status === 403,
                     error: extractError(errJson, `Failed To Load Club ID Images (${res.status})`),
                 };
             }
@@ -592,6 +908,7 @@ export default function MemberDetailPanel({
                 const ctx = canvas.getContext('2d');
                 if (!ctx) return { ok: false };
                 ctx.drawImage(bitmap, 0, 0);
+                drawIdImageWatermark(ctx, canvas.width, canvas.height, activeVerifier);
                 return { ok: true };
             } finally {
                 if (typeof bitmap.close === 'function') bitmap.close();
@@ -603,9 +920,18 @@ export default function MemberDetailPanel({
                 if (!active) return;
                 const loaded = { front: false, back: false };
                 let firstError = '';
+                let unauthorized = false;
                 for (const [side, outcome] of entries) {
                     if (outcome.ok) loaded[side] = true;
-                    else if (outcome.error && !firstError) firstError = outcome.error;
+                    else {
+                        if (outcome.unauthorized) unauthorized = true;
+                        if (outcome.error && !firstError) firstError = outcome.error;
+                    }
+                }
+                if (unauthorized && !loaded.front && !loaded.back) {
+                    clearIdImageViewer();
+                    setIdImagesError(firstError || ID_VIEW_AUTH_ERROR_FALLBACK);
+                    return;
                 }
                 setIdImageSides(loaded);
                 if (firstError) {
@@ -630,16 +956,17 @@ export default function MemberDetailPanel({
             collapseCanvas(frontIdCanvasRef.current);
             collapseCanvas(backIdCanvasRef.current);
         };
-    }, [showIdImages, editing, activeMemberId, activeFrontPath, activeBackPath, activeCapturedAt, idImagesReloadKey, collapseIdImageCanvases]);
+    }, [canViewIdImages, showIdImages, editing, activeMemberId, activeFrontPath, activeBackPath, activeCapturedAt, idImagesReloadKey, viewerName, collapseIdImageCanvases, clearIdImageViewer]);
 
     const handlePanelClose = useCallback(() => {
-        setShowIdImages(false);
+        clearIdImageViewer();
+        setShowRescanConfirm(false);
         setShowIdCapture(false);
-        collapseIdImageCanvases();
         onClose();
-    }, [collapseIdImageCanvases, onClose]);
+    }, [clearIdImageViewer, onClose]);
 
     const handleOpenIdCapture = useCallback(() => {
+        setShowRescanConfirm(false);
         setIdImagesError('');
         setIdImagesNotice('');
         if (typeof onPrepareIdCapture === 'function') {
@@ -653,6 +980,64 @@ export default function MemberDetailPanel({
         }
         setShowIdCapture(true);
     }, [onPrepareIdCapture]);
+
+    const handleRequestIdCapture = useCallback(() => {
+        if (!canCaptureIdImages) return;
+        setShowIdViewPin(false);
+        setIdViewPin('');
+        setIdViewPinError('');
+        setIdImagesError('');
+        setIdImagesNotice('');
+        if (activeFrontPath || activeBackPath || activeCapturedAt) {
+            setShowRescanConfirm(true);
+            return;
+        }
+        handleOpenIdCapture();
+    }, [canCaptureIdImages, activeFrontPath, activeBackPath, activeCapturedAt, handleOpenIdCapture]);
+
+    const handleAuthorizeIdView = useCallback(async () => {
+        if (!canViewIdImages || !activeMemberId || idViewPinLoading) return;
+        if (!idViewPin || idViewPin.length < 4) {
+            setIdViewPinError('Enter Owner / Supervisor PIN');
+            return;
+        }
+        setIdViewPinLoading(true);
+        setIdViewPinError('');
+        setIdImagesError('');
+        try {
+            const res = await commanderFetch(
+                `/api/commander/members/${encodeURIComponent(activeMemberId)}/id-images`,
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'authorize_view', pin: idViewPin }),
+                },
+            );
+            const authJson = await res.json().catch(() => null);
+            if (!mountedRef.current || prevMemberIdRef.current !== activeMemberId) return;
+
+            const outcome = classifyIdViewAuthorizeResponse(res.status, authJson, viewerName);
+            if (!outcome.ok) {
+                if (!outcome.preservePin) setIdViewPin('');
+                setIdViewPinError(outcome.error);
+                return;
+            }
+
+            idViewTokenRef.current = outcome.viewToken;
+            idViewVerifierRef.current = outcome.verifierName;
+            idViewTtlRef.current = outcome.ttlSeconds;
+            setIdViewPin('');
+            setIdViewPinError('');
+            setShowIdViewPin(false);
+            setIdViewSecondsLeft(outcome.ttlSeconds);
+            setShowIdImages(true);
+        } catch (err) {
+            if (!mountedRef.current || prevMemberIdRef.current !== activeMemberId) return;
+            setIdViewPinError(err?.message || PIN_SERVER_ERROR_MESSAGE);
+        } finally {
+            if (mountedRef.current) setIdViewPinLoading(false);
+        }
+    }, [canViewIdImages, activeMemberId, idViewPinLoading, idViewPin, viewerName]);
 
     const handleIdCaptureComplete = useCallback(async ({ fields = null, idImages = null, portraitPhotoUrl = null } = {}) => {
         const current = fullMember || member;
@@ -791,6 +1176,8 @@ export default function MemberDetailPanel({
     const canManageIdImages = Boolean(
         hasClubIdImages
         || activeMember.id_number !== undefined
+        || activeMember.id_number_masked !== undefined
+        || activeMember.has_id_on_file
         || activeMember.date_of_birth !== undefined,
     );
     const isMemberRestricted = isMemberInviteRestricted(activeMember, isExcluded);
@@ -875,13 +1262,15 @@ export default function MemberDetailPanel({
     };
 
     const startEdit = () => {
-        collapseIdImageCanvases();
-        setShowIdImages(false);
+        clearIdImageViewer();
+        setShowRescanConfirm(false);
         setInviteNotice(null);
         setPrintCardError('');
         setEditForm(buildEditForm(activeMember));
         setEditing(true);
     };
+
+    const managerPinRequired = requiresManagerPinForEdit(activeMember, editForm);
 
     // Trigger save flow - show PIN modal
     const requestSave = () => {
@@ -906,26 +1295,28 @@ export default function MemberDetailPanel({
 
             const pinRes = await commanderFetch('/api/commander/staff/verify-pin', {
                 method: 'POST',
-                body: JSON.stringify({ venue_id: venueId, pin_code: pinValue }),
+                body: JSON.stringify({ venue_id: venueId, pin_code: pinValue, purpose: 'override' }),
             });
             const pinJson = await pinRes.json().catch(() => null);
 
-            if (!pinRes.ok || !pinJson?.success) {
-                setPinError(extractError(pinJson, `PIN Verification Failed (${pinRes.status})`));
+            const pinCheck = classifyMemberPinResponse(pinRes.status, pinJson);
+            if (!pinCheck.ok) {
+                if (!pinCheck.preservePin) setPinValue('');
+                setPinError(pinCheck.error);
                 return;
             }
 
-            const pinData = apiData(pinJson);
-            if (!pinData.valid) {
-                setPinError(extractError(pinJson, 'Invalid PIN'));
-                return;
-            }
+            const pinData = pinCheck.pinData;
 
-            // Check role - align with server CASHIER_VIEW_ROLES (case-insensitive)
+            // Enforce MANAGER_ROLES for tier/status/balance changes and CASHIER_VIEW_ROLES for standard desk edits
             const staffRole = String(pinData.staff?.role || '').toLowerCase();
-            const allowedRoles = ['owner', 'manager', 'admin', 'gm', 'dualrate', 'floor', 'cashier'];
+            const allowedRoles = managerPinRequired ? MANAGER_ROLES : CASHIER_VIEW_ROLES;
             if (!allowedRoles.includes(staffRole)) {
-                setPinError('Insufficient Permissions - Authorized Desk Role Required');
+                setPinError(
+                    managerPinRequired
+                        ? 'Insufficient Permissions - Manager Role Required For Restricted Changes'
+                        : 'Insufficient Permissions - Authorized Desk Role Required',
+                );
                 return;
             }
 
@@ -993,6 +1384,7 @@ export default function MemberDetailPanel({
                 setFullMember(updated);
                 if (onUpdate) onUpdate(updated);
             }
+            setPinValue('');
             setEditing(false);
             setShowPinModal(false);
         } catch (err) {
@@ -1022,15 +1414,10 @@ export default function MemberDetailPanel({
         || activeMember.linked_profile?.avatar_url
         || activeMember.photo_url
         || null;
-    const idTypeLabel = (activeMember.id_type || 'ID').replace(/_/g, ' ');
-    const idSummary = activeMember.id_number
-        ? `${idTypeLabel} - ${activeMember.id_number}${activeMember.id_state ? ` (${activeMember.id_state})` : ''}`
-        : (activeMember.id_state
-            || activeMember.id_expiry
-            || activeMember.id_front_storage_path
-            || activeMember.id_back_storage_path)
-            ? `${idTypeLabel}${activeMember.id_state ? ` (${activeMember.id_state})` : ''} - ID Number Not Recorded`
-            : 'No ID On File';
+    const idSummary = formatMemberIdSummary(activeMember, canViewIdImages);
+    const waiverSignedDate = formatShortDate(activeMember.waiver_signed_at);
+    const waiverSignerName = sanitizeOptionalText(activeMember.waiver_signed_by)
+        || sanitizeOptionalText(activeMember.waiver_signer_name);
 
     const inputClass = "w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none";
     const selectClass = inputClass;
@@ -1281,6 +1668,18 @@ export default function MemberDetailPanel({
                                 <div className="flex items-center gap-3 text-[#BDD0E2]"><CreditCard className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">{idSummary}</span></div>
                                 {activeMember.notes && <div className="flex items-start gap-3 text-[#BDD0E2]"><FileText className="w-4 h-4 flex-shrink-0 mt-0.5" /><span className="text-[#F2F7FF]">{activeMember.notes}</span></div>}
                                 <div className="flex items-center gap-3 text-[#BDD0E2]"><Clock className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">Joined {activeMember.created_at ? new Date(activeMember.created_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '--'}</span></div>
+                                {activeMember.waiver_signed_at && (
+                                    <div
+                                        data-testid="member-detail-waiver-badge"
+                                        className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#0C55C0]/15 border border-[#1054AE]/40 text-xs text-[#F2F7FF]"
+                                    >
+                                        <ShieldCheck className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                                        <span>
+                                            Club Rules &amp; Waiver Signed{waiverSignedDate ? ` ${waiverSignedDate}` : ''}
+                                            {waiverSignerName ? ` (${waiverSignerName})` : ''}
+                                        </span>
+                                    </div>
+                                )}
                             </div>
 
                             {/* Private Club ID Images */}
@@ -1298,19 +1697,36 @@ export default function MemberDetailPanel({
                                         )}
                                     </div>
 
-                                    <p className="text-xs text-[#9FB3C8]">
-                                        Stored Privately In Your Club's Smarter.Poker Database Only - Never Saved To This Device.
-                                    </p>
+                                    {hasClubIdImages && !canViewIdImages ? (
+                                        <p
+                                            data-testid="member-detail-id-restricted-notice"
+                                            className="text-xs text-[#9FB3C8]"
+                                        >
+                                            Stored Privately (Owner &amp; Supervisor Access Only)
+                                        </p>
+                                    ) : (
+                                        <p className="text-xs text-[#9FB3C8]">
+                                            Stored Privately In Your Club's Smarter.Poker Database Only - Never Saved To This Device.
+                                        </p>
+                                    )}
 
                                     <div className="flex flex-wrap gap-2">
-                                        {hasClubIdImages && (
+                                        {hasClubIdImages && canViewIdImages && (
                                             <button
                                                 type="button"
+                                                data-testid="member-detail-view-id-button"
                                                 disabled={loadingIdImages || uploadingIdImages}
                                                 onClick={() => {
                                                     setIdImagesError('');
-                                                    if (showIdImages) collapseIdImageCanvases();
-                                                    setShowIdImages((v) => !v);
+                                                    setShowRescanConfirm(false);
+                                                    if (showIdImages) {
+                                                        clearIdImageViewer();
+                                                    } else {
+                                                        setIdViewPin('');
+                                                        setIdViewPinError('');
+                                                        setShowIdViewPin((v) => !v);
+                                                        setTimeout(() => idViewPinInputRef.current?.focus(), 60);
+                                                    }
                                                 }}
                                                 className="flex-1 py-2 px-3 bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-[#F2F7FF] rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
                                             >
@@ -1318,18 +1734,108 @@ export default function MemberDetailPanel({
                                                 {showIdImages ? 'Hide ID Images' : 'View ID Images'}
                                             </button>
                                         )}
-                                        <button
-                                            type="button"
-                                            disabled={uploadingIdImages}
-                                            onClick={handleOpenIdCapture}
-                                            className="flex-1 py-2 px-3 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
-                                        >
-                                            {uploadingIdImages
-                                                ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                                : <ScanLine className="w-3.5 h-3.5" />}
-                                            {uploadingIdImages ? 'Saving ID Images...' : 'Scan / Update ID'}
-                                        </button>
+                                        {canCaptureIdImages && (
+                                            <button
+                                                type="button"
+                                                data-testid="member-detail-rescan-id-button"
+                                                disabled={uploadingIdImages}
+                                                onClick={handleRequestIdCapture}
+                                                className="flex-1 py-2 px-3 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+                                            >
+                                                {uploadingIdImages
+                                                    ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                    : <ScanLine className="w-3.5 h-3.5" />}
+                                                {uploadingIdImages ? 'Saving ID Images...' : 'Scan / Update ID'}
+                                            </button>
+                                        )}
                                     </div>
+
+                                    {showRescanConfirm && (
+                                        <div
+                                            data-testid="member-detail-rescan-confirm"
+                                            className="p-3 bg-[#0A1829] border border-[#445E77] rounded-lg space-y-2.5"
+                                        >
+                                            <div className="flex items-center gap-2 text-xs font-medium text-[#F2F7FF]">
+                                                <AlertTriangle className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                                                <span>Replace Existing Stored ID Images?</span>
+                                            </div>
+                                            <div className="flex gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setShowRescanConfirm(false)}
+                                                    className="flex-1 py-1.5 px-3 bg-[#132A42] hover:bg-[#1B3753] text-[#BDD0E2] rounded-lg text-xs font-medium transition-colors"
+                                                >
+                                                    Cancel
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    data-testid="member-detail-rescan-confirm-button"
+                                                    onClick={handleOpenIdCapture}
+                                                    className="flex-1 py-1.5 px-3 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-xs font-medium transition-colors"
+                                                >
+                                                    Confirm Replace
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {canViewIdImages && showIdViewPin && !showIdImages && (
+                                        <div
+                                            data-testid="member-detail-id-view-pin-prompt"
+                                            className="p-3 bg-[#0A1829] border border-[#445E77] rounded-lg space-y-2.5"
+                                        >
+                                            <div className="flex items-center gap-2 text-xs font-medium text-[#F2F7FF]">
+                                                <Lock className="w-3.5 h-3.5 text-[#F2F7FF] flex-shrink-0" />
+                                                <span>Enter Owner / Supervisor PIN To View ID</span>
+                                            </div>
+                                            <input
+                                                ref={idViewPinInputRef}
+                                                type="password"
+                                                inputMode="numeric"
+                                                autoComplete="off"
+                                                maxLength={6}
+                                                data-testid="member-detail-id-view-pin-input"
+                                                value={idViewPin}
+                                                onChange={(e) => {
+                                                    setIdViewPin(e.target.value.replace(/\D/g, ''));
+                                                    setIdViewPinError('');
+                                                }}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === 'Enter') handleAuthorizeIdView();
+                                                }}
+                                                placeholder="Enter PIN"
+                                                className="w-full px-3 py-2 bg-[#040D18] border border-[#5A7590] rounded-lg text-center text-base font-mono text-[#F2F7FF] tracking-[0.35em] focus:border-[#1054AE] focus:outline-none"
+                                            />
+                                            {idViewPinError && (
+                                                <div role="alert" className="flex items-center gap-1.5 text-xs text-[#EF4444]">
+                                                    <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+                                                    <span>{idViewPinError}</span>
+                                                </div>
+                                            )}
+                                            <div className="flex gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setShowIdViewPin(false);
+                                                        setIdViewPin('');
+                                                        setIdViewPinError('');
+                                                    }}
+                                                    className="flex-1 py-1.5 px-3 bg-[#132A42] hover:bg-[#1B3753] text-[#BDD0E2] rounded-lg text-xs font-medium transition-colors"
+                                                >
+                                                    Cancel
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    data-testid="member-detail-id-view-unlock-button"
+                                                    disabled={idViewPinLoading}
+                                                    onClick={handleAuthorizeIdView}
+                                                    className="flex-1 py-1.5 px-3 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-xs font-medium transition-colors disabled:opacity-60"
+                                                >
+                                                    {idViewPinLoading ? 'Verifying...' : 'Unlock'}
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
 
                                     {idImagesNotice && (
                                         <div className="p-2.5 bg-[#0C55C0]/10 border border-[#1054AE]/40 rounded-lg text-xs text-[#F2F7FF]">
@@ -1343,8 +1849,14 @@ export default function MemberDetailPanel({
                                         </div>
                                     )}
 
-                                    {showIdImages && (
+                                    {canViewIdImages && showIdImages && (
                                         <div className="space-y-3 pt-1">
+                                            <div className="flex items-center justify-between text-[11px] text-[#9FB3C8]">
+                                                <span data-testid="member-detail-id-autohide-timer">
+                                                    Auto-Hiding In {idViewSecondsLeft}s
+                                                </span>
+                                                <span>Tab Switch Or Blur Blanks Images</span>
+                                            </div>
                                             {loadingIdImages && (
                                                 <div className="flex items-center gap-2 text-xs text-[#BDD0E2]">
                                                     <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading Club ID Images...
@@ -1473,8 +1985,14 @@ export default function MemberDetailPanel({
                         <div className="w-14 h-14 bg-[#0C55C0]/20 rounded-full flex items-center justify-center mx-auto mb-4">
                             <Lock className="w-7 h-7 text-[#F2F7FF]" />
                         </div>
-                        <h3 className="text-lg font-bold text-[#F2F7FF] mb-1">Manager PIN Required</h3>
-                        <p className="text-xs text-[#9FB3C8] mb-4">Floor Manager Or Above To Save Changes</p>
+                        <h3 className="text-lg font-bold text-[#F2F7FF] mb-1">
+                            {managerPinRequired ? 'Manager PIN Required' : 'Verify Staff PIN'}
+                        </h3>
+                        <p className="text-xs text-[#9FB3C8] mb-4">
+                            {managerPinRequired
+                                ? 'Manager Or Owner PIN Required For Restricted Changes'
+                                : 'Authorized Desk Staff PIN Required To Save Changes'}
+                        </p>
 
                         <input
                             ref={pinInputRef}
@@ -1506,6 +2024,7 @@ export default function MemberDetailPanel({
             {/* Direct ID Capture / Update Modal */}
             <IdCaptureModal
                 isOpen={showIdCapture}
+                idType={activeMember.id_type || 'drivers_license'}
                 onClose={() => setShowIdCapture(false)}
                 onComplete={handleIdCaptureComplete}
                 onReleaseFaceReader={onReleaseFaceReader}
