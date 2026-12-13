@@ -14853,6 +14853,7 @@
   "Tournament Clock Paused.": "Reloj Del Torneo En Pausa.",
   "Tournament Clock Resumed.": "Reloj Del Torneo Reanudado.",
   "Tournament Clock Started.": "Reloj Del Torneo Iniciado.",
+  "{{1}} Clock {{2}}": "Reloj De {{1}} {{2}}",
   "{{1}} Clock {{2}}.": "Reloj De {{1}} {{2}}.",
   "{{1}} For {{2}}": "{{1}} Para {{2}}"
 }
