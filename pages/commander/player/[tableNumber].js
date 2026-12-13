@@ -410,8 +410,9 @@ export default function PlayerTableDisplay() {
   }, [router, router.isReady, tableNumber, rawPairCode, queryVenue]);
 
   // Pair this tablet silently when the browser already holds a staff session for this room.
+  // Never override an explicit `?pair=` redemption flow (valid or failed).
   useEffect(() => {
-    if (!router.isReady || !tableNumber || !effectiveVenueId) return undefined;
+    if (!router.isReady || !tableNumber || !effectiveVenueId || rawPairCode || pairAttemptedRef.current) return undefined;
     if (getDeviceCredential(effectiveVenueId, tableNumber)) return undefined;
     const staffSess = getStaffSession();
     if (!staffSess) return undefined;
@@ -420,7 +421,7 @@ export default function PlayerTableDisplay() {
       .then((ok) => { if (ok && !cancelled) fetchData(); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [router.isReady, tableNumber, effectiveVenueId, fetchData]);
+  }, [router.isReady, tableNumber, effectiveVenueId, fetchData, rawPairCode]);
 
   useEffect(() => {
     if (!router.isReady || !tableNumber) return;

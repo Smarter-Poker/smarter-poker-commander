@@ -1113,15 +1113,18 @@ test.describe('Table Tablets Wave 4 Workflows & Two-Device Concurrency', () => {
       page.locator('[data-testid="sync-mode-badge-4"]').or(page.getByText(/\bLive\b/)).first(),
     ).toBeVisible({ timeout: 10_000 });
 
-    // Open Table 4 Player Menu to verify Open Runner Queue loads via ?table=4 (never ?table_number=) and completes runner request
+    // Open Table 4 Fullscreen -> tap Seat 3 to open Player Menu -> verify Open Runner Queue loads via ?table=4 (never ?table_number=) and completes runner request
     const seat3Card = page.getByText(/Dana Cage/i).first();
     await expect(seat3Card).toBeVisible({ timeout: 15_000 });
     await seat3Card.click();
     await expect.poll(() => state.tabletDataUrls.some((u) => u.includes('?table=4') && !u.includes('table_number=')), { timeout: 10_000 }).toBe(true);
+    await expect(page.getByRole('button', { name: /Close Fullscreen/i })).toBeVisible({ timeout: 10_000 });
+    await page.getByText(/Dana Cage/i).last().click();
     await expect(page.getByText(/Rebuy Runner/i).first()).toBeVisible({ timeout: 10_000 });
     await page.getByRole('button', { name: /Mark Complete/i }).first().click();
     await expect.poll(() => state.completedRunnerIds.includes('run-req-1'), { timeout: 10_000 }).toBe(true);
     await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /Close Fullscreen/i }).click();
 
     const pairingBtn = page
       .locator('[data-testid="open-pairing-qr-sheet-btn"]')
@@ -1182,12 +1185,13 @@ test.describe('Table Tablets Wave 4 Workflows & Two-Device Concurrency', () => {
     state.t4Players = [makeTournamentSeat({ entry_id: ENTRY_3, player_name: 'Dana Cage', seat_number: 3, verified: true })];
 
     await attachWave4Context(context, baseURL, state, { tableNumber: 4 });
-    // Start with NO existing device credential for Table 4 so we prove expired ?pair= never stores one.
+    // Start with NO existing device credential or staff session so we prove expired ?pair= never stores a token.
     await page.addInitScript(({ venueId }) => {
       try {
         localStorage.removeItem('commander_device_credentials_v1');
         localStorage.removeItem('commander_device_token');
         localStorage.removeItem(`commander_device_token_${venueId}_4`);
+        localStorage.removeItem('commander_staff');
       } catch {}
     }, { venueId: VENUE });
 

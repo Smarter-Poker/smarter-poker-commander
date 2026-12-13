@@ -912,8 +912,9 @@ export default function TabletDisplay() {
 
     // Pair this tablet silently when the browser already holds a staff session
     // for this room (opened from Table Tablets, or a signed-in floor device).
+    // Never override an explicit `?pair=` redemption flow (valid or failed).
     useEffect(() => {
-        if (preview || !router.isReady || !tableNumber || !venueId) return undefined;
+        if (preview || !router.isReady || !tableNumber || !venueId || rawPairCode || pairAttemptedRef.current) return undefined;
         if (getDeviceCredential(venueId, tableNumber)) return undefined;
         const staffSess = getStaffSession();
         if (!staffSess) return undefined;
@@ -922,7 +923,7 @@ export default function TabletDisplay() {
             .then((ok) => { if (ok && !cancelled) fetchData(); })
             .catch(() => {});
         return () => { cancelled = true; };
-    }, [router.isReady, tableNumber, venueId, fetchData, preview]);
+    }, [router.isReady, tableNumber, venueId, fetchData, preview, rawPairCode]);
 
     // 1-second local clock for drift-free countdowns
     useEffect(() => {
