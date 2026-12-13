@@ -63,6 +63,7 @@ const { extractProofPhotoTag, stripPaidTag } = await import('../../src/lib/comma
 const { computeDayMoneySummary, computeDayPromotionsTieOut } = await import('../../src/lib/commander/dayMoneySummary.js');
 const { buildAccountingJournalLines } = await import('../../src/lib/commander/accountingExport.js');
 const { canDo, rolesFor } = await import('../../src/lib/commander/promotionRoles.js');
+const { businessDateKey } = await import('../../src/lib/commander/businessDate.js');
 
 const VENUE = 55;
 const PIN_MGR1 = '1111';
@@ -793,7 +794,7 @@ describe('8. Close-Day Promo & Jackpot Tie-Out', () => {
 
     const startIso = new Date(Date.now() - 3600000).toISOString();
     const endIso = new Date(Date.now() + 3600000).toISOString();
-    const todayKey = new Date().toISOString().slice(0, 10);
+    const todayKey = businessDateKey(new Date(now), 'America/Chicago', 0);
 
     const tieOut = await computeDayPromotionsTieOut(harness.client(), VENUE, todayKey, {
       timeZone: 'America/Chicago',
