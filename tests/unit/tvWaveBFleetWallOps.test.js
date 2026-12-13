@@ -233,8 +233,8 @@ describe('2. On-Demand Live Proof & 7-Day Uptime / Weak Wi-Fi Telemetry', () => 
     expect(reqRes.statusCode).toBe(200);
     expect(reqRes.body.data.proof_requested_at).toBeTruthy();
 
-    // Paired TV submits live proof using signed floor device credential
-    const devToken = signDeviceCredential({ kind: 'kiosk', venue_id: 21, version: 0 });
+    // Paired TV submits live proof using signed wall TV credential
+    const devToken = signDeviceCredential({ kind: 'tv', venue_id: 21, device_id: 'tv-proof-1', version: 0 });
     const submitRes = await call(proofHandler, {
       method: 'POST',
       headers: { [DEVICE_CREDENTIAL_HEADER]: devToken },

@@ -164,19 +164,12 @@ function loadTabletWriteHelpers() {
 
 const sp = seatScale(1100);
 
-const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
-const supabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
-let tabletSupabaseClient = null;
 let tabletSupabasePromise = null;
-async function loadTabletSupabase() {
-    if (tabletSupabaseClient) return tabletSupabaseClient;
-    if (typeof window === 'undefined' || !supabaseUrl || !supabaseAnonKey) return null;
+function loadTabletSupabase() {
+    if (typeof window === 'undefined') return Promise.resolve(null);
     if (!tabletSupabasePromise) {
-        tabletSupabasePromise = import('@supabase/supabase-js')
-            .then(({ createClient }) => {
-                tabletSupabaseClient = createClient(supabaseUrl, supabaseAnonKey);
-                return tabletSupabaseClient;
-            })
+        tabletSupabasePromise = import('../../../src/lib/supabase')
+            .then((mod) => mod?.supabase || mod?.default || null)
             .catch(() => {
                 tabletSupabasePromise = null;
                 return null;
@@ -1045,8 +1038,8 @@ export default function TabletDisplay() {
 
     /* ─── Supabase Realtime (includes tournaments, announcements, promotions, high_hands) ─── */
     useEffect(() => {
-        if (typeof window === 'undefined' || !supabaseUrl || !supabaseAnonKey || !router.isReady || !tableNumber || !venueId) return;
-        let cancelled = false;
+        if (typeof window === 'undefined' || !router.isReady || !tableNumber || !venueId) return undefined;
+        let disposed = false;
         let reconnects = 0;
         const MAX_RECONNECT = 3;
         let currentChannel = null;
@@ -1055,7 +1048,7 @@ export default function TabletDisplay() {
         let client = null;
 
         function connectChannel() {
-            if (cancelled || !client) return;
+            if (disposed || !client) return;
             if (currentChannel) {
                 try { client.removeChannel(currentChannel); } catch { /* ignore */ }
             }
@@ -1070,7 +1063,7 @@ export default function TabletDisplay() {
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_promotions', filter: `venue_id=eq.${venueId}` }, () => fetchData())
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_high_hands', filter: `venue_id=eq.${venueId}` }, () => fetchData())
                 .subscribe((status) => {
-                    if (cancelled) return;
+                    if (disposed) return;
                     if (status === 'SUBSCRIBED') {
                         reconnects = 0;
                     } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
@@ -1092,7 +1085,7 @@ export default function TabletDisplay() {
             matchesDeviceRevokePayload,
             matchesFleetPowerPayload,
         }]) => {
-            if (cancelled || !sb) return;
+            if (disposed || !sb) return;
             client = sb;
             connectChannel();
             unsubBroadcast = subscribeTableSync(
@@ -1100,7 +1093,7 @@ export default function TabletDisplay() {
                 venueId,
                 tableNumber,
                 (payload) => {
-                    if (cancelled) return;
+                    if (disposed) return;
                     const evt = String(payload?.event_type || payload?.reason || '');
                     if (evt === 'device_revoked') {
                         if (preview) return;
@@ -1126,14 +1119,14 @@ export default function TabletDisplay() {
                 },
                 {
                     onStatusChange: (nextStatus) => {
-                        if (!cancelled) setSyncStatus(nextStatus);
+                        if (!disposed) setSyncStatus(nextStatus);
                     },
                 }
             );
-        });
+        }).catch(() => {});
 
         return () => {
-            cancelled = true;
+            disposed = true;
             if (reconnectTimer) clearTimeout(reconnectTimer);
             if (typeof unsubBroadcast === 'function') {
                 try { unsubBroadcast(); } catch { /* ignore */ }
