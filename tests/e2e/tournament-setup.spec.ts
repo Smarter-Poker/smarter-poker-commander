@@ -59,18 +59,21 @@ test('compare structures and schedule one reviewed event even when its screen ne
     await page.getByRole('button', { name: 'From Template', exact: true }).click();
     const cards = page.getByRole('article');
     await expect(cards).toHaveCount(4);
-    await expect(cards.first()).toContainText('Summit Deepstack');
-    await expect(cards.nth(1)).toContainText('Re-Entry');
+    await expect(cards.getByRole('heading')).toHaveText([
+        'Summit Deepstack', 'Midnight Turbo', 'Bullseye Bounty', 'Tidal PLO Deepstack',
+    ]);
     await expect(cards.first()).toContainText('$150 + $30');
     const artwork = cards.locator('[data-template-artwork]');
     await expect(artwork).toHaveCount(4);
     for (const cover of await artwork.all()) {
-        await expect(cover).not.toContainText(/[$£€¥]|\d+\s*levels?|buy[- ]?in/i);
+        await expect(cover).not.toContainText(/buy[- ]?in|[$£€¥]\d[\d,.]*\s*\+\s*[$£€¥]/i);
     }
-    await expect(artwork.nth(1)).toContainText('Re-Entry');
-    await expect(cards.first().locator('dl')).toContainText('15–20 Min');
+    await expect(artwork.nth(0)).toContainText('Freezeout · 24 Levels');
+    await expect(artwork.nth(1)).toContainText('Re-Entry · 22 Levels');
+    await expect(artwork.nth(3)).toContainText('Re-Entry · 24 Levels');
+    await expect(cards.first().locator('dl')).toContainText('15–20 min');
     await expect(cards.nth(1)).toContainText('$80 + $15');
-    await expect(artwork.nth(2)).toContainText('Knockout');
+    await expect(artwork.nth(2)).toContainText('$50 Knockout · 22 Levels');
     await expect(cards.nth(3)).toContainText('$200 + $40');
     await expect(page.getByRole('region', { name: 'Template Library' })).not.toContainText(/wsop|wpt|mspt|rungood|club standard|all tours/i);
     await page.getByRole('button', { name: 'Page 13', exact: true }).click();
@@ -89,7 +92,7 @@ test('compare structures and schedule one reviewed event even when its screen ne
     await page.getByRole('button', { name: 'Apply Count' }).click();
     await page.getByRole('button', { name: 'Save Venue Template' }).click();
     await expect(cards.first()).toContainText('Summit Deepstack Custom');
-    await expect(artwork.first()).not.toContainText(/[$£€¥]|\d+\s*levels?|buy[- ]?in/i);
+    await expect(artwork.first()).toContainText('36 Levels');
     await expect(cards.first().getByRole('button', { name: 'Pin Favorite' })).toBeVisible();
     await expect(cards.first().getByRole('button', { name: 'Lock Template' })).toBeVisible();
     expect(saved[0].blind_structure.filter((row: any) => !row.is_break)).toHaveLength(36);

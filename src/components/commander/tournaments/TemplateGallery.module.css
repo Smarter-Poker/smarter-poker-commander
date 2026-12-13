@@ -8,12 +8,14 @@
     min-height: clamp(83px, 14vw, 172px);
     padding-inline: clamp(14px, 4.4vw, 56px);
     background:
-        radial-gradient(ellipse at 11% 110%, #006df9a8, transparent 33%),
-        radial-gradient(ellipse at 41% 75%, #004caa88, transparent 51%), #03132a;
+        radial-gradient(ellipse at 8% 0%, #2080ffb0, transparent 24%),
+        radial-gradient(ellipse at 9% 112%, #006df9bb, transparent 36%),
+        linear-gradient(-8deg, transparent 25%, #08478750 36%, #1253a968 38%, transparent 41%),
+        radial-gradient(ellipse at 42% 75%, #004caa88, transparent 51%), #03132a;
 }
 :global(.cmd-sd-header-wrap):has(~ .galleryPage) :global(.cmd-sd-header__seal) { display: none; }
 :global(.cmd-sd-header-wrap):has(~ .galleryPage) :global(.cmd-sd-header__scene) {
-    right: 5%;
+    right: clamp(30px, 8%, 95px);
     width: auto;
     min-width: 0;
     aspect-ratio: auto 452 / 215;
@@ -46,7 +48,7 @@
     border: none;
     border-bottom: 1px solid #2f5b83;
 }
-.tabs { display: flex; min-width: 0; }
+.tabs { display: flex; flex: 0 1 58.5%; min-width: 0; }
 .tabs button, .toolbar .create {
     display: inline-flex;
     align-items: center;
@@ -57,7 +59,12 @@
     font: 700 clamp(.83rem, 1.7vw, 1.2rem)/1 var(--sd-type);
     white-space: nowrap;
 }
-.tabs button { border-radius: 9px 9px 0 0; }
+.tabs button {
+    flex: 1 1 0;
+    min-width: 0;
+    padding-inline: clamp(7px, 1.4vw, 20px);
+    border-radius: 9px 9px 0 0;
+}
 .tabs button[aria-pressed="true"] { box-shadow: var(--sd-key-depth), 0 4px 11px #0872e6aa; z-index: 1; }
 .tabs button span {
     border: 1px solid #bdd0e2b0;
@@ -67,7 +74,7 @@
     background: #02091470;
     box-shadow: inset 1px 2px 3px #020914bf;
 }
-.toolbar .create { margin-left: auto; padding-inline: clamp(10px, 2vw, 24px); }
+.toolbar .create { min-width: 20%; margin-left: auto; padding-inline: clamp(10px, 2vw, 24px); }
 .filters {
     display: grid;
     grid-template-columns: 2.1fr 1fr 1fr;
@@ -269,6 +276,7 @@
 }
 
 @media (max-width: 540px) {
+    :global(.cmd-sd-header-wrap):has(~ .galleryPage) :global(.cmd-sd-header__scene) { right: clamp(15px, 5%, 25px); }
     .grid { grid-template-columns: minmax(0, 1fr); }
     .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
     .search { grid-column: span 2; }
