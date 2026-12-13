@@ -614,7 +614,9 @@ describe('Wave L.6 — TMW / Meal-Lock Timers & Web NFC / ESC-POS Hardware Wirin
     }
 
     const tabletSrc = read('pages/commander/tablet/[tableNumber].js');
-    expect(tabletSrc).toContain('escposPrinter');
+    const tabletOverlaysSrc = read('src/components/commander/tablets/TabletWave3Overlays.jsx');
+    expect(tabletSrc).toContain('printTabletSeatSlip');
+    expect(tabletOverlaysSrc).toContain('escposPrinter');
     expect(tabletSrc).toContain('Print Seat Slip');
   });
 
