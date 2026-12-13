@@ -1,3 +1,4 @@
+import clockStyles from '../../../styles/ClockGallery.module.css';
 /**
  * Display Management Hub
  * /commander/displays
@@ -1327,7 +1328,7 @@ export default function DisplayManagement() {
           steps={clockOnly ? CLOCK_STEPS : DISPLAY_STEPS}
           className="px-4 pt-2 pb-1"
         >
-          {venueId && <AutomationPauseBanner venueId={venueId} staff={staff} onNotify={setToast} />}
+          {!clockOnly && venueId && <AutomationPauseBanner venueId={venueId} staff={staff} onNotify={setToast} />}
         </PageBar>
 
         {!clockOnly && <nav aria-label="TV Display Sections" className="mx-4 mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -2819,9 +2820,13 @@ export default function DisplayManagement() {
         </div>
 
         </>}
-        {clockOnly && (
-          <div className="px-4 pb-5">
-            <nav aria-label="Clock Tools" className="grid grid-cols-2 gap-2 sm:grid-cols-4 mb-4">
+        <div className={clockOnly ? clockStyles.workspace : 'contents'}>
+          {clockOnly && staff?.venue_id && (
+            <ClockPresetStudio key={staff.venue_id} staff={staff} canEdit={SUPERVISOR_ROLES.includes(staffRole)} />
+          )}
+          <div className={clockOnly ? clockStyles.operations : 'contents'}>
+          {clockOnly && <>
+            <nav aria-label="Clock Tools" className={clockStyles.links}>
               {[
                 ['Clock Presets', '#clock-templates'],
                 ['Live Clocks', '#display-clocks'],
@@ -2832,9 +2837,8 @@ export default function DisplayManagement() {
               ))}
               <Link href="/commander/displays" className="cmd-satin-btn text-sm font-semibold text-center" data-variant="secondary">All Displays</Link>
             </nav>
-            {staff?.venue_id && <ClockPresetStudio key={staff.venue_id} staff={staff} canEdit={SUPERVISOR_ROLES.includes(staffRole)} />}
-          </div>
-        )}
+            {venueId && <AutomationPauseBanner venueId={venueId} staff={staff} onNotify={setToast} />}
+          </>}
 
         {/* Tournament Clock Displays */}
         <div id="display-clocks" className="scroll-mt-24 px-4 pb-3">
@@ -2939,7 +2943,7 @@ export default function DisplayManagement() {
             {!loading && !screenFeed.unavailable && !devices.some(d => ['tv', 'monitor', 'projector'].includes(d.device_type)) && (
               <p className="text-sm text-[#BDD0E2]">Pair A TV In <Link href="/commander/displays">All Displays</Link> To Assign Its Tournament.</p>
             )}
-            <div className="mt-3 grid gap-3 lg:grid-cols-2">
+            <div className={clockStyles.screens}>
             {devices.filter(d => ['tv', 'monitor', 'projector'].includes(d.device_type)).map(d => {
               const name = d.device_name || d.device_id;
               const assignedName = d.assigned_event?.name || tournaments.find(t => t.id === d.clock_tournament_id)?.name;
@@ -2970,6 +2974,8 @@ export default function DisplayManagement() {
             </div>
           </section>
         )}
+          </div>
+        </div>
         {!clockOnly && <>
         {/* Room Displays */}
         <div className="px-4 pb-3">
