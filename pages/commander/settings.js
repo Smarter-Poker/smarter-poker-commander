@@ -560,8 +560,16 @@ export default function CommanderSettingsPage() {
       if (!tab) return;
       setActiveTab(tab);
       if (tab !== hash) {
-        // Let the panel become visible before scrolling to the section inside it.
-        setTimeout(() => document.getElementById(hash)?.scrollIntoView({ block: 'start' }), 60);
+        // Let the panel (and lazy tab chunks like #time-packages) mount before scrolling.
+        const scrollToAnchor = (attemptsLeft) => {
+          const el = document.getElementById(hash);
+          if (el) {
+            el.scrollIntoView({ block: 'start' });
+            return;
+          }
+          if (attemptsLeft > 0) setTimeout(() => scrollToAnchor(attemptsLeft - 1), 120);
+        };
+        setTimeout(() => scrollToAnchor(10), 60);
       }
     };
     fromAddress();
@@ -1986,7 +1994,6 @@ export default function CommanderSettingsPage() {
 </div>
 <div role="tabpanel" id="settings-panel-billing" aria-labelledby="settings-tab-billing" hidden={currentTab.id !== 'billing'} className="space-y-5">
   <div id="time-billing" className="scroll-mt-40" />
-  <div id="time-packages" className="scroll-mt-40" />
   {currentTab.id === 'billing' && (
     <SettingsBillingPanel
       venueId={venueId}

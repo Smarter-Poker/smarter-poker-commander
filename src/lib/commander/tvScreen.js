@@ -16,6 +16,7 @@ import {
   COMMANDER_HEALTH_PATH,
   extractVerifiedHealthVersion,
 } from './versionSkew';
+import { shouldDeferBrowserFullscreenReload } from './tvViewportFit';
 
 export const TV_STALE_AFTER_MS = 90_000;
 export const TV_STALE_TICK_MS = 15_000;
@@ -274,6 +275,12 @@ export function useTvAutoReload({ pollMs = TV_VERSION_POLL_MS, healthPath = COMM
     const tryReload = () => {
       retry = null;
       if (!pending) return;
+      // Never kick an Amazon Silk / browser Fullscreen wall TV back to the URL bar
+      // for a routine background release poll; wait until fullscreen exits naturally.
+      // Native Fire TV Kiosk APKs and windowed displays reload immediately as usual.
+      if (shouldDeferBrowserFullscreenReload(document, window)) {
+        return;
+      }
       // Never interrupt an active emergency alert, even past the max defer cap.
       let emergencyActive = false;
       try { emergencyActive = Boolean(document.querySelector('[data-tv-emergency]')); } catch { emergencyActive = false; }
@@ -288,6 +295,12 @@ export function useTvAutoReload({ pollMs = TV_VERSION_POLL_MS, healthPath = COMM
       let storage = null;
       try { storage = window.sessionStorage; } catch { storage = null; }
       if (storage && claimTvReload(storage, version)) window.location.reload();
+    };
+
+    const onFullscreenChange = () => {
+      if (pending && !shouldDeferBrowserFullscreenReload(document, window)) {
+        tryReload();
+      }
     };
 
     const check = async () => {
@@ -312,12 +325,16 @@ export function useTvAutoReload({ pollMs = TV_VERSION_POLL_MS, healthPath = COMM
       }
     };
 
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
     check();
     const timer = setInterval(check, pollMs);
     return () => {
       clearInterval(timer);
       if (retry) clearTimeout(retry);
       inFlight?.abort();
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
       window.__commanderTvReloadOwner = Math.max(0, (window.__commanderTvReloadOwner || 1) - 1);
     };
   }, [pollMs, healthPath]);

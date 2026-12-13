@@ -317,6 +317,33 @@ async function handlePollGet(req, res) {
   }
 
   const issuedAt = Date.now();
+  const issuedIso = new Date(issuedAt).toISOString();
+
+  // Atomically burn the single-use pair_code with a CAS predicate on
+  // config->>pair_code BEFORE minting/returning a credential so concurrent
+  // poll requests can never race and mint two credentials from one code.
+  const burnedCfg = { ...cfg };
+  delete burnedCfg.pair_code;
+  burnedCfg.claimed_at = issuedIso;
+
+  const { data: burnedRow, error: burnErr } = await getSupabase()
+    .from('commander_table_displays')
+    .update({
+      config: burnedCfg,
+      is_online: true,
+      last_heartbeat: issuedIso,
+    })
+    .eq('id', row.id)
+    .eq('venue_id', row.venue_id)
+    .eq('config->>pair_code', code)
+    .select('id')
+    .maybeSingle();
+
+  if (burnErr) throw burnErr;
+  if (!burnedRow) {
+    return res.status(200).json({ success: true, data: { paired: false } });
+  }
+
   const token = signDeviceCredential({
     kind: 'kiosk',
     venue_id: row.venue_id,
@@ -326,23 +353,6 @@ async function handlePollGet(req, res) {
     pairing_id: row.device_id,
   });
   const expiresAt = new Date(issuedAt + DEVICE_CREDENTIAL_TTL_MS).toISOString();
-
-  // Atomically burn the single-use pair_code so it can never be replayed.
-  const burnedCfg = { ...cfg };
-  delete burnedCfg.pair_code;
-  burnedCfg.claimed_at = new Date(issuedAt).toISOString();
-
-  const { error: burnErr } = await getSupabase()
-    .from('commander_table_displays')
-    .update({
-      config: burnedCfg,
-      is_online: true,
-      last_heartbeat: new Date(issuedAt).toISOString(),
-    })
-    .eq('id', row.id)
-    .eq('venue_id', row.venue_id);
-
-  if (burnErr) throw burnErr;
 
   return res.status(200).json({
     success: true,

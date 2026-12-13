@@ -61,7 +61,7 @@ describe('every room TV uses the shared TV behaviour', () => {
       expect(src).toMatch(/useTvScreen\(\)/);
       expect(src).toMatch(/markGood\(\)/);
       expect(src).toMatch(/<TvStaleNote label=/);
-      expect(src).toMatch(/<TvDimOverlay config=\{deviceConfig\} \/>/);
+      expect(src).toMatch(/<TvDimOverlay config=\{deviceConfig\}(?:\s+venueName=[^/]+)?\s*\/>/);
     });
   }
   it('the app-wide skew reload stands aside on a TV', () => {

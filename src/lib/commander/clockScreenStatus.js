@@ -8,6 +8,9 @@ export function clockScreenStatus(device, now) {
   if (!device.is_online || !isRecent(device.last_heartbeat)) return 'Screen Offline';
   if (!device.reported_at) return 'Awaiting First Screen Report';
   if (!isRecent(device.reported_at)) return 'Screen Report Is Stale';
+  if (device.reported_screen === 'live_clock') {
+    return device.reported_tournament_id ? 'Auto-Following Live Event' : 'Auto-Follow Standing By';
+  }
   if (device.reported_screen !== 'clock') return 'TV Is Showing Another Screen';
   if (!device.reported_tournament_id) return 'TV Has Not Confirmed Its Event';
   return device.reported_tournament_id === device.clock_tournament_id

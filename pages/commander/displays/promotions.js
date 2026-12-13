@@ -608,7 +608,7 @@ export default function PromotionsDisplay() {
       </div>
       </TvOrientationFrame>
       <TvStaleNote label={tr(staleLabel)} />
-      <TvDimOverlay config={deviceConfig} />
+      <TvDimOverlay config={deviceConfig} venueName={clubName || ''} />
       <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
       <TvEmergencyOverlay venueId={venueId} venueName={clubName || ''} />
     </>

@@ -11,7 +11,7 @@
  *  - Target selector: Single Table OR All Active Tables
  *  - Live per-table acknowledgment status list (Acknowledged vs Pending) + room-wide Dismiss
  */
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -95,6 +95,12 @@ export default function TableDirectiveModal({
   const [priority, setPriority] = useState('normal');
   const [presetKey, setPresetKey] = useState(null);
   const [validationError, setValidationError] = useState('');
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const sendingRef = useRef(sending);
+  sendingRef.current = sending;
+  const sortedTablesRef = useRef(sortedTables);
+  sortedTablesRef.current = sortedTables;
 
   useEffect(() => {
     if (!open) return undefined;
@@ -102,8 +108,8 @@ export default function TableDirectiveModal({
     setTargetMode(single ? 'single' : 'all');
     if (single) {
       setSelectedTable(Number(initialTargetTable));
-    } else if (sortedTables.length > 0) {
-      setSelectedTable((prev) => (sortedTables.some((t) => t.number === prev) ? prev : sortedTables[0].number));
+    } else if (sortedTablesRef.current.length > 0) {
+      setSelectedTable((prev) => (sortedTablesRef.current.some((t) => t.number === prev) ? prev : sortedTablesRef.current[0].number));
     }
     setMessage('');
     setPriority('normal');
@@ -111,11 +117,11 @@ export default function TableDirectiveModal({
     setValidationError('');
 
     const onKey = (e) => {
-      if (e.key === 'Escape' && !sending) onClose?.();
+      if (e.key === 'Escape' && !sendingRef.current) onCloseRef.current?.();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, initialTargetTable, sortedTables, sending, onClose]);
+  }, [open, initialTargetTable]);
 
   if (!open) return null;
 
