@@ -6,7 +6,7 @@
  * https://commander.smarter.poker (run inside `.github/workflows/login-bridge-probe.yml`):
  *   1. Public validation contracts:
  *      - GET /api/public/stream-table (no params) -> 400 + Cache-Control: no-store
- *      - GET /api/public/verify-receipt (no params, optional until deployed) -> 400 + Cache-Control: no-store
+ *      - GET /api/public/verify-receipt (no params) -> 400 + Cache-Control: no-store
  *   2. Public / player page shells -> 200:
  *      - GET /commander/my-promos
  *      - GET /commander/displays/tables?overlay=1
@@ -40,7 +40,7 @@ export const READONLY_CONTRACT_CHECKS = Object.freeze([
     path: '/api/public/verify-receipt',
     expectedStatus: 400,
     requireNoStore: true,
-    optionalIf404: true,
+    optionalIf404: false,
   },
   {
     name: 'player my-promos page renders 200',

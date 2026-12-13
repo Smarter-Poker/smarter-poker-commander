@@ -2,6 +2,10 @@
  * Thermal and HTML receipt payload builders for Comp System awards and redemptions.
  */
 import { escapeHtml, formatDurationMinutes } from './compsShared';
+import {
+  buildReceiptVerificationHtmlBlock,
+  resolveReceiptVerificationUrl,
+} from '../../../../lib/commander/receiptTemplates';
 
 export function buildCompReceiptPayload(data) {
   const safeMember = escapeHtml(data.memberName);
@@ -19,6 +23,9 @@ export function buildCompReceiptPayload(data) {
   const balanceLine = data.isMembership && data.newExpires
     ? `<div class="row"><span>Active Through:</span><span class="bold">${escapeHtml(new Date(data.newExpires).toLocaleDateString())}</span></div>`
     : `<div class="row"><span>New Comp Balance:</span><span class="bold">$${Number(data.newBalance || 0).toFixed(2)}</span></div>`;
+
+  const verifyUrl = resolveReceiptVerificationUrl(data);
+  const verifyHtml = buildReceiptVerificationHtmlBlock(data);
 
   const html = `<!DOCTYPE html>
     <html>
@@ -52,6 +59,7 @@ export function buildCompReceiptPayload(data) {
       ${balanceLine}
       <div class="row"><span>Authorized By:</span><span>${safeAuth}</span></div>
       <div class="center" style="margin-top:12px;"><span class="stamp">STAFF PIN VERIFIED</span></div>
+      ${verifyHtml}
       <div class="footer">
         <p>This Comp Has Been Logged And Documented.</p>
       </div>
@@ -73,6 +81,7 @@ export function buildCompReceiptPayload(data) {
       { label: 'Authorized By', value: data.authorizedBy || 'Staff' },
     ],
     total: `$${Number(data.amount || 0).toFixed(2)}`,
+    ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: 'Scan To Verify Receipt', verification_url: verifyUrl } : {}),
     footer: ['STAFF PIN VERIFIED', 'Club Commander'],
   }];
 
@@ -87,6 +96,8 @@ export function buildRedemptionVoucherPayload(v) {
   const safeNotes = escapeHtml(v.notes || '');
   const safeAuth = escapeHtml(v.authorized_by || 'Staff');
   const safeDate = escapeHtml(v.created_at ? new Date(v.created_at).toLocaleString() : new Date().toLocaleString());
+  const verifyUrl = resolveReceiptVerificationUrl(v);
+  const verifyHtml = buildReceiptVerificationHtmlBlock(v);
 
   const html = `<!DOCTYPE html>
     <html>
@@ -122,6 +133,7 @@ export function buildRedemptionVoucherPayload(v) {
       <div class="divider"></div>
       <div class="row"><span>Remaining Balance:</span><span class="bold">$${Number(v.new_balance || 0).toFixed(2)}</span></div>
       <div class="row"><span>Processed By:</span><span>${safeAuth}</span></div>
+      ${verifyHtml}
       <div class="footer">
         <p>Present This Voucher At Point Of Service.</p>
       </div>
@@ -143,6 +155,7 @@ export function buildRedemptionVoucherPayload(v) {
       { label: 'Processed By', value: v.authorized_by || 'Staff' },
     ],
     total: `$${Number(v.amount || 0).toFixed(2)}`,
+    ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: 'Scan To Verify Voucher', verification_url: verifyUrl } : {}),
     footer: ['Present This Voucher At Point Of Service.', 'Club Commander'],
   }];
 

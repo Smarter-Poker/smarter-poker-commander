@@ -24,6 +24,10 @@ import {
   isDualCustodyRequired,
   makeIdempotencyKey,
 } from '../../../lib/commander/promoPayoutSlip';
+import {
+  isConcurrentModificationResponse,
+  concurrentModificationMessage,
+} from '../../../lib/commander/optimisticConcurrencyClient';
 
 const PromoDualCustodyModal = dynamic(
   () => import('./PromoDualCustodyModal'),
@@ -137,6 +141,11 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
       err.threshold = extractDualCustodyThreshold(json);
       throw err;
     }
+    if (isConcurrentModificationResponse(res, json)) {
+      const err = new Error(concurrentModificationMessage('Promotion'));
+      err.concurrentModification = true;
+      throw err;
+    }
     if (!res.ok || json?.success === false) throw new Error(errText(json, `Request Failed (${res.status})`));
     return json;
   }
@@ -148,6 +157,7 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
     // recorded after the boundary stays in the new period.
     const startedAt = item.ended_at || new Date().toISOString();
     await send(`/api/commander/promotions/${item.promotion_id}`, 'PATCH', {
+      ...(promo?.updated_at ? { expected_updated_at: promo.updated_at } : {}),
       settings: { ...settings, current_rollover: 0, last_period_closed_at: startedAt, period_started_at: startedAt, ...extra },
     });
   }
@@ -208,6 +218,10 @@ export default function PromotionsNowPanel({ venueId, promotions = [], onOpenTab
           idempotencyKey: key,
           threshold: err.threshold || 600,
         });
+      } else if (err?.concurrentModification) {
+        setMessage({ ok: false, text: err.message });
+        onChanged?.();
+        await load();
       } else if (approverPin) {
         setDualCustodyError(err?.message || 'Second Staff PIN Rejected');
       } else {

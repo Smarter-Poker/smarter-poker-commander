@@ -25,6 +25,11 @@ import {
   getExcludedPlayerIdsForVenue,
   EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
 } from '../../../src/lib/commander/selfExclusionGuard';
+import {
+  loadEffectivePlayerNotificationPrefs,
+  isChannelNotificationOptedOut,
+  playerNotificationPrefsAvailable,
+} from '../../../src/lib/commander/playerNotificationPrefs';
 
 let _supabase = null;
 function getSupabase() {
@@ -156,12 +161,10 @@ export function sanitizeNotificationMetadata(raw) {
 const NO_LINKED_IN_APP_REASON = 'No Player Account Linked For In-App Notification';
 
 function isChannelOptedOut(prefs, channel, notificationType) {
-  if (!prefs || typeof prefs !== 'object') return false;
-  if (prefs[channel] === false || prefs[`${channel}_enabled`] === false) return true;
-  if (notificationType === 'promotion' && (prefs.promotions === false || prefs.promotional === false)) {
-    return true;
-  }
-  return false;
+  // Persist lookup failures through the SMS refusal CAS, rather than silently
+  // treating an unavailable preference store as the player's own opt-out.
+  if (channel === 'sms' && !playerNotificationPrefsAvailable(prefs)) return false;
+  return isChannelNotificationOptedOut(prefs, channel, notificationType);
 }
 
 function optOutReasonFor(prefs, channel, notificationType) {
@@ -173,28 +176,8 @@ function optOutReasonFor(prefs, channel, notificationType) {
 }
 
 async function fetchPlayerNotificationPrefsMap(venueId, playerIds) {
-  const uniqueIds = Array.from(new Set((playerIds || []).filter(Boolean).map(String)));
-  const prefsByPlayer = new Map();
-  if (uniqueIds.length === 0 || venueId == null) return prefsByPlayer;
-  try {
-    const { data, error } = await getSupabase()
-      .from('commander_player_preferences')
-      .select('player_id, notification_preferences')
-      .eq('venue_id', venueId)
-      .in('player_id', uniqueIds);
-    if (error) {
-      console.warn('[notifications/send] player preferences lookup warning:', error.message || error);
-      return prefsByPlayer;
-    }
-    for (const row of data || []) {
-      if (row?.player_id && row.notification_preferences && typeof row.notification_preferences === 'object') {
-        prefsByPlayer.set(String(row.player_id), row.notification_preferences);
-      }
-    }
-  } catch (err) {
-    console.warn('[notifications/send] player preferences exception:', err?.message || err);
-  }
-  return prefsByPlayer;
+  if (venueId == null) return new Map();
+  return loadEffectivePlayerNotificationPrefs(getSupabase(), venueId, playerIds);
 }
 
 /**
@@ -1018,7 +1001,8 @@ async function sendSmsNotification(notification, phone, preloadedPrefs = null) {
     return { ok: false, status: notification.status || 'pending', error: 'SMS Attempt Already Recorded' };
   }
   const purpose = [notification.notification_type, notification.metadata?.requested_type].some(type => ['promotion','churn_winback'].includes(type)) ? 'marketing' : 'transactional';
-  const purposeError = smsPurposeBlockReason(purpose, process.env, {preferences:preloadedPrefs,phone:phone || preloadedPrefs?.phone || preloadedPrefs?.marketing_sms_consent?.phone,playerId:notification.player_id,venueId:notification.venue_id});
+  const purposeError = !playerNotificationPrefsAvailable(preloadedPrefs) ? 'Could Not Check Player Text Preferences'
+    : smsPurposeBlockReason(purpose, process.env, {preferences:preloadedPrefs,phone:phone || preloadedPrefs?.phone || preloadedPrefs?.marketing_sms_consent?.phone,playerId:notification.player_id,venueId:notification.venue_id});
   if (purposeError) {
     let refusing = getSupabase().from('commander_notifications').update({status:'failed',
       metadata:{...(notification.metadata || {}),error:purposeError}}).eq('id',notification.id).eq('status',notification.status);
@@ -1053,6 +1037,7 @@ async function sendSmsNotification(notification, phone, preloadedPrefs = null) {
     if (!saved && !result.error) {
       const current = await getSupabase().from('commander_notifications').select('*').eq('id',notification.id).maybeSingle();
       saved = current.data;
+
     }
     const currentStatus = saved?.status || 'pending';
     return { ok:['sent','delivered'].includes(currentStatus),status:currentStatus,error:saved?.metadata?.error || (result.error ? 'SMS Outcome Persistence Unconfirmed' : extra.error) };
@@ -1063,10 +1048,9 @@ async function sendSmsNotification(notification, phone, preloadedPrefs = null) {
     if (!toPhone && notification.player_id) {
       let prefPhone = preloadedPrefs?.phone || null;
       if (!prefPhone && !preloadedPrefs) {
-        const prefs = await getSupabase().from('commander_player_preferences').select('notification_preferences')
-          .eq('player_id',notification.player_id).eq('venue_id',notification.venue_id).maybeSingle();
-        if (prefs.error) throw prefs.error;
-        prefPhone = prefs.data?.notification_preferences?.phone || null;
+        const prefs = (await fetchPlayerNotificationPrefsMap(notification.venue_id, [notification.player_id])).get(String(notification.player_id));
+        if (!playerNotificationPrefsAvailable(prefs)) throw new Error('Could Not Check Player Text Preferences');
+        prefPhone = prefs?.phone || null;
       }
       if (!prefPhone) {
         const profile = await getSupabase().from('profiles').select('phone').eq('id',notification.player_id).maybeSingle();

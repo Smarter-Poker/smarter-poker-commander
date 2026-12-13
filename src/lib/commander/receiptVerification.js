@@ -12,12 +12,14 @@
  * shared across purposes, fails closed when no server secret is configured).
  */
 import crypto from 'node:crypto';
+import QRCode from 'qrcode';
 import { deriveSessionSubkey } from './auth';
 
 export const RECEIPT_TOKEN_VERSION = 'v1';
 export const RECEIPT_SUBKEY_LABEL = 'receipt-verification-v1';
 export const RECEIPT_KINDS = Object.freeze(['hh', 'award', 'comp', 'drawing']);
 export const VERIFY_RECEIPT_PATH = '/commander/verify-receipt';
+export const DEFAULT_COMMANDER_PUBLIC_ORIGIN = 'https://commander.smarter.poker';
 
 const MAX_TOKEN_LENGTH = 1024;
 const MAX_ID_LENGTH = 128;
@@ -218,26 +220,66 @@ function cleanOrigin(rawOrigin) {
 }
 
 /**
- * Build the verification URL for QR codes and printed receipts:
- * `/commander/verify-receipt?t=<token>` (or absolute URL when `origin` is provided).
+ * Resolve an absolute HTTPS public origin for phone-scannable receipt QR URLs.
+ */
+export function resolveReceiptPublicOrigin(origin = '') {
+  const explicit = cleanOrigin(origin);
+  if (explicit) return explicit;
+  const envOrigin = cleanOrigin(
+    process.env.COMMANDER_PUBLIC_ORIGIN || process.env.NEXT_PUBLIC_COMMANDER_ORIGIN || ''
+  );
+  return envOrigin || DEFAULT_COMMANDER_PUBLIC_ORIGIN;
+}
+
+/**
+ * Synchronously build a crisp monochrome SVG data URL for a QR payload using
+ * the installed `qrcode` library (zero canvas/DOM dependency).
+ */
+export function buildReceiptQrSvgDataUrl(payload) {
+  const text = String(payload || '').trim();
+  if (!text) return '';
+  try {
+    const { modules } = QRCode.create(text, { errorCorrectionLevel: 'M' });
+    const size = modules.size;
+    const quiet = 2;
+    const dim = size + quiet * 2;
+    const pathParts = [];
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        if (modules.get(x, y)) {
+          pathParts.push(`M${x + quiet},${y + quiet}h1v1h-1z`);
+        }
+      }
+    }
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${dim} ${dim}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#ffffff"/><path d="${pathParts.join('')}" fill="#000000"/></svg>`;
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Build an absolute phone-scannable verification URL for QR codes and printed
+ * receipts: `https://<origin>/commander/verify-receipt?t=<token>`.
  */
 export function buildReceiptVerificationUrl(token, origin = '') {
   const cleanToken = typeof token === 'string' ? token.trim() : '';
   if (!cleanToken) return '';
   const path = `${VERIFY_RECEIPT_PATH}?t=${encodeURIComponent(cleanToken)}`;
-  const safeOrigin = cleanOrigin(origin);
-  return safeOrigin ? `${safeOrigin}${path}` : path;
+  const safeOrigin = resolveReceiptPublicOrigin(origin);
+  return `${safeOrigin}${path}`;
 }
 
 /**
- * Safe helper that mints both token and verification URL, returning null if
- * inputs are invalid or no signing secret is configured.
+ * Safe helper that mints token, absolute verification URL, and inline SVG QR
+ * data URL, returning null if inputs are invalid or no signing secret exists.
  */
 export function createSignedReceiptVerification(params, origin = '') {
   try {
     const token = signReceiptVerificationToken(params);
     const url = buildReceiptVerificationUrl(token, origin);
-    return { token, url, qr_payload: url };
+    const verification_qr_data_url = buildReceiptQrSvgDataUrl(url);
+    return { token, url, qr_payload: url, verification_qr_data_url };
   } catch {
     return null;
   }
@@ -248,9 +290,12 @@ export default {
   RECEIPT_SUBKEY_LABEL,
   RECEIPT_KINDS,
   VERIFY_RECEIPT_PATH,
+  DEFAULT_COMMANDER_PUBLIC_ORIGIN,
   normalizeReceiptKind,
   signReceiptVerificationToken,
   verifyReceiptVerificationToken,
+  resolveReceiptPublicOrigin,
+  buildReceiptQrSvgDataUrl,
   buildReceiptVerificationUrl,
   createSignedReceiptVerification,
 };

@@ -45,6 +45,11 @@ import { isWebPushConfigured, sendWebPushToPlayer } from '../../../src/lib/comma
 import { sendCommanderEmail, emailConfigured } from '../../../src/lib/commander/emailSender';
 import { escapeHtml } from '../../../src/lib/commander/reportExport';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
+import {
+  loadEffectivePlayerNotificationPrefs,
+  isChannelNotificationOptedOut,
+  playerNotificationPrefsAvailable,
+} from '../../../src/lib/commander/playerNotificationPrefs';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_CHANNELS = new Set(['in_app', 'push', 'sms', 'email']);
@@ -486,13 +491,8 @@ export default async function handler(req, res) {
     let contactPhone = member.phone || null;
     let contactEmail = member.email || null;
     if (resolvedPlayerId) {
-      const [prefRes, profileRes] = await Promise.all([
-        supabase
-          .from('commander_player_preferences')
-          .select('notification_preferences')
-          .eq('venue_id', venueId)
-          .eq('player_id', resolvedPlayerId)
-          .maybeSingle(),
+      const [prefsMap, profileRes] = await Promise.all([
+        loadEffectivePlayerNotificationPrefs(supabase, venueId, [resolvedPlayerId]),
         (!contactPhone || !contactEmail)
           ? supabase
               .from('profiles')
@@ -501,11 +501,7 @@ export default async function handler(req, res) {
               .maybeSingle()
           : Promise.resolve({ data: null, error: null }),
       ]);
-      if (prefRes.error) {
-        console.warn('[ai/churn-winback] player preferences lookup warning:', prefRes.error.message || prefRes.error);
-      } else {
-        notifPrefs = prefRes.data?.notification_preferences || null;
-      }
+      notifPrefs = prefsMap.get(resolvedPlayerId) || null;
       if (profileRes.error) {
         console.warn('[ai/churn-winback] profile contact fallback warning:', profileRes.error.message || profileRes.error);
       } else if (profileRes.data) {
@@ -537,12 +533,8 @@ export default async function handler(req, res) {
         continue;
       }
 
-      const isOptedOut = Boolean(
-        notifPrefs &&
-        (notifPrefs[channel] === false ||
-          notifPrefs[`${channel}_enabled`] === false ||
-          notifPrefs.promotions === false)
-      );
+      const prefsUnavailable = channel === 'sms' && !playerNotificationPrefsAvailable(notifPrefs);
+      const isOptedOut = !prefsUnavailable && isChannelNotificationOptedOut(notifPrefs, channel, 'promotion');
 
       const { data: notifRow, error: insErr } = await supabase
         .from('commander_notifications')
@@ -668,7 +660,8 @@ export default async function handler(req, res) {
       }
 
       if (channel === 'sms') {
-        const purposeError = smsPurposeBlockReason('marketing', process.env, {preferences:notifPrefs,phone:contactPhone || notifPrefs?.phone,playerId:resolvedPlayerId,venueId});
+        const purposeError = prefsUnavailable ? 'Could Not Check Player Text Preferences'
+          : smsPurposeBlockReason('marketing', process.env, {preferences:notifPrefs,phone:contactPhone || notifPrefs?.phone,playerId:resolvedPlayerId,venueId});
         if (purposeError) {
           let refusing = supabase.from('commander_notifications').update({status:'failed',
             metadata:{...(notifRow.metadata || {}),error:purposeError}}).eq('id',notifRow.id).eq('status',notifRow.status);

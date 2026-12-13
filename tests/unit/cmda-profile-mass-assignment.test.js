@@ -26,7 +26,7 @@ function tagged(label) {
         const b = harness.db.client.from(name);
         for (const op of ['update', 'upsert', 'insert', 'delete']) {
           const base = b[op];
-          b[op] = (...a) => { writers.push({ by: label, table: name, op, payload:a[0] }); return base(...a); };
+          b[op] = (...a) => { writers.push({ by: label, table: name, op, payload:a[0], options:a[1] }); return base(...a); };
         }
         return b;
       };
@@ -90,7 +90,7 @@ describe('PATCH /api/profile', () => {
 
   it('ordinary GET to PATCH preferences roundtrip omits the consent-owner keys', async () => {
     const receipt = {accepted:true,source:'authenticated_player_preferences',version:'commander-marketing-sms-v1'};
-    const existing = {id:'mine',player_id:'user-me',notification_preferences:{sms:true,promotions:true,marketing_sms:true,marketing_sms_consent:receipt},preferred_games:['nlh']};
+    const existing = {id:'mine',player_id:'user-me',venue_id:null,notification_preferences:{sms:true,promotions:true,marketing_sms:true,marketing_sms_consent:receipt},preferred_games:['nlh']};
     harness.db.tables.commander_player_preferences.push(existing);
     const response = await call(profile,{method:'GET',headers:{authorization:'Bearer token-me'}});
     expect(response.statusCode).toBe(200);
@@ -142,6 +142,41 @@ describe('PATCH /api/profile', () => {
     expect(me().settings).toEqual({ notifications_push: false, display_compact_mode: true });
     const mine = harness.db.tables.commander_player_preferences.find((p) => p.player_id === 'user-me');
     expect(mine).toMatchObject({ preferred_games: ['nlh'], auto_join_waitlist: true });
+    expect(mine.venue_id).toBe(null);
+    expect(writers.find(w=>w.table==='commander_player_preferences').options).toEqual({onConflict:'player_id,venue_id'});
     expect(harness.db.tables.commander_player_preferences.find((p) => p.player_id === 'user-other')).toEqual(OTHER_PREFS);
+  });
+
+  it('global profile reads and partial saves preserve opt-outs without moving another room', async () => {
+    const room = {id:'room',player_id:'user-me',venue_id:12,notification_preferences:{sms:true,marketing_sms:true,marketing_sms_consent:{accepted:true}}};
+    const global = {id:'global',player_id:'user-me',venue_id:null,notification_preferences:{sms:false,promotional:false,email:true}};
+    harness.db.tables.commander_player_preferences.push(room,global);
+    const response = await call(profile,{method:'GET',headers:{authorization:'Bearer token-me'}});
+    expect(response.body.data.profile.preferences.id).toBe('global');
+    expect((await patch({preferences:{notification_preferences:{email:false}}})).statusCode).toBe(200);
+    expect(global.notification_preferences).toEqual({sms:false,promotional:false,email:false});
+    expect(room.notification_preferences.marketing_sms_consent.accepted).toBe(true);
+    expect(room.venue_id).toBe(12);
+  });
+
+  it('a stale profile notification save cannot undo concurrent global withdrawal', async () => {
+    const original = {sms:true,email:true};
+    const global = {id:'global',player_id:'user-me',venue_id:null,notification_preferences:original};
+    harness.db.tables.commander_player_preferences.push(global);
+    const baseFrom = harness.db.client.from;
+    harness.db.client.from = (table) => {
+      const builder = baseFrom(table);
+      if (table === 'commander_player_preferences') {
+        const update = builder.update;
+        builder.update = (payload) => {
+          global.notification_preferences = {...original,sms:false};
+          return update(payload);
+        };
+      }
+      return builder;
+    };
+    const response = await patch({preferences:{notification_preferences:{email:false}}});
+    expect(response.statusCode).toBe(409);
+    expect(global.notification_preferences).toEqual({sms:false,email:true});
   });
 });

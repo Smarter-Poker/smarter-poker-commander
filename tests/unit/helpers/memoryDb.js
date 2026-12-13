@@ -146,7 +146,10 @@ export function createMemoryDb(seed = {}) {
       order(column, options = {}) { ctx.order.push([column, options]); return b; },
       range(from, to) { ctx.range = [from, to]; return b; },
       limit(n) { ctx.limit = n; return b; },
-      maybeSingle() { return Promise.resolve(one()); },
+      // Match real @supabase/postgrest-js: PostgrestBuilder is a PromiseLike
+      // with ONLY .then() (no .catch() or .finally()). Returning a native
+      // Promise here hid the verify-pin.js `.maybeSingle().catch()` 500 crash.
+      maybeSingle() { return { then(ok, bad) { return Promise.resolve(one()).then(ok, bad); } }; },
       then(ok, bad) { return Promise.resolve(run()).then(ok, bad); },
     };
     return b;
@@ -154,12 +157,16 @@ export function createMemoryDb(seed = {}) {
 
   db.client = {
     from,
-    rpc: async (fn, args) => {
-      db.rpcCalls.push({ fn, args });
-      const h = db.rpcHandlers[fn];
-      if (!h) return { data: null, error: null };
-      return h(args);
-    },
+    rpc: (fn, args) => ({
+      then(ok, bad) {
+        return Promise.resolve().then(async () => {
+          db.rpcCalls.push({ fn, args });
+          const h = db.rpcHandlers[fn];
+          if (!h) return { data: null, error: null };
+          return h(args);
+        }).then(ok, bad);
+      },
+    }),
     auth: {
       getUser: async (token) => {
         const user = db.users[token];

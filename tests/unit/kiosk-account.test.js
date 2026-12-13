@@ -43,6 +43,42 @@ describe('card-scoped kiosk account', () => {
     expect(response.body.data.member).not.toHaveProperty('notes');
     expect(harness.db.tables.commander_checkins).toHaveLength(1);
   });
+  it('reads member credits, linked player credits, recorded table time and explicit venue flags through their own scoped keys', async () => {
+    const tables = harness.db.tables;
+    tables.commander_members[0].user_id = 'profile-a';
+    tables.commander_member_comp_log = [
+      { id: 'member-credit', venue_id: 12, member_id: 'm-1', type: 'award', amount: 4, notes: 'Staff Only' },
+      { id: 'wrong-member', venue_id: 12, member_id: 'm-other', type: 'award', amount: 20 },
+    ];
+    tables.commander_comp_transactions = [
+      { id: 'linked-credit', venue_id: 12, player_id: 'profile-a', transaction_type: 'earn', amount: 3, balance_after: 8 },
+      { id: 'other-venue', venue_id: 13, player_id: 'profile-a', transaction_type: 'earn', amount: 30 },
+      { id: 'wrong-identity', venue_id: 12, player_id: 'm-1', transaction_type: 'earn', amount: 30 },
+    ];
+    tables.commander_time_purchases = [
+      { id: 'cash', venue_id: 12, member_id: 'm-1', minutes_purchased: 30, payment_method: 'cash_at_table' },
+      { id: 'prepaid', venue_id: 12, member_id: 'm-1', minutes_purchased: 15, payment_method: 'from_balance' },
+      { id: 'other-member', venue_id: 12, member_id: 'm-other', minutes_purchased: 60, payment_method: 'cash_at_table' },
+    ];
+    tables.commander_player_preferences = [
+      { venue_id: 12, player_id: 'profile-a', notification_preferences: { promotions: false, sms_enabled: true, phone: 'private' } },
+      { venue_id: 13, player_id: 'profile-a', notification_preferences: { email: true } },
+    ];
+    const response = await post();
+    expect(response.statusCode).toBe(200);
+    const { member, points, linkedCredits, payments, preferences } = response.body.data;
+    expect(member).not.toHaveProperty('user_id');
+    expect(points).toEqual([{ id: 'member-credit', transaction_type: 'award', amount: 4, created_at: undefined }]);
+    expect(linkedCredits.map(row => row.id)).toEqual(['linked-credit']);
+    expect(linkedCredits[0].balance_after).toBe(8);
+    expect(payments.map(row => row.id)).toEqual(['cash']);
+    expect(payments[0]).not.toHaveProperty('amount');
+    expect(preferences).toEqual({ promotions: false, sms: true });
+    delete tables.commander_members[0].user_id;
+    const unlinked = (await post()).body.data;
+    expect(unlinked.linkedCredits).toEqual([]);
+    expect(unlinked.preferences).toEqual({});
+  });
   it('updates and reads back contact details while preserving all paid and compliance fields', async () => {
     const response = await post({ action: 'update', profile });
     expect(response.statusCode).toBe(200);

@@ -523,3 +523,246 @@ describe('4. Paired Table Tablet Auth & 1-Tap Transfer Enforcement on POST /api/
     expect(rpcSpy).not.toHaveBeenCalled(); // NEVER double-claims minutes on a table move!
   });
 });
+
+describe('5. Wave 4 Enterprise QR Suite (Lost-Card Rotation, Rotating Mobile Pass, Signed Receipts, Badge Overrides, Rapid Reg, Offline Queue & Floor Flows)', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.doUnmock('../../src/lib/commander/auth');
+    vi.doUnmock('../../src/lib/commander/deviceCredential');
+    vi.doUnmock('../../src/lib/commander/memberQrLookup');
+    vi.doUnmock('../../src/lib/commander/serviceRoleKey');
+    vi.doUnmock('../../src/lib/supabaseServerClient');
+    vi.doUnmock('../../src/lib/commander/tableSeatMirror');
+  });
+
+  it('mints and verifies rotating CMDV2 mobile pass tokens and fails closed on tampering, wrong venue, or expired screenshots', async () => {
+    const prevSecret = process.env.COMMANDER_STAFF_SESSION_SECRET;
+    process.env.COMMANDER_STAFF_SESSION_SECRET = 'wave4-unit-test-secret-0123456789abcdef';
+    try {
+      const {
+        isMobilePassTokenFormat,
+        mintMobilePassToken,
+        verifyMobilePassToken,
+      } = await import('../../src/lib/commander/mobilePassToken.js');
+
+      const t0 = 1_797_150_000_000;
+      const minted = mintMobilePassToken({ venueId: 1996, memberId: 'mem-abc-123', nowMs: t0 });
+      expect(isMobilePassTokenFormat(minted.token)).toBe(true);
+      expect(minted.token.startsWith('CMDV2.1996.mem-abc-123.')).toBe(true);
+
+      // Valid within same window and +-1 window tolerance
+      expect(verifyMobilePassToken(minted.token, { expectedVenueId: 1996, nowMs: t0 }).ok).toBe(true);
+      expect(verifyMobilePassToken(minted.token, { expectedVenueId: 1996, nowMs: t0 + 60_000 }).ok).toBe(true);
+
+      // Expired screenshot (3 minutes later) fails closed
+      const expired = verifyMobilePassToken(minted.token, { expectedVenueId: 1996, nowMs: t0 + 180_000 });
+      expect(expired.ok).toBe(false);
+      expect(expired.code).toBe('MOBILE_PASS_EXPIRED');
+
+      // Wrong venue fails closed
+      const wrongVenue = verifyMobilePassToken(minted.token, { expectedVenueId: 2042, nowMs: t0 });
+      expect(wrongVenue.ok).toBe(false);
+      expect(wrongVenue.code).toBe('CARD_OTHER_VENUE');
+
+      // Tampered signature fails closed
+      const tampered = `${minted.token.slice(0, -1)}${minted.token.endsWith('0') ? '1' : '0'}`;
+      const badSig = verifyMobilePassToken(tampered, { expectedVenueId: 1996, nowMs: t0 });
+      expect(badSig.ok).toBe(false);
+      expect(badSig.code).toBe('INVALID_MOBILE_PASS');
+    } finally {
+      if (prevSecret === undefined) delete process.env.COMMANDER_STAFF_SESSION_SECRET;
+      else process.env.COMMANDER_STAFF_SESSION_SECRET = prevSecret;
+    }
+  });
+
+  it('classifies signed receipt/voucher URLs and rotating CMDV2 mobile pass QR tokens in hardwareWedge', async () => {
+    const {
+      classifyHardwareScan,
+      extractReceiptVerifyToken,
+      isMemberCardScan,
+      isReceiptVerifyScan,
+    } = await import('../../src/lib/commander/hardwareWedge.js');
+
+    const receiptUrl = 'https://commander.smarter.poker/commander/verify-receipt?t=v1.eyJrIjoiY29tcCJ9.abcdef0123456789ABCDEF';
+    expect(extractReceiptVerifyToken(receiptUrl)).toBe('v1.eyJrIjoiY29tcCJ9.abcdef0123456789ABCDEF');
+    const parsedReceipt = classifyHardwareScan(receiptUrl);
+    expect(isReceiptVerifyScan(parsedReceipt)).toBe(true);
+    expect(parsedReceipt.kind).toBe('receipt_verify');
+    expect(parsedReceipt.token).toBe('v1.eyJrIjoiY29tcCJ9.abcdef0123456789ABCDEF');
+
+    const mobilePass = 'cmdv2.1996.mem-99.29952500.0123456789abcdef';
+    const parsedPass = classifyHardwareScan(mobilePass);
+    expect(isMemberCardScan(parsedPass)).toBe(true);
+    expect(parsedPass.code).toBe('CMDV2.1996.mem-99.29952500.0123456789abcdef');
+  });
+
+  it('POST /api/commander/members/[id]/rotate-qr revokes old QR and lookupVenueMemberByScan rejects revoked card with 403 CARD_REVOKED', async () => {
+    const updatedPayloads = [];
+    const activityInserts = [];
+    const oldQr = 'CMD-1996-OLD12345';
+
+    const makeChain = (tableName) => {
+      const state = { filters: {}, op: 'select', payload: null };
+      const chain = {
+        select: () => chain,
+        eq: (col, val) => { state.filters[col] = val; return chain; },
+        ilike: (col, val) => { state.filters[`ilike_${col}`] = val; return chain; },
+        neq: () => chain,
+        limit: () => {
+          if (tableName === 'commander_members' && String(state.filters.ilike_notes || '').includes('REVOKED_QR')) {
+            return Promise.resolve({
+              data: [{ id: 'mem-rot-1', first_name: 'Marcus', last_name: 'Vance' }],
+              error: null,
+            });
+          }
+          return Promise.resolve({ data: [], error: null });
+        },
+        maybeSingle: async () => {
+          if (tableName === 'commander_members' && state.filters.id === 'mem-rot-1') {
+            return {
+              data: {
+                id: 'mem-rot-1',
+                venue_id: 1996,
+                first_name: 'Marcus',
+                last_name: 'Vance',
+                qr_code: oldQr,
+                notes: 'VIP Regular',
+              },
+              error: null,
+            };
+          }
+          return { data: null, error: null };
+        },
+        update: (payload) => {
+          updatedPayloads.push(payload);
+          return {
+            eq: () => ({
+              eq: () => ({
+                select: () => ({
+                  maybeSingle: async () => ({
+                    data: {
+                      id: 'mem-rot-1',
+                      venue_id: 1996,
+                      first_name: 'Marcus',
+                      last_name: 'Vance',
+                      qr_code: payload.qr_code,
+                      notes: payload.notes,
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          };
+        },
+        insert: async (payload) => {
+          if (tableName === 'commander_activity_log') activityInserts.push(payload);
+          return { data: payload, error: null };
+        },
+      };
+      return chain;
+    };
+
+    vi.doMock('../../src/lib/commander/serviceRoleKey', () => ({
+      requireServiceRoleKey: () => 'test-service-role-key',
+    }));
+    vi.doMock('../../src/lib/supabaseServerClient', () => ({
+      createClient: () => ({ from: makeChain }),
+    }));
+    vi.doMock('../../src/lib/commander/auth', () => ({
+      guardStaff: vi.fn(async () => ({ id: 'staff-1', venue_id: 1996, role: 'cashier', display_name: 'Alex' })),
+    }));
+
+    const { default: rotateHandler } = await import('../../pages/api/members/[id]/rotate-qr.js');
+    const res = {
+      statusCode: 200,
+      headers: {},
+      body: null,
+      setHeader(k, v) { this.headers[k] = v; },
+      status(code) { this.statusCode = code; return this; },
+      json(payload) { this.body = payload; return this; },
+    };
+    await rotateHandler(
+      {
+        method: 'POST',
+        query: { id: 'mem-rot-1' },
+        headers: { 'x-staff-session': 'valid' },
+        body: { reason: 'Lost Card' },
+        socket: { remoteAddress: '127.0.0.1' },
+      },
+      res
+    );
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body?.success).toBe(true);
+    expect(res.body?.data?.revoked_qr).toBe(oldQr);
+    expect(res.body?.data?.new_qr).toMatch(/^CMD-1996-[a-f0-9]{8}$/);
+    expect(updatedPayloads[0]?.notes).toContain(`[REVOKED_QR:${oldQr}]`);
+    expect(activityInserts[0]?.event_type).toBe('qr_card_revoked');
+
+    const { lookupVenueMemberByScan } = await import('../../src/lib/commander/memberQrLookup.js');
+    const lookupRes = await lookupVenueMemberByScan({ from: makeChain }, { venueId: 1996, rawInput: oldQr });
+    expect(lookupRes.ok).toBe(false);
+    expect(lookupRes.status).toBe(403);
+    expect(lookupRes.code).toBe('CARD_REVOKED');
+  });
+
+  it('embeds inline SVG QR code into buildBagTagsHtml when qr_payload is provided', async () => {
+    const { buildBagTagsHtml } = await import('../../src/lib/commander/receiptTemplates.js');
+    const html = buildBagTagsHtml([
+      {
+        receipt_kind: 'bag_tag',
+        venue_name: 'Club JAQK',
+        tournament_name: 'Main Event',
+        day: 1,
+        total_days: 2,
+        player_name: 'Elena Vance',
+        table_number: 4,
+        seat_number: 7,
+        chips: 145000,
+        qr_payload: 'BAG-T1-E99',
+        timestamp: '2026-12-13T05:00:00Z',
+      },
+    ]);
+    expect(html).toContain('<svg ');
+    expect(html).toContain('BAG-T1-E99');
+    expect(html).toContain('Elena Vance');
+  });
+
+  it('wires all Wave 4 enterprise QR surfaces cleanly without breaking budgets or offline laws', () => {
+    expect(read('pages/api/members/[id].js')).toContain('REVOKED_QR');
+    expect(read('pages/commander/members/[id].js')).toContain('/rotate-qr');
+    expect(read('pages/commander/members/[id].js')).toContain('Replace Lost Card');
+    expect(read('pages/api/checkin/self.js')).toContain('mintMobilePassToken');
+    expect(read('pages/commander/check-in/[code].js')).toContain('mobile-pass-qr-card');
+    expect(read('pages/commander/verify-receipt.js')).toContain('extractReceiptVerifyToken');
+    expect(read('src/components/commander/shared/CommanderPowerHost.jsx')).toContain('isReceiptVerifyScan');
+    const powerHostSrc = read('src/components/commander/shared/CommanderPowerHost.jsx');
+    expect(powerHostSrc).toContain('commander-scanner-armed-pill');
+    expect(powerHostSrc).toContain('bottom-3 right-3');
+    expect(powerHostSrc).toContain('pointer-events-none');
+    expect(powerHostSrc).toContain('CARD_REVOKED');
+    expect(read('src/components/commander/settings/ScannerHardwarePanel.jsx')).toContain('scanner-health-telemetry');
+    expect(read('src/components/commander/settings/ScannerHardwarePanel.jsx')).toContain('scanner-bench-checklist');
+    expect(read('src/components/commander/system/SystemHealthOpsPanel.jsx')).toContain('ScannerHardwarePanel');
+    expect(read('pages/commander/cashier.js')).toContain('onMirrorDisplay={emitCustomerDisplay}');
+    expect(read('pages/commander/cashier.js')).toContain('if (!member)');
+    expect(read('src/components/commander/cashier/CashierSeatAndTournamentModal.jsx')).toContain('cashier-rapid-reg-toggle');
+    expect(read('src/components/commander/td/TdQrActionBar.jsx')).toContain('td-rapid-reg-toggle');
+    expect(read('pages/api/dealer/player-scan-in.js')).toContain('ALREADY_SEATED_OTHER_TABLE');
+    expect(read('pages/api/dealer/player-scan-in.js')).toContain('tournament_name: tournament.name');
+    expect(read('src/components/commander/tablets/TabletSeatScanModal.jsx')).toContain('tablet-wrong-tournament-table-alert');
+    expect(read('src/components/commander/tablets/TabletSeatScanModal.jsx')).toContain('tablet-offline-scan-queue');
+    expect(read('pages/commander/td/[tournamentId]/chips.js')).toContain('chips-print-bag-tags-btn');
+    expect(read('pages/api/time-clock.js')).toContain('assertCardMatchesVenue');
+    expect(read('pages/commander/time-clock.js')).toContain('HARDWARE_SCAN_EVENT');
+    expect(read('pages/commander/dealers.js')).toContain('HARDWARE_SCAN_EVENT');
+    expect(read('pages/api/staff/verify-pin.js')).toContain('STAFF_SESSION_REQUIRED');
+    expect(read('pages/commander/comps.js')).toContain('isStaffBadgeScan');
+    expect(read('src/components/commander/promotions/PromoDualCustodyModal.jsx')).toContain('isStaffBadgeScan');
+    expect(read('src/lib/commander/promotionCompliance.js')).toContain('approver_qr');
+    expect(read('pages/commander/incidents.js')).toContain('HARDWARE_SCAN_EVENT');
+    expect(read('pages/commander/responsible-gaming.js')).toContain('HARDWARE_SCAN_EVENT');
+    expect(read('pages/commander/floor-calls.js')).toContain('floor-calls-qr-action-bar');
+  });
+});

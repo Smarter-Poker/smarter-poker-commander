@@ -19,6 +19,7 @@ import {
   deviceCredentialHeaders,
   getTvCredential,
   isDeviceCredentialRefusal,
+  renewStoredTvCredential,
   TV_CREDENTIAL_REVOKED_EVENT,
 } from '../lib/commander/deviceCredentialClient';
 import { apiData, asArray } from '../lib/commander/apiShape';
@@ -36,6 +37,7 @@ import { useTvRealtime } from '../lib/commander/tvRealtime';
 const HEARTBEAT_INTERVAL_MS = 45000;
 const FORCE_RELOAD_RETRY_MS = 5000;
 const FORCE_RELOAD_MAX_DEFER_MS = 10 * 60 * 1000;
+const TV_RENEW_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 const SCREEN_TO_PATH = {
   waitlist: '/commander/displays/waitlist',
@@ -135,6 +137,9 @@ export function buildScreenUrl(screen, deviceId, venueId, tournamentId, extra = 
   if (slug === 'stream_overlay') {
     const ov = extra && typeof extra === 'object' ? extra : {};
     if (tournamentId || ov.tournament_id) params.set('tournamentId', String(tournamentId || ov.tournament_id));
+    if (ov.table_number !== undefined && ov.table_number !== null && String(ov.table_number).trim() !== '') {
+      params.set('table', String(ov.table_number).trim());
+    }
     if (venueId) params.set('venueId', String(venueId));
     if (ov.bg === 'chroma' || ov.bg === 'transparent') params.set('bg', ov.bg);
     if (ov.position === 'top' || ov.position === 'bottom') params.set('position', ov.position);
@@ -191,7 +196,7 @@ export function shouldNavigateToTargetScreen({
     }
     if (cur.pathname !== tgt.pathname) return true;
     if (cleanMode === 'stream_overlay') {
-      for (const key of ['tournamentId', 'bg', 'position']) {
+      for (const key of ['tournamentId', 'table', 'bg', 'position']) {
         if ((cur.params.get(key) || '') !== (tgt.params.get(key) || '')) return true;
       }
       const targetVenue = tgt.params.get('venue_id') || '';
@@ -238,6 +243,7 @@ export default function useDisplayHeartbeat({
   const lastSeenReloadNonceRef = useRef(undefined);
   const forceReloadRetryRef = useRef(null);
   const syncNowRef = useRef(null);
+  const lastRenewAttemptRef = useRef(0);
 
   const rawQueryDeviceId = router?.query?.device_id;
   const queryDeviceId = typeof rawQueryDeviceId === 'string' && rawQueryDeviceId.trim()
@@ -433,6 +439,18 @@ export default function useDisplayHeartbeat({
         }
         if (typeof onConfigRef.current === 'function') {
           onConfigRef.current(display);
+        }
+
+        // Opportunistic zero-downtime 180-day TV credential renewal (checked at most once per 6h).
+        if (!getStaffSession() && (useDirectDeviceFetch || getTvCredential(deviceId || null))) {
+          const nowMs = Date.now();
+          if (nowMs - lastRenewAttemptRef.current >= TV_RENEW_CHECK_INTERVAL_MS) {
+            lastRenewAttemptRef.current = nowMs;
+            renewStoredTvCredential({
+              deviceId,
+              venueId: resolvedVenue || display.venue_id || null,
+            }).catch(() => {});
+          }
         }
 
         // Check per-TV remote reload_requested_at / force_reload_nonce (single-shot via sessionStorage)

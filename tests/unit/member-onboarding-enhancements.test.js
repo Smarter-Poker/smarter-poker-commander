@@ -278,6 +278,19 @@ describe('1. Automatic Venue Social Page Provisioning', () => {
     expect(collided.action).toBe('created');
     expect(collided.socialPage.slug).toBe('club-jaqk-3710');
     expect(db.tables.poker_venues.find((v) => v.id === 3710).social_hub_page_url).toBe('/hub/social-pages/club-jaqk-3710');
+
+    // Reserved World Hub redirect slugs (club-jaqk / clubjaqk) are avoided even when social_pages is empty
+    const emptyDb = setupEnhancementsDb({
+      poker_venues: [
+        { id: 4001, name: 'Club JAQK', city: 'Louisville', state: 'KY', slug: null, social_hub_page_id: null, social_hub_page_url: null },
+      ],
+      social_pages: [],
+    });
+    const reserved = await ensureVenueSocialPage(emptyDb.client, { venueId: 4001, venueName: 'Club JAQK' });
+    expect(reserved.ok).toBe(true);
+    expect(reserved.action).toBe('created');
+    expect(reserved.socialPage.slug).toBe('club-jaqk-4001');
+    expect(emptyDb.tables.poker_venues.find((v) => v.id === 4001).social_hub_page_url).toBe('/hub/social-pages/club-jaqk-4001');
   });
 
   it('create-subscription.js provisions a social page automatically on new venue registration', async () => {

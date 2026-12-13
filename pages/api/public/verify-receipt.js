@@ -21,6 +21,11 @@ import { verifyReceiptVerificationToken } from '../../../src/lib/commander/recei
 import { publicAlias } from '../../../src/lib/commander/publicAlias';
 
 const MISSING_TABLE_CODES = new Set(['42P01', 'PGRST205']);
+const VOIDED_STATUSES = new Set(['void', 'voided', 'rejected', 'cancelled', 'expired', 'denied']);
+
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -65,7 +70,7 @@ async function lookupAuthoritativeRecord(supabase, { k, id, v }) {
     return {
       found: true,
       status: statusLower,
-      voided: statusLower === 'rejected',
+      voided: VOIDED_STATUSES.has(statusLower),
       amountCents: toCents(data.prize_amount),
       recipientMasked: data.player_name ? publicAlias(data.player_name) : null,
       receiptLabel: data.hand_rank ? `High Hand (${data.hand_rank})` : 'High Hand Payout',
@@ -86,7 +91,7 @@ async function lookupAuthoritativeRecord(supabase, { k, id, v }) {
     return {
       found: true,
       status: statusLower,
-      voided: statusLower === 'void',
+      voided: VOIDED_STATUSES.has(statusLower),
       amountCents: toCents(data.prize_value),
       recipientMasked: data.player_name ? publicAlias(data.player_name) : null,
       receiptLabel: data.prize_description || 'Promotion Award Payout',
@@ -105,8 +110,9 @@ async function lookupAuthoritativeRecord(supabase, { k, id, v }) {
     if (!data) return null;
 
     const typeLower = String(data.type || 'redeem').trim().toLowerCase();
-    let voided = typeLower === 'void';
+    let voided = VOIDED_STATUSES.has(typeLower);
     if (!voided) {
+      const safeId = String(id).replace(/[,()]/g, '');
       let voidQuery = supabase
         .from('commander_member_comp_log')
         .select('id, notes')
@@ -115,10 +121,12 @@ async function lookupAuthoritativeRecord(supabase, { k, id, v }) {
       if (data.member_id) {
         voidQuery = voidQuery.eq('member_id', data.member_id);
       }
-      const { data: voidRows, error: voidErr } = await voidQuery.limit(200);
+      const { data: voidRows, error: voidErr } = await voidQuery
+        .or(`notes.eq.VOID-REF:${safeId},notes.like.VOID-REF:${safeId} |%,notes.like.VOID-REF:${safeId} %`)
+        .limit(1);
       if (voidErr) throw voidErr;
-      const needle = `VOID-REF:${id}`;
-      if ((voidRows || []).some((row) => String(row.notes || '').includes(needle))) {
+      const exactVoidRe = new RegExp(`(?:^|[\\s|])VOID-REF:${escapeRegExp(String(id))}(?:$|[\\s|])`);
+      if ((voidRows || []).some((row) => exactVoidRe.test(String(row.notes || '')))) {
         voided = true;
       }
     }
@@ -163,7 +171,7 @@ async function lookupAuthoritativeRecord(supabase, { k, id, v }) {
       return {
         found: true,
         status: statusLower,
-        voided: statusLower === 'cancelled',
+        voided: VOIDED_STATUSES.has(statusLower),
         amountCents: toCents(promoRow.prize_value),
         recipientMasked: null,
         receiptLabel: promoRow.name || 'Promotional Drawing',
@@ -184,7 +192,7 @@ async function lookupAuthoritativeRecord(supabase, { k, id, v }) {
     return {
       found: true,
       status: statusLower,
-      voided: statusLower === 'void',
+      voided: VOIDED_STATUSES.has(statusLower),
       amountCents: toCents(awardRow.prize_value),
       recipientMasked: awardRow.player_name ? publicAlias(awardRow.player_name) : null,
       receiptLabel: awardRow.prize_description || 'Promotional Drawing Payout',

@@ -7,9 +7,10 @@ CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(
 GRANT USAGE ON SCHEMA public,auth TO anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION auth.uid() TO anon,authenticated,service_role;
 CREATE TABLE public.commander_player_preferences (
- id uuid PRIMARY KEY DEFAULT gen_random_uuid(), player_id uuid UNIQUE NOT NULL,
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(), player_id uuid NOT NULL,
  venue_id integer, notification_preferences jsonb DEFAULT '{}'::jsonb,
- preferred_games jsonb, notes text, updated_at timestamptz DEFAULT now()
+ preferred_games jsonb, notes text, updated_at timestamptz DEFAULT now(),
+ CONSTRAINT commander_player_preferences_player_id_venue_id_key UNIQUE(player_id,venue_id)
 );
 ALTER TABLE public.commander_player_preferences ENABLE ROW LEVEL SECURITY;
 CREATE POLICY captain_prefs_select ON public.commander_player_preferences FOR SELECT USING(player_id=(SELECT auth.uid()));

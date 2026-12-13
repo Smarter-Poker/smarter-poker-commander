@@ -21,6 +21,7 @@
  * caller can requeue instead of silently losing the cards.
  */
 
+import { qrSymbol } from './qrSymbol';
 import QRCode from 'qrcode';
 
 /* ── Escaping ─────────────────────────────────────────────────── */
@@ -48,11 +49,24 @@ function safeImageUrl(url) {
 }
 
 const RECEIPT_VERIFY_TOKEN_RE = /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+const DEFAULT_RECEIPT_PUBLIC_ORIGIN = 'https://commander.smarter.poker';
+
+function resolveClientReceiptOrigin() {
+  if (typeof window !== 'undefined' && window.location && /^https?:\/\//i.test(String(window.location.origin || ''))) {
+    return String(window.location.origin).replace(/\/+$/, '');
+  }
+  const envOrigin = String(
+    (typeof process !== 'undefined' && process.env && (process.env.COMMANDER_PUBLIC_ORIGIN || process.env.NEXT_PUBLIC_COMMANDER_ORIGIN)) || ''
+  ).trim().replace(/\/+$/, '');
+  if (/^https?:\/\/[^/\s]+$/i.test(envOrigin)) return envOrigin;
+  return DEFAULT_RECEIPT_PUBLIC_ORIGIN;
+}
 
 /**
  * Pure client-safe verification URL resolver for printed receipts and thermal
  * QR payloads. Accepts a pre-built safe verification URL or a signed `v1.*.*`
- * token and returns `/commander/verify-receipt?t=...` (or '' when absent/invalid).
+ * token and always returns an absolute `https://` URL (or '' when absent/invalid)
+ * so phone cameras can open scanned thermal/HTML QR codes directly.
  */
 export function resolveReceiptVerificationUrl(receipt) {
   if (!receipt || typeof receipt !== 'object') return '';
@@ -60,29 +74,49 @@ export function resolveReceiptVerificationUrl(receipt) {
     receipt.verification_url ?? receipt.verificationUrl ?? receipt.qr_verify_url ?? ''
   ).trim();
   if (directUrl) {
-    if (/^\/commander\/verify-receipt\?t=[A-Za-z0-9_.%-]+$/i.test(directUrl)) {
-      return directUrl;
-    }
     if (/^https?:\/\/[^/\s]+\/commander\/verify-receipt\?t=[A-Za-z0-9_.%-]+$/i.test(directUrl)) {
       return directUrl;
+    }
+    if (/^\/commander\/verify-receipt\?t=[A-Za-z0-9_.%-]+$/i.test(directUrl)) {
+      return `${resolveClientReceiptOrigin()}${directUrl}`;
     }
   }
   const token = String(receipt.verification_token ?? receipt.verificationToken ?? '').trim();
   if (token && RECEIPT_VERIFY_TOKEN_RE.test(token)) {
-    return `/commander/verify-receipt?t=${encodeURIComponent(token)}`;
+    return `${resolveClientReceiptOrigin()}/commander/verify-receipt?t=${encodeURIComponent(token)}`;
   }
   return '';
 }
 
-function receiptVerificationHtmlBlock(receipt) {
+function renderQrSvgFromModules(modules) {
+  const size = modules.size;
+  const quiet = 2;
+  const dim = size + quiet * 2;
+  const parts = [];
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      if (modules.get(x, y)) parts.push(`M${x + quiet},${y + quiet}h1v1h-1z`);
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${dim} ${dim}" shape-rendering="crispEdges" role="img" aria-label="Verification QR" style="width:28mm;height:28mm;display:inline-block;"><rect width="100%" height="100%" fill="#ffffff"/><path d="${parts.join('')}" fill="#000000"/></svg>`;
+}
+
+export function buildReceiptVerificationHtmlBlock(receipt) {
   const verifyUrl = resolveReceiptVerificationUrl(receipt);
   if (!verifyUrl) return '';
   const qrImg = safeImageUrl(receipt?.verification_qr_data_url ?? receipt?.verificationQrDataUrl ?? '');
+  const qrBlock = qrImg
+    ? `<div style="margin:2mm 0;"><img src="${qrImg}" alt="Verification QR" style="width:28mm;height:28mm;object-fit:contain;" /></div>`
+    : `<div data-receipt-qr-slot="${escapeHtml(verifyUrl)}" style="margin:2mm 0;"></div>`;
   return `<div class="verify-block" data-receipt-verification-url="${escapeHtml(verifyUrl)}" style="margin-top:3mm;padding-top:2mm;border-top:1px dashed #000;text-align:center;">
   <div style="font-size:10px;font-weight:bold;letter-spacing:0.5px;">TAMPER-EVIDENT VERIFICATION</div>
-  ${qrImg ? `<div style="margin:2mm 0;"><img src="${qrImg}" alt="Verification QR" style="width:28mm;height:28mm;object-fit:contain;" /></div>` : ''}
+  ${qrBlock}
   <div style="font-size:9px;word-break:break-all;margin-top:1mm;">${escapeHtml(verifyUrl)}</div>
 </div>`;
+}
+
+function receiptVerificationHtmlBlock(receipt) {
+  return buildReceiptVerificationHtmlBlock(receipt);
 }
 
 /* ── Formatting ───────────────────────────────────────────────── */
@@ -207,60 +241,267 @@ export function buildSeatChangeCardsHtml(receipts, options = {}) {
   return htmlDoc(options.title || 'Seat Change Cards', SEAT_CHANGE_CSS, body);
 }
 
-/* ── Tournament Buy-In Receipt ────────────────────────────────── */
+/* ── Tournament Buy-In Receipt (3 Standard Casino Templates) ──── */
 
-const BUYIN_CSS = `
-@page { margin: 0; size: 80mm auto; }
+export const TOURNAMENT_RECEIPT_TEMPLATES = Object.freeze([
+  Object.freeze({
+    id: 'classic-casino',
+    name: 'Classic Casino (Boxed)',
+    shortName: 'Classic Boxed',
+    badge: 'Potawatomi / Wynn Style',
+    description: 'Formal casino serif layout with itemized buy-in breakdown, side-by-side boxed Table & Seat cards, centered entry number, and management footer.',
+    highlights: ['Boxed Table & Seat Cards', 'Right-Aligned Buy-In Ledger', 'Centered Entry Sequence #'],
+  }),
+  Object.freeze({
+    id: 'championship-mspt',
+    name: 'Championship MSPT',
+    shortName: 'Championship MSPT',
+    badge: 'FireKeepers / WSOP Style',
+    description: 'Major-series editorial layout with double-rule header, Flight/Day line, Entry #, Buy-In Method, Alternate callout, Media Likeness Release, and Floor Initials line.',
+    highlights: ['Entry # & Buy-In Method', 'Alternate Queue Band', 'Media Release & Initials Line'],
+  }),
+  Object.freeze({
+    id: 'modern-high-contrast',
+    name: 'Modern High-Contrast Pro',
+    shortName: 'Modern Pro',
+    badge: 'Smarter.Poker Casino Pro',
+    description: 'High-contrast sans-serif floor layout with heavy-framed header banner, Starting Stack pill, oversized Table & Seat split tiles, and inline Verification QR.',
+    highlights: ['Oversized Split Table/Seat Tiles', 'Starting Stack Pill', 'Inline Verification QR'],
+  }),
+]);
+
+const VALID_TEMPLATE_IDS = new Set(['classic-casino', 'championship-mspt', 'modern-high-contrast']);
+const RECEIPT_TEMPLATE_KEY = 'commander_tournament_receipt_template';
+const POS_SETTINGS_KEY = 'commander_pos_print_settings';
+
+function readStoredTournamentTemplate() {
+  if (typeof window === 'undefined' || !window.localStorage) return 'classic-casino';
+  try {
+    const val = String(window.localStorage.getItem(RECEIPT_TEMPLATE_KEY) || '').trim();
+    return VALID_TEMPLATE_IDS.has(val) ? val : 'classic-casino';
+  } catch {
+    return 'classic-casino';
+  }
+}
+
+function readStoredPosSettings() {
+  const defaults = {
+    paperWidth: '80mm',
+    density: 'normal',
+    receiptLang: 'auto',
+    dualCopyTournament: false,
+    dualCopyCashier: false,
+    cashDrawerKickCashier: false,
+  };
+  if (typeof window === 'undefined' || !window.localStorage) return defaults;
+  try {
+    const raw = window.localStorage.getItem(POS_SETTINGS_KEY);
+    if (!raw) return defaults;
+    const p = JSON.parse(raw);
+    return {
+      paperWidth: p?.paperWidth === '58mm' ? '58mm' : '80mm',
+      density: p?.density === 'dark' || p?.density === 'extra-dark' ? p.density : 'normal',
+      receiptLang: p?.receiptLang === 'es' || p?.receiptLang === 'en' ? p.receiptLang : 'auto',
+      dualCopyTournament: Boolean(p?.dualCopyTournament),
+      dualCopyCashier: Boolean(p?.dualCopyCashier),
+      cashDrawerKickCashier: Boolean(p?.cashDrawerKickCashier),
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function resolveTemplateId(explicitId) {
+  if (explicitId && VALID_TEMPLATE_IDS.has(explicitId)) return explicitId;
+  return readStoredTournamentTemplate();
+}
+
+function resolveReceiptLang(explicitLang) {
+  if (explicitLang === 'es' || explicitLang === 'en') return explicitLang;
+  const pref = readStoredPosSettings().receiptLang;
+  if (pref === 'es' || pref === 'en') return pref;
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      if (String(window.localStorage.getItem('commander_staff_lang') || '').toLowerCase() === 'es') {
+        return 'es';
+      }
+    } catch { /* ignore */ }
+  }
+  return 'en';
+}
+
+export function getReceiptLabels(langArg) {
+  const lang = resolveReceiptLang(langArg);
+  if (lang === 'es') {
+    return {
+      lang: 'es',
+      receiptTitle: 'RECIBO DE INSCRIPCIÓN',
+      tournamentDate: 'Fecha Del Torneo',
+      name: 'Nombre',
+      memberId: 'ID De Socio',
+      entryNumber: 'Número De Entrada',
+      startingStack: 'Fichas Iniciales',
+      buyIn: 'Inscripción',
+      entryFee: 'Cuota De Entrada',
+      houseFee: 'Cuota De Casa',
+      dealerAddOn: 'Bono Al Crupier',
+      totalBuyInAmount: 'Monto Total De Inscripción',
+      buyInAmount: 'Monto De Inscripción',
+      buyInMethod: 'Método De Pago',
+      table: 'Mesa',
+      seat: 'Asiento',
+      alternate: 'Lista De Espera',
+      receivedBy: 'Recibido Por',
+      ticketNum: 'Boleto #',
+      reprintBanner: '*** REIMPRESIÓN ***',
+      initialsLine: 'Iniciales / Firma De Piso',
+      mediaReleaseFor: (venue) =>
+        `El jugador autoriza a ${venue || 'esta sala'} y a sus socios el uso de fotos o video con su imagen sin compensación.`,
+      disclaimer:
+        'La administración se reserva el derecho de modificar, suspender o cancelar esta promoción a su entera discreción y sin previo aviso.',
+      copies: {
+        'CUSTOMER COPY': 'COPIA DEL CLIENTE',
+        'HOUSE COPY': 'COPIA DE LA CASA',
+        'DEALER COPY': 'COPIA DEL CRUPIER',
+        'CAGE COPY': 'COPIA DE CAJA',
+        'RE-ENTRY COPY': 'COPIA DE REINGRESO',
+      },
+    };
+  }
+  return {
+    lang: 'en',
+    receiptTitle: 'TOURNAMENT BUY-IN RECEIPT',
+    tournamentDate: 'Tournament Date',
+    name: 'Name',
+    memberId: 'Member ID',
+    entryNumber: 'Entry Number',
+    startingStack: 'Starting Stack',
+    buyIn: 'Buy In',
+    entryFee: 'Entry Fee',
+    houseFee: 'House Fee',
+    dealerAddOn: 'Dealer Add On',
+    totalBuyInAmount: 'Total Buy In Amount',
+    buyInAmount: 'Buy In Amount',
+    buyInMethod: 'Buy In Method',
+    table: 'Table',
+    seat: 'Seat',
+    alternate: 'Alternate',
+    receivedBy: 'Received By',
+    ticketNum: 'Ticket #',
+    reprintBanner: '*** REPRINT ***',
+    initialsLine: 'Floor / Player Initials',
+    mediaReleaseFor: (venue) =>
+      `Player consents and acknowledges to allow ${venue || 'this venue'} and its partners the right to use all photos or video that may contain player's image or likeness with no compensation.`,
+    disclaimer:
+      'Management reserves the right to modify, suspend, or cancel this promotion at its sole discretion and without prior notice.',
+    copies: {
+      'CUSTOMER COPY': 'CUSTOMER COPY',
+      'HOUSE COPY': 'HOUSE COPY',
+      'DEALER COPY': 'DEALER COPY',
+      'CAGE COPY': 'CAGE COPY',
+      'RE-ENTRY COPY': 'RE-ENTRY COPY',
+    },
+  };
+}
+
+function buildBuyinCss(paperWidth = '80mm') {
+  const isNarrow = paperWidth === '58mm';
+  const pageMm = isNarrow ? '58mm' : '80mm';
+  const bodyMm = isNarrow ? '52mm' : '72mm';
+  const padCss = isNarrow ? '3.5mm 2.5mm' : '5mm 4mm';
+  return `
+@page { margin: 0; size: ${pageMm} auto; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
-body { font-family: 'Times New Roman', Georgia, serif; margin: 0; padding: 0; color: #000; -webkit-print-color-adjust: exact; }
-.receipt { width: 72mm; padding: 5mm 4mm; margin: 0 auto; page-break-after: always; }
+body { font-family: 'Times New Roman', Georgia, serif; margin: 0; padding: 0; background: #fff; color: #000; -webkit-print-color-adjust: exact; }
+.receipt { width: ${bodyMm}; padding: ${padCss}; margin: 0 auto; background: #fff; color: #000; page-break-after: always; }
 .receipt:last-child { page-break-after: avoid; }
+.receipt-pro { font-family: Arial, Helvetica, sans-serif; }
 .center { text-align: center; }
-.venue-name { font-size: 28px; font-weight: bold; text-transform: uppercase; letter-spacing: 1.5px; margin-bottom: 1mm; line-height: 1.2; }
-.venue-sub { font-size: 15px; letter-spacing: 3px; text-transform: uppercase; color: #333; }
-.receipt-title { font-size: 20px; font-weight: bold; margin: 3mm 0 1mm; text-transform: uppercase; }
-.event-name { font-size: 17px; margin: 1mm 0; }
-.event-date { font-size: 17px; margin: 2mm 0; }
+.reprint-banner { text-align: center; font-family: Arial, Helvetica, sans-serif; font-size: ${isNarrow ? '12px' : '14px'}; font-weight: 900; letter-spacing: 2px; border: 2.5px double #000; background: #F3F4F6; color: #000; padding: 1.5mm 2mm; margin-bottom: 3mm; text-transform: uppercase; }
+.logo-wrap { text-align: center; margin-bottom: 2.5mm; }
+.logo-wrap img { max-width: ${isNarrow ? '28mm' : '38mm'}; max-height: ${isNarrow ? '14mm' : '18mm'}; object-fit: contain; }
+.venue-name { font-size: ${isNarrow ? '20px' : '26px'}; font-weight: bold; text-transform: uppercase; letter-spacing: 1.5px; margin-bottom: 0.8mm; line-height: 1.15; }
+.venue-sub { font-size: ${isNarrow ? '11px' : '13px'}; letter-spacing: 2.5px; text-transform: uppercase; color: #333; margin-bottom: 1.5mm; }
+.receipt-title { font-size: ${isNarrow ? '15px' : '19px'}; font-weight: bold; margin: 2.5mm 0 1mm; text-transform: uppercase; letter-spacing: 0.6px; }
+.pro-title-bar { text-align: center; font-size: ${isNarrow ? '13px' : '16px'}; font-weight: 900; letter-spacing: 1.2px; text-transform: uppercase; border-top: 3.5px solid #000; border-bottom: 3.5px solid #000; background: #F3F4F6; color: #000; padding: 2mm 1.5mm; margin: 2.5mm 0 2mm; }
+.event-name { font-size: ${isNarrow ? '14px' : '17px'}; font-weight: bold; margin: 1mm 0; line-height: 1.25; }
+.event-flight { font-size: ${isNarrow ? '12px' : '15px'}; margin: 0.8mm 0 2mm; }
+.stack-pill { display: inline-block; border: 2px solid #000; background: #F3F4F6; font-size: ${isNarrow ? '11px' : '13px'}; font-weight: 900; letter-spacing: 0.8px; padding: 1mm 3mm; margin: 1.5mm auto 2.5mm; text-transform: uppercase; }
+.event-date { font-size: ${isNarrow ? '13px' : '16px'}; margin: 1.8mm 0; }
 .event-date-label { font-weight: bold; }
-.player-name { font-size: 17px; font-weight: bold; margin: 2mm 0 0; }
+.player-name { font-size: ${isNarrow ? '14px' : '17px'}; font-weight: bold; margin: 2mm 0 0; }
+.player-name-pro { font-size: ${isNarrow ? '17px' : '21px'}; font-weight: 900; text-transform: uppercase; text-align: center; line-height: 1.15; margin: 2mm 0 1mm; }
 .player-name-label { font-weight: bold; }
-.player-id { font-size: 16px; margin: 0 0 2mm; padding-left: 2mm; }
-.fin-row { display: flex; justify-content: flex-end; align-items: baseline; font-size: 16px; line-height: 1.8; }
-.fin-label { font-weight: bold; text-align: right; margin-right: 2mm; }
-.fin-value { min-width: 24mm; text-align: right; font-weight: bold; }
-.fin-total-row { display: flex; justify-content: flex-end; align-items: baseline; font-size: 18px; line-height: 2; font-weight: bold; }
-.fin-total-label { font-weight: bold; text-align: right; margin-right: 2mm; }
-.fin-total-value { min-width: 24mm; text-align: right; font-weight: bold; }
+.player-id { font-size: ${isNarrow ? '13px' : '15px'}; margin: 0.5mm 0 1.5mm; padding-left: 3mm; }
+.meta-line { font-size: ${isNarrow ? '13px' : '15px'}; margin: 1mm 0; }
+.meta-label { font-weight: bold; }
+.fin-row { display: flex; justify-content: flex-end; align-items: baseline; font-size: ${isNarrow ? '13px' : '16px'}; line-height: 1.75; }
+.fin-label { font-weight: bold; text-align: right; margin-right: 2.5mm; }
+.fin-value { min-width: ${isNarrow ? '19mm' : '24mm'}; text-align: right; font-weight: bold; }
+.fin-total-row { display: flex; justify-content: flex-end; align-items: baseline; font-size: ${isNarrow ? '15px' : '18px'}; line-height: 1.95; font-weight: bold; }
+.fin-total-label { font-weight: bold; text-align: right; margin-right: 2.5mm; }
+.fin-total-value { min-width: ${isNarrow ? '19mm' : '24mm'}; text-align: right; font-weight: bold; }
+.pro-ledger-row { display: flex; justify-content: space-between; align-items: baseline; font-size: ${isNarrow ? '12px' : '14px'}; line-height: 1.7; }
+.pro-ledger-val { font-weight: bold; }
+.pro-total-bar { display: flex; justify-content: space-between; align-items: baseline; font-size: ${isNarrow ? '15px' : '18px'}; font-weight: 900; border-top: 2.5px solid #000; border-bottom: 2.5px solid #000; background: #F3F4F6; padding: 1.8mm 2mm; margin: 2mm 0; }
 .divider { border-top: 1px solid #000; margin: 2.5mm 0; }
-.seat-grid { display: flex; justify-content: center; gap: 8mm; margin: 3mm 0; }
+.double-divider { border-top: 3px double #000; margin: 2.5mm 0; }
+.seat-grid { display: flex; justify-content: center; gap: ${isNarrow ? '4mm' : '8mm'}; margin: 3.5mm 0; }
 .seat-box { text-align: center; }
-.seat-box-label { font-size: 17px; font-weight: bold; margin-bottom: 1mm; }
-.seat-box-value { border: 2.5px solid #000; font-size: 42px; font-weight: bold; min-width: 24mm; min-height: 18mm; display: flex; align-items: center; justify-content: center; padding: 2mm 5mm; }
-.received { font-size: 16px; margin: 2mm 0; }
+.seat-box-label { font-size: ${isNarrow ? '14px' : '17px'}; font-weight: bold; margin-bottom: 1mm; }
+.seat-box-value { border: 2.5px solid #000; font-size: ${isNarrow ? '32px' : '42px'}; font-weight: bold; min-width: ${isNarrow ? '19mm' : '25mm'}; min-height: ${isNarrow ? '14mm' : '18mm'}; display: flex; align-items: center; justify-content: center; padding: 1.5mm 4mm; line-height: 1.05; }
+.pro-seat-tile { border: 3px solid #000; min-width: ${isNarrow ? '20mm' : '27mm'}; text-align: center; }
+.pro-seat-head { background: #E5E7EB; border-bottom: 2px solid #000; font-size: ${isNarrow ? '11px' : '13px'}; font-weight: 900; letter-spacing: 2px; text-transform: uppercase; padding: 1.2mm 2mm; }
+.pro-seat-val { font-size: ${isNarrow ? '32px' : '42px'}; font-weight: 900; padding: 2mm 3mm; line-height: 1.05; }
+.alt-band { display: flex; justify-content: space-between; align-items: baseline; font-size: ${isNarrow ? '20px' : '26px'}; font-weight: bold; padding: 3mm 4mm; margin: 4mm 0; border-top: 1.5px solid #000; border-bottom: 1.5px solid #000; }
+.alt-band-pro { text-align: center; border: 3px solid #000; background: #F3F4F6; font-size: ${isNarrow ? '18px' : '24px'}; font-weight: 900; letter-spacing: 1.5px; text-transform: uppercase; padding: 2.5mm 3mm; margin: 3mm 0; }
+.received { font-size: ${isNarrow ? '13px' : '15px'}; margin: 1.5mm 0; }
 .received-label { font-weight: bold; }
-.receipt-num { font-size: 22px; font-weight: bold; margin: 2mm 0; }
-.legal { font-size: 11px; color: #333; line-height: 1.3; margin: 2mm 2mm; text-align: center; }
-.copy-label { font-size: 15px; font-weight: bold; letter-spacing: 2px; text-transform: uppercase; margin-top: 2mm; }
+.receipt-num { font-size: ${isNarrow ? '18px' : '22px'}; font-weight: bold; margin: 2mm 0; }
+.media-release { font-size: ${isNarrow ? '10px' : '11px'}; color: #222; line-height: 1.35; margin: 2mm 1mm; text-align: center; }
+.legal { font-size: ${isNarrow ? '10px' : '11px'}; color: #222; line-height: 1.35; margin: 2mm 1mm; text-align: center; }
+.initials-wrap { margin: 4mm 1mm 2mm; }
+.initials-line { border-bottom: 1.5px solid #000; height: 7mm; }
+.initials-caption { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; margin-top: 1mm; text-align: center; color: #333; }
+.copy-label { font-size: ${isNarrow ? '12px' : '14px'}; font-weight: bold; letter-spacing: 2px; text-transform: uppercase; margin-top: 2.5mm; }
 `.trim();
+}
 
 const COPY_LABEL_MAP = {
   'PLAYER COPY': 'CUSTOMER COPY',
   'DEALER COPY': 'DEALER COPY',
-  'CASHIER COPY': 'CAGE COPY'
+  'CASHIER COPY': 'CAGE COPY',
+  'HOUSE COPY': 'HOUSE COPY',
+  'RE-ENTRY COPY': 'RE-ENTRY COPY',
 };
 
-function resolveCopyLabel(copyLabel) {
-  const raw = String(copyLabel || 'CUSTOMER COPY');
-  return COPY_LABEL_MAP[raw] || raw;
+function resolveCopyLabel(copyLabel, labels) {
+  const raw = String(copyLabel || 'CUSTOMER COPY').toUpperCase();
+  const canonical = COPY_LABEL_MAP[raw] || raw;
+  if (labels?.copies && labels.copies[canonical]) {
+    return labels.copies[canonical];
+  }
+  return canonical;
 }
 
-function buyinReceiptFragment(receipt, copyLabel) {
+function normalizeBuyinFields(receipt, copyLabel, options = {}) {
   const r = receipt || {};
+  const templateId = resolveTemplateId(options.templateId || r.templateId || r.template_id);
+  const pos = readStoredPosSettings();
+  const paperWidth = options.paperWidth || r.paperWidth || r.paper_width || pos.paperWidth || '80mm';
+  const density = options.density || r.density || pos.density || 'normal';
+  const labels = getReceiptLabels(options.lang || r.lang);
+
   const buyinAmount = Number(r.buyinAmount ?? r.buyin_amount ?? 0) || 0;
-  const buyinFee = Number(r.buyinFee ?? r.buyin_fee ?? 0) || 0;
-  const total = buyinAmount + buyinFee;
+  const buyinFee = Number(r.buyinFee ?? r.buyin_fee ?? r.houseFee ?? r.house_fee ?? 0) || 0;
+  const dealerAddon = Number(r.dealerAddon ?? r.dealer_addon ?? r.staffBonus ?? r.staff_bonus ?? 0) || 0;
+  const explicitTotal = Number(r.totalAmount ?? r.total_amount);
+  const total = Number.isFinite(explicitTotal) && explicitTotal > 0
+    ? explicitTotal
+    : (buyinAmount + buyinFee + dealerAddon);
 
   const scheduledStart = r.scheduledStart ?? r.scheduled_start ?? null;
+  const locale = labels.lang === 'es' ? 'es-ES' : 'en-US';
   const tournDate = scheduledStart
     ? new Date(scheduledStart).toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' })
     : '';
@@ -270,63 +511,233 @@ function buyinReceiptFragment(receipt, copyLabel) {
 
   const now = r.timestamp ? new Date(r.timestamp) : new Date();
   const stamp = Number.isNaN(now.getTime()) ? new Date() : now;
-  const receivedDate = stamp.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+  const receivedDate = stamp.toLocaleDateString(locale, { month: 'long', day: 'numeric', year: 'numeric' });
   const receivedTime = stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase();
 
-  const venueName = r.venueName ?? r.venue_name ?? '';
+  const venueName = String(r.venueName ?? r.venue_name ?? '').trim() || 'POKER ROOM';
+  const venueLogoUrl = safeImageUrl(r.venueLogoUrl ?? r.venue_logo_url ?? '');
   const venueCity = r.venueCity ?? r.venue_city ?? '';
   const venueState = r.venueState ?? r.venue_state ?? '';
-  const location = [venueCity, venueState].filter(Boolean).join(', ');
-  const playerName = r.playerName ?? r.player_name ?? '';
-  const playerId = r.playerId ?? r.player_id ?? '';
-  const tournamentName = r.tournamentName ?? r.tournament_name ?? '';
-  const staffName = r.staffName ?? r.staff_name ?? '';
+  const venueSubtitle = String(r.venueSubtitle ?? r.venue_subtitle ?? [venueCity, venueState].filter(Boolean).join(', ')).trim();
+
+  const playerName = String(r.playerName ?? r.player_name ?? '').trim();
+  const rawPlayerId = r.memberNumber ?? r.member_number ?? r.playerId ?? r.player_id ?? '';
+  const playerId = rawPlayerId ? String(rawPlayerId).slice(-10) : '';
+  const tournamentName = String(r.tournamentName ?? r.tournament_name ?? 'Tournament').trim();
+  const flightName = String(r.flightName ?? r.flight_name ?? r.flight_label ?? '').trim();
+  const startingChips = Number(r.startingChips ?? r.starting_chips ?? 0) || 0;
+  const staffName = String(r.staffName ?? r.staff_name ?? r.receivedBy ?? r.received_by ?? '').trim();
   const tableNumber = r.tableNumber ?? r.table_number ?? '';
   const seatNumber = r.seatNumber ?? r.seat_number ?? '';
-  const receiptNum = r.receiptNum ?? r.receipt_num ?? '';
-  const displayCopy = resolveCopyLabel(copyLabel ?? r.copyLabel);
+  const isAlternate = Boolean(r.isAlternate ?? r.is_alternate ?? (!tableNumber && !seatNumber && (r.alternateNumber || r.alternate_number)));
+  const alternateNumber = String(r.alternateNumber ?? r.alternate_number ?? '').trim();
+  const entryNumber = String(r.entryNumber ?? r.entry_number ?? '').trim();
+  const receiptNum = String(r.receiptNum ?? r.receipt_num ?? entryNumber ?? '').trim();
+  const buyinMethod = String(r.buyinMethod ?? r.buyin_method ?? r.paymentMethod ?? r.payment_method ?? '').trim().toUpperCase();
+  const displayCopy = resolveCopyLabel(copyLabel ?? r.copyLabel ?? r.copy_label, labels);
+  const isReprint = Boolean(options.isReprint ?? r.isReprint ?? r.is_reprint);
+  const mediaRelease = String(r.mediaRelease ?? r.media_release ?? labels.mediaReleaseFor(venueName)).trim();
+  const disclaimer = String(r.disclaimer ?? labels.disclaimer).trim();
 
-  return `<div class="receipt">
+  return {
+    r,
+    templateId,
+    paperWidth,
+    density,
+    labels,
+    buyinAmount,
+    buyinFee,
+    dealerAddon,
+    total,
+    scheduledStart,
+    tournDate,
+    tournTime,
+    receivedDate,
+    receivedTime,
+    venueName,
+    venueLogoUrl,
+    venueSubtitle,
+    playerName,
+    playerId,
+    tournamentName,
+    flightName,
+    startingChips,
+    staffName,
+    tableNumber,
+    seatNumber,
+    isAlternate,
+    alternateNumber,
+    entryNumber,
+    receiptNum,
+    buyinMethod,
+    displayCopy,
+    isReprint,
+    mediaRelease,
+    disclaimer,
+  };
+}
 
-<div class="center venue-name">${escapeHtml(venueName || 'POKER ROOM')}</div>
-${location ? `<div class="center venue-sub">${escapeHtml(location)}</div>` : ''}
+function buyinReceiptFragment(receipt, copyLabel, options = {}) {
+  const f = normalizeBuyinFields(receipt, copyLabel, options);
+  const L = f.labels;
+  const verifyHtml = receiptVerificationHtmlBlock(f.r);
+  const reprintHtml = f.isReprint ? `<div class="reprint-banner">${escapeHtml(L.reprintBanner)}</div>` : '';
+  const logoHtml = f.venueLogoUrl
+    ? `<div class="logo-wrap"><img src="${f.venueLogoUrl}" alt="${escapeHtml(f.venueName)}" /></div>`
+    : '';
 
-<div class="center receipt-title">TOURNAMENT BUY-IN RECEIPT</div>
+  if (f.templateId === 'championship-mspt') {
+    const seatOrAltHtml = f.isAlternate
+      ? `<div class="alt-band"><span>${escapeHtml(L.alternate)}</span><span>${escapeHtml(f.alternateNumber || '--')}</span></div>`
+      : `<div class="seat-grid">
+          <div class="seat-box">
+            <div class="seat-box-label">${escapeHtml(L.table)}</div>
+            <div class="seat-box-value">${escapeHtml(f.tableNumber || '--')}</div>
+          </div>
+          <div class="seat-box">
+            <div class="seat-box-label">${escapeHtml(L.seat)}</div>
+            <div class="seat-box-value">${escapeHtml(f.seatNumber || '--')}</div>
+          </div>
+        </div>`;
 
-<div class="event-name">${escapeHtml(tournamentName)}</div>
+    return `<div class="receipt receipt-mspt" data-receipt-template="championship-mspt">
+${reprintHtml}
+${logoHtml}
+<div class="center venue-name">${escapeHtml(f.venueName)}</div>
+${f.venueSubtitle ? `<div class="center venue-sub">${escapeHtml(f.venueSubtitle)}</div>` : ''}
+<div class="double-divider"></div>
+<div class="center receipt-title">${escapeHtml(L.receiptTitle)}</div>
+<div class="center event-name">${escapeHtml(f.tournamentName)}</div>
+${f.flightName ? `<div class="center event-flight">${escapeHtml(f.flightName)}</div>` : ''}
 
-${scheduledStart ? `<div class="event-date"><span class="event-date-label">Tournament Date:</span>  ${escapeHtml(tournDate)}    ${escapeHtml(tournTime)}</div>` : ''}
-
-<div class="player-name"><span class="player-name-label">Name:</span>  ${escapeHtml(String(playerName).toUpperCase())}</div>
-${playerId ? `<div class="player-id">${escapeHtml(String(playerId).slice(-7))}</div>` : ''}
+<div class="player-name"><span class="player-name-label">${escapeHtml(L.name)}:</span>  ${escapeHtml(f.playerName.toUpperCase())}</div>
+${f.playerId ? `<div class="player-id">${escapeHtml(f.playerId)}</div>` : ''}
+${(f.entryNumber || f.receiptNum) ? `<div class="meta-line"><span class="meta-label">${escapeHtml(L.entryNumber)}:</span>  ${escapeHtml(f.entryNumber || f.receiptNum)}</div>` : ''}
+${f.scheduledStart ? `<div class="event-date"><span class="event-date-label">${escapeHtml(L.tournamentDate)}:</span>  ${escapeHtml(f.tournDate)}${f.tournTime ? `  ${escapeHtml(f.tournTime)}` : ''}</div>` : ''}
 
 <div class="divider"></div>
-${buyinAmount > 0 ? `<div class="fin-row"><span class="fin-label">Buy In:</span><span class="fin-value">${escapeHtml(fmtMoney(buyinAmount))}</span></div>` : ''}
-${buyinFee > 0 ? `<div class="fin-row"><span class="fin-label">Entry Fee:</span><span class="fin-value">${escapeHtml(fmtMoney(buyinFee))}</span></div>` : ''}
-${total > 0 ? `<div class="fin-total-row"><span class="fin-total-label">Total Buy In Amount:</span><span class="fin-total-value">${escapeHtml(fmtMoney(total))}</span></div>` : ''}
+${f.buyinAmount > 0 ? `<div class="fin-row"><span class="fin-label">${escapeHtml(L.buyIn)}:</span><span class="fin-value">${escapeHtml(fmtMoney(f.buyinAmount))}</span></div>` : ''}
+${f.dealerAddon > 0 ? `<div class="fin-row"><span class="fin-label">${escapeHtml(L.dealerAddOn)}:</span><span class="fin-value">${escapeHtml(fmtMoney(f.dealerAddon))}</span></div>` : ''}
+${f.buyinFee > 0 ? `<div class="fin-row"><span class="fin-label">${escapeHtml(L.houseFee)}:</span><span class="fin-value">${escapeHtml(fmtMoney(f.buyinFee))}</span></div>` : ''}
+${f.total > 0 ? `<div class="fin-total-row"><span class="fin-total-label">${escapeHtml(L.buyInAmount)}:</span><span class="fin-total-value">${escapeHtml(fmtMoney(f.total))}</span></div>` : ''}
+${f.buyinMethod ? `<div class="fin-row"><span class="fin-label">${escapeHtml(L.buyInMethod)}:</span><span class="fin-value">${escapeHtml(f.buyinMethod)}</span></div>` : ''}
+
+${seatOrAltHtml}
 
 <div class="divider"></div>
-<div class="seat-grid">
-  <div class="seat-box">
-    <div class="seat-box-label">Table</div>
-    <div class="seat-box-value">${escapeHtml(tableNumber || '--')}</div>
-  </div>
-  <div class="seat-box">
-    <div class="seat-box-label">Seat</div>
-    <div class="seat-box-value">${escapeHtml(seatNumber || '--')}</div>
-  </div>
+<div class="received"><span class="received-label">${escapeHtml(L.receivedBy)}:</span>  ${escapeHtml(f.staffName || '--')}</div>
+<div class="received">${escapeHtml(f.receivedDate)}   ${escapeHtml(f.receivedTime)}</div>
+
+<div class="divider"></div>
+<div class="media-release">${escapeHtml(f.mediaRelease)}</div>
+<div class="legal">${escapeHtml(f.disclaimer)}</div>
+${verifyHtml}
+<div class="initials-wrap">
+  <div class="initials-line"></div>
+  <div class="initials-caption">${escapeHtml(L.initialsLine)}</div>
 </div>
+<div class="center copy-label">${escapeHtml(f.displayCopy)}</div>
+</div>`;
+  }
 
-<div class="received"><span class="received-label">Received By:</span>  ${escapeHtml(staffName)}</div>
-<div class="received">${escapeHtml(receivedDate)}   ${escapeHtml(receivedTime)}</div>
+  if (f.templateId === 'modern-high-contrast') {
+    const seatOrAltHtml = f.isAlternate
+      ? `<div class="alt-band-pro">${escapeHtml(L.alternate)} #${escapeHtml(f.alternateNumber || '--')}</div>`
+      : `<div class="seat-grid">
+          <div class="pro-seat-tile">
+            <div class="pro-seat-head">${escapeHtml(L.table)}</div>
+            <div class="pro-seat-val">${escapeHtml(f.tableNumber || '--')}</div>
+          </div>
+          <div class="pro-seat-tile">
+            <div class="pro-seat-head">${escapeHtml(L.seat)}</div>
+            <div class="pro-seat-val">${escapeHtml(f.seatNumber || '--')}</div>
+          </div>
+        </div>`;
+
+    return `<div class="receipt receipt-pro" data-receipt-template="modern-high-contrast">
+${reprintHtml}
+${logoHtml}
+<div class="center venue-name">${escapeHtml(f.venueName)}</div>
+${f.venueSubtitle ? `<div class="center venue-sub">${escapeHtml(f.venueSubtitle)}</div>` : ''}
+<div class="pro-title-bar">${escapeHtml(L.receiptTitle)}</div>
+<div class="center event-name">${escapeHtml(f.tournamentName)}</div>
+${f.flightName ? `<div class="center event-flight">${escapeHtml(f.flightName)}</div>` : ''}
+${f.startingChips > 0 ? `<div class="center"><span class="stack-pill">${escapeHtml(L.startingStack)}: ${escapeHtml(fmtNumber(f.startingChips))}</span></div>` : ''}
+
+${seatOrAltHtml}
+
+<div class="player-name-pro">${escapeHtml(f.playerName.toUpperCase())}</div>
+<div class="center meta-line">${[
+      f.playerId ? `${L.memberId}: ${f.playerId}` : '',
+      (f.entryNumber || f.receiptNum) ? `${L.ticketNum} ${f.entryNumber || f.receiptNum}` : '',
+    ].filter(Boolean).map(escapeHtml).join('  |  ')}</div>
+${f.scheduledStart ? `<div class="center meta-line">${escapeHtml(L.tournamentDate)}: ${escapeHtml(f.tournDate)} ${escapeHtml(f.tournTime)}</div>` : ''}
 
 <div class="divider"></div>
-<div class="center receipt-num">${escapeHtml(receiptNum)}</div>
+${f.buyinAmount > 0 ? `<div class="pro-ledger-row"><span>${escapeHtml(L.buyIn)}</span><span class="pro-ledger-val">${escapeHtml(fmtMoney(f.buyinAmount))}</span></div>` : ''}
+${f.buyinFee > 0 ? `<div class="pro-ledger-row"><span>${escapeHtml(L.entryFee)}</span><span class="pro-ledger-val">${escapeHtml(fmtMoney(f.buyinFee))}</span></div>` : ''}
+${f.dealerAddon > 0 ? `<div class="pro-ledger-row"><span>${escapeHtml(L.dealerAddOn)}</span><span class="pro-ledger-val">${escapeHtml(fmtMoney(f.dealerAddon))}</span></div>` : ''}
+${f.buyinMethod ? `<div class="pro-ledger-row"><span>${escapeHtml(L.buyInMethod)}</span><span class="pro-ledger-val">${escapeHtml(f.buyinMethod)}</span></div>` : ''}
+${f.total > 0 ? `<div class="pro-total-bar"><span>${escapeHtml(L.totalBuyInAmount)}</span><span>${escapeHtml(fmtMoney(f.total))}</span></div>` : ''}
 
-<div class="legal">Management Reserves The Right To Modify, Suspend, Or Cancel This Promotion At Its Sole Discretion And Without Prior Notice.</div>
+<div class="received"><span class="received-label">${escapeHtml(L.receivedBy)}:</span>  ${escapeHtml(f.staffName || '--')}</div>
+<div class="received">${escapeHtml(f.receivedDate)}   ${escapeHtml(f.receivedTime)}</div>
+${verifyHtml}
+<div class="divider"></div>
+<div class="legal">${escapeHtml(f.disclaimer)}</div>
+<div class="center copy-label">${escapeHtml(f.displayCopy)}</div>
+</div>`;
+  }
 
-<div class="center copy-label">${escapeHtml(displayCopy)}</div>
+  // Default: Classic Casino (Boxed) - Potawatomi / Wynn style
+  const seatOrAltHtml = f.isAlternate
+    ? `<div class="alt-band"><span>${escapeHtml(L.alternate)}</span><span>${escapeHtml(f.alternateNumber || '--')}</span></div>`
+    : `<div class="seat-grid">
+        <div class="seat-box">
+          <div class="seat-box-label">${escapeHtml(L.table)}</div>
+          <div class="seat-box-value">${escapeHtml(f.tableNumber || '--')}</div>
+        </div>
+        <div class="seat-box">
+          <div class="seat-box-label">${escapeHtml(L.seat)}</div>
+          <div class="seat-box-value">${escapeHtml(f.seatNumber || '--')}</div>
+        </div>
+      </div>`;
 
+  return `<div class="receipt receipt-classic" data-receipt-template="classic-casino">
+${reprintHtml}
+${logoHtml}
+<div class="center venue-name">${escapeHtml(f.venueName)}</div>
+${f.venueSubtitle ? `<div class="center venue-sub">${escapeHtml(f.venueSubtitle)}</div>` : ''}
+
+<div class="center receipt-title">${escapeHtml(L.receiptTitle)}</div>
+
+<div class="center event-name">${escapeHtml(f.tournamentName)}</div>
+${f.flightName ? `<div class="center event-flight">${escapeHtml(f.flightName)}</div>` : ''}
+
+${f.scheduledStart ? `<div class="event-date"><span class="event-date-label">${escapeHtml(L.tournamentDate)}:</span>  ${escapeHtml(f.tournDate)}    ${escapeHtml(f.tournTime)}</div>` : ''}
+
+<div class="player-name"><span class="player-name-label">${escapeHtml(L.name)}:</span>  ${escapeHtml(f.playerName.toUpperCase())}</div>
+${f.playerId ? `<div class="player-id">${escapeHtml(f.playerId)}</div>` : ''}
+
+<div class="divider"></div>
+${f.buyinAmount > 0 ? `<div class="fin-row"><span class="fin-label">${escapeHtml(L.buyIn)}:</span><span class="fin-value">${escapeHtml(fmtMoney(f.buyinAmount))}</span></div>` : ''}
+${f.buyinFee > 0 ? `<div class="fin-row"><span class="fin-label">${escapeHtml(L.entryFee)}:</span><span class="fin-value">${escapeHtml(fmtMoney(f.buyinFee))}</span></div>` : ''}
+${f.dealerAddon > 0 ? `<div class="fin-row"><span class="fin-label">${escapeHtml(L.dealerAddOn)}:</span><span class="fin-value">${escapeHtml(fmtMoney(f.dealerAddon))}</span></div>` : ''}
+${f.total > 0 ? `<div class="fin-total-row"><span class="fin-total-label">${escapeHtml(L.totalBuyInAmount)}:</span><span class="fin-total-value">${escapeHtml(fmtMoney(f.total))}</span></div>` : ''}
+${f.buyinMethod ? `<div class="fin-row"><span class="fin-label">${escapeHtml(L.buyInMethod)}:</span><span class="fin-value">${escapeHtml(f.buyinMethod)}</span></div>` : ''}
+
+<div class="divider"></div>
+${seatOrAltHtml}
+
+<div class="received"><span class="received-label">${escapeHtml(L.receivedBy)}:</span>  ${escapeHtml(f.staffName)}</div>
+<div class="received">${escapeHtml(f.receivedDate)}   ${escapeHtml(f.receivedTime)}</div>
+
+<div class="divider"></div>
+${(f.receiptNum || f.entryNumber) ? `<div class="center receipt-num">${escapeHtml(f.receiptNum || f.entryNumber)}</div>` : ''}
+${verifyHtml}
+<div class="legal">${escapeHtml(f.disclaimer)}</div>
+
+<div class="center copy-label">${escapeHtml(f.displayCopy)}</div>
 </div>`;
 }
 
@@ -335,12 +746,15 @@ ${total > 0 ? `<div class="fin-total-row"><span class="fin-total-label">Total Bu
  * Accepts camelCase (registration screen) or snake_case (queued payload) keys.
  *
  * @param {object} receipt
- * @param {string} copyLabel  'PLAYER COPY' | 'DEALER COPY' | 'CASHIER COPY' | any label
+ * @param {string} [copyLabel]  'PLAYER COPY' | 'DEALER COPY' | 'CASHIER COPY' | any label
+ * @param {object} [options]    { templateId?, paperWidth?, lang?, isReprint? }
  * @returns {string} HTML document
  */
-export function buildBuyinReceiptHtml(receipt, copyLabel) {
-  const label = resolveCopyLabel(copyLabel ?? receipt?.copyLabel);
-  return htmlDoc(label, BUYIN_CSS, buyinReceiptFragment(receipt, copyLabel));
+export function buildBuyinReceiptHtml(receipt, copyLabel, options = {}) {
+  const labels = getReceiptLabels(options.lang || receipt?.lang);
+  const label = resolveCopyLabel(copyLabel ?? receipt?.copyLabel, labels);
+  const paperWidth = options.paperWidth || receipt?.paperWidth || readStoredPosSettings().paperWidth || '80mm';
+  return htmlDoc(label, buildBuyinCss(paperWidth), buyinReceiptFragment(receipt, copyLabel, options));
 }
 
 /**
@@ -352,10 +766,52 @@ export function buildBuyinReceiptsHtml(receipts, options = {}) {
   const copies = Array.isArray(options.copies) && options.copies.length > 0
     ? options.copies
     : ['CUSTOMER COPY'];
+  const paperWidth = options.paperWidth || readStoredPosSettings().paperWidth || '80mm';
   const body = list
-    .map(r => copies.map(label => buyinReceiptFragment(r, r?.copyLabel || label)).join('\n'))
+    .map(r => copies.map(label => buyinReceiptFragment(r, r?.copyLabel || label, options)).join('\n'))
     .join('\n');
-  return htmlDoc(options.title || 'Buy-In Receipts', BUYIN_CSS, body);
+  return htmlDoc(options.title || 'Buy-In Receipts', buildBuyinCss(paperWidth), body);
+}
+
+/**
+ * Build a realistic casino tournament buy-in sample payload for Print Station
+ * live template previews and 1-click physical test prints.
+ */
+export function buildSampleTournamentReceipt({
+  venueName = 'SMARTER.POKER CARD ROOM',
+  venueCity = 'MILWAUKEE',
+  venueState = 'WI',
+  staffName = 'C Everson',
+  templateId = 'classic-casino',
+  lang,
+} = {}) {
+  const isMspt = templateId === 'championship-mspt';
+  return {
+    venue_name: venueName || 'SMARTER.POKER CARD ROOM',
+    venue_city: venueCity || '',
+    venue_state: venueState || '',
+    tournament_name: isMspt
+      ? 'MSPT Main Event Championship'
+      : 'MSPT $265 Milestone Satellite',
+    flight_name: isMspt ? 'Day 1A Flight' : 'Evening Flight',
+    scheduled_start: '2026-05-01T20:00:00.000Z',
+    player_name: 'DANIEL BEKAVAC JR',
+    member_number: isMspt ? '964959' : '1039684',
+    entry_number: isMspt ? '471' : '88',
+    receipt_num: isMspt ? '471' : '88',
+    buyin_amount: isMspt ? 970 : 222,
+    buyin_fee: isMspt ? 100 : 33,
+    dealer_addon: isMspt ? 40 : 10,
+    starting_chips: isMspt ? 30000 : 20000,
+    buyin_method: isMspt ? 'CHIPS' : 'CASH',
+    table_number: '51',
+    seat_number: '3',
+    staff_name: staffName || 'Cage Desk',
+    copy_label: 'CUSTOMER COPY',
+    template_id: templateId,
+    ...(lang ? { lang } : {}),
+    timestamp: new Date().toISOString(),
+  };
 }
 
 /* ── Action Receipt (rebuy, add-on, payout, chip race, custom) ── */
@@ -756,6 +1212,19 @@ function bagTagFragment(r, copyLabel) {
       : `End Of Day ${day}`)
     : 'End Of Day';
   const hasSeat = receipt.table_number !== null && receipt.table_number !== undefined && receipt.table_number !== '';
+  let bagQrBlock = '';
+  if (receipt.qr_payload) {
+    try {
+      const sym = qrSymbol(String(receipt.qr_payload), { quietZone: 1 });
+      bagQrBlock = `<div style="text-align:center;margin:3mm 0;">
+        <svg width="112" height="112" viewBox="${-sym.quietZone} ${-sym.quietZone} ${sym.width} ${sym.width}" shape-rendering="crispEdges">
+          <rect x="${-sym.quietZone}" y="${-sym.quietZone}" width="${sym.width}" height="${sym.width}" fill="#ffffff" />
+          <path d="${sym.path}" fill="#000000" />
+        </svg>
+        <div style="font-size:10px;font-family:monospace;color:#333;">${escapeHtml(String(receipt.qr_payload).slice(0, 40))}</div>
+      </div>`;
+    } catch { /* non-fatal: print bag tag without QR */ }
+  }
 
   return `<div class="tag">
   ${logo ? `<div class="logo-wrap"><img src="${logo}" alt="${escapeHtml(receipt.venue_name || 'Club')}" loading="lazy" /></div>` : ''}
@@ -773,6 +1242,7 @@ function bagTagFragment(r, copyLabel) {
   <div class="divider"></div>
   <div class="info-row"><span>Counted At:</span><span><b>${hasSeat ? `Table ${escapeHtml(receipt.table_number)}, Seat ${escapeHtml(receipt.seat_number)}` : 'No Seat Recorded'}</b></span></div>
   ${receipt.resume_time ? `<div class="info-row"><span>Returns:</span><span><b>${escapeHtml(fmtDate(receipt.resume_time))} ${escapeHtml(fmtTime(receipt.resume_time))}</b></span></div>` : ''}
+  ${bagQrBlock}
   <div class="sign-label">Player Signature</div>
   <div class="sign-line"></div>
   <div class="sign-label">Floor Signature</div>
@@ -1007,44 +1477,71 @@ export function buildJobHtml(job) {
 
 /* ── Structured Thermal Payloads (Star TSP100III / ESC-POS) ──── */
 
-function buildBuyinThermalPayload(receipt, copyLabel) {
-  const r = receipt || {};
-  const buyinAmount = Number(r.buyinAmount ?? r.buyin_amount ?? 0) || 0;
-  const buyinFee = Number(r.buyinFee ?? r.buyin_fee ?? 0) || 0;
-  const total = buyinAmount + buyinFee;
-  const venueName = r.venueName ?? r.venue_name ?? 'POKER ROOM';
-  const location = [r.venueCity ?? r.venue_city, r.venueState ?? r.venue_state].filter(Boolean).join(', ');
-  const playerName = r.playerName ?? r.player_name ?? 'Player';
-  const playerId = r.playerId ?? r.player_id ?? '';
-  const tournamentName = r.tournamentName ?? r.tournament_name ?? 'Tournament';
-  const staffName = r.staffName ?? r.staff_name ?? '';
-  const tableNumber = r.tableNumber ?? r.table_number ?? '';
-  const seatNumber = r.seatNumber ?? r.seat_number ?? '';
-  const receiptNum = r.receiptNum ?? r.receipt_num ?? '';
-  const displayCopy = resolveCopyLabel(copyLabel ?? r.copyLabel);
+export function buildBuyinThermalPayload(receipt, copyLabel, options = {}) {
+  const f = normalizeBuyinFields(receipt, copyLabel, options);
+  const L = f.labels;
+  const verifyUrl = resolveReceiptVerificationUrl(f.r);
 
-  const lines = [
-    { label: 'Event', value: tournamentName },
-    { label: 'Player', value: String(playerName).toUpperCase() },
+  const lines = [];
+  if (f.scheduledStart) {
+    lines.push({ label: L.tournamentDate, value: `${f.tournDate} ${f.tournTime}`.trim() });
+  }
+  lines.push({ label: L.name, value: f.playerName.toUpperCase() || 'PLAYER' });
+  if (f.playerId) lines.push({ label: L.memberId, value: f.playerId });
+  if (f.templateId === 'championship-mspt' && (f.entryNumber || f.receiptNum)) {
+    lines.push({ label: L.entryNumber, value: f.entryNumber || f.receiptNum });
+  }
+  if (f.templateId === 'modern-high-contrast' && f.startingChips > 0) {
+    lines.push({ label: L.startingStack, value: fmtNumber(f.startingChips) });
+  }
+
+  if (f.buyinAmount > 0) lines.push({ label: L.buyIn, value: fmtMoney(f.buyinAmount) });
+  if (f.templateId === 'championship-mspt') {
+    if (f.dealerAddon > 0) lines.push({ label: L.dealerAddOn, value: fmtMoney(f.dealerAddon) });
+    if (f.buyinFee > 0) lines.push({ label: L.houseFee, value: fmtMoney(f.buyinFee) });
+  } else {
+    if (f.buyinFee > 0) lines.push({ label: L.entryFee, value: fmtMoney(f.buyinFee) });
+    if (f.dealerAddon > 0) lines.push({ label: L.dealerAddOn, value: fmtMoney(f.dealerAddon) });
+  }
+  if (f.buyinMethod) lines.push({ label: L.buyInMethod, value: f.buyinMethod });
+
+  const receivedLines = [
+    ...(f.staffName ? [`${L.receivedBy}: ${f.staffName}`] : []),
+    `${f.receivedDate}  ${f.receivedTime}`.trim(),
   ];
-  if (playerId) lines.push({ label: 'Player ID', value: String(playerId).slice(-7) });
-  if (buyinAmount > 0) lines.push({ label: 'Buy-In', value: fmtMoney(buyinAmount) });
-  if (buyinFee > 0) lines.push({ label: 'Entry Fee', value: fmtMoney(buyinFee) });
-  if (staffName) lines.push({ label: 'Received By', value: staffName });
-  lines.push({ label: 'Date', value: `${fmtDate(r.timestamp)} ${fmtTime(r.timestamp)}`.trim() });
-  if (receiptNum) lines.push({ label: 'Ticket #', value: String(receiptNum) });
+
+  const highlightBoxes = f.isAlternate
+    ? []
+    : [
+        { label: L.table, value: f.tableNumber || '--' },
+        { label: L.seat, value: f.seatNumber || '--' },
+      ];
+  const alternateCallout = f.isAlternate
+    ? { label: L.alternate, value: f.alternateNumber || '--' }
+    : null;
 
   return {
-    venueName,
-    subtitle: location,
-    title: 'TOURNAMENT BUY-IN RECEIPT',
-    highlightBoxes: [
-      { label: 'Table', value: tableNumber || '--' },
-      { label: 'Seat', value: seatNumber || '--' },
-    ],
+    venueName: f.venueName,
+    subtitle: f.venueSubtitle,
+    title: L.receiptTitle,
+    eventName: f.tournamentName,
+    eventSubtitle: f.flightName,
+    templateId: f.templateId,
+    paperWidth: f.paperWidth,
+    density: f.density,
+    highlightBoxes,
+    ...(alternateCallout ? { alternateCallout } : {}),
     lines,
-    total: total > 0 ? fmtMoney(total) : '',
-    footer: [displayCopy, 'Smarter.Poker Club Commander'],
+    totalLabel: f.templateId === 'championship-mspt' ? L.buyInAmount : L.totalBuyInAmount,
+    total: f.total > 0 ? fmtMoney(f.total) : '',
+    ticketNumber: f.templateId !== 'championship-mspt' ? (f.receiptNum || f.entryNumber) : '',
+    receivedLines,
+    ...(f.templateId === 'championship-mspt' ? { mediaRelease: f.mediaRelease, signatureLine: true } : {}),
+    disclaimer: f.disclaimer,
+    copyLabel: f.displayCopy,
+    isReprint: f.isReprint,
+    ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: 'Scan To Verify Receipt', verification_url: verifyUrl } : {}),
+    footer: [f.displayCopy],
   };
 }
 
@@ -1299,16 +1796,18 @@ export function buildThermalReceiptsForJob(job, options = {}) {
       return out;
     }
     case 'buyin': {
+      const pos = readStoredPosSettings();
+      const defaultCopies = pos.dualCopyTournament ? ['CUSTOMER COPY', 'HOUSE COPY'] : ['CUSTOMER COPY'];
       const copies = Array.isArray(options.copies) && options.copies.length > 0
         ? options.copies
-        : ['CUSTOMER COPY'];
+        : defaultCopies;
       const out = [];
       for (const r of receipts) {
         if (r?.copyLabel) {
-          out.push(buildBuyinThermalPayload({ venue_name: fallbackVenue, ...r }, r.copyLabel));
+          out.push(buildBuyinThermalPayload({ venue_name: fallbackVenue, ...r }, r.copyLabel, options));
         } else {
           for (const label of copies) {
-            out.push(buildBuyinThermalPayload({ venue_name: fallbackVenue, ...r }, label));
+            out.push(buildBuyinThermalPayload({ venue_name: fallbackVenue, ...r }, label, options));
           }
         }
       }
@@ -1514,6 +2013,41 @@ export function printHtml(html, opts = {}) {
  * @param {boolean} [params.forceDirect]     attempt direct print even if silent toggle was turned off
  * @returns {Promise<{ printed: boolean, method: 'direct'|'browser'|'none', printer?: object, protocol?: string, transport?: string, bytesWritten?: number }>}
  */
+/**
+ * Hydrate any un-rendered `data-receipt-qr-slot="..."` blocks in HTML receipt
+ * markup with crisp inline SVG QR matrices using a dynamic import of `qrcode`
+ * so First Load JS budgets on staff screens remain unaffected.
+ */
+export async function hydrateHtmlReceiptQrSlots(html) {
+  if (!html || typeof html !== 'string' || !html.includes('data-receipt-qr-slot="')) {
+    return html;
+  }
+  try {
+    const mod = await import('qrcode');
+    const QRCode = mod?.default || mod;
+    if (!QRCode || typeof QRCode.create !== 'function') return html;
+    return html.replace(
+      /<div data-receipt-qr-slot="([^"]+)"[^>]*><\/div>/g,
+      (match, encodedUrl) => {
+        try {
+          const decodedUrl = String(encodedUrl)
+            .replace(/&amp;/g, '&')
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'")
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>');
+          const { modules } = QRCode.create(decodedUrl, { errorCorrectionLevel: 'M' });
+          return `<div style="margin:2mm 0;">${renderQrSvgFromModules(modules)}</div>`;
+        } catch {
+          return match;
+        }
+      }
+    );
+  } catch {
+    return html;
+  }
+}
+
 export async function autoPrintReceipt({
   html = '',
   thermalReceipts = null,
@@ -1521,17 +2055,99 @@ export async function autoPrintReceipt({
   delayMs,
   forceDirect = false,
   preferLabelPrinter = false,
+  role = '',
+  receiptKind = '',
+  dedupeKey = '',
+  isReprint = false,
+  openDrawer = null,
+  playerName = '',
+  amount = '',
 } = {}) {
-  const thermalList = Array.isArray(thermalReceipts)
+  const rawList = Array.isArray(thermalReceipts)
     ? thermalReceipts.filter(Boolean)
     : (thermalReceipts ? [thermalReceipts] : []);
 
+  let escposMod = null;
+  const loadEscpos = async () => {
+    if (!escposMod) {
+      escposMod = await import('./escposPrinter');
+    }
+    return escposMod;
+  };
+
+  const safeOptionalCall = (mod, fnName, ...args) => {
+    try {
+      if (mod && Object.prototype.hasOwnProperty.call(mod, fnName) && typeof mod[fnName] === 'function') {
+        return mod[fnName](...args);
+      }
+    } catch { /* ignore when partial test mocks omit optional helpers */ }
+    return undefined;
+  };
+
+  // 5-second accidental double-print guard (bypassed when staff explicitly clicks Reprint)
+  if (dedupeKey && typeof window !== 'undefined') {
+    try {
+      const mod = await loadEscpos();
+      if (safeOptionalCall(mod, 'shouldSuppressDuplicatePrint', dedupeKey, { isReprint })) {
+        return { printed: true, method: 'deduplicated', deduplicated: true };
+      }
+    } catch { /* ignore */ }
+  }
+
+  // Dual-copy expansion for Cashier receipts (when enabled in Print Station POS settings)
+  const posSettings = readStoredPosSettings();
+  let thermalList = rawList;
+  if (
+    thermalList.length === 1 &&
+    !isReprint &&
+    (receiptKind === 'cashier' || role === 'cage') &&
+    posSettings.dualCopyCashier &&
+    !thermalList[0]?.copyLabel
+  ) {
+    thermalList = [
+      { ...thermalList[0], copyLabel: 'CUSTOMER COPY', footer: ['CUSTOMER COPY', ...(thermalList[0].footer || [])] },
+      { ...thermalList[0], copyLabel: 'HOUSE COPY', footer: ['HOUSE COPY', ...(thermalList[0].footer || [])] },
+    ];
+  }
+
+  if (isReprint && thermalList.length > 0) {
+    thermalList = thermalList.map((item) => ({ ...item, isReprint: true }));
+  }
+
+  const effectiveOpenDrawer = openDrawer === true || (
+    openDrawer !== false &&
+    posSettings.cashDrawerKickCashier === true &&
+    (role === 'cage' || receiptKind === 'cashier')
+  );
+
+  const firstThermal = thermalList[0] || null;
+  const auditMeta = {
+    kind: receiptKind || role || 'receipt',
+    title,
+    playerName: playerName || firstThermal?.centeredName || '',
+    amount: amount || firstThermal?.total || '',
+    templateId: firstThermal?.templateId || '',
+    isReprint: Boolean(isReprint),
+    receiptPayload: firstThermal,
+  };
+
   if (thermalList.length > 0 && typeof navigator !== 'undefined') {
     try {
-      const { isSilentAutoPrintEnabled, printReceiptsDirect } = await import('./escposPrinter');
-      if (forceDirect || isSilentAutoPrintEnabled()) {
-        const direct = await printReceiptsDirect(thermalList);
+      const mod = await loadEscpos();
+      if (forceDirect || mod.isSilentAutoPrintEnabled()) {
+        const direct = await mod.printReceiptsDirect(thermalList, {
+          role,
+          isReprint,
+          openDrawer: effectiveOpenDrawer,
+        });
         if (direct?.printed) {
+          safeOptionalCall(mod, 'recordPrintAudit', {
+            ...auditMeta,
+            printerName: direct.printer?.name || 'Star TSP100III',
+            host: direct.printer?.host || '',
+            transport: direct.transport || 'lan',
+            ok: true,
+          });
           return {
             printed: true,
             method: 'direct',
@@ -1539,6 +2155,7 @@ export async function autoPrintReceipt({
             protocol: direct.protocol,
             transport: direct.transport,
             bytesWritten: direct.bytesWritten,
+            dhcpAutoHealed: Boolean(direct.dhcpAutoHealed),
           };
         }
       }
@@ -1547,16 +2164,20 @@ export async function autoPrintReceipt({
     }
   }
 
-  if (html && typeof window !== 'undefined') {
+  const hydratedHtml = html ? await hydrateHtmlReceiptQrSlots(html) : '';
+
+  if (hydratedHtml && typeof window !== 'undefined') {
     try {
-      const {
-        isSilentAutoPrintEnabled,
-        isDesktopSilentPrintAvailable,
-        printHtmlSilentlyViaDesktop,
-      } = await import('./escposPrinter');
-      if ((forceDirect || isSilentAutoPrintEnabled()) && isDesktopSilentPrintAvailable()) {
-        const desktopRes = await printHtmlSilentlyViaDesktop(html, { preferLabelPrinter });
+      const mod = await loadEscpos();
+      if ((forceDirect || mod.isSilentAutoPrintEnabled()) && mod.isDesktopSilentPrintAvailable()) {
+        const desktopRes = await mod.printHtmlSilentlyViaDesktop(hydratedHtml, { preferLabelPrinter });
         if (desktopRes?.printed) {
+          safeOptionalCall(mod, 'recordPrintAudit', {
+            ...auditMeta,
+            printerName: desktopRes.deviceName || 'Desktop Silent Printer',
+            transport: 'desktop-silent',
+            ok: true,
+          });
           return {
             printed: true,
             method: 'desktop-silent',
@@ -1569,10 +2190,57 @@ export async function autoPrintReceipt({
     }
   }
 
-  if (html) {
-    const ok = printHtml(html, { title, delayMs });
+  if (hydratedHtml) {
+    const ok = printHtml(hydratedHtml, { title, delayMs });
+    try {
+      const mod = await loadEscpos();
+      if (ok) {
+        safeOptionalCall(mod, 'recordPrintAudit', {
+          ...auditMeta,
+          printerName: 'Browser Auto-Print',
+          transport: 'browser',
+          ok: true,
+        });
+      } else {
+        safeOptionalCall(mod, 'recordPrintAudit', {
+          ...auditMeta,
+          printerName: 'Print Failed',
+          transport: 'none',
+          ok: false,
+          error: 'Printer Offline Or Browser Print Blocked.',
+        });
+        safeOptionalCall(mod, 'enqueueFailedPrint', {
+          title,
+          playerName: auditMeta.playerName,
+          role,
+          receiptPayload: firstThermal,
+          html: hydratedHtml,
+          error: 'Printer Offline Or Browser Print Blocked.',
+        });
+      }
+    } catch { /* ignore */ }
     return { printed: ok, method: ok ? 'browser' : 'none' };
   }
+
+  try {
+    if (typeof window !== 'undefined' && firstThermal) {
+      const mod = await loadEscpos();
+      safeOptionalCall(mod, 'recordPrintAudit', {
+        ...auditMeta,
+        printerName: 'Printer Offline',
+        transport: 'none',
+        ok: false,
+        error: 'No Connected Thermal Printer.',
+      });
+      safeOptionalCall(mod, 'enqueueFailedPrint', {
+        title,
+        playerName: auditMeta.playerName,
+        role,
+        receiptPayload: firstThermal,
+        error: 'No Connected Thermal Printer.',
+      });
+    }
+  } catch { /* ignore */ }
 
   return { printed: false, method: 'none' };
 }

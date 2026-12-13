@@ -891,6 +891,64 @@ async function acceptMarketing(playerId = USER_LINKED) {
 }
 
 describe('7. Churn win-back attribution, contact fallback, unlinked in_app, $0 idempotency, and dialog UX', () => {
+  async function preferencesForMarketing() {
+    await acceptMarketing();
+    const row = harness.db.tables.commander_player_preferences.find(p => p.player_id === USER_LINKED && p.venue_id === VENUE_ID);
+    delete row.notification_preferences.sms;
+    delete row.notification_preferences.promotions;
+    return row.notification_preferences;
+  }
+  async function dispatchMarketing(sender, channels = ['sms']) {
+    return call(sender === 'manual' ? notificationsSend : churnWinback, {
+      method: 'POST', headers: await staffHeader(MANAGER), body: sender === 'manual'
+        ? {player_id:MEMBER_LINKED,type:'promotion',message:'A Room Offer',channels}
+        : {venue_id:VENUE_ID,member_id:MEMBER_LINKED,comp_amount:0,message:'A Room Offer',channels},
+    });
+  }
+
+  for (const sender of ['manual', 'churn']) {
+    it.each([false,true])(`${sender} observes global SMS opt-outs and explicit room overrides (room override %s)`, async override => {
+      const prefs = await preferencesForMarketing();
+      harness.db.tables.commander_player_preferences.push({id:'global-optout',player_id:USER_LINKED,venue_id:null,notification_preferences:{sms_enabled:false}});
+      if (override) prefs.sms = true;
+      await dispatchMarketing(sender);
+      expect(providerState.smsCalls).toHaveLength(override ? 1 : 0);
+    });
+
+    it.each([{sms:true,sms_enabled:false},{promotions:true,promotional:false}])(`${sender} cannot lose a same-room false alias veto: %j`, async aliases => {
+      Object.assign(await preferencesForMarketing(), aliases);
+      await dispatchMarketing(sender);
+      expect(providerState.smsCalls).toHaveLength(0);
+    });
+
+    it.each(['global','room'])(`${sender} fails SMS closed when the required %s preferences lookup fails`, async scope => {
+      await preferencesForMarketing();
+      const originalFrom = harness.db.client.from;
+      harness.db.client.from = table => {
+        const query = originalFrom(table);
+        if (table !== 'commander_player_preferences') return query;
+        let kind = 'room';
+        const is = query.is;
+        query.is = (column, value) => { if(column === 'venue_id' && value === null) kind='global'; return is(column,value); };
+        const then = query.then.bind(query);
+        query.then = (resolve,reject) => kind === scope
+          ? Promise.resolve({data:null,error:{message:'Preferences Unavailable'}}).then(resolve,reject) : then(resolve,reject);
+        return query;
+      };
+      await dispatchMarketing(sender, ['sms','email']);
+      expect(providerState.smsCalls).toHaveLength(0);
+      expect(providerState.emailCalls).toHaveLength(1);
+      expect(harness.db.tables.commander_notifications.some(n => n.channel==='sms' && /Could Not Check Player Text Preferences/.test(n.metadata?.error || ''))).toBe(true);
+    });
+
+    it.each(['venue_id','player_id','phone'])(`${sender} cannot inherit a marketing receipt bound to another %s`, async key => {
+      const prefs = await preferencesForMarketing();
+      prefs.marketing_sms_consent[key] = key === 'venue_id' ? 999999 : key === 'phone' ? '+15125559999' : 'another-player';
+      await dispatchMarketing(sender);
+      expect(providerState.smsCalls).toHaveLength(0);
+    });
+  }
+
   it('writes attribution metadata verified via computeReturnAttribution, falls back to profiles phone/email, and fails unlinked in_app cleanly', async () => {
     // Linked member with null member.phone and null member.email falls back to profiles
     await acceptMarketing(USER_PROFILE_ONLY);

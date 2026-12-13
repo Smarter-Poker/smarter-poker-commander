@@ -49,7 +49,7 @@ try {
  await as('authenticated',alice,update({email:false,phone:'+15125550101'}));
  assert.deepEqual((await stored()).marketing_sms_consent,receipt,'ordinary full-document replacement preserves reserved receipt');
  assert.equal((await stored()).marketing_sms,true);
- await as('authenticated',alice,`INSERT INTO commander_player_preferences(player_id,notification_preferences) VALUES('${alice}',${json({email:true})}) ON CONFLICT(player_id) DO UPDATE SET notification_preferences=EXCLUDED.notification_preferences`);
+ await as('authenticated',alice,`INSERT INTO commander_player_preferences(player_id,venue_id,notification_preferences) VALUES('${alice}',12,${json({email:true})}) ON CONFLICT(player_id,venue_id) DO UPDATE SET notification_preferences=EXCLUDED.notification_preferences`);
  assert.deepEqual((await stored()).marketing_sms_consent,receipt,'profile-style upsert with omitted reserved keys preserves receipt');
  await as('authenticated',alice,update({...consent,email:true}));
  assert.deepEqual((await stored()).marketing_sms_consent,receipt,'unchanged receipt is not a forgery');

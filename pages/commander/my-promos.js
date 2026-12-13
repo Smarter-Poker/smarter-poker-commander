@@ -27,7 +27,11 @@ import { getToken } from '../../src/lib/commander/clientAuth';
 import { supabase } from '../../src/lib/supabase';
 import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/apiShape';
 import { formatClientDateTime } from '../../src/hooks/useClientNow';
-import { isWebPushSupported, urlBase64ToUint8Array } from '../../src/lib/commander/webPushClient';
+import {
+  isWebPushSupported,
+  isCommanderServiceWorkerHost,
+  urlBase64ToUint8Array,
+} from '../../src/lib/commander/webPushClient';
 
 function formatMoney(val) {
   const n = Number(val);
@@ -75,6 +79,9 @@ function detectBrowserPushCapability() {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') {
     return { status: 'checking', iosNeedsHomeScreen: false };
   }
+  if (!isCommanderServiceWorkerHost()) {
+    return { status: 'wrong_host', iosNeedsHomeScreen: false };
+  }
   const ua = String(navigator.userAgent || '');
   const isIos = /iPad|iPhone|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints || 0) > 1);
   const isStandalone = Boolean(window.matchMedia?.('(display-mode: standalone)')?.matches || navigator.standalone === true);
@@ -91,6 +98,7 @@ function detectBrowserPushCapability() {
 }
 
 async function resolveOrRegisterPushWorker(timeoutMs = 3500) {
+  if (!isCommanderServiceWorkerHost()) return null;
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
   let reg = null;
   if (typeof navigator.serviceWorker.getRegistration === 'function') {
@@ -123,6 +131,7 @@ export default function MyPromosPage() {
   const [error, setError] = useState('');
   const [payload, setPayload] = useState(null);
   const [selectedVenueId, setSelectedVenueId] = useState('all');
+  const [prefVenueChoice, setPrefVenueChoice] = useState('auto');
   const [signInEmail, setSignInEmail] = useState('');
   const [signInPassword, setSignInPassword] = useState('');
   const [signingIn, setSigningIn] = useState(false);
@@ -162,6 +171,7 @@ export default function MyPromosPage() {
 
       const res = await fetch('/api/commander/player/my-promos-comps', {
         headers,
+        credentials: 'same-origin',
         ...(signal ? { signal } : {}),
       });
       if (signal?.aborted) return;
@@ -233,9 +243,22 @@ export default function MyPromosPage() {
   }, [venues, selectedVenueId]);
 
   const activePrefVenueId = useMemo(() => {
+    if (prefVenueChoice === 'global') return null;
+    if (prefVenueChoice !== 'auto') return prefVenueChoice;
     if (selectedVenueId !== 'all') return selectedVenueId;
-    return venues[0]?.venue?.id ?? null;
-  }, [selectedVenueId, venues]);
+    if (venues.length === 1) return venues[0]?.venue?.id ?? null;
+    return null;
+  }, [prefVenueChoice, selectedVenueId, venues]);
+
+  const activePrefVenueName = useMemo(() => {
+    if (!activePrefVenueId) return 'All Rooms (Global Default)';
+    const match = venues.find((v) => String(v.venue?.id) === String(activePrefVenueId));
+    return match?.venue?.name || `Room #${activePrefVenueId}`;
+  }, [activePrefVenueId, venues]);
+
+  useEffect(() => {
+    setPrefVenueChoice('auto');
+  }, [selectedVenueId]);
 
   useEffect(() => {
     setDevicePushState(detectBrowserPushCapability());
@@ -246,10 +269,13 @@ export default function MyPromosPage() {
     setPrefsLoading(true);
     try {
       const token = await resolvePlayerToken();
-      if (signal?.aborted || !token) return;
+      if (signal?.aborted) return;
+      const headers = {};
+      if (token) headers.Authorization = `Bearer ${token}`;
       const query = activePrefVenueId ? `?venue_id=${encodeURIComponent(activePrefVenueId)}` : '';
       const res = await fetch(`/api/commander/player/my-preferences${query}`, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers,
+        credentials: 'same-origin',
         ...(signal ? { signal } : {}),
       });
       if (signal?.aborted) return;
@@ -286,7 +312,7 @@ export default function MyPromosPage() {
   }, [authState, loadPreferences]);
 
   const handleTogglePreference = async (toggleId, nextVal) => {
-    if (prefsSavingKey) return;
+    if (prefsSavingKey) return false;
     const prevPrefs = prefs;
     const patch = toggleId === 'big_wins_group'
       ? { big_wins: nextVal, high_hands: nextVal }
@@ -298,36 +324,38 @@ export default function MyPromosPage() {
 
     try {
       const token = await resolvePlayerToken();
-      if (!token) {
-        setPrefs(prevPrefs);
-        setPrefsFeedback({ ok: false, text: 'Sign In Again To Save Your Alert Preferences.' });
-        return;
-      }
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
       const res = await fetch('/api/commander/player/my-preferences', {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
+        headers,
+        credentials: 'same-origin',
         body: JSON.stringify({
           ...(activePrefVenueId ? { venue_id: Number(activePrefVenueId) } : {}),
           notification_preferences: patch,
         }),
       });
       const json = await readJson(res);
+      if (res.status === 401) {
+        setPrefs(prevPrefs);
+        setPrefsFeedback({ ok: false, text: 'Sign In Again To Save Your Alert Preferences.' });
+        return false;
+      }
       if (!res.ok || json?.success === false) {
         setPrefs(prevPrefs);
         setPrefsFeedback({ ok: false, text: json?.error?.message || json?.error || 'Could Not Save Alert Preferences.' });
-        return;
+        return false;
       }
       const d = apiData(json);
       if (d?.notification_preferences) {
         setPrefs({ ...DEFAULT_PREFS, ...d.notification_preferences });
       }
-      setPrefsFeedback({ ok: true, text: 'Alert Preferences Saved.' });
+      setPrefsFeedback({ ok: true, text: `Alert Preferences Saved For ${activePrefVenueName}.` });
+      return true;
     } catch {
       setPrefs(prevPrefs);
       setPrefsFeedback({ ok: false, text: 'Connection Issue. Alert Preferences Were Not Saved.' });
+      return false;
     } finally {
       setPrefsSavingKey('');
     }
@@ -339,6 +367,13 @@ export default function MyPromosPage() {
     setDevicePushState(cap);
     setPrefsFeedback(null);
 
+    if (cap.status === 'wrong_host') {
+      setPrefsFeedback({
+        ok: false,
+        text: 'Open My Promos On commander.smarter.poker To Enable Push Alerts On This Device.',
+      });
+      return;
+    }
     if (cap.iosNeedsHomeScreen) {
       setPrefsFeedback({
         ok: false,
@@ -391,17 +426,13 @@ export default function MyPromosPage() {
       }
 
       const token = await resolvePlayerToken();
-      if (!token) {
-        setPrefsFeedback({ ok: false, text: 'Sign In Again To Register This Device.' });
-        return;
-      }
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
 
       const subRes = await fetch('/api/commander/notifications/subscribe', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
+        headers,
+        credentials: 'same-origin',
         body: JSON.stringify({
           subscription: typeof subscription.toJSON === 'function' ? subscription.toJSON() : subscription,
           platform: 'web',
@@ -409,6 +440,10 @@ export default function MyPromosPage() {
         }),
       });
       const subJson = await readJson(subRes);
+      if (subRes.status === 401) {
+        setPrefsFeedback({ ok: false, text: 'Sign In Again To Register This Device.' });
+        return;
+      }
       if (!subRes.ok || subJson?.success === false) {
         setPrefsFeedback({
           ok: false,
@@ -420,7 +455,8 @@ export default function MyPromosPage() {
       setDevicePushState({ status: 'granted', iosNeedsHomeScreen: false });
       setActivePushSubs((prev) => Math.max(1, prev + (subJson?.data?.created ? 1 : 0)));
       if (!prefs.push) {
-        await handleTogglePreference('push', true);
+        const prefSaved = await handleTogglePreference('push', true);
+        if (!prefSaved) return;
       }
       setPrefsFeedback({ ok: true, text: 'Push Alerts Are Enabled On This Device.' });
     } catch {
@@ -1034,6 +1070,33 @@ export default function MyPromosPage() {
                   <p className="text-xs text-[#BDD0E2]">
                     Manage Device Push Alerts And Choose Which Poker Room Updates You Receive.
                   </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <span
+                      data-testid="my-promos-prefs-target-label"
+                      className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#0C55C0]/20 border border-[#1054AE]/40 text-[#F2F7FF]"
+                    >
+                      Applies To: {activePrefVenueName}
+                    </span>
+                    {venues.length > 1 && (
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-[#9FB3C8]">
+                        <span>Room Scope:</span>
+                        <select
+                          aria-label="Alert Preferences Room Scope"
+                          data-testid="my-promos-prefs-venue-select"
+                          value={activePrefVenueId ? String(activePrefVenueId) : 'global'}
+                          onChange={(e) => setPrefVenueChoice(e.target.value)}
+                          className="min-h-[44px] px-2.5 py-1 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] focus:border-[#1054AE] focus:outline-none"
+                        >
+                          <option value="global">All Rooms (Global Default)</option>
+                          {venues.map((v) => (
+                            <option key={v.venue.id} value={String(v.venue.id)}>
+                              {v.venue.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -1041,15 +1104,17 @@ export default function MyPromosPage() {
                     data-testid="my-promos-push-status-badge"
                     className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-[#BDD0E2]"
                   >
-                    {devicePushState.iosNeedsHomeScreen
-                      ? 'iOS Home Screen Required'
-                      : devicePushState.status === 'denied'
-                        ? 'Browser Alerts Blocked'
-                        : devicePushState.status === 'unsupported'
-                          ? 'Push Not Supported'
-                          : activePushSubs > 0
-                            ? `Push Enabled (${activePushSubs})`
-                            : 'Push Not Enabled Yet'}
+                    {devicePushState.status === 'wrong_host'
+                      ? 'Open On commander.smarter.poker'
+                      : devicePushState.iosNeedsHomeScreen
+                        ? 'iOS Home Screen Required'
+                        : devicePushState.status === 'denied'
+                          ? 'Browser Alerts Blocked'
+                          : devicePushState.status === 'unsupported'
+                            ? 'Push Not Supported'
+                            : activePushSubs > 0
+                              ? `Push Enabled (${activePushSubs})`
+                              : 'Push Not Enabled Yet'}
                   </span>
 
                   <SatinButton
@@ -1069,6 +1134,23 @@ export default function MyPromosPage() {
                   </SatinButton>
                 </div>
               </div>
+
+              {devicePushState.status === 'wrong_host' && (
+                <div
+                  data-testid="my-promos-wrong-host-hint"
+                  className="rounded-xl px-3.5 py-2.5 bg-[#132A42] border border-[#445E77] text-xs text-[#BDD0E2] flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span>
+                    Browser Push Alerts Require The Club Commander App Domain. Open My Promos On commander.smarter.poker To Register This Device.
+                  </span>
+                  <a
+                    href="https://commander.smarter.poker/commander/my-promos"
+                    className="min-h-[44px] px-3 inline-flex items-center rounded-lg border border-[#1054AE] bg-[#0C55C0]/20 text-xs font-semibold text-[#F2F7FF] hover:bg-[#0C55C0]/35 flex-shrink-0"
+                  >
+                    Open On commander.smarter.poker
+                  </a>
+                </div>
+              )}
 
               {devicePushState.iosNeedsHomeScreen && (
                 <div className="rounded-xl px-3.5 py-2.5 bg-[#132A42] border border-[#445E77] text-xs text-[#BDD0E2]">

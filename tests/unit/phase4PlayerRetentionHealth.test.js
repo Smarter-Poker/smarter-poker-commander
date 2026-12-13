@@ -22,12 +22,14 @@ globalThis.React = React;
 const h = React.createElement;
 const ROOT = join(__dirname, '..', '..');
 const readSrc = (rel) => readFileSync(join(ROOT, rel), 'utf8');
+import { normalizePreferenceObject, mergeEffectivePlayerPrefs, loadEffectivePlayerNotificationPrefs, isChannelNotificationOptedOut } from '../../src/lib/commander/playerNotificationPrefs';
 
 const testState = vi.hoisted(() => ({
   webPushConfigured: true,
   commanderFetchHandler: null,
   auditCalls: [],
   supabaseSession: null,
+  cookieUser: null,
   routerPush: vi.fn(),
   routerReplace: vi.fn(),
 }));
@@ -93,6 +95,14 @@ vi.mock('../../src/lib/commander/audit', () => ({
     return { ok: true };
   }),
 }));
+vi.mock('@supabase/auth-helpers-nextjs', () => ({
+  createPagesServerClient: () => ({
+    auth: {
+      getUser: async () => ({ data: { user: testState.cookieUser }, error: null }),
+    },
+  }),
+}));
+
 vi.mock('../../src/lib/commander/webPushSender', () => ({
   isWebPushConfigured: () => testState.webPushConfigured,
   sendWebPushNotification: vi.fn(async () => ({ ok: true, sent: 1 })),
@@ -127,6 +137,12 @@ const {
   default: deliverabilityHandler,
   aggregateDeliverabilityHealth,
 } = await import(routePath('pages/api/notifications/deliverability.js'));
+const { default: subscribeHandler } = await import(routePath('pages/api/notifications/subscribe.js'));
+const { default: notificationsSendHandler } = await import(routePath('pages/api/notifications/send.js'));
+const { default: churnWinbackHandler } = await import(routePath('pages/api/ai/churn-winback.js'));
+const { sendOptedInBigWinRoomAlerts } = await import(routePath('src/lib/commander/promotionCompliance.js'));
+const { publishVenueSocialEvent } = await import(routePath('src/lib/commander/socialAutoPost.js'));
+const webPushSenderMod = await import('../../src/lib/commander/webPushSender');
 
 const {
   DEFAULT_MILESTONE_POLICY,
@@ -541,20 +557,14 @@ describe('Item #4: GET & PUT /api/player/my-preferences and /commander/my-promos
     expect(normalizeNotificationPreferences({ sms_enabled: false, push: false }).push).toBe(false);
     expect(mergeNotificationPreferences({ sms_enabled: false, phone: '+15551234567' }, { sms: true })).toEqual({
       phone: '+15551234567',
-      marketing_sms: false,
-      promotions: true,
-      big_wins: true,
-      high_hands: true,
       sms: true,
-      email: true,
-      push: true,
     });
     expect(validatePreferenceUpdates(null).ok).toBe(false);
     expect(validatePreferenceUpdates({}).ok).toBe(false);
     expect(validatePreferenceUpdates({ sms: true, email: false })).toEqual({ ok: true, updates: { sms: true, email: false } });
   });
 
-  it('preserves existing opt-outs and phone on single-row-per-player 23505 insert conflict', async () => {
+  it('refuses an unmatched 23505 without moving global opt-outs into a room', async () => {
     harness.db.tables.commander_player_preferences.push({
       id: 'pref-single-alice',
       player_id: USER_ALICE,
@@ -609,29 +619,11 @@ describe('Item #4: GET & PUT /api/player/my-preferences and /commander/my-promos
       body: { venue_id: VENUE_A, notification_preferences: { email: false } },
     });
 
-    expect(res.statusCode).toBe(200);
-    expect(res.body.data.notification_preferences).toEqual({
-      marketing_sms: false,
-      promotions: false,
-      big_wins: true,
-      high_hands: true,
-      sms: false,
-      email: false,
-      push: true,
-    });
-
+    expect(res.statusCode).toBe(409);
     const saved = harness.db.tables.commander_player_preferences.find((r) => r.id === 'pref-single-alice');
-    expect(saved.venue_id).toBe(VENUE_A);
-    expect(saved.notification_preferences.sms).toBe(false);
-    expect(saved.notification_preferences.promotions).toBe(false);
-    expect(saved.notification_preferences.email).toBe(false);
-    expect(saved.notification_preferences.phone).toBe('+15551234567');
-    expect(updateFilters).toHaveLength(1);
-    expect(updateFilters[0]).toEqual([
-      ['id', 'pref-single-alice'],
-      ['player_id', USER_ALICE],
-      ['notification_preferences', JSON.stringify({sms:false,promotions:false,phone:'+15551234567'})],
-    ]);
+    expect(saved.venue_id).toBe(null);
+    expect(saved.notification_preferences).toEqual({sms:false,promotions:false,phone:'+15551234567'});
+    expect(updateFilters).toHaveLength(0);
   });
 
   it('scopes composite-key concurrent-insert 23505 recovery to exact venue row without touching sibling venues', async () => {
@@ -728,6 +720,34 @@ describe('Item #4: GET & PUT /api/player/my-preferences and /commander/my-promos
       ['player_id', USER_ALICE],
       ['notification_preferences', JSON.stringify({sms:false,promotions:true,phone:'+15125550101'})],
     ]);
+  });
+
+  it('insert-conflict recovery cannot overwrite a withdrawal after its exact-scope reread', async () => {
+    const original = {sms:true,marketing_sms:true,marketing_sms_consent:{accepted:true}};
+    let raced;
+    const baseFrom = harness.db.client.from;
+    harness.db.client.from = (table) => {
+      const builder = baseFrom(table);
+      if (table !== 'commander_player_preferences') return builder;
+      builder.insert = () => {
+        raced = {id:'insert-race',player_id:USER_ALICE,venue_id:VENUE_A,notification_preferences:original};
+        harness.db.tables.commander_player_preferences.push(raced);
+        const result = {data:null,error:{code:'23505'}};
+        const chain = {select:()=>chain,maybeSingle:async()=>result};
+        return chain;
+      };
+      const update = builder.update;
+      builder.update = payload => {
+        raced.notification_preferences = {...original,marketing_sms:false,marketing_sms_consent:{accepted:false}};
+        return update(payload);
+      };
+      return builder;
+    };
+    const response = await call(myPreferencesHandler,{method:'PUT',headers:{authorization:'Bearer token-alice'},
+      body:{venue_id:VENUE_A,notification_preferences:{email:false}}});
+    expect(response.statusCode).toBe(409);
+    expect(raced.notification_preferences.marketing_sms).toBe(false);
+    expect(raced.notification_preferences.marketing_sms_consent.accepted).toBe(false);
   });
 
   it('clears stale legacy sms_enabled flag when re-enabling sms and removes player from deliverability opt-outs', async () => {
@@ -1244,29 +1264,226 @@ describe('Item #24: GET /api/notifications/deliverability and DeliverabilityHeal
 // 4. Item #25: Continuous Read-Only Contract Assertions
 // ============================================================================
 describe('Item #25: Read-only contract probe script and login-bridge-probe.yml wiring', () => {
-  it('passes when all endpoints match contract and skips /api/public/verify-receipt gracefully if 404', async () => {
-    const mockFetch = async (url) => {
-      const path = new URL(url).pathname + new URL(url).search;
-      if (path === '/api/public/stream-table') {
+  it('passes when all endpoints match contract and FAILS if /api/public/verify-receipt returns 404 (optionalIf404 is false)', async () => {
+    const okFetch = async (url) => {
+      const p = new URL(url).pathname + new URL(url).search;
+      if (p === '/api/public/stream-table' || p === '/api/public/verify-receipt') {
         return { status: 400, headers: new Headers({ 'cache-control': 'no-store' }) };
       }
-      if (path === '/api/public/verify-receipt') {
-        return { status: 404, headers: new Headers() };
-      }
-      if (path.startsWith('/commander/')) {
+      if (p.startsWith('/commander/')) {
         return { status: 200, headers: new Headers() };
       }
       return { status: 401, headers: new Headers({ 'cache-control': 'private, no-store' }) };
     };
 
-    const result = await runReadOnlyContractsProbe({
+    const okResult = await runReadOnlyContractsProbe({
       origin: 'https://commander.smarter.poker',
-      fetchImpl: mockFetch,
+      fetchImpl: okFetch,
     });
-    expect(result.ok).toBe(true);
-    expect(result.skipped).toBe(1);
-    expect(result.checked).toBe(READONLY_CONTRACT_CHECKS.length - 1);
-    expect(result.failures).toEqual([]);
+    expect(okResult.ok).toBe(true);
+    expect(okResult.skipped).toBe(0);
+    expect(okResult.checked).toBe(READONLY_CONTRACT_CHECKS.length);
+    expect(okResult.failures).toEqual([]);
+
+    const missingVerifyFetch = async (url) => {
+      const p = new URL(url).pathname + new URL(url).search;
+      if (p === '/api/public/verify-receipt') {
+        return { status: 404, headers: new Headers() };
+      }
+      return okFetch(url);
+    };
+    const failResult = await runReadOnlyContractsProbe({
+      origin: 'https://commander.smarter.poker',
+      fetchImpl: missingVerifyFetch,
+    });
+    expect(failResult.ok).toBe(false);
+    expect(failResult.skipped).toBe(0);
+    expect(failResult.failures.some((f) => String(f).includes('/api/public/verify-receipt'))).toBe(true);
+  });
+
+  it('Phase 5 hardening: enforces big_wins, push, and venue_id IS NULL opt-outs, cookie-only subscribe, SW host guard, refresh error banner, automation pause gates, and >200 non-promo winback resilience', async () => {
+    // 1. Big-win room alerts honor big_wins: false, high_hands: false, push: false, venue_id IS NULL global opt-out, and /commander/my-promos click URL
+    webPushSenderMod.sendWebPushToPlayer.mockClear();
+    harness.db.tables.commander_venue_settings[0].desk_customization.big_win_player_alerts_enabled = true;
+    harness.db.tables.commander_player_preferences = [
+      // Alice: promotions=true, big_wins=false -> MUST NOT receive big-win alert!
+      { id: 'pr-1', venue_id: VENUE_A, player_id: USER_ALICE, notification_preferences: { promotions: true, big_wins: false, high_hands: true, push: true } },
+      // Bob: global venue_id=null opts in to big_wins, push=false -> receives in_app ONLY, NO Web Push!
+      { id: 'pr-2', venue_id: null, player_id: USER_BOB, notification_preferences: { promotions: true, big_wins: true, high_hands: true, push: false } },
+      // Third linked player opted in for both in-app + push
+      { id: 'pr-3', venue_id: VENUE_A, player_id: '33333333-3333-4333-8333-333333333333', notification_preferences: { promotions: true, big_wins: true, high_hands: true, push: true } },
+    ];
+    const bigWinRes = await sendOptedInBigWinRoomAlerts(harness.client(), {
+      venueId: VENUE_A,
+      winnerName: 'Champ',
+      kind: 'high_hand',
+      amount: 500,
+      promotionName: 'Hourly High Hand',
+      referenceId: 'hh-bw-1',
+    });
+    expect(bigWinRes.sent).toBe(2); // Bob + third player (Alice excluded via big_wins: false!)
+    expect(webPushSenderMod.sendWebPushToPlayer).toHaveBeenCalledTimes(1); // Only third player (Bob has push: false!)
+    expect(webPushSenderMod.sendWebPushToPlayer.mock.calls[0][1].playerId).toBe('33333333-3333-4333-8333-333333333333');
+    expect(webPushSenderMod.sendWebPushToPlayer.mock.calls[0][1].payload.url).toBe('/commander/my-promos');
+
+    // 2. Global venue_id=null SMS opt-out is counted in deliverability & enforced in notifications/send and churn-winback
+    harness.db.tables.commander_player_preferences = [
+      { id: 'pr-global-sms', venue_id: null, player_id: USER_ALICE, notification_preferences: { sms: false, promotions: false } },
+    ];
+    const delivRes = await call(deliverabilityHandler, { method: 'GET', headers: await staffHeader(MANAGER) });
+    expect(delivRes.statusCode).toBe(200);
+    expect(delivRes.body.data.sms_opt_out_count).toBeGreaterThanOrEqual(1);
+
+    const directSendRes = await call(notificationsSendHandler, {
+      method: 'POST',
+      headers: await staffHeader(MANAGER),
+      body: { venue_id: VENUE_A, player_id: MEMBER_ALICE, type: 'promotion', channels: ['in_app'], message: 'Promo Test' },
+    });
+    expect(directSendRes.statusCode).toBe(201);
+    expect(directSendRes.body.data.sent_count).toBe(0);
+    expect(directSendRes.body.data.failed_count).toBe(1);
+
+    const wbOptOutRes = await call(churnWinbackHandler, {
+      method: 'POST',
+      headers: await staffHeader(MANAGER),
+      body: { venue_id: VENUE_A, member_id: MEMBER_ALICE, comp_amount: 0, message: 'Come Back Soon', channels: ['in_app'] },
+    });
+    expect(wbOptOutRes.statusCode).toBe(201);
+    expect(wbOptOutRes.body.data.sent_count).toBe(0);
+    expect(wbOptOutRes.body.data.deliveries[0].status).toBe('skipped');
+
+    // 3. Cookie-only SSO works on POST and DELETE /api/notifications/subscribe (no Authorization header)
+    testState.cookieUser = { id: USER_ALICE };
+    const cookieSub = await call(subscribeHandler, {
+      method: 'POST',
+      body: { subscription: { endpoint: 'https://fcm.googleapis.com/fcm/send/cookie-sub-1', keys: { p256dh: 'p', auth: 'a' } }, venue_id: VENUE_A },
+    });
+    expect(cookieSub.statusCode).toBe(201);
+    const cookieUnsub = await call(subscribeHandler, {
+      method: 'DELETE',
+      body: { endpoint: 'https://fcm.googleapis.com/fcm/send/cookie-sub-1' },
+    });
+    expect(cookieUnsub.statusCode).toBe(200);
+    testState.cookieUser = null;
+
+    // 4. Automation pause halts all 4 automated pipelines (milestones, win-back attribution, big-win alerts, social auto-post)
+    harness.db.tables.commander_venue_settings[0].desk_customization.automation_pause = { paused: true };
+    harness.db.tables.commander_venue_settings[0].desk_customization.milestone_rewards = {
+      ...DEFAULT_MILESTONE_POLICY,
+      enabled: true,
+    };
+    const pausedMs = await evaluateAndAwardMemberMilestones(harness.client(), {
+      venueId: VENUE_A,
+      member: { ...harness.db.tables.commander_members[0], total_visits: 10 },
+    });
+    expect(pausedMs.skipped).toBe('automation_paused');
+    expect(pausedMs.awarded).toEqual([]);
+
+    const pausedWb = await attributeFrontDeskWinBackReturn(harness.client(), {
+      venueId: VENUE_A,
+      member: harness.db.tables.commander_members[0],
+    });
+    expect(pausedWb.skipped).toBe('automation_paused');
+    expect(pausedWb.redeemed_offer).toBeNull();
+
+    const pausedBigWin = await sendOptedInBigWinRoomAlerts(harness.client(), {
+      venueId: VENUE_A,
+      amount: 500,
+      kind: 'high_hand',
+    });
+    expect(pausedBigWin.skipped).toBe('automation_paused');
+    expect(pausedBigWin.sent).toBe(0);
+
+    const pausedSocial = await publishVenueSocialEvent(harness.client(), {
+      venueId: VENUE_A,
+      eventType: 'high_hand_winner',
+      payload: { player_name: 'Champ', hand_description: 'Quad Aces' },
+    });
+    expect(pausedSocial.published).toBe(false);
+    expect(pausedSocial.reason).toBe('automation_paused');
+
+    // 5. Unpause: failed win-back is NEVER attributed, and >205 non-promo notifications do NOT truncate a valid sent win-back
+    harness.db.tables.commander_venue_settings[0].desk_customization.automation_pause = { paused: false };
+    const recentIso = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    harness.db.tables.commander_notifications = [
+      {
+        id: 'wb-failed-only',
+        venue_id: VENUE_A,
+        player_id: USER_ALICE,
+        notification_type: 'promotion',
+        channel: 'sms',
+        status: 'failed',
+        created_at: recentIso,
+        metadata: { campaign_kind: 'churn_winback', member_id: MEMBER_ALICE, offer_code: 'FAILEDWB' },
+      },
+    ];
+    const failedAttr = await attributeFrontDeskWinBackReturn(harness.client(), {
+      venueId: VENUE_A,
+      member: harness.db.tables.commander_members[0],
+    });
+    expect(failedAttr.redeemed_offer).toBeNull();
+
+    // Seed 210 newer non-promo seat_available notifications + 1 older sent win-back
+    const olderSentIso = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
+    harness.db.tables.commander_notifications = [
+      ...Array.from({ length: 210 }, (_, idx) => ({
+        id: `seat-noise-${idx}`,
+        venue_id: VENUE_A,
+        player_id: USER_ALICE,
+        notification_type: 'seat_available',
+        channel: 'in_app',
+        status: 'sent',
+        created_at: new Date(Date.now() - idx * 1000).toISOString(),
+        metadata: {},
+      })),
+      {
+        id: 'wb-valid-past-200',
+        venue_id: VENUE_A,
+        player_id: USER_ALICE,
+        notification_type: 'promotion',
+        channel: 'in_app',
+        status: 'sent',
+        sent_at: olderSentIso,
+        created_at: olderSentIso,
+        metadata: { campaign_kind: 'churn_winback', member_id: MEMBER_ALICE, offer_code: 'WINBACK50', comp_amount: 50 },
+      },
+    ];
+    const past200Attr = await attributeFrontDeskWinBackReturn(harness.client(), {
+      venueId: VENUE_A,
+      member: harness.db.tables.commander_members[0],
+    });
+    expect(past200Attr.redeemed_offer).toMatchObject({ notification_id: 'wb-valid-past-200', offer_code: 'WINBACK50' });
+
+    // 6. DeliverabilityHealthPanel displays error banner even when cached health exists
+    let fetchAttempt = 0;
+    testState.commanderFetchHandler = async () => {
+      fetchAttempt += 1;
+      if (fetchAttempt === 1) {
+        return new Response(JSON.stringify({
+          success: true,
+          data: {
+            window_days: 7, total_sent: 10, total_failed: 0, total_pending: 0, delivery_rate_pct: 100,
+            by_channel: { sms: { sent: 10, failed: 0, pending: 0, delivery_rate_pct: 100 }, email: { sent: 0, failed: 0, pending: 0, delivery_rate_pct: 0 }, push: { sent: 0, failed: 0, pending: 0, delivery_rate_pct: 0 }, in_app: { sent: 0, failed: 0, pending: 0, delivery_rate_pct: 0 } },
+            sms_opt_out_count: 0, roster_total: 10, linked_account_count: 10, unlinked_member_count: 0, valid_phone_count: 10, valid_email_count: 10, push_subscriber_count: 2, truncated: false,
+          },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ success: false, error: { message: 'Temporary Outage' } }), {
+        status: 503, headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    const { findByTestId, getByLabelText } = render(h(DeliverabilityHealthPanel, { venueId: VENUE_A }));
+    expect((await findByTestId('deliverability-rate-value')).textContent).toBe('100.0%');
+    fireEvent.click(getByLabelText('Refresh Deliverability Health'));
+    const errBanner = await findByTestId('deliverability-error-banner');
+    expect(errBanner.textContent).toContain('Temporary Outage');
+
+    // 7. my-promos.js uses isCommanderServiceWorkerHost, credentials: 'same-origin', and explicit venue scope label
+    const myPromosSrc = readSrc('pages/commander/my-promos.js');
+    expect(myPromosSrc).toContain('isCommanderServiceWorkerHost');
+    expect(myPromosSrc).toContain("credentials: 'same-origin'");
+    expect(myPromosSrc).toContain('data-testid="my-promos-prefs-target-label"');
+    expect(myPromosSrc).toContain('data-testid="my-promos-wrong-host-hint"');
   });
 
   it('flags missing no-store header, unexpected HTTP status, and verifies /api/public/verify-receipt once deployed', () => {
@@ -1302,5 +1519,54 @@ describe('Item #25: Read-only contract probe script and login-bridge-probe.yml w
       expect(src, `${f} must not contain em-dash`).not.toContain('\u2014');
       expect(src, `${f} must not contain en-dash`).not.toContain('\u2013');
     }
+  });
+});
+
+// Global defaults must remain defaults, rather than silently becoming room opt-ins.
+describe('global and room notification preference integration', () => {
+  it.each([{sms:true,sms_enabled:false},{promotions:true,promotional:false}])('retains a false legacy veto within its own preference layer: %j', raw => {
+    const normalized = normalizePreferenceObject(raw);
+    expect(isChannelNotificationOptedOut(normalized,'sms','promotion')).toBe(true);
+    expect(mergeEffectivePlayerPrefs(raw,{sms:true,promotions:true})).toMatchObject({sms:true,promotions:true});
+  });
+
+  it('GET All Rooms reads only the global row and room reads inherit unspecified global keys', async () => {
+    harness.db.tables.commander_player_preferences.push(
+      {id:'global-scope',player_id:USER_ALICE,venue_id:null,notification_preferences:{sms:false,email:false}},
+      {id:'selected-room',player_id:USER_ALICE,venue_id:VENUE_A,notification_preferences:{push:false}},
+      {id:'other-room',player_id:USER_ALICE,venue_id:VENUE_B,updated_at:'2099-01-01',notification_preferences:{sms:true,email:true}});
+    const get = venue_id => call(myPreferencesHandler,{method:'GET',headers:{authorization:'Bearer token-alice'},query:venue_id?{venue_id}:{}});
+    const global = await get(null);
+    expect(global.body.data.venue_id).toBeNull();
+    expect(global.body.data.notification_preferences).toMatchObject({sms:false,email:false});
+    const room = await get(VENUE_A);
+    expect(room.body.data.notification_preferences).toMatchObject({sms:false,email:false,push:false});
+  });
+
+  it('an unrelated room save stores only explicit room overrides and returns effective global defaults', async () => {
+    harness.db.tables.commander_player_preferences.push({id:'global-scope',player_id:USER_ALICE,venue_id:null,notification_preferences:{sms:false,promotions:false}});
+    const response = await call(myPreferencesHandler,{method:'PUT',headers:{authorization:'Bearer token-alice'},body:{venue_id:VENUE_A,notification_preferences:{push:false}}});
+    expect(response.statusCode).toBe(200);
+    expect(response.body.data.notification_preferences).toMatchObject({sms:false,promotions:false,push:false});
+    const row = harness.db.tables.commander_player_preferences.find(p => p.player_id===USER_ALICE && p.venue_id===VENUE_A);
+    expect(row.notification_preferences).toEqual({push:false});
+  });
+
+  it.each(['global','room'])('a required %s lookup failure blocks SMS while preserving available non-SMS preferences', async scope => {
+    harness.db.tables.commander_player_preferences.push({id:'room-positive',player_id:USER_ALICE,venue_id:VENUE_A,notification_preferences:{sms:true,email:true,promotions:true}});
+    const originalFrom = harness.db.client.from;
+    harness.db.client.from = table => {
+      const query = originalFrom(table);
+      if(table!=='commander_player_preferences') return query;
+      let kind='room';
+      const is = query.is;
+      query.is=(column,value)=>{if(column==='venue_id'&&value===null)kind='global';return is(column,value);};
+      const then=query.then.bind(query);
+      query.then=(resolve,reject)=>kind===scope?Promise.resolve({data:null,error:{message:'Preference Store Unavailable'}}).then(resolve,reject):then(resolve,reject);
+      return query;
+    };
+    const map = await loadEffectivePlayerNotificationPrefs(harness.client(),VENUE_A,[USER_ALICE]);
+    expect(isChannelNotificationOptedOut(map.get(USER_ALICE),'sms','promotion')).toBe(true);
+    if(scope==='global')expect(isChannelNotificationOptedOut(map.get(USER_ALICE),'email','promotion')).toBe(false);
   });
 });

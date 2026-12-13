@@ -44,15 +44,25 @@ export default function KioskSelfSignup({ venueId, staffHeader, venueName, onClo
     } catch (err) { setError(err.message || 'Registration Was Not Confirmed. Please See The Desk Before Trying Again.'); }
     finally { busyRef.current = false; setBusy(false); }
   };
-  const confirmation = done && <section className="kiosk-registration-result kiosk-readout" aria-label="Account Created">
-    <div className="kiosk-created-membership"><strong>{done.membership_payment_required ? 'Membership Payment Required' : 'Your Account Is Active'}</strong>
-      <p>{done.membership_payment_required ? 'Visit The Desk To Pay And Activate Your Membership.' : 'Your Player Account Is Ready To Use.'}</p>
-      <p>Player Number: {done.member.member_number}</p></div>
-    {cardImage && <img src={cardImage} alt="Your Player Card QR Code" />}
-    <p className="kiosk-card-print" role="status">{printStatus}</p>
-    <SatinButton variant="secondary" type="button" className="companion-face face-done" onClick={onClose}>Done</SatinButton>
+  if (done) return <section className="kiosk-created kiosk-outcome" aria-label="Account Created">
+    <h2 className="reference-title created-companion">Account Created</h2>
+    <div className="kiosk-outcome-strip kiosk-created-strip">
+      <div className="kiosk-outcome-item kiosk-activation-state">
+        <span aria-hidden="true" className="kiosk-outcome-icon kiosk-activation-icon" />
+        <strong>{done.membership_payment_required ? 'Membership Payment Required' : 'Your Account Is Active'}</strong>
+      </div>
+      <div className="kiosk-outcome-item kiosk-print-state">
+        <span aria-hidden="true" className="kiosk-outcome-icon kiosk-printer-icon" />
+        <span role="status">{printStatus}</span>
+        {cardImage && <img src={cardImage} alt="Your Player Card QR Code" />}
+      </div>
+    </div>
+    <p className="kiosk-outcome-caption">
+      {done.membership_payment_required ? 'Your Account Has Been Created. Please Complete Your Membership Payment At The Desk To Activate Your Membership.' : 'Your Player Account Is Ready To Use.'}
+      <small>Player Number: {done.member.member_number}</small>
+    </p>
+    <SatinButton variant="primary" type="button" className="kiosk-outcome-done companion-face face-done" onClick={onClose}>Done</SatinButton>
   </section>;
-  if (done) return <div className="kiosk-created"><h2 className="reference-title created-companion">Account Created</h2>{confirmation}</div>;
   return <form onSubmit={submit} className="space-y-4">
     <h2 className="reference-title member-title font-bold text-center">New Member</h2>
     <fieldset disabled={!!done || busy} className="kiosk-signup-fields">
