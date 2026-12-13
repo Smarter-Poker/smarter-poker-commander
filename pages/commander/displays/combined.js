@@ -32,26 +32,18 @@ import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
 import { displayPlayerName, displayRefreshMs } from '../../../src/lib/commander/displayPrivacy';
-import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
-import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
-import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
-import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
+import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import TvSlideRotation, { useVenueDisplaySlides } from '../../../src/components/commander/displays/TvSlideRotation';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
-import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
-
-const TvTakeoverOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
-  { ssr: false }
-);
-
-const TvEmergencyOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
-  { ssr: false }
-);
+import {
+  saveTvBoardSnapshot,
+  loadTvBoardSnapshot,
+  formatSnapshotAgeLabel,
+} from '../../../src/lib/commander/tvOfflineSnapshot';
 
 function formatClockTime(seconds) {
   if (seconds == null || seconds <= 0) return '0:00';
@@ -134,12 +126,17 @@ export default function CombinedDisplay() {
   const wakeLockRef = useRef(null);
 
   const { clubName, logoUrl: clubLogoUrl } = useClubBranding();
-  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: rawLayout === 'clock' ? 'clock' : 'combined', tournamentId: clockData?.tournament?.id || null });
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: rawLayout === 'clock' ? 'clock' : 'combined', tournamentId: clockData?.tournament?.id || null });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
   const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
   const tr = bilingual.tr;
-  const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
-  const customSlides = useVenueDisplaySlides(venueId, deviceConfig);
+  const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
+  const boardLoadedRef = useRef(false);
+  boardLoadedRef.current = boardLoaded;
+  const customSlides = useVenueDisplaySlides(venueId, deviceConfig, {
+    isTournamentBreak: Boolean(clockData?.current_level?.is_break || clockData?.tournament?.is_break),
+    isIdle: !loading && promotions.length === 0,
+  });
   const lastHighHandIdRef = useRef(undefined);
   const deviceConfigRef = useRef(deviceConfig);
   deviceConfigRef.current = deviceConfig;
@@ -219,6 +216,12 @@ export default function CombinedDisplay() {
         );
       }
 
+      let nextWaitlists = null;
+      let nextTables = null;
+      let nextPromos = null;
+      let nextHighHand = undefined;
+      let nextRecentHh = null;
+
       if (panels.includes('waitlist') && vid) {
         tasks.push(
           commanderFetch(`/api/commander/waitlist?venue_id=${vid}`, opts)
@@ -232,7 +235,8 @@ export default function CombinedDisplay() {
                   : asArray(d.entries).length > 0
                     ? asArray(d.entries)
                     : asArray(json.data);
-                setWaitlists(list.filter(w => ['waiting', 'called'].includes(w.status)));
+                nextWaitlists = list.filter(w => ['waiting', 'called'].includes(w.status));
+                setWaitlists(nextWaitlists);
               }
             })
             .catch(() => { anyError = true; })
@@ -247,7 +251,8 @@ export default function CombinedDisplay() {
               const json = await res.json().catch(() => null);
               if (json?.success) {
                 const d = apiData(json);
-                setTables(asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(json.data));
+                nextTables = asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(json.data);
+                setTables(nextTables);
               }
             })
             .catch(() => { anyError = true; })
@@ -260,7 +265,8 @@ export default function CombinedDisplay() {
             .then(async (res) => {
               if (!res.ok) { anyError = true; return; }
               const json = await res.json().catch(() => null);
-              setPromotions(normalizeActivePromotions(json));
+              nextPromos = normalizeActivePromotions(json);
+              setPromotions(nextPromos);
             })
             .catch(() => { anyError = true; })
         );
@@ -276,6 +282,8 @@ export default function CombinedDisplay() {
               const handFeed = readDisplayHighHand(json);
               if (!handFeed) { anyError = true; return; }
               const nextHh = handFeed.current ?? null;
+              nextHighHand = nextHh;
+              nextRecentHh = handFeed.recent ?? [];
               const nextHhId = nextHh?.id ? String(nextHh.id) : null;
               if (lastHighHandIdRef.current === undefined) {
                 lastHighHandIdRef.current = nextHhId;
@@ -288,7 +296,7 @@ export default function CombinedDisplay() {
                 }, deviceConfigRef.current);
               }
               setHighHand(nextHh);
-              setRecentHighHands(handFeed.recent ?? []);
+              setRecentHighHands(nextRecentHh);
             })
             .catch(() => { anyError = true; })
         );
@@ -297,7 +305,29 @@ export default function CombinedDisplay() {
       await Promise.allSettled(tasks);
       if (opts.signal?.aborted) return;
       setFetchError(anyError && tasks.length > 0 ? 'Some Display Panels Are Reconnecting...' : '');
-      if (!anyError) markGood();
+      if (!anyError) {
+        markGood();
+        setOfflineSnapLabel('');
+        if (vid) {
+          saveTvBoardSnapshot(vid, 'combined', {
+            ...(nextWaitlists ? { waitlists: nextWaitlists } : {}),
+            ...(nextTables ? { tables: nextTables } : {}),
+            ...(nextPromos ? { promotions: nextPromos } : {}),
+            ...(nextHighHand !== undefined ? { highHand: nextHighHand } : {}),
+            ...(nextRecentHh ? { recentHighHands: nextRecentHh } : {}),
+          });
+        }
+      } else if (!boardLoadedRef.current && vid) {
+        const snap = loadTvBoardSnapshot(vid, 'combined');
+        if (snap?.data) {
+          if (Array.isArray(snap.data.waitlists)) setWaitlists(snap.data.waitlists);
+          if (Array.isArray(snap.data.tables)) setTables(snap.data.tables);
+          if (Array.isArray(snap.data.promotions)) setPromotions(snap.data.promotions);
+          if (snap.data.highHand !== undefined) setHighHand(snap.data.highHand);
+          if (Array.isArray(snap.data.recentHighHands)) setRecentHighHands(snap.data.recentHighHands);
+          setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+        }
+      }
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[displays/combined]', err);
@@ -383,10 +413,10 @@ export default function CombinedDisplay() {
   const gridClass = panels.length <= 1
     ? 'grid-cols-1 grid-rows-1'
     : panels.length === 2
-      ? 'grid-cols-1 grid-rows-2 md:grid-cols-2 md:grid-rows-1 cmd-tv-landscape-cols-2'
+      ? 'grid-cols-1 grid-rows-2 md:grid-cols-2 md:grid-rows-1 cmd-tv-desktop-cols-2 cmd-tv-desktop-rows-1'
       : panels.length === 3
-        ? 'grid-cols-1 grid-rows-3 md:grid-cols-3 md:grid-rows-1 cmd-tv-landscape-cols-3'
-        : 'grid-cols-1 auto-rows-[minmax(16rem,1fr)] md:grid-cols-2 cmd-tv-landscape-cols-2';
+        ? 'grid-cols-1 grid-rows-3 md:grid-cols-3 md:grid-rows-1 cmd-tv-desktop-cols-3 cmd-tv-desktop-rows-1'
+        : 'grid-cols-1 auto-rows-[minmax(16rem,1fr)] md:grid-cols-2 cmd-tv-desktop-cols-2';
 
   const content = (
     <>
@@ -400,7 +430,16 @@ export default function CombinedDisplay() {
         .called { animation: pulse-called 1.5s ease-in-out infinite; }
       `} />
 
-      <TvOrientationFrame orientation={orientation}>
+      <TvDisplayShell
+        screenName="Combined"
+        venueId={venueId}
+        venueName={clubName || ''}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        staleLabel={tr(staleLabel) || offlineSnapLabel}
+        isPreview={isPreview}
+      >
       <div
         onClick={goFullscreen}
         className="h-screen bg-black text-white font-sans select-none overflow-hidden flex flex-col"
@@ -449,7 +488,7 @@ export default function CombinedDisplay() {
                 case 'tables':
                   return <TablesPanel key="tables" tables={tables} tr={tr} />;
                 case 'promotions':
-                  return <PromotionsPanel key="promotions" promotions={promotions} customSlides={customSlides} tr={tr} />;
+                  return <PromotionsPanel key="promotions" promotions={promotions} customSlides={customSlides} venueId={venueId} isPreview={isPreview} tr={tr} />;
                 case 'high_hand':
                   return <HighHandPanel key="high_hand" highHand={highHand} recent={recentHighHands} tr={tr} />;
                 default:
@@ -475,11 +514,7 @@ export default function CombinedDisplay() {
           />
         </div>
       </div>
-      </TvOrientationFrame>
-      <TvStaleNote label={tr(staleLabel)} />
-      <TvDimOverlay config={deviceConfig} venueName={clubName || ''} />
-      <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} venueName={clubName || ''} />
+      </TvDisplayShell>
     </>
   );
 
@@ -725,7 +760,7 @@ function TablesPanel({ tables, tr = (s) => s }) {
   );
 }
 
-function PromotionsPanel({ promotions, customSlides = [], tr = (s) => s }) {
+function PromotionsPanel({ promotions, customSlides = [], venueId = null, isPreview = false, tr = (s) => s }) {
   const deck = useMemo(() => {
     const items = asArray(promotions).map((promo, i) => ({
       kind: 'promo',
@@ -762,7 +797,7 @@ function PromotionsPanel({ promotions, customSlides = [], tr = (s) => s }) {
   if (activeItem?.kind === 'custom_slide') {
     return (
       <div className="cmd-tv-panel p-4 flex flex-col items-center justify-center overflow-hidden text-center">
-        <TvSlideRotation slide={activeItem.slide} compact />
+        <TvSlideRotation slide={activeItem.slide} compact venueId={venueId} isPreview={isPreview} />
       </div>
     );
   }

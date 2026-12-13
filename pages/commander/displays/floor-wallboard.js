@@ -12,7 +12,6 @@
  * never mounts CommanderLayout or the global header). Live updates via useCommanderSync + 15s refresh.
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import {
   Loader2, AlertTriangle, ShieldAlert, Bell, Clock, Users, Wrench,
@@ -21,10 +20,7 @@ import {
 import SEOHead from '../../../src/components/seo/SEOHead';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
-import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
-import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
-import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
-import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
+import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth';
@@ -35,16 +31,11 @@ import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import { URGENT_ALERT_RING_CSS, useUrgentAlertCue } from '../../../src/lib/commander/floorUrgentAlertCue';
-
-const TvTakeoverOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
-  { ssr: false }
-);
-
-const TvEmergencyOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
-  { ssr: false }
-);
+import {
+  saveTvBoardSnapshot,
+  loadTvBoardSnapshot,
+  formatSnapshotAgeLabel,
+} from '../../../src/lib/commander/tvOfflineSnapshot';
 
 const DOWN_DURATION_MIN = 30;
 const WARN_DOWN_MIN = 25;
@@ -309,9 +300,12 @@ export default function FloorWallboardDisplay() {
   const wakeLockRef = useRef(null);
   const tvBarTimerRef = useRef(null);
 
-  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'floor-wallboard' });
+  const isPreview = router.query.preview === '1';
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'floor-wallboard' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
-  const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
+  const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
+  const boardLoadedRef = useRef(false);
+  boardLoadedRef.current = boardLoaded;
 
   useEffect(() => {
     try {
@@ -379,27 +373,61 @@ export default function FloorWallboardDisplay() {
       );
       if (signal?.aborted) return;
 
+      let nextTables = null;
+      let nextRotations = null;
+      let nextWaitlist = null;
       if (attnJson?.success) setAttention(attnJson);
       if (tablesJson?.success) {
         const d = apiData(tablesJson);
-        setTables(asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tablesJson.data));
+        nextTables = asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tablesJson.data);
+        setTables(nextTables);
       }
       if (rotationJson?.success) setRotationData(apiData(rotationJson));
       if (rotsJson?.success) {
         const d = apiData(rotsJson);
-        setRotations(asArray(d.rotations).length > 0 ? asArray(d.rotations) : asArray(rotsJson.data));
+        nextRotations = asArray(d.rotations).length > 0 ? asArray(d.rotations) : asArray(rotsJson.data);
+        setRotations(nextRotations);
       }
       if (waitlistJson?.success) {
         const d = apiData(waitlistJson);
-        setWaitlist(Array.isArray(waitlistJson.data) ? waitlistJson.data : asArray(d.entries || d.waitlist));
+        nextWaitlist = Array.isArray(waitlistJson.data) ? waitlistJson.data : asArray(d.entries || d.waitlist);
+        setWaitlist(nextWaitlist);
       }
 
       const healthy = Boolean(tablesJson?.success && waitlistJson?.success);
       setFetchError(healthy ? '' : 'Some Wallboard Feeds Are Unavailable. Reconnecting.');
-      if (healthy) markGood();
+      if (healthy) {
+        markGood();
+        setOfflineSnapLabel('');
+        saveTvBoardSnapshot(venueId, 'floor-wallboard', {
+          tables: nextTables || [],
+          rotations: nextRotations || [],
+          waitlist: nextWaitlist || [],
+          ...(attnJson?.success ? { attention: attnJson } : {}),
+        });
+      } else if (!boardLoadedRef.current && !tablesJson?.success && !waitlistJson?.success) {
+        const snap = loadTvBoardSnapshot(venueId, 'floor-wallboard');
+        if (snap?.data) {
+          if (Array.isArray(snap.data.tables)) setTables(snap.data.tables);
+          if (Array.isArray(snap.data.rotations)) setRotations(snap.data.rotations);
+          if (Array.isArray(snap.data.waitlist)) setWaitlist(snap.data.waitlist);
+          if (snap.data.attention) setAttention(snap.data.attention);
+          setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+        }
+      }
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[displays/floor-wallboard]', err);
+        if (!boardLoadedRef.current) {
+          const snap = loadTvBoardSnapshot(venueId, 'floor-wallboard');
+          if (snap?.data) {
+            if (Array.isArray(snap.data.tables)) setTables(snap.data.tables);
+            if (Array.isArray(snap.data.rotations)) setRotations(snap.data.rotations);
+            if (Array.isArray(snap.data.waitlist)) setWaitlist(snap.data.waitlist);
+            if (snap.data.attention) setAttention(snap.data.attention);
+            setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+          }
+        }
         setFetchError('Connection Interrupted - Retrying');
       }
     } finally {
@@ -572,7 +600,16 @@ export default function FloorWallboardDisplay() {
         {urgentCue.flashing ? urgentCue.announcement : ''}
       </div>
 
-      <TvOrientationFrame orientation={orientation}>
+      <TvDisplayShell
+        screenName="Floor Wallboard"
+        venueId={venueId}
+        venueName={venueName || ''}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        staleLabel={staleLabel || offlineSnapLabel}
+        isPreview={isPreview}
+      >
       <div
         data-wallboard-density={density}
         onMouseMove={revealTvControls}
@@ -580,9 +617,9 @@ export default function FloorWallboardDisplay() {
         className="h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none overflow-hidden flex flex-col"
       >
         {/* Top Command Header */}
-        <header className="bg-[#0A1829] border-b border-[#445E77] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
+        <header className="bg-[#0A1829] border-b border-[#445E77] px-4 sm:px-6 cmd-tv-desktop-px-8 py-3 flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
           <div className="flex flex-wrap items-center gap-3">
-            {!isTvMode && (
+            {isPreview && !isTvMode && (
               <SatinButton
                 variant="secondary"
                 onClick={() => router.push('/commander/floor').catch(() => {})}
@@ -600,9 +637,9 @@ export default function FloorWallboardDisplay() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {!isTvMode && tvControls}
+            {isPreview && !isTvMode && tvControls}
             <div className="pl-2 text-right">
-              <p className="text-2xl sm:text-3xl font-mono font-black tabular-nums text-white leading-none">
+              <p className="text-2xl sm:text-3xl cmd-tv-desktop-text-3xl font-mono font-black tabular-nums text-white leading-none">
                 {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
               </p>
             </div>
@@ -623,7 +660,7 @@ export default function FloorWallboardDisplay() {
         )}
 
         {/* Room Summary KPIs Strip */}
-        <section aria-label="Room Summary KPIs" className="bg-[#0A1829]/80 border-b border-[#2A4560] px-4 sm:px-6 py-3 grid grid-cols-2 sm:grid-cols-5 gap-3 flex-shrink-0">
+        <section aria-label="Room Summary KPIs" className="bg-[#0A1829]/80 border-b border-[#2A4560] px-4 sm:px-6 cmd-tv-desktop-px-8 py-3 grid grid-cols-2 sm:grid-cols-5 cmd-tv-desktop-cols-5 gap-3 flex-shrink-0">
           <div className="rounded-xl border border-[#2A4560] bg-[#040D18] px-4 py-2.5">
             <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Active Tables</p>
             <p className="text-2xl sm:text-3xl font-black text-[#F2F7FF] tabular-nums">
@@ -695,9 +732,9 @@ export default function FloorWallboardDisplay() {
         )}
 
         {/* Main 10-Foot Podium Grid */}
-        <main className="flex-1 p-4 sm:p-6 grid grid-cols-1 xl:grid-cols-12 cmd-tv-landscape-wallboard gap-4 min-h-0 overflow-hidden">
+        <main className="flex-1 p-4 sm:p-6 cmd-tv-desktop-p-6 grid grid-cols-1 xl:grid-cols-12 cmd-tv-desktop-wallboard gap-4 min-h-0 overflow-hidden">
           {loading ? (
-            <div className="xl:col-span-12 cmd-tv-landscape-col-12 flex items-center justify-center py-20">
+            <div className="xl:col-span-12 cmd-tv-desktop-col-12 flex items-center justify-center py-20">
               <Loader2 className="w-12 h-12 text-[#F2F7FF] animate-spin" aria-hidden="true" />
             </div>
           ) : (
@@ -706,22 +743,24 @@ export default function FloorWallboardDisplay() {
               {showTables && (
                 <section
                   aria-label="Active Tables And Dealer Push Countdowns"
-                  className={`${activeView === 'tables' ? 'xl:col-span-12 cmd-tv-landscape-col-12' : 'xl:col-span-8 cmd-tv-landscape-col-8'} rounded-2xl border border-[#2A4560] bg-[#0A1829] p-4 flex flex-col min-h-0 overflow-hidden`}
+                  className={`${activeView === 'tables' ? 'xl:col-span-12 cmd-tv-desktop-col-12' : 'xl:col-span-8 cmd-tv-desktop-col-8'} rounded-2xl border border-[#2A4560] bg-[#0A1829] p-4 flex flex-col min-h-0 overflow-hidden`}
                 >
                   <div className="mb-3 flex items-center justify-between gap-2">
                     <h2 className="text-base sm:text-lg font-extrabold uppercase tracking-wider text-[#F2F7FF] flex items-center gap-2">
                       <Layers className="w-5 h-5" aria-hidden="true" />
                       Active Tables &amp; Dealer Countdowns ({model.activeTables.length})
                     </h2>
-                    <SatinChip selected={false} onClick={() => fetchData()} style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}>
-                      Refresh Now
-                    </SatinChip>
+                    {isPreview && (
+                      <SatinChip selected={false} onClick={() => fetchData()} style={{ minHeight: 44, padding: '0 12px', fontSize: 12, fontWeight: 700 }}>
+                        Refresh Now
+                      </SatinChip>
+                    )}
                   </div>
 
                   {model.activeTables.length === 0 ? (
                     <p className="text-xl font-bold text-[#9FB3C8] text-center py-12">No Active Tables Running</p>
                   ) : (
-                    <div className={`grid ${densityCfg.tableGrid}`}>
+                    <div className={`grid ${densityCfg.tableGrid} cmd-tv-desktop-cols-2`}>
                       {model.activeTables.map((t) => (
                         <div
                           key={t.id}
@@ -806,7 +845,7 @@ export default function FloorWallboardDisplay() {
 
               {/* Right Column: Active Floor Calls + Waitlist Depth By Stakes */}
               {(showCalls || showWaitlist) && (
-                <div className={`${activeView === 'all' ? 'xl:col-span-4 cmd-tv-landscape-col-4' : 'xl:col-span-12 cmd-tv-landscape-col-12'} flex flex-col gap-4 min-h-0 overflow-hidden`}>
+                <div className={`${activeView === 'all' ? 'xl:col-span-4 cmd-tv-desktop-col-4' : 'xl:col-span-12 cmd-tv-desktop-col-12'} flex flex-col gap-4 min-h-0 overflow-hidden`}>
                   {showCalls && (
                     <section
                       aria-label="Active Floor Calls"
@@ -913,12 +952,7 @@ export default function FloorWallboardDisplay() {
           )}
         </main>
       </div>
-      </TvOrientationFrame>
-
-      <TvStaleNote label={staleLabel} />
-      <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
-      <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />
+      </TvDisplayShell>
     </>
   );
 

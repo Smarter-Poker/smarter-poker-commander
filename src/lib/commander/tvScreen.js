@@ -55,7 +55,7 @@ export function computeOrbiterOffset(step, { enabled = true } = {}) {
  */
 export function isObsOverlayUrl(search = '', pathname = '') {
   const pathStr = String(pathname || '').toLowerCase();
-  if (pathStr.includes('/stream-overlay')) return true;
+  if (pathStr.includes('/stream-overlay') || pathStr.includes('/l-bar')) return true;
   const raw = String(search || '').replace(/^\?/, '');
   if (!raw) return false;
   try {
@@ -236,10 +236,10 @@ export function claimTvReload(storage, version) {
   }
 }
 
-/** A takeover, emergency alert, or finite animation in progress means "not now". */
+/** A takeover, emergency notice, identify/interrupt/celebration banner, or finite animation means "not now". */
 export function isTvQuiet(doc) {
   try {
-    if (doc.querySelector('.tv-takeover-card, [data-tv-busy], [data-tv-emergency]')) return false;
+    if (doc.querySelector('.tv-takeover-card, [data-tv-busy], [data-tv-emergency], [data-tv-identify-overlay], [data-tv-seat-call-banner], [data-tv-tournament-moment], [data-tv-celebration-overlay], [data-tv-commissioning-grid]')) return false;
     const animations = typeof doc.getAnimations === 'function' ? doc.getAnimations() : [];
     return !animations.some(animation => {
       if (animation.playState !== 'running') return false;

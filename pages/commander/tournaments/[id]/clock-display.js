@@ -35,25 +35,16 @@ import {
   saveDisplayPrefs,
   buildDisplayContainerStyle,
   getBurnInShiftOffset,
-  resolveTvOrientation,
 } from '../../../../src/lib/commander/displayPrefs';
 import { confirmedClock } from '../../../../src/lib/commander/clockScreenStatus';
 import { announceBlindLevelChange } from '../../../../src/lib/commander/offlineBlindAudio';
 import DisplayAccessibilityBar from '../../../../src/components/commander/displays/DisplayAccessibilityBar';
+import DisplayPreviewBackButton from '../../../../src/components/commander/displays/DisplayPreviewBackButton';
+import TvDisplayShell from '../../../../src/components/commander/displays/TvDisplayShell';
+import { useTvScreen } from '../../../../src/lib/commander/tvScreen';
 import { isFullscreenActive, requestElementFullscreen } from '../../../../src/lib/commander/tvViewportFit';
-import TvDimOverlay from '../../../../src/components/commander/displays/TvDimOverlay';
-import TvOrientationFrame from '../../../../src/components/commander/displays/TvOrientationFrame';
+import { broadcastTvSignal } from '../../../../src/lib/commander/tvRealtime';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
-
-const TvTakeoverOverlay = dynamic(
-  () => import('../../../../src/components/commander/displays/TvTakeoverOverlay'),
-  { ssr: false }
-);
-
-const TvEmergencyOverlay = dynamic(
-  () => import('../../../../src/components/commander/displays/TvEmergencyOverlay'),
-  { ssr: false }
-);
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
@@ -308,14 +299,14 @@ export default function ClockDisplay() {
   const [actionError, setActionError] = useState(null);
 
   const resolvedVenueId = venueId || router.query.venue_id || router.query.venue || null;
-  const { deviceConfig } = useDisplayHeartbeat({
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({
     venueId: resolvedVenueId,
     currentScreen: 'clock',
     tournamentId: id,
     disabled: previewParam,
     screenReady: Boolean(data?.tournament?.id === id && !loadError),
   });
-  const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
+  const { staleLabel } = useTvScreen();
   const nextRead = useRef(0);
   const appliedRead = useRef(0);
 
@@ -349,6 +340,8 @@ export default function ClockDisplay() {
   const prevLevelRef = useRef(null);
   const lastBreakAlertKeyRef = useRef(null);
   const prevFinalTableRef = useRef(false);
+  const prevHandForHandRef = useRef(false);
+  const prevBubbleRef = useRef(false);
   const mutedRef = useRef(false);
   const voiceEnabledRef = useRef(false);
   const serverOffsetRef = useRef(0);
@@ -709,6 +702,24 @@ export default function ClockDisplay() {
       const onBreakNow = Boolean(alertsObj.on_break) || tourney.status === 'break' || Boolean(currentRowObj?.is_break);
       const breakKey = buildBreakAlertKey(currentLevel, onBreakNow);
       const isFinalTableNow = Boolean(alertsObj.final_table) || tourney.status === 'final_table';
+      const isH4hNow = Boolean(alertsObj.hand_for_hand) || tourney.status === 'hand_for_hand';
+      const payoutsArr = asArray(payload.stats?.payouts);
+      const placesPaid = payoutsArr.length > 0 ? payoutsArr.length : Number(tourney.payout_places || 0);
+      const playersRem = Number(payload.stats?.players_remaining ?? tourney.players_remaining ?? 0);
+      const isBubbleNow = placesPaid > 0 && playersRem === placesPaid + 1;
+      const emitMomentVenueId = tourney.venue_id || resolvedVenueId || null;
+
+      const emitTournamentMoment = (momentPayload) => {
+        if (previewParam || !emitMomentVenueId) return;
+        broadcastTvSignal(emitMomentVenueId, 'tournament_moment', momentPayload);
+        if (typeof window !== 'undefined') {
+          try {
+            window.dispatchEvent(new CustomEvent('commander-tv-tournament-moment', {
+              detail: { ...momentPayload, audioHandled: true },
+            }));
+          } catch { /* ignore */ }
+        }
+      };
 
       const levelChanged = prevLevelRef.current !== null && currentLevel !== prevLevelRef.current;
       const enteringBreak = Boolean(breakKey && breakKey !== lastBreakAlertKeyRef.current && prevLevelRef.current !== null);
@@ -738,17 +749,37 @@ export default function ClockDisplay() {
           if (displayOpts.sound_break !== false) {
             playAlert('break', soundPack);
           }
+          const breakMins = Number(currentRowObj?.duration ?? currentRowObj?.duration_minutes ?? 0);
+          const curColorUp = formatColorUpLabel(currentRowObj?.color_up);
           if (voiceEnabledRef.current && !mutedRef.current) {
-            const breakMins = Number(currentRowObj?.duration ?? currentRowObj?.duration_minutes ?? 0);
             const durSpeech = breakMins > 0 ? ` ${breakMins} Minute Break.` : '';
-            const curColorUp = formatColorUpLabel(currentRowObj?.color_up);
             const colorSpeech = curColorUp ? ` ${curColorUp}.` : '';
             announceCustom(`Break Time.${durSpeech}${colorSpeech}`, { force: true, playChime: false });
           }
+          emitTournamentMoment({
+            moment: curColorUp ? 'color_up' : 'break',
+            tournament_name: tourney.name || '',
+            duration_minutes: breakMins || undefined,
+            color_up: curColorUp || undefined,
+          });
         }
         lastBreakAlertKeyRef.current = breakKey;
       } else if (!breakKey) {
         lastBreakAlertKeyRef.current = null;
+      }
+      if (isH4hNow && !prevHandForHandRef.current && prevLevelRef.current !== null) {
+        emitTournamentMoment({
+          moment: 'hand_for_hand',
+          tournament_name: tourney.name || '',
+        });
+      }
+      if (isBubbleNow && !prevBubbleRef.current && prevLevelRef.current !== null) {
+        emitTournamentMoment({
+          moment: 'bubble',
+          tournament_name: tourney.name || '',
+          players_remaining: playersRem,
+          places_paid: placesPaid,
+        });
       }
       if (isFinalTableNow && !prevFinalTableRef.current && prevLevelRef.current !== null) {
         if (displayOpts.sound_final_table !== false) {
@@ -757,7 +788,13 @@ export default function ClockDisplay() {
         if (voiceEnabledRef.current && !mutedRef.current) {
           announceCustom('Final Table. Players Please Take Your Assigned Seats.', { force: true, playChime: false });
         }
+        emitTournamentMoment({
+          moment: 'final_table_redraw',
+          tournament_name: tourney.name || '',
+        });
       }
+      prevHandForHandRef.current = isH4hNow;
+      prevBubbleRef.current = isBubbleNow;
       prevFinalTableRef.current = isFinalTableNow;
       prevLevelRef.current = currentLevel;
     } catch (err) {
@@ -1061,6 +1098,16 @@ export default function ClockDisplay() {
     return (
       <>
         <SEOHead title="Commander - Clock Display" description="Club Commander Poker Room Management Tool." noindex={true} />
+        <TvDisplayShell
+          screenName="Tournament Clock"
+          venueId={resolvedVenueId}
+          deviceId={deviceId}
+          deviceConfig={deviceConfig}
+          queryOrientation={router.query.orientation}
+          staleLabel={staleLabel}
+          isPreview={previewParam}
+          skipOverlays={previewParam || Boolean(rehearsalScene)}
+        >
         <div style={S.loading}>
           <div style={{ textAlign: 'center', maxWidth: 480, padding: 32, background: '#0A1829', border: '2px solid #445E77', borderRadius: 16 }}>
             <p style={{ color: '#EF4444', fontSize: 22, fontWeight: 700, marginBottom: 12 }}>Clock Display Unavailable</p>
@@ -1081,6 +1128,7 @@ export default function ClockDisplay() {
             </SatinButton>
           </div>
         </div>
+        </TvDisplayShell>
       </>
     );
   }
@@ -1089,9 +1137,20 @@ export default function ClockDisplay() {
     return (
       <>
         <SEOHead title="Commander - Clock Display" description="Club Commander Poker Room Management Tool." noindex={true} />
+        <TvDisplayShell
+          screenName="Tournament Clock"
+          venueId={resolvedVenueId}
+          deviceId={deviceId}
+          deviceConfig={deviceConfig}
+          queryOrientation={router.query.orientation}
+          staleLabel={staleLabel}
+          isPreview={previewParam}
+          skipOverlays={previewParam || Boolean(rehearsalScene)}
+        >
         <div style={S.loading}>
           <p style={{ color: '#FFFFFF', fontSize: 24, fontFamily: 'Inter, sans-serif' }}>Loading Tournament Clock...</p>
         </div>
+        </TvDisplayShell>
       </>
     );
   }
@@ -1259,7 +1318,18 @@ export default function ClockDisplay() {
         }
       `} />
 
-      <TvOrientationFrame orientation={orientation}>
+      <TvDisplayShell
+        screenName="Tournament Clock"
+        venueId={resolvedVenueId}
+        venueName={t.venue_name || ''}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        queryAmbient={router.query.ambient}
+        staleLabel={staleLabel}
+        isPreview={previewParam}
+        skipOverlays={previewParam || Boolean(rehearsalScene)}
+      >
       <div
         style={{
           ...S.container,
@@ -1300,7 +1370,7 @@ export default function ClockDisplay() {
           <div style={S.handTimerOverlay} onClick={(e) => { e.stopPropagation(); setHandTimerActive(false); }}>
             <div style={S.handTimerBox}>
               <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: 2, opacity: 0.75, marginBottom: 4 }}>PLAYER ON THE CLOCK</div>
-              <div style={{ fontSize: 96, fontWeight: 800, fontFamily: "var(--font-inter), 'Segoe UI', sans-serif", fontFeatureSettings: "'zero' 0", color: handTimerSeconds <= 10 ? '#EF4444' : '#FFFFFF' }}>
+              <div style={{ fontSize: 96, fontWeight: 800, fontFamily: "'CommanderTvTabular', 'Inter', -apple-system, 'Segoe UI', sans-serif", fontVariantNumeric: 'tabular-nums', fontFeatureSettings: "'zero' 0, 'tnum' 1", color: handTimerSeconds <= 10 ? '#EF4444' : '#FFFFFF' }}>
                 {handTimerSeconds}
               </div>
               <div style={{ fontSize: 14, opacity: 0.6, marginTop: 4 }}>Click To Dismiss</div>
@@ -1443,7 +1513,12 @@ export default function ClockDisplay() {
         )}
 
         {/* ===== HEADER ===== */}
-        <div style={{ ...S.header, background: theme.headerBg, borderBottomColor: theme.accent }}>
+        <div style={{ ...S.header, background: theme.headerBg, borderBottomColor: theme.accent, position: 'relative' }}>
+          {previewParam && (
+            <div style={{ position: 'absolute', left: 16, top: '50%', transform: 'translateY(-50%)', zIndex: 2 }}>
+              <DisplayPreviewBackButton fallbackHref={id ? `/commander/tournaments/${id}/clock` : '/commander/displays'} />
+            </div>
+          )}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 14 }}>
             {displayOpts.logo_url && <img src={displayOpts.logo_url} alt="Venue Logo" style={{ height: 36 }} loading="lazy" />}
             <div style={{ ...S.headerTitle, fontSize: 38, textTransform: 'uppercase', color: theme.text }}>
@@ -2029,10 +2104,7 @@ export default function ClockDisplay() {
           ? <FloorStatusStrip venueId={resolvedVenueId} deviceConfig={deviceConfig} showPoweredBy={true} />
           : <FloorStatusStrip venueId={null} deviceConfig={deviceConfig} showPoweredBy={true} />}
       </div>
-      </TvOrientationFrame>
-      <TvDimOverlay config={deviceConfig} venueName={t.venue_name || ''} />
-      <TvTakeoverOverlay venueId={resolvedVenueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={resolvedVenueId} />
+      </TvDisplayShell>
     </>
   );
 }
@@ -2062,7 +2134,7 @@ const S = {
   loading: { minHeight: 'var(--commander-public-viewport, 100vh)', background: '#0D192E', display: 'flex', alignItems: 'center', justifyContent: 'center' },
   container: {
     width: '100%', maxWidth: '100%', boxSizing: 'border-box',
-    height: 'var(--commander-public-viewport, 100vh)', maxHeight: 'var(--commander-public-viewport, 100vh)', fontFamily: "var(--font-inter), 'Segoe UI', sans-serif", color: '#FFFFFF',
+    height: 'var(--commander-public-viewport, 100vh)', maxHeight: 'var(--commander-public-viewport, 100vh)', fontFamily: "'CommanderTvTabular', 'Inter', -apple-system, 'Segoe UI', sans-serif", color: '#FFFFFF',
     display: 'flex', flexDirection: 'column', userSelect: 'none', position: 'relative',
     overflow: 'hidden', transition: 'transform 0.5s ease', fontFeatureSettings: "'zero' 0",
     overscrollBehavior: 'none',
@@ -2088,12 +2160,12 @@ const S = {
     padding: '3px 8px', textAlign: 'center',
   },
   statLabel: { fontSize: 17, color: '#FFFFFF', fontWeight: 600, lineHeight: 1.15 },
-  statValue: { fontSize: 26, color: '#FFFFFF', fontWeight: 800, lineHeight: 1.2 },
+  statValue: { fontSize: 26, color: '#FFFFFF', fontWeight: 800, lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' },
   timer: {
     fontSize: 'min(calc(var(--tv-stage-w, 100vw) * 0.14), calc(var(--tv-stage-h, 100vh) * 0.145), 156px)', fontWeight: 800, fontVariantNumeric: 'tabular-nums',
     lineHeight: 1, textShadow: '0 4px 20px rgba(0,0,0,0.5)', letterSpacing: -2,
-    fontFamily: "var(--font-inter), 'Segoe UI', sans-serif", padding: '4px 0', textAlign: 'center', width: '100%',
-    fontFeatureSettings: "'zero' 0",
+    fontFamily: "'CommanderTvTabular', 'Inter', -apple-system, 'Segoe UI', sans-serif", padding: '4px 0', textAlign: 'center', width: '100%',
+    fontFeatureSettings: "'zero' 0, 'tnum' 1",
   },
   blindsBlock: {
     background: 'rgba(0,0,0,0.25)', border: '2px solid rgba(255,255,255,0.15)',

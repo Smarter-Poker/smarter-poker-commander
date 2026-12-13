@@ -8,8 +8,8 @@
  * optional Table Vibe badges, and PIN-protected locked table kiosk mode.
  */
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
-const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 import dynamic from 'next/dynamic';
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 import { useRouter } from 'next/router';
 import { Lock, Unlock, Users, Armchair, ScanLine, Camera, Loader2, Delete, AlertTriangle, Sparkles, Monitor } from 'lucide-react';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
@@ -24,24 +24,18 @@ import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth'
 import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
+import useWakeLock from '../../../src/hooks/useWakeLock';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
-import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
-import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
-import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
-import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
+import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
-
-const TvTakeoverOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
-  { ssr: false }
-);
-
-const TvEmergencyOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
-  { ssr: false }
-);
+import { getCachedVenueMeta, setCachedVenueMeta } from '../../../src/lib/commander/tvSessionCache';
+import {
+  saveTvBoardSnapshot,
+  loadTvBoardSnapshot,
+  formatSnapshotAgeLabel,
+} from '../../../src/lib/commander/tvOfflineSnapshot';
 
 const sp = seatScale(1100);
 const TABLES_PER_PAGE = 20;
@@ -243,12 +237,13 @@ export default function TablesDisplay() {
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [clubLogoUrl, setClubLogoUrl] = useState('');
+  const [offlineSnapshotAt, setOfflineSnapshotAt] = useState(null);
   const [hasStaffSession, setHasStaffSession] = useState(false);
   const [publicOverlayStream, setPublicOverlayStream] = useState(null);
   const isPublicOverlay = isOverlay && !hasStaffSession;
-  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'tables', disabled: isOverlay });
+  useWakeLock();
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'tables', disabled: isOverlay });
   const { staleLabel, markGood } = useTvScreen();
-  const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
 
   // Single Toast Auto-Dismiss
   useEffect(() => {
@@ -262,15 +257,6 @@ export default function TablesDisplay() {
   // room wallboard header first.
   useIsomorphicLayoutEffect(() => {
     try {
-      const staff = getStaffData();
-      setHasStaffSession(Boolean(staff));
-      const resolvedVid = router.query.venue_id || router.query.venue || staff?.venue_id || getVenueId() || null;
-      if (resolvedVid) setVenueId(resolvedVid);
-      if (staff?.venue_name) setVenueName(staff.venue_name);
-    } catch {
-      setHasStaffSession(false);
-    }
-    try {
       const saved = localStorage.getItem('display_locked_table');
       if (saved && !isOverlay) {
         const { table_number } = JSON.parse(saved);
@@ -280,6 +266,32 @@ export default function TablesDisplay() {
         setShowVibes(true);
       }
     } catch { /* ignore */ }
+    try {
+      const staff = getStaffData();
+      setHasStaffSession(Boolean(staff));
+      const resolvedVid = router.query.venue_id || router.query.venue || staff?.venue_id || getVenueId() || null;
+      if (resolvedVid) {
+        setVenueId(resolvedVid);
+        const cachedMeta = getCachedVenueMeta(resolvedVid);
+        if (cachedMeta?.venueName) setVenueName(cachedMeta.venueName);
+        if (cachedMeta?.clubLogoUrl) setClubLogoUrl(cachedMeta.clubLogoUrl);
+        if (!isOverlay) {
+          const snap = loadTvBoardSnapshot(resolvedVid, 'tables');
+          if (snap?.data) {
+            if (Array.isArray(snap.data.tables) && snap.data.tables.length > 0) setTables(snap.data.tables);
+            if (Array.isArray(snap.data.waitlists)) setWaitlists(snap.data.waitlists);
+            if (snap.data.dealerMap && typeof snap.data.dealerMap === 'object') setDealerMap(snap.data.dealerMap);
+            if (snap.data.venueName) setVenueName(snap.data.venueName);
+            if (snap.data.clubLogoUrl) setClubLogoUrl(snap.data.clubLogoUrl);
+            setOfflineSnapshotAt(snap.savedAt);
+            setLoading(false);
+          }
+        }
+      }
+      if (staff?.venue_name) setVenueName(staff.venue_name);
+    } catch {
+      setHasStaffSession(false);
+    }
   }, [router.query.venue_id, router.query.venue, router.query.vibes, isOverlay]);
 
   // Read persisted room-wide display settings (including show_vibe_badges, club_logo_url & per-table house rules) from Postgres
@@ -300,9 +312,11 @@ export default function TablesDisplay() {
         }
         if (sd.club_logo_url) {
           setClubLogoUrl(sd.club_logo_url);
+          setCachedVenueMeta(venueId, { clubLogoUrl: sd.club_logo_url });
         }
         if (sd.venue_name && !venueName) {
           setVenueName(sd.venue_name);
+          setCachedVenueMeta(venueId, { venueName: sd.venue_name });
         }
       }
       if (hrj?.success) {
@@ -539,7 +553,28 @@ export default function TablesDisplay() {
         }
 
         setTables(tablesArr);
+        setOfflineSnapshotAt(null);
         lastFetchAt.current = Date.now();
+        if (!isOverlay) {
+          const filteredWl = wlJson?.success
+            ? (() => {
+                const wd = apiData(wlJson);
+                const wList = asArray(wd.waitlist).length > 0
+                  ? asArray(wd.waitlist)
+                  : asArray(wd.entries).length > 0
+                    ? asArray(wd.entries)
+                    : asArray(wlJson.data);
+                return wList.filter(w => w.status === 'waiting' || w.status === 'called');
+              })()
+            : waitlists;
+          saveTvBoardSnapshot(venueId, 'tables', {
+            tables: tablesArr,
+            waitlists: filteredWl,
+            dealerMap,
+            venueName,
+            clubLogoUrl,
+          });
+        }
         if (wlJson?.success) markGood();
       }
     } catch (err) {
@@ -1156,7 +1191,16 @@ export default function TablesDisplay() {
           description="Club Commander Poker Room Management Tool."
           noindex={true}
         />
-        <TvOrientationFrame orientation={orientation}>
+        <TvDisplayShell
+          screenName={`Table ${lockedTableNum}`}
+          venueId={venueId}
+          venueName={venueName || ''}
+          deviceId={deviceId}
+          deviceConfig={deviceConfig}
+          queryOrientation={router.query.orientation}
+          staleLabel={staleLabel || (offlineSnapshotAt ? formatSnapshotAgeLabel(offlineSnapshotAt) : '')}
+          isPreview={isPreview}
+        >
         <div style={{
           position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column',
           background: 'radial-gradient(ellipse at 50% 45%, #081321 0%, #081321 25%, #081321 50%, #050808 75%, #020303 100%)',
@@ -1556,11 +1600,7 @@ export default function TablesDisplay() {
             </div>
           )}
         </div>
-        </TvOrientationFrame>
-        <TvStaleNote label={staleLabel} />
-        <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
-        <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-        <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />
+        </TvDisplayShell>
       </>
     );
   }
@@ -1574,7 +1614,16 @@ export default function TablesDisplay() {
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
-      <TvOrientationFrame orientation={orientation}>
+      <TvDisplayShell
+        screenName="Table Status"
+        venueId={venueId}
+        venueName={venueName || ''}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        staleLabel={staleLabel || (offlineSnapshotAt ? formatSnapshotAgeLabel(offlineSnapshotAt) : '')}
+        isPreview={isPreview}
+      >
       <div
         onClick={goFullscreen}
         className="h-screen bg-black text-white font-sans select-none overflow-hidden flex flex-col"
@@ -1607,15 +1656,15 @@ export default function TablesDisplay() {
             </div>
           </div>
           <div className="flex items-center gap-4">
-            {!isTvMode && (
+            {isPreview && !isTvMode && (
               <SatinButton
                 variant="secondary"
                 size="sm"
                 onClick={(e) => {
                   e.stopPropagation();
                   const href = venueId
-                    ? `/commander/displays/floor-wallboard?venue_id=${encodeURIComponent(venueId)}`
-                    : '/commander/displays/floor-wallboard';
+                    ? `/commander/displays/floor-wallboard?preview=1&venue_id=${encodeURIComponent(venueId)}`
+                    : '/commander/displays/floor-wallboard?preview=1';
                   router.push(href).catch(() => {});
                 }}
                 style={{ minHeight: 44, padding: '0 16px', gap: 8, fontSize: 18, fontWeight: 700, color: '#F2F7FF' }}
@@ -1791,11 +1840,7 @@ export default function TablesDisplay() {
           <p className="text-[#9FB3C8] text-lg tracking-wider">Powered By Smarter.Poker</p>
         </div>
       </div>
-      </TvOrientationFrame>
-      <TvStaleNote label={staleLabel} />
-      <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
-      <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />
+      </TvDisplayShell>
     </>
   );
 }

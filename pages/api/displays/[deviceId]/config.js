@@ -23,6 +23,7 @@ import { cleanTvSchedule, effectiveDisplay } from '../../../../src/lib/commander
 import { TV_ORIENTATIONS, sanitizeTvChimeProfiles } from '../../../../src/lib/commander/displayPrefs';
 import { TV_ROTATIONS, normalizeOverscanPct } from '../../../../src/lib/commander/tvViewportFit';
 import { sanitizeDisplaySlides } from '../../../../src/lib/commander/tvSlides';
+import { sanitizeWallZoneName, normalizeStaggerIndex } from '../../../../src/lib/commander/tvWallZones';
 
 let _supabase = null;
 function getSupabase() {
@@ -341,11 +342,78 @@ async function handlePatch(req, res, deviceId, staff) {
     if (body.identify === true || body.action === 'identify') {
       nextConfig = { ...(nextConfig || baseConfig), identify_until: Date.now() + 10000 };
     }
+    if (body.commissioning_grid !== undefined) {
+      nextConfig = { ...(nextConfig || baseConfig) };
+      if (body.commissioning_grid === true) {
+        nextConfig.commissioning_until = Date.now() + 90000;
+      } else {
+        delete nextConfig.commissioning_until;
+      }
+    }
+    if (body.commissioning_until !== undefined) {
+      nextConfig = { ...(nextConfig || baseConfig) };
+      if (body.commissioning_until === null || body.commissioning_until === false || body.commissioning_until === 0) {
+        delete nextConfig.commissioning_until;
+      } else {
+        const untilMs = Number(body.commissioning_until);
+        if (!Number.isFinite(untilMs) || untilMs < 0) return bad('Invalid Commissioning Expiration');
+        nextConfig.commissioning_until = Math.round(untilMs);
+      }
+    }
+    if (body.commissioned_at !== undefined) {
+      nextConfig = { ...(nextConfig || baseConfig) };
+      if (body.commissioned_at === null || body.commissioned_at === false || body.commissioned_at === '') {
+        delete nextConfig.commissioned_at;
+      } else if (body.commissioned_at === true) {
+        nextConfig.commissioned_at = new Date().toISOString();
+      } else {
+        const parsedMs = Date.parse(String(body.commissioned_at));
+        if (!Number.isFinite(parsedMs)) return bad('Invalid Commissioned Timestamp');
+        nextConfig.commissioned_at = new Date(parsedMs).toISOString();
+      }
+    }
+    if (body.wall_zone !== undefined) {
+      nextConfig = { ...(nextConfig || baseConfig) };
+      const cleanedZone = sanitizeWallZoneName(body.wall_zone);
+      if (cleanedZone) nextConfig.wall_zone = cleanedZone;
+      else delete nextConfig.wall_zone;
+    }
+    if (body.stagger_index !== undefined) {
+      nextConfig = {
+        ...(nextConfig || baseConfig),
+        stagger_index: normalizeStaggerIndex(body.stagger_index),
+      };
+    }
+    if (body.slide_step === 1 || body.slide_step === -1) {
+      const curList = Array.isArray(updates.rotation_screens ?? existing.rotation_screens)
+        ? [...(updates.rotation_screens ?? existing.rotation_screens)]
+        : ['waitlist', 'high_hand', 'promotions'];
+      if (curList.length > 1) {
+        const rotated = body.slide_step > 0
+          ? [...curList.slice(1), curList[0]]
+          : [curList[curList.length - 1], ...curList.slice(0, -1)];
+        updates.rotation_screens = rotated;
+      }
+      nextConfig = {
+        ...(nextConfig || baseConfig),
+        slide_step_at: new Date().toISOString(),
+        slide_step_dir: body.slide_step,
+      };
+    }
     if (body.audio_chimes !== undefined) {
       nextConfig = { ...(nextConfig || baseConfig), audio_chimes: Boolean(body.audio_chimes) };
     }
     if (body.voice_callouts !== undefined) {
       nextConfig = { ...(nextConfig || baseConfig), voice_callouts: Boolean(body.voice_callouts) };
+    }
+    const primaryAudioRequested = body.primary_audio !== undefined;
+    const primaryAudioValue = Boolean(body.primary_audio);
+    if (primaryAudioRequested) {
+      nextConfig = {
+        ...(nextConfig || baseConfig),
+        primary_audio: primaryAudioValue,
+        ...(primaryAudioValue ? { primary_audio_only: false } : {}),
+      };
     }
     if (body.audio_profile !== undefined) {
       if (body.audio_profile === null) {
@@ -440,6 +508,85 @@ async function handlePatch(req, res, deviceId, staff) {
         success: false,
         error: { code: 'NOT_FOUND', message: 'Display Not Found' }
       });
+    }
+
+    // Synchronize sibling room TVs when designating or clearing the Primary Audio TV
+    // so only the designated TV plays chimes/voice alerts (zero echo across a TV wall).
+    if (primaryAudioRequested) {
+      const { data: siblings, error: sibErr } = await getSupabase()
+        .from('commander_table_displays')
+        .select('device_id, device_type, config')
+        .eq('venue_id', existing.venue_id)
+        .neq('device_id', deviceId);
+
+      if (sibErr) {
+        console.warn('Load sibling displays for primary_audio sync error:', sibErr.message || sibErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'SERVER_ERROR', message: 'Failed To Synchronize Room TV Audio' }
+        });
+      }
+
+      const tvSiblings = (Array.isArray(siblings) ? siblings : []).filter((s) =>
+        ['tv', 'monitor', 'projector'].includes(String(s.device_type || '').toLowerCase())
+      );
+
+      if (primaryAudioValue) {
+        for (const sib of tvSiblings) {
+          const sibCfg = sib.config && typeof sib.config === 'object' && !Array.isArray(sib.config) ? sib.config : {};
+          const updatedSibCfg = { ...sibCfg, primary_audio: false, primary_audio_only: true };
+          const { error: sibUpdErr } = await getSupabase()
+            .from('commander_table_displays')
+            .update({ config: updatedSibCfg })
+            .eq('device_id', sib.device_id)
+            .eq('venue_id', existing.venue_id);
+          if (sibUpdErr) {
+            console.warn('Update sibling primary_audio error:', sibUpdErr.message || sibUpdErr);
+            return res.status(500).json({
+              success: false,
+              error: { code: 'SERVER_ERROR', message: 'Failed To Synchronize Room TV Audio' }
+            });
+          }
+        }
+      } else {
+        const anotherPrimaryExists = tvSiblings.some((s) => s.config?.primary_audio === true);
+        if (!anotherPrimaryExists) {
+          for (const sib of tvSiblings) {
+            if (sib.config?.primary_audio_only) {
+              const sibCfg = sib.config && typeof sib.config === 'object' && !Array.isArray(sib.config) ? sib.config : {};
+              const updatedSibCfg = { ...sibCfg, primary_audio_only: false };
+              const { error: sibClearErr } = await getSupabase()
+                .from('commander_table_displays')
+                .update({ config: updatedSibCfg })
+                .eq('device_id', sib.device_id)
+                .eq('venue_id', existing.venue_id);
+              if (sibClearErr) {
+                console.warn('Clear sibling primary_audio_only error:', sibClearErr.message || sibClearErr);
+                return res.status(500).json({
+                  success: false,
+                  error: { code: 'SERVER_ERROR', message: 'Failed To Synchronize Room TV Audio' }
+                });
+              }
+            }
+          }
+          if (display.config?.primary_audio_only) {
+            const selfCfg = { ...(display.config || {}), primary_audio: false, primary_audio_only: false };
+            const { error: selfClearErr } = await getSupabase()
+              .from('commander_table_displays')
+              .update({ config: selfCfg })
+              .eq('device_id', deviceId)
+              .eq('venue_id', existing.venue_id);
+            if (selfClearErr) {
+              console.warn('Clear self primary_audio_only error:', selfClearErr.message || selfClearErr);
+              return res.status(500).json({
+                success: false,
+                error: { code: 'SERVER_ERROR', message: 'Failed To Synchronize Room TV Audio' }
+              });
+            }
+            display.config = selfCfg;
+          }
+        }
+      }
     }
 
     return res.status(200).json({

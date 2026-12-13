@@ -1,17 +1,30 @@
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
 import { ArrowLeft } from 'lucide-react';
 import { SatinButton } from '../shared/Satin';
 
 /**
  * Compact inline Back control shown only when staff preview or manage a TV
- * display page (?preview=1 / ?manage=1). Display pages never mount
- * CommanderLayout or the global header.
+ * display page (?preview=1 / ?manage=1). Automatically suppresses itself when
+ * embedded inside an iframe (e.g. TD Clock Mirror) so mirror views stay clean.
+ * Display pages never mount CommanderLayout or the global header.
  */
 export default function DisplayPreviewBackButton({
   fallbackHref = '/commander/dashboard?card=displays',
   label = 'Back',
 }) {
   const router = useRouter();
+  const [inIframe, setInIframe] = useState(false);
+
+  useEffect(() => {
+    try {
+      setInIframe(window.self !== window.top);
+    } catch {
+      setInIframe(true);
+    }
+  }, []);
+
+  if (inIframe) return null;
 
   const handleBack = (event) => {
     event.stopPropagation();

@@ -5,8 +5,10 @@
  * seat calls, estimated wait times, large-type mode, burn-in prevention,
  * and a stationary mobile waitlist QR footer.
  */
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const RoomBoardTickerStrip = dynamic(
   () => import('../../../src/components/commander/displays/RoomBoardTickerStrip'),
@@ -30,11 +32,13 @@ import { lighten, darken } from '../../../src/lib/commander/colorUtils';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../src/lib/commander/sdPalette';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import FloorStatusStrip from '../../../src/components/commander/displays/FloorStatusStrip';
-import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
-import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
-import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
+import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
-import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
+import {
+  requestElementFullscreen,
+  resolveWaitlistColumnCount,
+  resolveWaitlistCrowdDensity,
+} from '../../../src/lib/commander/tvViewportFit';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import useClientNow from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
@@ -42,19 +46,21 @@ import { stripPaidTag } from '../../../src/lib/commander/handScore';
 import { entrySource } from '../../../src/lib/commander/remoteHold';
 import { displayPlayerName, displayRefreshMs } from '../../../src/lib/commander/displayPrivacy';
 import { groupWaitMinutes, normalizeWaitStakes } from '../../../src/lib/commander/waitEstimate';
+import {
+  saveTvBoardSnapshot,
+  loadTvBoardSnapshot,
+  clearTvBoardSnapshot,
+  formatSnapshotAgeLabel,
+} from '../../../src/lib/commander/tvOfflineSnapshot';
+import {
+  setCachedVenueMeta,
+  clearTvSessionCache,
+  getPrefetchedScreenData,
+} from '../../../src/lib/commander/tvSessionCache';
 import { resolveWaitlistThemeColors, resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
-import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
+import { useTvRealtime, broadcastTvSignal } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
-
-const TvTakeoverOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
-  { ssr: false }
-);
-
-const TvEmergencyOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
-  { ssr: false }
-);
+import { resolveSmartTvQr } from '../../../src/lib/commander/tvSmartQr';
 
 
 const ROTATE_INTERVAL = 10000;
@@ -127,13 +133,40 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const isPreview = router.query.preview === '1';
   const isLargeScale = router.query.scale === 'large';
 
-  const [tables, setTables] = useState([]);
-  const [waitlists, setWaitlists] = useState([]);
-  const [highHand, setHighHand] = useState(null);
+  const prefetchedInit = useMemo(
+    () => (venueId && !isPreview ? getPrefetchedScreenData('waitlist', venueId) : null),
+    [venueId, isPreview]
+  );
+
+  const [tables, setTables] = useState(() => {
+    const ep = prefetchedInit?.endpoints;
+    if (!ep) return [];
+    const tabJson = ep[`/api/commander/tables?venue_id=${encodeURIComponent(venueId)}`];
+    if (!tabJson?.success) return [];
+    const d = apiData(tabJson);
+    return asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tabJson.data);
+  });
+  const [waitlists, setWaitlists] = useState(() => {
+    const ep = prefetchedInit?.endpoints;
+    if (!ep) return [];
+    const wlJson = ep[`/api/commander/waitlist?venue_id=${encodeURIComponent(venueId)}&include_call_tables=1&include_all_active=1`];
+    if (!wlJson?.success) return [];
+    const d = apiData(wlJson);
+    return asArray(d.waitlist).length > 0
+      ? asArray(d.waitlist)
+      : (asArray(d.entries).length > 0 ? asArray(d.entries) : asArray(wlJson.data));
+  });
+  const [highHand, setHighHand] = useState(() => {
+    const ep = prefetchedInit?.endpoints;
+    if (!ep) return null;
+    const hhJson = ep[`/api/commander/high-hands?venue_id=${encodeURIComponent(venueId)}&limit=5`];
+    const feed = hhJson ? readDisplayHighHand(hhJson) : null;
+    return feed?.current ?? null;
+  });
   const [badBeatJackpot, setBadBeatJackpot] = useState(null);
   const [announcements, setAnnouncements] = useState([]);
   const [promotions, setPromotions] = useState([]);
-  const [loading, setLoading] = useState(Boolean(venueId));
+  const [loading, setLoading] = useState(Boolean(venueId && !prefetchedInit));
   const latestBoardRequest = useRef(0);
   const [fetchError, setFetchError] = useState(venueId ? '' : 'Open The Waitlist Display From Your Venue');
   const [publicProfile, setPublicProfile] = useState(null);
@@ -144,7 +177,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const [pixelShift, setPixelShift] = useState({ x: 0, y: 0 });
   const [now] = useClientNow({ intervalMs: 30000 });
   useWakeLock();
-  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'waitlist' });
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'waitlist' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
   const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
   const isPortrait = orientation === 'portrait';
@@ -170,6 +203,9 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
 
   const [showNames, setShowNames] = useState(false);
   const [refreshMs, setRefreshMs] = useState(30000);
+  const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
+  const boardLoadedRef = useRef(false);
+  boardLoadedRef.current = boardLoaded;
 
   // Fetch customization settings
   const fetchSettings = useCallback(async (signal) => {
@@ -238,16 +274,25 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         setWaitlists([]);
         setTables([]);
         setLastSuccessAt(null);
+        setOfflineSnapLabel('');
+        clearTvBoardSnapshot(vid, 'waitlist');
+        clearTvSessionCache(vid);
         setFetchError(ACCESS_LOST);
         return;
       }
       let tablesOk = false;
       let waitlistOk = false;
+      let nextTables = null;
+      let nextWaitlists = null;
+      let nextHighHand = undefined;
+      let nextPromos = null;
+      let nextAnnouncements = null;
 
       if (tabRes?.ok) {
         if (tabJson?.success) {
           const d = apiData(tabJson);
-          setTables(asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tabJson.data));
+          nextTables = asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tabJson.data);
+          setTables(nextTables);
           tablesOk = true;
         }
       }
@@ -255,12 +300,12 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       if (wlRes?.ok) {
         if (wlJson?.success) {
           const d = apiData(wlJson);
-          const entries = asArray(d.waitlist).length > 0
+          nextWaitlists = asArray(d.waitlist).length > 0
             ? asArray(d.waitlist)
             : asArray(d.entries).length > 0
               ? asArray(d.entries)
               : asArray(wlJson.data);
-          setWaitlists(entries);
+          setWaitlists(nextWaitlists);
           waitlistOk = true;
         }
       }
@@ -270,16 +315,33 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         const handFeed = readDisplayHighHand(hhJson);
         if (handFeed) {
           const nextHh = handFeed.current ?? null;
+          nextHighHand = nextHh;
           const nextHhId = nextHh?.id ? String(nextHh.id) : null;
           if (lastHighHandIdRef.current === undefined) {
             lastHighHandIdRef.current = nextHhId;
           } else if (nextHhId && nextHhId !== lastHighHandIdRef.current) {
             lastHighHandIdRef.current = nextHhId;
+            const hhDesc = stripPaidTag(nextHh.hand_description || nextHh.notes || '') || nextHh.hand_rank;
             triggerTvAudioAlert('high_hand', {
-              hand: stripPaidTag(nextHh.hand_description || nextHh.notes || '') || nextHh.hand_rank,
+              hand: hhDesc,
               tableNumber: nextHh.table_number,
               prizeAmount: nextHh.prize_amount,
             }, deviceConfigRef.current);
+            const celebPayload = {
+              id: nextHhId,
+              hand: hhDesc,
+              player_name: displayPlayerName(nextHh.player_name, false),
+              table_number: nextHh.table_number,
+              prize_amount: nextHh.prize_amount,
+            };
+            broadcastTvSignal(vid, 'high_hand_celebration', celebPayload);
+            if (typeof window !== 'undefined') {
+              try {
+                window.dispatchEvent(new CustomEvent('commander-tv-celebration', {
+                  detail: { ...celebPayload, event: 'high_hand_celebration', audioHandled: true },
+                }));
+              } catch { /* ignore */ }
+            }
           }
           setHighHand(nextHh);
         }
@@ -301,26 +363,63 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
 
       if (promoRes?.ok) {
         const d = apiData(promoJson);
-        const promos = asArray(d.promotions).length > 0 ? asArray(d.promotions) : asArray(promoJson?.data);
-        setPromotions(promos);
-        resolvedBbj ??= promos.find(p => p.promotion_type === 'bad_beat' && p.status === 'active') || null;
+        nextPromos = asArray(d.promotions).length > 0 ? asArray(d.promotions) : asArray(promoJson?.data);
+        setPromotions(nextPromos);
+        resolvedBbj ??= nextPromos.find(p => p.promotion_type === 'bad_beat' && p.status === 'active') || null;
       }
 
       if (bbjRes?.ok || promoRes?.ok) setBadBeatJackpot(resolvedBbj);
       if (announcementRes?.ok) {
-        if (announcementJson?.success) setAnnouncements(asArray(announcementJson.data));
+        if (announcementJson?.success) {
+          nextAnnouncements = asArray(announcementJson.data);
+          setAnnouncements(nextAnnouncements);
+        }
       }
 
       if (!tablesOk || !waitlistOk) {
+        if (!boardLoadedRef.current) {
+          const snap = loadTvBoardSnapshot(vid, 'waitlist');
+          if (snap?.data) {
+            if (Array.isArray(snap.data.tables)) setTables(snap.data.tables);
+            if (Array.isArray(snap.data.waitlists)) setWaitlists(snap.data.waitlists);
+            if (snap.data.highHand !== undefined) setHighHand(snap.data.highHand);
+            if (Array.isArray(snap.data.promotions)) setPromotions(snap.data.promotions);
+            if (snap.data.badBeatJackpot !== undefined) setBadBeatJackpot(snap.data.badBeatJackpot);
+            if (Array.isArray(snap.data.announcements)) setAnnouncements(snap.data.announcements);
+            setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+          }
+        }
         setFetchError('Reconnecting To The Live Waitlist');
       } else {
         setLastSuccessAt(new Date());
         setFetchError('');
+        setOfflineSnapLabel('');
         markGood();
+        saveTvBoardSnapshot(vid, 'waitlist', {
+          tables: nextTables || [],
+          waitlists: nextWaitlists || [],
+          ...(nextHighHand !== undefined ? { highHand: nextHighHand } : {}),
+          ...(nextPromos ? { promotions: nextPromos } : {}),
+          ...(bbjRes?.ok || promoRes?.ok ? { badBeatJackpot: resolvedBbj } : {}),
+          ...(nextAnnouncements ? { announcements: nextAnnouncements } : {}),
+        });
+        setCachedVenueMeta(vid, { screen: 'waitlist' });
       }
     } catch (err) {
       if (isCurrent() && err?.name !== 'AbortError') {
         console.warn('[displays/waitlist]', err);
+        if (!boardLoadedRef.current) {
+          const snap = loadTvBoardSnapshot(vid, 'waitlist');
+          if (snap?.data) {
+            if (Array.isArray(snap.data.tables)) setTables(snap.data.tables);
+            if (Array.isArray(snap.data.waitlists)) setWaitlists(snap.data.waitlists);
+            if (snap.data.highHand !== undefined) setHighHand(snap.data.highHand);
+            if (Array.isArray(snap.data.promotions)) setPromotions(snap.data.promotions);
+            if (snap.data.badBeatJackpot !== undefined) setBadBeatJackpot(snap.data.badBeatJackpot);
+            if (Array.isArray(snap.data.announcements)) setAnnouncements(snap.data.announcements);
+            setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+          }
+        }
         setFetchError('Reconnecting To The Live Waitlist');
       }
     } finally {
@@ -402,16 +501,32 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const boardRef = useRef(null);
   const [capacity, setCapacity] = useState({ columns: 4, rows: 5 });
   const c = custom;
-  const fontScale = isLargeScale ? 1.25 : 1;
-  const playerFontPx = Math.round((Number(c.playerFontSize) || 28) * fontScale);
-  const rowHeight = Math.max(56, Math.ceil(playerFontPx * 1.25) + 24);
-  useEffect(() => {
+  const maxEntriesInGame = gameEntries.reduce((max, [, list]) => Math.max(max, list.length), 0);
+  const crowdDensity = resolveWaitlistCrowdDensity({
+    gameCount: gameEntries.length,
+    maxEntries: maxEntriesInGame,
+    baseFontPx: Number(c.playerFontSize) || 28,
+    isLargeScale,
+    isPreview,
+  });
+  const fontScale = crowdDensity.fontScale;
+  const playerFontPx = crowdDensity.playerFontPx;
+  const rowHeight = crowdDensity.rowHeight;
+  useIsomorphicLayoutEffect(() => {
     const board = boardRef.current;
     if (!board) return;
     function measure() {
-      const columns = isPortrait
-        ? (board.clientWidth < 720 ? 1 : 2)
-        : (board.clientWidth < 560 ? 1 : board.clientWidth < 1080 ? 2 : 4);
+      const stageEl = board.closest('[data-tv-stage-canvas]');
+      const isDesktopStage = stageEl?.dataset?.tvDesktop === '1'
+        || (stageEl?.dataset?.tvStageCanvas === 'scaled' && stageEl?.dataset?.tvStageOrientation !== 'portrait');
+      const stageWidth = stageEl?.offsetWidth || 0;
+      const columns = resolveWaitlistColumnCount({
+        clientWidth: board.clientWidth,
+        stageWidth,
+        isPortrait,
+        isPreview,
+        isDesktopStage,
+      });
       const rows = Math.max(1, Math.floor((board.clientHeight - 136) / rowHeight));
       setCapacity(previous => previous.columns === columns && previous.rows === rows ? previous : { columns, rows });
     }
@@ -419,7 +534,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
     const observer = new ResizeObserver(measure);
     observer.observe(board);
     return () => observer.disconnect();
-  }, [loading, rowHeight, isPortrait]);
+  }, [loading, rowHeight, isPortrait, isPreview]);
 
   const pages = [];
   for (let i = 0; i < gameEntries.length; i += capacity.columns) {
@@ -479,24 +594,58 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
   const slides = [...new Set(messages.map(value => String(value || '').trim()).filter(Boolean))].flatMap(messageSlides);
   const slideIndex = useSlideIndex(slides.length);
   const publicMode = usePublicWaitlistAccess(venueId, publicProfile);
-  const joinQrTarget = publicMode === 'join'
-    ? `https://smarter.poker/hub/commander/waitlist/${encodeURIComponent(venueId)}`
-    : publicMode === 'view' ? `https://smarter.poker/hub/venues/${encodeURIComponent(venueId)}` : '';
+  const smartQr = resolveSmartTvQr({
+    venueId,
+    publicMode,
+    hasActiveWaitlist: totalWaiting > 0 || gameEntries.length > 0,
+    hasActiveTournamentReg: false,
+    deviceId: isPreview ? '' : deviceId,
+    defaultKind: 'waitlist',
+  });
+  const joinQrTarget = smartQr.url;
+  const joinQrLabel = smartQr.label || (publicMode === 'join' ? 'Scan To Join' : 'Scan To View');
 
   if (loading) {
     return (
-      <div style={{ minHeight: 'var(--commander-public-viewport, 100vh)', background: c.bgColor, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <Loader2 className="animate-spin" size={36} color={c.accentColor} />
-      </div>
+      <>
+        <SEOHead title="Poker Waiting List - TV Display" noindex={true} />
+        <TvDisplayShell
+          screenName="Waitlist"
+          venueId={venueId}
+          venueName={publicProfile?.name || staffRoomName || ''}
+          deviceId={deviceId}
+          deviceConfig={deviceConfig}
+          queryOrientation={router.query.orientation}
+          queryAmbient={router.query.ambient}
+          staleLabel=""
+          isPreview={isPreview}
+        >
+          <div style={{ minHeight: 'var(--commander-public-viewport, 100vh)', background: c.bgColor, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Loader2 className="animate-spin" size={36} color={c.accentColor} />
+          </div>
+        </TvDisplayShell>
+      </>
     );
   }
 
   return (
     <>
       <SEOHead title="Poker Waiting List - TV Display" noindex={true} />
-      <TvOrientationFrame orientation={orientation}>
+      <TvDisplayShell
+        screenName="Waitlist"
+        venueId={venueId}
+        venueName={publicProfile?.name || staffRoomName || ''}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        queryAmbient={router.query.ambient}
+        staleLabel={fetchError === ACCESS_LOST ? '' : (staleLabel || offlineSnapLabel)}
+        isPreview={isPreview}
+      >
       <main
         className={styles.board}
+        data-tv-crowd-mode={crowdDensity.crowdMode ? '1' : '0'}
+        data-tv-density-tier={crowdDensity.densityTier}
         onClick={goFullscreen}
         style={{
           '--board-bg': c.bgColor, '--card-bg': c.cardBgColor, '--edge': c.borderColor,
@@ -596,16 +745,12 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
         <footer aria-label="Player Display Footer" className={styles.footer}>
           {slides.length > 0 && <p aria-label="Room Announcement">{slides[slideIndex]}</p>}
           {joinQrTarget ? <a href={joinQrTarget} className={styles.join} onClick={event => event.stopPropagation()}>
-            <span>{publicMode === 'join' ? 'Scan To Join' : 'Scan To View'}</span><WaitlistQr target={joinQrTarget} />
+            <span>{joinQrLabel}</span><WaitlistQr target={joinQrTarget} />
           </a> : <span className={styles.join}>Join At The Desk</span>}
         </footer>
         <FloorStatusStrip venueId={venueId} deviceConfig={deviceConfig} showPoweredBy={true} />
       </main>
-      </TvOrientationFrame>
-      <TvStaleNote label={fetchError === ACCESS_LOST ? '' : staleLabel} />
-      <TvDimOverlay config={deviceConfig} venueName={publicProfile?.name || staffRoomName || ''} />
-      <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} venueName={publicProfile?.name || staffRoomName || ''} />
+      </TvDisplayShell>
     </>
   );
 }

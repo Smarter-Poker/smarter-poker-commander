@@ -7,7 +7,6 @@
  * Time-Period Selector, and crisp 10ft TV typography.
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
-import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Trophy, Crown, Award, Loader2, DollarSign } from 'lucide-react';
 import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
@@ -23,25 +22,18 @@ import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow'
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { prizePlaceTitle, prizeTextOf } from '../../../src/lib/commander/leaderboardPrizes';
-import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
-import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
-import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
+import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
-import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { SatinChip, SatinButton } from '../../../src/components/commander/shared/Satin';
+import {
+  saveTvBoardSnapshot,
+  loadTvBoardSnapshot,
+  formatSnapshotAgeLabel,
+} from '../../../src/lib/commander/tvOfflineSnapshot';
+import { getCachedVenueMeta, setCachedVenueMeta } from '../../../src/lib/commander/tvSessionCache';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
-
-const TvTakeoverOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
-  { ssr: false }
-);
-
-const TvEmergencyOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
-  { ssr: false }
-);
 
 // Medal inks are the light end of the room palette so they hold 4.5:1 on the TV rows.
 const MEDAL = ['#F2F7FF', '#DCE8F5', '#BDD0E2'];
@@ -137,19 +129,28 @@ export default function LeaderboardDisplay() {
   const [venueId, setVenueId] = useState(null);
   const [totalMembers, setTotalMembers] = useState(0);
   useWakeLock();
-  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'leaderboard' });
-  const { staleLabel, markGood } = useTvScreen();
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'leaderboard' });
+  const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
   const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
   const tr = bilingual.tr;
-  const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
+  const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
+  const boardLoadedRef = useRef(false);
+  boardLoadedRef.current = boardLoaded;
   const lastGoodSectionsRef = useRef({ custom: [], leagues: [], hours: [], roster: [] });
 
   useEffect(() => {
     try {
       const s = getStaffData();
       const resolvedVid = router.query.venue_id || router.query.venue || s?.venue_id || getVenueId() || null;
-      if (resolvedVid) setVenueId(resolvedVid);
-      if (s?.venue_name) setVenueName(s.venue_name);
+      if (resolvedVid) {
+        setVenueId(resolvedVid);
+        const cached = getCachedVenueMeta(resolvedVid);
+        if (cached?.venueName && !s?.venue_name) setVenueName(cached.venueName);
+      }
+      if (s?.venue_name) {
+        setVenueName(s.venue_name);
+        if (resolvedVid) setCachedVenueMeta(resolvedVid, { venueName: s.venue_name });
+      }
     } catch { /* ignore */ }
     if (router.query.period && ['all', 'month', 'week'].includes(String(router.query.period))) {
       setPeriod(String(router.query.period));
@@ -510,11 +511,24 @@ export default function LeaderboardDisplay() {
 
       if (fetchOpts.signal?.aborted) return;
       if (!anySectionOk) {
+        if (!boardLoadedRef.current) {
+          const snap = loadTvBoardSnapshot(venueId, 'leaderboard');
+          if (snap?.data && Array.isArray(snap.data.boards) && snap.data.boards.length > 0) {
+            setBoards(snap.data.boards);
+            if (Number.isFinite(snap.data.totalMembers)) setTotalMembers(snap.data.totalMembers);
+            setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+            return;
+          }
+        }
         setBoards(previous => (previous.length > 0 ? previous : built));
         return;
       }
       setBoards(built);
-      if (allSectionsOk) markGood();
+      setOfflineSnapLabel('');
+      if (allSectionsOk) {
+        markGood();
+        saveTvBoardSnapshot(venueId, 'leaderboard', { boards: built, totalMembers: total || members.length });
+      }
     } catch (err) {
       if (err?.name !== 'AbortError') console.warn('[LeaderboardDisplay]', err);
     } finally {
@@ -568,14 +582,23 @@ export default function LeaderboardDisplay() {
         .bar-fill { animation: barGrow 0.6s ease-out forwards; }
       `} />
 
-      <TvOrientationFrame orientation={orientation}>
+      <TvDisplayShell
+        screenName="Leaderboard"
+        venueId={venueId}
+        venueName={venueName || ''}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        staleLabel={tr(staleLabel) || offlineSnapLabel}
+        isPreview={isPreview}
+      >
       <div
         onClick={goFS}
         className="bg-black text-white font-sans select-none flex flex-col"
         style={{ height: 'var(--commander-public-viewport, 100vh)' }}
       >
         {/* HEADER */}
-        <div className="cmd-device-band bg-[#0C55C0] px-4 sm:px-8 py-4 flex flex-wrap items-center justify-between flex-shrink-0 gap-4">
+        <div className="cmd-device-band bg-[#0C55C0] px-4 sm:px-8 cmd-tv-desktop-px-8 py-4 flex flex-wrap items-center justify-between flex-shrink-0 gap-4">
           <div className="min-w-[min(100%,12rem)] flex-1">
             <div className="flex items-center gap-3">
               {isPreview && <DisplayPreviewBackButton />}
@@ -596,22 +619,24 @@ export default function LeaderboardDisplay() {
           </div>
 
           <div className="flex flex-wrap items-center gap-4 min-w-0">
-            <div className="flex items-center gap-1.5 bg-[#040D18]/35 p-1 rounded-full border border-white/15" onClick={e => e.stopPropagation()}>
-              <SatinChip
-                selected={displayMode === 'standard'}
-                onClick={() => setDisplayMode('standard')}
-                className="px-3 py-1 text-lg font-bold"
-              >
-                {tr('Room Boards')}
-              </SatinChip>
-              <SatinChip
-                selected={displayMode === 'poy'}
-                onClick={() => setDisplayMode('poy')}
-                className="px-3 py-1 text-lg font-bold"
-              >
-                {tr('POY Standings')}
-              </SatinChip>
-            </div>
+            {isPreview && (
+              <div className="flex items-center gap-1.5 bg-[#040D18]/35 p-1 rounded-full border border-white/15" onClick={e => e.stopPropagation()}>
+                <SatinChip
+                  selected={displayMode === 'standard'}
+                  onClick={() => setDisplayMode('standard')}
+                  className="px-3 py-1 text-lg font-bold"
+                >
+                  {tr('Room Boards')}
+                </SatinChip>
+                <SatinChip
+                  selected={displayMode === 'poy'}
+                  onClick={() => setDisplayMode('poy')}
+                  className="px-3 py-1 text-lg font-bold"
+                >
+                  {tr('POY Standings')}
+                </SatinChip>
+              </div>
+            )}
             {isPreview && displayMode === 'standard' && (
               <div className="flex items-center gap-1.5 bg-black/25 p-1 rounded-full" onClick={e => e.stopPropagation()}>
                 {PERIOD_OPTIONS.map(opt => (
@@ -627,7 +652,7 @@ export default function LeaderboardDisplay() {
               </div>
             )}
             <div className="text-right">
-              <p className="text-xl sm:text-3xl font-mono font-bold tabular-nums whitespace-nowrap">
+              <p className="text-xl sm:text-3xl cmd-tv-desktop-text-3xl font-mono font-bold tabular-nums whitespace-nowrap">
                 {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
               </p>
               {boards.length > 1 && (
@@ -799,6 +824,7 @@ export default function LeaderboardDisplay() {
             </>
           )}
         </div>
+
         {/* TICKER */}
         <div className="flex-shrink-0">
           <DealerTicker accentColor="#1054AE" bgColor="#000" fontSize={22} borderColor="rgba(255,255,255,0.1)" speed={50} showBorder={true} />
@@ -814,11 +840,7 @@ export default function LeaderboardDisplay() {
           <p className="text-[#9FB3C8] text-lg tracking-wider">{tr('Powered By Smarter.Poker')}</p>
         </div>
       </div>
-      </TvOrientationFrame>
-      <TvStaleNote label={tr(staleLabel)} />
-      <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
-      <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} venueName={venueName || ''} />
+      </TvDisplayShell>
     </>
   );
 

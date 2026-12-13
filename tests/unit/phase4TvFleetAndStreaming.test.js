@@ -733,6 +733,9 @@ describe('Item #20: Bilingual Wall TV Display Rotation (EN / ES)', () => {
     expect(hubSrc).toContain('Bilingual TV Display (EN / ES)');
     expect(hubSrc).toContain('set_bilingual_mode');
 
+    const shellSrc = read('src/components/commander/displays/TvDisplayShell.jsx');
+    expect(shellSrc, 'TvDisplayShell wraps TvOrientationFrame').toContain('<TvOrientationFrame');
+
     for (const pagePath of [
       'pages/commander/displays/announcements.js',
       'pages/commander/displays/promotions.js',
@@ -743,7 +746,10 @@ describe('Item #20: Bilingual Wall TV Display Rotation (EN / ES)', () => {
       const src = read(pagePath);
       expect(src, pagePath).toContain('useVenueBilingualMode');
       expect(src, pagePath).toContain('requestElementFullscreen');
-      expect(src, pagePath).toContain('<TvOrientationFrame');
+      expect(
+        src.includes('<TvOrientationFrame') || src.includes('<TvDisplayShell'),
+        `${pagePath} must render TvOrientationFrame directly or via TvDisplayShell`
+      ).toBe(true);
     }
   });
 });

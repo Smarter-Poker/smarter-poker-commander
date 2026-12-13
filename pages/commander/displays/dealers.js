@@ -7,7 +7,6 @@
  * and an "Up Next" Dealer Push Order Queue.
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Loader2, AlertTriangle, ArrowRight, Coffee, Users, Clock, Monitor } from 'lucide-react';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
@@ -22,25 +21,17 @@ import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
-import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
-import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
-import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
-import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
+import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
-import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
-
-const TvTakeoverOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
-  { ssr: false }
-);
-
-const TvEmergencyOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
-  { ssr: false }
-);
+import {
+  saveTvBoardSnapshot,
+  loadTvBoardSnapshot,
+  formatSnapshotAgeLabel,
+} from '../../../src/lib/commander/tvOfflineSnapshot';
 
 const DOWN_DURATION_MIN = 30;
 const WARN_DOWN_MIN = 25;
@@ -113,11 +104,13 @@ export default function DealerRotationDisplay() {
   const [fetchError, setFetchError] = useState('');
   const [now, setNow] = useClientNow();
   const wakeLockRef = useRef(null);
-  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'dealers' });
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'dealers' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
   const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
   const tr = bilingual.tr;
-  const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
+  const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
+  const boardLoadedRef = useRef(false);
+  boardLoadedRef.current = boardLoaded;
   const lastPushDueRef = useRef(null);
 
   useEffect(() => {
@@ -147,31 +140,69 @@ export default function DealerRotationDisplay() {
         [dealerRes, rotRes, pushRes].map(res => res?.ok ? res.json().catch(() => null) : null)
       );
       if (signal?.aborted) return;
+      let nextDealers = null;
+      let nextRotations = null;
+      let nextPushString = null;
+      let nextTables = null;
       if (dealerJson?.success) {
         const d = apiData(dealerJson);
-        setDealers(Array.isArray(d.dealers) ? d.dealers : asArray(dealerJson.data));
+        nextDealers = Array.isArray(d.dealers) ? d.dealers : asArray(dealerJson.data);
+        setDealers(nextDealers);
       }
       if (rotJson?.success) {
         const d = apiData(rotJson);
-        setRotations(Array.isArray(d.rotations) ? d.rotations : asArray(rotJson.data));
+        nextRotations = Array.isArray(d.rotations) ? d.rotations : asArray(rotJson.data);
+        setRotations(nextRotations);
       }
       // A failed read keeps the last good push string on the TV.
-      if (pushJson?.success) setPushString(apiData(pushJson));
+      if (pushJson?.success) {
+        nextPushString = apiData(pushJson);
+        setPushString(nextPushString);
+      }
 
       if (tableRes?.ok) {
         const tableJson = await tableRes.json().catch(() => null);
         if (tableJson?.success) {
           const d = apiData(tableJson);
-          setTables(asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tableJson.data));
+          nextTables = asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tableJson.data);
+          setTables(nextTables);
         }
       }
 
       const complete = dealerJson?.success && rotJson?.success && pushJson?.success;
       setFetchError(complete ? '' : 'Some Dealer Rotation Data Is Unavailable. Reconnecting.');
-      if (complete) markGood();
+      if (complete) {
+        markGood();
+        setOfflineSnapLabel('');
+        saveTvBoardSnapshot(venueId, 'dealers', {
+          dealers: nextDealers || [],
+          rotations: nextRotations || [],
+          pushString: nextPushString,
+          ...(nextTables ? { tables: nextTables } : {}),
+        });
+      } else if (!boardLoadedRef.current && !dealerJson?.success && !rotJson?.success) {
+        const snap = loadTvBoardSnapshot(venueId, 'dealers');
+        if (snap?.data) {
+          if (Array.isArray(snap.data.dealers)) setDealers(snap.data.dealers);
+          if (Array.isArray(snap.data.rotations)) setRotations(snap.data.rotations);
+          if (snap.data.pushString !== undefined) setPushString(snap.data.pushString);
+          if (Array.isArray(snap.data.tables)) setTables(snap.data.tables);
+          setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+        }
+      }
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[displays/dealers]', err);
+        if (!boardLoadedRef.current) {
+          const snap = loadTvBoardSnapshot(venueId, 'dealers');
+          if (snap?.data) {
+            if (Array.isArray(snap.data.dealers)) setDealers(snap.data.dealers);
+            if (Array.isArray(snap.data.rotations)) setRotations(snap.data.rotations);
+            if (snap.data.pushString !== undefined) setPushString(snap.data.pushString);
+            if (Array.isArray(snap.data.tables)) setTables(snap.data.tables);
+            setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+          }
+        }
         setFetchError('Connection Interrupted - Retrying');
       }
     } finally {
@@ -264,13 +295,22 @@ export default function DealerRotationDisplay() {
         .push-due { animation: push-due 1.5s ease-in-out infinite; }
       `} />
 
-      <TvOrientationFrame orientation={orientation}>
+      <TvDisplayShell
+        screenName="Dealer Rotation"
+        venueId={venueId}
+        venueName={venueName || ''}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        staleLabel={tr(staleLabel) || offlineSnapLabel}
+        isPreview={isPreview}
+      >
       <div
         onClick={goFullscreen}
         className="h-screen bg-black text-white font-sans select-none overflow-hidden flex flex-col"
       >
         {/* Header */}
-        <div className="cmd-tv-header-stack bg-[#132A42] px-4 sm:px-8 py-4 flex flex-wrap gap-3 items-center justify-between flex-shrink-0">
+        <div className="cmd-tv-header-stack bg-[#132A42] px-4 sm:px-8 cmd-tv-desktop-px-8 py-4 flex flex-wrap gap-3 items-center justify-between flex-shrink-0">
           <div className="flex flex-wrap items-center gap-2 sm:gap-6">
             {isPreview && <DisplayPreviewBackButton />}
             <h1 className="text-3xl font-black tracking-wide text-[#F2F7FF]">{tr('DEALER ROTATION')}</h1>
@@ -284,15 +324,15 @@ export default function DealerRotationDisplay() {
             </span>
           </div>
           <div className="flex items-center gap-4 text-right text-[#F2F7FF]">
-            {!isTvMode && (
+            {isPreview && !isTvMode && (
               <SatinButton
                 variant="secondary"
                 size="sm"
                 onClick={(e) => {
                   e.stopPropagation();
                   const href = venueId
-                    ? `/commander/displays/floor-wallboard?venue_id=${encodeURIComponent(venueId)}`
-                    : '/commander/displays/floor-wallboard';
+                    ? `/commander/displays/floor-wallboard?preview=1&venue_id=${encodeURIComponent(venueId)}`
+                    : '/commander/displays/floor-wallboard?preview=1';
                   router.push(href).catch(() => {});
                 }}
                 style={{ minHeight: 44, padding: '0 16px', gap: 8, fontSize: 18, fontWeight: 700, color: '#F2F7FF' }}
@@ -301,7 +341,7 @@ export default function DealerRotationDisplay() {
               </SatinButton>
             )}
             <div>
-              <p className="text-2xl sm:text-4xl font-mono font-black tabular-nums">
+              <p className="text-2xl sm:text-4xl cmd-tv-desktop-text-4xl font-mono font-black tabular-nums">
                 {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
               </p>
               {minutesUntilNextPush !== null && (
@@ -338,7 +378,7 @@ export default function DealerRotationDisplay() {
         )}
 
         {/* Main Layout */}
-        <div className="cmd-tv-split-row flex-1 flex flex-col md:flex-row overflow-y-auto min-h-0">
+        <div className="cmd-tv-split-row cmd-tv-desktop-row flex-1 flex flex-col md:flex-row overflow-y-auto min-h-0">
           {loading ? (
             <div className="flex-1 flex items-center justify-center">
               <Loader2 className="w-12 h-12 text-[#F2F7FF] animate-spin" />
@@ -346,11 +386,11 @@ export default function DealerRotationDisplay() {
           ) : (
             <>
               {/* LEFT: Currently Dealing */}
-              <div className="md:flex-1 cmd-tv-panel m-3 p-4 sm:p-6 md:overflow-y-auto">
+              <div className="md:flex-1 cmd-tv-desktop-flex-1 cmd-tv-panel m-3 p-4 sm:p-6 cmd-tv-desktop-p-6 md:overflow-y-auto">
                 <h2 className="text-lg font-bold text-[#DCE8F5] uppercase tracking-[0.2em] mb-4 flex items-center gap-2">
                   <Clock className="w-5 h-5 text-[#F2F7FF]" /> {tr('At Tables')} ({dealing.length})
                 </h2>
-                <div className="cmd-tv-dealer-grid grid grid-cols-1 md:grid-cols-2 cmd-tv-landscape-cols-2 gap-4">
+                <div className="cmd-tv-dealer-grid grid grid-cols-1 md:grid-cols-2 cmd-tv-desktop-cols-2 gap-4">
                   {dealing.map(d => {
                     const elapsedMin = d.started_at && nowMs > 0
                       ? Math.max(0, Math.floor((nowMs - new Date(d.started_at).getTime()) / 60000))
@@ -403,7 +443,7 @@ export default function DealerRotationDisplay() {
               </div>
 
               {/* RIGHT: Break & Standby */}
-              <div className="cmd-tv-side-rail w-96 cmd-tv-panel m-3 md:ml-0 p-6 overflow-y-auto flex-shrink-0">
+              <div className="cmd-tv-side-rail w-96 cmd-tv-panel m-3 md:ml-0 cmd-tv-desktop-ml-0 p-6 overflow-y-auto flex-shrink-0">
                 {/* On Break */}
                 <div className="mb-8">
                   <h2 className="text-lg font-bold text-[#DCE8F5] uppercase tracking-[0.2em] mb-3 flex items-center gap-2">
@@ -483,11 +523,7 @@ export default function DealerRotationDisplay() {
           <p className="text-[#9FB3C8] text-lg tracking-wider">{tr('Powered By Smarter.Poker')}</p>
         </div>
       </div>
-      </TvOrientationFrame>
-      <TvStaleNote label={tr(staleLabel)} />
-      <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
-      <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} />
+      </TvDisplayShell>
     </>
   );
 

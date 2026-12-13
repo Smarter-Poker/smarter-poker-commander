@@ -49,7 +49,7 @@ export default async function handler(req, res) {
           const tabletsOnly = req.query.kind === 'paired_tablets';
           let query = getSupabase()
               .from('commander_table_displays')
-              .select('device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, is_online, last_heartbeat, clock_tournament_id, reported_screen, reported_tournament_id, reported_at')
+              .select('device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, is_online, last_heartbeat, clock_tournament_id, reported_screen, reported_tournament_id, reported_at, config')
               .eq('venue_id', resolvedVenueId)
               .order('last_heartbeat', { ascending: false });
           // Limit the registry to the current issuance version and unexpired credentials.
@@ -74,11 +74,17 @@ export default async function handler(req, res) {
               const issuedAt = Number(d.device_id.split('-').at(-1));
               return issuedAt > 0 && Date.now() - issuedAt < DEVICE_CREDENTIAL_TTL_MS;
           }) : data || [];
-          const enriched = rows.map(d => ({
-              ...d,
-              ...(tabletsOnly ? { pairing_label: d.device_id.split('-').at(-2).slice(-8).toUpperCase() } : {}),
-              is_online: Boolean(d.is_online && d.last_heartbeat && (Date.now() - new Date(d.last_heartbeat).getTime()) < TWO_MINUTES),
-          }));
+          const enriched = rows.map(d => {
+              const { config: rawCfg, ...rest } = d;
+              const telemetry = rawCfg && typeof rawCfg === 'object' ? rawCfg.telemetry : null;
+              const appVersion = telemetry?.build_sha || telemetry?.app_version || null;
+              return {
+                  ...rest,
+                  app_version: appVersion ? String(appVersion).slice(0, 64) : null,
+                  ...(tabletsOnly ? { pairing_label: d.device_id.split('-').at(-2).slice(-8).toUpperCase() } : {}),
+                  is_online: Boolean(d.is_online && d.last_heartbeat && (Date.now() - new Date(d.last_heartbeat).getTime()) < TWO_MINUTES),
+              };
+          });
 
           return res.status(200).json({ success: true, data: enriched });
       } catch (err) {

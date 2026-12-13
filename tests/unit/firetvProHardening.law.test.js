@@ -334,6 +334,9 @@ describe('3. Operational Hardening: Status, Printable Guide, Dim Overlay, Settin
     expect(dimOverlay).toContain('cmd-tv-dim__club');
     expect(dimOverlay).not.toContain('cmd-tv-dim__label');
 
+    const shellSrc = read('src/components/commander/displays/TvDisplayShell.jsx');
+    expect(shellSrc).toMatch(/<TvDimOverlay[^>]*venueName=/);
+
     for (const file of [
       'pages/commander/displays/waitlist.js',
       'pages/commander/displays/live-clock.js',
@@ -346,7 +349,10 @@ describe('3. Operational Hardening: Status, Printable Guide, Dim Overlay, Settin
       'pages/commander/displays/floor-wallboard.js',
       'pages/commander/tournaments/[id]/clock-display.js',
     ]) {
-      expect(read(file), `${file} must pass venueName to TvDimOverlay`).toMatch(/<TvDimOverlay[^>]*venueName=/);
+      const pageSrc = read(file);
+      const passesVenueToDim = /<TvDimOverlay[^>]*venueName=/.test(pageSrc)
+        || /<TvDisplayShell[\s\S]{0,600}venueName=/.test(pageSrc);
+      expect(passesVenueToDim, `${file} must pass venueName to TvDimOverlay or TvDisplayShell`).toBe(true);
     }
 
     const hub = read('pages/commander/displays/index.js');

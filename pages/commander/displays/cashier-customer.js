@@ -9,12 +9,15 @@
  */
 import { cashierSnapshotKey } from '../../../src/lib/commander/cashierMirror';
 import { useState, useEffect, useRef, useCallback } from 'react';
-import Head from 'next/head';
 import { useRouter } from 'next/router';
 import { Receipt, CreditCard, Clock, CheckCircle2, Sparkles, Maximize2, Wifi } from 'lucide-react';
 import SEOHead from '../../../src/components/seo/SEOHead';
+import DisplayPreviewBackButton from '../../../src/components/commander/displays/DisplayPreviewBackButton';
+import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import useClientNow, { formatClientTime, formatClientDate } from '../../../src/hooks/useClientNow';
+import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
+import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { busEmit } from '../../../src/engine/EventBus';
 import { asArray } from '../../../src/lib/commander/apiShape';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
@@ -254,6 +257,10 @@ export default function CashierCustomerDisplay() {
     };
   }, []);
 
+  const isPreview = router.query.preview === '1';
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId: resolvedVenueId, currentScreen: 'cashier-customer' });
+  const { staleLabel } = useTvScreen();
+
   const toggleFullscreen = () => {
     try {
       if (document.fullscreenElement) {
@@ -276,16 +283,24 @@ export default function CashierCustomerDisplay() {
         description="Customer-Facing Poker Cage Transaction Display."
         noindex={true}
       />
-      <Head>
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
-      </Head>
 
+      <TvDisplayShell
+        screenName="Cashier"
+        venueId={resolvedVenueId}
+        venueName={displayVenue}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        staleLabel={staleLabel}
+        isPreview={isPreview}
+      >
       <div
         className="min-h-screen h-screen bg-[#040D18] text-[#F2F7FF] font-sans flex flex-col overflow-hidden select-none"
       >
         {/* Top Header Bar */}
-        <header className="cmd-device-band bg-[#0A1829] border-b border-[#2A4560] px-4 py-3 sm:px-8 sm:py-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4 shrink-0">
+        <header className="cmd-device-band cmd-tv-desktop-row cmd-tv-desktop-px-8 bg-[#0A1829] border-b border-[#2A4560] px-4 py-3 sm:px-8 sm:py-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4 shrink-0">
           <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+            {isPreview && <DisplayPreviewBackButton />}
             <div className="w-12 h-12 rounded-2xl bg-[#132A42] border border-[#2A4560] flex items-center justify-center shrink-0">
               <Receipt className="w-6 h-6 text-[#F2F7FF]" />
             </div>
@@ -342,7 +357,7 @@ export default function CashierCustomerDisplay() {
               <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#F2F7FF] mb-3">
                 {displayVenue}
               </p>
-              <h2 className="text-4xl sm:text-5xl font-extrabold text-[#F2F7FF] tracking-tight mb-4">
+              <h2 className="text-4xl sm:text-5xl cmd-tv-desktop-text-5xl font-extrabold text-[#F2F7FF] tracking-tight mb-4">
                 Welcome To The Poker Cage
               </h2>
               <p className="text-lg text-[#BDD0E2] max-w-xl mx-auto mb-8">
@@ -382,7 +397,7 @@ export default function CashierCustomerDisplay() {
 
               {/* Member Balances Strip */}
               {(snapshot.compBalance || snapshot.timeRemainingMinutes !== null) && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 px-8 pt-6">
+                <div className="grid grid-cols-1 sm:grid-cols-2 cmd-tv-desktop-cols-2 gap-4 px-8 pt-6">
                   {snapshot.compBalance && (
                     <div className="bg-[#040D18] border border-[#2A4560] rounded-2xl p-4 flex items-center gap-4">
                       <div className="w-12 h-12 rounded-xl bg-[#1054AE]/15 border border-[#1054AE]/35 flex items-center justify-center shrink-0">
@@ -474,6 +489,7 @@ export default function CashierCustomerDisplay() {
           </p>
         </footer>
       </div>
+      </TvDisplayShell>
     </>
   );
 }

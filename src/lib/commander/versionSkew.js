@@ -57,7 +57,11 @@ export {
  * Install global chunk-error + periodic visibility version-skew recovery in the browser.
  * Safe no-op during SSR. Returns a cleanup function for React `useEffect`.
  */
-export function installVersionSkewRecovery({ currentVersion, pollIntervalMs = 5 * 60 * 1000 } = {}) {
+export function installVersionSkewRecovery({
+  currentVersion,
+  pollIntervalMs = 5 * 60 * 1000,
+  disablePolling = false,
+} = {}) {
   if (typeof window === 'undefined') return () => {};
 
   const attemptReload = () =>
@@ -108,15 +112,19 @@ export function installVersionSkewRecovery({ currentVersion, pollIntervalMs = 5 
 
   window.addEventListener('error', onError);
   window.addEventListener('unhandledrejection', onRejection);
-  document.addEventListener('visibilitychange', onVisibilityChange);
-  if (currentVersion && currentVersion !== 'local' && currentVersion !== 'dev' && pollIntervalMs > 0) {
-    timer = window.setInterval(checkServerVersion, pollIntervalMs);
+  if (!disablePolling) {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    if (currentVersion && currentVersion !== 'local' && currentVersion !== 'dev' && pollIntervalMs > 0) {
+      timer = window.setInterval(checkServerVersion, pollIntervalMs);
+    }
   }
 
   return () => {
     window.removeEventListener('error', onError);
     window.removeEventListener('unhandledrejection', onRejection);
-    document.removeEventListener('visibilitychange', onVisibilityChange);
+    if (!disablePolling) {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    }
     if (timer) window.clearInterval(timer);
   };
 }

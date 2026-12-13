@@ -21,6 +21,7 @@ export const DISPLAY_MODE_OPTIONS = [
   { value: 'tables', label: 'Live Table Status' },
   { value: 'announcements', label: 'Announcements' },
   { value: 'dealers', label: 'Dealer Rotation' },
+  { value: 'l_bar', label: 'Sports L-Bar Overlay' },
 ].filter((m) => KNOWN_MODES.includes(m.value));
 
 export const ROTATION_SCREEN_OPTIONS = [
@@ -33,6 +34,7 @@ export const ROTATION_SCREEN_OPTIONS = [
   { value: 'tables', label: 'Tables' },
   { value: 'announcements', label: 'Announcements' },
   { value: 'dealers', label: 'Dealers' },
+  { value: 'l_bar', label: 'L-Bar' },
 ].filter((m) => DISPLAY_SCREENS.includes(m.value));
 
 /**

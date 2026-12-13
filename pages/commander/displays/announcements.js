@@ -6,7 +6,6 @@
  * expiry countdown badge, and non-blocking ConfirmModal.
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
-import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { supabase } from '../../../src/lib/supabase';
 import {
@@ -27,28 +26,21 @@ import useClientNow, { formatClientTime, formatClientDate } from '../../../src/h
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { toDateTimeLocalValue } from '../../../src/lib/commander/businessDate';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
-import TvStaleNote from '../../../src/components/commander/displays/TvStaleNote';
-import TvDimOverlay from '../../../src/components/commander/displays/TvDimOverlay';
-import TvOrientationFrame from '../../../src/components/commander/displays/TvOrientationFrame';
-import { resolveTvOrientation } from '../../../src/lib/commander/displayPrefs';
+import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { playUrgentFloorCall } from '../../../src/lib/commander/soundEngine';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
-
-const TvTakeoverOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
-  { ssr: false }
-);
-
-const TvEmergencyOverlay = dynamic(
-  () => import('../../../src/components/commander/displays/TvEmergencyOverlay'),
-  { ssr: false }
-);
 import { announcementScheduleError, blankAnnouncementForm, rerunAnnouncementForm, announcementPhase, announcementCountLabel } from '../../../src/lib/commander/announcementForm';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
+import {
+  saveTvBoardSnapshot,
+  loadTvBoardSnapshot,
+  formatSnapshotAgeLabel,
+} from '../../../src/lib/commander/tvOfflineSnapshot';
+import { getCachedVenueMeta, setCachedVenueMeta } from '../../../src/lib/commander/tvSessionCache';
 
 const PRIORITY_RANK = {
   urgent: 0,
@@ -158,11 +150,13 @@ export default function AnnouncementsDisplay() {
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [toast, setToast] = useState(null);
-  const { deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'announcements' });
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'announcements' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
   const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
   const tr = bilingual.tr;
-  const orientation = resolveTvOrientation(router.query.orientation, deviceConfig);
+  const [offlineSnapLabel, setOfflineSnapLabel] = useState('');
+  const boardLoadedRef = useRef(false);
+  boardLoadedRef.current = boardLoaded;
   const deviceConfigRef = useRef(deviceConfig);
   deviceConfigRef.current = deviceConfig;
 
@@ -200,7 +194,9 @@ export default function AnnouncementsDisplay() {
         const sorted = sortAnnouncementsByPriority(raw);
         setAnnouncements(sorted);
         setFeedState('ready');
+        setOfflineSnapLabel('');
         markGood();
+        saveTvBoardSnapshot(venueId, 'announcements', { announcements: sorted });
 
         // Trigger urgent audio alert for genuinely new urgent announcements
         const urgentIds = sorted.filter(a => a.priority === 'urgent' && a.id).map(a => a.id);
@@ -223,18 +219,40 @@ export default function AnnouncementsDisplay() {
             }
           }
         }
-      } else if (!signal?.aborted) setFeedState('error');
+      } else if (!signal?.aborted) {
+        if (!boardLoadedRef.current) {
+          const snap = loadTvBoardSnapshot(venueId, 'announcements');
+          if (snap?.data && Array.isArray(snap.data.announcements)) {
+            setAnnouncements(snap.data.announcements);
+            setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+          }
+        }
+        setFeedState('error');
+      }
     } catch (err) {
-      if (err?.name !== 'AbortError' && !signal?.aborted) setFeedState('error');
+      if (err?.name !== 'AbortError' && !signal?.aborted) {
+        if (!boardLoadedRef.current) {
+          const snap = loadTvBoardSnapshot(venueId, 'announcements');
+          if (snap?.data && Array.isArray(snap.data.announcements)) {
+            setAnnouncements(snap.data.announcements);
+            setOfflineSnapLabel(formatSnapshotAgeLabel(snap.savedAt));
+          }
+        }
+        setFeedState('error');
+      }
     }
 
     try {
+      const cached = getCachedVenueMeta(venueId);
+      if (cached && cached.roomOpen !== undefined) setRoomOpen((prev) => (prev === null ? cached.roomOpen : prev));
       const settingsRes = await commanderFetch(`/api/commander/settings?venue_id=${venueId}`, opts);
       if (settingsRes.ok) {
         const sj = await settingsRes.json().catch(() => null);
         if (sj?.success) {
           const sd = apiData(sj);
-          setRoomOpen(sd.room_open ?? null);
+          const nextOpen = sd.room_open ?? null;
+          setRoomOpen(nextOpen);
+          if (nextOpen !== null) setCachedVenueMeta(venueId, { roomOpen: nextOpen });
         }
       }
     } catch { /* non-fatal */ }
@@ -475,6 +493,7 @@ export default function AnnouncementsDisplay() {
   const activePage = Math.min(currentPage, totalPages - 1);
   const pageAnnouncements = announcements.slice(activePage * perPage, (activePage + 1) * perPage);
   const showPreviewControls = isPreview || isManageQuery;
+  const showManageControls = (isPreview || isManageQuery) && !isTvOnly;
 
   return (
     <>
@@ -492,19 +511,29 @@ export default function AnnouncementsDisplay() {
         .mgmt-panel { animation: slideIn 0.3s ease-out; }
         .announcement-card { min-width: 0; overflow-wrap: anywhere; }
         @media (max-width: 760px) {
-          .announcements-bar { padding: 12px 16px !important; flex-wrap: wrap; gap: 12px; }
-          .announcements-title { flex-wrap: wrap; }
-          .announcements-area { padding: 12px !important; }
-          .announcement-card { padding: 14px !important; flex-wrap: wrap; }
-          .announcements-body[data-managing="true"] .announcements-area { display: none !important; }
-          .announcements-body[data-managing="true"] .mgmt-panel { width: 100% !important; }
+          [data-tv-stage-canvas="native"] .announcements-bar { padding: 12px 16px !important; flex-wrap: wrap; gap: 12px; }
+          [data-tv-stage-canvas="native"] .announcements-title { flex-wrap: wrap; }
+          [data-tv-stage-canvas="native"] .announcements-area { padding: 12px !important; }
+          [data-tv-stage-canvas="native"] .announcement-card { padding: 14px !important; flex-wrap: wrap; }
+          [data-tv-stage-canvas="native"] .announcements-body[data-managing="true"] .announcements-area { display: none !important; }
+          [data-tv-stage-canvas="native"] .announcements-body[data-managing="true"] .mgmt-panel { width: 100% !important; }
         }
         @media (prefers-reduced-motion: reduce) {
           .announcement-card, .urgent-pulse, .mgmt-panel { animation: none; }
         }
       `} />
 
-      <TvOrientationFrame orientation={orientation}>
+      <TvDisplayShell
+        screenName="Announcements"
+        venueId={venueId}
+        venueName={venueName || ''}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        staleLabel={tr(staleLabel) || offlineSnapLabel}
+        isPreview={showPreviewControls}
+        disabled={isManageQuery}
+      >
       <div
         onClick={goFullscreen}
         style={{
@@ -559,7 +588,7 @@ export default function AnnouncementsDisplay() {
               </p>
             </div>
 
-            {!isTvOnly && (
+            {showManageControls && (
               <>
                 <SatinButton variant={chimeEnabled ? 'primary' : 'secondary'}
                   onClick={(e) => { e.stopPropagation(); setChimeEnabled(v => !v); }}
@@ -582,7 +611,7 @@ export default function AnnouncementsDisplay() {
         </div>
 
         {/* MAIN CONTENT */}
-        <div className="announcements-body" data-managing={showPanel && !isTvOnly} style={{ flex: 1, display: 'flex', overflow: 'hidden', minHeight: 0 }}>
+        <div className="announcements-body" data-managing={showPanel && showManageControls} style={{ flex: 1, display: 'flex', overflow: 'hidden', minHeight: 0 }}>
           {/* DISPLAY AREA */}
           <div className="announcements-area" style={{ flex: 1, minWidth: 0, padding: 24, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
             {/* After the first good feed a failed refresh keeps the cards and shows the freshness note instead. */}
@@ -594,7 +623,7 @@ export default function AnnouncementsDisplay() {
                   <p style={{ fontSize: 30, fontWeight: 800, color: '#BDD0E2', margin: '0 0 8px' }}>
                     {tr(feedState === 'ready' ? 'No Active Announcements' : feedState === 'loading' ? 'Loading Announcements' : 'Waiting For The Live Feed')}
                   </p>
-                  {!isTvOnly && (
+                  {showManageControls && (
                     <>
                       <p style={{ fontSize: 18, color: '#7F97B0', margin: '0 0 24px' }}>
                         Click Manage To Create Your First Announcement
@@ -695,7 +724,7 @@ export default function AnnouncementsDisplay() {
           </div>
 
           {/* MANAGEMENT PANEL (closed by default on TV launch) */}
-          {showPanel && !isTvOnly && (
+          {showPanel && showManageControls && (
             <div
               className="mgmt-panel cmd-device-sheet"
               onClick={(e) => e.stopPropagation()}
@@ -855,11 +884,7 @@ export default function AnnouncementsDisplay() {
           <p style={{ fontSize: 18, color: '#9FB3C8', letterSpacing: 1.5, margin: 0 }}>{tr('Powered By Smarter.Poker')}</p>
         </div>
       </div>
-      </TvOrientationFrame>
-      <TvStaleNote label={tr(staleLabel)} />
-      <TvDimOverlay config={deviceConfig} venueName={venueName || ''} />
-      <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
-      <TvEmergencyOverlay venueId={venueId} />
+      </TvDisplayShell>
 
       {/* CREATE / EDIT MODAL */}
       {showForm && (

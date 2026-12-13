@@ -131,6 +131,7 @@ const COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT = new Set([
 // authenticated staff routes.
 const PUBLIC_SCREEN_ROUTES = new Set([
   '/tv',
+  '/commander/tv',
   '/commander/kiosk',
   '/commander/lobby',
   '/commander/my-promos',
@@ -156,6 +157,7 @@ export function isPublicScreenRoute(pathname) {
 // mode (direct TV output, staff ?preview=1, or ?manage=1).
 const DISPLAY_AND_TV_ROUTES = new Set([
   '/tv',
+  '/commander/tv',
   '/commander/lobby',
   '/commander/player/[tableNumber]',
   '/commander/tablet/[tableNumber]',
@@ -199,6 +201,7 @@ export default function CommanderApp({ Component, pageProps }) {
   const showPublicHeader = shouldShowPublicHeader(router.pathname, router.query);
   const outputOnly = isOutputOnlyScreen(router.pathname, router.query);
   const usePublicStage = isPublicScreen && !outputOnly;
+  const isDisplayRoute = isDisplayOrTvRoute(router.pathname);
   const useTvViewportStage = isTvViewportRoute(router.pathname, router.query);
   const staffWorkspace = router.pathname === '/commander/waitlist/desk' || (
     router.pathname.startsWith('/commander/') && !needsAppHeader && !isPublicScreen
@@ -214,12 +217,15 @@ export default function CommanderApp({ Component, pageProps }) {
 
   // Recover floor tablets, kiosks, and TVs cleanly after production deploys
   // when a stale Next.js chunk fails to load or `/api/health` serves a newer SHA.
+  // On TV display routes, keep chunk-error recovery active while letting
+  // useTvScreen() own quiet deploy reloads (avoiding redundant 5-min polling).
   useEffect(
     () =>
       installVersionSkewRecovery({
         currentVersion: process.env.NEXT_PUBLIC_COMMANDER_VERSION || 'local',
+        disablePolling: isDisplayRoute,
       }),
-    []
+    [isDisplayRoute]
   );
 
   // #SMARTERDESIGN everywhere, including portals (dialogs mount on <body>).
