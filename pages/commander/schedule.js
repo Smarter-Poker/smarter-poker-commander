@@ -1049,8 +1049,7 @@ export default function StaffSchedule() {
           id="schedule-copy-week"
           open={showCopyConfirm}
           labelledBy="copy-week-title"
-          maxWidth="max-w-md"
-          className="p-5 space-y-4"
+          sheetClassName="max-w-md p-5 space-y-4"
           onDismiss={() => { if (!copyingWeek) setShowCopyConfirm(false); }}
           disableEscape={copyingWeek}
         >
@@ -1060,8 +1059,7 @@ export default function StaffSchedule() {
               Copy Previous Week
             </h2>
             <SatinButton
-              tone="neutral"
-              icon
+              variant="ghost"
               onClick={() => setShowCopyConfirm(false)}
               disabled={copyingWeek}
               aria-label="Close Dialog"
@@ -1075,7 +1073,7 @@ export default function StaffSchedule() {
           </p>
           <div className="flex gap-3">
             <SatinButton
-              tone="neutral"
+              variant="secondary"
               onClick={() => setShowCopyConfirm(false)}
               disabled={copyingWeek}
               className="flex-1 h-11"
@@ -1083,7 +1081,7 @@ export default function StaffSchedule() {
               Cancel
             </SatinButton>
             <SatinButton
-              tone="primary"
+              variant="primary"
               disabled={copyingWeek}
               onClick={handleCopyPreviousWeek}
               className="flex-1 h-11 disabled:opacity-50"
@@ -1236,8 +1234,7 @@ function ShiftModal({
       id="schedule-shift-form"
       open
       labelledBy="shift-modal-title"
-      maxWidth="max-w-md"
-      className="max-h-[90vh] overflow-y-auto"
+      sheetClassName="max-w-md max-h-[90vh] overflow-y-auto"
       onDismiss={() => { if (!saving) onClose(); }}
       disableEscape={saving}
     >
@@ -1247,8 +1244,7 @@ function ShiftModal({
           {isEditing ? 'Edit Shift' : 'Add Shift'}
         </h2>
         <SatinButton
-          tone="neutral"
-          icon
+          variant="ghost"
           onClick={onClose}
           disabled={saving}
           aria-label="Close Shift Dialog"
@@ -1302,8 +1298,8 @@ function ShiftModal({
               return (
                 <SatinButton
                   key={day.date}
-                  tone={selected ? 'primary' : 'neutral'}
-                  aria-pressed={selected}
+                  variant={selected ? 'primary' : 'secondary'}
+                  pressed={selected}
                   onClick={() => setDate(day.date)}
                   className={`py-2 px-1 rounded-lg text-xs font-semibold text-center flex-col gap-0 ${
                     selected
@@ -1330,7 +1326,7 @@ function ShiftModal({
               return (
                 <SatinChip
                   key={p.label}
-                  active={active}
+                  selected={active}
                   onClick={() => { setStartTime(p.start); setEndTime(p.end); setFormError(''); }}
                   className="px-3 py-1.5 text-xs font-semibold"
                 >
@@ -1391,7 +1387,7 @@ function ShiftModal({
         {isEditing && (
           <div className="pt-2 border-t border-[#445E77]">
             <SatinButton
-              tone="danger"
+              variant="danger"
               disabled={saving}
               onClick={handleConfirmDelete}
               className={`w-full h-10 text-xs font-semibold flex items-center justify-center gap-1.5 ${
@@ -1406,12 +1402,12 @@ function ShiftModal({
 
         {/* Submit */}
         <div className="flex gap-3 pt-1">
-          <SatinButton tone="neutral" onClick={onClose} disabled={saving} className="flex-1 h-11">
+          <SatinButton variant="secondary" onClick={onClose} disabled={saving} className="flex-1 h-11">
             Cancel
           </SatinButton>
           <SatinButton
             type="submit"
-            tone="primary"
+            variant="primary"
             disabled={saving || !staffId || !date || Boolean(overlappingShift)}
             className="flex-1 h-11 disabled:opacity-50"
           >
@@ -1445,7 +1441,7 @@ function BroadcastModal({
       id="schedule-broadcast"
       open
       labelledBy="broadcast-modal-title"
-      maxWidth="max-w-sm"
+      sheetClassName="max-w-sm"
       onDismiss={() => { if (!broadcasting) onClose(); }}
       disableEscape={broadcasting}
     >
@@ -1455,8 +1451,7 @@ function BroadcastModal({
           Send Schedule
         </h2>
         <SatinButton
-          tone="neutral"
-          icon
+          variant="ghost"
           onClick={onClose}
           disabled={broadcasting}
           aria-label="Close Broadcast Dialog"
@@ -1506,7 +1501,7 @@ function BroadcastModal({
         ) : (
           <div className="space-y-2">
             <SatinButton
-              tone="primary"
+              variant="primary"
               onClick={() => onSend('sms')}
               disabled={broadcasting || totalShifts === 0}
               className="w-full h-11 text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
@@ -1515,7 +1510,7 @@ function BroadcastModal({
               <span>{broadcasting ? 'Sending...' : 'Send Via SMS'}</span>
             </SatinButton>
             <SatinButton
-              tone="neutral"
+              variant="secondary"
               onClick={() => onSend('email')}
               disabled={broadcasting || totalShifts === 0}
               className="w-full h-11 text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
@@ -1524,7 +1519,7 @@ function BroadcastModal({
               <span>Send Via Email</span>
             </SatinButton>
             <SatinButton
-              tone="neutral"
+              variant="secondary"
               onClick={() => onSend('both')}
               disabled={broadcasting || totalShifts === 0}
               className="w-full h-10 text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50"

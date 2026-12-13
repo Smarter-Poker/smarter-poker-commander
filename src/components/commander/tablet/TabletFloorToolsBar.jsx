@@ -104,8 +104,10 @@ export default function TabletFloorToolsBar({
     }
   };
 
+  const getSessionId = (s) => String(s?.session_id || s?.id || '');
+
   const handleSubmitSeatChange = async () => {
-    const sess = sessions.find((s) => String(s.id) === String(selectedSessionId)) || sessions[0];
+    const sess = sessions.find((s) => getSessionId(s) && getSessionId(s) === String(selectedSessionId)) || sessions[0];
     if (!sess) return;
     setBusyKey('seat-change');
     setFeedback('');
@@ -203,7 +205,8 @@ export default function TabletFloorToolsBar({
           type="button"
           disabled={!sessions || sessions.length === 0}
           onClick={() => {
-            if (sessions[0]?.id) setSelectedSessionId(String(sessions[0].id));
+            const firstId = getSessionId(sessions[0]);
+            if (firstId) setSelectedSessionId(firstId);
             setChangeModalOpen(true);
           }}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#166FE5] text-xs font-bold text-white disabled:opacity-40"
@@ -231,11 +234,14 @@ export default function TabletFloorToolsBar({
                 onChange={(e) => setSelectedSessionId(e.target.value)}
                 className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-[#F2F7FF]"
               >
-                {sessions.map((s) => (
-                  <option key={s.id || s.seat_number} value={String(s.id || '')}>
-                    Seat {s.seat_number ?? '?'} - {s.player_name || 'Player'}
-                  </option>
-                ))}
+                {sessions.map((s) => {
+                  const sid = getSessionId(s);
+                  return (
+                    <option key={sid || s.seat_number} value={sid}>
+                      Seat {s.seat_number ?? '?'} - {s.player_name || 'Player'}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 

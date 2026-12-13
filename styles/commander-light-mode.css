@@ -489,17 +489,27 @@
      primary cobalt CTAs, danger buttons, dark photo heroes, and camera feeds. */
 
   /* Canvas & deep inset dark backgrounds -> cool frost canvas */
+  /* TV / Lobby display masthead bars (.bg-[#0C55C0] / .from-[#0C55C0]) keep
+     signature royal-blue satin cobalt fill in Light Mode so white display
+     titles, status lines, and clocks maintain > 7:1 contrast. */
+  html[data-sd-theme="light"] .cmd-sd div.justify-between:is(.bg-\[\#0C55C0\], .from-\[\#0C55C0\]),
+  html[data-sd-theme="light"] .cmd-sd .cmd-device-band.bg-\[\#0C55C0\] {
+    background-color: #1054ae !important;
+    background-image: var(--sd-cobalt) !important;
+    border-color: #1054ae !important;
+    color: #ffffff !important;
+  }
   html[data-sd-theme="light"] .cmd-sd :is(
-    .bg-\[\#040D18\], .bg-\[\#050A10\], .bg-\[\#06101B\], .bg-\[\#061016\],
+    .bg-\[\#040D18\], [class*="bg-[#040D18]/"], .bg-\[\#050A10\], .bg-\[\#06101B\], .bg-\[\#061016\],
     .bg-\[\#071420\], .bg-\[\#081726\], .bg-\[\#091A2A\], .bg-\[\#091828\]
-  ):not(:where(.cmd-sd-header *, header.approved-global-header *, [data-dark-surface], [data-dark-surface] *, [data-camera-scanner], [data-camera-scanner] *)) {
+  ):not(:where(.cmd-sd-header *, header.approved-global-header *, .bg-\[\#0C55C0\] *, [data-dark-surface], [data-dark-surface] *, [data-camera-scanner], [data-camera-scanner] *)) {
     background-color: #eaf1f8;
   }
   html[data-sd-theme="light"] .cmd-sd :is(
-    .bg-\[\#0A1829\], .bg-\[\#0C1D30\], .bg-\[\#0D192E\], .bg-\[\#0D2136\], .bg-\[\#0E2236\],
-    .bg-\[\#0F2236\], .bg-\[\#101F30\], .bg-\[\#102238\], .bg-\[\#132240\],
-    .bg-\[\#132A42\], .bg-\[\#1B3753\], .bg-\[\#1E3A5F\]
-  ):not(:where(.cmd-sd-header *, header.approved-global-header *, [data-dark-surface], [data-dark-surface] *, [data-camera-scanner], [data-camera-scanner] *, button[aria-pressed="true"], button[aria-selected="true"])) {
+    .bg-\[\#0A1829\], [class*="bg-[#0A1829]/"], .bg-\[\#0C1D30\], .bg-\[\#0D192E\], [class*="bg-[#0D192E]/"],
+    .bg-\[\#0D2136\], .bg-\[\#0E2236\], .bg-\[\#0F2236\], .bg-\[\#101F30\], .bg-\[\#102238\], .bg-\[\#132240\],
+    .bg-\[\#132A42\], [class*="bg-[#132A42]/"], .bg-\[\#1B3753\], .bg-\[\#1E3A5F\]
+  ):not(:where(.cmd-sd-header *, header.approved-global-header *, .bg-\[\#0C55C0\] *, [data-dark-surface], [data-dark-surface] *, [data-camera-scanner], [data-camera-scanner] *, button[aria-pressed="true"], button[aria-selected="true"])) {
     background-color: #f6fafe;
   }
   /* Inline dark panel & page root backgrounds */
@@ -533,9 +543,13 @@
 
   /* Borders & dividers */
   html[data-sd-theme="light"] .cmd-sd :is(
-    .border-\[\#445E77\], .border-\[\#2A4560\], .border-\[\#3A5873\],
-    .border-\[\#46627D\], .border-\[\#1E3A5F\], .border-\[\#2F4A64\], .border-\[\#5A7590\]
-  ):not(:where(.cmd-sd-header *, header.approved-global-header *, [data-dark-surface] *)) {
+    .border-\[\#445E77\], [class*="border-[#445E77]/"],
+    .border-\[\#2A4560\], [class*="border-[#2A4560]/"],
+    .border-\[\#3A5873\], [class*="border-[#3A5873]/"],
+    .border-\[\#46627D\], [class*="border-[#46627D]/"],
+    .border-\[\#1E3A5F\], [class*="border-[#1E3A5F]/"],
+    .border-\[\#2F4A64\], .border-\[\#5A7590\]
+  ):not(:where(.cmd-sd-header *, header.approved-global-header *, .bg-\[\#0C55C0\] *, [data-dark-surface] *)) {
     border-color: var(--sd-border);
   }
   html[data-sd-theme="light"] .cmd-sd :is(.divide-\[\#445E77\], .divide-\[\#1E3A5F\], .divide-\[\#2A4560\]) > :not([hidden]) ~ :not([hidden]) {
@@ -544,7 +558,7 @@
 
   /* Primary light-text Tailwind classes -> deep navy ink on light surfaces */
   html[data-sd-theme="light"] .cmd-sd :is(
-    .text-white, .text-\[\#F2F7FF\], .text-\[\#FFFFFF\],
+    .text-white, .text-\[\#F2F7FF\], [class*="text-[#F2F7FF]/"], .text-\[\#FFFFFF\],
     .text-\[\#E2EDF8\], .text-\[\#EAF5FF\], .text-\[\#F5F8FC\], .text-\[\#DBE9F5\]
   ):not(:where(
     .cmd-sd-header, .cmd-sd-header *,
@@ -571,7 +585,9 @@
 
   /* Muted silver/slate Tailwind classes -> high-contrast slate navy (>= 7:1 on frost) */
   html[data-sd-theme="light"] .cmd-sd :is(
-    .text-\[\#BDD0E2\], .text-\[\#9FB3C8\], .text-\[\#A9BDD1\],
+    .text-\[\#BDD0E2\], [class*="text-[#BDD0E2]/"],
+    .text-\[\#9FB3C8\], [class*="text-[#9FB3C8]/"],
+    .text-\[\#A9BDD1\], [class*="text-[#A9BDD1]/"],
     .text-\[\#93A9C0\], .text-\[\#8FA6BE\], .text-\[\#7F97B0\],
     .text-\[\#C3D0DC\], .text-\[\#D3DFEB\],
     .text-slate-300, .text-slate-400, .text-gray-300, .text-gray-400

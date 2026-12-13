@@ -268,7 +268,7 @@ export default function TournamentPublic() {
         setLoadError('Connection Error Loading Tournament.');
       }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [id]);
 

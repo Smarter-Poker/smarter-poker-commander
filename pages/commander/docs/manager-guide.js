@@ -320,7 +320,7 @@ export default function ManagerGuidePage() {
   const displayedSection =
     filteredSections.find((s) => s.id === activeSection) || filteredSections[0] || null;
   const currentIndex = displayedSection
-    ? GUIDE_SECTIONS.findIndex((s) => s.id === displayedSection.id)
+    ? filteredSections.findIndex((s) => s.id === displayedSection.id)
     : -1;
 
   return (

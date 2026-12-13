@@ -335,28 +335,36 @@ export default function ChipFillRunnerDrawer({
     }
 
     // Seamless browser thermal fallback when no WebSerial printer is connected
-    const rowsHtml = receiptConfig.lines
-      .map(
-        (line) =>
-          `<tr><td style="padding:4px 8px;color:#555;">${String(line.label)}</td><td style="padding:4px 8px;font-weight:700;text-align:right;">${String(line.value)}</td></tr>`
-      )
-      .join('');
     openPrintReport({
-      title: `${receiptConfig.venueName} - ${receiptConfig.title}`,
-      html: `
-        <div style="max-width:340px;margin:0 auto;font-family:monospace;">
-          <h2 style="text-align:center;margin:0 0 8px;">${receiptConfig.venueName}</h2>
-          <p style="text-align:center;font-weight:700;margin:0 0 12px;">${receiptConfig.title}</p>
-          <table style="width:100%;border-collapse:collapse;font-size:13px;">${rowsHtml}</table>
-          <hr style="margin:12px 0;" />
-          <div style="display:flex;justify-content:space-between;font-size:16px;font-weight:900;">
-            <span>TOTAL</span><span>${receiptConfig.total}</span>
-          </div>
-          <hr style="margin:12px 0;" />
-          <p style="font-size:12px;margin:16px 0 8px;">Cage Signature: ________________________</p>
-          <p style="font-size:12px;margin:12px 0 0;">Floor / Dealer Signature: _______________</p>
-        </div>
-      `,
+      title: receiptConfig.title || 'Cage Chip Fill / Credit Slip',
+      subtitle: ticket.ticket_number ? `Ticket ${ticket.ticket_number}` : '',
+      venueName: receiptConfig.venueName || venueName || '',
+      summaryPairs: [
+        { label: 'Total', value: String(receiptConfig.total || '$0.00') },
+        ...(ticket.ticket_number ? [{ label: 'Ticket #', value: String(ticket.ticket_number) }] : []),
+        ...(ticket.table_number != null ? [{ label: 'Table', value: `Table ${ticket.table_number}` }] : []),
+        ...(ticket.status ? [{ label: 'Status', value: String(ticket.status).replace(/_/g, ' ').toUpperCase() }] : []),
+      ],
+      sections: [
+        {
+          title: 'Fill / Credit Details',
+          headers: ['Field', 'Value'],
+          rows: [
+            ...(Array.isArray(receiptConfig.lines)
+              ? receiptConfig.lines.map((line) => [String(line.label ?? ''), String(line.value ?? '')])
+              : []),
+            { cells: ['TOTAL', String(receiptConfig.total || '$0.00')], className: 'total' },
+          ],
+        },
+        {
+          title: 'Dual Verification Signatures',
+          headers: ['Role', 'Signature'],
+          rows: [
+            ['Cage Cashier', '____________________________________'],
+            ['Floor / Dealer', '____________________________________'],
+          ],
+        },
+      ],
     });
     notify('success', `Print Preview Opened For ${ticket.ticket_number || 'Ticket'}`);
   };
