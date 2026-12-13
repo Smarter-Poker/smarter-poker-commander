@@ -1,20 +1,23 @@
 /**
- * CreateTournamentModal — Enhanced with 12 Pre-Selected BBA Templates + Full Configuration
- * Step 1: Filter & Choose Template or Start From Scratch
- * Step 2: Customize Tournament Details, Blind Structure Analytics, Multi-Day Flights & Receipts
+ * CreateTournamentModal — Industry-Standard 50-Template Library + Full Configuration
+ * Step 1: Search & Filter By Tour (WSOP, WPT, MSPT, RunGood, Club), Category, Or Game Variant
+ * Step 2: Customize Every Detail (Game Variant, Blinds, Breaks, Dinner, Multi-Day Flights & Receipts)
  * UI: #SMARTERDESIGN dark industrial gaming theme, Title Case labels, zero emoji, Inter font
  */
 import { memo, useState, useEffect, useMemo } from 'react';
 import {
-  X, Trophy, Loader2,
+  X, Trophy, Loader2, Search, Shield, Users, Shuffle, Utensils,
   ChevronLeft, Zap, Crown, Target, RefreshCw, Rocket, Crosshair,
   Gift, Flame, Award, Check, Settings, Layers, CalendarDays
 } from 'lucide-react';
 import BlindStructureEditor from '../tournaments/BlindStructureEditor';
 import {
   TOURNAMENT_TEMPLATES,
+  TEMPLATE_TOURS,
   TEMPLATE_CATEGORIES,
+  GAME_VARIANTS,
   TOURNAMENT_TYPES,
+  filterTournamentTemplates,
   formatBuyin,
   formatChips,
   estimateDuration,
@@ -24,7 +27,7 @@ import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { toDateTimeLocalValue } from '../../../lib/commander/businessDate';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 
-const ICON_MAP = { Trophy, Zap, Crown, Target, RefreshCw, Rocket, Crosshair, Gift, Flame, Layers, Award };
+const ICON_MAP = { Trophy, Zap, Crown, Target, RefreshCw, Rocket, Crosshair, Gift, Flame, Layers, Award, Shield, Users, Shuffle };
 
 function isPlainObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -93,11 +96,15 @@ export function rebuyAddonProblem({ rebuyOn, rebuyAmount, rebuyChips, addonOn, a
 function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
   const [step, setStep] = useState(1); // 1 = template picker, 2 = customize
   const [selectedTemplate, setSelectedTemplate] = useState(null);
+  const [templateSearch, setTemplateSearch] = useState('');
+  const [templateTour, setTemplateTour] = useState('all');
   const [templateCategory, setTemplateCategory] = useState('all');
+  const [templateGameVariant, setTemplateGameVariant] = useState('all');
 
   // Form state
   const [name, setName] = useState('');
   const [tournamentType, setTournamentType] = useState('freezeout');
+  const [gameVariant, setGameVariant] = useState('nlh');
   const [buyinAmount, setBuyinAmount] = useState(150);
   const [buyinFee, setBuyinFee] = useState(30);
   const [startingChips, setStartingChips] = useState(20000);
@@ -128,6 +135,7 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
   const [isMultiDay, setIsMultiDay] = useState(false);
   const [totalDays, setTotalDays] = useState(2);
   const [flightLabel, setFlightLabel] = useState('Day 1A');
+  const [bagAndTagLevel, setBagAndTagLevel] = useState('');
   const [resumeTime, setResumeTime] = useState('');
 
   // Club Page sync
@@ -136,10 +144,15 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
 
-  const filteredTemplates = useMemo(() => {
-    if (templateCategory === 'all') return TOURNAMENT_TEMPLATES;
-    return TOURNAMENT_TEMPLATES.filter((t) => t.category === templateCategory);
-  }, [templateCategory]);
+  const filteredTemplates = useMemo(
+    () => filterTournamentTemplates(TOURNAMENT_TEMPLATES, {
+      query: templateSearch,
+      tour: templateTour,
+      category: templateCategory,
+      gameVariant: templateGameVariant,
+    }),
+    [templateSearch, templateTour, templateCategory, templateGameVariant]
+  );
 
   const structurePreview = useMemo(
     () => analyzeBlindStructure(blindStructure, startingChips, lateRegLevels),
@@ -160,6 +173,7 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
     setSelectedTemplate(template);
     setName(template.name);
     setTournamentType(template.tournament_type);
+    setGameVariant(template.game_variant || template.variant || 'nlh');
     setBuyinAmount(template.buyin_amount);
     setBuyinFee(template.buyin_fee);
     setStartingChips(template.starting_chips);
@@ -177,6 +191,7 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
     setIsMultiDay(Boolean(template.is_multi_day));
     setTotalDays(template.total_days || 2);
     setFlightLabel(template.flight_label || 'Day 1A');
+    setBagAndTagLevel(template.bag_and_tag_level ? String(template.bag_and_tag_level) : '');
     setStep(2);
   }
 
@@ -184,6 +199,7 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
     setSelectedTemplate(null);
     setName('');
     setTournamentType('freezeout');
+    setGameVariant('nlh');
     setBuyinAmount(150);
     setBuyinFee(30);
     setStartingChips(20000);
@@ -195,6 +211,7 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
     setIsMultiDay(false);
     setTotalDays(2);
     setFlightLabel('Day 1A');
+    setBagAndTagLevel('');
     setStep(2);
   }
 
@@ -221,6 +238,7 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
         venue_id: venueId,
         name: name.trim(),
         tournament_type: tournamentType,
+        variant: gameVariant || 'nlh',
         buyin_amount: buyinAmount,
         buyin_fee: buyinFee,
         starting_chips: startingChips,
@@ -246,10 +264,15 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
         total_days: isMultiDay ? totalDays : 1,
         current_day: 1,
         flight_label: isMultiDay ? flightLabel : null,
+        bag_and_tag_level: isMultiDay && bagAndTagLevel ? parseInt(bagAndTagLevel, 10) : null,
         resume_time: isMultiDay && resumeTime ? new Date(resumeTime).toISOString() : null,
         settings: {
           ante_type: structurePreview.isBba ? 'big_blind_ante' : 'classic',
           template_id: selectedTemplate?.id || null,
+          tour: selectedTemplate?.tour || null,
+          game_variant: gameVariant || 'nlh',
+          reentry_policy: selectedTemplate?.reentry_policy || null,
+          structure_notes: selectedTemplate?.structure_notes || null,
           receipts: {
             player: printPlayerReceipt,
             dealer: printDealerReceipt,
@@ -315,9 +338,13 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
   function resetForm() {
     setStep(1);
     setSelectedTemplate(null);
+    setTemplateSearch('');
+    setTemplateTour('all');
     setTemplateCategory('all');
+    setTemplateGameVariant('all');
     setName('');
     setTournamentType('freezeout');
+    setGameVariant('nlh');
     setBuyinAmount(150);
     setBuyinFee(30);
     setStartingChips(20000);
@@ -331,6 +358,7 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
     setIsMultiDay(false);
     setTotalDays(2);
     setFlightLabel('Day 1A');
+    setBagAndTagLevel('');
     setResumeTime('');
     setPrintPlayerReceipt(true);
     setPrintDealerReceipt(true);
@@ -402,8 +430,50 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
               </div>
             </button>
 
+            {/* Search & Game Filter */}
+            <div className="flex flex-col sm:flex-row gap-2 pt-1">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={templateSearch}
+                  onChange={(e) => setTemplateSearch(e.target.value)}
+                  placeholder="Search WSOP, WPT, MSPT, RunGood, PLO, Mystery..."
+                  className="cmd-input w-full h-9 pl-9 pr-3 text-xs"
+                />
+              </div>
+              <select
+                value={templateGameVariant}
+                onChange={(e) => setTemplateGameVariant(e.target.value)}
+                aria-label="Filter By Game Variant"
+                className="h-9 px-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-xs text-white"
+              >
+                <option value="all">All Games</option>
+                {GAME_VARIANTS.map((g) => (
+                  <option key={g.value} value={g.value}>{g.label}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* Tour Filter Pills */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {TEMPLATE_TOURS.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTemplateTour(t.id)}
+                  className={`px-2.5 py-1 rounded-full text-xs font-semibold transition-colors ${templateTour === t.id
+                    ? 'bg-[#0C55C0] text-white'
+                    : 'bg-[#0A1829] text-[#A9BDD1] border border-[#1E3A5F] hover:border-[#1054AE]'
+                    }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
             {/* Category Filter Pills */}
-            <div className="flex items-center gap-1.5 flex-wrap pt-1">
+            <div className="flex items-center gap-1.5 flex-wrap">
               {TEMPLATE_CATEGORIES.map((cat) => (
                 <button
                   key={cat.id}
@@ -419,9 +489,24 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
               ))}
             </div>
 
+            <p className="text-[11px] text-[#9FB3C8]">
+              Showing {filteredTemplates.length} Of {TOURNAMENT_TEMPLATES.length} Pre-Built Editable Structures
+            </p>
+
             {/* Template Cards */}
-            <div className="space-y-2">
-              {filteredTemplates.map((template) => {
+            <div className="space-y-2 max-h-[42vh] overflow-y-auto pr-1">
+              {filteredTemplates.length === 0 ? (
+                <div className="p-4 text-center bg-[#0D192E] border border-[#1E3A5F] rounded-lg">
+                  <p className="text-sm text-[#BDD0E2]">No Matching Templates</p>
+                  <button
+                    type="button"
+                    onClick={() => { setTemplateSearch(''); setTemplateTour('all'); setTemplateCategory('all'); setTemplateGameVariant('all'); }}
+                    className="mt-2 px-3 py-1 rounded bg-[#1054AE] text-white text-xs font-semibold"
+                  >
+                    Reset Filters
+                  </button>
+                </div>
+              ) : filteredTemplates.map((template) => {
                 const IconComponent = ICON_MAP[template.icon] || Trophy;
                 const info = analyzeBlindStructure(
                   template.blind_structure,
@@ -442,17 +527,29 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
                       <IconComponent className="w-5 h-5" style={{ color: template.color }} />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <p className="text-sm font-semibold text-white">{template.name}</p>
+                        {template.tour_label && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#0C55C0]/30 text-[#F2F7FF] text-[10px] font-bold">
+                            {template.tour_label}
+                          </span>
+                        )}
+                        {template.game_label && template.game_variant !== 'nlh' && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#1E3A5F] text-[#F2F7FF] text-[10px] font-semibold">
+                            {template.game_label}
+                          </span>
+                        )}
                         <span className="px-1.5 py-0.5 rounded bg-[#1054AE]/15 text-[#F2F7FF] text-[10px] font-semibold">
                           {info.startingBB} BB
                         </span>
-                        <span className="px-1.5 py-0.5 rounded bg-[#0C55C0]/15 text-[#F2F7FF] text-[10px] font-semibold">
-                          BBA
-                        </span>
                         {template.is_multi_day && (
-                          <span className="px-1.5 py-0.5 rounded bg-[#1054AE]/15 text-[#F2F7FF] text-[10px] font-semibold">
-                            Multi-Day
+                          <span className="px-1.5 py-0.5 rounded bg-[#1054AE]/25 text-[#F2F7FF] text-[10px] font-semibold">
+                            {template.flights && template.flights.length > 1 ? `${template.flights.length} Flights` : 'Multi-Day'}
+                          </span>
+                        )}
+                        {template.dinner_break && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#0D192E] border border-[#1E3A5F] text-[#A9BDD1] text-[10px] font-medium flex items-center gap-0.5">
+                            <Utensils className="w-2.5 h-2.5" /> Dinner
                           </span>
                         )}
                       </div>
@@ -501,6 +598,20 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
                 className="cmd-input w-full h-12"
                 required
               />
+            </div>
+
+            {/* Game Variant */}
+            <div>
+              <label className="block text-sm font-medium text-white mb-1">Game Variant</label>
+              <select
+                value={gameVariant}
+                onChange={(e) => setGameVariant(e.target.value)}
+                className="cmd-input w-full h-11 px-3"
+              >
+                {GAME_VARIANTS.map((g) => (
+                  <option key={g.value} value={g.value}>{g.label}</option>
+                ))}
+              </select>
             </div>
 
             {/* Tournament Type */}
@@ -583,8 +694,8 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
               <label className="block text-sm font-medium text-white mb-1">
                 Starting Chips {structurePreview.startingBB > 0 ? `(${structurePreview.startingBB} BB)` : ''}
               </label>
-              <div className="flex gap-1.5 flex-wrap">
-                {[10000, 15000, 20000, 25000, 30000, 40000, 50000].map((chips) => (
+              <div className="flex gap-1.5 flex-wrap mb-2">
+                {[10000, 15000, 20000, 25000, 30000, 40000, 50000, 60000].map((chips) => (
                   <button
                     key={chips}
                     type="button"
@@ -598,6 +709,15 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
                   </button>
                 ))}
               </div>
+              <input
+                type="number"
+                min="100"
+                step="1000"
+                value={startingChips}
+                onChange={(e) => setStartingChips(parseInt(e.target.value, 10) || 0)}
+                aria-label="Custom Starting Chips"
+                className="cmd-input w-full h-10 text-center"
+              />
             </div>
 
             {/* Bounty (if bounty, PKO, or Mystery Bounty) */}
@@ -610,8 +730,8 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
                       ? 'Mystery Bounty Pool Per Entry'
                       : 'Bounty Amount'}
                 </label>
-                <div className="grid grid-cols-4 gap-2">
-                  {[25, 50, 100, 200].map((b) => (
+                <div className="grid grid-cols-5 gap-2 mb-2">
+                  {[25, 50, 100, 200, 500].map((b) => (
                     <button
                       key={b}
                       type="button"
@@ -625,6 +745,14 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
                     </button>
                   ))}
                 </div>
+                <input
+                  type="number"
+                  min="0"
+                  value={bountyAmount}
+                  onChange={(e) => setBountyAmount(parseInt(e.target.value, 10) || 0)}
+                  aria-label="Custom Bounty Amount"
+                  className="cmd-input w-full h-9 text-center text-sm"
+                />
                 {tournamentType === 'pko' && (
                   <p className="text-xs text-[#F2F7FF] mt-2">
                     Progressive KO: Eliminating A Player Awards Half Their Bounty In Cash And Adds The Other Half To Your Own Bounty.
@@ -857,6 +985,34 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
                         placeholder="e.g., Day 1A"
                         className="cmd-input w-full h-8 text-sm mt-1"
                       />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs text-[#9FB3C8]">Bag &amp; Tag After Level</label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={bagAndTagLevel}
+                        onChange={(e) => setBagAndTagLevel(e.target.value)}
+                        placeholder="e.g., 15"
+                        className="cmd-input w-full h-9 text-sm mt-1"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-[#9FB3C8]">Quick Flight Presets</label>
+                      <div className="flex gap-1 flex-wrap mt-1">
+                        {['Day 1A', 'Day 1B', 'Day 1C', 'Day 1D', 'Day 2'].map((fl) => (
+                          <button
+                            key={fl}
+                            type="button"
+                            onClick={() => setFlightLabel(fl)}
+                            className={`px-2 py-1 rounded text-[11px] font-medium ${flightLabel === fl ? 'bg-[#1054AE] text-white' : 'bg-[#132240] text-[#A9BDD1] hover:bg-[#1E3A5F]'}`}
+                          >
+                            {fl}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
                   <div>

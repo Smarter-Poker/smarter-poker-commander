@@ -7,7 +7,7 @@
  */
 import { useState, useMemo } from 'react';
 import {
-    Plus, Trash2, Coffee, ChevronUp, ChevronDown, Sparkles, Clock, ShieldCheck, Layers
+    Plus, Trash2, Coffee, ChevronUp, ChevronDown, Sparkles, Clock, ShieldCheck, Layers, Utensils, CalendarDays
 } from 'lucide-react';
 import {
     applyBigBlindAnte,
@@ -16,7 +16,7 @@ import {
     analyzeBlindStructure,
 } from './tournamentTemplates';
 
-const DURATION_PRESETS = [10, 12, 15, 20, 30, 40];
+const DURATION_PRESETS = [10, 12, 15, 20, 30, 40, 60, 90];
 const COLOR_UP_DENOMS = [
     { value: '', label: 'No Color Up' },
     { value: 25, label: 'Color Up 25s' },
@@ -24,6 +24,7 @@ const COLOR_UP_DENOMS = [
     { value: 500, label: 'Color Up 500s' },
     { value: 1000, label: 'Color Up 1Ks' },
     { value: 5000, label: 'Color Up 5Ks' },
+    { value: 25000, label: 'Color Up 25Ks' },
 ];
 
 function formatMinutesShort(totalMinutes) {
@@ -92,6 +93,18 @@ export default function BlindStructureEditor({
     function addBreak(afterIndex) {
         const updated = [...safeStructure];
         updated.splice(afterIndex + 1, 0, { is_break: true, duration: 10, label: 'Break' });
+        onChange(updated);
+    }
+
+    function addDinnerBreak() {
+        const updated = [...safeStructure];
+        updated.push({ is_break: true, duration: 60, label: 'Dinner Break (60m)', is_dinner_break: true });
+        onChange(updated);
+    }
+
+    function addDayBreak() {
+        const updated = [...safeStructure];
+        updated.push({ is_break: true, duration: 15, label: 'End Of Day 1 — Bag & Tag', is_day_break: true });
         onChange(updated);
     }
 
@@ -194,6 +207,24 @@ export default function BlindStructureEditor({
                             <Sparkles className="w-3.5 h-3.5" />
                             +5 Levels Auto-Extend
                         </button>
+                        <button
+                            type="button"
+                            onClick={addDinnerBreak}
+                            className="px-2.5 py-1.5 rounded-md text-xs font-semibold bg-[#0A1829] text-[#F2F7FF] border border-[#1E3A5F] hover:border-[#1054AE] transition-colors flex items-center gap-1.5"
+                            title="Append A 60-Minute Dinner Break"
+                        >
+                            <Utensils className="w-3.5 h-3.5" />
+                            + Dinner Break
+                        </button>
+                        <button
+                            type="button"
+                            onClick={addDayBreak}
+                            className="px-2.5 py-1.5 rounded-md text-xs font-semibold bg-[#0A1829] text-[#F2F7FF] border border-[#1E3A5F] hover:border-[#1054AE] transition-colors flex items-center gap-1.5"
+                            title="Append An End Of Day Bag & Tag Break"
+                        >
+                            <CalendarDays className="w-3.5 h-3.5" />
+                            + Day Break
+                        </button>
                     </div>
                     <div className="flex items-center gap-1 flex-wrap">
                         <span className="text-[11px] text-[#9FB3C8] flex items-center gap-1 mr-1">
@@ -230,11 +261,24 @@ export default function BlindStructureEditor({
                     <tbody>
                         {safeStructure.map((item, idx) => {
                             if (item.is_break) {
+                                const isDinner = Boolean(item.is_dinner_break) || /dinner/i.test(String(item.label || ''));
+                                const isDayEnd = Boolean(item.is_day_break) || /bag\s*&\s*tag|end\s+of\s+day/i.test(String(item.label || ''));
+                                const BreakIcon = isDayEnd ? CalendarDays : (isDinner ? Utensils : Coffee);
                                 return (
-                                    <tr key={`break-${idx}`} className="bg-[#1E3A5F]/30 border-b border-[#1E3A5F]/60">
+                                    <tr key={`break-${idx}`} className={`${isDayEnd ? 'bg-[#1054AE]/25' : isDinner ? 'bg-[#0C55C0]/20' : 'bg-[#1E3A5F]/30'} border-b border-[#1E3A5F]/60`}>
                                         <td colSpan={readOnly ? 4 : 4} className="px-2 py-2">
                                             <div className="flex flex-wrap items-center gap-2">
-                                                <Coffee className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                                                <BreakIcon className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
+                                                {isDinner && (
+                                                    <span className="px-1.5 py-0.5 rounded bg-[#1054AE]/30 text-[#F2F7FF] text-[10px] font-bold uppercase">
+                                                        Dinner
+                                                    </span>
+                                                )}
+                                                {isDayEnd && (
+                                                    <span className="px-1.5 py-0.5 rounded bg-[#1054AE]/40 text-[#F2F7FF] text-[10px] font-bold uppercase">
+                                                        Bag &amp; Tag
+                                                    </span>
+                                                )}
                                                 {readOnly ? (
                                                     <span className="text-[#F2F7FF] font-medium">
                                                         {item.label || 'Break'}

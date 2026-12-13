@@ -61,6 +61,14 @@ function hydrateTemplate(row) {
     return {
         ...row,
         bounty_amount: row.bounty_amount !== undefined ? row.bounty_amount : (settings.bounty_amount ?? null),
+        variant: row.variant || settings.variant || settings.game_variant || 'nlh',
+        game_variant: row.game_variant || settings.game_variant || settings.variant || 'nlh',
+        is_multi_day: row.is_multi_day !== undefined ? Boolean(row.is_multi_day) : Boolean(settings.is_multi_day),
+        total_days: row.total_days ?? settings.total_days ?? 1,
+        flight_label: row.flight_label ?? settings.flight_label ?? null,
+        bag_and_tag_level: row.bag_and_tag_level ?? settings.bag_and_tag_level ?? null,
+        structure_notes: row.structure_notes ?? settings.structure_notes ?? null,
+        tour: row.tour ?? settings.tour ?? null,
     };
 }
 
@@ -126,11 +134,12 @@ async function createTemplate(req, res, staff) {
         }
 
         const {
-            venue_id, name, tournament_type, buyin_amount, buyin_fee,
+            venue_id, name, tournament_type, variant, game_variant, buyin_amount, buyin_fee,
             starting_chips, blind_structure, break_schedule, payout_structure,
             late_registration_levels, allows_rebuys, rebuy_amount, rebuy_chips,
             max_rebuys, rebuy_end_level, allows_addon, addon_amount, addon_chips,
-            max_entries, bounty_amount, settings, leaderboard_id,
+            max_entries, bounty_amount, is_multi_day, total_days, flight_label,
+            bag_and_tag_level, structure_notes, tour, settings, leaderboard_id,
             // "Save from tournament" mode
             from_tournament_id
         } = req.body || {};
@@ -217,6 +226,19 @@ async function createTemplate(req, res, staff) {
 
         const cleanSettings = (settings && typeof settings === 'object') ? { ...settings } : {};
         delete cleanSettings.clock_state;
+        const resolvedVariant = game_variant || variant || cleanSettings.game_variant || cleanSettings.variant;
+        if (resolvedVariant) {
+            cleanSettings.game_variant = String(resolvedVariant);
+            cleanSettings.variant = String(resolvedVariant);
+        }
+        if (is_multi_day !== undefined) cleanSettings.is_multi_day = Boolean(is_multi_day);
+        if (total_days !== undefined && total_days !== null && total_days !== '') cleanSettings.total_days = Number(total_days) || 2;
+        if (flight_label !== undefined) cleanSettings.flight_label = flight_label ? String(flight_label).trim() : null;
+        if (bag_and_tag_level !== undefined && bag_and_tag_level !== null && bag_and_tag_level !== '') {
+            cleanSettings.bag_and_tag_level = Number(bag_and_tag_level) || null;
+        }
+        if (structure_notes !== undefined) cleanSettings.structure_notes = structure_notes ? String(structure_notes).trim() : null;
+        if (tour !== undefined) cleanSettings.tour = tour ? String(tour).trim() : null;
 
         // Missing stack / late-reg levels take the room's Settings values (D-8).
         const roomSettings = await loadVenueSettings(resolvedVenueId, getSupabase());
