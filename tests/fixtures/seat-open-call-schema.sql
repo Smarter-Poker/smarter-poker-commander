@@ -16,3 +16,6 @@ DECLARE ended commander_table_sessions%rowtype;
 BEGIN UPDATE commander_table_sessions SET status='ended' WHERE id=p_session_id AND status<>'ended' RETURNING * INTO ended; RETURN ended; END $$;
 
 CREATE TABLE commander_notifications(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),venue_id integer,player_id uuid,notification_type text,title text,channel text,status text,message text,metadata jsonb,sent_at timestamptz,created_at timestamptz DEFAULT now());
+
+ALTER TABLE poker_venues ADD COLUMN auto_text_enabled boolean DEFAULT true;
+ALTER TABLE commander_venue_settings ADD COLUMN sms_notifications_enabled boolean DEFAULT true;

@@ -18,13 +18,14 @@ const exec=promisify(execFile);
 const sql=async q=>(await exec(join(bin,'psql'),[...args,'-c',q])).stdout.trim();
 const file=async path=>exec(join(bin,'psql'),[...args,'-f',path]);
 const call=(seat,key)=>sql(`select commander_claim_seat_open_call(7,1,${seat},'${key}')`).then(JSON.parse);
-const reset=async()=>sql(`truncate commander_seat_open_calls,commander_waitlist,commander_table_sessions; delete from commander_games where id<>'00000000-0000-0000-0000-000000000002'; delete from commander_seats where game_id<>'00000000-0000-0000-0000-000000000002'; delete from commander_venue_settings; update commander_tables set mode='cash',status='in_use'; truncate commander_table_seats; insert into commander_table_seats(venue_id,table_number,seat_number,status,vacancy_key) values(7,1,1,'empty','a'),(7,1,2,'empty','b'); insert into commander_waitlist(venue_id,position,status,game_type,stakes,player_name,player_phone) values(7,1,'waiting','nlh','1/2','First',null),(7,2,'waiting','nlh','1/2','Second','15555550123'),(8,1,'waiting','nlh','1/2','Other Room','15555550124');`);
+const reset=async()=>sql(`update poker_venues set auto_text_enabled=true; truncate commander_seat_open_calls,commander_waitlist,commander_table_sessions; delete from commander_games where id<>'00000000-0000-0000-0000-000000000002'; delete from commander_seats where game_id<>'00000000-0000-0000-0000-000000000002'; delete from commander_venue_settings; update commander_tables set mode='cash',status='in_use'; truncate commander_table_seats; insert into commander_table_seats(venue_id,table_number,seat_number,status,vacancy_key) values(7,1,1,'empty','a'),(7,1,2,'empty','b'); insert into commander_waitlist(venue_id,position,status,game_type,stakes,player_name,player_phone) values(7,1,'waiting','nlh','1/2','First',null),(7,2,'waiting','nlh','1/2','Second','15555550123'),(8,1,'waiting','nlh','1/2','Other Room','15555550124');`);
 let started=false;
 try {
   execFileSync(join(bin,'initdb'),['-D',pgdata,'-U','postgres','-A','trust','--no-locale','--no-sync','--encoding=UTF8'],{stdio:'pipe'});
   execFileSync(join(bin,'pg_ctl'),['-D',pgdata,'-l',join(dir,'server.log'),'-o',`-c listen_addresses=127.0.0.1 -c port=${port} -c unix_socket_directories=''`,'-w','start']);started=true;
   await file('tests/fixtures/seat-open-call-schema.sql');
   await file('supabase/migrations/20261213043000_commander_seat_open_calls.sql');
+  await file('supabase/migrations/20261213044000_commander_automatic_seat_call_sms_opt_in.sql');
   await reset();
   const raced=await Promise.all([call(1,'a'),call(1,'a')]);
   assert.equal(raced.filter(x=>x.claimed).length,1,'same vacancy has one claimant');
@@ -107,9 +108,21 @@ try {
   assert.equal(await sql("select current_players from commander_games where id='00000000-0000-0000-0000-000000000002'"),'0');
   assert.equal(await sql("select count(*) from commander_waitlist where status='called'"),'0');
   assert.equal(await sql('select count(*) from commander_seat_open_calls'),'0');
-  const liveProof=readFileSync('supabase/migrations/20261213043000_commander_seat_open_calls.sql','utf8').split('\n')[0].replace('-- @live-proof: ','');
-  assert.equal(await sql('select '+liveProof),'t','the maintained canonical migration proof passes');
-  console.log('Seat-open calls: concurrent duplicate/independent vacancies, FIFO, no-phone priority, changed occupancy, venue, tournament, expiry, capacity, must-move, table-change, group, waiting-mirror release without a call, and grants PASS');
+  await reset();await sql("update commander_games set status='running'; update poker_venues set auto_text_enabled=false where id=7");
+  assert.equal((await call(1,'a')).reason,'automatic_sms_disabled');
+  assert.equal(await sql("select count(*) from commander_waitlist where venue_id=7 and status='waiting'"),'2');
+  assert.equal(await sql('select count(*) from commander_seat_open_calls'),'0');
+  await reset();await sql("insert into commander_venue_settings(venue_id,sms_notifications_enabled) values(7,false)");
+  assert.equal((await call(1,'a')).reason,'automatic_sms_disabled');
+  assert.equal(await sql("select count(*) from commander_waitlist where venue_id=7 and status='waiting'"),'2');
+  assert.equal(await sql('select count(*) from commander_seat_open_calls'),'0');
+  await reset();await sql("insert into commander_venue_settings(venue_id,sms_notifications_enabled) values(7,true)");
+  assert.equal((await call(1,'a')).entry.player_name,'First','explicit enabled flags preserve FIFO');
+  for(const migration of ['20261213043000_commander_seat_open_calls.sql','20261213044000_commander_automatic_seat_call_sms_opt_in.sql']) {
+    const liveProof=readFileSync('supabase/migrations/'+migration,'utf8').split('\n')[0].replace('-- @live-proof: ','');
+    assert.equal(await sql('select '+liveProof),'t','the maintained canonical migration proof passes: '+migration);
+  }
+  console.log('Seat-open calls: concurrent duplicate/independent vacancies, FIFO, no-phone priority, changed occupancy, venue, tournament, expiry, capacity, must-move, table-change, group, waiting-mirror release without a call, SMS opt-in flags and grants PASS');
 } finally {
   if(started)execFileSync(join(bin,'pg_ctl'),['-D',pgdata,'-m','immediate','-w','stop'],{stdio:'pipe'});
   // CI removes runner.temp; local cleanup uses the owner's guarded-delete tool.
