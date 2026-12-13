@@ -56,7 +56,7 @@ const {
 } = await import('../../src/lib/commander/accountingExport.js');
 const { computeCageReconciliation } = await import('../../src/lib/commander/accountingPeriodLock.js');
 const { canDo } = await import('../../src/lib/commander/promotionRoles.js');
-const { businessDateKey } = await import('../../src/lib/commander/businessDate.js');
+const { businessDateKey, businessDayRange } = await import('../../src/lib/commander/businessDate.js');
 const { sanitizeDuplicatedPromoSettings } = await import('../../src/components/commander/promotions/tabs/promotionsShared.js');
 const {
   ACTION_LABEL_MAP,
@@ -418,9 +418,13 @@ describe('4. Self-exclusion and ban gate hardening', () => {
 
   it('filters banned and self-excluded members out of drawing add_qualifying so total_tickets is not inflated', async () => {
     const now = Date.now();
-    const start = new Date(now - 3 * 3600000).toISOString();
-    const end = new Date(now - 60000).toISOString();
-    const todayKey = businessDateKey(new Date(), 'America/Chicago', 0);
+    const todayKey = businessDateKey(new Date(now), 'America/Chicago', 0);
+    const todayRange = businessDayRange(todayKey, 'America/Chicago', 0);
+    // Anchor session strictly inside today's America/Chicago business day so the test
+    // never breaks between 00:00 and 03:00 America/Chicago when now - 3h falls on yesterday.
+    const startMs = new Date(todayRange.start).getTime() + 60 * 60000;
+    const start = new Date(startMs).toISOString();
+    const end = new Date(startMs + 179 * 60000).toISOString();
 
     seed({
       commander_promotions: [{
