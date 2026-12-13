@@ -718,11 +718,11 @@ export default function MemberDetailPanel({
                 return;
             }
 
-            // Check role - only floor, manager, dualrate, owner allowed
-            const staffRole = pinData.staff?.role;
-            const allowedRoles = ['floor', 'manager', 'dualrate', 'owner'];
+            // Check role - align with server CASHIER_VIEW_ROLES (case-insensitive)
+            const staffRole = String(pinData.staff?.role || '').toLowerCase();
+            const allowedRoles = ['owner', 'manager', 'admin', 'gm', 'dualrate', 'floor', 'cashier'];
             if (!allowedRoles.includes(staffRole)) {
-                setPinError('Insufficient Permissions - Floor Manager Or Above Required');
+                setPinError('Insufficient Permissions - Authorized Desk Role Required');
                 return;
             }
 
@@ -753,6 +753,7 @@ export default function MemberDetailPanel({
                 last_edited_by: editorName,
                 last_edited_by_staff_id: editorStaffId,
                 last_edited_at: new Date().toISOString(),
+                override_staff_session: pinData.staff?.sig ? pinData.staff : undefined,
             };
 
             // Only include DOB / ID fields when loaded or explicitly entered so an
@@ -767,8 +768,14 @@ export default function MemberDetailPanel({
                 payload.id_number = idNumberValue;
             }
 
+            const putHeaders = { 'Content-Type': 'application/json' };
+            if (pinData.staff?.sig) {
+                putHeaders['x-staff-override'] = JSON.stringify(pinData.staff);
+            }
+
             const res = await commanderFetch(`/api/commander/members/${encodeURIComponent(activeMember.id)}`, {
                 method: 'PUT',
+                headers: putHeaders,
                 body: JSON.stringify(payload),
             });
             const data = await res.json().catch(() => null);

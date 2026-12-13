@@ -37,6 +37,10 @@ const TV_CHIME_NOTES = Object.freeze({
     { freq: 783.99, delay: 0, duration: 0.12, type: 'sine', gain: 0.13 },
     { freq: 1046.5, delay: 0.14, duration: 0.18, type: 'sine', gain: 0.14 },
   ],
+  waitlist_call: [
+    { freq: 523.25, delay: 0, duration: 0.12, type: 'sine', gain: 0.14 },
+    { freq: 783.99, delay: 0.13, duration: 0.2, type: 'sine', gain: 0.16 },
+  ],
   announcement: [
     { freq: 659.25, delay: 0, duration: 0.14, type: 'sine', gain: 0.14 },
     { freq: 880, delay: 0.14, duration: 0.2, type: 'sine', gain: 0.15 },
@@ -115,7 +119,8 @@ export function resolveTvChimeProfile(
   const hasCustomProfile = Boolean(cfg.audio_profile && typeof cfg.audio_profile === 'object');
   const profile = sanitizeTvChimeProfiles(cfg.audio_profile);
   const perEvent = profile.chimes[kind] || null;
-  const inQuiet = isWithinTvQuietHours(profile.quiet_hours, now, timeZone);
+  const effectiveTimeZone = timeZone || deviceConfig?.time_zone || cfg.time_zone || null;
+  const inQuiet = isWithinTvQuietHours(profile.quiet_hours, now, effectiveTimeZone);
   const quietMuted = inQuiet && (kind !== 'emergency' || profile.quiet_hours.mute_emergency === true);
 
   if (!masterChimes) {
@@ -220,6 +225,12 @@ export function buildTvCalloutText(eventType, details = {}) {
     const tablePart = d.tableNumber ? ` At Table ${d.tableNumber}` : '';
     return `Dealer Rotation Push Is Due${tablePart}.`;
   }
+  if (kind === 'waitlist_call') {
+    const player = String(d.playerName || 'Player').trim();
+    const gamePart = d.gameLabel ? ` For ${String(d.gameLabel).trim()}` : '';
+    const tablePart = d.tableNumber != null && d.tableNumber !== '' ? ` At Table ${d.tableNumber}` : '';
+    return `Now Calling ${player}${gamePart}${tablePart}.`;
+  }
   return String(d.headline || d.message || '').trim();
 }
 
@@ -229,7 +240,8 @@ export function buildTvCalloutText(eventType, details = {}) {
  */
 export function triggerTvAudioAlert(eventType, details, deviceConfig, { now = new Date(), timeZone = null } = {}) {
   const { voiceCallouts } = getTvAudioPrefs(deviceConfig);
-  const chimeProfile = resolveTvChimeProfile(deviceConfig, eventType, { now, timeZone });
+  const effectiveTimeZone = timeZone || deviceConfig?.time_zone || deviceConfig?.config?.time_zone || null;
+  const chimeProfile = resolveTvChimeProfile(deviceConfig, eventType, { now, timeZone: effectiveTimeZone });
   const chimed = chimeProfile.enabled
     ? playTvChime(eventType, { enabled: true, volume: chimeProfile.volume })
     : false;

@@ -22,11 +22,15 @@ import {
   THEME_STORAGE_KEY,
   TV_THEME_OVERRIDE_KEY,
   VENUE_THEME_CACHE_KEY,
+  applyThemeToDocument,
   classifyThemeRoute,
   clearStoredThemeOverride,
+  detectOsPrefersLight,
   getThemeDiagnosticsSnapshot,
   hasExplicitThemeOverride,
   readCachedVenueTheme,
+  readStoredThemeMode,
+  resolveEffectiveTheme,
   syncCurrentDocumentTheme,
   triggerThemeTransition,
   writeCachedVenueTheme,
@@ -36,6 +40,12 @@ import {
 import PublicThemeToggle from './PublicThemeToggle';
 import { apiData } from '../../../lib/commander/apiShape';
 import { installVersionSkewRecovery } from '../../../lib/commander/versionSkew';
+
+export function classifyAppThemeRoute(pathname) {
+  const p = String(pathname || '');
+  if (p === '/commander/verify-receipt') return 'public';
+  return classifyThemeRoute(p);
+}
 
 const VENUE_THEME_HYDRATE_TS_KEY = 'commander_venue_theme_hydrated_at';
 const VENUE_THEME_HYDRATE_TTL_MS = 5 * 60 * 1000;
@@ -210,11 +220,35 @@ export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false
     if (typeof window === 'undefined') return undefined;
     let scheduleTimer = null;
 
+    const syncDocument = () => {
+      const routeKind = classifyAppThemeRoute(pathname);
+      if (routeKind !== classifyThemeRoute(pathname)) {
+        let urlOverride = null;
+        try {
+          const q = new URLSearchParams(window.location.search).get('theme');
+          if (q === 'light' || q === 'dark') urlOverride = q;
+        } catch { /* ignore */ }
+        const mode = readStoredThemeMode();
+        const venue = readCachedVenueTheme();
+        const osPrefersLight = detectOsPrefersLight();
+        const effective = resolveEffectiveTheme({
+          mode,
+          venueConfig: venue,
+          osPrefersLight,
+          routeKind,
+          urlThemeOverride: urlOverride,
+        });
+        applyThemeToDocument(effective, mode || effective);
+        return;
+      }
+      syncCurrentDocumentTheme({ pathname });
+    };
+
     const refreshScheduleTimer = () => {
       const venueTheme = readCachedVenueTheme();
       const shouldRun = Boolean(venueTheme?.auto_schedule?.enabled);
       if (shouldRun && !scheduleTimer) {
-        scheduleTimer = setInterval(() => syncCurrentDocumentTheme({ pathname }), 60_000);
+        scheduleTimer = setInterval(syncDocument, 60_000);
       } else if (!shouldRun && scheduleTimer) {
         clearInterval(scheduleTimer);
         scheduleTimer = null;
@@ -222,7 +256,7 @@ export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false
     };
 
     const sync = () => {
-      syncCurrentDocumentTheme({ pathname });
+      syncDocument();
       refreshScheduleTimer();
     };
     sync();
@@ -330,10 +364,10 @@ export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false
   }, [pathname, asPath]);
 
   // Mount the compact floating Light/Dark pill on public player screens
-  // (lobby, my-promos, check-in, waitlist status, public tournament).
+  // (lobby, my-promos, verify-receipt, check-in, waitlist status, public tournament).
   // Omit on /commander/kiosk because the approved player kiosk flow board
   // ([data-player-kiosk]) renders opaque dark-metallic WebP panel artwork.
-  const routeKind = classifyThemeRoute(pathname);
+  const routeKind = classifyAppThemeRoute(pathname);
   if (!isOutputOnly && routeKind === 'public') {
     return <PublicThemeToggle />;
   }

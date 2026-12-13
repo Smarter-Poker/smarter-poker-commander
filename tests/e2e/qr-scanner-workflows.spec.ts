@@ -407,4 +407,168 @@ test('Settings Hardware Panel renders all 4 Socket Mobile S740 Code 128B barcode
 
   await sendHardwareBurst(page, 'CMD-DIAG-TEST-0001');
   await expect(panel.getByTestId('scanner-diag-results')).toContainText('Scanner Verified (Test QR Matched)');
+  await expect(panel.getByTestId('scanner-bench-checklist')).toBeVisible();
+});
+
+test('Signed Receipt QR scan shows instant verification HUD and Scanner Armed pill on desktop staff routes', async ({ page, context, baseURL }) => {
+  const origin = await setupStaffSession(context, baseURL);
+
+  await context.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    const headers = { 'access-control-allow-origin': origin };
+    if (url.pathname.startsWith('/api/')) {
+      const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+      if (path === '/public/verify-receipt') {
+        return route.fulfill({
+          headers,
+          json: {
+            success: true,
+            data: {
+              authentic: true,
+              kind: 'comp',
+              status: 'redeem',
+              amount: 25,
+              amount_cents: 2500,
+              voided: false,
+              recipient_masked: 'Elena V.',
+              receipt_label: 'Food & Beverage Comp Voucher',
+              venue_name: 'Fixture Poker Club',
+              audit_chain_seq: 42,
+              audit_chained: true,
+            },
+          },
+        });
+      }
+      if (path === '/settings') {
+        return route.fulfill({
+          headers,
+          json: {
+            success: true,
+            data: {
+              venue_id: 990001,
+              room_open: true,
+              security_gate_enabled: false,
+              venue_profile: { id: 990001, name: 'Fixture Poker Club', timezone: 'America/Chicago' },
+            },
+          },
+        });
+      }
+      return route.fulfill({ headers, json: { success: true, data: {} } });
+    }
+    if (url.origin !== origin) return route.abort('blockedbyclient');
+    return route.continue();
+  });
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/commander/settings');
+  await expect(page.getByTestId('commander-scanner-armed-pill')).toBeVisible();
+
+  await sendHardwareBurst(
+    page,
+    'https://commander.smarter.poker/commander/verify-receipt?t=v1.eyJrIjoiY29tcCJ9.abcdef0123456789ABCDEF'
+  );
+  const hud = page.getByTestId('commander-scan-result-hud');
+  await expect(hud).toBeVisible();
+  await expect(hud).toContainText('Authentic Receipt $25.00');
+  await expect(hud).toContainText('Open Full Receipt Audit');
+});
+
+test('Table Tablet flags Wrong Tournament Table (409) and queues offline QR scans with manual Retry replay', async ({ page, context, baseURL }) => {
+  const origin = await setupStaffSession(context, baseURL);
+  let scanMode: 'wrong_table' | 'offline' | 'ok' = 'wrong_table';
+
+  await context.route('**/*', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const headers = { 'access-control-allow-origin': origin };
+    if (url.pathname.startsWith('/api/')) {
+      const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+      if (path === '/dealer/tablet-data') {
+        return route.fulfill({
+          headers,
+          json: {
+            success: true,
+            data: {
+              venue_id: 990001,
+              venue_name: 'Fixture Poker Club',
+              venue_type: 'texas',
+              access: 'staff',
+              table: { id: 'tbl-4', table_number: 4, max_seats: 9, mode: 'tournament', status: 'in_use' },
+              players: [],
+              dealer: null,
+              announcements: [],
+            },
+          },
+        });
+      }
+      if (path === '/dealer/player-scan-in' && req.method() === 'POST') {
+        if (scanMode === 'wrong_table') {
+          return route.fulfill({
+            status: 409,
+            headers,
+            json: {
+              success: false,
+              mode: 'tournament',
+              member_name: 'Devon Cross',
+              tournament_name: 'Nightly Freezeout',
+              current_table_number: 8,
+              current_seat_number: 3,
+              error: {
+                code: 'ALREADY_SEATED_OTHER_TABLE',
+                message: 'Devon Cross Is Already Seated At Table 8, Seat 3.',
+              },
+            },
+          });
+        }
+        if (scanMode === 'offline') {
+          return route.abort('internetdisconnected');
+        }
+        return route.fulfill({
+          headers,
+          json: {
+            success: true,
+            data: {
+              mode: 'tournament',
+              player_name: 'Devon Cross',
+              member_id: 'mem-devon',
+              table_number: 4,
+              seat_number: 1,
+              current_chips: 20000,
+            },
+          },
+        });
+      }
+      return route.fulfill({ headers, json: { success: true, data: {} } });
+    }
+    if (url.origin !== origin) return route.abort('blockedbyclient');
+    return route.continue();
+  });
+
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.goto('/commander/tablet/4');
+
+  await page.getByRole('button', { name: /Sit Player/i }).first().click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  const manualInput = dialog.locator('input[placeholder*="CMD-1996"]');
+  await expect(manualInput).toBeVisible();
+
+  // 1. Wrong tournament table -> loud alert showing assigned Table 8 Seat 3
+  await manualInput.fill('CMD-990001-DEVON1');
+  await dialog.getByRole('button', { name: 'Sit', exact: true }).click();
+  const wrongAlert = dialog.getByTestId('tablet-wrong-tournament-table-alert');
+  await expect(wrongAlert).toBeVisible();
+  await expect(wrongAlert).toContainText('Table 8 · Seat 3');
+
+  // 2. Network drop -> queues offline scan cleanly, then explicit Retry succeeds
+  scanMode = 'offline';
+  await manualInput.fill('CMD-990001-DEVON2');
+  await dialog.getByRole('button', { name: 'Sit', exact: true }).click();
+  const queueBox = dialog.getByTestId('tablet-offline-scan-queue');
+  await expect(queueBox).toBeVisible();
+  await expect(queueBox).toContainText('Queued Offline Scans (1)');
+
+  scanMode = 'ok';
+  await queueBox.getByRole('button', { name: /Retry Queued Scans/i }).click();
+  await expect(queueBox).toHaveCount(0);
 });
