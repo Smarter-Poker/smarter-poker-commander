@@ -59,6 +59,16 @@ async function verifySurface(page: Page, label: string) {
   await expect(page.getByText('Thermal Printer Ready', { exact: true })).toHaveCount(0);
   if (process.env.KIOSK_SHOTS_DIR) { mkdirSync(process.env.KIOSK_SHOTS_DIR, { recursive: true }); await page.locator('.kiosk-stage').screenshot({ path: join(process.env.KIOSK_SHOTS_DIR, `${label}.png`) }); }
 }
+// Coordinates are relative to the original 700px-wide panels in the approved flow board.
+async function expectReferencePosition(page: Page, selector: string, x: number, y: number) {
+  if (page.viewportSize()?.width !== 1440) return;
+  const stage = await page.locator('.kiosk-stage').boundingBox();
+  const item = await page.locator(selector).boundingBox();
+  expect(stage?.width).toBe(700);
+  expect(item).toBeTruthy();
+  expect(Math.abs(item!.x - stage!.x - x), selector + ' horizontal position').toBeLessThanOrEqual(4);
+  expect(Math.abs(item!.y - stage!.y - y), selector + ' vertical position').toBeLessThanOrEqual(4);
+}
 for (const width of [390, 768, 1440]) {
   test(`approved kiosk pages and return paths at ${width}px`, async ({ page, baseURL }) => {
     test.setTimeout(120000);
@@ -74,6 +84,7 @@ for (const width of [390, 768, 1440]) {
     await expect(page.locator('.kiosk-stage')).toHaveCSS('border-image-source', /panel-material/);
     await expect(page.getByRole('heading', { name: 'Check In', exact: true })).toHaveCSS('background-image', /checkin-title/);
     await expect(page.getByRole('img', { name: /Example Of A Player Card/ })).toHaveJSProperty('naturalWidth', 528);
+    await expectReferencePosition(page, '.kiosk-camera-guide', 89, 185);
     await verifySurface(page, `${width}-checkin-options`);
     await page.getByRole('button', { name: 'Scan Player Card', exact: true }).click();
     await expect(page.locator('video')).toBeVisible();
@@ -109,6 +120,7 @@ for (const width of [390, 768, 1440]) {
     await page.getByPlaceholder('555-123-4567').fill('3125550100');
     await page.getByRole('button', { name: /Next/ }).click();
     await page.getByRole('button', { name: /\$1\/\$2 No-Limit Holdem/ }).click();
+    await expectReferencePosition(page, '.kiosk-game-options', 69, 190);
     await verifySurface(page, `${width}-select-game`);
     await page.getByRole('button', { name: 'Join Waiting List', exact: true }).click();
     await expect(page.getByText('#2', { exact: true })).toBeVisible();
@@ -119,6 +131,7 @@ for (const width of [390, 768, 1440]) {
     await page.getByLabel('Player QR Card Code', { exact: true }).fill(MEMBER.qr_code);
     await page.getByRole('button', { name: 'Open My Account' }).click();
     await expect(page.getByText('2,450', { exact: true })).toBeVisible();
+    await expectReferencePosition(page, '.kiosk-stats', 43, 136);
     for (const tab of ['Overview','Visit History','Transactions','Personal Info']) {
       await page.getByRole('tab', { name: tab, exact: true }).click();
       await verifySurface(page, `${width}-account-${tab.replace(/ /g, '-').toLowerCase()}`);
@@ -130,6 +143,7 @@ for (const width of [390, 768, 1440]) {
     await page.getByRole('button', { name: 'Finish And Sign Out' }).click();
     await expect(page.getByText('Alex Morgan')).toHaveCount(0);
     await page.getByRole('button', { name: /^New Member/ }).click();
+    await expectReferencePosition(page, '.kiosk-signup-fields', 70, 107);
     await verifySurface(page, `${width}-signup`);
     await page.getByLabel('First Name', { exact: true }).fill('New');
     await page.getByLabel('Last Name', { exact: true }).fill('Player');

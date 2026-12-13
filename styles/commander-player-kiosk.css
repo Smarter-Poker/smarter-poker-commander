@@ -377,3 +377,34 @@
  [data-player-kiosk] .kiosk-registration-result p {font-size:13px;line-height:1.3}
  [data-player-kiosk] .kiosk-lifetime {font-size:13px;margin:5px 0}
 }
+/* Preserve the original panels' vertical rhythm while allowing long records to grow. */
+@media(min-width:701px) {
+ [data-player-kiosk] .kiosk-stage:has(.reference-title) {padding-bottom:3px}
+ [data-player-kiosk][data-kiosk-mode] .kiosk-stage:has(.reference-title) .kiosk-header {height:20px;min-height:20px}
+ [data-player-kiosk] .kiosk-flow:has(.checkin-title)>div {display:grid}
+ [data-player-kiosk] .kiosk-flow:has(.checkin-title)>div>* {margin-block:0}
+ [data-player-kiosk][lang="en"] .kiosk-stage .kiosk-flow h2.checkin-title {margin:0}
+ [data-player-kiosk] .kiosk-flow:has(.checkin-title)>div>button:first-of-type {margin-top:4px}
+ [data-player-kiosk] .kiosk-flow:has(.checkin-title) .kiosk-camera-guide {margin-top:12px}
+ [data-player-kiosk] .kiosk-flow:has(.checkin-title) .kiosk-manual {margin-top:6px}
+ [data-player-kiosk] .kiosk-flow:has(.checkin-title) .kiosk-checkin-result {margin-top:6px;padding-block:0}
+ [data-player-kiosk] .kiosk-stage:has(.checkin-title) {min-height:491px}
+ [data-player-kiosk][data-kiosk-mode="success"] .kiosk-flow:has(.checkin-title)>div>button:disabled {opacity:1}
+ [data-player-kiosk] .kiosk-stage:has(.account-title),[data-player-kiosk] .kiosk-stage:has(.member-title) {min-height:510px}
+ [data-player-kiosk] .kiosk-account-actions button {min-height:44px}
+ [data-player-kiosk] .kiosk-stats+.kiosk-tabs button {min-height:38px}
+ [data-player-kiosk] .kiosk-signup form>.kiosk-signup-fields {margin-top:8px}
+ [data-player-kiosk] .kiosk-signup .kiosk-consents {grid-template-columns:1.65fr 1fr;gap:12px;font-size:13px;line-height:1.25}
+ [data-player-kiosk] .kiosk-signup .kiosk-consents label {gap:6px}
+ [data-player-kiosk] .kiosk-stage .kiosk-signup form>button[type="submit"] {height:60px;margin-top:8px}
+ [data-player-kiosk] .kiosk-signup form:has(.kiosk-registration-result)>button:disabled {opacity:1}
+ [data-player-kiosk] .kiosk-registration-result.kiosk-readout {padding-block:4px}
+ [data-player-kiosk] .kiosk-registration-result img {width:55px;height:55px}
+}
+@media(min-width:701px){
+ [data-player-kiosk][data-kiosk-mode="join_game"] .kiosk-flow>div>.kiosk-steps {margin-top:1px}
+ [data-player-kiosk][data-kiosk-mode="join_game"] .kiosk-flow>div>.kiosk-player-row {margin-top:5px}
+ [data-player-kiosk][data-kiosk-mode="join_game"] .kiosk-flow>div>.kiosk-game-options {margin-top:6px}
+ [data-player-kiosk] .kiosk-flow .kiosk-registration-result {margin-top:24px}
+ [data-player-kiosk] .kiosk-stats {margin-top:4px}
+}
