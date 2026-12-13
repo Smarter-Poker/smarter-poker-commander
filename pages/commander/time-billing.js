@@ -218,9 +218,11 @@ export default function TimeBilling() {
   }, [toast]);
 
   // Hardware Bluetooth / USB QR wedge listener: fills member into Start Session form
+  // Ignored when a modal (PIN / Payment) is open or another handler already prevented default.
   useEffect(() => {
-    if (!syncVenueId) return undefined;
+    if (!syncVenueId || pinStep || payModal) return undefined;
     const onHardwareScan = async (event) => {
+      if (event?.defaultPrevented) return;
       const parsed = event?.detail;
       if (!isMemberCardScan(parsed)) return;
       const code = parsed.code || parsed.raw;
@@ -255,7 +257,7 @@ export default function TimeBilling() {
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-  }, [syncVenueId]);
+  }, [syncVenueId, pinStep, payModal]);
 
   const isPinCached = () => verifiedStaff && Date.now() < pinCacheExpiry;
   const lockPin = () => { setVerifiedStaff(null); setPinCacheExpiry(0); };
@@ -570,6 +572,13 @@ export default function TimeBilling() {
     try {
       const res = await commanderFetch(`/api/commander/time-billing/sessions/${sessionId}/stop`, {
         method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(staff?.sig ? { 'x-staff-override': JSON.stringify(staff) } : {}),
+        },
+        body: JSON.stringify({
+          override_staff_session: staff?.sig ? staff : undefined,
+        }),
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
@@ -780,7 +789,7 @@ export default function TimeBilling() {
       }
 
       const updated = apiData(json);
-      const billableMins = payModal.status === 'completed'
+      const billableMins = ['ended', 'completed'].includes(payModal.status)
         ? (Number(updated.duration_minutes ?? payModal.duration_minutes) || 0)
         : Math.floor(getBillableElapsedMs(payModal, now) / 60000);
 
@@ -820,7 +829,7 @@ export default function TimeBilling() {
 
   // Open payment modal prefilled with outstanding balance + fresh idempotency key
   const openPayModal = (session) => {
-    const due = session.status === 'completed'
+    const due = ['ended', 'completed'].includes(session.status)
       ? asNumber(session.total_charge, 0)
       : calculateCharge(session, pricing.time_billing_rate, now);
     const outstanding = Math.max(0, due - asNumber(session.amount_paid, 0));

@@ -703,7 +703,7 @@ export default function CompSystem() {
         body: JSON.stringify(
           cleanBadge
             ? { venue_id: getVenueId(), qr_code: cleanBadge, purpose: 'override' }
-            : { venue_id: getVenueId(), pin_code: pinCode }
+            : { venue_id: getVenueId(), pin_code: pinCode, purpose: 'override' }
         ),
       });
       const pinJson = await readJson(pinRes);

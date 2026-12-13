@@ -66,6 +66,7 @@ export default function KioskCompRedemptionPanel({
   staffHeader = '',
   venueName = '',
   venueLogoUrl = '',
+  scannedCode = null,
   onBack,
   onStartCamera, cameraActive, cameraError, videoRef, onStopCamera,
 }) {
@@ -143,6 +144,14 @@ export default function KioskCompRedemptionPanel({
       setLookingUp(false);
     }
   }, [scanInput, venueId, authHeaders, onStopCamera]);
+
+  const lastCompScanNonceRef = useRef(0);
+  useEffect(() => {
+    if (!scannedCode?.code || scannedCode.nonce === lastCompScanNonceRef.current) return;
+    lastCompScanNonceRef.current = scannedCode.nonce;
+    setScanInput(scannedCode.code);
+    handleLookup(scannedCode.code);
+  }, [scannedCode, handleLookup]);
 
   const availableBalance = Math.round(asNumber(member?.comp_balance, 0) * 100) / 100;
   const parsedAmount = Math.round((parseFloat(amountInput) || 0) * 100) / 100;
