@@ -107,3 +107,10 @@
   min-height: 0;
   overflow: hidden;
 }
+:global(html[data-sd-theme="light"]) .board {
+  --board-bg: #e4ecf5 !important;
+  --card-bg: linear-gradient(180deg, #ffffff 0%, #f8fbfe 6%, #f4f8fc 88%, #d6e3f0 100%) !important;
+  --ink: #0b1c2e !important;
+  --edge: #b4c7da !important;
+  --accent: #1054ae !important;
+}

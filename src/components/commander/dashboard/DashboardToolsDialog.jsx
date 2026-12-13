@@ -37,7 +37,7 @@ export default function DashboardToolsDialog({ card, staff, tier, onClose, onSel
   return (
     <dialog ref={dialogRef} className={styles.dialog} aria-labelledby="dashboard-tools-title" aria-describedby="dashboard-tools-description" data-tools-category={card.id} onKeyDown={containTab} onCancel={event => { event.preventDefault(); onClose(); }} onClick={event => { if (event.target === dialogRef.current) onClose(); }}>
       <div className={styles.content}>
-        <header className={styles.heading} data-cobalt-tools-hero="">
+        <header className={styles.heading} data-cobalt-tools-hero="" data-dark-surface="">
           {card.id === 'displays' ? <DisplayWallArtwork assetPrefix={ASSET_PREFIX} className={styles.displayWall} /> : <picture className={styles.artwork}>
             <source srcSet={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-480.webp 480w, ${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-960.webp 960w`} sizes="(min-width: 1008px) 980px, calc(100vw - 28px)" />
             <img src={`${ASSET_PREFIX}/images/commander/cobalt-edge/${card.image}-960.webp`} alt="" width="960" height="400" decoding="async" draggable={false} />
