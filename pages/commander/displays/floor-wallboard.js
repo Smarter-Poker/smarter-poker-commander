@@ -33,6 +33,7 @@ import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow'
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { saveTvBoardSnapshot, loadTvBoardSnapshot } from '../../../src/lib/commander/tvOfflineCache';
 import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
 import { URGENT_ALERT_RING_CSS, useUrgentAlertCue } from '../../../src/lib/commander/floorUrgentAlertCue';
@@ -408,6 +409,26 @@ export default function FloorWallboardDisplay() {
     if (tvBarTimerRef.current) clearTimeout(tvBarTimerRef.current);
   }, []);
 
+  // Hydrate immediately from reboot-resilient offline snapshot during brief Wi-Fi drops.
+  useEffect(() => {
+    if (!venueId) return;
+    const cached = loadTvBoardSnapshot('floor_wallboard', venueId);
+    if (cached?.payload) {
+      if (Array.isArray(cached.payload.tables) && cached.payload.tables.length > 0) {
+        setTables((prev) => (prev.length > 0 ? prev : cached.payload.tables));
+      }
+      if (Array.isArray(cached.payload.waitlist) && cached.payload.waitlist.length > 0) {
+        setWaitlist((prev) => (prev.length > 0 ? prev : cached.payload.waitlist));
+      }
+      if (Array.isArray(cached.payload.rotations) && cached.payload.rotations.length > 0) {
+        setRotations((prev) => (prev.length > 0 ? prev : cached.payload.rotations));
+      }
+      if (cached.payload.attention) setAttention((prev) => prev || cached.payload.attention);
+      if (cached.payload.rotationData) setRotationData((prev) => prev || cached.payload.rotationData);
+      setLoading(false);
+    }
+  }, [venueId]);
+
   const fetchData = useCallback(async (signal) => {
     if (!venueId) {
       setLoading(false);
@@ -428,24 +449,43 @@ export default function FloorWallboardDisplay() {
       );
       if (signal?.aborted) return;
 
+      let nextTables = null;
+      let nextRotations = null;
+      let nextWaitlist = null;
+      let nextRotationData = null;
       if (attnJson?.success) setAttention(attnJson);
       if (tablesJson?.success) {
         const d = apiData(tablesJson);
-        setTables(asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tablesJson.data));
+        nextTables = asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tablesJson.data);
+        setTables(nextTables);
       }
-      if (rotationJson?.success) setRotationData(apiData(rotationJson));
+      if (rotationJson?.success) {
+        nextRotationData = apiData(rotationJson);
+        setRotationData(nextRotationData);
+      }
       if (rotsJson?.success) {
         const d = apiData(rotsJson);
-        setRotations(asArray(d.rotations).length > 0 ? asArray(d.rotations) : asArray(rotsJson.data));
+        nextRotations = asArray(d.rotations).length > 0 ? asArray(d.rotations) : asArray(rotsJson.data);
+        setRotations(nextRotations);
       }
       if (waitlistJson?.success) {
         const d = apiData(waitlistJson);
-        setWaitlist(Array.isArray(waitlistJson.data) ? waitlistJson.data : asArray(d.entries || d.waitlist));
+        nextWaitlist = Array.isArray(waitlistJson.data) ? waitlistJson.data : asArray(d.entries || d.waitlist);
+        setWaitlist(nextWaitlist);
       }
 
       const healthy = Boolean(tablesJson?.success && waitlistJson?.success);
       setFetchError(healthy ? '' : 'Some Wallboard Feeds Are Unavailable. Reconnecting.');
-      if (healthy) markGood();
+      if (healthy) {
+        markGood();
+        saveTvBoardSnapshot('floor_wallboard', venueId, {
+          tables: nextTables || [],
+          waitlist: nextWaitlist || [],
+          rotations: nextRotations || [],
+          attention: attnJson?.success ? attnJson : null,
+          rotationData: nextRotationData || null,
+        });
+      }
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[displays/floor-wallboard]', err);

@@ -953,7 +953,7 @@ export default async function handler(req, res) {
       if (cleanResetZone === null) {
         return res.status(400).json({ success: false, error: 'Invalid Target TV Zone' });
       }
-      const nextNonce = String(nowMs);
+      const nextNonce = cleanResetZone ? (rawTakeover?.reload_nonce ?? null) : String(nowMs);
       if (!cleanResetZone) {
         let takeoverIdToExpire = rawTakeover?.id || null;
         if (!takeoverIdToExpire) {
@@ -998,13 +998,20 @@ export default async function handler(req, res) {
         .filter((d) => (!cleanResetZone || matchesTvZone(d, cleanResetZone)));
       const results = await runInBatches(tvDevices, 10, async (dev) => {
         const std = standardFor(dev);
-        const cfg = dev.config && typeof dev.config === 'object' && !Array.isArray(dev.config) ? { ...dev.config } : null;
-        if (cfg) delete cfg.schedule_hold_at;
+        const cfg = dev.config && typeof dev.config === 'object' && !Array.isArray(dev.config) ? { ...dev.config } : {};
+        delete cfg.schedule_hold_at;
+        // Zone-scoped resets do not bump the room-wide reload_nonce, so stamp
+        // per-TV reload_requested_at / force_reload_nonce directly on reset TVs.
+        if (cleanResetZone) {
+          cfg.force_reload_nonce = nowMs;
+          cfg.reload_requested_at = nowIso;
+          cfg.reload_delay_ms = 0;
+        }
         const patchRow = {
           display_mode: std.display_mode,
           rotation_screens: std.rotation_screens,
           rotation_interval: std.rotation_interval,
-          ...(cfg ? { config: cfg } : {}),
+          config: cfg,
         };
         try {
           const { data: updated, error: upErr } = await supabase
@@ -1032,11 +1039,11 @@ export default async function handler(req, res) {
         const { error: logInsertErr } = await supabase.from('commander_activity_log').insert({
           venue_id,
           event_type: 'tv_fleet_reset',
-          message: 'All TVs Reset To Standard',
+          message: cleanResetZone ? `Zone TVs Reset To Standard: ${cleanResetZone}` : 'All TVs Reset To Standard',
           detail: `${results.length - failed} Of ${results.length} TVs Reset`,
           actor_id: staff.id || null,
           actor_name: actor,
-          metadata: { reload_nonce: nextNonce, results },
+          metadata: { reload_nonce: nextNonce, target_zone: cleanResetZone || null, results },
         });
         if (logInsertErr) console.warn('TV reset activity log insert warning:', logInsertErr?.message || logInsertErr);
       } catch (logErr) {
@@ -1045,7 +1052,7 @@ export default async function handler(req, res) {
 
       return res.status(200).json({
         success: true,
-        data: { active_takeover: null, reload_nonce: nextNonce, devices: results, failed },
+        data: { active_takeover: null, reload_nonce: nextNonce, target_zone: cleanResetZone || null, devices: results, failed },
       });
     }
 
