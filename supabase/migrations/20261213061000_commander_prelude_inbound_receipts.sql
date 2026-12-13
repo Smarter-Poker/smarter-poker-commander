@@ -18,7 +18,7 @@ COMMENT ON TABLE public.commander_sms_inbound_receipts IS 'At-most-once inbound 
 -- Only the bounded JOIN transaction holds this room lock. No player or room lockout persists.
 CREATE FUNCTION public.commander_sms_join_waitlist(p_venue integer, p_game uuid, p_phone text, p_name text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp SET lock_timeout = '2s' AS $$
-DECLARE g public.commander_games%rowtype; v_max integer; v_id uuid; v_open boolean; v_now timestamptz;
+DECLARE g public.commander_games%rowtype; t public.commander_tables%rowtype; v_max integer; v_id uuid; v_open boolean; v_now timestamptz;
 BEGIN
   IF p_phone IS NULL OR p_phone !~ '^\+[1-9][0-9]{9,14}$' THEN
     RETURN jsonb_build_object('joined',false,'reason','invalid_phone');
@@ -31,6 +31,12 @@ BEGIN
   IF NOT FOUND THEN RETURN jsonb_build_object('joined',false,'reason','room_unavailable'); END IF;
   SELECT * INTO g FROM public.commander_games WHERE id=p_game AND venue_id=p_venue AND status IN ('waiting','running') FOR SHARE;
   IF NOT FOUND THEN RETURN jsonb_build_object('joined',false,'reason','game_unavailable'); END IF;
+  IF g.table_id IS NOT NULL THEN
+    SELECT * INTO t FROM public.commander_tables WHERE id=g.table_id AND venue_id=p_venue FOR SHARE;
+    IF NOT FOUND OR t.tournament_id IS NOT NULL OR t.table_purpose='tournament' OR (t.mode IS NOT NULL AND t.mode<>'cash') THEN
+      RETURN jsonb_build_object('joined',false,'reason','game_unavailable');
+    END IF;
+  END IF;
   IF EXISTS(SELECT 1 FROM public.commander_waitlist w WHERE w.venue_id=p_venue AND ((w.status='waiting' AND (w.hold_expires_at IS NULL OR w.hold_expires_at>v_now)) OR (w.status='called' AND (w.call_expires_at IS NULL OR w.call_expires_at>v_now)))
     AND lower(w.game_type)=lower(g.game_type)
     AND regexp_replace(lower(w.stakes),'[$[:space:]]','','g')=regexp_replace(lower(g.stakes),'[$[:space:]]','','g')

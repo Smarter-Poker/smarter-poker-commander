@@ -20,10 +20,11 @@ try {
   execFileSync(join(bin, 'initdb'), ['-D', join(dir, 'data'), '-U', 'postgres', '-A', 'trust', '--no-locale', '--no-sync', '--encoding=UTF8'], { stdio: 'pipe' });
   execFileSync(join(bin, 'pg_ctl'), ['-D', join(dir, 'data'), '-l', join(dir, 'server.log'), '-o', `-c listen_addresses=127.0.0.1 -c port=${port} -c unix_socket_directories=''`, '-w', 'start']); started = true;
   await sql('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS; CREATE TABLE poker_venues(id integer PRIMARY KEY); INSERT INTO poker_venues VALUES(7),(8); ALTER DEFAULT PRIVILEGES GRANT ALL ON TABLES TO service_role');
-  await sql(`CREATE TABLE commander_games(id uuid PRIMARY KEY,venue_id integer,game_type text,stakes text,status text);
+  await sql(`CREATE TABLE commander_games(id uuid PRIMARY KEY,venue_id integer,game_type text,stakes text,status text,table_id uuid);
+    CREATE TABLE commander_tables(id uuid PRIMARY KEY,venue_id integer,mode text,tournament_id uuid,table_purpose text);
     CREATE TABLE commander_venue_settings(venue_id integer PRIMARY KEY,max_waitlist_size integer,room_open boolean);
     CREATE TABLE commander_waitlist(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),venue_id integer,game_type text,stakes text,player_name text,player_phone text,status text,signup_method text,notes text,hold_expires_at timestamptz,call_expires_at timestamptz);
-    INSERT INTO commander_games VALUES('00000000-0000-0000-0000-000000000001',7,'nlh','1/2','running');
+    INSERT INTO commander_games(id,venue_id,game_type,stakes,status) VALUES('00000000-0000-0000-0000-000000000001',7,'nlh','1/2','running');
     INSERT INTO commander_venue_settings VALUES(7,1,true),(8,5,true)`);
   await exec(join(bin, 'psql'), [...args, '-f', migration]);
   assert.equal(await sql("SELECT relrowsecurity FROM pg_class WHERE oid='commander_sms_inbound_receipts'::regclass"), 't');
@@ -61,6 +62,23 @@ try {
   assert.equal((await joinCommand('+15125550100')).joined,true,'expired same-phone and expired calls neither duplicate nor consume capacity');
   await sql('UPDATE commander_venue_settings SET max_waitlist_size=5');
   assert.equal((await joinCommand('+445125550100')).joined,true,'matching local digits in another country stay distinct');
+  await sql(`TRUNCATE commander_waitlist; UPDATE commander_venue_settings SET max_waitlist_size=20,room_open=true;
+    INSERT INTO commander_tables(id,venue_id,mode) VALUES('00000000-0000-0000-0000-000000000004',7,'tournament'),('00000000-0000-0000-0000-000000000006',7,'cash');
+    INSERT INTO commander_games(id,venue_id,game_type,stakes,status,table_id) VALUES
+      ('00000000-0000-0000-0000-000000000003',7,'nlh','1/2','running','00000000-0000-0000-0000-000000000004'),
+      ('00000000-0000-0000-0000-000000000005',7,'nlh','1/2','running','00000000-0000-0000-0000-000000000004'),
+      ('00000000-0000-0000-0000-000000000007',7,'nlh','1/2','running','00000000-0000-0000-0000-000000000006')`);
+  const joinGame=id=>sql(`SELECT commander_sms_join_waitlist(7,'${id}','+15125550500','Cash Player')`).then(JSON.parse);
+  assert.equal((await joinGame('00000000-0000-0000-0000-000000000003')).reason,'game_unavailable','tournament linked game never enters cash queue despite matching stakes');
+  assert.equal((await joinGame('00000000-0000-0000-0000-000000000005')).reason,'game_unavailable','converted noncash table cannot admit a stale cash game');
+  await sql("UPDATE commander_tables SET mode='cash',tournament_id='00000000-0000-0000-0000-000000000099' WHERE id='00000000-0000-0000-0000-000000000004'");
+  assert.equal((await joinGame('00000000-0000-0000-0000-000000000005')).reason,'game_unavailable','explicit tournament provenance wins over mode cash');
+  await sql("UPDATE commander_tables SET tournament_id=null,table_purpose='tournament' WHERE id='00000000-0000-0000-0000-000000000004'");
+  assert.equal((await joinGame('00000000-0000-0000-0000-000000000005')).reason,'game_unavailable');
+  assert.equal(await sql('SELECT count(*) FROM commander_waitlist'),'0','blocked tournament admission has no queue mutation');
+  assert.equal((await joinGame('00000000-0000-0000-0000-000000000007')).joined,true,'legitimate cash game with same stakes remains eligible');
+  await sql('TRUNCATE commander_waitlist');
+  assert.equal((await joinGame('00000000-0000-0000-0000-000000000001')).joined,true,'unlinked cash interest game remains eligible');
   for(const role of ['anon','authenticated']) await assert.rejects(sql(`SET ROLE ${role}; SELECT commander_sms_join_waitlist(7,'00000000-0000-0000-0000-000000000001','+15125550199','Denied')`),/permission denied/);
   assert.equal(await sql("SELECT has_function_privilege('service_role','commander_sms_join_waitlist(integer,uuid,text,text)','EXECUTE')"),'t');
   const proof = readFileSync(migration, 'utf8').match(/-- @live-proof: (.+)/)?.[1];
