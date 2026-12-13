@@ -3,6 +3,7 @@
  * Dynamically loaded (ssr: false) on the "Time Billing & Comps" tab of
  * /commander/settings so initial First-Load JS stays well under budget.
  */
+import { useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import { Plus, X as XIcon } from 'lucide-react';
 import { SatinButton, SatinChip } from '../shared/Satin';
@@ -26,6 +27,15 @@ export default function SettingsBillingPanel({
   handleChange,
   SettingNumber,
 }) {
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const hash = window.location.hash.replace(/^#/, '');
+    if (hash === 'time-packages') {
+      const target = document.getElementById('time-packages');
+      if (target) target.scrollIntoView({ block: 'start' });
+    }
+  }, []);
+
   return (
     <>
       {venueId && <VenueRewardRules key={venueId} venueId={venueId} />}
@@ -208,7 +218,7 @@ export default function SettingsBillingPanel({
       </section>
 
       {/* Bulk Time Packages */}
-      <section className="cmd-panel scroll-mt-40">
+      <section id="time-packages" className="cmd-panel scroll-mt-40">
         <div className="p-4 border-b border-[#445E77]">
           <div className="flex items-center gap-3">
             <div className="flex-1">

@@ -813,9 +813,11 @@ html[data-tv-display-active="1"] body {
 [data-tv-stage-viewport="active"] {
   position: fixed;
   inset: 0;
-  width: 100vw;
-  height: 100vh;
-  height: 100dvh;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  box-sizing: border-box;
   overflow: hidden;
   background: #040D18;
 }
@@ -823,7 +825,9 @@ html[data-tv-display-active="1"] body {
 [data-tv-stage-viewport="below-header"] {
   position: relative;
   width: 100%;
+  max-width: 100%;
   height: var(--commander-public-viewport, 100vh);
+  box-sizing: border-box;
   overflow: hidden;
   background: #040D18;
 }
@@ -831,30 +835,45 @@ html[data-tv-display-active="1"] body {
 [data-tv-stage-canvas="native"] {
   width: 100%;
   height: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 [data-tv-stage-canvas="scaled"] {
   position: relative;
+  overflow: hidden;
+  box-sizing: border-box;
   will-change: transform;
 }
 
-/* Universal subtle +-4px burn-in pixel-orbit (GPU-composited, zero JS timers).
-   Holds exact (0,0) for the first ~86 seconds of each 12-minute cycle so fresh
-   loads and layout measurements stay pixel-exact, then glides smoothly +-4px
-   to protect 24/7 never-sleep OLED/LCD wall TVs from static-element burn-in. */
+html[data-tv-display-active="1"] [data-tv-stage-canvas] > [data-tv-orientation] {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+/* Universal subtle inset burn-in pixel-orbit (GPU-composited, zero JS timers).
+   Holds exact (0,0) with zero transform for the first ~86 seconds of each
+   12-minute cycle so fresh loads stay pixel-exact, then smoothly glides +-3px X
+   and +-2px Y inside a 0.996 safe scale margin (3.84px horizontal / 2.16px
+   vertical per side at 1080p) so outer edges NEVER clip into overflow:hidden. */
 @keyframes cmd-tv-burnin-orbit {
-  0%, 12% { translate: 0px 0px; }
-  25% { translate: 3px 0px; }
-  37% { translate: 4px 3px; }
-  50% { translate: 0px 4px; }
-  62% { translate: -3px 3px; }
-  75% { translate: -4px 0px; }
-  87% { translate: -3px -3px; }
-  94% { translate: 0px -4px; }
-  100% { translate: 0px 0px; }
+  0%, 12% { transform: none; }
+  25% { transform: translate(3px, 0px) scale(0.996); }
+  37% { transform: translate(3px, 2px) scale(0.996); }
+  50% { transform: translate(0px, 2px) scale(0.996); }
+  62% { transform: translate(-3px, 2px) scale(0.996); }
+  75% { transform: translate(-3px, 0px) scale(0.996); }
+  87% { transform: translate(-3px, -2px) scale(0.996); }
+  94% { transform: translate(0px, -2px) scale(0.996); }
+  100% { transform: none; }
 }
 html[data-tv-display-active="1"][data-tv-burn-in-orbit="1"] [data-tv-stage-canvas] > [data-tv-orientation],
 html[data-tv-display-active="1"][data-tv-burn-in-orbit="1"] [data-tv-stage-canvas] > .h-screen {
+  transform-origin: center center;
   animation: cmd-tv-burnin-orbit 720s ease-in-out infinite;
 }
 
@@ -867,12 +886,20 @@ html[data-tv-low-power="1"] *::after {
   -webkit-backdrop-filter: none !important;
 }
 
-/* Remote readability boost (Fire TV Up/Down arrows cycle 100% / 112% / 125%). */
-html[data-tv-remote-scale="1.12"] [data-tv-stage-canvas] {
-  font-size: 112%;
+/* Remote readability boost (Fire TV Up/Down arrows cycle 100% / 112% / 125%).
+   Scales root html font-size so Tailwind rem typography and floor strip both
+   grow crisply across every wall TV board without breaking stage geometry. */
+html[data-tv-display-active="1"][data-tv-remote-scale="1.12"] {
+  font-size: 18px;
 }
-html[data-tv-remote-scale="1.25"] [data-tv-stage-canvas] {
-  font-size: 125%;
+html[data-tv-display-active="1"][data-tv-remote-scale="1.25"] {
+  font-size: 20px;
+}
+html[data-tv-display-active="1"][data-tv-remote-scale="1.12"] .cmd-tv-floor-strip {
+  font-size: max(20px, min(31px, calc(var(--tv-stage-w, 100vw) * 0.0163)));
+}
+html[data-tv-display-active="1"][data-tv-remote-scale="1.25"] .cmd-tv-floor-strip {
+  font-size: max(22px, min(35px, calc(var(--tv-stage-w, 100vw) * 0.0182)));
 }
 
 [data-tv-stage-canvas] > .h-screen,

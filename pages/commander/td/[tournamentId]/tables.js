@@ -66,6 +66,15 @@ function formatChips(n) {
   return n.toLocaleString();
 }
 
+function isPlayerPendingVerify(player) {
+  if (!player) return false;
+  if (typeof player.pending_verification === 'boolean') return player.pending_verification;
+  if (typeof player.verified === 'boolean') return !player.verified && player.status !== 'eliminated';
+  return (player.status === 'seated' || (player.status === 'registered' && player.table_number != null))
+    && !player.verified_at
+    && !player.metadata?.verified_at;
+}
+
 function getSeatPositions(maxSeats) {
   const positions = [];
   for (let i = 0; i < maxSeats; i++) {
@@ -1186,6 +1195,9 @@ export default function TDTablesMap() {
               const maxSeats = table.max_seats || 9;
               const seatPositions = getSeatPositions(maxSeats);
               const occupiedSeats = table.players.map(p => p.seat_number);
+              const pendingPlayers = (table.players || []).filter(isPlayerPendingVerify);
+              const pendingVerifyCount = pendingPlayers.length;
+              const pendingSeatNumbers = new Set(pendingPlayers.map(p => p.seat_number));
               const hasConflict = conflictTableNumbers.has(table.table_number);
               const breakRank = breakOrder.indexOf(table.table_number) + 1;
 
@@ -1215,20 +1227,31 @@ export default function TDTablesMap() {
                       <span className={`text-sm font-semibold ${colors.text}`}>
                         {table.player_count}/{maxSeats}
                       </span>
+                      {pendingVerifyCount > 0 && (
+                        <span
+                          className="mt-1 px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#FCA5A5] text-[10px] font-bold whitespace-nowrap"
+                          title={`${pendingVerifyCount} Awaiting Dealer Verification`}
+                        >
+                          {pendingVerifyCount} Pending Verify
+                        </span>
+                      )}
                     </div>
 
                     {/* Seat dots positioned around oval */}
                     {seatPositions.map(pos => {
                       const isOccupied = occupiedSeats.includes(pos.seat);
                       const isConflicted = conflictSeatKeys.has(`${table.table_number}:${pos.seat}`);
+                      const isPendingSeat = pendingSeatNumbers.has(pos.seat);
                       return (
                         <div
                           key={pos.seat}
                           className={`absolute w-4 h-4 rounded-full border-2 ${isConflicted
                             ? 'bg-[#EF4444] border-white animate-pulse'
-                            : isOccupied
-                              ? `${colors.dot} border-white/30`
-                              : 'bg-transparent border-[#445E77]'
+                            : isPendingSeat
+                              ? 'bg-[#040D18] border-[#FCA5A5]'
+                              : isOccupied
+                                ? `${colors.dot} border-white/30`
+                                : 'bg-transparent border-[#445E77]'
                             }`}
                           style={{
                             left: `${pos.x}%`,
@@ -1334,9 +1357,21 @@ export default function TDTablesMap() {
               <div className="flex items-center justify-between px-5 py-4 border-b border-[#445E77]">
                 <div>
                   <h3 className="text-lg font-bold text-white">Table {selectedTable.table_number}</h3>
-                  <p className="text-xs text-[#BDD0E2]">
-                    {selectedTable.player_count} Players, {selectedTable.available_seats} Seats Open
-                  </p>
+                  {(() => {
+                    const pendingOnTable = (selectedTable.players || []).filter(isPlayerPendingVerify).length;
+                    return (
+                      <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                        <p className="text-xs text-[#BDD0E2]">
+                          {selectedTable.player_count} Players, {selectedTable.available_seats} Seats Open
+                        </p>
+                        {pendingOnTable > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#FCA5A5] text-[10px] font-bold whitespace-nowrap">
+                            {pendingOnTable} Pending Verify
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
                 <SatinButton variant="secondary" onClick={() => setSelectedTable(null)}
                   className="w-10 h-10 rounded-full flex items-center justify-center active:bg-[#1B3753]">
@@ -1350,19 +1385,20 @@ export default function TDTablesMap() {
                   {getSeatPositions(selectedTable.max_seats || 9).map(pos => {
                     const player = selectedTable.players.find(p => p.seat_number === pos.seat);
                     const posConflicted = conflictSeatKeys.has(`${selectedTable.table_number}:${pos.seat}`);
+                    const posPending = isPlayerPendingVerify(player);
                     return (
                       <div key={pos.seat} className="absolute flex flex-col items-center"
                         style={{ left: `${pos.x}%`, top: `${pos.y}%`, transform: 'translate(-50%, -50%)' }}>
                         {player?.avatar_url ? (
-                          <img src={player.avatar_url} alt="" width={28} height={28} loading="lazy" decoding="async" className={`w-7 h-7 rounded-full object-cover border-2 ${posConflicted ? 'border-[#EF4444]' : 'border-white/30'}`} />
+                          <img src={player.avatar_url} alt="" width={28} height={28} loading="lazy" decoding="async" className={`w-7 h-7 rounded-full object-cover border-2 ${posConflicted ? 'border-[#EF4444]' : posPending ? 'border-[#FCA5A5]' : 'border-white/30'}`} />
                         ) : (
-                          <div className={`w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold ${posConflicted ? 'bg-[#EF4444] text-white' : player ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
+                          <div className={`w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold ${posConflicted ? 'bg-[#EF4444] text-white' : posPending ? 'bg-[#EF4444]/25 border border-[#FCA5A5] text-[#FCA5A5]' : player ? 'bg-[#1054AE] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
                             }`}>
                             {player ? (player.player_name?.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) || pos.seat) : pos.seat}
                           </div>
                         )}
                         {player && (
-                          <span className="text-[8px] text-[#BDD0E2] mt-0.5 max-w-[50px] truncate text-center">
+                          <span className={`text-[8px] mt-0.5 max-w-[50px] truncate text-center ${posPending ? 'text-[#FCA5A5] font-bold' : 'text-[#BDD0E2]'}`}>
                             {player.player_name?.split(' ')[0]}
                           </span>
                         )}
@@ -1408,18 +1444,26 @@ export default function TDTablesMap() {
                     .sort((a, b) => a.seat_number - b.seat_number)
                     .map(player => {
                       const seatConflicted = conflictSeatKeys.has(`${selectedTable.table_number}:${player.seat_number}`);
+                      const pendingVerify = isPlayerPendingVerify(player);
                       return (
                       <div key={player.entry_id}
-                        className={`flex items-center gap-3 px-3 py-3 rounded-xl ${seatConflicted ? 'bg-[#EF4444]/15 ring-1 ring-[#EF4444]/50' : 'bg-[#132A42]/50'}`}>
+                        className={`flex items-center gap-3 px-3 py-3 rounded-xl ${seatConflicted ? 'bg-[#EF4444]/15 ring-1 ring-[#EF4444]/50' : pendingVerify ? 'bg-[#EF4444]/10 ring-1 ring-[#EF4444]/40' : 'bg-[#132A42]/50'}`}>
                         {player.avatar_url ? (
-                          <img src={player.avatar_url} alt="" width={28} height={28} loading="lazy" decoding="async" className="w-7 h-7 rounded-full object-cover border-2 border-[#1054AE]/40 flex-shrink-0" />
+                          <img src={player.avatar_url} alt="" width={28} height={28} loading="lazy" decoding="async" className={`w-7 h-7 rounded-full object-cover border-2 flex-shrink-0 ${pendingVerify ? 'border-[#FCA5A5]' : 'border-[#1054AE]/40'}`} />
                         ) : (
-                          <span className="w-7 h-7 rounded-full bg-[#0C55C0]/20 text-[#F2F7FF] flex items-center justify-center text-xs font-bold flex-shrink-0">
+                          <span className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${pendingVerify ? 'bg-[#EF4444]/15 text-[#FCA5A5]' : 'bg-[#1054AE]/20 text-[#F2F7FF]'}`}>
                             {player.seat_number}
                           </span>
                         )}
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-[#F2F7FF] truncate">{player.player_name}</p>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <p className="text-sm font-medium text-[#F2F7FF] truncate">{player.player_name}</p>
+                            {pendingVerify && (
+                              <span className="flex-shrink-0 px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#FCA5A5] text-[10px] font-bold whitespace-nowrap">
+                                Pending Verify
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs text-[#BDD0E2]">
                             {formatChips(player.current_chips)} Chips
                             {player.rebuy_count > 0 && ` - ${player.rebuy_count}R`}

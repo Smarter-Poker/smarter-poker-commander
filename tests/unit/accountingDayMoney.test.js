@@ -123,6 +123,26 @@ describe('journalSummaryFromDayMoney reproduces the Exports page mapping', () =>
     expect(debitCents).toBeGreaterThan(0);
     for (const l of lines) expect(Object.keys(DEFAULT_ACCOUNTS)).toContain(l.account_key);
   });
+
+  it('promotions tie-out maps GL 2300 jackpot drops and GL 5150 promo payouts balanced to the exact cent', () => {
+    const withPromos = {
+      ...LEGACY,
+      promotions: {
+        jackpot_drops_total: 612.37,
+        total_promo_payouts: 405.89,
+      },
+    };
+    const summary = journalSummaryFromDayMoney(withPromos, { dateKey: today, venueName: 'Club Twelve' });
+    expect(summary.jackpot_drops).toBe(612.37);
+    expect(summary.promo_payouts).toBe(405.89);
+    const lines = buildAccountingJournalLines(summary, { date: today });
+    const { debitCents, creditCents } = journalTotalsCents(lines);
+    expect(debitCents).toBe(creditCents);
+    const gl2300 = lines.find((l) => l.account_code === '2300');
+    const gl5150 = lines.find((l) => l.account_code === '5150');
+    expect(gl2300).toMatchObject({ account_key: 'promoFundLiability', debit: 0, credit: 612.37 });
+    expect(gl5150).toMatchObject({ account_key: 'promoPayoutExpense', debit: 405.89, credit: 0 });
+  });
 });
 
 describe('the Exports page uses the shared mapping', () => {

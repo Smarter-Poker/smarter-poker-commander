@@ -6,8 +6,15 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { guardStaff } from '../../../src/lib/commander/auth';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { LIVE_SEAT_STATUSES } from '../../../src/lib/commander/tournamentSeating';
+import {
+  resolveTableTabletCaller,
+  denyWrongDeviceTable,
+  isTournamentTableRow,
+  extractEntryVerificationFields,
+  hydrateTableHouseRules,
+} from '../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -25,11 +32,12 @@ export default async function handler(req, res) {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     try {
-      // Support both PIN-only x-staff-session dealer tablets AND Bearer owner/staff sessions.
-      const staff = await guardStaff(req, res);
-      if (!staff) return;
+      // Support PIN-only x-staff-session, owner sessions, AND table-locked paired tablet credentials.
+      const supabase = getSupabase();
+      const caller = await resolveTableTabletCaller(req, res, supabase);
+      if (!caller.ok) return;
 
-      if (!staff.venue_id) {
+      if (!caller.venueId) {
         return res.status(403).json({ success: false, error: 'Staff Access Required' });
       }
 
@@ -38,32 +46,84 @@ export default async function handler(req, res) {
       if (!Number.isInteger(parsedTableNum) || parsedTableNum < 1) {
         return res.status(400).json({ success: false, error: 'Valid Table Number Is Required' });
       }
+      if (denyWrongDeviceTable(res, caller, parsedTableNum)) return;
 
       if (req.method === 'GET') {
         // Get table
-        const { data: table, error: tableErr } = await getSupabase()
+        const { data: table, error: tableErr } = await supabase
           .from('commander_tables')
           .select('*')
-          .eq('venue_id', staff.venue_id)
+          .eq('venue_id', caller.venueId)
           .eq('table_number', parsedTableNum)
           .maybeSingle();
         if (tableErr) throw tableErr;
 
         if (!table) return res.status(404).json({ success: false, error: 'Table Not Found' });
 
-        // Get seats
-        const { data: seats, error: seatsErr } = await getSupabase()
-          .from('commander_table_seats')
-          .select('*')
-          .eq('venue_id', staff.venue_id)
-          .eq('table_number', parsedTableNum)
-          .order('seat_number');
-        if (seatsErr) throw seatsErr;
+        const isTournamentTable = isTournamentTableRow(table);
+        let seats = [];
+
+        if (isTournamentTable && table.tournament_id) {
+          // Tournament table: return live tournament entries with verification fields
+          // instead of empty commander_table_seats rows.
+          const { data: entries, error: entriesErr } = await supabase
+            .from('commander_tournament_entries')
+            .select('id, player_name, player_id, table_number, seat_number, current_chips, status, metadata, rebuy_count, addon_taken')
+            .eq('tournament_id', table.tournament_id)
+            .eq('table_number', parsedTableNum)
+            .in('status', LIVE_SEAT_STATUSES)
+            .order('seat_number', { ascending: true });
+          if (entriesErr) throw entriesErr;
+
+          seats = (entries || []).map((e) => ({
+            id: e.id,
+            table_number: e.table_number,
+            seat_number: e.seat_number,
+            player_name: e.player_name,
+            current_chips: e.current_chips,
+            rebuy_count: e.rebuy_count || 0,
+            addon_taken: Boolean(e.addon_taken),
+            tournament_id: table.tournament_id,
+            is_tournament_player: true,
+            ...extractEntryVerificationFields(e),
+          }));
+        } else if (!isTournamentTable) {
+          // Cash table: get physical table seats (explicit safe column list)
+          const { data: cashSeats, error: seatsErr } = await supabase
+            .from('commander_table_seats')
+            .select('venue_id, table_number, seat_number, status, player_name, member_id, seated_at, away_status, away_since, missed_blinds')
+            .eq('venue_id', caller.venueId)
+            .eq('table_number', parsedTableNum)
+            .order('seat_number');
+          if (seatsErr) throw seatsErr;
+          seats = cashSeats || [];
+        }
+
+        if (caller.access === 'device') {
+          seats = seats.map((seat) => {
+            const {
+              member_id: _mid,
+              member_number: _mnum,
+              time_balance_minutes: _tbal,
+              verified_by: _vb,
+              ...safeSeat
+            } = seat || {};
+            return safeSeat;
+          });
+        }
+
+        // Hydrate saved per-table house rules from commander_venue_settings
+        const hydratedHouseRules = await hydrateTableHouseRules(
+          supabase,
+          caller.venueId,
+          parsedTableNum,
+          table.house_rules
+        );
 
         // If tournament mode, fetch tournament info
         let tournament = null;
         if (table.tournament_id) {
-          const { data: t, error: tErr } = await getSupabase()
+          const { data: t, error: tErr } = await supabase
             .from('commander_tournaments')
             .select('id, name, status, tournament_type, variant, buyin_amount')
             .eq('id', table.tournament_id)
@@ -74,8 +134,8 @@ export default async function handler(req, res) {
 
         // If cash mode, fetch active game info (must-move status)
         let game = null;
-        if (table.mode === 'cash') {
-          const { data: g, error: gErr } = await getSupabase()
+        if (!isTournamentTable && table.mode === 'cash') {
+          const { data: g, error: gErr } = await supabase
             .from('commander_games')
             .select('id, game_type, stakes, status, is_must_move, parent_game_id')
             .eq('table_id', table.id)
@@ -91,7 +151,8 @@ export default async function handler(req, res) {
           success: true,
           data: {
             ...table,
-            seats: seats || [],
+            house_rules: hydratedHouseRules,
+            seats,
             tournament: tournament || null,
             game: game || null
           }
