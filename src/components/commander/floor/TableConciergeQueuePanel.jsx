@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
+import { deviceCredentialFetch, getDeviceCredential } from '../../../lib/commander/deviceCredentialClient';
 import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../lib/commander/apiShape';
 import {
@@ -129,7 +130,8 @@ export default function TableConciergeQueuePanel({
           headers,
           ...(signal instanceof AbortSignal ? { signal } : {}),
         };
-        const res = await fetch(`/api/commander/player/table-concierge?${params.toString()}`, opts);
+        const getFetcher = deviceCredentialFetch(venueId, tableNumber);
+        const res = await getFetcher(`/api/commander/player/table-concierge?${params.toString()}`, opts);
         const json = await readJson(res);
         if (signal instanceof AbortSignal && signal.aborted) return;
 
@@ -194,7 +196,10 @@ export default function TableConciergeQueuePanel({
         body: JSON.stringify(payload),
       };
 
-      const res = await commanderFetch('/api/commander/player/table-concierge', reqOpts);
+      const hasDeviceCred = Boolean(getDeviceCredential(venueId, tableNumber));
+      const res = hasDeviceCred
+        ? await deviceCredentialFetch(venueId, tableNumber, commanderFetch)('/api/commander/player/table-concierge', reqOpts)
+        : await commanderFetch('/api/commander/player/table-concierge', reqOpts);
 
       const json = await readJson(res);
       if (res.status === 401 || res.status === 403) {
