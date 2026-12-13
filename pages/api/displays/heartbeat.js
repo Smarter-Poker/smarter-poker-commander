@@ -12,7 +12,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { resolveFloorCaller } from '../../../src/lib/commander/deviceCredential';
+import { resolveFloorCaller, renewTvHeartbeatCredential } from '../../../src/lib/commander/deviceCredential';
 import { isSameVenue } from '../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
@@ -224,11 +224,13 @@ export default async function handler(req, res) {
               return res.status(404).json({ success: false, error: 'Device Not Registered' });
           }
 
+          const credentialRenewal = await renewTvHeartbeatCredential(req, caller, deviceId, getSupabase());
           const reloadDelayMs = Number.isFinite(Number(baseCfg.reload_delay_ms))
               ? Math.max(0, Math.min(120000, Math.round(Number(baseCfg.reload_delay_ms))))
               : 0;
           return res.status(200).json({
               success: true,
+              ...(credentialRenewal ? { credential_renewal: credentialRenewal } : {}),
               timestamp: now,
               server_now_ms: Date.now(),
               reload_requested_at: reloadRequestedAt,

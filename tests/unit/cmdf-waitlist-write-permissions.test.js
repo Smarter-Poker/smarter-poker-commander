@@ -282,3 +282,95 @@ describe('explicit other list choices and competing seat assignments', () => {
     expect(waitlistSnapshot()).toBe(before);
   });
 });
+
+describe('table change queue persistence and terminal decisions', () => {
+  const requests = () => harness.db.tables.commander_venue_settings[0].desk_customization.tc_config.table_changes;
+  const seed = rows => { harness.db.tables.commander_venue_settings[0].desk_customization.tc_config = { table_changes: rows }; };
+  const change = async body => call(routes.tableChanges, { method: 'POST', headers: await staffHeader(S.brush), body });
+  const read = async () => call(routes.tableChanges, { headers: await staffHeader(S.brush) });
+  const row = i => ({ id: String(i), player_name: 'Player ' + i, created_at: new Date(i * 1000).toISOString() });
+
+  it('retains the oldest waiting request on a full board, evicts closed history first, and refuses overflow without a write', async () => {
+    const rows = Array.from({ length: 200 }, (_, i) => row(i));
+    rows[37].status = 'completed';
+    seed(rows);
+    const appended = await change({ action: 'add', player_name: 'Next' });
+    expect(appended.statusCode).toBe(201);
+    const after = await read();
+    expect(after.body.data.requests).toEqual(appended.body.data.requests);
+    expect(requests().map(r => r.id)).toContain('0');
+    expect(requests().map(r => r.id)).not.toContain('37');
+    const overflow = await change({ action: 'add', player_name: 'Later' });
+    expect(overflow.statusCode).toBe(409);
+    expect(overflow.body.code).toBe('TABLE_CHANGE_BOARD_FULL');
+    expect((await read()).body.data.requests).toEqual(after.body.data.requests);
+  });
+
+  it.each([['complete','cancel'], ['cancel','complete']])('replays %s without a write and refuses a stale %s', async (action, opposite) => {
+    seed([row(1), row(2)]);
+    const first = await change({ action, id: '1' });
+    expect(first.statusCode).toBe(200);
+    const patches = () => harness.db.rpcCalls.filter(r => r.fn === 'fn_commander_desk_patch').length;
+    const writesAfter = harness.db.writes.length;
+    const patchCount = patches();
+    const retry = await change({ action, id: '1' });
+    expect(retry.statusCode).toBe(200);
+    expect(retry.body.data).toEqual(first.body.data);
+    expect((await change({ action: opposite, id: '1' })).statusCode).toBe(409);
+    expect(patches()).toBe(patchCount);
+    expect(harness.db.writes.length).toBe(writesAfter);
+  });
+
+  it('replays an uncertain add using its original request, including after completion, and detects changed inputs', async () => {
+    seed([]);
+    const add = { action: 'add', request_id: '00353555-0044-4477-8888-555555555555', player_name: 'Taylor', from_table: 2 };
+    const first = await change(add);
+    expect(first.statusCode).toBe(201);
+    const retry = await change({ ...add, player_name: ' Taylor ', from_table: '2' });
+    expect(retry.statusCode).toBe(200);
+    expect(retry.body.data).toEqual(first.body.data);
+    expect((await change({ ...add, target_table: 7 })).statusCode).toBe(409);
+    expect((await change({ ...add, request_id: 'bad' })).statusCode).toBe(400);
+    const finished = await change({ action: 'complete', id: first.body.data.request.id });
+    expect((await change(add)).body.data).toEqual(finished.body.data);
+    expect(requests()).toHaveLength(1);
+    expect(harness.db.tables.commander_audit_logs.filter(r => r.action === 'table_change_added')).toHaveLength(1);
+  });
+
+  it('reads back the winning identical add after a concurrent compare-and-swap conflict', async () => {
+    seed([]);
+    const original = harness.db.rpcHandlers.fn_commander_desk_patch;
+    harness.db.rpcHandlers.fn_commander_desk_patch = args => {
+      original(args); // the competing copy committed this request
+      return { data: { reason: 'desk_changed' }, error: null };
+    };
+    const result = await change({ action: 'add', request_id: '50353555-0044-4477-8888-555555555555', player_name: 'Tom' });
+    expect(result.statusCode).toBe(200);
+    expect(result.body.data.request.id).toBe(requests()[0].id);
+    expect(result.body.data.total_waiting).toBe(1);
+  });
+
+  it('reports a lost compare-and-swap without recording a second decision', async () => {
+    seed([row(1)]);
+    harness.db.rpcHandlers.fn_commander_desk_patch = () => ({ data: { ok: false, reason: 'desk_changed' }, error: null });
+    const result = await change({ action: 'complete', id: '1' });
+    expect(result.statusCode).toBe(409);
+    expect(result.body.code).toBe('DESK_CHANGED');
+    expect(requests()[0].status).toBeUndefined();
+    expect(harness.db.writes.filter(write => write.table === 'commander_audit_logs')).toHaveLength(0);
+  });
+
+  it('rejects invalid destinations or conflicting completion coordinates without changing the recorded move', async () => {
+    seed([row(1)]);
+    for (const invalid of [{ seated_table: 0 }, { seated_seat: 13 }, { seated_table: true }, { seated_seat: [2] }]) {
+      expect((await change({ action: 'complete', id: '1', ...invalid })).statusCode).toBe(400);
+    }
+    expect(requests()[0].status).toBeUndefined();
+    const first = await change({ action: 'complete', id: '1', seated_table: 4, seated_seat: 3 });
+    expect(first.statusCode).toBe(200);
+    const retry = await change({ action: 'complete', id: '1', seated_table: '4', seated_seat: '3' });
+    expect(retry.body.data).toEqual(first.body.data);
+    expect((await change({ action: 'complete', id: '1', seated_table: 5 })).statusCode).toBe(409);
+    expect(requests()[0]).toEqual(first.body.data.request);
+  });
+});

@@ -31,7 +31,7 @@ import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { cashWaitlistProjection } from '../../../src/lib/commander/cashWaitlist';
-import { parseGameLabel, deskGameAvailability, gameLabelFromParts } from '../../../src/lib/commander/waitlistGameChoices';
+import { parseGameLabel, deskGameAvailability, gameLabelFromParts, choiceKey } from '../../../src/lib/commander/waitlistGameChoices';
 import { usePublicWaitlistDetails } from '../../../src/hooks/usePublicWaitlistAccess';
 import { apiData, readJson } from '../../../src/lib/commander/apiShape';
 import { isSamePlayer } from '../../../src/lib/commander/playerIdentity';
@@ -229,6 +229,7 @@ export default function WaitlistDesk() {
   const moveLoadingRef = useRef(null);
   const renameGameRef = useRef(false);
   const addGameRef = useRef(false);
+  const addPlayerBusyRef = useRef(false);
   const removeGameRef = useRef(false);
   const setDeskActionLock = useCallback((val) => {
     actionLockRef.current = val;
@@ -319,23 +320,43 @@ export default function WaitlistDesk() {
     return () => controller.abort();
   }, [router]);
 
-  const saveCustomization = async (newCustom) => {
+  const saveCustomization = async (newCustom, changedSettings = newCustom) => {
     if (!club.current()) {
       setToast({ type: 'error', text: CLUB_CHANGED });
       return false;
     }
     try {
+      const baseline = initialCustomRef.current || custom;
+      const deskChanges = { ...changedSettings };
+      const expectedGames = baseline.gameTypes || [];
+      if (initialCustomRef.current && JSON.stringify(deskChanges.gameTypes) === JSON.stringify(expectedGames)) {
+        delete deskChanges.gameTypes;
+      }
       const res = await commanderFetch('/api/commander/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ desk_customization: newCustom })
+        body: JSON.stringify({ desk_customization: deskChanges,
+          ...(Array.isArray(deskChanges.gameTypes) ? { expected_game_types: expectedGames } : {}),
+        })
       });
       const json = await res.json().catch(() => ({}));
+      if (!club.current()) {
+        setToast({ type: 'error', text: CLUB_CHANGED });
+        return false;
+      }
       if (!res.ok || !json.success) {
+        if (res.status === 409 && json.code === 'INTEREST_LIST_CHANGED' && Array.isArray(json.current_game_types)) {
+          setCustom({ ...baseline, gameTypes: json.current_game_types });
+          if (initialCustomRef.current) {
+            initialCustomRef.current = null;
+            setShowSettings(false);
+          }
+        }
         setToast({ type: 'error', text: extractApiError(json, 'Failed To Save Customization') });
         return false;
       }
-      setCustom(newCustom);
+      const savedGames = apiData(json).desk_customization?.gameTypes;
+      setCustom(Array.isArray(savedGames) ? { ...newCustom, gameTypes: savedGames } : newCustom);
       return true;
     } catch (err) {
       console.warn('Failed to save customization:', err);
@@ -408,6 +429,9 @@ export default function WaitlistDesk() {
         setSeatModal(null);
         setSelectedPlayer(null);
         setShowAddWalkIn(false);
+        setHoldMinutes(null);
+        setSmsStatus(null);
+        return;
       } else if (wlRes?.ok && wlJson.success) {
         setAccessDenied(false);
       }
@@ -424,15 +448,20 @@ export default function WaitlistDesk() {
       }
 
       if (wlJson.success) setCashGames(Array.isArray(wlJson.cash_games) ? wlJson.cash_games : []);
-      if (tabJson.success) {
+      if ([401, 403].includes(tabRes?.status)) {
+        setTables([]);
+        setSeatModal(null);
+      } else if (tabRes?.ok && tabJson.success) {
         const tabPayload = apiData(tabJson);
         const nextTables = Array.isArray(tabPayload.tables)
           ? tabPayload.tables
           : (Array.isArray(tabJson.data) ? tabJson.data : []);
         setTables(nextTables);
       }
-      if (mmJson.success && mmJson.data) {
-        setMustMoveData(mmJson.data);
+      if ([401, 403].includes(mmRes?.status)) {
+        setMustMoveData(null);
+      } else if (mmRes?.ok && mmJson.success) {
+        setMustMoveData(mmJson.data || null);
       }
       if (wlJson.success) {
         const entries = Array.isArray(wlJson.data) ? wlJson.data : [];
@@ -501,6 +530,7 @@ export default function WaitlistDesk() {
     const onKeyDown = (e) => {
       const tag = (e.target?.tagName || '').toLowerCase();
       if (e.key === 'Escape') {
+        if (addPlayerBusyRef.current || addGameRef.current) return;
         setSeatModal(null);
         setShowAddWalkIn(false);
         setShowAddGame(false);
@@ -975,6 +1005,8 @@ export default function WaitlistDesk() {
     return results;
   };
 
+  const saveInterestGames = gameTypes => saveCustomization({ ...custom, gameTypes }, { gameTypes });
+
   // ── RENAME GAME (P0-6: updates BOTH waitlist rows AND custom.gameTypes, surfacing any PATCH failure) ──
   const handleRenameGame = async () => {
     if (!club.current()) return showBanner('none', CLUB_CHANGED);
@@ -985,7 +1017,7 @@ export default function WaitlistDesk() {
     if (!newGameType || !newStakes) return;
 
     const { gameType: oldGameType, stakes: oldStakes } = parseGameLabel(oldLabel);
-    const newLabel = `${newGameType} ${newStakes}`;
+    const newLabel = gameLabelFromParts(newGameType, newStakes);
 
     if (newGameType === oldGameType && normStakes(newStakes) === normStakes(oldStakes) && newStakes === oldStakes) {
       setEditGame(null);
@@ -1022,15 +1054,26 @@ export default function WaitlistDesk() {
 
       // Update custom.gameTypes so old empty column does NOT stay orphaned
       if (Array.isArray(custom.gameTypes) && custom.gameTypes.length > 0) {
-        const replaced = custom.gameTypes.map(lbl => lbl === oldLabel ? newLabel : lbl);
-        const deduped = [...new Set(replaced)];
-        if (!await saveCustomization({ ...custom, gameTypes: deduped })) { await fetchData(); return; }
+        const oldKey = choiceKey(oldLabel);
+        const newKey = choiceKey(newLabel);
+        const gameTypes = [];
+        let includedNewLabel = false;
+        for (const label of custom.gameTypes) {
+          const key = choiceKey(label);
+          if (key === oldKey || key === newKey) {
+            if (!includedNewLabel) gameTypes.push(newLabel);
+            includedNewLabel = true;
+          } else {
+            gameTypes.push(label);
+          }
+        }
+        if (!await saveInterestGames(gameTypes)) { await fetchData(); return; }
       }
 
       setEditGame(null);
       await fetchData();
       broadcastChange('waitlist');
-      showBanner('sent', `Renamed ${oldLabel} To ${newLabel}`);
+      showBanner('sent', `Renamed ${oldLabel.replace('::', ' ')} To ${newLabel.replace('::', ' ')}`);
     } catch (err) {
       console.warn('Rename game error:', err);
       setToast({ type: 'error', text: 'Action Failed: Rename Game. Please Try Again.' });
@@ -1046,7 +1089,7 @@ export default function WaitlistDesk() {
     const st = (newGameStakes || '').trim();
     const tn = (newGameTable || '').trim();
     if (!gt || !st) return;
-    const label = `${gt} ${st}`;
+    const label = gameLabelFromParts(gt, st);
 
     if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
     const tableNumber = Number(tn);
@@ -1056,7 +1099,8 @@ export default function WaitlistDesk() {
     addGameRef.current = true;
     try {
       const gameTypes = custom.gameTypes || [];
-      if (!gameTypes.includes(label) && !await saveCustomization({ ...custom, gameTypes: [...gameTypes, label] })) return;
+      const key = choiceKey(label);
+      if (!gameTypes.some(existing => choiceKey(existing) === key) && !await saveInterestGames([...gameTypes, label])) return;
 
       if (tn) {
         try {
@@ -1113,7 +1157,8 @@ export default function WaitlistDesk() {
       setNewGameStakes('');
       setNewGameTable('');
       setShowAddGame(false);
-      showBanner('sent', tn ? `${label} Started At Table ${tn}` : `${label} Added To Board`);
+      const displayLabel = label.replace('::', ' ');
+      showBanner('sent', tn ? `${displayLabel} Started At Table ${tn}` : `${displayLabel} Added To Board`);
       broadcastChange('waitlist');
       broadcastChange('tables');
     } finally {
@@ -1150,8 +1195,9 @@ export default function WaitlistDesk() {
             await fetchData();
             return;
           }
-          const updatedGameTypes = (custom.gameTypes || []).filter(g => g !== gameLabel);
-          if (!await saveCustomization({ ...custom, gameTypes: updatedGameTypes })) { await fetchData(); return; }
+          const key = choiceKey(gameLabel);
+          const updatedGameTypes = (custom.gameTypes || []).filter(label => choiceKey(label) !== key);
+          if (!await saveInterestGames(updatedGameTypes)) { await fetchData(); return; }
           setEditGame(null);
           await fetchData();
           broadcastChange('waitlist');
@@ -1861,7 +1907,9 @@ export default function WaitlistDesk() {
               requestAnimationFrame(() => document.getElementById(`wl-entry-${entry.id}`)?.scrollIntoView({ block: 'center' }));
             }}
             onClose={() => setShowAddWalkIn(false)}
-            activeTables={activeTables}
+            boardGames={Object.keys(waitlistByGame)}
+            excludedGameKeys={cashProjection.excludedGameKeys}
+            submittingRef={addPlayerBusyRef}
             venueGameTypes={venueGameTypes}
             custom={custom}
             defaultGame={addGameType}
