@@ -1368,6 +1368,8 @@ for (const size of [{width:1920,height:1080},{width:1280,height:720}]) {
 }
 
 
+test.describe('low-DPR premium waiting list QR', () => {
+test.use({ deviceScaleFactor: 1 });
 for (const palette of ['saved-black','standard-navy']) {
 test('three cash queues fill the chrome board with centered headers and one QR footer band '+palette,async ({page,context,baseURL})=>{
   await page.setViewportSize({width:960,height:540});
@@ -1401,15 +1403,30 @@ test('three cash queues fill the chrome board with centered headers and one QR f
   expect(powered.x+powered.width).toBeLessThanOrEqual(join.x);
   expect(join.x-powered.x-powered.width).toBeLessThan(24);
   const qr=page.getByRole('link',{name:'Scan To Join',exact:true}).locator('svg');
-  expect((await bounds(qr)).width, 'Low-DPR TV QR retains at least two pixels per module').toBeGreaterThanOrEqual(80);
+  await expect(qr).toHaveAttribute('data-qr-grid-ready', 'true');
+  await test.info().attach('waitlist-qr-geometry', { contentType: 'application/json', body: Buffer.from(JSON.stringify(await qr.evaluate(el => ({
+    viewBox: el.getAttribute('viewBox'), bounds: el.getBoundingClientRect().toJSON(),
+    clientWidth: el.clientWidth, clientHeight: el.clientHeight, dpr: devicePixelRatio,
+    quietZone: el.querySelector('rect')?.outerHTML,
+  })))) });
+  await expect.poll(() => qr.evaluate(el => el.getBoundingClientRect().width * devicePixelRatio / el.viewBox.baseVal.width), {
+    message: 'Low-DPR TV QR retains at least two real physical pixels per module',
+  }).toBeGreaterThanOrEqual(1.999);
   await expect(qr.locator('path')).toHaveAttribute('d',/M/);
   const codes=await readBarcodes(await qr.screenshot(),{formats:['QRCode']});
   expect(codes.map(code=>code.text)).toContain('https://smarter.poker/hub/commander/waitlist/'+venueId);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect.poll(() => qr.evaluate(el => el.getBoundingClientRect().width * devicePixelRatio / el.viewBox.baseVal.width)).toBeGreaterThanOrEqual(1.999);
+  expect((await readBarcodes(await qr.screenshot(), { formats: ['QRCode'] })).map(code => code.text)).toContain('https://smarter.poker/hub/commander/waitlist/'+venueId);
+  await page.setViewportSize({ width: 960, height: 540 });
+  await expect.poll(() => qr.evaluate(el => el.getBoundingClientRect().width * devicePixelRatio / el.viewBox.baseVal.width)).toBeGreaterThanOrEqual(1.999);
+  expect((await readBarcodes(await qr.screenshot(), { formats: ['QRCode'] })).map(code => code.text)).toContain('https://smarter.poker/hub/commander/waitlist/'+venueId);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await page.screenshot({path:(process.env.CLOCK_MATERIAL_SHOTS || 'test-results')+'/waitlist-material-'+palette+'-960.png'});
 });
 
 }
+});
 
 for (const rotation of [0, 90]) {
   test(`Fire TV ten-name queues refit wrapped headers after a page change at rotation ${rotation}`, async ({ page, context, baseURL }) => {
@@ -1429,7 +1446,8 @@ for (const rotation of [0, 90]) {
       await page.getByRole('button', { name: 'Next Page', exact: true }).click();
     }
     await expect(wrapped).toBeVisible();
-    await expect(wrapped.locator('li')).toHaveCount(10);
+    await expect.poll(() => wrapped.locator('li').count()).toBeGreaterThan(0);
+    expect(await wrapped.locator('li').count()).toBeLessThanOrEqual(10);
     await expect.poll(() => wrapped.evaluate(card => {
       const list = card.querySelector('ol')!;
       let headerHeight = 0;
@@ -1449,6 +1467,35 @@ for (const rotation of [0, 90]) {
     expect(last.y).toBeGreaterThanOrEqual(cardBox.y - 1);
     expect(last.x + last.width).toBeLessThanOrEqual(cardBox.x + cardBox.width + 1);
     expect(last.y + last.height).toBeLessThanOrEqual(cardBox.y + cardBox.height + 1);
+    expect(await wrapped.locator('li div > span').first().evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(18);
+    const seen = new Set<string>();
+    for (let index = 0; index < 12 && seen.size < 10; index++) {
+      if (await wrapped.count()) {
+        for (const text of await wrapped.locator('li').allTextContents()) {
+          const name = text.match(/Guest\d+ S\./)?.[0];
+          if (name) seen.add(name);
+        }
+      }
+      if (seen.size < 10) await page.getByRole('button', { name: 'Next Page', exact: true }).click();
+    }
+    expect([...seen].sort()).toEqual(Array.from({ length: 10 }, (_, index) => `Guest${index + 1} S.`).sort());
+    const lastRange = await wrapped.locator('li').allTextContents();
+    for (const direction of ['prev', 'next']) {
+      await page.evaluate(direction => window.dispatchEvent(new CustomEvent('commander-tv-remote-nav', { detail: { direction } })), direction);
+    }
+    await expect(wrapped.locator('li')).toHaveText(lastRange);
+    const removedLabel = labels[4];
+    labels.splice(4, 1);
+    for (let index = entries.length - 1; index >= 0; index--) {
+      if (entries[index].game_type + ' ' + entries[index].stakes === removedLabel) entries.splice(index, 1);
+    }
+    await page.evaluate(() => {
+      const channel = new BroadcastChannel('commander-sync');
+      for (const entity of ['settings', 'waitlist']) channel.postMessage({ type: 'data-changed', entity, ts: Date.now(), tabId: 'other-tab' });
+      channel.close();
+    });
+    await expect(wrapped).toHaveCount(0);
+    await expect.poll(() => page.getByRole('region', { name: 'Game Queues' }).getByRole('article').count()).toBeGreaterThan(0);
     expect(state.errors).toEqual([]);
   });
 }

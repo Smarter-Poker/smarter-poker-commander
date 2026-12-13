@@ -89,6 +89,18 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
   return { device, state, writes, observedEvents };
 }
 
+test('premium clock keeps translated labels after the material and bilingual integration', async ({ page, context, baseURL }) => {
+  await screens(context, baseURL);
+  await page.setViewportSize({ width: 960, height: 540 });
+  await page.goto('/commander/tournaments/' + a + '/clock-display?venue_id=990001&bilingual=es');
+  await expect(page.getByRole('heading', { name: 'Ciegas Actuales', exact: true })).toBeVisible();
+  await expect(page.getByText('Entradas Totales', { exact: true })).toBeVisible();
+  await expect(page.getByText('Jugadores Restantes', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Lideres En Fichas · Top 10' })).toBeVisible();
+  await expect(page.getByRole('timer')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test('a selected event and saved preset render the level and scheduled break without clock writes', async ({ page, context, baseURL }) => {
   const { writes } = await screens(context, baseURL);
   await page.goto('/commander/clock-setup');
