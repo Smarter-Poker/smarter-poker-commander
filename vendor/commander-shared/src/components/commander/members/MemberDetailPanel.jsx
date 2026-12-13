@@ -505,6 +505,19 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
 
     const addr = activeMember.address || {};
     const fullAddress = [addr.street, addr.city, addr.state, addr.zip].filter(Boolean).join(', ');
+    const avatarUrl = activeMember.effective_photo_url
+        || activeMember.linked_profile?.avatar_url
+        || activeMember.photo_url
+        || null;
+    const idTypeLabel = (activeMember.id_type || 'ID').replace(/_/g, ' ');
+    const idSummary = activeMember.id_number
+        ? `${idTypeLabel} - ${activeMember.id_number}${activeMember.id_state ? ` (${activeMember.id_state})` : ''}`
+        : (activeMember.id_state
+            || activeMember.id_expiry
+            || activeMember.id_front_storage_path
+            || activeMember.id_back_storage_path)
+            ? `${idTypeLabel}${activeMember.id_state ? ` (${activeMember.id_state})` : ''} - ID Number Not Recorded`
+            : 'No ID On File';
 
     const inputClass = "w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none";
     const selectClass = inputClass;
@@ -526,7 +539,7 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
                     {/* Profile Header */}
                     <div className="text-center">
                         <div className="w-20 h-20 bg-[#132A42] rounded-full flex items-center justify-center mx-auto mb-3 overflow-hidden">
-                            {activeMember.photo_url ? <img src={activeMember.photo_url} alt="" className="w-20 h-20 rounded-full object-cover" /> : <User className="w-10 h-10 text-[#BDD0E2]" />}
+                            {avatarUrl ? <img src={avatarUrl} alt="" className="w-20 h-20 rounded-full object-cover" /> : <User className="w-10 h-10 text-[#BDD0E2]" />}
                         </div>
                         <h3 className="text-xl font-bold text-[#F2F7FF]">{activeMember.first_name} {activeMember.last_name}</h3>
                         <p className="text-sm font-mono text-[#F2F7FF]">{activeMember.member_number}</p>
@@ -684,7 +697,7 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
                             <div className="bg-[#040D18] rounded-xl p-4 space-y-2.5 text-sm">
                                 <h4 className="text-xs font-bold text-[#9FB3C8] uppercase tracking-wider mb-2">Personal Details</h4>
                                 <div className="flex items-center gap-3 text-[#BDD0E2]"><Calendar className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">{formatDateOfBirth(activeMember.date_of_birth)}</span></div>
-                                <div className="flex items-center gap-3 text-[#BDD0E2]"><CreditCard className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">{activeMember.id_number ? `${(activeMember.id_type || 'ID').replace('_', ' ')} - ${activeMember.id_number}${activeMember.id_state ? ` (${activeMember.id_state})` : ''}` : 'No ID On File'}</span></div>
+                                <div className="flex items-center gap-3 text-[#BDD0E2]"><CreditCard className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">{idSummary}</span></div>
                                 {activeMember.notes && <div className="flex items-start gap-3 text-[#BDD0E2]"><FileText className="w-4 h-4 flex-shrink-0 mt-0.5" /><span className="text-[#F2F7FF]">{activeMember.notes}</span></div>}
                                 <div className="flex items-center gap-3 text-[#BDD0E2]"><Clock className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">Joined {activeMember.created_at ? new Date(activeMember.created_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '--'}</span></div>
                             </div>
