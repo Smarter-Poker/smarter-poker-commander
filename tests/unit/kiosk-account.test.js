@@ -70,9 +70,9 @@ describe('card-scoped kiosk account', () => {
 describe('venue-specific kiosk membership activation', () => {
   it('clubs and unknown types require payment, casinos/home games/charities do not', () => {
     for (const type of ['poker_club','texas','club',null]) expect(kioskMembershipNeedsPayment(type)).toBe(true);
-    for (const type of ['casino','home_game','charity']) expect(kioskMembershipNeedsPayment(type)).toBe(false);
+    for (const type of ['casino','home_group','home_game','charity']) expect(kioskMembershipNeedsPayment(type)).toBe(false);
   });
-  it.each(['poker_club','casino','home_game','charity'])('persists the server-owned activation rule for %s', async type => {
+  it.each(['poker_club','casino','home_group','home_game','charity'])('persists the server-owned activation rule for %s', async type => {
     harness.db.tables.poker_venues[0].venue_type = type;
     const response = await call(signup, { method: 'POST', headers: await staffHeader(STAFF), body: { venue_id: 12, first_name: 'New', last_name: 'Player', phone: '7735550199', consent: true, membership_active: true, venue_type: 'casino' } });
     expect(response.statusCode).toBe(201);
