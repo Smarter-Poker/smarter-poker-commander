@@ -22,6 +22,7 @@ import { getMemberCardQrPayload } from '../../../lib/commander/memberCardQr';
 import { classifyHardwareScan } from '../../../lib/commander/hardwareWedge';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
+import { formatSeatAssignmentSlip, autoPrintReceipt } from '../../../lib/commander/receiptTemplates';
 import {
   evaluateMemberScanAlerts,
   playScanTone,
@@ -76,6 +77,10 @@ export default function CashierSeatAndTournamentModal({
   const [tournaments, setTournaments] = useState([]);
   const [playerEntryByTournament, setPlayerEntryByTournament] = useState({});
   const [payMethod, setPayMethod] = useState('cash');
+  const [autoPrintSeatTicket, setAutoPrintSeatTicket] = useState(false);
+  const [venueDisplayName, setVenueDisplayName] = useState('');
+  const [lastSeatTicket, setLastSeatTicket] = useState(null);
+  const [printingSeatTicket, setPrintingSeatTicket] = useState(false);
 
   // Title 31 cumulative player status for the scanned member
   const [title31Row, setTitle31Row] = useState(null);
@@ -128,6 +133,56 @@ export default function CashierSeatAndTournamentModal({
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    setLastSeatTicket(null);
+  }, [mode, selectedPlayer?.id]);
+
+  // Read venue tablet_ops.auto_print_seat_ticket preference (non-blocking)
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const controller = new AbortController();
+    commanderFetch('/api/commander/settings', { signal: controller.signal })
+      .then((res) => (res.ok ? readJson(res) : null))
+      .then((json) => {
+        if (controller.signal.aborted || !json?.success) return;
+        const payload = apiData(json);
+        setAutoPrintSeatTicket(payload?.desk_customization?.tablet_ops?.auto_print_seat_ticket === true);
+        const vName = payload?.venue_profile?.name || payload?.venue_name || '';
+        if (vName) setVenueDisplayName(vName);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [venueId]);
+
+  const handlePrintSeatTicket = useCallback(async (ticketPayload, { silent = false } = {}) => {
+    if (!ticketPayload) return false;
+    setPrintingSeatTicket(true);
+    try {
+      const slip = formatSeatAssignmentSlip(ticketPayload);
+      const printRes = await autoPrintReceipt(slip);
+      if (printRes?.printed) {
+        if (!silent) {
+          onNotify?.({
+            type: 'success',
+            text: `Seat Ticket Printed For Table ${ticketPayload.tableNumber}, Seat ${ticketPayload.seatNumber}`,
+          });
+        }
+        return true;
+      }
+      if (!silent) {
+        setErrorMsg('Could Not Print Seat Ticket. Check Printer Connection.');
+      }
+      return false;
+    } catch {
+      if (!silent) {
+        setErrorMsg('Could Not Print Seat Ticket. Check Printer Connection.');
+      }
+      return false;
+    } finally {
+      setPrintingSeatTicket(false);
+    }
+  }, [onNotify]);
 
   // Fetch authoritative Title 31 cumulative totals for the selected member
   useEffect(() => {
@@ -355,6 +410,7 @@ export default function CashierSeatAndTournamentModal({
     setSubmitting(true);
     setErrorMsg('');
     setSuccessMsg('');
+    setLastSeatTicket(null);
     try {
       const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournament.id)}/register`, {
         method: 'POST',
@@ -378,8 +434,9 @@ export default function CashierSeatAndTournamentModal({
       const tName = tournament.name || 'Tournament';
       const assignedTable = d?.seat_assignment?.table_number ?? d?.entry?.table_number ?? d?.table_number;
       const assignedSeat = d?.seat_assignment?.seat_number ?? d?.entry?.seat_number ?? d?.seat_number;
+      const hasAssignedSeat = Boolean(assignedTable && assignedSeat);
       const verb = reentryOf ? 'Re-Entered' : 'Registered';
-      const text = assignedTable && assignedSeat
+      const text = hasAssignedSeat
         ? `${verb} For ${tName} - Table ${assignedTable}, Seat ${assignedSeat} (Sent To Table Tablet For Dealer Verification)`
         : d?.is_alternate
           ? `${verb} ${playerDisplayName} For ${tName} (Added To Alternates List)`
@@ -392,13 +449,39 @@ export default function CashierSeatAndTournamentModal({
         memberId: selectedPlayer.id || null,
         metadata: { tournament_id: tournament.id, payment_method: payMethod },
       });
-      await maybePrintSeatReceipt(tournament, d, reentryOf ? 'Tournament Re-Entry' : 'Tournament Registration');
       setSuccessMsg(text);
       onNotify?.({ type: 'success', text });
       broadcastChange('tournaments');
       broadcastChange('tables');
       broadcastChange('members');
-      setTimeout(() => onClose?.(), 1000);
+      if (hasAssignedSeat) {
+        const ticketPayload = {
+          venueName: venueDisplayName || d?.venue_name || selectedPlayer?.venue_name || 'Poker Room',
+          tournamentName: tName,
+          playerName: d?.entry?.player_name || playerDisplayName,
+          tableNumber: assignedTable,
+          seatNumber: assignedSeat,
+          startingChips: d?.entry?.current_chips ?? tournament.starting_chips ?? null,
+          buyinAmount: (Number(tournament.buyin_amount) || 0) + (Number(tournament.buyin_fee) || 0),
+          qrCode: qrPayload || d?.entry?.id || '',
+          registeredAt: d?.entry?.registered_at || new Date().toISOString(),
+        };
+        setLastSeatTicket(ticketPayload);
+        const shouldAutoPrint = Boolean(
+          autoPrintSeatTicket
+          || d?.auto_print_seat_ticket === true
+          || d?.tablet_ops?.auto_print_seat_ticket === true
+          || d?.desk_customization?.tablet_ops?.auto_print_seat_ticket === true
+        );
+        if (shouldAutoPrint) {
+          handlePrintSeatTicket(ticketPayload, { silent: true }).catch(() => {});
+        } else {
+          await maybePrintSeatReceipt(tournament, d, reentryOf ? 'Tournament Re-Entry' : 'Tournament Registration');
+        }
+      } else {
+        await maybePrintSeatReceipt(tournament, d, reentryOf ? 'Tournament Re-Entry' : 'Tournament Registration');
+        setTimeout(() => onClose?.(), 1000);
+      }
     } catch {
       playScanTone('error');
       setErrorMsg('Network Error Registering Player');
@@ -635,9 +718,36 @@ export default function CashierSeatAndTournamentModal({
       )}
 
       {successMsg && (
-        <div role="status" className="mb-3 p-3 rounded-xl bg-[#1054AE]/25 border border-[#1054AE] text-xs font-semibold text-[#F2F7FF] flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{successMsg}</span>
+        <div role="status" className="mb-3 p-3 rounded-xl bg-[#1054AE]/25 border border-[#1054AE] text-xs font-semibold text-[#F2F7FF] space-y-2">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{successMsg}</span>
+          </div>
+          {lastSeatTicket && (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                disabled={printingSeatTicket}
+                onClick={() => handlePrintSeatTicket(lastSeatTicket)}
+                data-testid="cashier-print-seat-ticket-btn"
+                className="inline-flex items-center gap-1.5 text-xs"
+              >
+                {printingSeatTicket
+                  ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  : <Printer className="w-3.5 h-3.5" aria-hidden="true" />}
+                {printingSeatTicket ? 'Printing Ticket...' : 'Print Seat Ticket'}
+              </SatinButton>
+              <SatinButton
+                variant="ghost"
+                size="sm"
+                onClick={() => onClose?.()}
+                className="text-xs"
+              >
+                Done
+              </SatinButton>
+            </div>
+          )}
         </div>
       )}
 

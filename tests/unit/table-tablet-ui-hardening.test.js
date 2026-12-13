@@ -313,11 +313,13 @@ describe('4. Shared Tablet Components — TabletActionModals, TabletFloorToolsBa
 describe('5. pages/commander/tablet/[tableNumber].js — Verification UX, Lazy QR Modal & Audited Fixes', () => {
   const src = read('pages/commander/tablet/[tableNumber].js');
 
-  it('lazy-loads TabletQrSeatModal via next/dynamic({ ssr: false }) to protect First-Load JS budget', () => {
-    expect(src).toMatch(/const\s+TabletQrSeatModal\s*=\s*dynamic\([\s\S]*?tablets\/TabletQrSeatModal['"][\s\S]*?ssr:\s*false/);
-    expect(src).not.toMatch(/^import\s+TabletQrSeatModal\b/m);
-    expect(src).toContain('<TabletQrSeatModal');
-    expect(src).toContain('Scan QR');
+  it('lazy-loads unified TabletSeatScanModal via next/dynamic({ ssr: false }) without redundant TabletQrSeatModal', () => {
+    expect(src).toMatch(/const\s+TabletSeatScanModal\s*=\s*dynamic\([\s\S]*?tablets\/TabletSeatScanModal['"][\s\S]*?ssr:\s*false/);
+    expect(src).not.toMatch(/^import\s+TabletSeatScanModal\b/m);
+    expect(src).not.toContain('TabletQrSeatModal');
+    expect(src).not.toContain('Scan QR');
+    expect(src).toContain('<TabletSeatScanModal');
+    expect(src).toContain('initialCode={seatScanInitialCode}');
     expect(src).toContain('onCardScanned=');
   });
 
@@ -344,6 +346,10 @@ describe('5. pages/commander/tablet/[tableNumber].js — Verification UX, Lazy Q
       .toBeLessThan(pinBlock.indexOf('router.push(`/commander/dealer/${tableNumber}`)'));
     expect(pinBlock.indexOf("window.sessionStorage.setItem('commander_kiosk_pin_handoff', '1')"))
       .toBeLessThan(pinBlock.indexOf('router.push(`/commander/dealer/${tableNumber}`)'));
+    // Audit PIN holds session strictly in ephemeral React state and returns before touching localStorage
+    expect(pinBlock.indexOf("if (pinPurpose === 'audit')")).toBeLessThan(
+      pinBlock.indexOf("window.localStorage.setItem('commander_staff'")
+    );
 
     // Auto-clear kiosk PIN handoff session immediately on mount of /tablet/[tableNumber]
     const mountEnd = src.indexOf('const router = useRouter()');
@@ -478,6 +484,10 @@ describe('7. pages/commander/player/[tableNumber].js — PIN Handoff, Tournament
       .toBeLessThan(pinBlock.indexOf('router.push(`/commander/dealer/${tableNumber}`)'));
     expect(pinBlock.indexOf("window.sessionStorage.setItem('commander_kiosk_pin_handoff', '1')"))
       .toBeLessThan(pinBlock.indexOf('router.push(`/commander/dealer/${tableNumber}`)'));
+    // Audit PIN holds session strictly in ephemeral React state and returns before touching localStorage
+    expect(pinBlock.indexOf("if (pinPurpose === 'audit')")).toBeLessThan(
+      pinBlock.indexOf("window.localStorage.setItem('commander_staff'")
+    );
 
     const mountStart = src.indexOf('export default function PlayerTableDisplay');
     const mountEnd = src.indexOf('const router = useRouter()');
