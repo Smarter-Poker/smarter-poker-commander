@@ -1173,6 +1173,49 @@ export default function ClockDisplay() {
     return () => { if (handTimerRef.current) clearInterval(handTimerRef.current); };
   }, [handTimerActive, handTimerSeconds, playAlert, preset]);
 
+  // Room PA voice announcement for template milestones (Dinner Break, Bag & Tag, Color Up, Late Reg Closing).
+  // Kept unconditionally above all early returns to obey React's Rules of Hooks.
+  const lastSpokenCueRef = useRef(null);
+  useEffect(() => {
+    const tObj = data?.tournament;
+    if (!tObj || tObj.id !== id) return;
+    const mutedNow = Boolean(isMuted || mutedParam || previewParam || isTvSecondaryAudioMuted(deviceConfig));
+    const voiceEnabledNow = Boolean(
+      !mutedNow && (voiceOverride !== null ? voiceOverride : (voiceParam || preset?.display_options?.voice_announcements))
+    );
+    if (!voiceEnabledNow) return;
+    const structure = parseBlinds(tObj.blind_structure);
+    const lvlIdx = data?.clock?.current_level || 0;
+    const rowNow = structure[lvlIdx] || null;
+    const playLvl = data?.clock?.display_level ?? (structure.length
+      ? structure.slice(0, lvlIdx + 1).filter(l => !l.is_break).length
+      : lvlIdx + 1);
+    const cue = getMilestoneAnnouncement({
+      currentRow: rowNow,
+      nextRow: structure[lvlIdx + 1] || null,
+      secondsRemaining: seconds ?? data?.clock?.clock_state?.remaining_seconds ?? 0,
+      currentPlayLevel: playLvl,
+      lateRegLevels: Number(tObj.late_registration_levels) || 0,
+      flightLabel: tObj.flight_label || tObj.settings?.flight_label || '',
+    });
+    if (!cue?.spokenText) return;
+    const cueKey = `${lvlIdx}:${cue.type}`;
+    if (lastSpokenCueRef.current === cueKey) return;
+    lastSpokenCueRef.current = cueKey;
+    const voiceFromQ = typeof router.query.voice_id === 'string' ? router.query.voice_id : null;
+    const voiceIdNow = normalizeAnnouncerVoice(
+      announcerVoiceOverride || voiceFromQ || preset?.display_options?.announcer_voice || localAnnouncerVoice
+    );
+    announceCustom(cue.spokenText, {
+      voiceEnabled: true,
+      muted: mutedNow,
+      voiceId: voiceIdNow,
+    });
+  }, [
+    data, id, seconds, isMuted, mutedParam, previewParam, deviceConfig,
+    voiceOverride, voiceParam, preset, announcerVoiceOverride, router.query.voice_id, localAnnouncerVoice,
+  ]);
+
   // Clock action handler - returns true on success/409, false on failure
   const clockAction = async (action, skipSecondsOverride = false, extraBody = {}) => {
     if (!id || actionLoading || previewParam || isPublicMode || router.query.device_id || loadError || data?.tournament?.id !== id) return false;
@@ -1479,26 +1522,6 @@ export default function ClockDisplay() {
   }, 0);
   const currentIsDinnerBreak = Boolean(currentRow?.is_dinner_break) || /dinner/i.test(String(currentRow?.label || ''));
   const currentIsDayBreak = Boolean(currentRow?.is_day_break) || /bag\s*&\s*tag|end\s+of\s+day/i.test(String(currentRow?.label || ''));
-  const milestoneCue = getMilestoneAnnouncement({
-    currentRow,
-    nextRow: blindStructure[currentLevelIdx + 1] || null,
-    secondsRemaining: displaySeconds,
-    currentPlayLevel: currentLevel,
-    lateRegLevels: Number(t.late_registration_levels) || 0,
-    flightLabel: flightLabel || '',
-  });
-  const lastSpokenCueRef = useRef(null);
-  useEffect(() => {
-    if (!effectiveVoiceOn || !milestoneCue?.spokenText) return;
-    const cueKey = `${currentLevelIdx}:${milestoneCue.type}`;
-    if (lastSpokenCueRef.current === cueKey) return;
-    lastSpokenCueRef.current = cueKey;
-    announceCustom(milestoneCue.spokenText, {
-      voiceEnabled: effectiveVoiceOn,
-      muted: effectiveMuted,
-      voiceId: effectiveAnnouncerVoice,
-    });
-  }, [effectiveVoiceOn, effectiveMuted, effectiveAnnouncerVoice, currentLevelIdx, milestoneCue?.type, milestoneCue?.spokenText]);
 
   const breakBannerStatus = currentIsDayBreak
     ? `END OF DAY${flightLabel ? ` (${flightLabel.toUpperCase()})` : ''} - BAG & TAG`
