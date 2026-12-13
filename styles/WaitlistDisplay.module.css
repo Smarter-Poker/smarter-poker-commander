@@ -40,8 +40,8 @@
 .error { padding: 8px 16px; flex-wrap: wrap; color: white; background: #692a30; }
 .grid { display: grid; flex: 1 1 0%; min-height: 0; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: 0; padding: 2px 0; }
 .card { container-type: inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; position: relative; isolation: isolate; border: 2px solid #b9c8d8; border-radius: 0; background: var(--reference-row-even, var(--card-bg)); box-shadow: inset 0 1px 1px #ffffffa0, inset 0 -1px 2px #000c, 0 2px 3px #000c; }
-.cardHeader { min-height: calc(var(--tv-stage-w, 100vw) * .054); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 9px 8px 3px; text-align: center; border-radius: 0; background: var(--reference-heading, linear-gradient(180deg, #00000008, #00000018 35%, #00000088)), var(--header-color); box-shadow: inset 0 1px 1px #ffffffa0, 0 2px 4px #000b; color: white; overflow-wrap: anywhere; flex-shrink: 0; }
-.cardHeader h2 { font-family: inherit !important; margin: 0; font-weight: 850; font-size: calc(clamp(22px, calc(var(--tv-stage-w, 100vw) * 0.031), 56px) * var(--type-scale)); line-height: 1.05; color: inherit; }
+.cardHeader { --game-heading-size: calc(clamp(22px, calc(var(--tv-stage-w, 100vw) * 0.031), 56px) * var(--type-scale)); min-height: calc(var(--tv-stage-w, 100vw) * .054); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 9px 8px 3px; text-align: center; border-radius: 0; background: var(--reference-heading, linear-gradient(180deg, #00000008, #00000018 35%, #00000088)), var(--header-color); box-shadow: inset 0 1px 1px #ffffffa0, 0 2px 4px #000b; color: white; overflow-wrap: anywhere; flex-shrink: 0; }
+.cardHeader h2 { font-family: inherit !important; margin: 0; font-weight: 850; font-size: var(--game-heading-size); min-height: calc(var(--game-heading-size) * 1.05); display: grid; align-items: center; line-height: 1.05; color: inherit; }
 .cardHeader > span { font-size: clamp(17px, calc(var(--tv-stage-w, 100vw) * 0.017), 32px); line-height: 1.05; font-weight: 700; white-space: nowrap; font-family: 'CommanderTvTabular', 'Inter', -apple-system, 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; }
 .tableLine { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: center; gap: 3px 8px; padding: 4px 8px; line-height: 1.2; font-size: clamp(18px, calc(var(--tv-stage-w, 100vw) * 0.016), 30px); font-weight: 650; border-bottom: 1px solid var(--edge); font-family: 'CommanderTvTabular', 'Inter', -apple-system, 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; }
 .tableLine > :nth-child(2) { color: var(--ink); }
@@ -123,12 +123,29 @@
   --accent: #1054ae !important;
 }
 
+/* Shared rails preserve the queue geometry as games open and close. */
+.card { border-inline-width: 0 1px; }
+.card:first-child { border-inline-start-width: 1px; }
+.card:not(:last-child)::after {
+  content: ''; position: absolute; z-index: 1; inset: 0 0 0 auto;
+  width: 2px; pointer-events: none;
+  background: linear-gradient(90deg, #5d7082, #ebf2f9 50%, #8295a9);
+}
+.vacantColumn { background: var(--reference-row-even, var(--card-bg)); }
+
 /* The saved standard palette selects the photographed reference materials.
    Custom room colors retain their own base colors and relative shading. */
 .board[data-reference-palette="standard"] {
   --reference-band: linear-gradient(180deg, #06192f, #001126 55%, #020b16);
-  --reference-heading: linear-gradient(180deg, #0042b8, #0039a9 18%, #002b84 55%, #002065);
+  --reference-heading: linear-gradient(180deg, #0644a8, #00378f 12%, #052e7b 54%, #061d4f);
   --reference-row-even: #011327;
   --reference-row-odd: #051d3d;
-  --reference-first-row: #0b3484;
+  --reference-first-row: #103575;
+}
+.board[data-reference-palette="standard"] .header {
+  box-shadow: inset 0 1px 2px #e1efff80, inset 0 -1px 0 #a7bbd4, 0 2px 4px #000a;
+}
+.board[data-reference-palette="standard"] .cardHeader {
+  border-bottom: 1px solid #6596d3;
+  box-shadow: inset 0 1px 1px #e0efffcc, inset 0 -2px 4px #0006;
 }

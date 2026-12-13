@@ -1576,7 +1576,7 @@ test('ten waiting names use the approved readable type and keep hold and call me
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 for (const palette of ['saved-black','standard-navy']) {
-test('three cash queues fill the chrome board with centered headers and one QR footer band '+palette,async ({page,context,baseURL})=>{
+test('three cash queues retain four equal tracks and one QR footer band '+palette,async ({page,context,baseURL})=>{
   await page.setViewportSize({width:960,height:540});
   const labels=['NLH 1/2','NLH 2/5','PLO 1/2'];
   const names=[['Sophia Z.','Ethan B.','Isabella F.'],['Liam O.'],['Ava S.','Noah P.']];
@@ -1595,9 +1595,15 @@ test('three cash queues fill the chrome board with centered headers and one QR f
   await expect(page.getByLabel('Room Announcement')).toContainText('Live Waitlist - Test Message');
   for(let g=0;g<3;g++)await expect(cards.nth(g).locator('li')).toHaveCount(names[g].length);
   await page.keyboard.press('Enter');
-  const area=await bounds(grid),first=await bounds(cards.first()),last=await bounds(cards.last());
-  expect(last.x+last.width).toBeGreaterThan(area.x+area.width-8);
-  expect(first.width/area.width).toBeGreaterThan(.31);
+  const vacant = grid.locator(':scope > [aria-hidden="true"]');
+  await expect(vacant).toHaveCount(1);
+  await expect(vacant).toBeEmpty();
+  const area = await bounds(grid), first = await bounds(cards.first()), last = await bounds(cards.last());
+  const remaining = await bounds(vacant);
+  expect(first.width / area.width).toBeCloseTo(.25, 2);
+  expect(Math.abs(remaining.width - first.width)).toBeLessThan(2);
+  expect(Math.abs(remaining.x - (last.x + last.width))).toBeLessThan(2);
+  expect(Math.abs(remaining.x + remaining.width - (area.x + area.width))).toBeLessThan(2);
   const heading=await bounds(cards.first().getByRole('heading'));
   const count=await bounds(cards.first().getByText('3 Waiting',{exact:true}));
   expect(count.y).toBeGreaterThanOrEqual(heading.y+heading.height-1);
@@ -1858,6 +1864,8 @@ test.describe('approved waiting-list reference geometry', () => {
     const cards=page.getByRole('region',{name:'Game Queues'}).getByRole('article');
     await expect(cards).toHaveCount(4);
     for(let index=0;index<4;index++) await expect(cards.nth(index).locator('li')).toHaveCount(10);
+    const firstRowTops = await cards.evaluateAll(queues => queues.map(queue => queue.querySelector('li')!.getBoundingClientRect().top));
+    expect(Math.max(...firstRowTops) - Math.min(...firstRowTops)).toBeLessThan(1);
     await expect(page.getByText('Welcome To Club JAQK',{exact:true})).toHaveCount(0);
     await expect(page.locator('[data-qr-grid-ready]')).toHaveAttribute('data-qr-grid-ready','true');
     const geometry=await cards.first().evaluate(card=>({
