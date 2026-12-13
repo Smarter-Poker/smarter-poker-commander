@@ -917,8 +917,11 @@ export default function TDClock() {
   const clockState = clock.clock_state || {};
   const isNotStarted = clockState.status === 'not_started' ||
     (['scheduled', 'registration', 'registering'].includes(tournament.status) && !clockState.levelStartedAt);
-  const isRunning = !isNotStarted && clockState.status === 'running';
-  const isPaused = !isNotStarted && clockState.status === 'paused';
+  const isRunning = !isNotStarted && (
+    clockState.status === 'running' ||
+    (['running', 'final_table', 'hand_for_hand'].includes(tournament.status) && clockState.status !== 'paused')
+  );
+  const isPaused = !isNotStarted && (clockState.status === 'paused' || tournament.status === 'paused');
 
   // Break state has two sources and the screen showed neither: the manual
   // toggle (settings.clock_state.on_break, surfaced as alerts.on_break) and a
@@ -1151,6 +1154,34 @@ export default function TDClock() {
               </div>
             )}
 
+            {/* PAUSED state banner when paused outside a break */}
+            {isPaused && !onBreak && (
+              <div className="w-full max-w-lg mb-5 p-4 rounded-2xl bg-[#DC2626]/15 border-2 border-[#EF4444]/50">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-11 h-11 rounded-full bg-[#DC2626]/25 flex items-center justify-center flex-shrink-0">
+                      <Pause className="w-6 h-6 text-[#F2F7FF]" />
+                    </div>
+                    <div className="min-w-0">
+                      <h2 className="text-base font-bold text-[#F2F7FF] uppercase tracking-wider">Clock Paused</h2>
+                      <p className="text-xs text-[#BDD0E2]">
+                        Countdown Frozen At {formatClock(breakSecondsLeft)}.
+                      </p>
+                    </div>
+                  </div>
+                  <SatinButton variant="primary"
+                    onClick={() => clockAction('resume')}
+                    disabled={!!actionLoading}
+                    className="h-11 px-4 rounded-xl text-white text-sm font-bold flex items-center justify-center gap-2 flex-shrink-0 disabled:opacity-50"
+                  >
+                    {actionLoading === 'resume'
+                      ? <><Loader2 className="w-4 h-4 animate-spin" /> Resuming...</>
+                      : <><Play className="w-4 h-4" /> Resume Clock</>}
+                  </SatinButton>
+                </div>
+              </div>
+            )}
+
             {/* Controls */}
             <div className="flex items-center gap-3 mb-3">
               <SatinButton variant="secondary" onClick={() => clockAction('prev_level')} disabled={!!actionLoading || isNotStarted}
@@ -1166,18 +1197,22 @@ export default function TDClock() {
               </SatinButton>
 
               {isRunning ? (
-                <SatinButton variant="primary" onClick={() => clockAction('pause')} disabled={!!actionLoading}
+                <SatinButton variant="danger" onClick={() => clockAction('pause')} disabled={!!actionLoading}
                   aria-label="Pause Clock"
-                  className="w-24 h-24 rounded-3xl flex items-center justify-center active:opacity-90 disabled:opacity-50 shadow-lg shadow-[#1054AE]/20">
-                  {actionLoading === 'pause' ? <Loader2 className="w-10 h-10 text-[#0A1829] animate-spin" /> : <Pause className="w-10 h-10 text-[#0A1829]" />}
+                  className="w-24 h-24 rounded-3xl flex flex-col items-center justify-center gap-1 text-white active:opacity-90 disabled:opacity-50 shadow-lg shadow-[#DC2626]/20">
+                  {actionLoading === 'pause' ? <Loader2 className="w-9 h-9 text-white animate-spin" /> : <Pause className="w-9 h-9 text-white" />}
+                  <span className="text-xs font-bold uppercase tracking-wider text-white">Pause</span>
                 </SatinButton>
               ) : (
                 <SatinButton variant="primary" onClick={() => clockAction(isNotStarted ? 'start' : isPaused ? 'resume' : 'start')} disabled={!!actionLoading}
                   aria-label={isNotStarted ? 'Start Tournament' : 'Resume Clock'}
-                  className="w-24 h-24 rounded-3xl flex items-center justify-center active:opacity-90 disabled:opacity-50 shadow-lg shadow-[#1054AE]/20">
+                  className="w-24 h-24 rounded-3xl flex flex-col items-center justify-center gap-1 text-white active:opacity-90 disabled:opacity-50 shadow-lg shadow-[#1054AE]/20">
                   {actionLoading === 'start' || actionLoading === 'resume'
-                    ? <Loader2 className="w-10 h-10 text-white animate-spin" />
-                    : <Play className="w-10 h-10 text-white ml-1" />}
+                    ? <Loader2 className="w-9 h-9 text-white animate-spin" />
+                    : <Play className="w-9 h-9 text-white ml-0.5" />}
+                  <span className="text-xs font-bold uppercase tracking-wider text-white">
+                    {isNotStarted ? 'Start' : 'Resume'}
+                  </span>
                 </SatinButton>
               )}
 

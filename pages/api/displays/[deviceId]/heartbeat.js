@@ -18,6 +18,7 @@ import { isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { DISPLAY_SCREENS } from '../../../../src/lib/commander/displayRegistration';
 import { sanitizeTvTelemetry } from '../../../../src/lib/commander/displayPrefs';
+import { sanitizeSlideImpressions, mergeSlideImpressions } from '../../../../src/lib/commander/tvSlides';
 import { isInternalPairingRow } from '../../../../src/lib/commander/tvPairing';
 
 let _supabase = null;
@@ -171,6 +172,7 @@ export default async function handler(req, res) {
         wifi_rssi: body.wifi_rssi,
         native_app_version: body.native_app_version,
       }, now);
+      const impressionDelta = sanitizeSlideImpressions(body.slide_impressions);
 
       const { data: rpcData, error } = await getSupabase().rpc('fn_commander_display_heartbeat_telemetry', {
         p_venue_id: Number(venueId),
@@ -206,6 +208,27 @@ export default async function handler(req, res) {
             : (Number.isFinite(Number(baseCfg.force_reload_nonce)) && Number(baseCfg.force_reload_nonce) > 0
                 ? new Date(Number(baseCfg.force_reload_nonce)).toISOString()
                 : null));
+      const reloadDelayMs = Number.isFinite(Number(baseCfg.reload_delay_ms))
+        ? Math.max(0, Math.min(120000, Math.round(Number(baseCfg.reload_delay_ms))))
+        : 0;
+
+      // Phase C Proof-of-Play sponsor slide impressions merge (only when a TV flushes slide counts).
+      if (impressionDelta) {
+        const nextCfg = {
+          ...baseCfg,
+          slide_impressions: mergeSlideImpressions(baseCfg.slide_impressions, impressionDelta),
+        };
+        if (JSON.stringify(nextCfg).length <= 6000) {
+          const { error: impErr } = await getSupabase()
+            .from('commander_table_displays')
+            .update({ config: nextCfg })
+            .eq('device_id', deviceId)
+            .eq('venue_id', venueId);
+          if (impErr) {
+            console.warn('[displays/deviceId/heartbeat] slide_impressions merge warning:', impErr.message || impErr);
+          }
+        }
+      }
 
       // Minimum the screen needs - no config, no rotation settings.
       const credentialRenewal = await renewTvHeartbeatCredential(req, caller, deviceId, getSupabase());
@@ -213,7 +236,9 @@ export default async function handler(req, res) {
         success: true,
         ...(credentialRenewal ? { credential_renewal: credentialRenewal } : {}),
         timestamp: now,
+        server_now_ms: Date.now(),
         reload_requested_at: reloadRequestedAt,
+        ...(reloadDelayMs > 0 ? { reload_delay_ms: reloadDelayMs } : {}),
       });
     } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

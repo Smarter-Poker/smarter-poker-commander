@@ -13,7 +13,7 @@ import {
   Monitor, Tv, ExternalLink, Copy, CheckCircle2, Clock, Users, Trophy,
   Megaphone, Loader2, Timer, Wifi, WifiOff, Plus, Trash2, RefreshCw,
   LayoutGrid, Sparkles, Sliders, Radio, XCircle, RotateCw, ShieldAlert,
-  Volume2, VolumeX, Smartphone, Cast, Globe, Eye
+  Volume2, VolumeX, Smartphone, Cast, Globe, Eye, Play, Pause
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
@@ -34,6 +34,7 @@ import { isTvDevice, standardFor } from '../../../src/lib/commander/tvSchedule';
 import useVenueTimeZone from '../../../src/hooks/useVenueTimeZone';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { MANAGER_ROLES, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
+import { isTournamentDirector } from '../../../src/lib/commander/tournamentRoles';
 import { SatinButton, SatinChip } from '../../../src/components/commander/shared/Satin';
 import { tvVersionStatus, isTvVersionOutdated, saveDisplayPrefs, classifyTvHealth } from '../../../src/lib/commander/displayPrefs';
 import { STANDARD_TV_ZONES, deviceZoneOf, tvZoneLabel } from '../../../src/lib/commander/tvZones';
@@ -221,6 +222,7 @@ export default function DisplayManagement() {
   const timeZone = useVenueTimeZone();
   const [staff, setStaff] = useState(null);
   const [staffRole, setStaffRole] = useState(null);
+  const [clockToggleBusyId, setClockToggleBusyId] = useState(null);
   const [sendState, setSendState] = useState({});
   const sendInFlight = useRef(false);
   const [resetState, setResetState] = useState(null);
@@ -397,6 +399,40 @@ export default function DisplayManagement() {
 
   const openDisplay = (path) => {
     window.open(path, '_blank', 'noopener');
+  };
+
+  const canDirectClock = isTournamentDirector(staff);
+
+  const handleTournamentClockToggle = async (t) => {
+    if (!t?.id || clockToggleBusyId) return;
+    const isPaused = t.status === 'paused' || t.status === 'break';
+    const isNotStarted = ['scheduled', 'registration', 'registering'].includes(t.status);
+    const action = isNotStarted ? 'start' : isPaused ? 'resume' : 'pause';
+    setClockToggleBusyId(t.id);
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${t.id}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        const msg = typeof json?.error === 'string'
+          ? json.error
+          : (json?.error?.message || 'Clock Action Failed');
+        setToast({ type: 'error', text: msg });
+        return;
+      }
+      const verb = action === 'pause' ? 'Paused' : action === 'resume' ? 'Resumed' : 'Started';
+      setToast({ type: 'success', text: `${t.name || 'Tournament'} Clock ${verb}.` });
+      broadcastChange('tournaments');
+      await fetchData();
+    } catch (err) {
+      console.warn('[displays/index] Clock toggle failed:', err);
+      setToast({ type: 'error', text: 'Failed To Update Tournament Clock.' });
+    } finally {
+      setClockToggleBusyId(null);
+    }
   };
 
   const handleTakeoverBlast = async ({ kind, headline, subtext = '', amount = '', duration_seconds = 15 }) => {
@@ -660,17 +696,24 @@ export default function DisplayManagement() {
     if (!focusDeviceParam || devices.length === 0) return;
     const match = devices.find((d) => d.device_id === focusDeviceParam);
     if (!match) return;
+    setSelectedZoneFilter('');
     setHighlightedDeviceId(match.device_id);
     if (typeof document !== 'undefined') {
-      const el = document.getElementById(`tv-card-${match.device_id}`);
-      if (el && typeof el.scrollIntoView === 'function') {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
+      requestAnimationFrame(() => {
+        const el = document.getElementById(`tv-card-${match.device_id}`);
+        if (el && typeof el.scrollIntoView === 'function') {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      });
     }
   }, [focusDeviceParam, devices]);
 
   const handleSaveTvAutomation = async (patch) => {
     if (!venueId || savingAutomation) return;
+    if (staffRole && !SUPERVISOR_ROLES.includes(staffRole)) {
+      setToast({ type: 'error', text: 'Owner, Manager, Or Floor Role Required For Room-Wide TV Controls' });
+      return;
+    }
     const next = { ...tvAutomation, ...patch };
     setSavingAutomation(true);
     try {
@@ -1556,7 +1599,8 @@ export default function DisplayManagement() {
                 <div className="flex flex-wrap items-center gap-2">
                   <SatinChip
                     selected={tvAutomation.auto_dim_when_room_closed}
-                    disabled={!venueId || savingAutomation}
+                    disabled={!venueId || savingAutomation || !canOperateTakeovers}
+                    title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                     data-testid="tv-auto-dim-closed-chip"
                     onClick={() => handleSaveTvAutomation({ auto_dim_when_room_closed: !tvAutomation.auto_dim_when_room_closed })}
                     className="min-h-[38px] px-3 text-xs font-semibold"
@@ -1565,7 +1609,8 @@ export default function DisplayManagement() {
                   </SatinChip>
                   <SatinChip
                     selected={tvAutomation.auto_high_hand_takeover}
-                    disabled={!venueId || savingAutomation}
+                    disabled={!venueId || savingAutomation || !canOperateTakeovers}
+                    title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                     data-testid="tv-auto-hh-takeover-chip"
                     onClick={() => handleSaveTvAutomation({ auto_high_hand_takeover: !tvAutomation.auto_high_hand_takeover })}
                     className="min-h-[38px] px-3 text-xs font-semibold"
@@ -1577,7 +1622,8 @@ export default function DisplayManagement() {
                       aria-label="Auto High-Hand Takeover Zone"
                       data-testid="tv-auto-hh-zone-select"
                       value={tvAutomation.high_hand_takeover_zone}
-                      disabled={!venueId || savingAutomation}
+                      disabled={!venueId || savingAutomation || !canOperateTakeovers}
+                      title={!canOperateTakeovers ? 'Owners, Managers, And Floor Supervisors Only' : undefined}
                       onChange={(e) => handleSaveTvAutomation({ high_hand_takeover_zone: e.target.value })}
                       className="px-2.5 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-white min-h-[38px]"
                     >
@@ -1717,6 +1763,7 @@ export default function DisplayManagement() {
               onFocusDevice={focusDeviceCard}
               onReloadCanary={() => handleRemoteReloadAll({ canaryOnly: true })}
               onStaggeredReload={() => handleRemoteReloadAll({ staggerSeconds: 3 })}
+              canOperateReloads={canOperateTakeovers}
               busy={Boolean(takeoverBusy) || Boolean(updatingDeviceId)}
             />
           )}
@@ -2269,22 +2316,63 @@ export default function DisplayManagement() {
             <div className="py-8 text-center"><Loader2 className="w-6 h-6 text-[#F2F7FF] animate-spin mx-auto" /></div>
           ) : activeTournaments.length > 0 ? (
             <div className="space-y-2">
-              {activeTournaments.map(t => (
-                <DisplayCard
-                  key={t.id}
-                  icon={Clock}
-                  title={t.name}
-                  description={`${t.status === 'running' ? 'Running' : t.status === 'paused' ? 'Paused' : t.status} - Level ${(t.current_level || 0) + 1}`}
-                  url={`${getBaseUrl()}/commander/tournaments/${t.id}/clock-display`}
-                  path={`/commander/tournaments/${t.id}/clock-display`}
-                  venueId={venueId}
-              {...sendProps(`clock-${t.id}`, 'clock', t.name, t.id)}
-                  copied={copied}
-                  onCopy={copyUrl}
-                  onOpen={openDisplay}
-                  color="#1054AE"
-                />
-              ))}
+              {activeTournaments.map(t => {
+                const isPaused = t.status === 'paused' || t.status === 'break';
+                const isNotStarted = ['scheduled', 'registration', 'registering'].includes(t.status);
+                const statusLabel = t.status === 'running'
+                  ? 'Running'
+                  : t.status === 'paused'
+                    ? 'Paused'
+                    : t.status === 'break'
+                      ? 'On Break'
+                      : t.status === 'final_table'
+                        ? 'Final Table'
+                        : t.status === 'hand_for_hand'
+                          ? 'Hand-For-Hand'
+                          : t.status === 'registration' || t.status === 'registering'
+                            ? 'Registration'
+                            : t.status === 'scheduled'
+                              ? 'Scheduled'
+                              : t.status;
+                const toggleLabel = isNotStarted ? 'Start Clock' : isPaused ? 'Resume Clock' : 'Pause Clock';
+                const toggleBusy = clockToggleBusyId === t.id;
+                return (
+                  <DisplayCard
+                    key={t.id}
+                    icon={Clock}
+                    title={t.name}
+                    description={`${statusLabel} - Level ${(t.current_level || 0) + 1}`}
+                    url={`${getBaseUrl()}/commander/tournaments/${t.id}/clock-display`}
+                    path={`/commander/tournaments/${t.id}/clock-display`}
+                    venueId={venueId}
+                    {...sendProps(`clock-${t.id}`, 'clock', t.name, t.id)}
+                    copied={copied}
+                    onCopy={copyUrl}
+                    onOpen={openDisplay}
+                    color="#1054AE"
+                    extraAction={canDirectClock ? (
+                      <SatinButton
+                        variant={isNotStarted ? 'secondary' : isPaused ? 'primary' : 'danger'}
+                        type="button"
+                        disabled={Boolean(clockToggleBusyId)}
+                        onClick={() => handleTournamentClockToggle(t)}
+                        title={toggleLabel}
+                        aria-label={`${toggleLabel} For ${t.name || 'Tournament'}`}
+                        className="h-9 px-3 flex-1 md:flex-none justify-center whitespace-nowrap rounded-lg text-white text-xs font-bold flex items-center gap-1.5"
+                      >
+                        {toggleBusy ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : isNotStarted || isPaused ? (
+                          <Play className="w-4 h-4" />
+                        ) : (
+                          <Pause className="w-4 h-4" />
+                        )}
+                        {toggleLabel}
+                      </SatinButton>
+                    ) : null}
+                  />
+                );
+              })}
             </div>
           ) : (
             <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-6 text-center">
@@ -2608,7 +2696,7 @@ export default function DisplayManagement() {
   );
 }
 
-function DisplayCard({ icon: Icon, title, description, url, path, venueId = null, copied, onCopy, onOpen, color, send }) {
+function DisplayCard({ icon: Icon, title, description, url, path, venueId = null, copied, onCopy, onOpen, color, send, extraAction = null }) {
   const effectivePath = withVenueParam(path, venueId);
   const effectiveUrl = url ? withVenueParam(url, venueId) : url;
   const previewPath = buildPreviewPath(effectivePath);
@@ -2631,6 +2719,7 @@ function DisplayCard({ icon: Icon, title, description, url, path, venueId = null
         </div>
       </div>
       <div className="flex flex-wrap md:flex-nowrap items-start gap-2 md:shrink-0">
+        {extraAction}
         {send && <SendToTvControl {...send} title={send.title || title} />}
         <SatinButton variant="secondary"
           type="button"

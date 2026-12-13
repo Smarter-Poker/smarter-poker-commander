@@ -22,7 +22,7 @@ import {
   AlertTriangle, ChevronRight, RefreshCw, Loader2,
   LayoutGrid, UserPlus, Monitor,
   Star, Volume2, X, FileText, Coins, Layers, History,
-  Package, Play, Calendar, ArrowRightLeft, DoorOpen, Ban, Settings,
+  Package, Play, Pause, Calendar, ArrowRightLeft, DoorOpen, Ban, Settings,
   Bell, Coffee, Hand, Megaphone, Send, CheckCircle2, TrendingUp
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
@@ -648,6 +648,50 @@ export default function TDControlCenter() {
     }
   };
 
+  const handleClockPauseResume = async () => {
+    if (!floor?.tournament || floorControlBusy) return;
+    const tStatus = floor.tournament.status;
+    const cs = floor.clock?.clock_state || {};
+    const notStarted = cs.status === 'not_started' ||
+      (['scheduled', 'registration', 'registering'].includes(tStatus) && !cs.levelStartedAt);
+    const running = !notStarted && (
+      cs.status === 'running' ||
+      (['running', 'final_table', 'hand_for_hand'].includes(tStatus) && cs.status !== 'paused')
+    );
+    const action = notStarted ? 'start' : running ? 'pause' : 'resume';
+    setFloorControlBusy('clock');
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action })
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({
+          type: 'error',
+          text: extractErrorMessage(json?.error, 'Failed To Update Tournament Clock.')
+        });
+        return;
+      }
+      setToast({
+        type: 'success',
+        text: action === 'pause'
+          ? 'Tournament Clock Paused.'
+          : action === 'resume'
+            ? 'Tournament Clock Resumed.'
+            : 'Tournament Clock Started.'
+      });
+      await fetchFloor();
+      broadcastChange('tournaments');
+    } catch (err) {
+      console.warn('Clock pause/resume failed:', err);
+      setToast({ type: 'error', text: 'Failed To Update Tournament Clock.' });
+    } finally {
+      setFloorControlBusy(null);
+    }
+  };
+
   const handleBreakToggle = async () => {
     const onBreak = !!floor?.alerts?.on_break;
     setFloorControlBusy('break');
@@ -835,6 +879,17 @@ export default function TDControlCenter() {
   const currentBlindRow = blindStructure[currentLevelIdx] || clock?.current_blinds || null;
   const displayLevel = clock?.display_level || 1;
   const liveClockSeconds = clockSeconds ?? clock?.clock_state?.remaining_seconds ?? null;
+  const clockStatus = clock?.clock_state?.status;
+  const isClockNotStarted = clockStatus === 'not_started' ||
+    (['scheduled', 'registration', 'registering'].includes(tournament.status) && !clock?.clock_state?.levelStartedAt);
+  const isClockRunning = !isClockNotStarted && (
+    clockStatus === 'running' ||
+    (['running', 'final_table', 'hand_for_hand'].includes(tournament.status) && clockStatus !== 'paused')
+  );
+  const isClockPaused = !isClockNotStarted && (
+    clockStatus === 'paused' || tournament.status === 'paused'
+  );
+  const canToggleClock = !['completed', 'cancelled'].includes(tournament.status);
   const isBba = Boolean(
     clockMeta?.is_bba ||
     (currentBlindRow && !currentBlindRow.is_break && Number(currentBlindRow.ante || 0) > 0 && Number(currentBlindRow.ante) === Number(currentBlindRow.big_blind))
@@ -1020,12 +1075,23 @@ export default function TDControlCenter() {
           </div>
         )}
 
-        {/* ===== FLOOR STATUS CONTROLS (BREAK / H4H / FINAL TABLE / PUSH) ===== */}
+        {/* ===== FLOOR STATUS CONTROLS (PAUSE / BREAK / H4H / FINAL TABLE / PUSH) ===== */}
         {['running', 'paused', 'final_table', 'hand_for_hand'].includes(tournament.status) && (
           <div className="px-4 pt-3">
             <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3">
               <p className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider mb-2">Floor Controls</p>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <SatinButton variant={isClockRunning ? 'danger' : 'primary'}
+                  onClick={handleClockPauseResume}
+                  disabled={!!floorControlBusy}
+                  aria-label={isClockRunning ? 'Pause Clock' : 'Resume Clock'}
+                  className="min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold text-white flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-50"
+                >
+                  {floorControlBusy === 'clock'
+                    ? <Loader2 className="w-4 h-4 animate-spin" />
+                    : isClockRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                  {isClockRunning ? 'Pause Clock' : 'Resume Clock'}
+                </SatinButton>
                 <SatinButton variant={alerts.on_break ? 'primary' : 'secondary'}
                   onClick={handleBreakToggle}
                   disabled={!!floorControlBusy}
@@ -1412,6 +1478,11 @@ export default function TDControlCenter() {
                         BBA
                       </span>
                     )}
+                    {isClockPaused && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#DC2626]/20 border border-[#EF4444]/50 text-[#F2F7FF]">
+                        PAUSED
+                      </span>
+                    )}
                   </div>
                   <p className="text-base font-bold text-[#F2F7FF] truncate mt-0.5">
                     {currentBlindRow && !currentBlindRow.is_break
@@ -1448,7 +1519,22 @@ export default function TDControlCenter() {
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className={`grid gap-2 ${canToggleClock ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2'}`}>
+              {canToggleClock && (
+                <SatinButton
+                  variant={isClockRunning ? 'danger' : 'primary'}
+                  type="button"
+                  disabled={!!floorControlBusy}
+                  onClick={handleClockPauseResume}
+                  aria-label={isClockRunning ? 'Pause Tournament Clock' : isClockPaused ? 'Resume Tournament Clock' : 'Start Tournament Clock'}
+                  className="min-h-[44px] px-3 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50"
+                >
+                  {floorControlBusy === 'clock'
+                    ? <Loader2 className="w-4 h-4 animate-spin" />
+                    : isClockRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                  {isClockRunning ? 'Pause Clock' : isClockPaused ? 'Resume Clock' : 'Start Clock'}
+                </SatinButton>
+              )}
               <SatinButton variant="primary"
                 type="button"
                 onClick={() => navigateTo('clock')}
