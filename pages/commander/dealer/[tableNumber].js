@@ -20,7 +20,8 @@ import { AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { startNfcScan, isWebNfcSupported, parseCardPayload } from '../../../src/lib/commander/nfcReader';
 import { HARDWARE_SCAN_EVENT } from '../../../src/lib/commander/hardwareWedge';
-import useWakeLock from '../../../src/hooks/useWakeLock';
+import { supabase } from '../../../src/lib/supabase';
+import { subscribeTableSync } from '../../../src/lib/commander/tabletBroadcastClient';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffSession, getVenueId } from '../../../src/lib/commander/clientAuth';
@@ -85,6 +86,11 @@ function apiMessage(json, fallback) {
   return e.message || fallback;
 }
 
+function isTournamentSeatPending(player) {
+  if (!player) return false;
+  return Boolean(player.pending_verification === true || player.verified === false);
+}
+
 function getSeatPositions(count) {
   const positions = [];
   for (let i = 0; i < count; i++) {
@@ -99,9 +105,11 @@ export default function DealerTablet() {
   useEffect(() => { busEmit.sessionStart('commander-dealer-tableNumber'); }, []);
   const router = useRouter();
   const { tableNumber } = router.query;
+  const queryVenue = router.query.venue || router.query.venue_id || '';
   const isPreview = router.query.preview === '1';
   const { clubName } = useClubBranding();
   const [table, setTable] = useState(null);
+  const [venueType, setVenueType] = useState('texas');
   const [seatedPlayers, setSeatedPlayers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -157,6 +165,10 @@ export default function DealerTablet() {
   const [dealerPushMenu, setDealerPushMenu] = useState(false);
   const [screenLocked, setScreenLocked] = useState(false);
   const [dealerScanMode, setDealerScanMode] = useState(false); // true when scanning for dealer (not player)
+  const [tournamentPlayerScanMode, setTournamentPlayerScanMode] = useState(false);
+  const [verifyingEntryId, setVerifyingEntryId] = useState('');
+  const verifyingEntriesRef = useRef(new Set());
+  const breakDealerIdRef = useRef(null);
   const dealerLongPressRef = useRef(null);
   const [seatTimers, setSeatTimers] = useState({});
   const [timerNowMs, setTimerNowMs] = useState(null);
@@ -172,6 +184,35 @@ export default function DealerTablet() {
 
   // Staff session token for write operations (x-staff-session header)
 
+  const [venueId] = useState(() => getVenueId());
+  const effectiveVenueId = table?.venue_id || queryVenue || venueId || '';
+
+  // Wave 3: Tablet battery telemetry, ping alert, revocation guard, wake lock & offline sync strip
+  const { batteryPct, isCharging } = useTabletBatteryTelemetry();
+  const batteryRef = useRef({ batteryPct: null, isCharging: null });
+  batteryRef.current = { batteryPct, isCharging };
+
+  const {
+    revokedState,
+    inspectResponse: inspectRevocation,
+    clearRevokedState,
+  } = useTabletRevocationGuard({ tableNumber, venueId: effectiveVenueId });
+  const inspectRevocationRef = useRef(inspectRevocation);
+  inspectRevocationRef.current = inspectRevocation;
+
+  const createDealerFetch = useCallback((vidOverride) => {
+    const vid = vidOverride || table?.venue_id || queryVenue || venueId || '';
+    const hasCred = !isPreview && Boolean(getDeviceCredential(vid, tableNumber));
+    if (!hasCred) return commanderFetch;
+    const hasStaff = Boolean(getStaffSession());
+    return createGuardedTabletFetch({
+      venueId: vid,
+      tableNumber,
+      onRevoked: (status, json, sentToken) => inspectRevocationRef.current(status, json, sentToken),
+      fetchImpl: hasStaff ? commanderFetch : (u, init) => fetch(u, init),
+    });
+  }, [table?.venue_id, queryVenue, venueId, isPreview, tableNumber]);
+
   // Realtime, polling and the dealer's own actions all refetch, and two
   // fetches can be in flight at once. Only the newest may write the seats, or
   // an older response landing last puts back the pre-seat count (QA A19).
@@ -182,9 +223,12 @@ export default function DealerTablet() {
     const isStale = () => seq !== fetchSeqRef.current;
     try {
       const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
-      // Fetch table by number (works on PIN-only terminals via guardStaff)
-      const tableRes = await commanderFetch(`/api/commander/tables/by-number?tableNumber=${tableNumber}`, fetchOpts);
+      const initialVid = queryVenue || venueId || '';
+      const dFetch = createDealerFetch(initialVid);
+      // Fetch table by number (works on PIN-only terminals via guardStaff AND paired tablets via x-device-credential)
+      const tableRes = await dFetch(`/api/commander/tables/by-number?tableNumber=${tableNumber}${initialVid ? `&venue_id=${encodeURIComponent(initialVid)}` : ''}`, fetchOpts);
       const tableJson = await readJson(tableRes);
+      if (isStale()) return;
       if (!tableRes.ok || !tableJson?.success) {
         setLoadError(apiError(tableRes, tableJson, 'Dealer Table'));
         setLoading(false);
@@ -194,35 +238,43 @@ export default function DealerTablet() {
       const tbl = apiData(tableJson);
       if (isStale()) return;
       setTable(tbl);
+      if (tbl.venue_type) setVenueType(tbl.venue_type);
       setHandCount(tbl.hands_dealt || 0);
 
-      const resolvedVenueId = tbl.venue_id || getVenueId() || '';
+      const resolvedVenueId = tbl.venue_id || queryVenue || getVenueId() || '';
+      const scopedFetch = createDealerFetch(resolvedVenueId);
 
       // Fetch current dealer scoped strictly to venue_id
       if (resolvedVenueId) {
         try {
-          const dealerRes = await commanderFetch(
+          const dealerRes = await scopedFetch(
             `/api/commander/dealer/current?table=${tableNumber}&venue_id=${encodeURIComponent(resolvedVenueId)}`
           );
           if (!dealerRes.ok) throw new Error(`Dealer Fetch Failed (${dealerRes.status})`);
           const dealerJson = await dealerRes.json();
+          if (isStale()) return;
           const dPayload = apiData(dealerJson);
           if (dealerJson.success && dPayload.dealer) {
             setCurrentDealer(dPayload.dealer);
           } else {
             setCurrentDealer(null);
           }
-        } catch { setCurrentDealer(null); }
+        } catch {
+          if (!isStale()) setCurrentDealer(null);
+        }
       }
+
+      if (isStale()) return;
 
       // Route based on table mode set by floor manager in Table Assignments
       if (tbl.mode === 'tournament' && tbl.tournament_id) {
         try {
-          const tRes = await commanderFetch(
+          const tRes = await scopedFetch(
             `/api/commander/tournaments/${tbl.tournament_id}/floor-view?include=tournament,clock,stats,alerts,tables,alternates`
           );
           if (!tRes.ok) throw new Error(`Tournament Fetch Failed (${tRes.status})`);
           const tJson = await tRes.json();
+          if (isStale()) return;
           if (tJson.success) {
             const tData = apiData(tJson);
             setTournamentMode({
@@ -239,12 +291,13 @@ export default function DealerTablet() {
               alternates: asArray(tData?.alternates)
             });
             try {
-              const h4hRes = await commanderFetch(`/api/commander/tournaments/${tbl.tournament_id}/hand-for-hand`, fetchOpts);
+              const h4hRes = await scopedFetch(`/api/commander/tournaments/${tbl.tournament_id}/hand-for-hand`, fetchOpts);
               if (h4hRes.ok) {
                 const h4hJson = await readJson(h4hRes);
-                if (h4hJson?.success) setH4hState(apiData(h4hJson));
+                if (h4hJson?.success && !isStale()) setH4hState(apiData(h4hJson));
               }
             } catch { /* non-fatal H4H sync */ }
+            if (isStale()) return;
             const remainingSeconds = tData?.clock?.clock_state?.remaining_seconds;
             clockAnchorRef.current = {
               remaining: typeof remainingSeconds === 'number' ? remainingSeconds : null,
@@ -253,29 +306,40 @@ export default function DealerTablet() {
             };
             setLevelRemaining(typeof remainingSeconds === 'number' ? remainingSeconds : null);
             const thisTable = asArray(tData?.tables).find(t => String(t.table_number) === String(tableNumber));
-            if (thisTable) {
+            if (thisTable && !isStale()) {
               setSeatedPlayers(asArray(thisTable.players).map(p => ({
                 ...p,
-                session_id: p.entry_id,
+                entry_id: p.entry_id || p.id,
+                tournament_id: p.tournament_id || tbl.tournament_id,
+                session_id: p.entry_id || p.id,
                 player_name: p.player_name,
                 seat_number: p.seat_number,
                 current_chips: p.current_chips,
+                status: p.status || p.tournament_status || 'active',
+                tournament_status: p.tournament_status || p.status || 'active',
+                verified: p.verified,
+                verified_at: p.verified_at || null,
+                verified_by: p.verified_by || null,
+                pending_verification: isTournamentSeatPending(p),
+                is_tournament_player: true,
                 time_remaining: null
               })));
-            } else {
+            } else if (!isStale()) {
               setSeatedPlayers([]);
             }
           }
         } catch (e) { console.warn('Tournament fetch error:', e); }
       } else {
         // CASH MODE or INACTIVE - ALWAYS pass &venue_id= to /api/commander/dealer/sessions
-        setTournamentMode(null);
-        setH4hState(null);
-        clockAnchorRef.current = { remaining: null, at: 0, running: false };
-        setLevelRemaining(null);
+        if (!isStale()) {
+          setTournamentMode(null);
+          setH4hState(null);
+          clockAnchorRef.current = { remaining: null, at: 0, running: false };
+          setLevelRemaining(null);
+        }
         if (resolvedVenueId) {
           try {
-            const sessionsRes = await commanderFetch(
+            const sessionsRes = await scopedFetch(
               `/api/commander/dealer/sessions?table=${tableNumber}&venue_id=${encodeURIComponent(resolvedVenueId)}`
             );
             if (!sessionsRes.ok) throw new Error(`Sessions Fetch Failed (${sessionsRes.status})`);
@@ -285,14 +349,14 @@ export default function DealerTablet() {
         }
       }
     } catch (err) {
-      if (err?.name !== 'AbortError') {
+      if (err?.name !== 'AbortError' && !isStale()) {
         console.warn(err);
         setLoadError('Could Not Load Dealer Table');
       }
     } finally {
       setLoading(false);
     }
-  }, [router.isReady, tableNumber]);
+  }, [router.isReady, tableNumber, queryVenue, venueId, createDealerFetch]);
 
   useEffect(() => {
     if (!router.isReady || !tableNumber) return;
@@ -301,29 +365,13 @@ export default function DealerTablet() {
     return () => { controller.abort(); };
   }, [router.isReady, tableNumber, fetchTable]);
 
-  const [venueId] = useState(() => getVenueId());
-  const effectiveVenueId = table?.venue_id || venueId || '';
-
-  // Wave 3: Tablet battery telemetry, ping alert, revocation guard, wake lock & offline sync strip
-  const { batteryPct, isCharging } = useTabletBatteryTelemetry();
-  const batteryRef = useRef({ batteryPct: null, isCharging: null });
-  batteryRef.current = { batteryPct, isCharging };
-
-  const {
-    revokedState,
-    inspectResponse: inspectRevocation,
-    clearRevokedState,
-  } = useTabletRevocationGuard({ tableNumber, venueId: effectiveVenueId });
-  const inspectRevocationRef = useRef(inspectRevocation);
-  inspectRevocationRef.current = inspectRevocation;
-
   const { pingActive, dismissPing } = useTabletPingAlert(isPreview ? null : tabletPingAt);
   useScreenWakeLock(!isPreview);
 
   const fetchTabletSync = useCallback(async (signal) => {
     if (!router.isReady || !tableNumber) return;
     try {
-      const vid = table?.venue_id || venueId || '';
+      const vid = table?.venue_id || queryVenue || venueId || '';
       const baseUrl = `/api/commander/dealer/tablet-data?table=${encodeURIComponent(tableNumber)}${vid ? `&venue_id=${encodeURIComponent(vid)}` : ''}${isPreview ? '&preview=1' : ''}`;
       const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
       const hasDeviceCred = !isPreview && Boolean(getDeviceCredential(vid, tableNumber));
@@ -353,6 +401,39 @@ export default function DealerTablet() {
       }
       const d = apiData(json);
       clearRevokedState();
+      if (d.venue_type) setVenueType(d.venue_type);
+      if (d.table?.house_rules && typeof d.table.house_rules === 'object' && !Array.isArray(d.table.house_rules)) {
+        setHouseRules((prev) => ({ ...prev, ...d.table.house_rules }));
+      }
+      if (d.table?.mode === 'tournament' && Array.isArray(d.players) && d.players.length > 0) {
+        const bySeat = new Map(d.players.map((pl) => [Number(pl.seat_number), pl]));
+        setSeatedPlayers((prev) => {
+          if (!prev.length) {
+            return d.players.map((pl) => ({
+              ...pl,
+              entry_id: pl.entry_id || pl.id,
+              tournament_id: pl.tournament_id || d.table?.tournament_id || null,
+              session_id: pl.entry_id || pl.id,
+              pending_verification: isTournamentSeatPending(pl),
+              is_tournament_player: true,
+              time_remaining: null,
+            }));
+          }
+          return prev.map((existing) => {
+            const match = bySeat.get(Number(existing.seat_number));
+            if (!match) return existing;
+            return {
+              ...existing,
+              entry_id: existing.entry_id || match.entry_id || match.id,
+              tournament_id: existing.tournament_id || match.tournament_id || d.table?.tournament_id || null,
+              verified: existing.verified !== undefined ? existing.verified : match.verified,
+              verified_at: existing.verified_at || match.verified_at || null,
+              verified_by: existing.verified_by || match.verified_by || null,
+              pending_verification: existing.pending_verification !== undefined ? existing.pending_verification : isTournamentSeatPending(match),
+            };
+          });
+        });
+      }
       setTabletPingAt(d.ping_requested_at || null);
       setActiveDirectives(asArray(d.active_directives));
     } catch (err) {
@@ -360,7 +441,7 @@ export default function DealerTablet() {
         console.warn('[dealer/[tableNumber]] tablet sync warning:', err?.message || err);
       }
     }
-  }, [router.isReady, tableNumber, table?.venue_id, venueId, isPreview, clearRevokedState]);
+  }, [router.isReady, tableNumber, table?.venue_id, queryVenue, venueId, isPreview, clearRevokedState]);
 
   useEffect(() => {
     if (!router.isReady || !tableNumber) return undefined;
@@ -510,13 +591,26 @@ export default function DealerTablet() {
     },
     {
       entities: ['tables', 'games', 'dealers', 'tournaments'],
-      poll: { fastMs: 30000, slowMs: 180000 }
+      poll: { fastMs: 10000, slowMs: 180000 }
     }
   );
+
+  // Instant <1s cage-to-tablet & cross-table Realtime Broadcast subscription
+  useEffect(() => {
+    if (!effectiveVenueId || !tableNumber) return undefined;
+    const unsub = subscribeTableSync(supabase, effectiveVenueId, tableNumber, () => {
+      fetchTable();
+      fetchTabletSync();
+    });
+    return () => {
+      unsub();
+    };
+  }, [effectiveVenueId, tableNumber, fetchTable, fetchTabletSync]);
 
   // Escape closes the topmost dialog (QA wave 2 A18).
   useEscapeToClose([
     [pingActive, dismissPing],
+    [dealerPushMenu, () => setDealerPushMenu(false)],
     [restoreConfirm, () => setRestoreConfirm(null)],
     [tdNotice, () => setTdNotice(null)],
     [confirmRemoveAll, () => setConfirmRemoveAll(false)],
@@ -534,8 +628,12 @@ export default function DealerTablet() {
   // Store last sync timestamp for drift-free countdown
   const lastSyncRef = useRef(Date.now());
   const serverSnapshotRef = useRef({});
+  const playerSnapshotKey = seatedPlayers
+    .map((p) => `${p.session_id || p.seat_number}:${p.seat_number}:${p.time_remaining ?? ''}:${p.session_status || p.status || ''}`)
+    .join(',');
 
-  // When seatedPlayers updates from server, snapshot the server values + timestamp
+  // When seatedPlayers updates from server (including time top-ups or pause/resume),
+  // snapshot the fresh server values + timestamp so the 1s ticker never reverts them.
   useEffect(() => {
     lastSyncRef.current = Date.now();
     const snapshot = {};
@@ -545,7 +643,7 @@ export default function DealerTablet() {
       }
     });
     serverSnapshotRef.current = snapshot;
-  }, [seatedPlayers.length, seatedPlayers.map(p => p.session_id).join(',')]);
+  }, [seatedPlayers, playerSnapshotKey]);
 
   // Drift-free countdown ticker - freezes individual seats when paused or on meal break
   const [displayPlayers, setDisplayPlayers] = useState([]);
@@ -600,17 +698,17 @@ export default function DealerTablet() {
     const poll = setInterval(async () => {
       if (typeof document !== 'undefined' && document.hidden) return;
       try {
-        const res = await commanderFetch(`/api/commander/tournaments/${activeTournamentId}/hand-for-hand`);
+        const res = await createDealerFetch()(`/api/commander/tournaments/${activeTournamentId}/hand-for-hand`);
         if (!res.ok) return;
         const json = await readJson(res);
         if (json?.success) setH4hState(apiData(json));
       } catch { /* non-fatal */ }
     }, 5000);
     return () => clearInterval(poll);
-  }, [activeTournamentId, isDealerH4hActive]);
+  }, [activeTournamentId, isDealerH4hActive, createDealerFetch]);
 
   const toggleDealerHandForHand = async () => {
-    if (!activeTournamentId || h4hBusy) return;
+    if (isPreview || !activeTournamentId || h4hBusy) return;
     const parsedTableNum = parseInt(tableNumber, 10);
     if (!Number.isInteger(parsedTableNum) || parsedTableNum <= 0) return;
     const completedList = asArray(h4hState?.completed_tables).map((t) => Number(t));
@@ -618,7 +716,7 @@ export default function DealerTablet() {
     const nextAction = isCurrentlyComplete ? 'table_in_progress' : 'table_complete';
     setH4hBusy(true);
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${activeTournamentId}/hand-for-hand`, {
+      const res = await createDealerFetch()(`/api/commander/tournaments/${activeTournamentId}/hand-for-hand`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: nextAction, table_number: parsedTableNum })
@@ -663,23 +761,33 @@ export default function DealerTablet() {
     setNfcListening(false);
   };
 
-  const openScanner = (seatNum) => {
+  const openScanner = (seatNum, { tournamentScan = false } = {}) => {
+    setTournamentPlayerScanMode(Boolean(tournamentScan));
+    setDealerScanMode(false);
     setTargetSeat(seatNum); setScannerOpen(true); setScanError(''); setScannedMember(null); setManualCode('');
   };
   const closeScanner = () => {
-    stopCamera(); stopNfc(); setScannerOpen(false); setTargetSeat(null); setScannedMember(null); setScanError(''); setManualCode(''); setDealerScanMode(false);
+    stopCamera(); stopNfc(); setScannerOpen(false); setTargetSeat(null); setScannedMember(null); setScanError(''); setManualCode(''); setDealerScanMode(false); setTournamentPlayerScanMode(false);
   };
+
+  const scannerModeRef = useRef({ dealerScanMode: false, tournamentPlayerScanMode: false, tournamentMode: null, targetSeat: null });
+  scannerModeRef.current = { dealerScanMode, tournamentPlayerScanMode, tournamentMode, targetSeat };
 
   const submitScannedPayload = (raw) => {
     const normalized = parseCardPayload(raw);
     if (!normalized) return;
     setManualCode(normalized);
-    if (dealerScanMode) {
+    const cur = scannerModeRef.current;
+    if (cur.dealerScanMode) {
       dealerScanIn(normalized);
+    } else if (cur.tournamentPlayerScanMode || cur.tournamentMode) {
+      tournamentPlayerScanIn(normalized, cur.targetSeat);
     } else {
       lookupMember(normalized);
     }
   };
+  const submitScannedPayloadRef = useRef(submitScannedPayload);
+  submitScannedPayloadRef.current = submitScannedPayload;
 
   const startNfcTap = () => {
     if (!isWebNfcSupported()) {
@@ -763,6 +871,7 @@ export default function DealerTablet() {
   };
 
   // Hardware USB/Bluetooth QR wedge support whenever the dealer scanner modal is open
+  // Uses submitScannedPayloadRef so dealerScanMode / tournamentMode never stale-close.
   useEffect(() => {
     if (!scannerOpen) return undefined;
     const onHardwareScan = (event) => {
@@ -773,7 +882,7 @@ export default function DealerTablet() {
       event.preventDefault();
       stopCamera();
       stopNfc();
-      submitScannedPayload(code);
+      submitScannedPayloadRef.current(code);
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
     return () => window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
@@ -781,50 +890,154 @@ export default function DealerTablet() {
 
   // Dealer scan-in handler
   const dealerScanIn = async (qrCode) => {
+    if (isPreview) return;
     setScanLoading(true); setScanError('');
     try {
-      const staffSession = getStaffSession();
-      let vid = '';
-      try { vid = JSON.parse(staffSession).venue_id || ''; } catch (e) { console.warn("[[tableNumber].js]", e); }
-      const res = await commanderFetch('/api/commander/dealer/scan-in', {
+      const vid = resolveVenueId();
+      const res = await createDealerFetch(vid)('/api/commander/dealer/scan-in', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qr_code: qrCode, table_number: parseInt(tableNumber), venue_id: vid })
+        body: JSON.stringify({ qr_code: qrCode, table_number: parseInt(tableNumber, 10), venue_id: vid || undefined })
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (json.success) {
-        setCurrentDealer(apiData(json).dealer);
-        setScannerOpen(false);
-        setDealerScanMode(false);
-        broadcastChange('dealers');
-      } else {
-        setScanError(json.error || 'Dealer Scan Failed');
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setScanError(apiError(json, 'Dealer Scan Failed'));
+        return;
       }
-    } catch (err) { setScanError('Network Error, Try Again'); }
+      breakDealerIdRef.current = null;
+      setBreakTimer(null);
+      setBreakSeconds(0);
+      setCurrentDealer(apiData(json).dealer);
+      setScannerOpen(false);
+      setDealerScanMode(false);
+      broadcastChange('dealers');
+    } catch { setScanError('Network Error, Try Again'); }
     finally { setScanLoading(false); }
+  };
+
+  // Tournament unified QR scan-in: registers + seats + verifies active in one scan
+  const tournamentPlayerScanIn = async (qrCode, seatNum) => {
+    if (isPreview) return;
+    setScanLoading(true); setScanError('');
+    try {
+      const vid = resolveVenueId();
+      const wr = await resilientWrite(
+        '/api/commander/dealer/player-scan-in',
+        {
+          method: 'POST',
+          body: {
+            qr_code: qrCode,
+            table_number: parseInt(tableNumber, 10),
+            seat_number: seatNum ? parseInt(seatNum, 10) : null,
+            venue_id: vid || undefined,
+          },
+        },
+        {
+          actionType: 'player_scan_in',
+          label: `Scan In Player - Table ${tableNumber} Seat ${seatNum || ''}`.trim(),
+          fetchImpl: createDealerFetch(vid),
+          allowOfflineQueue: false,
+        }
+      );
+      if (!wr.ok) {
+        setScanError(apiError(wr.data, wr.error || 'Tournament Scan-In Failed'));
+        return;
+      }
+      const d = apiData(wr.data);
+      const name = d.player_name || d.entry?.player_name || 'Player';
+      const seatedAt = d.seat_number || d.entry?.seat_number || seatNum;
+      closeScanner();
+      setToast({
+        type: 'success',
+        text: d.already_registered
+          ? `${name} Verified Active At Seat ${seatedAt}`
+          : `${name} Registered & Verified At Seat ${seatedAt}`,
+      });
+      await fetchTable();
+      broadcastChange('tables');
+      broadcastChange('tournaments');
+    } catch {
+      setScanError('Network Error, Try Again');
+    } finally {
+      setScanLoading(false);
+    }
+  };
+
+  // Tournament: One-tap dealer verification of cage-registered seated player
+  const verifyTournamentPlayer = async (player) => {
+    if (isPreview || !player) return;
+    const tournId = player.tournament_id || tournamentMode?.tournament_id;
+    const entryId = player.entry_id || player.id;
+    if (!tournId || !entryId || verifyingEntriesRef.current.has(entryId)) return;
+    verifyingEntriesRef.current.add(entryId);
+    setVerifyingEntryId(entryId);
+    try {
+      const vid = resolveVenueId();
+      const wr = await resilientWrite(
+        `/api/commander/tournaments/${encodeURIComponent(tournId)}/entries/${encodeURIComponent(entryId)}/verify`,
+        {
+          method: 'POST',
+          body: {
+            table_number: parseInt(tableNumber, 10),
+            seat_number: player.seat_number,
+            method: 'dealer_tap',
+          },
+        },
+        {
+          actionType: 'tournament_verify',
+          label: `Verify ${player.player_name || 'Player'} - Table ${tableNumber}`,
+          fetchImpl: createDealerFetch(vid),
+        }
+      );
+      if (!wr.ok) {
+        setToast({ type: 'error', text: apiError(wr.data, wr.error || 'Failed To Verify Player.') });
+        return;
+      }
+      setTournamentActionPlayer((cur) => (
+        cur && (cur.entry_id || cur.id) === entryId ? null : cur
+      ));
+      setToast({
+        type: 'success',
+        text: wr.queuedOffline
+          ? `Offline - ${player.player_name || 'Player'} Verification Queued`
+          : `${player.player_name || 'Player'} Verified Active`,
+      });
+      if (!wr.queuedOffline) {
+        broadcastChange('tournaments');
+        broadcastChange('tables');
+        await fetchTable();
+      }
+    } catch (err) {
+      console.warn('Verify player error:', err);
+      setToast({ type: 'error', text: 'Failed To Verify Player. Please Try Again.' });
+    } finally {
+      verifyingEntriesRef.current.delete(entryId);
+      setVerifyingEntryId((cur) => (cur === entryId ? '' : cur));
+    }
   };
 
   const lookupMember = async (qrCode) => {
     setScanLoading(true); setScanError('');
     try {
-      const res = await commanderFetch('/api/commander/dealer/scan', {
+      const res = await createDealerFetch()('/api/commander/dealer/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ qr_code: qrCode, table_number: parseInt(tableNumber, 10) })
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) throw new Error(apiMessage(json, 'Member Not Found'));
-      setScannedMember(apiData(json));
+      const d = apiData(json);
+      if (d.venue_type) setVenueType(d.venue_type);
+      setScannedMember(d);
     } catch (err) { setScanError(err.message); }
     finally { setScanLoading(false); }
   };
 
   const seatPlayer = async () => {
-    if (!scannedMember || !targetSeat) return;
+    if (isPreview || !scannedMember || !targetSeat) return;
     setScanLoading(true);
     try {
-      const res = await commanderFetch('/api/commander/dealer/seat', {
+      const res = await createDealerFetch()('/api/commander/dealer/seat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -843,18 +1056,20 @@ export default function DealerTablet() {
   };
 
   const removePlayer = async (sessionId) => {
+    if (isPreview) return;
     setRemovingPlayer(true);
     try {
+      const dFetch = createDealerFetch();
       // A player seated from the waitlist holds a seat with no time-billing
       // session; that seat is released by table and seat number.
       const untimed = seatedPlayers.find(p => p.session_id === sessionId && p.is_untimed_seat);
       const res = untimed
-        ? await commanderFetch('/api/commander/dealer/player-unseat', {
+        ? await dFetch('/api/commander/dealer/player-unseat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ table_number: untimed.table_number, seat_number: untimed.seat_number, venue_id: effectiveVenueId || undefined }),
         })
-        : await commanderFetch(`/api/commander/dealer/sessions/${sessionId}/end`, {
+        : await dFetch(`/api/commander/dealer/sessions/${sessionId}/end`, {
           method: 'POST'
         });
       const json = await readJson(res);
@@ -882,11 +1097,11 @@ export default function DealerTablet() {
   };
 
   const addTime = async () => {
-    if (!addTimePlayer) return;
+    if (isPreview || !addTimePlayer) return;
     setAddingTime(true);
     try {
       const mins = parseInt(addTimeMinutes, 10) || 60;
-      const res = await commanderFetch(`/api/commander/dealer/sessions/${addTimePlayer.session_id}/add-time`, {
+      const res = await createDealerFetch()(`/api/commander/dealer/sessions/${addTimePlayer.session_id}/add-time`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ minutes: mins })
@@ -910,10 +1125,10 @@ export default function DealerTablet() {
 
   // Cash Seat Lifecycle Controls (Pause / Resume / Meal Break / Missed Blinds / Move Seat)
   const handleCashSessionAction = async (player, action, extra = {}) => {
-    if (!player) return;
+    if (isPreview || !player) return;
     setCashActionBusy(action);
     try {
-      const res = await commanderFetch('/api/commander/dealer/session-action', {
+      const res = await createDealerFetch()('/api/commander/dealer/session-action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -952,12 +1167,13 @@ export default function DealerTablet() {
 
   // Tournament: Bust out a player
   const bustOutPlayer = async (player) => {
-    if (!tournamentMode) return;
+    if (isPreview || !tournamentMode) return;
     const entryId = player.entry_id || player.id;
     setBustingOut(player);
     try {
+      const dFetch = createDealerFetch();
       // Use the tournament eliminate API
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentMode.tournament_id}/eliminate`, {
+      const res = await dFetch(`/api/commander/tournaments/${tournamentMode.tournament_id}/eliminate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1001,9 +1217,9 @@ export default function DealerTablet() {
       // not a real table session, so skip it; and a failed cleanup must not
       // report the whole bust-out as failed after eliminate already succeeded.
       if (player.session_id && player.session_id !== (player.entry_id || player.id)) {
-        const res = await commanderFetch(`/api/commander/dealer/sessions/${player.session_id}/end`, {
+        const endRes = await dFetch(`/api/commander/dealer/sessions/${player.session_id}/end`, {
           method: 'POST'}).catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
-        if (!res || !res.ok) console.warn('Session end after bust-out failed (non-fatal)');
+        if (!endRes || !endRes.ok) console.warn('Session end after bust-out failed (non-fatal)');
       }
       await fetchTable();
       broadcastChange('tables');
@@ -1014,11 +1230,11 @@ export default function DealerTablet() {
 
   // Tournament: Rebuy for a seated player
   const rebuyPlayer = async (player) => {
-    if (!tournamentMode) return;
+    if (isPreview || !tournamentMode) return;
     const entryId = player.entry_id || player.id;
     setTdBusy('rebuy');
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentMode.tournament_id}/entries/${entryId}/rebuy`, {
+      const res = await createDealerFetch()(`/api/commander/tournaments/${tournamentMode.tournament_id}/entries/${entryId}/rebuy`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({})
@@ -1044,11 +1260,11 @@ export default function DealerTablet() {
 
   // Tournament: Add-On for a seated player (one time only, enforced server-side)
   const addonPlayer = async (player) => {
-    if (!tournamentMode) return;
+    if (isPreview || !tournamentMode) return;
     const entryId = player.entry_id || player.id;
     setTdBusy('addon');
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentMode.tournament_id}/entries/${entryId}/addon`, {
+      const res = await createDealerFetch()(`/api/commander/tournaments/${tournamentMode.tournament_id}/entries/${entryId}/addon`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({})
@@ -1074,11 +1290,11 @@ export default function DealerTablet() {
 
   // Tournament: Move a player to another table and seat
   const movePlayerToSeat = async (player, toTable, toSeat) => {
-    if (!tournamentMode) return;
+    if (isPreview || !tournamentMode) return;
     const entryId = player.entry_id || player.id;
     setTdBusy('move');
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentMode.tournament_id}/move-player`, {
+      const res = await createDealerFetch()(`/api/commander/tournaments/${tournamentMode.tournament_id}/move-player`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ entry_id: entryId, to_table: toTable, to_seat: toSeat, expected_seat: { table: Number(player.from_table ?? player.table_number ?? tableNumber), seat: player.seat_number } })
@@ -1106,10 +1322,10 @@ export default function DealerTablet() {
 
   // Tournament: Seat a waiting alternate into a named seat at this table
   const promoteAlternateToSeat = async (alternate, seatNumber) => {
-    if (!tournamentMode || !alternate?.entry_id) return;
+    if (isPreview || !tournamentMode || !alternate?.entry_id) return;
     setTdBusy('promote');
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentMode.tournament_id}/entries/${alternate.entry_id}/promote`, {
+      const res = await createDealerFetch()(`/api/commander/tournaments/${tournamentMode.tournament_id}/entries/${alternate.entry_id}/promote`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ table_number: parseInt(tableNumber), seat_number: seatNumber })
@@ -1131,10 +1347,10 @@ export default function DealerTablet() {
   // Tournament: Undo an accidental bust. A 409 PAYOUT_RECORDED means money is
   // already recorded against the entry - confirm with the floor, then force it.
   const restoreEntry = async (entryId, playerName, force = false) => {
-    if (!tournamentMode || !entryId) return;
+    if (isPreview || !tournamentMode || !entryId) return;
     setTdBusy('restore');
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentMode.tournament_id}/entries/${entryId}/restore`, {
+      const res = await createDealerFetch()(`/api/commander/tournaments/${tournamentMode.tournament_id}/entries/${entryId}/restore`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(force ? { force: true } : {})
@@ -1168,11 +1384,11 @@ export default function DealerTablet() {
 
   // Tournament: Update chip count for a player
   const updatePlayerChips = async () => {
-    if (!chipEntryPlayer || !chipEntryValue) return;
+    if (isPreview || !chipEntryPlayer || !chipEntryValue) return;
     setSavingChips(true);
     try {
       const entryId = chipEntryPlayer.entry_id || chipEntryPlayer.id;
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentMode.tournament_id}/entries/${entryId}/chips`, {
+      const res = await createDealerFetch()(`/api/commander/tournaments/${tournamentMode.tournament_id}/entries/${entryId}/chips`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chips: parseInt(chipEntryValue) || 0 })
@@ -1191,23 +1407,49 @@ export default function DealerTablet() {
     finally { setSavingChips(false); }
   };
 
-  // Cash Game: Remove ALL players from this table
+  // Cash Game: Remove ALL players from this table (supports both timed sessions and untimed seats)
   const removeAllPlayers = async () => {
+    if (isPreview) return;
     setRemovingAll(true);
     try {
+      const dFetch = createDealerFetch();
       const results = await Promise.all(
-        seatedPlayers.map(player =>
-          commanderFetch(`/api/commander/dealer/sessions/${player.session_id}/end`, {
-            method: 'POST'
-          }).catch(e => console.warn('[App] Handled promise rejection:', e?.message || e))
-        )
+        seatedPlayers.map(async (player) => {
+          try {
+            const res = player.is_untimed_seat
+              ? await dFetch('/api/commander/dealer/player-unseat', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  table_number: player.table_number || parseInt(tableNumber, 10),
+                  seat_number: player.seat_number,
+                  venue_id: effectiveVenueId || undefined,
+                }),
+              })
+              : await dFetch(`/api/commander/dealer/sessions/${player.session_id}/end`, {
+                method: 'POST',
+              });
+            const json = await readJson(res);
+            return { ok: Boolean(res?.ok) && json?.success !== false, error: apiMessage(json, '') };
+          } catch {
+            return { ok: false, error: '' };
+          }
+        })
       );
-      if (results.some(r => r && r.ok)) {
-        setConfirmRemoveAll(false);
-        await fetchTable();
-        broadcastChange('tables');
+      const succeeded = results.filter((r) => r.ok).length;
+      const failed = results.length - succeeded;
+      if (succeeded === 0) {
+        const firstErr = results.find((r) => r.error)?.error;
+        setToast({ type: 'error', text: firstErr || 'Failed To Remove Players. Please Try Again.' });
+        return;
+      }
+      setConfirmRemoveAll(false);
+      await fetchTable();
+      broadcastChange('tables');
+      if (failed > 0) {
+        setToast({ type: 'error', text: `Removed ${succeeded} Player${succeeded === 1 ? '' : 's'}, Failed To Remove ${failed}.` });
       } else {
-        setConfirmRemoveAll(false);
+        setToast({ type: 'success', text: `Removed All ${succeeded} Player${succeeded === 1 ? '' : 's'} From Table ${tableNumber}` });
       }
     } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' }); }
     finally { setRemovingAll(false); }
@@ -1226,6 +1468,7 @@ export default function DealerTablet() {
     return () => clearTimeout(t);
   }, [toast]);
   const closeTableAction = async () => {
+    if (isPreview) return;
     if (tournamentMode && seatedPlayers.length > 0) {
       setToast({
         type: 'error',
@@ -1235,7 +1478,7 @@ export default function DealerTablet() {
     }
     setClosingTable(true);
     try {
-      const res = await commanderFetch('/api/commander/table-assignments', {
+      const res = await createDealerFetch()('/api/commander/table-assignments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ table_id: table?.id })
@@ -1252,15 +1495,17 @@ export default function DealerTablet() {
 
   const resolveVenueId = () => {
     if (table?.venue_id) return table.venue_id;
+    if (queryVenue) return queryVenue;
     if (venueId) return venueId;
     try { return JSON.parse(getStaffSession() || '{}').venue_id || ''; } catch { return ''; }
   };
 
   const requestFloor = async () => {
+    if (isPreview) return;
     setFloorRequested(true);
     try {
       const vid = resolveVenueId();
-      const res = await commanderFetch('/api/commander/floor-calls', {
+      const res = await createDealerFetch(vid)('/api/commander/floor-calls', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ venue_id: vid, table_number: parseInt(tableNumber, 10), reason: 'floor_assistance', description: `Floor Requested At Table ${tableNumber}`, priority: 'normal', called_by: 'dealer' })
@@ -1278,6 +1523,7 @@ export default function DealerTablet() {
 
   // Table Captain Quick-Action Tray calls (Chip Runner, Brush, Food/Drink, High Hand, Dealer Break/Push)
   const sendQuickFloorCall = async (reason, label) => {
+    if (isPreview) return;
     setQuickCallBusy(reason);
     try {
       const vid = resolveVenueId();
@@ -1297,6 +1543,7 @@ export default function DealerTablet() {
         {
           actionType: 'floor_call',
           label: `${label} - Table ${tableNumber}`,
+          fetchImpl: createDealerFetch(vid),
         }
       );
       if (wr.queuedOffline) {
@@ -1315,10 +1562,11 @@ export default function DealerTablet() {
   };
 
   const sendFoodDrinkRequest = async () => {
+    if (isPreview) return;
     setQuickCallBusy('food');
     try {
       const vid = resolveVenueId();
-      const res = await commanderFetch('/api/commander/services/request', {
+      const res = await createDealerFetch(vid)('/api/commander/services/request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1342,11 +1590,11 @@ export default function DealerTablet() {
   };
 
   const submitHighHandAlert = async () => {
-    if (!hhPlayerName.trim() || !hhDescription.trim()) return;
+    if (isPreview || !hhPlayerName.trim() || !hhDescription.trim()) return;
     setHhSubmitting(true);
     try {
       const vid = resolveVenueId();
-      const res = await commanderFetch('/api/commander/high-hands', {
+      const res = await createDealerFetch(vid)('/api/commander/high-hands', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1358,7 +1606,7 @@ export default function DealerTablet() {
         })
       });
       const json = await readJson(res);
-      if (!res.ok) {
+      if (!res.ok || json?.success === false) {
         setToast({ type: 'error', text: apiMessage(json, 'High Hand Alert Failed') });
         return;
       }
@@ -1375,19 +1623,21 @@ export default function DealerTablet() {
   };
 
   const handleDealerRotationAction = async (action) => {
+    if (isPreview) return;
     const vid = resolveVenueId();
-    if (!currentDealer?.id) {
+    const targetDealerId = currentDealer?.id || (action === 'return' ? breakDealerIdRef.current : null);
+    if (!targetDealerId) {
       setToast({ type: 'error', text: 'Scan A Dealer Into This Table First.' });
       return;
     }
     setQuickCallBusy(`dealer_${action}`);
     try {
-      const res = await commanderFetch('/api/commander/dealers/rotations', {
+      const res = await createDealerFetch(vid)('/api/commander/dealers/rotations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           venue_id: vid,
-          dealer_id: currentDealer.id,
+          dealer_id: targetDealerId,
           action
         })
       });
@@ -1397,12 +1647,15 @@ export default function DealerTablet() {
         return;
       }
       if (action === 'break') {
+        breakDealerIdRef.current = targetDealerId;
         setBreakTimer(Date.now());
         setCurrentDealer(null);
       } else if (action === 'return') {
+        breakDealerIdRef.current = null;
         setBreakTimer(null);
         setBreakSeconds(0);
       } else if (action === 'push') {
+        breakDealerIdRef.current = null;
         setCurrentDealer(null);
       }
       setDealerPushMenu(false);
@@ -1417,6 +1670,7 @@ export default function DealerTablet() {
   };
 
   const startSeatTimer = (seatNum, preset, playerName) => {
+    if (isPreview) return;
     const key = String(seatNum);
     const nowMs = Date.now();
     const entry = {
@@ -1443,6 +1697,7 @@ export default function DealerTablet() {
   };
 
   const clearSeatTimer = (seatNum) => {
+    if (isPreview) return;
     const key = String(seatNum);
     setSeatTimers((prev) => {
       const next = { ...prev };
@@ -1459,10 +1714,11 @@ export default function DealerTablet() {
   };
 
   const callFloorToPickUp = async (seatNum, timerInfo) => {
+    if (isPreview) return;
     setPickupCallSeat(seatNum);
     try {
       const vid = resolveVenueId();
-      const res = await commanderFetch('/api/commander/floor-calls', {
+      const res = await createDealerFetch(vid)('/api/commander/floor-calls', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1490,19 +1746,15 @@ export default function DealerTablet() {
   };
 
   const toggleHouseRule = async (ruleKey, ruleLabel) => {
-    if (houseRuleSaving) return;
+    if (isPreview || houseRuleSaving) return;
+    const prevRules = { ...houseRules };
     const nextValue = !houseRules[ruleKey];
     const nextRules = { ...houseRules, [ruleKey]: nextValue };
     setHouseRules(nextRules);
-    if (typeof window !== 'undefined' && houseRulesStorageKey) {
-      try {
-        window.localStorage.setItem(houseRulesStorageKey, JSON.stringify(nextRules));
-      } catch { /* ignore */ }
-    }
     setHouseRuleSaving(ruleKey);
     try {
       const vid = resolveVenueId();
-      const res = await commanderFetch('/api/commander/tables/house-rules', {
+      const res = await createDealerFetch(vid)('/api/commander/tables/house-rules', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1514,15 +1766,21 @@ export default function DealerTablet() {
         }),
       });
       const json = await readJson(res);
-      broadcastChange('tables');
-      if (res.ok && json?.success !== false) {
-        setToast({ type: 'success', text: `${ruleLabel} ${nextValue ? 'Enabled' : 'Disabled'}` });
-      } else {
-        setToast({ type: 'success', text: `${ruleLabel} ${nextValue ? 'Enabled' : 'Disabled'} Locally` });
+      if (!res.ok || json?.success === false) {
+        setHouseRules(prevRules);
+        setToast({ type: 'error', text: apiError(json, `Failed To Update ${ruleLabel}`) });
+        return;
       }
-    } catch {
+      if (typeof window !== 'undefined' && houseRulesStorageKey) {
+        try {
+          window.localStorage.setItem(houseRulesStorageKey, JSON.stringify(nextRules));
+        } catch { /* ignore */ }
+      }
       broadcastChange('tables');
-      setToast({ type: 'success', text: `${ruleLabel} ${nextValue ? 'Enabled' : 'Disabled'} Locally` });
+      setToast({ type: 'success', text: `${ruleLabel} ${nextValue ? 'Enabled' : 'Disabled'}` });
+    } catch {
+      setHouseRules(prevRules);
+      setToast({ type: 'error', text: `Connection Error - Failed To Update ${ruleLabel}` });
     } finally {
       setHouseRuleSaving('');
     }
@@ -1533,6 +1791,9 @@ export default function DealerTablet() {
   const maxSeats = table?.max_seats || 9;
   const seatPositions = getSeatPositions(maxSeats);
   const visibleDirectives = activeDirectives.filter((d) => d && d.id && !ackedDirectiveIds[d.id]);
+  const unverifiedCount = tournamentMode
+    ? displayPlayers.filter((p) => isTournamentSeatPending(p)).length
+    : 0;
   const lowTimePlayers = displayPlayers.filter(p => p.time_remaining !== null && p.time_remaining > 0 && p.time_remaining <= 900);
   const expiredSeatTimers = Object.entries(seatTimers)
     .map(([seatKey, info]) => {
@@ -1745,9 +2006,18 @@ export default function DealerTablet() {
             : null;
           return (
             <div className="cmd-device-band bg-[#0A1829] border-b border-[#445E77] px-4 py-2.5 flex-shrink-0">
-              <div className="flex items-center gap-2 mb-2">
+              <div className="flex items-center gap-2 mb-2 flex-wrap">
                 <Trophy className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
                 <p className="text-sm font-bold text-[#F2F7FF] truncate flex-1">{tournamentMode.name}</p>
+                {unverifiedCount > 0 && (
+                  <span
+                    data-testid="dealer-awaiting-verification-badge"
+                    className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444] text-[#FCA5A5]"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5 text-[#EF4444]" aria-hidden="true" />
+                    Awaiting Verification ({unverifiedCount})
+                  </span>
+                )}
                 {isBreak && (
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#1054AE]/15 border border-[#1054AE]/30 text-[#F2F7FF]">On Break</span>
                 )}
@@ -1861,6 +2131,7 @@ export default function DealerTablet() {
                     clearTimeout(dealerLongPressRef.current);
                     if (!currentDealer) {
                       setDealerScanMode(true);
+                      setTournamentPlayerScanMode(false);
                       setScannerOpen(true);
                       setTargetSeat(null);
                       setScanError('');
@@ -1892,39 +2163,47 @@ export default function DealerTablet() {
               </SatinButton>
             </div>
 
-            {/* Dealer Push / Break Menu */}
+            {/* Dealer Push / Break Menu (with outside-click backdrop) */}
             {dealerPushMenu && (
-              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-[120%] z-30 bg-[#0A1829] border border-[#445E77] rounded-xl shadow-2xl p-3 w-52 space-y-1.5">
-                <p className="text-xs text-[#BDD0E2] mb-1 text-center font-semibold">Dealer Actions</p>
-                <SatinButton variant="primary" onClick={() => {
-                  setDealerPushMenu(false);
-                  setDealerScanMode(true);
-                  setScannerOpen(true);
-                  setTargetSeat(null);
-                  setScanError('');
-                  setScannedMember(null);
-                  setManualCode('');
-                }}
-                  className="w-full py-2.5 rounded-lg text-white text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8]">
-                  <Camera className="w-4 h-4" /> Scan New Dealer
-                </SatinButton>
-                {currentDealer && (
-                  <>
-                    <SatinButton variant="primary" onClick={() => handleDealerRotationAction('break')} disabled={quickCallBusy !== ''}
-                      className="w-full py-2.5 rounded-lg border border-[#1054AE]/40 text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1054AE]/25 disabled:opacity-50">
-                      <Coffee className="w-4 h-4" /> Send To Break
-                    </SatinButton>
-                    <SatinButton variant="secondary" onClick={() => handleDealerRotationAction('push')} disabled={quickCallBusy !== ''}
-                      className="w-full py-2.5 rounded-lg border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
-                      <ArrowRightLeft className="w-4 h-4" /> Push Off Table
-                    </SatinButton>
-                  </>
-                )}
-                <SatinButton variant="secondary" onClick={() => setDealerPushMenu(false)}
-                  className="w-full py-2 rounded-lg text-[#BDD0E2] text-xs font-medium active:bg-[#1B3753]">
-                  Cancel
-                </SatinButton>
-              </div>
+              <>
+                <div
+                  className="absolute inset-0 z-20"
+                  onClick={() => setDealerPushMenu(false)}
+                  aria-hidden="true"
+                />
+                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-[120%] z-30 bg-[#0A1829] border border-[#445E77] rounded-xl shadow-2xl p-3 w-52 space-y-1.5">
+                  <p className="text-xs text-[#BDD0E2] mb-1 text-center font-semibold">Dealer Actions</p>
+                  <SatinButton variant="primary" onClick={() => {
+                    setDealerPushMenu(false);
+                    setDealerScanMode(true);
+                    setTournamentPlayerScanMode(false);
+                    setScannerOpen(true);
+                    setTargetSeat(null);
+                    setScanError('');
+                    setScannedMember(null);
+                    setManualCode('');
+                  }}
+                    className="w-full py-2.5 rounded-lg text-white text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8]">
+                    <Camera className="w-4 h-4" /> Scan New Dealer
+                  </SatinButton>
+                  {currentDealer && (
+                    <>
+                      <SatinButton variant="primary" onClick={() => handleDealerRotationAction('break')} disabled={isPreview || quickCallBusy !== ''}
+                        className="w-full py-2.5 rounded-lg border border-[#1054AE]/40 text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1054AE]/25 disabled:opacity-50">
+                        <Coffee className="w-4 h-4" /> Send To Break
+                      </SatinButton>
+                      <SatinButton variant="secondary" onClick={() => handleDealerRotationAction('push')} disabled={isPreview || quickCallBusy !== ''}
+                        className="w-full py-2.5 rounded-lg border border-[#445E77] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
+                        <ArrowRightLeft className="w-4 h-4" /> Push Off Table
+                      </SatinButton>
+                    </>
+                  )}
+                  <SatinButton variant="secondary" onClick={() => setDealerPushMenu(false)}
+                    className="w-full py-2 rounded-lg text-[#BDD0E2] text-xs font-medium active:bg-[#1B3753]">
+                    Cancel
+                  </SatinButton>
+                </div>
+              </>
             )}
             {seatPositions.map(pos => {
               const player = displayPlayers.find(p => p.seat_number === pos.seat);
@@ -1936,6 +2215,13 @@ export default function DealerTablet() {
               const isLow = !isPaused && !isMealBreak && t !== null && t !== undefined && t <= 900 && t > 0;
               const isCritical = !isPaused && !isMealBreak && t !== null && t !== undefined && t <= 300 && t > 0;
               const isExpired = !isPaused && !isMealBreak && t !== null && t !== undefined && t <= 0;
+              const isPendingVerify = Boolean(tournamentMode && isTournamentSeatPending(player));
+              const seatEntryId = player?.entry_id || player?.id || '';
+              const seatVariant = isPendingVerify
+                ? 'secondary'
+                : (isExpired || isCritical)
+                  ? 'danger'
+                  : 'primary';
               const missedBlinds = Number(player?.missed_blinds) || 0;
               const activeSeatTimer = seatTimers[String(pos.seat)] || null;
               const seatTimerRem = activeSeatTimer && timerNowMs !== null
@@ -1956,8 +2242,9 @@ export default function DealerTablet() {
                       }
                     </SatinButton>
                   ) : (
-                    <SatinButton variant="danger"
-                      aria-label={`Seat ${pos.seat} - ${player.player_name || 'Player'}${isMealBreak ? ' - Meal Break' : isPaused ? ' - Paused' : ''}`}
+                    <SatinButton variant={seatVariant}
+                      aria-label={`Seat ${pos.seat} - ${player.player_name || 'Player'}${isPendingVerify ? ' - Pending Verify' : isMealBreak ? ' - Meal Break' : isPaused ? ' - Paused' : ''}`}
+                      style={isPendingVerify ? { borderColor: '#FCA5A5', boxShadow: '0 0 0 2px rgba(239,68,68,0.55)' } : undefined}
                       onPointerDown={() => {
                         if (tournamentMode) {
                           longPressRef.current = setTimeout(() => {
@@ -1982,13 +2269,15 @@ export default function DealerTablet() {
                         longPressRef.current = null;
                       }}
                       onContextMenu={e => e.preventDefault()}
-                      className={`relative w-14 h-14 rounded-full flex items-center justify-center border-2 select-none ${tournamentMode
-                        ? 'border-[#1054AE]/40 active:bg-[#EF4444]/30'
-                        : isPaused || isMealBreak ? 'border-[#1054AE]/60'
-                          : isExpired ? 'border-[#EF4444]/60 time-warn'
-                            : isCritical ? 'border-[#EF4444]/40 time-warn'
-                              : isLow ? 'border-[#1054AE]/40'
-                                : 'border-[#1054AE]/40'
+                      className={`relative w-14 h-14 rounded-full flex items-center justify-center border-2 select-none ${isPendingVerify
+                        ? 'border-[#FCA5A5]'
+                        : tournamentMode
+                          ? 'border-[#1054AE]/60'
+                          : isPaused || isMealBreak ? 'border-[#1054AE]/60'
+                            : isExpired ? 'border-[#EF4444]/80 time-warn'
+                              : isCritical ? 'border-[#EF4444]/60 time-warn'
+                                : isLow ? 'border-[#FCA5A5]/70'
+                                  : 'border-[#1054AE]/60'
                         }`}>
                       <span className="text-sm font-bold text-white">{pos.seat}</span>
                       {!tournamentMode && missedBlinds > 0 && (
@@ -1999,6 +2288,27 @@ export default function DealerTablet() {
                     </SatinButton>
                   )}
                   {player && <span className="text-xs text-[#BDD0E2] mt-0.5 max-w-[74px] truncate text-center font-medium">{player.player_name?.split(' ')[0]}</span>}
+                  {isPendingVerify && (
+                    <div className="flex flex-col items-center gap-0.5 mt-0.5">
+                      <span className="text-[9px] font-extrabold uppercase tracking-wide text-[#FCA5A5] bg-[#EF4444]/15 border border-[#EF4444]/70 px-1.5 py-0.5 rounded-full">
+                        Pending Verify
+                      </span>
+                      <SatinButton
+                        variant="primary"
+                        size="sm"
+                        disabled={isPreview || verifyingEntryId === seatEntryId}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          verifyTournamentPlayer(player);
+                        }}
+                        aria-label={`Verify ${player.player_name || 'Player'} At Seat ${pos.seat}`}
+                        className="px-2 py-0.5 rounded-md text-[10px] font-extrabold"
+                        style={{ minHeight: 22 }}
+                      >
+                        {verifyingEntryId === seatEntryId ? '...' : 'Verify'}
+                      </SatinButton>
+                    </div>
+                  )}
                   {!tournamentMode && player && (isPaused || isMealBreak) && (
                     <span className="text-[10px] font-bold text-[#F2F7FF] uppercase">
                       {isMealBreak ? 'Meal' : 'Paused'}
@@ -2020,9 +2330,9 @@ export default function DealerTablet() {
                     </span>
                   )}
                   {/* Tournament mode: chip count */}
-                  {tournamentMode && player && (
+                  {tournamentMode && player && Number(player.current_chips) > 0 && (
                     <span className="text-xs font-mono text-[#F2F7FF]">
-                      {player.current_chips ? (player.current_chips >= 1000 ? `${(player.current_chips / 1000).toFixed(0)}K` : player.current_chips) : ''}
+                      {Number(player.current_chips) >= 1000 ? `${(Number(player.current_chips) / 1000).toFixed(0)}K` : Number(player.current_chips)}
                     </span>
                   )}
                   {!tournamentMode && player?.membership_tier && player.membership_tier !== 'standard' && (
@@ -2055,20 +2365,43 @@ export default function DealerTablet() {
                       }`}>
                     <span className="text-xs text-[#BDD0E2] w-6">S{player.seat_number}</span>
                     <span className="text-sm text-white flex-1 truncate">{player.player_name}</span>
-                    {/* Tournament mode: show chips + bust-out */}
-                    {tournamentMode ? (
-                      <>
-                        {player.current_chips && (
-                          <span className="text-xs font-mono text-[#BDD0E2]">{player.current_chips >= 1000 ? `${(player.current_chips / 1000).toFixed(1)}K` : player.current_chips}</span>
-                        )}
-                        <button onClick={(e) => { e.stopPropagation(); bustOutPlayer(player); }}
-                          disabled={isBusting}
-                          data-tone="danger" className="cmd-device-key px-3 py-1.5 rounded-lg text-white text-xs font-bold disabled:opacity-50 flex items-center gap-1">
-                          {isBusting ? <Loader2 className="w-3 h-3 animate-spin" /> : <UserX className="w-3 h-3" />}
-                          BUST
-                        </button>
-                      </>
-                    ) : (
+                    {/* Tournament mode: show verification status + chips + confirmed bust-out */}
+                    {tournamentMode ? (() => {
+                      const rowPending = isTournamentSeatPending(player);
+                      const rowEntryId = player.entry_id || player.id || '';
+                      return (
+                        <>
+                          {rowPending && (
+                            <>
+                              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444] text-[#FCA5A5]">
+                                Pending Verify
+                              </span>
+                              <SatinButton
+                                variant="primary"
+                                size="sm"
+                                disabled={isPreview || verifyingEntryId === rowEntryId}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  verifyTournamentPlayer(player);
+                                }}
+                                className="px-2.5 py-1 rounded-lg text-xs font-bold"
+                              >
+                                {verifyingEntryId === rowEntryId ? '...' : 'Verify'}
+                              </SatinButton>
+                            </>
+                          )}
+                          {Number(player.current_chips) > 0 && (
+                            <span className="text-xs font-mono text-[#BDD0E2]">{Number(player.current_chips) >= 1000 ? `${(Number(player.current_chips) / 1000).toFixed(1)}K` : Number(player.current_chips)}</span>
+                          )}
+                          <button onClick={(e) => { e.stopPropagation(); setTournamentActionPlayer(player); }}
+                            disabled={isPreview || isBusting}
+                            data-tone="danger" className="cmd-device-key px-3 py-1.5 rounded-lg text-white text-xs font-bold disabled:opacity-50 flex items-center gap-1">
+                            {isBusting ? <Loader2 className="w-3 h-3 animate-spin" /> : <UserX className="w-3 h-3" />}
+                            BUST
+                          </button>
+                        </>
+                      );
+                    })() : (
                       <>
                         {/* Cash mode: status badge + time countdown + 44px touch targets */}
                         {(player.session_status === 'paused' || player.session_status === 'meal_break') && (
@@ -2143,25 +2476,34 @@ export default function DealerTablet() {
           </div>
 
           <div className="grid grid-cols-3 gap-2">
-            <SatinButton variant="primary" onClick={async () => {
+            <SatinButton variant="primary" disabled={isPreview} onClick={async () => {
+              if (isPreview) return;
               setHandCount(h => h + 1);
               try {
-                const res = await commanderFetch('/api/commander/dealer/hand-count', {
+                const res = await createDealerFetch()('/api/commander/dealer/hand-count', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({ table_number: parseInt(tableNumber, 10), action: 'increment' })
                 });
-                if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-                const json = await res.json();
-                if (json.success) setHandCount(json.hands_dealt);
-              } catch (err) { console.warn('Hand count error:', err); setToast({ type: 'error', text: 'Action Failed: Hand Count. Please Try Again.' }); }
+                const json = await readJson(res);
+                if (!res.ok || json?.success === false) {
+                  setHandCount(h => Math.max(0, h - 1));
+                  setToast({ type: 'error', text: apiMessage(json, 'Action Failed: Hand Count. Please Try Again.') });
+                  return;
+                }
+                if (typeof json?.hands_dealt === 'number') setHandCount(json.hands_dealt);
+              } catch (err) {
+                console.warn('Hand count error:', err);
+                setHandCount(h => Math.max(0, h - 1));
+                setToast({ type: 'error', text: 'Action Failed: Hand Count. Please Try Again.' });
+              }
             }} className="py-4 rounded-xl text-white text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8]"><Hash className="w-5 h-5" /> Hand +1</SatinButton>
-            <button onClick={requestFloor} disabled={floorRequested}
+            <button onClick={requestFloor} disabled={isPreview || floorRequested}
               data-tone={floorRequested ? 'primary' : 'danger'} className={`cmd-device-key py-4 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 ${floorRequested ? 'animate-pulse' : ''}`}>
               <Bell className="w-5 h-5" /> {floorRequested ? 'Called' : 'Floor!'}
             </button>
             <button onClick={() => breakTimer ? handleDealerRotationAction('return') : handleDealerRotationAction('break')}
-              disabled={quickCallBusy !== ''}
+              disabled={isPreview || quickCallBusy !== ''}
               data-tone={breakTimer ? 'primary' : undefined} className="cmd-device-key py-4 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50">
               <Coffee className="w-5 h-5" /> {breakTimer ? 'End Break' : 'Break'}
             </button>
@@ -2223,14 +2565,20 @@ export default function DealerTablet() {
           )}
 
           <div className="flex gap-2">
-            <SatinButton variant="secondary" onClick={async () => {
+            <SatinButton variant="secondary" disabled={isPreview} onClick={async () => {
+              if (isPreview) return;
               try {
-                const res = await commanderFetch('/api/commander/dealer/hand-count', {
+                const res = await createDealerFetch()('/api/commander/dealer/hand-count', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({ table_number: parseInt(tableNumber, 10), action: 'reset' })
                 });
-                if (res.ok) setHandCount(0);
+                const json = await readJson(res);
+                if (!res.ok || json?.success === false) {
+                  setToast({ type: 'error', text: apiMessage(json, 'Action Failed: Hand Reset. Please Try Again.') });
+                  return;
+                }
+                setHandCount(0);
               } catch (err) { console.warn('Hand reset error:', err); setToast({ type: 'error', text: 'Action Failed: Hand Reset. Please Try Again.' }); }
             }} className="flex-1 py-2.5 rounded-lg text-[#BDD0E2] text-xs font-medium flex items-center justify-center gap-1 active:bg-[#1B3753]"><RotateCcw className="w-3.5 h-3.5" /> Reset</SatinButton>
             <SatinButton variant="secondary" onClick={() => sendQuickFloorCall('time_collection', 'Time Collection')} disabled={quickCallBusy !== ''}
@@ -2268,7 +2616,22 @@ export default function DealerTablet() {
           <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 flex items-end justify-center" onClick={closeScanner}>
             <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg max-h-[85vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
               <div className="sticky top-0 bg-[#0A1829] border-b border-[#445E77] px-4 py-3 flex items-center justify-between z-10">
-                <div><h3 className="text-lg font-bold text-white">{dealerScanMode ? 'Scan Dealer, Push In' : `Scan Player, Seat ${targetSeat}`}</h3><p className="text-xs text-[#BDD0E2]">{dealerScanMode ? 'Scan Employee QR Code' : 'Scan Member QR Code'}</p></div>
+                <div>
+                  <h3 className="text-lg font-bold text-white">
+                    {dealerScanMode
+                      ? 'Scan Dealer, Push In'
+                      : tournamentPlayerScanMode
+                        ? `Scan Player QR - Register, Seat & Verify (Seat ${targetSeat})`
+                        : `Scan Player, Seat ${targetSeat}`}
+                  </h3>
+                  <p className="text-xs text-[#BDD0E2]">
+                    {dealerScanMode
+                      ? 'Scan Employee QR Code'
+                      : tournamentPlayerScanMode
+                        ? 'Scan Member QR Code To Register, Seat & Verify Active'
+                        : 'Scan Member QR Code'}
+                  </p>
+                </div>
                 <button onClick={closeScanner} className="p-2 rounded-lg active:bg-[#132A42]"><X className="w-5 h-5 text-[#BDD0E2]" /></button>
               </div>
               <div className="p-4 space-y-4">
@@ -2308,7 +2671,7 @@ export default function DealerTablet() {
                         <p className="text-[#EF4444] font-medium">Membership Not Active</p>
                         <p className="text-xs text-[#BDD0E2] mt-1">Player Needs To Renew At The Front Desk</p>
                       </div>
-                    ) : (scannedMember.time_balance_minutes || 0) <= 0 ? (
+                    ) : venueType === 'texas' && (scannedMember.time_balance_minutes || 0) <= 0 ? (
                       <div className="bg-[#1054AE]/10 border border-[#1054AE]/30 rounded-xl p-4 text-center">
                         <p className="text-[#F2F7FF] font-medium">No Time On Card</p>
                         <p className="text-xs text-[#BDD0E2] mt-1">Player Needs To Add Time At The Front Desk</p>
@@ -2324,8 +2687,8 @@ export default function DealerTablet() {
                             </div>
                           </div>
                         )}
-                        <SatinButton variant="primary" onClick={seatPlayer} className="w-full py-4 rounded-xl text-white text-lg font-semibold flex items-center justify-center gap-2 active:bg-[#22558D]">
-                          <CheckCircle2 className="w-5 h-5" /> Seat At S{targetSeat}, {scannedMember.time_balance_minutes} Min
+                        <SatinButton variant="primary" onClick={seatPlayer} disabled={isPreview} className="w-full py-4 rounded-xl text-white text-lg font-semibold flex items-center justify-center gap-2 active:bg-[#22558D]">
+                          <CheckCircle2 className="w-5 h-5" /> {venueType === 'texas' ? `Seat At S${targetSeat}, ${scannedMember.time_balance_minutes} Min` : `Seat At S${targetSeat}`}
                         </SatinButton>
                       </>
                     )}
@@ -2374,7 +2737,9 @@ export default function DealerTablet() {
                         <input type="text" value={manualCode} onChange={e => setManualCode(e.target.value)} placeholder={dealerScanMode ? "Employee QR Or RFID Card" : "CMD-1996-abc12345 Or RFID"}
                           className="flex-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
                           onKeyDown={e => e.key === 'Enter' && submitScannedPayload(manualCode)} />
-                        <SatinButton variant="primary" onClick={() => submitScannedPayload(manualCode)} className="px-4 py-2.5 text-white rounded-lg text-sm font-medium active:bg-[#0A4AA8]">{dealerScanMode ? 'Scan In' : 'Look Up'}</SatinButton>
+                        <SatinButton variant="primary" onClick={() => submitScannedPayload(manualCode)} className="px-4 py-2.5 text-white rounded-lg text-sm font-medium active:bg-[#0A4AA8]">
+                          {dealerScanMode ? 'Scan In' : tournamentPlayerScanMode ? 'Register & Seat' : 'Look Up'}
+                        </SatinButton>
                       </div>
                     </div>
                   </>
@@ -2594,7 +2959,9 @@ export default function DealerTablet() {
         {tournamentActionPlayer && (() => {
           const p = tournamentActionPlayer;
           const isEliminated = p.status === 'eliminated' || p.status === 'winner';
-          const busy = tdBusy !== '';
+          const pPendingVerify = isTournamentSeatPending(p);
+          const pEntryId = p.entry_id || p.id || '';
+          const busy = tdBusy !== '' || verifyingEntryId === pEntryId;
           return (
             <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setTournamentActionPlayer(null)}>
               <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-3 max-h-[88vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
@@ -2605,7 +2972,7 @@ export default function DealerTablet() {
                   <div className="min-w-0">
                     <h3 className="text-lg font-bold text-white truncate">{p.player_name}</h3>
                     <p className="text-sm text-[#BDD0E2]">
-                      {p.current_chips
+                      {Number(p.current_chips) > 0
                         ? `${Number(p.current_chips).toLocaleString()} Chips`
                         : 'No Chips Recorded'}
                       {p.rebuy_count > 0 ? `, ${Number(p.rebuy_count).toLocaleString()} Rebuy${p.rebuy_count === 1 ? '' : 's'}` : ''}
@@ -2613,6 +2980,24 @@ export default function DealerTablet() {
                     </p>
                   </div>
                 </div>
+
+                {pPendingVerify && (
+                  <div className="rounded-xl bg-[#EF4444]/15 border border-[#EF4444] p-3 space-y-2">
+                    <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide text-[#FCA5A5]">
+                      <AlertTriangle className="w-4 h-4 text-[#EF4444]" aria-hidden="true" />
+                      Pending Verification - Confirm Player Seated
+                    </div>
+                    <SatinButton
+                      variant="primary"
+                      onClick={() => verifyTournamentPlayer(p)}
+                      disabled={isPreview || busy}
+                      className="w-full py-3.5 rounded-xl text-white text-base font-extrabold flex items-center justify-center gap-2 disabled:opacity-50"
+                    >
+                      {verifyingEntryId === pEntryId ? <Loader2 className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
+                      Verify Player Active
+                    </SatinButton>
+                  </div>
+                )}
 
                 <SatinButton variant="primary" onClick={() => {
                   setChipEntryPlayer(p);
@@ -2670,6 +3055,18 @@ export default function DealerTablet() {
           <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setEmptySeatAction(null)}>
             <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-3 max-h-[85vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
               <h3 className="text-lg font-bold text-white">Seat {emptySeatAction} Is Open</h3>
+              <SatinButton
+                variant="primary"
+                disabled={isPreview || tdBusy !== ''}
+                onClick={() => {
+                  const seatTarget = emptySeatAction;
+                  setEmptySeatAction(null);
+                  openScanner(seatTarget, { tournamentScan: true });
+                }}
+                className="w-full py-4 rounded-xl text-white text-base font-bold flex items-center justify-center gap-2.5 disabled:opacity-50"
+              >
+                <ScanLine className="w-5 h-5" /> Scan Player QR (Register &amp; Seat)
+              </SatinButton>
               {(tournamentMode.alternates || []).length > 0 ? (
                 <>
                   <p className="text-sm text-[#BDD0E2]">Seat Alternate Here</p>
@@ -2828,7 +3225,7 @@ export default function DealerTablet() {
               </h3>
               <p className="text-sm text-[#BDD0E2]">
                 Current: <span className="font-mono font-bold text-white">
-                  {chipEntryPlayer.current_chips ? chipEntryPlayer.current_chips.toLocaleString() : 'Not Set'}
+                  {Number(chipEntryPlayer.current_chips) > 0 ? Number(chipEntryPlayer.current_chips).toLocaleString() : 'Not Set'}
                 </span>
               </p>
               <input

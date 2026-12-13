@@ -60,6 +60,10 @@ const LoadError = dynamic(
     () => import('../../../src/components/commander/shared/LoadError'),
     { ssr: false }
 );
+const TabletQrSeatModal = dynamic(
+    () => import('../../../src/components/commander/tablets/TabletQrSeatModal'),
+    { ssr: false }
+);
 
 // Warm offline-capable write helpers once idle so first load stays under budget
 // while keeping offline service/pickup writes ready before any Wi-Fi drop.
@@ -135,8 +139,12 @@ function getTimerColor(seconds, status) {
     if (status === 'paused' || status === 'meal_break') return '#1054AE';
     if (seconds <= 0) return '#EF4444';
     if (seconds <= 300) return '#EF4444';
-    if (seconds <= 900) return '#1054AE';
+    if (seconds <= 900) return '#FCA5A5';
     return '#1054AE';
+}
+
+function isSeatPendingVerification(player) {
+    return Boolean(player?.is_tournament_player && (player.pending_verification || player.verified === false));
 }
 
 function extractErr(json, fallback) {
@@ -268,11 +276,27 @@ export default function TabletDisplay() {
     const pickupSubmitting = useRef(false);
     const [pickupCallSeat, setPickupCallSeat] = useState(null);
     const [printingSlip, setPrintingSlip] = useState(false);
+    const [qrModalState, setQrModalState] = useState(null);
+    const [verifyingEntryId, setVerifyingEntryId] = useState('');
+    const verifyingEntriesRef = useRef(new Set());
 
     const [fallbackVenueId] = useState(() => getVenueId());
     const venueId = venue || data?.table?.venue_id || fallbackVenueId || '';
     const venueIdRef = useRef(venueId);
     useEffect(() => { venueIdRef.current = venueId; }, [venueId]);
+
+    const buildGuardedFetch = useCallback((extraHeaders = {}) => {
+        const credVenue = venue || fallbackVenueId || venueIdRef.current || '';
+        return createGuardedTabletFetch({
+            venueId: credVenue,
+            tableNumber,
+            onRevoked: (status, json, sentToken) => inspectRevocationRef.current(status, json, sentToken),
+            fetchImpl: (url, init = {}) => fetch(url, {
+                ...init,
+                headers: buildTabletAuthHeaders({ ...extraHeaders, ...(init.headers || {}) }),
+            }),
+        });
+    }, [venue, fallbackVenueId, tableNumber]);
 
     // Wave 3: Shared tablet battery telemetry, ping alert, revocation guard, wake lock & online strip
     const { batteryPct, isCharging } = useTabletBatteryTelemetry();
@@ -289,12 +313,23 @@ export default function TabletDisplay() {
 
     const { pingActive, dismissPing } = useTabletPingAlert(preview ? null : data?.ping_requested_at);
     useScreenWakeLock(!preview);
-    const { isOnline, justReconnected } = useTabletOnlineStatus();
+    const fetchDataRef = useRef(null);
+    const { isOnline, justReconnected } = useTabletOnlineStatus({
+        onReconnect: () => {
+            fetchDataRef.current?.();
+            if (!preview) {
+                import('../../../src/lib/commander/offlineQueue')
+                    .then((m) => m.flushOfflineQueue?.())
+                    .catch(e => console.warn('[tablet] queued requests unavailable', e?.message));
+            }
+        },
+    });
 
     // Escape closes the topmost tablet dialog (QA wave 2 A18).
     useEscapeToClose([
         [pinOpen, () => setPinOpen(false)],
         [pingActive, dismissPing],
+        [Boolean(qrModalState), () => setQrModalState(null)],
         [conciergeOpen, () => setConciergeOpen(false)],
         [serviceOpen, () => setServiceOpen(false)],
         [activeSeatModal, () => setActiveSeatModal(null)],
@@ -458,6 +493,8 @@ export default function TabletDisplay() {
         }
     }, [router.isReady, tableNumber, venue, fallbackVenueId, preview, clearRevokedState]);
 
+    fetchDataRef.current = fetchData;
+
     useCommanderSync(
         venueId,
         () => {
@@ -465,23 +502,18 @@ export default function TabletDisplay() {
             reloadLocalSeatTimers();
             reloadLocalHouseRules();
         },
-        { entities: ['tables', 'games', 'dealers', 'floor_calls'] }
+        { entities: ['tables', 'games', 'dealers', 'floor_calls', 'tournaments', 'sessions'] }
     );
 
     useEffect(() => {
         if (!router.isReady || !tableNumber) return;
         const ctrl = new AbortController();
-        const reconnect = () => {
-            fetchData(ctrl.signal);
-            if (!preview) {
-                import('../../../src/lib/commander/offlineQueue')
-                    .then((m) => m.flushOfflineQueue?.())
-                    .catch(e => console.warn('[tablet] queued requests unavailable', e?.message));
-            }
-        };
-        if (navigator.onLine && !preview) reconnect();
-        else fetchData(ctrl.signal);
-        window.addEventListener('online', reconnect);
+        fetchData(ctrl.signal);
+        if (typeof navigator !== 'undefined' && navigator.onLine && !preview) {
+            import('../../../src/lib/commander/offlineQueue')
+                .then((m) => m.flushOfflineQueue?.())
+                .catch(e => console.warn('[tablet] queued requests unavailable', e?.message));
+        }
         const poll = setInterval(() => {
             if (typeof document !== 'undefined' && document.hidden) return;
             fetchData(ctrl.signal);
@@ -489,7 +521,6 @@ export default function TabletDisplay() {
         return () => {
             ctrl.abort();
             clearInterval(poll);
-            window.removeEventListener('online', reconnect);
         };
     }, [router.isReady, tableNumber, fetchData, preview]);
 
@@ -574,6 +605,7 @@ export default function TabletDisplay() {
         let reconnects = 0;
         const MAX_RECONNECT = 3;
         let currentChannel = null;
+        let unsubBroadcast = null;
         let reconnectTimer = null;
         let client = null;
 
@@ -606,15 +638,22 @@ export default function TabletDisplay() {
             currentChannel = channel;
         }
 
-        loadTabletSupabase().then((sb) => {
+        Promise.all([
+            loadTabletSupabase(),
+            import('../../../src/lib/commander/tabletBroadcastClient'),
+        ]).then(([sb, { subscribeTableSync }]) => {
             if (cancelled || !sb) return;
             client = sb;
             connectChannel();
+            unsubBroadcast = subscribeTableSync(sb, venueId, tableNumber, () => fetchData());
         });
 
         return () => {
             cancelled = true;
             if (reconnectTimer) clearTimeout(reconnectTimer);
+            if (typeof unsubBroadcast === 'function') {
+                try { unsubBroadcast(); } catch { /* ignore */ }
+            }
             if (currentChannel && client) {
                 try { client.removeChannel(currentChannel); } catch { /* ignore */ }
             }
@@ -629,7 +668,7 @@ export default function TabletDisplay() {
         if (!tournamentId) return;
         try {
             const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
-            const res = await fetch(`/api/commander/tournaments/${tournamentId}/clock`, fetchOpts);
+            const res = await buildGuardedFetch()(`/api/commander/tournaments/${tournamentId}/clock`, fetchOpts);
             if (!res.ok) return;
             const json = await res.json().catch(() => ({}));
             if (!json.success) return;
@@ -644,7 +683,7 @@ export default function TabletDisplay() {
         } catch (err) {
             if (err?.name !== 'AbortError') console.warn('Tablet clock fetch error:', err);
         }
-    }, [tournamentId]);
+    }, [tournamentId, buildGuardedFetch]);
 
     const fetchHandForHand = useCallback(async (signal) => {
         if (!tournamentId) return;
@@ -654,14 +693,14 @@ export default function TabletDisplay() {
                 headers,
                 ...(signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {})
             };
-            const res = await fetch(`/api/commander/tournaments/${tournamentId}/hand-for-hand`, fetchOpts);
+            const res = await buildGuardedFetch()(`/api/commander/tournaments/${tournamentId}/hand-for-hand`, fetchOpts);
             if (!res.ok) return;
             const json = await res.json().catch(() => ({}));
             if (json?.success) setH4hState(apiData(json));
         } catch (err) {
             if (err?.name !== 'AbortError') console.warn('Tablet H4H fetch error:', err);
         }
-    }, [tournamentId]);
+    }, [tournamentId, buildGuardedFetch]);
 
     useEffect(() => {
         fetchHandForHandRef.current = fetchHandForHand;
@@ -709,17 +748,17 @@ export default function TabletDisplay() {
         setH4hBusy(true);
         try {
             const headers = buildTabletAuthHeaders({ 'Content-Type': 'application/json' });
-            const res = await fetch(`/api/commander/tournaments/${tournamentId}/hand-for-hand`, {
+            const res = await buildGuardedFetch()(`/api/commander/tournaments/${tournamentId}/hand-for-hand`, {
                 method: 'POST',
                 headers,
                 body: JSON.stringify({ action: nextAction, table_number: parsedTableNum })
             });
             const json = await res.json().catch(() => ({}));
             if (res.status === 401 || res.status === 403) {
-                setToastMsg({ type: 'error', text: 'Enter Staff PIN To Update Hand-For-Hand' });
+                setToastMsg({ type: 'error', text: 'Enter Staff PIN To Pair Tablet For Hand-For-Hand' });
                 setPinValue('');
                 setPinError('');
-                setPinPurpose('dealer');
+                setPinPurpose('pair');
                 setPinOpen(true);
                 return;
             }
@@ -813,9 +852,11 @@ export default function TabletDisplay() {
                 body: JSON.stringify({ pin_code: pinValue, venue_id: venueId || undefined })
             });
             const json = await res.json().catch(() => ({}));
-            if (res.ok && json.success && apiData(json).staff) {
+            const payload = apiData(json);
+            const verifiedStaff = payload.staff || payload.session || null;
+            if (res.ok && json.success && verifiedStaff) {
                 // Any staff PIN entered on this tablet pairs it with its table.
-                const paired = await pairDevice({ venueId, tableNumber: Number(tableNumber), staffSession: apiData(json).staff });
+                const paired = await pairDevice({ venueId, tableNumber: Number(tableNumber), staffSession: verifiedStaff });
                 if (paired) clearRevokedState();
                 setPinOpen(false);
                 setPinValue('');
@@ -825,6 +866,23 @@ export default function TabletDisplay() {
                         : { type: 'error', text: 'Could Not Pair This Tablet - Try Again' });
                     fetchData();
                     return;
+                }
+                if (typeof window !== 'undefined') {
+                    try {
+                        const persistedStaff = {
+                            ...verifiedStaff,
+                            auth_type: verifiedStaff.auth_type || 'pin',
+                            pin_verified: true,
+                            ...(payload.permissions ? { permissions: payload.permissions } : {}),
+                        };
+                        window.localStorage.setItem('commander_staff', JSON.stringify(persistedStaff));
+                        if (payload.venue && typeof payload.venue === 'object') {
+                            window.localStorage.setItem('commander_venue', JSON.stringify(payload.venue));
+                        }
+                        if (verifiedStaff.venue_id !== undefined && verifiedStaff.venue_id !== null) {
+                            window.localStorage.setItem('commander_active_venue_id', String(verifiedStaff.venue_id));
+                        }
+                    } catch { /* ignore unavailable storage */ }
                 }
                 router.push(`/commander/dealer/${tableNumber}`);
             } else {
@@ -881,6 +939,72 @@ export default function TabletDisplay() {
         setToastMsg({ type: 'success', text: `Seat ${seatNum} Timer Cleared` });
     };
 
+    const verifyTournamentPlayer = useCallback(async (player) => {
+        if (preview || !player) return;
+        const tournId = player.tournament_id || tournamentId;
+        const entryId = player.entry_id || player.id;
+        if (!tournId || !entryId || verifyingEntriesRef.current.has(entryId)) return;
+        verifyingEntriesRef.current.add(entryId);
+        setVerifyingEntryId(entryId);
+        const action = `tablet-${tableNumber}-verify-${entryId}`;
+        let finishOp = null;
+        try {
+            const { resilientWrite, floorOperationKey, finishFloorOperation } = await loadTabletWriteHelpers();
+            finishOp = finishFloorOperation;
+            const wr = await resilientWrite(
+                `/api/commander/tournaments/${encodeURIComponent(tournId)}/entries/${encodeURIComponent(entryId)}/verify`,
+                {
+                    method: 'POST',
+                    headers: {
+                        'X-Idempotency-Key': floorOperationKey(venueId, action, [tournId, entryId, player.seat_number]),
+                    },
+                    body: {
+                        table_number: parseInt(tableNumber, 10),
+                        seat_number: player.seat_number,
+                        method: 'dealer_tap',
+                    },
+                },
+                {
+                    actionType: 'tournament_verify',
+                    label: `Verify ${player.player_name || 'Player'} - Table ${tableNumber}`,
+                    fetchImpl: buildGuardedFetch(),
+                }
+            );
+            if (wr.status === 401 || wr.status === 403) {
+                setToastMsg({ type: 'error', text: 'Pair Tablet Or Enter Staff PIN To Verify Player' });
+                setPinValue('');
+                setPinError('');
+                setPinPurpose('pair');
+                setPinOpen(true);
+                return;
+            }
+            if (!wr.ok) {
+                setToastMsg({ type: 'error', text: wr.error || 'Failed To Verify Player' });
+                return;
+            }
+            setToastMsg({
+                type: 'success',
+                text: wr.queuedOffline
+                    ? `Offline - ${player.player_name || 'Player'} Verification Queued`
+                    : `${player.player_name || 'Player'} Verified Active`,
+            });
+            setActiveSeatModal((cur) => (
+                cur && (cur.player?.entry_id || cur.player?.id) === entryId ? null : cur
+            ));
+            if (!wr.queuedOffline) {
+                broadcastChange('tournaments');
+                broadcastChange('tables');
+                await fetchData();
+            }
+        } catch {
+            setToastMsg({ type: 'error', text: 'Connection Error - Try Again' });
+        } finally {
+            if (typeof finishOp === 'function') finishOp(venueId, action);
+            verifyingEntriesRef.current.delete(entryId);
+            setVerifyingEntryId((cur) => (cur === entryId ? '' : cur));
+        }
+    }, [preview, tournamentId, tableNumber, venueId, buildGuardedFetch, fetchData]);
+
     const callFloorToPickUp = async (seatNum, timerInfo) => {
         if (!venueId || !tableNumber) {
             setToastMsg({ type: 'error', text: 'Venue Not Ready Yet' });
@@ -890,33 +1014,52 @@ export default function TabletDisplay() {
         pickupSubmitting.current = true;
         const action = `tablet-${tableNumber}-pickup-${seatNum}`;
         setPickupCallSeat(seatNum);
+        let finishOp = null;
         try {
-            const { floorOperationKey } = await loadTabletWriteHelpers();
-            const res = await deviceCredentialFetch(venueId, tableNumber)('/api/commander/services/request', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': floorOperationKey(venueId, action, [seatNum, timerInfo?.expiresAt]) },
-                body: JSON.stringify({
-                    venue_id: venueId,
-                    table_number: parseInt(tableNumber, 10),
-                    seat_number: parseInt(seatNum, 10),
-                    request_type: 'floor',
-                    source: 'table_tablet',
-                    details: {
-                        notes: `Seat ${seatNum} (${timerInfo?.playerName || 'Player'}) ${timerInfo?.label || 'Away / TMW'} Expired 0:00 - Call Floor To Pick Up Chips`,
+            const { resilientWrite, floorOperationKey, finishFloorOperation } = await loadTabletWriteHelpers();
+            finishOp = finishFloorOperation;
+            const wr = await resilientWrite(
+                '/api/commander/floor-call',
+                {
+                    method: 'POST',
+                    headers: {
+                        'X-Idempotency-Key': floorOperationKey(venueId, action, [seatNum, timerInfo?.expiresAt]),
                     },
-                }),
-            });
-            const json = await res.json().catch(() => ({}));
-            if (!res.ok || !json.success) {
-                setToastMsg({ type: 'error', text: extractErr(json, 'Floor Pick Up Call Failed') });
+                    body: {
+                        venue_id: venueId,
+                        table_number: parseInt(tableNumber, 10),
+                        seat_number: parseInt(seatNum, 10),
+                        request_type: 'floor',
+                        source: 'table_tablet',
+                        details: {
+                            notes: `Seat ${seatNum} (${timerInfo?.playerName || 'Player'}) ${timerInfo?.label || 'Away / TMW'} Expired 0:00 - Call Floor To Pick Up Chips`,
+                        },
+                    },
+                },
+                {
+                    actionType: 'floor_call',
+                    label: `Floor Pick Up - Table ${tableNumber} Seat ${seatNum}`,
+                    fetchImpl: buildGuardedFetch(),
+                }
+            );
+            if (!wr.ok) {
+                setToastMsg({ type: 'error', text: wr.error || 'Floor Pick Up Call Failed' });
                 return;
             }
-            broadcastChange('floor_calls');
-            broadcastChange('tables');
-            setToastMsg({ type: 'success', text: `Floor Called To Pick Up Seat ${seatNum}` });
+            if (!wr.queuedOffline) {
+                broadcastChange('floor_calls');
+                broadcastChange('tables');
+            }
+            setToastMsg({
+                type: 'success',
+                text: wr.queuedOffline
+                    ? `Offline - Floor Pick Up Queued For Seat ${seatNum}`
+                    : `Floor Called To Pick Up Seat ${seatNum}`,
+            });
         } catch {
             setToastMsg({ type: 'error', text: 'Connection Error - Try Again' });
         } finally {
+            if (typeof finishOp === 'function') finishOp(venueId, action);
             pickupSubmitting.current = false;
             setPickupCallSeat(null);
         }
@@ -931,7 +1074,7 @@ export default function TabletDisplay() {
         setHouseRuleSaving(ruleKey);
         try {
             const headers = buildTabletAuthHeaders({ 'Content-Type': 'application/json' });
-            const res = await fetch('/api/commander/tables/house-rules', {
+            const res = await buildGuardedFetch()('/api/commander/tables/house-rules', {
                 method: 'POST',
                 headers,
                 body: JSON.stringify({
@@ -945,10 +1088,10 @@ export default function TabletDisplay() {
             const json = await res.json().catch(() => ({}));
             if (res.status === 401 || res.status === 403) {
                 setHouseRules(prevRules);
-                setToastMsg({ type: 'error', text: 'Enter Staff PIN To Update Table House Rules' });
+                setToastMsg({ type: 'error', text: 'Enter Staff PIN To Pair Tablet For House Rules' });
                 setPinValue('');
                 setPinError('');
-                setPinPurpose('dealer');
+                setPinPurpose('pair');
                 setPinOpen(true);
                 return;
             }
@@ -1087,6 +1230,9 @@ export default function TabletDisplay() {
         return { number: seatNum, player: player || null };
     });
     const occupiedCount = seatArr.filter(s => s.player).length;
+    const occupiedSeatNumbers = seatArr.filter(s => s.player).map(s => s.number);
+    const firstOpenSeat = seatArr.find(s => !s.player)?.number || 1;
+    const unverifiedCount = seatArr.filter(s => isSeatPendingVerification(s.player)).length;
     const expiredSeatTimers = Object.entries(seatTimers)
         .map(([seatKey, info]) => {
             const remSec = now && info?.expiresAt
@@ -1165,9 +1311,15 @@ export default function TabletDisplay() {
                     <TabletFloorToolsBar
                         venueId={venue || table?.venue_id || getVenueId()}
                         tableNumber={tableNum}
+                        maxSeats={maxSeats}
                         sessions={players}
+                        onCardScanned={(scan) => {
+                            if (preview || !scan?.value) return;
+                            setQrModalState({ seatNumber: firstOpenSeat, initialCode: scan.value });
+                        }}
                         onSessionUpdated={() => {
                             try { broadcastChange('sessions'); } catch { /* non-fatal */ }
+                            fetchData();
                         }}
                     />
                 </div>
@@ -1190,8 +1342,17 @@ export default function TabletDisplay() {
                     })}
                 </div>
 
-                {/* Corner Floating Controls: Print Seat Slip + QR Table Concierge + Player Service + PIN Dealer Switch */}
+                {/* Corner Floating Controls: Scan QR + Print Seat Slip + QR Table Concierge + Player Service + PIN Dealer Switch */}
                 <div className="cmd-tablet-action-tools" style={{ top: toolsBarH + (isTabletH4hActive ? 156 : isTournamentTable ? 68 : 12), right: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <SatinButton variant="primary"
+                        type="button"
+                        disabled={preview}
+                        onClick={() => setQrModalState({ seatNumber: firstOpenSeat, initialCode: '' })}
+                        aria-label="Scan Player QR"
+                        style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid #1054AE', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+                    >
+                        <QrCode size={14} color="#F2F7FF" /> Scan QR
+                    </SatinButton>
                     <SatinButton variant="secondary"
                         type="button"
                         disabled={preview}
@@ -1221,6 +1382,7 @@ export default function TabletDisplay() {
                     </SatinButton>
                     <SatinButton variant="secondary"
                         type="button"
+                        disabled={preview}
                         onClick={() => { setServiceType('food'); setServiceSeat(''); setServiceOpen(true); }}
                         style={{ padding: '8px 14px', borderRadius: 10, border: '1px solid #445E77', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
                     >
@@ -1266,6 +1428,27 @@ export default function TabletDisplay() {
                             </div>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 24, flexShrink: 0 }}>
+                            {unverifiedCount > 0 && (
+                                <span
+                                    data-testid="tablet-awaiting-verification-badge"
+                                    style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 6,
+                                        padding: '6px 12px',
+                                        borderRadius: 999,
+                                        background: 'rgba(239,68,68,0.16)',
+                                        border: '1px solid #EF4444',
+                                        color: '#FCA5A5',
+                                        fontSize: 12,
+                                        fontWeight: 800,
+                                        whiteSpace: 'nowrap',
+                                    }}
+                                >
+                                    <AlertTriangle size={14} color="#EF4444" aria-hidden="true" />
+                                    Awaiting Verification ({unverifiedCount})
+                                </span>
+                            )}
                             <div style={{ textAlign: 'center' }}>
                                 <div style={{ fontSize: 12, fontWeight: 600, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: 1.5 }}>
                                     {isBreakLevel ? 'Status' : 'Level'}
@@ -1315,7 +1498,7 @@ export default function TabletDisplay() {
                                     padding: '5px 12px', borderRadius: 999,
                                     background: allTablesComplete ? 'rgba(16, 84, 174,0.2)' : '#132A42',
                                     border: `1px solid ${allTablesComplete ? '#1054AE' : '#445E77'}`,
-                                    color: allTablesComplete ? '#F2F7FF' : '#F2F7FF',
+                                    color: '#F2F7FF',
                                     fontSize: 13, fontWeight: 800
                                 }}>
                                     {completedCount} Of {totalTables} Tables Complete
@@ -1516,6 +1699,8 @@ export default function TabletDisplay() {
 
                                     const isExpired = !isPaused && !isMealBreak && seat.player?.is_expired;
                                     const isCritical = !isPaused && !isMealBreak && seat.player?.is_critical;
+                                    const isPendingVerify = isSeatPendingVerification(seat.player);
+                                    const seatEntryId = seat.player?.entry_id || seat.player?.id || '';
                                     const seatAwayTimer = seatTimers[String(seat.number)] || null;
                                     const seatAwayRem = seatAwayTimer && now !== null
                                         ? Math.max(0, Math.ceil((seatAwayTimer.expiresAt - now) / 1000))
@@ -1523,28 +1708,52 @@ export default function TabletDisplay() {
                                     const seatAwayExpired = Boolean(seatAwayTimer && seatAwayRem !== null && seatAwayRem <= 0);
                                     const borderColor = seatAwayExpired
                                         ? '#EF4444'
-                                        : seatAwayTimer
-                                            ? '#1054AE'
-                                            : isOccupied
-                                                ? (isExpired ? '#EF4444' : isPaused ? '#1054AE' : isMealBreak ? '#1054AE' : isCritical ? '#1054AE' : 'rgba(16, 84, 174,0.55)')
-                                                : 'rgba(68,94,119,0.5)';
+                                        : isPendingVerify
+                                            ? '#FCA5A5'
+                                            : seatAwayTimer
+                                                ? '#1054AE'
+                                                : isOccupied
+                                                    ? (isExpired ? '#EF4444' : isPaused ? '#1054AE' : isMealBreak ? '#1054AE' : isCritical ? '#EF4444' : seat.player?.is_tournament_player && seat.player?.verified === true ? '#F2F7FF' : 'rgba(16, 84, 174,0.55)')
+                                                    : 'rgba(68,94,119,0.5)';
+                                    const activateSeat = () => {
+                                        if (isOccupied) {
+                                            setActiveSeatModal(seat);
+                                        } else if (!preview) {
+                                            setQrModalState({ seatNumber: seat.number, initialCode: '' });
+                                        }
+                                    };
 
                                     return (
                                         <div
                                             key={seat.number}
                                             className={seatClass(leftPct)}
-                                            onClick={() => isOccupied && setActiveSeatModal(seat)}
+                                            role="button"
+                                            tabIndex={isOccupied || !preview ? 0 : -1}
+                                            aria-label={isOccupied
+                                                ? `Seat ${seat.number} - ${fullName}${isPendingVerify ? ' - Pending Verify' : ''}`
+                                                : `Seat ${seat.number} Open - Scan Player QR`}
+                                            onClick={activateSeat}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter' || e.key === ' ') {
+                                                    e.preventDefault();
+                                                    activateSeat();
+                                                }
+                                            }}
                                             style={{
                                             position: 'absolute', top: pos.top, left: pos.left,
                                             transform: badgeTransform, zIndex: 2,
                                             display: 'flex', flexDirection: badgeDirection, alignItems: 'center', gap: sp(10, 3),
-                                            background: (isExpired || seatAwayExpired) ? 'rgba(239,68,68,0.18)' : 'rgba(10,24,41,0.92)',
+                                            background: (isExpired || seatAwayExpired)
+                                                ? 'rgba(239,68,68,0.18)'
+                                                : isPendingVerify
+                                                    ? 'rgba(239,68,68,0.12)'
+                                                    : 'rgba(10,24,41,0.92)',
                                             borderRadius: sp(14, 6),
                                             padding: `${sp(6, 2)} ${sp(12, 4)} ${sp(6, 2)} ${sp(6, 2)}`,
                                             border: `2px solid ${borderColor}`,
                                             backdropFilter: 'blur(8px)',
                                             minWidth: sp(90, 30),
-                                            cursor: isOccupied ? 'pointer' : 'default',
+                                            cursor: isOccupied || !preview ? 'pointer' : 'default',
                                             animation: (isExpired || seatAwayExpired) ? 'pulse-border 1.5s ease-in-out infinite' : 'none'
                                         }}>
                                             {/* Avatar circle */}
@@ -1553,7 +1762,7 @@ export default function TabletDisplay() {
                                                 width: sp(60, 20), height: sp(60, 20), borderRadius: '50%', flexShrink: 0,
                                                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                                                 background: isOccupied
-                                                    ? 'var(--sd-cobalt, #1054AE)'
+                                                    ? (isPendingVerify ? '#2A0A0A' : 'var(--sd-cobalt, #1054AE)')
                                                     : 'rgba(255,255,255,0.06)',
                                                 border: `2px solid ${borderColor}`
                                             }}>
@@ -1587,10 +1796,34 @@ export default function TabletDisplay() {
                                                 {isOccupied && (isPaused || isMealBreak) && (
                                                     <div className="ca-seat__meta" style={{
                                                         fontSize: sp(11, 8), fontWeight: 800,
-                                                        color: isMealBreak ? '#F2F7FF' : '#F2F7FF',
+                                                        color: '#F2F7FF',
                                                         textTransform: 'uppercase', letterSpacing: 0.5, lineHeight: 1.2
                                                     }}>
                                                         {isMealBreak ? 'Meal Break' : 'Paused'}
+                                                    </div>
+                                                )}
+                                                {isPendingVerify && (
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 2, justifyContent: isRightSide ? 'flex-end' : 'flex-start', flexWrap: 'wrap' }}>
+                                                        <span style={{
+                                                            fontSize: sp(10, 7), fontWeight: 900,
+                                                            color: '#FCA5A5', textTransform: 'uppercase', letterSpacing: 0.4,
+                                                        }}>
+                                                            Pending Verify
+                                                        </span>
+                                                        <SatinButton
+                                                            variant="primary"
+                                                            size="sm"
+                                                            disabled={preview || verifyingEntryId === seatEntryId}
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                verifyTournamentPlayer(seat.player);
+                                                            }}
+                                                            onKeyDown={(e) => e.stopPropagation()}
+                                                            aria-label={`Verify ${fullName} At Seat ${seat.number}`}
+                                                            style={{ padding: '2px 8px', minHeight: 24, fontSize: 11, fontWeight: 800, borderRadius: 6 }}
+                                                        >
+                                                            {verifyingEntryId === seatEntryId ? '...' : 'Verify'}
+                                                        </SatinButton>
                                                     </div>
                                                 )}
                                                 {seatAwayTimer && seatAwayRem !== null && (
@@ -1732,6 +1965,32 @@ export default function TabletDisplay() {
                     />
                 )}
 
+                {/* ── Lazy Unified Player QR Scan-In Modal (Cash & Tournament) ── */}
+                {qrModalState && !preview && (
+                    <TabletQrSeatModal
+                        open
+                        onClose={() => setQrModalState(null)}
+                        mode={isTournamentTable ? 'tournament' : 'cash'}
+                        tableNumber={tableNum}
+                        seatNumber={qrModalState.seatNumber}
+                        maxSeats={maxSeats}
+                        occupiedSeats={occupiedSeatNumbers}
+                        venueId={venueId}
+                        tournamentName={tournamentName}
+                        initialCode={qrModalState.initialCode || ''}
+                        fetchFn={buildGuardedFetch()}
+                        onSuccess={(summary) => {
+                            setToastMsg({
+                                type: 'success',
+                                text: `${summary.playerName} ${summary.outcomeLabel} (Seat ${summary.seatNumber})`,
+                            });
+                            broadcastChange('tables');
+                            if (isTournamentTable) broadcastChange('tournaments');
+                            fetchData();
+                        }}
+                    />
+                )}
+
                 {/* ── Lazy Interactive Modals (Seat Timer, Service Request, PIN Switch) ── */}
                 {(activeSeatModal || serviceOpen || pinOpen) && (
                     <TabletActionModals
@@ -1751,6 +2010,8 @@ export default function TabletDisplay() {
                         pickupCallSeat={pickupCallSeat}
                         printingSlip={printingSlip}
                         handlePrintSeatSlip={handlePrintSeatSlip}
+                        verifyTournamentPlayer={verifyTournamentPlayer}
+                        verifyingEntryId={verifyingEntryId}
                         serviceOpen={serviceOpen}
                         setServiceOpen={setServiceOpen}
                         serviceType={serviceType}
