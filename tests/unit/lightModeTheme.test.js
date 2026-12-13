@@ -139,9 +139,10 @@ describe('Wiring, zero-FOUC boot, print isolation, and dual-drawer parity', () =
     expect(classifyAppThemeRoute('/commander/displays/waitlist')).toBe('tv');
   });
 
-  it('preserves danger aria-pressed crimson styling in dark & light CSS and remaps dark-danger banners in light mode', () => {
+  it('preserves danger aria-pressed crimson styling in dark & light CSS without raising specificity above card variant', () => {
     const satinCss = read('styles/commander-satin-primitives.css');
-    expect(satinCss).toContain('.cmd-satin-btn[data-variant]:not([data-variant="danger"])[aria-pressed="true"]');
+    expect(satinCss).toContain('.cmd-satin-btn[data-variant][aria-pressed="true"]:where(:not([data-variant="danger"]))');
+    expect(satinCss).not.toContain('.cmd-satin-btn[data-variant]:not([data-variant="danger"])[aria-pressed="true"]');
 
     const lightCss = read('styles/commander-light-mode.css');
     expect(lightCss).toContain('[data-variant="danger"], [data-tone="danger"]');
