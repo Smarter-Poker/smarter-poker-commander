@@ -25,11 +25,6 @@ import {
   Table2, Users, CheckCircle2, Command, AlertTriangle, Sparkles, WifiOff, FlaskConical,
   BookOpen, Copy, Contrast, Moon, Sun, Monitor,
 } from 'lucide-react';
-import {
-  THEME_CHANGE_EVENT,
-  writeStoredThemeMode,
-  syncCurrentDocumentTheme,
-} from '@smarter-poker/commander-shared/lib/commander/themeMode';
 import { SatinButton } from './Satin';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../lib/commander/commanderFetch';
@@ -291,30 +286,38 @@ export default function CommanderPowerHost() {
       } catch { /* ignore */ }
     };
     syncThemeState();
-    window.addEventListener(THEME_CHANGE_EVENT, syncThemeState);
+    window.addEventListener('smarter-poker:theme-change', syncThemeState);
     window.addEventListener('storage', syncThemeState);
     return () => {
-      window.removeEventListener(THEME_CHANGE_EVENT, syncThemeState);
+      window.removeEventListener('smarter-poker:theme-change', syncThemeState);
       window.removeEventListener('storage', syncThemeState);
     };
   }, []);
 
   const handleSetThemeMode = useCallback((mode) => {
-    writeStoredThemeMode(mode);
-    const applied = syncCurrentDocumentTheme();
-    setEffectiveTheme(applied);
-    setPaletteOpen(false);
-    setBannerToast({
-      type: 'success',
-      text: mode === 'auto' ? `Theme Set To Auto (${applied === 'light' ? 'Light' : 'Dark'})` : `Switched To ${mode === 'light' ? 'Light' : 'Dark'} Mode`,
-    });
+    import('@smarter-poker/commander-shared/lib/commander/themeMode')
+      .then(({ writeStoredThemeMode, syncCurrentDocumentTheme }) => {
+        writeStoredThemeMode(mode);
+        const applied = syncCurrentDocumentTheme();
+        setEffectiveTheme(applied);
+        setPaletteOpen(false);
+        setBannerToast({
+          type: 'success',
+          text: mode === 'auto' ? `Theme Set To Auto (${applied === 'light' ? 'Light' : 'Dark'})` : `Switched To ${mode === 'light' ? 'Light' : 'Dark'} Mode`,
+        });
+      })
+      .catch(() => {});
   }, []);
 
   const handleQuickToggleTheme = useCallback(() => {
     const next = effectiveTheme === 'light' ? 'dark' : 'light';
-    writeStoredThemeMode(next);
-    const applied = syncCurrentDocumentTheme();
-    setEffectiveTheme(applied);
+    import('@smarter-poker/commander-shared/lib/commander/themeMode')
+      .then(({ writeStoredThemeMode, syncCurrentDocumentTheme }) => {
+        writeStoredThemeMode(next);
+        const applied = syncCurrentDocumentTheme();
+        setEffectiveTheme(applied);
+      })
+      .catch(() => {});
   }, [effectiveTheme]);
   const [sandboxActive, setSandboxActive] = useState(false);
 

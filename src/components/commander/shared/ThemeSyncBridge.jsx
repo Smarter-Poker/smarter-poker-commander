@@ -17,8 +17,18 @@ import {
   syncCurrentDocumentTheme,
 } from '@smarter-poker/commander-shared/lib/commander/themeMode';
 import PublicThemeToggle from './PublicThemeToggle';
+import { installVersionSkewRecovery } from '../../../lib/commander/versionSkew';
 
 export default function ThemeSyncBridge({ pathname, asPath, isOutputOnly = false }) {
+  // Recover floor tablets, kiosks, and TVs cleanly after production deploys
+  // when a stale Next.js chunk fails to load or `/api/commander/health` serves a newer SHA.
+  useEffect(
+    () =>
+      installVersionSkewRecovery({
+        currentVersion: process.env.NEXT_PUBLIC_COMMANDER_VERSION || 'local',
+      }),
+    []
+  );
   useEffect(() => {
     const sync = () => syncCurrentDocumentTheme({ pathname });
     sync();

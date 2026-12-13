@@ -22,7 +22,6 @@ import GlobalHeader from '../src/components/commander/shared/GlobalHeader';
 import { PageHelpHost } from '../src/components/commander/shared/PageHelpHost';
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
 import { installAuthFlowMonitor } from '../src/lib/authFlowMonitor';
-import { installVersionSkewRecovery } from '../src/lib/commander/versionSkew';
 
 // Code-split the 85-route image header registry + PageHelp out of _app's
 // synchronous First-Load JS chunk (SSR stays enabled so zero layout shift).
@@ -216,16 +215,6 @@ export default function CommanderApp({ Component, pageProps }) {
   // Report auth-flow failures (unhealable 401s, login/SSO completion errors)
   // to the local browser console with stable event names.
   useEffect(() => installAuthFlowMonitor(), []);
-
-  // Recover floor tablets, kiosks, and TVs cleanly after production deploys
-  // when a stale Next.js chunk fails to load or `/api/health` serves a newer SHA.
-  useEffect(
-    () =>
-      installVersionSkewRecovery({
-        currentVersion: process.env.NEXT_PUBLIC_COMMANDER_VERSION || 'local',
-      }),
-    []
-  );
 
   // #SMARTERDESIGN everywhere, including portals (dialogs mount on <body>).
   useEffect(() => {
