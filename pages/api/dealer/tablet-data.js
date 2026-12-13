@@ -35,6 +35,12 @@ import {
 } from '../../../src/lib/commander/deviceCredential';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { filterActiveDirectivesForTable } from '../floor/directives';
+import { LIVE_SEAT_STATUSES } from '../../../src/lib/commander/tournamentSeating';
+import {
+    isTournamentTableRow,
+    extractEntryVerificationFields,
+    hydrateTableHouseRules,
+} from '../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -61,8 +67,9 @@ export function shapePlayerForView(player, view) {
     }
     const { member_id: _mid, member_number: _mn, ...deviceView } = player;
     if (view === VIEW_DEVICE) return deviceView;
+    const { verified_by: _vb, entry_id: _eid, ...publicView } = deviceView;
     return {
-        ...deviceView,
+        ...publicView,
         // No row id for a stranger: a stable per-seat key keeps list rendering steady.
         session_id: `seat-${player.table_number}-${player.seat_number}`,
         player_name: shortDisplayName(player.player_name),
@@ -307,7 +314,7 @@ export default async function handler(req, res) {
           // 1. Get table details
           let tableQuery = getSupabase()
               .from('commander_tables')
-              .select('id, venue_id, table_number, table_name, max_seats, status, mode, game_type, stakes, tournament_id') // 2026-07-25 audit fix: tournament branch reads tableData.tournament_id
+              .select('id, venue_id, table_number, table_name, max_seats, status, mode, table_purpose, game_type, stakes, tournament_id')
               .eq('table_number', tableNum);
 
           if (venue_id) {
@@ -339,7 +346,8 @@ export default async function handler(req, res) {
           // though nine of them could have run at the same time.
           const noRows = { data: null, error: null };
 
-          const isTournamentTable = tableData?.mode === 'tournament' && !!tableData?.tournament_id;
+          const isTournamentTable = isTournamentTableRow(tableData);
+          const hasLinkedTournament = isTournamentTable && Boolean(tableData?.tournament_id);
           const isPreviewRequest = String(req.query?.preview || '') === '1';
           // Only a tablet presenting its own credential (non-preview) is a paired device.
           // Each issuance has a separate display row, including two tablets at one table.
@@ -486,16 +494,16 @@ export default async function handler(req, res) {
                       .order('created_at', { ascending: false })
                       .limit(15)
                   : Promise.resolve(noRows),
-              isTournamentTable
+              hasLinkedTournament
                   ? getSupabase()
                       .from('commander_tournament_entries')
-                      .select('id, player_name, player_id, table_number, seat_number, current_chips, status')
+                      .select('id, player_name, player_id, table_number, seat_number, current_chips, status, metadata, rebuy_count, addon_taken')
                       .eq('tournament_id', tableData.tournament_id)
                       .eq('table_number', tableNum)
-                      // SEAT OCCUPANCY: the tablet shows who is sitting at
-                      // this table right now. 'bagged' excluded on purpose -
-                      // they are still in the event but hold no chair.
-                      .in('status', ['active', 'seated'])
+                      // SEAT OCCUPANCY: LIVE_SEAT_STATUSES ('registered', 'seated', 'active')
+                      // shows every player holding a chair, including pre-verified cage-seated players.
+                      // 'bagged' excluded on purpose - they hold no chair.
+                      .in('status', LIVE_SEAT_STATUSES)
                       .order('seat_number', { ascending: true })
                   : Promise.resolve(noRows),
               resolvedVenueId
@@ -504,6 +512,7 @@ export default async function handler(req, res) {
                       .select('id, player_name, notes, cards, hand_rank, prize_amount, table_number, verified_at, created_at')
                       .eq('venue_id', resolvedVenueId)
                       .not('verified_at', 'is', null)
+                      .not('status', 'in', '("rejected","voided")')
                       .gte('created_at', todayStartIso)
                       .order('created_at', { ascending: false })
                       .limit(25)
@@ -689,10 +698,10 @@ export default async function handler(req, res) {
           // 7. Tablet heartbeat: issued in the batch above, throttled by
           //    claimHeartbeat so a polling kiosk writes at most every 30s.
 
-          // 2b. If table is in tournament mode, also fetch tournament player seats
-          // This is how dealers see moved players after an auto table break.
+          // 2b. If table is in tournament mode, use tournament player seats ONLY
+          // (never fall back to stale cash sessions when a tournament table is empty).
           let tournamentPlayers = [];
-          if (isTournamentTable) {
+          if (hasLinkedTournament) {
               if (tournamentEntriesRes.error) {
                   console.warn('[tablet-data] Tournament entries lookup failed:',
                       tournamentEntriesRes.error.message);
@@ -706,11 +715,15 @@ export default async function handler(req, res) {
                   membership_tier: null,
                   member_number: null,
                   current_chips: e.current_chips,
+                  tournament_id: tableData.tournament_id,
+                  rebuy_count: e.rebuy_count || 0,
+                  addon_taken: Boolean(e.addon_taken),
                   time_remaining: null,
                   is_low: false,
                   is_critical: false,
                   is_expired: false,
                   is_tournament_player: true,
+                  ...extractEntryVerificationFields(e),
               }));
           }
 
@@ -729,14 +742,22 @@ export default async function handler(req, res) {
               seatOnlyPlayers = held.players;
           }
 
-          // Merge: tournament players override sessions for tournament tables.
-          const allPlayers = tournamentPlayers.length > 0
+          // Tournament tables NEVER fall back to cash sessions (prevents stale cash
+          // sessions from leaking onto an empty tournament table).
+          const allPlayers = isTournamentTable
               ? tournamentPlayers
               : [...playersWithTime, ...seatOnlyPlayers].sort((a, b) => (a.seat_number || 0) - (b.seat_number || 0));
 
           // 8. Ping request & active floor-to-table directives (staff or table-bound tablet only; never lobby kiosks)
           const isTableScopedCaller = caller.kind === 'staff' || (caller.kind === 'device' && caller.device.kind === 'tablet');
           const deskCustomization = venueSettings?.desk_customization || null;
+          const hydratedHouseRules = await hydrateTableHouseRules(
+              getSupabase(),
+              resolvedVenueId,
+              tableNum,
+              tableData?.house_rules,
+              deskCustomization
+          );
           const pingRequestedAt = isTableScopedCaller
               ? resolveTablePing(
                   deskCustomization,
@@ -757,17 +778,22 @@ export default async function handler(req, res) {
               }))
               : [];
 
+          const baseTable = tableData || {
+              table_number: tableNum,
+              max_seats: 9,
+              game_type: 'NLH',
+              stakes: '',
+              venue_id: resolvedVenueId
+          };
+
           return res.status(200).json({
 
               success: true,
               data: {
                   ...(pairedDevice ? { pairing_label: caller.device.pairing_id.slice(-8).toUpperCase(), floor_call: floorCallRes.error ? undefined : floorCallRes.data?.[0] || null, recent_service_requests: serviceRes.error ? null : serviceRes.data || [] } : {}),
-                  table: tableData || {
-                      table_number: tableNum,
-                      max_seats: 9,
-                      game_type: 'NLH',
-                      stakes: '',
-                      venue_id: resolvedVenueId
+                  table: {
+                      ...baseTable,
+                      house_rules: hydratedHouseRules,
                   },
                   players: allPlayers.map((p) => shapePlayerForView(p, view)),
                   dealer: dealer,

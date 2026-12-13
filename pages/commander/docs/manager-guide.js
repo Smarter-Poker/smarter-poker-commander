@@ -199,6 +199,26 @@ const GUIDE_SECTIONS = [
           'Project The Live Clock On Room TVs Via Displays At /commander/displays',
         ],
       },
+      {
+        title: 'Dealer QR Scan-In (Cash & Tournament)',
+        steps: [
+          'Pair Table Tablets Under Table Tablets (/commander/table-tablets) So Dealers Can Scan Member QR Cards At Any Open Seat',
+          'On Cash Tables, One QR Scan Seats The Player And Starts Their Active Time Session Automatically',
+          'On Tournament Tables, One QR Scan Registers, Seats, And Activates The Player With Starting Chips And Verified Status',
+          'All Scan-Ins Enforce Venue Isolation And Self-Exclusion Checks Before Seating',
+        ],
+        tip: 'Use Camera QR Scan Or A Paired USB Scanner On Any Table Tablet To Eliminate Line Bottlenecks During Late Registration.',
+      },
+      {
+        title: 'Cage-To-Tablet Tournament Verification',
+        steps: [
+          'Assign Tournament Tables Before Opening Registration So Cage And TD Registrations Auto-Assign Table And Seat Numbers',
+          'Auto-Seated Cage Entries Appear On The Assigned Table Tablet And Dealer Tablet Marked As Pending Verify',
+          'Dealers Tap Verify When The Player Sits Down To Transition The Entry From Pending Verify To Active',
+          'Monitor Unverified Seat Counts Per Table On The TD Table Map And Use One-Tap Verify Seat On The TD Players Roster Or Fleet Console',
+        ],
+        note: 'Pending Verify Entries Remain Visible On Table Tablets And TD Screens Until Confirmed Active By The Dealer Or Floor.',
+      },
     ],
   },
   {

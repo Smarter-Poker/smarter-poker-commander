@@ -16,6 +16,7 @@ import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeat
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 import { seatHasChanged, matchEntrySnapshot, rejectChangedEntry } from '../../../../src/lib/commander/tournamentTicket';
+import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
 
 let _supabase = null;
 function getSupabase() {
@@ -190,6 +191,20 @@ export default async function handler(req, res) {
 
       if (!updated) return rejectChangedEntry(res);
 
+      broadcastTableSync({
+        venueId: tournament.venue_id,
+        tournamentId,
+        tableNumber: to_table,
+        reason: 'move_player',
+      });
+      if (fromTable != null && Number(fromTable) !== to_table) {
+        broadcastTableSync({
+          venueId: tournament.venue_id,
+          tournamentId,
+          tableNumber: fromTable,
+          reason: 'move_player',
+        });
+      }
 
       return res.status(200).json({
         success: true,
