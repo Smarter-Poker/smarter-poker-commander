@@ -14848,5 +14848,11 @@
   "ID Lookup": "Búsqueda Por Documento",
   "Member Lookup Failed. Search The Directory Or Scan Again.": "Falló La Búsqueda Del Miembro. Busque En El Directorio O Escanee De Nuevo.",
   "ID Match Needs Review. Search The Directory Before Adding A Member.": "Revise La Coincidencia Del Documento. Busque En El Directorio Antes De Añadir Un Miembro.",
-  "Scan A Complete ID Or Search The Directory": "Escanee Un Documento Completo O Busque En El Directorio"
+  "Scan A Complete ID Or Search The Directory": "Escanee Un Documento Completo O Busque En El Directorio",
+  "Failed To Update Tournament Clock.": "No Se Pudo Actualizar El Reloj Del Torneo.",
+  "Tournament Clock Paused.": "Reloj Del Torneo En Pausa.",
+  "Tournament Clock Resumed.": "Reloj Del Torneo Reanudado.",
+  "Tournament Clock Started.": "Reloj Del Torneo Iniciado.",
+  "{{1}} Clock {{2}}.": "Reloj De {{1}} {{2}}.",
+  "{{1}} For {{2}}": "{{1}} Para {{2}}"
 }
