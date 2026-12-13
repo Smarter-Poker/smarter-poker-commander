@@ -234,6 +234,7 @@ function MemberProfileView({ id, staffSession }) {
   const [timeAdjustMode, setTimeAdjustMode] = useState('add');
   const [showTimeHistory, setShowTimeHistory] = useState(false);
   const [lastReceipt, setLastReceipt] = useState(null);
+  const [rewardsSyncSeq, setRewardsSyncSeq] = useState(0);
   const cardAttempt = useRef(null);
   function cardOperationSlot(action, value, reason) {
     return `commander.card_adj.${JSON.stringify([venueId, id, action, value, reason])}`;
@@ -2018,7 +2019,7 @@ function MemberProfileView({ id, staffSession }) {
                       memberId={m.id}
                       onChanged={() => {
                         fetchMember();
-                        setLoyaltySyncSeq((n) => n + 1);
+                        setRewardsSyncSeq((n) => n + 1);
                       }}
                     />
 
@@ -2028,6 +2029,7 @@ function MemberProfileView({ id, staffSession }) {
                       venueId={venueId}
                       memberName={memberName || 'Member'}
                       timeBalanceMinutes={m.time_balance_minutes}
+                      rewardsSyncSeq={rewardsSyncSeq}
                       onSynced={({ message }) => {
                         setToast({ type: 'success', text: message });
                         broadcastChange('members');

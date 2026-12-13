@@ -74,6 +74,7 @@ export default function LoyaltyWalletPassCard({
   venueId,
   memberName = 'Club Member',
   timeBalanceMinutes,
+  rewardsSyncSeq = 0,
   onSynced,
 }) {
   const [loading, setLoading] = useState(true);
@@ -119,7 +120,7 @@ export default function LoyaltyWalletPassCard({
     const controller = new AbortController();
     loadLoyalty(controller.signal);
     return () => controller.abort();
-  }, [memberId, venueId, loadLoyalty]);
+  }, [memberId, venueId, rewardsSyncSeq, loadLoyalty]);
 
   const tierInfo = loyaltyData?.tierInfo || null;
   const walletPass = loyaltyData?.walletPass || loyaltyData?.wallet_pass || null;
