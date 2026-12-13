@@ -31,6 +31,10 @@ const DistributionHealthCard = dynamic(
   () => import('../../src/components/commander/DistributionHealthCard'),
   { ssr: false }
 );
+const SystemPrintFleetCard = dynamic(
+  () => import('../../src/components/commander/system/SystemPrintFleetCard'),
+  { ssr: false }
+);
 import {
   Server, Clock, RefreshCw, Loader2, HelpCircle,
   Layout, Gamepad2, ExternalLink, Copy, Check, Download,
@@ -352,6 +356,8 @@ export default function SystemInfoPage() {
                 <GoLiveReadinessCard venueId={staff?.venue_id} />
 
                 <SystemHealthOpsPanel venueId={staff?.venue_id} />
+
+                <SystemPrintFleetCard />
 
                 {/* Lazy Hardware Checkup + Health Checks / Realtime Probe + Display/Print Fleet */}
                 <SystemDiagnosticsPanels

@@ -130,6 +130,7 @@ describe('2. Unified Lost-Card Revocation, Audit Integrity & Scan Door Laws', ()
 
     const membersPage = read('pages/commander/members.js');
     expect(membersPage).toContain('const json = await readJson(res).catch(() => null);');
+    expect(membersPage).toContain('if (res.status >= 502 && !json)');
     expect(membersPage).toContain("setToast({ type: 'error', text: extractErrText(json, 'Scan Failed') });");
   });
 

@@ -27,6 +27,7 @@ export default function CloseDayStep2ZReport({ ctx }) {
   const {
     setStep,
     printZReport,
+    printThermalZTape,
     lastClose,
     todayClose,
     blindMode,
@@ -72,14 +73,25 @@ export default function CloseDayStep2ZReport({ ctx }) {
         >
           <ChevronLeft className="w-4 h-4" /> Back To Checklist
         </SatinButton>
-        <SatinButton
-          variant="secondary"
-          size="sm"
-          onClick={() => printZReport()}
-          className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
-        >
-          <Printer className="w-3.5 h-3.5" /> Print Draft Z-Report
-        </SatinButton>
+        <div className="flex flex-wrap items-center gap-2">
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            data-testid="close-day-print-ztape-btn"
+            onClick={() => printThermalZTape?.()}
+            className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Printer className="w-3.5 h-3.5" /> Print Cage Z-Tape
+          </SatinButton>
+          <SatinButton
+            variant="secondary"
+            size="sm"
+            onClick={() => printZReport()}
+            className="min-h-[44px] px-3 text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Printer className="w-3.5 h-3.5" /> Print Draft Z-Report
+          </SatinButton>
+        </div>
       </div>
 
       <h2 className="text-xl font-bold text-white">End-Of-Day Z-Report</h2>
