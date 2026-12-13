@@ -36,13 +36,12 @@ export default async function handler(req, res) {
     }
     if (!applyRateLimit(req, res, LIMITS.write)) return;
 
-    const supabase = getSupabase();
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const action = String(body.action || 'submit').trim().toLowerCase();
 
     let caller = null;
     if (action !== 'request' && !req.headers['x-staff-session'] && req.headers[DEVICE_CREDENTIAL_HEADER]) {
-      const devCaller = await resolveFloorCaller(req, supabase);
+      const devCaller = await resolveFloorCaller(req, getSupabase);
       if (devCaller.kind === 'error') {
         return res.status(devCaller.error.status).json({ success: false, error: devCaller.error });
       }
@@ -58,6 +57,8 @@ export default async function handler(req, res) {
       if (!staff) return;
       caller = { kind: 'staff', venue_id: staff.venue_id, staff };
     }
+
+    const supabase = getSupabase();
 
     const deviceId = typeof body.device_id === 'string' ? body.device_id.trim().slice(0, 128) : '';
     if (!deviceId) {
@@ -145,7 +146,8 @@ export default async function handler(req, res) {
       if (denyUnlessRole(res, caller.staff, DISPLAY_ROLES, 'Requesting Live TV Proof')) return;
 
       const nextCfg = { ...baseCfg, proof_requested_at: nowIso };
-      if (JSON.stringify(nextCfg).length > 4000) {
+      const maxConfigBytes = baseCfg?.last_proof?.thumbnail_data_url ? 40000 : 4000;
+      if (JSON.stringify(nextCfg).length > maxConfigBytes) {
         return res.status(400).json({ success: false, error: 'Display Config Size Limit Exceeded' });
       }
       const { error: reqErr } = await supabase
@@ -176,10 +178,15 @@ export default async function handler(req, res) {
 
     const proof = { ...cleaned.proof, visible_items: [...cleaned.proof.visible_items] };
     const nextCfg = { ...baseCfg, last_proof: proof };
-    while (JSON.stringify(nextCfg).length > 4000 && proof.visible_items.length > 0) {
+    const maxConfigBytes = proof.thumbnail_data_url ? 40000 : 4000;
+    while (JSON.stringify(nextCfg).length > maxConfigBytes && proof.visible_items.length > 0) {
       proof.visible_items.pop();
     }
-    if (JSON.stringify(nextCfg).length > 4000) {
+    if (JSON.stringify(nextCfg).length > maxConfigBytes && proof.thumbnail_data_url) {
+      delete proof.thumbnail_data_url;
+    }
+    const finalLimit = proof.thumbnail_data_url ? 40000 : 4000;
+    if (JSON.stringify(nextCfg).length > finalLimit) {
       return res.status(400).json({ success: false, error: 'Display Config Size Limit Exceeded' });
     }
 
