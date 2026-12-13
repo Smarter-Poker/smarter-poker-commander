@@ -185,13 +185,8 @@ async function awardComp(req, res, terminalStaff) {
     }
     const staffRecord = resolved.staff;
 
-    // ── ROLE CHECK: Only owner, manager, dualrate can issue comps ──
-    if (staffRecord && staffRecord !== true && staffRecord.role && !canDo(staffRecord, 'comp.issue')) {
-      return res.status(403).json({
-        success: false,
-        error: `Comp Issuance Requires Owner, Manager, Or Dual Rate Role. Current Role: ${staffRecord.role}`,
-      });
-    }
+    // Role check: strictly fail-closed via promotionRoles (owner, manager, dualrate)
+    if (denyUnless(res, staffRecord, 'comp.issue')) return;
 
     const {
       member_id,
@@ -682,7 +677,7 @@ async function getBalances(req, res) {
           total_count: rpcTotals.tx_count,
           today_count: todayCount,
           week_count: weekCount,
-          truncated: false,
+          truncated: Boolean(recentRes.truncated || voidsRes.truncated),
           totals_source: 'rpc',
         };
       } else {
@@ -751,15 +746,17 @@ async function getBalances(req, res) {
         };
       }
 
-      // Enrich rows with member names
+      // Enrich rows with member names (chunked in batches of 100 to prevent HTTP 414 on large searches)
       const memberIds = [...new Set(logs.map(l => l.member_id).filter(Boolean))];
-      let memberMap = {};
-      if (memberIds.length > 0) {
+      const memberMap = {};
+      const MEMBER_CHUNK_SIZE = 100;
+      for (let i = 0; i < memberIds.length; i += MEMBER_CHUNK_SIZE) {
+        const chunk = memberIds.slice(i, i + MEMBER_CHUNK_SIZE);
         const { data: members, error: membersErr } = await getSupabase()
           .from('commander_members')
           .select('id, first_name, last_name')
           .eq('venue_id', venue_id)
-          .in('id', memberIds);
+          .in('id', chunk);
         if (membersErr) throw membersErr;
         (members || []).forEach(m => {
           memberMap[m.id] = `${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Member';
@@ -967,18 +964,14 @@ async function voidComp(req, res, terminalStaff) {
     }
     const staffAuth = resolved.staff;
 
+    // Role check: strictly fail-closed via promotionRoles (owner, manager, dualrate)
+    if (denyUnless(res, staffAuth, 'comp.void')) return;
+
     // `authorized_pin` in the body is no longer read (2026-12-10, CMD-B): the
     // ledger's PIN flag said a PIN was checked whenever the request said so.
     // It is now set only by a verified override session, as in comps/redeem.
     const { comp_log_id, authorized_by, void_reason } = req.body || {};
     if (!comp_log_id) return res.status(400).json({ success: false, error: 'Comp Log ID Required' });
-
-    if (staffAuth && staffAuth !== true && staffAuth.role && !canDo(staffAuth, 'comp.void')) {
-      return res.status(403).json({
-        success: false,
-        error: `Void Or Revoke Requires Owner, Manager, Or Dual Rate Role. Current Role: ${staffAuth.role}`,
-      });
-    }
 
     const { data: logEntry, error: logErr } = await getSupabase()
       .from('commander_member_comp_log')
@@ -1021,6 +1014,7 @@ async function voidComp(req, res, terminalStaff) {
 
     let compDelta = 0;
     let timeDelta = 0;
+    let earnedDelta = 0;
     let redeemedDelta = 0;
     let membershipUpdate = null;
 
@@ -1045,14 +1039,15 @@ async function voidComp(req, res, terminalStaff) {
       // Only the comped days come off. This used to end the membership on the
       // spot, so voiding a one-day comp expired a member who had paid for a year.
       membershipUpdate = membershipAfterCompVoid(member.membership_expires, membershipCompDays(logEntry));
-      if (originalAmount > 0) redeemedDelta = originalAmount;
+      if (originalAmount > 0) earnedDelta = -originalAmount;
     } else if (compCategory === 'free_time') {
       // Free time comps credit ONLY time_balance_minutes (never comp_balance), so void deducts time only
       const minuteMatch = String(logEntry.notes || '').match(/^(\d+)\s*minutes/i);
       if (minuteMatch) timeDelta = -parseInt(minuteMatch[1], 10);
+      if (originalAmount > 0) earnedDelta = -originalAmount;
     } else if (originalAmount > 0) {
       compDelta = -originalAmount;
-      redeemedDelta = originalAmount;
+      earnedDelta = -originalAmount;
     }
 
     const authorizerDisplayName = staffAuth.display_name || authorized_by || 'Staff';
@@ -1066,7 +1061,7 @@ async function voidComp(req, res, terminalStaff) {
         p_log_amount: (isRedeemReversal || isExpiryReversal) ? originalAmount : -originalAmount,
         p_comp_delta: compDelta,
         p_time_delta: timeDelta,
-        p_earned_delta: 0,
+        p_earned_delta: earnedDelta,
         p_redeemed_delta: redeemedDelta,
         p_type: 'void',
         p_reason: `VOIDED: ${logEntry.reason || logEntry.comp_category || 'Comp'}`,

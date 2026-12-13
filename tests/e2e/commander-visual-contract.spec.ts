@@ -298,6 +298,8 @@ type VisualAuditResult = {
   babyBlueViolations: Array<{ tag: string; cls: string; prop: string; value: string; hsl: string }>;
   gradientViolations: Array<{ tag: string; cls: string; bg: string }>;
   stickyViolations: Array<{ tag: string; cls: string; zIndex: string; top: string }>;
+  compositeInputViolations: Array<{ kind: string; detail: string }>;
+  pulseSeamViolations: Array<{ detail: string }>;
   headerCheck: {
     hasGlobalHeader: boolean;
     globalHeaderHeight: number;
@@ -306,6 +308,8 @@ type VisualAuditResult = {
     sceneCurrentSrc: string;
     sceneMaskOk: boolean;
     sceneFitOk: boolean;
+    sceneBlendNormal: boolean;
+    sceneWidthRatio: number;
     sceneInsideRim: boolean;
   };
 };
@@ -348,6 +352,8 @@ async function runVisualAuditOnPage(page: Page, routePath: string, expectsPageIm
     const babyBlueViolations: VisualAuditResult['babyBlueViolations'] = [];
     const gradientViolations: VisualAuditResult['gradientViolations'] = [];
     const stickyViolations: VisualAuditResult['stickyViolations'] = [];
+    const compositeInputViolations: VisualAuditResult['compositeInputViolations'] = [];
+    const pulseSeamViolations: VisualAuditResult['pulseSeamViolations'] = [];
 
     const all = document.querySelectorAll('*');
     for (const el of all) {
@@ -393,6 +399,80 @@ async function runVisualAuditOnPage(page: Page, routePath: string, expectsPageIm
       }
     }
 
+    // 3b. Composite / bare search & field input check (no double borders, shadows, or icon overlap)
+    const inputs = document.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), textarea');
+    for (const inp of inputs) {
+      if (!isVisible(inp)) continue;
+      const st = getComputedStyle(inp);
+      const rect = inp.getBoundingClientRect();
+      const shell = inp.closest('.cmd-field-shell, .wl-search, [data-search-shell]');
+      const isBare = Boolean(shell) || inp.matches('.bg-transparent, .border-0, .border-none, [data-bare-input]');
+      if (isBare) {
+        const borderSum = ['borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth']
+          .reduce((sum, k) => sum + (Number.parseFloat(st[k as keyof CSSStyleDeclaration] as string) || 0), 0);
+        if (borderSum > 0.5 || (st.boxShadow && st.boxShadow !== 'none') || (st.backgroundImage && st.backgroundImage !== 'none')) {
+          compositeInputViolations.push({
+            kind: 'double-framed-input',
+            detail: `${inp.getAttribute('aria-label') || inp.getAttribute('placeholder') || inp.tagName}: borderSum=${borderSum} shadow=${st.boxShadow} bgImg=${st.backgroundImage}`,
+          });
+        }
+        if (shell) {
+          for (const sib of shell.children) {
+            if (sib === inp || !isVisible(sib)) continue;
+            const sr = sib.getBoundingClientRect();
+            const overlapX = Math.min(rect.right, sr.right) - Math.max(rect.left, sr.left);
+            const overlapY = Math.min(rect.bottom, sr.bottom) - Math.max(rect.top, sr.top);
+            if (overlapX > 1 && overlapY > 1) {
+              compositeInputViolations.push({
+                kind: 'shell-sibling-overlap',
+                detail: `${inp.getAttribute('aria-label') || inp.getAttribute('placeholder') || 'input'} overlaps ${sib.tagName.toLowerCase()} by ${Math.round(overlapX)}x${Math.round(overlapY)}px`,
+              });
+            }
+          }
+        }
+      } else if (inp.parentElement) {
+        // Standalone input with an absolute-positioned leading icon inside the same relative wrapper
+        const padLeft = Number.parseFloat(st.paddingLeft) || 0;
+        for (const sib of inp.parentElement.children) {
+          if (sib === inp || !isVisible(sib)) continue;
+          const sibStyle = getComputedStyle(sib);
+          if (sibStyle.position !== 'absolute') continue;
+          const sr = sib.getBoundingClientRect();
+          // Leading icon on left half of the input
+          if (sr.left >= rect.left - 2 && sr.right < rect.left + rect.width * 0.35) {
+            const needed = sr.right - rect.left;
+            if (padLeft < needed - 1) {
+              compositeInputViolations.push({
+                kind: 'leading-icon-overlap',
+                detail: `${inp.getAttribute('aria-label') || inp.getAttribute('placeholder') || 'input'}: paddingLeft=${padLeft}px < iconRightOffset=${Math.round(needed)}px`,
+              });
+            }
+          }
+        }
+      }
+    }
+
+    // 3c. Split-background header bar seam check (e.g. Live Room Pulse header + Room Controls)
+    const pulseSection = document.querySelector('section[aria-label="Live Room Pulse And Quick Search"]');
+    if (pulseSection) {
+      const pulseHeader = pulseSection.querySelector('header');
+      const pulseControls = pulseSection.querySelector('[aria-label="Room Controls"]');
+      if (pulseHeader && pulseControls && isVisible(pulseHeader) && isVisible(pulseControls)) {
+        const hr = pulseHeader.getBoundingClientRect();
+        const cr = pulseControls.getBoundingClientRect();
+        if (Math.abs(hr.top - cr.top) < 4) {
+          const hs = getComputedStyle(pulseHeader);
+          const cs = getComputedStyle(pulseControls);
+          if (Math.abs(hr.height - cr.height) > 1.5) {
+            pulseSeamViolations.push({ detail: `header height ${Math.round(hr.height)}px != roomControls height ${Math.round(cr.height)}px` });
+          }
+          if (hs.backgroundImage !== cs.backgroundImage || cs.backgroundImage === 'none') {
+            pulseSeamViolations.push({ detail: `header background (${hs.backgroundImage.slice(0, 60)}) != roomControls background (${cs.backgroundImage.slice(0, 60)})` });
+          }
+        }
+      }
+    }
+
     // 4. Global header & page image header checks
     const globalHeader = document.querySelector('header.approved-global-header');
     const globalRect = globalHeader ? globalHeader.getBoundingClientRect() : null;
@@ -404,6 +484,8 @@ async function runVisualAuditOnPage(page: Page, routePath: string, expectsPageIm
     let sceneCurrentSrc = '';
     let sceneMaskOk = false;
     let sceneFitOk = false;
+    let sceneBlendNormal = false;
+    let sceneWidthRatio = 0;
     let sceneInsideRim = false;
 
     if (masthead && sceneImg) {
@@ -413,8 +495,10 @@ async function runVisualAuditOnPage(page: Page, routePath: string, expectsPageIm
       const mask = sc.maskImage && sc.maskImage !== 'none' ? sc.maskImage : sc.webkitMaskImage;
       sceneMaskOk = Boolean(mask && mask.includes('linear-gradient('));
       sceneFitOk = sc.objectFit === 'cover';
+      sceneBlendNormal = sc.mixBlendMode === 'normal';
       const outer = masthead.getBoundingClientRect();
       const art = sceneImg.getBoundingClientRect();
+      sceneWidthRatio = outer.width > 0 ? Number((art.width / outer.width).toFixed(3)) : 0;
       sceneInsideRim = art.left >= outer.left - 1 && art.right <= outer.right + 1 && art.top > outer.top && art.bottom < outer.bottom;
     }
 
@@ -423,6 +507,8 @@ async function runVisualAuditOnPage(page: Page, routePath: string, expectsPageIm
       babyBlueViolations,
       gradientViolations,
       stickyViolations,
+      compositeInputViolations,
+      pulseSeamViolations,
       headerCheck: {
         hasGlobalHeader: outputOnly ? true : hasGlobalHeader,
         globalHeaderHeight: globalRect ? Math.round(globalRect.height) : 0,
@@ -431,6 +517,8 @@ async function runVisualAuditOnPage(page: Page, routePath: string, expectsPageIm
         sceneCurrentSrc,
         sceneMaskOk: masthead ? sceneMaskOk : true,
         sceneFitOk: masthead ? sceneFitOk : true,
+        sceneBlendNormal: masthead ? sceneBlendNormal : true,
+        sceneWidthRatio: masthead ? sceneWidthRatio : 1,
         sceneInsideRim: masthead ? sceneInsideRim : true,
       },
     };
@@ -505,8 +593,8 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
       if (res.headerCheck.sceneCurrentSrc && !res.headerCheck.sceneCurrentSrc.endsWith('.avif')) {
         failures.push(`${route}: header scene did not resolve to AVIF (${res.headerCheck.sceneCurrentSrc})`);
       }
-      if (!res.headerCheck.sceneLoaded || !res.headerCheck.sceneMaskOk || !res.headerCheck.sceneFitOk || !res.headerCheck.sceneInsideRim) {
-        failures.push(`${route}: header scene geometry/fade defect (${JSON.stringify(res.headerCheck)})`);
+      if (!res.headerCheck.sceneLoaded || !res.headerCheck.sceneMaskOk || !res.headerCheck.sceneFitOk || !res.headerCheck.sceneBlendNormal || !res.headerCheck.sceneInsideRim || res.headerCheck.sceneWidthRatio < 0.48) {
+        failures.push(`${route}: header scene geometry/fade/contrast defect (${JSON.stringify(res.headerCheck)})`);
       }
       if (res.babyBlueViolations.length > 0) {
         failures.push(`${route}: baby-blue rendered violations: ${JSON.stringify(res.babyBlueViolations)}`);
@@ -517,10 +605,36 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
       if (res.stickyViolations.length > 0) {
         failures.push(`${route}: sticky bar z-index >= 50 over global header: ${JSON.stringify(res.stickyViolations)}`);
       }
+      if (res.compositeInputViolations.length > 0) {
+        failures.push(`${route}: broken/overlapping search or composite input: ${JSON.stringify(res.compositeInputViolations)}`);
+      }
+      if (res.pulseSeamViolations.length > 0) {
+        failures.push(`${route}: split-background frame seam: ${JSON.stringify(res.pulseSeamViolations)}`);
+      }
 
-      if (AUDIT_SHOTS_DIR && (CI_REPRESENTATIVE_ROUTES.includes(route) || route === '/commander/admin/leads' || route === '/commander/my-promos' || route === '/commander/kiosk' || route === '/commander/tablet/[tableNumber]')) {
+      if (AUDIT_SHOTS_DIR && (CI_REPRESENTATIVE_ROUTES.includes(route) || route === '/commander/reports/tax-compliance' || route === '/commander/table-assignments' || route === '/commander/room-presets' || route === '/commander/dealers')) {
         const slug = route.replace(/^\//, '').replace(/[^a-zA-Z0-9-]+/g, '_');
         await page.screenshot({ path: join(AUDIT_SHOTS_DIR, `page_${slug}.png`), fullPage: false });
+        const mh = page.locator('.cmd-sd-header').first();
+        if (await mh.isVisible().catch(() => false)) {
+          await mh.screenshot({ path: join(AUDIT_SHOTS_DIR, `zoom_header_${slug}.png`) }).catch(() => {});
+        }
+        if (route === '/commander/dashboard') {
+          const pulse = page.locator('section[aria-label="Live Room Pulse And Quick Search"]').first();
+          if (await pulse.isVisible().catch(() => false)) {
+            await pulse.screenshot({ path: join(AUDIT_SHOTS_DIR, 'zoom_dashboard_pulse_full.png') }).catch(() => {});
+          }
+          const searchShell = page.locator('[data-search-shell]').first();
+          if (await searchShell.isVisible().catch(() => false)) {
+            await searchShell.screenshot({ path: join(AUDIT_SHOTS_DIR, 'zoom_dashboard_search_bar.png') }).catch(() => {});
+          }
+        }
+        if (route === '/commander/waitlist/desk') {
+          const wlToolbar = page.locator('.wl-toolbar').first();
+          if (await wlToolbar.isVisible().catch(() => false)) {
+            await wlToolbar.screenshot({ path: join(AUDIT_SHOTS_DIR, 'zoom_waitlist_desk_toolbar.png') }).catch(() => {});
+          }
+        }
       }
     }
 
@@ -562,6 +676,7 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
         const audit = await runVisualAuditOnPage(page, `/commander/dashboard#modal-${cat}`, false, false);
         expect(audit.babyBlueViolations, `Room Tools ${cat} baby-blue`).toEqual([]);
         expect(audit.gradientViolations, `Room Tools ${cat} middle-gradient`).toEqual([]);
+        expect(audit.compositeInputViolations, `Room Tools ${cat} composite inputs`).toEqual([]);
         if (AUDIT_SHOTS_DIR && (cat === 'Waitlist' || cat === 'Tournaments & Events')) {
           await page.screenshot({ path: join(AUDIT_SHOTS_DIR, `popup_room_tools_${cat.toLowerCase().replace(/[^a-z0-9]+/g, '_')}.png`) });
         }
@@ -581,6 +696,7 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
       const audit = await runVisualAuditOnPage(page, '/commander/members#add-member-modal', true, false);
       expect(audit.babyBlueViolations, 'Add Member modal baby-blue').toEqual([]);
       expect(audit.gradientViolations, 'Add Member modal middle-gradient').toEqual([]);
+      expect(audit.compositeInputViolations, 'Add Member modal composite inputs').toEqual([]);
       if (AUDIT_SHOTS_DIR) {
         await page.screenshot({ path: join(AUDIT_SHOTS_DIR, 'popup_add_member_modal.png') });
       }
@@ -610,6 +726,7 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
       const audit = await runVisualAuditOnPage(page, '/commander/waitlist/desk#add-player-modal', true, false);
       expect(audit.babyBlueViolations, 'Add Player modal baby-blue').toEqual([]);
       expect(audit.gradientViolations, 'Add Player modal middle-gradient').toEqual([]);
+      expect(audit.compositeInputViolations, 'Add Player modal composite inputs').toEqual([]);
       if (AUDIT_SHOTS_DIR) {
         await page.screenshot({ path: join(AUDIT_SHOTS_DIR, 'popup_add_player_modal.png') });
       }

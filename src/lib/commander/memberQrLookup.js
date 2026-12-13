@@ -278,27 +278,48 @@ export async function checkMemberScanEligibility(supabase, { member, venueId }) 
 
   try {
     const playerIds = [...new Set([member.user_id, member.id].filter(Boolean).map(String))];
-    if (playerIds.length > 0) {
-      const { data: exclusions, error: exErr } = await supabase
-        .from('commander_self_exclusions')
-        .select('id, player_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at')
-        .in('player_id', playerIds)
-        .is('lifted_at', null)
-        .limit(20);
-      if (exErr) {
-        console.error('[memberQrLookup] Self-exclusion query failed:', exErr.message || exErr);
-        return {
-          ok: false,
-          status: 503,
-          code: 'EXCLUSION_CHECK_UNAVAILABLE',
-          error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
-        };
-      }
-      const nowMs = Date.now();
-      const activeExclusion = (exclusions || []).find(
-        (row) => exclusionAppliesToVenue(row, venueId)
-          && evaluateMemberExclusionRecord({ exclusionRow: row, nowMs }).excluded
+    const memberIdStr = member.id ? String(member.id) : null;
+    const exclusionQueries = [];
+    if (memberIdStr) {
+      exclusionQueries.push(
+        supabase
+          .from('commander_self_exclusions')
+          .select('id, member_id, player_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at')
+          .eq('member_id', memberIdStr)
+          .is('lifted_at', null)
+          .limit(20)
       );
+    }
+    if (playerIds.length > 0) {
+      exclusionQueries.push(
+        supabase
+          .from('commander_self_exclusions')
+          .select('id, member_id, player_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at')
+          .in('player_id', playerIds)
+          .is('lifted_at', null)
+          .limit(20)
+      );
+    }
+    if (exclusionQueries.length > 0) {
+      const results = await Promise.all(exclusionQueries);
+      for (const r of results) {
+        if (r?.error) {
+          console.error('[memberQrLookup] Self-exclusion query failed:', r.error.message || r.error);
+          return {
+            ok: false,
+            status: 503,
+            code: 'EXCLUSION_CHECK_UNAVAILABLE',
+            error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+          };
+        }
+      }
+      const exclusions = results.flatMap((r) => (Array.isArray(r?.data) ? r.data : []));
+      const nowMs = Date.now();
+      const activeExclusion = exclusions.find((row) => {
+        const scope = String(row?.scope || '').trim().toLowerCase();
+        const applies = scope === 'global' || scope === 'all' || exclusionAppliesToVenue(row, venueId);
+        return applies && evaluateMemberExclusionRecord({ exclusionRow: row, nowMs }).excluded;
+      });
       if (activeExclusion) {
         return {
           ok: false,

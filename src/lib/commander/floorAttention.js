@@ -17,8 +17,47 @@ export const DEALER_PUSH_DUE_MINUTES = 30;
 // A timed seat whose clock has run longer than the room's longest sitting
 // (Settings, Rewards: Longest Sitting Counted) was most likely left running.
 export const DEFAULT_MAX_SESSION_HOURS = 24;
+export const DEFAULT_SEAT_HOLD_ALERT_MINUTES = 15;
+export const DEFAULT_MEAL_BREAK_ALERT_MINUTES = 45;
+export const DEFAULT_RUNNER_SLA_ALERT_MINUTES = 5;
 const CLOCK_STATUSES = ['active', 'paused', 'meal_break'];
 const CLOCK_STATUS_NOTES = { paused: ' · Paused', meal_break: ' · Meal Break' };
+const SEAT_HOLD_STATUSES = new Set(['away', 'reserved', 'held']);
+const ACTIVE_CHIP_FILL_STAGES = new Set(['requested', 'cage_counting', 'runner_en_route']);
+const CHIP_FILL_STAGE_LABELS = {
+  requested: 'Requested',
+  cage_counting: 'Cage Counting',
+  runner_en_route: 'Runner En Route',
+  delivered: 'Delivered',
+};
+
+function clampInt(value, min, max, fallback) {
+  if (value === null || value === undefined || value === '') return fallback;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < min || n > max) return fallback;
+  return n;
+}
+
+/**
+ * Resolve per-room Wave 3 floor alert switches and minute thresholds from
+ * settings, desk_customization, or tc_config. Defaults stay safe when unset.
+ */
+export function floorAlertThresholds(source) {
+  const src = source && typeof source === 'object'
+    ? (source.desk_customization?.tc_config && typeof source.desk_customization.tc_config === 'object'
+      ? { ...source.desk_customization.tc_config, ...source }
+      : (source.tc_config && typeof source.tc_config === 'object'
+        ? { ...source.tc_config, ...source }
+        : source))
+    : {};
+  return {
+    floor_alert_overdue_holds_enabled: src.floor_alert_overdue_holds_enabled !== false,
+    seat_hold_alert_minutes: clampInt(src.seat_hold_alert_minutes, 5, 120, DEFAULT_SEAT_HOLD_ALERT_MINUTES),
+    meal_break_alert_minutes: clampInt(src.meal_break_alert_minutes, 10, 180, DEFAULT_MEAL_BREAK_ALERT_MINUTES),
+    floor_alert_runner_sla_enabled: src.floor_alert_runner_sla_enabled !== false,
+    runner_sla_alert_minutes: clampInt(src.runner_sla_alert_minutes, 1, 30, DEFAULT_RUNNER_SLA_ALERT_MINUTES),
+  };
+}
 
 // Per-room switches (Settings, Waitlist & Floor). A switch that was never
 // saved is ON. Floor Calls, Dealer Coverage and Must-Move are always on.
@@ -304,6 +343,284 @@ export function maxSessionHours(value) {
   return Number.isInteger(hours) && hours >= 1 && hours <= 72 ? hours : DEFAULT_MAX_SESSION_HOURS;
 }
 
+/**
+ * Overdue seat-hold & meal-break attention rows, deduplicated per table + seat.
+ * Merges away/reserved/held rows from `commander_seats`, paused/meal_break rows
+ * from `commander_table_seats`, and paused/meal_break rows from `commander_table_sessions`.
+ */
+export function overdueSeatHoldRows(data, now = Date.now(), thresholds = {}) {
+  if (!data || typeof data !== 'object') throw new Error('Incomplete Floor Response');
+  const resolved = floorAlertThresholds({ ...data, ...thresholds });
+  const seatHoldMinutes = clampInt(
+    thresholds?.seatHoldMinutes ?? data?.seatHoldMinutes ?? resolved.seat_hold_alert_minutes,
+    5,
+    120,
+    DEFAULT_SEAT_HOLD_ALERT_MINUTES
+  );
+  const mealBreakMinutes = clampInt(
+    thresholds?.mealBreakMinutes ?? data?.mealBreakMinutes ?? resolved.meal_break_alert_minutes,
+    10,
+    180,
+    DEFAULT_MEAL_BREAK_ALERT_MINUTES
+  );
+
+  const tables = Array.isArray(data.tables) ? data.tables : [];
+  const games = Array.isArray(data.games) ? data.games : [];
+  const seats = Array.isArray(data.seats) ? data.seats : [];
+  const tableSeats = Array.isArray(data.tableSeats) ? data.tableSeats : [];
+  const sessions = Array.isArray(data.sessions) ? data.sessions : [];
+
+  const tableById = new Map();
+  const tableByNum = new Map();
+  for (const t of tables) {
+    if (!t) continue;
+    const tNum = Number(t.table_number ?? t.number);
+    if (t.id) tableById.set(String(t.id), t);
+    if (Number.isInteger(tNum) && tNum > 0) tableByNum.set(tNum, t);
+  }
+
+  const gameById = new Map();
+  const gameByTableNum = new Map();
+  for (const g of games) {
+    if (!g || !g.id) continue;
+    gameById.set(String(g.id), g);
+    const tbl = g.table_id ? tableById.get(String(g.table_id)) : null;
+    const tNum = Number(g.table_number ?? tbl?.table_number ?? tbl?.number);
+    if (Number.isInteger(tNum) && tNum > 0 && !gameByTableNum.has(tNum)) {
+      gameByTableNum.set(tNum, g);
+    }
+  }
+
+  const bySeatKey = new Map();
+  const upsertCandidate = ({
+    tableNumber,
+    tableId = null,
+    seatNumber,
+    seatId = null,
+    gameId = null,
+    sessionId = null,
+    playerName = '',
+    holdType = 'seat_hold',
+    sinceMs,
+  }) => {
+    const tNum = Number(tableNumber);
+    const sNum = Number(seatNumber);
+    if (!Number.isInteger(tNum) || tNum < 1 || !Number.isInteger(sNum) || sNum < 1) return;
+    if (!Number.isFinite(sinceMs) || sinceMs <= 0) return;
+
+    const key = `${tNum}:${sNum}`;
+    const existing = bySeatKey.get(key);
+    const tbl = tableByNum.get(tNum) || (tableId ? tableById.get(String(tableId)) : null);
+    const gMatch = (gameId ? gameById.get(String(gameId)) : null) || gameByTableNum.get(tNum) || null;
+    const cleanName = String(playerName || '').trim();
+
+    if (!existing) {
+      bySeatKey.set(key, {
+        tableNumber: tNum,
+        tableId: tableId || tbl?.id || null,
+        seatNumber: sNum,
+        seatId: seatId || null,
+        gameId: gameId || gMatch?.id || null,
+        sessionId: sessionId || null,
+        playerName: cleanName || 'Player',
+        holdType: holdType === 'meal_break' ? 'meal_break' : 'seat_hold',
+        since: sinceMs,
+      });
+      return;
+    }
+
+    // Meal breaks carry the longer break threshold; preserve meal_break if any source marks it.
+    if (holdType === 'meal_break') existing.holdType = 'meal_break';
+    if (!existing.tableId && (tableId || tbl?.id)) existing.tableId = tableId || tbl?.id;
+    if (!existing.seatId && seatId) existing.seatId = seatId;
+    if (!existing.gameId && (gameId || gMatch?.id)) existing.gameId = gameId || gMatch?.id;
+    if (!existing.sessionId && sessionId) existing.sessionId = sessionId;
+    if (existing.playerName === 'Player' && cleanName) existing.playerName = cleanName;
+    if (sinceMs < existing.since) existing.since = sinceMs;
+  };
+
+  for (const seat of seats) {
+    if (!seat) continue;
+    const status = String(seat.status || '').trim().toLowerCase();
+    if (!SEAT_HOLD_STATUSES.has(status)) continue;
+    const game = seat.game_id ? gameById.get(String(seat.game_id)) : null;
+    const tbl = game?.table_id ? tableById.get(String(game.table_id)) : null;
+    const tableNum = seat.table_number ?? game?.table_number ?? tbl?.table_number ?? tbl?.number;
+    const sinceMs = Date.parse(seat.away_since || seat.seated_at || '');
+    upsertCandidate({
+      tableNumber: tableNum,
+      tableId: tbl?.id || null,
+      seatNumber: seat.seat_number,
+      seatId: seat.id || null,
+      gameId: seat.game_id || null,
+      sessionId: seat.session_id || null,
+      playerName: seat.player_name,
+      holdType: 'seat_hold',
+      sinceMs,
+    });
+  }
+
+  for (const ts of tableSeats) {
+    if (!ts) continue;
+    const status = String(ts.status || '').trim().toLowerCase();
+    const awayStatus = String(ts.away_status || '').trim().toLowerCase();
+    const isAwayDeskSeat = status === 'occupied' && (awayStatus === 'paused' || awayStatus === 'meal_break');
+    const isDirectHold = SEAT_HOLD_STATUSES.has(status);
+    if (!isAwayDeskSeat && !isDirectHold) continue;
+    const sinceMs = Date.parse(ts.away_since || (isDirectHold ? ts.seated_at : '') || '');
+    upsertCandidate({
+      tableNumber: ts.table_number,
+      seatNumber: ts.seat_number,
+      playerName: ts.player_name,
+      holdType: awayStatus === 'meal_break' ? 'meal_break' : 'seat_hold',
+      sinceMs,
+    });
+  }
+
+  for (const session of sessions) {
+    if (!session) continue;
+    const status = String(session.status || '').trim().toLowerCase();
+    if (status !== 'paused' && status !== 'meal_break') continue;
+    const sinceMs = Date.parse(session.paused_at || '');
+    if (!Number.isFinite(sinceMs)) continue;
+    upsertCandidate({
+      tableNumber: session.table_number,
+      seatNumber: session.seat_number,
+      sessionId: session.id || null,
+      playerName: session.player_name,
+      holdType: status === 'meal_break' ? 'meal_break' : 'seat_hold',
+      sinceMs,
+    });
+  }
+
+  const rows = [];
+  for (const item of bySeatKey.values()) {
+    const elapsedMinutes = Math.floor((now - item.since) / 60000);
+    if (!Number.isFinite(elapsedMinutes)) continue;
+    const limitMinutes = item.holdType === 'meal_break' ? mealBreakMinutes : seatHoldMinutes;
+    if (elapsedMinutes < limitMinutes) continue;
+
+    const params = new URLSearchParams();
+    if (item.tableId) params.set('tableId', String(item.tableId));
+    params.set('table', String(item.tableNumber));
+    params.set('seat', String(item.seatNumber));
+    params.set('focus', 'seat-hold');
+
+    const isMealBreak = item.holdType === 'meal_break';
+    const actionBase = {
+      tableNumber: item.tableNumber,
+      seatNumber: item.seatNumber,
+      seatId: item.seatId,
+      gameId: item.gameId,
+      sessionId: item.sessionId,
+      playerName: item.playerName,
+    };
+
+    rows.push({
+      id: `overdue-seat-hold:${item.tableNumber}:${item.seatNumber}`,
+      kind: 'overdue_seat_hold',
+      href: '/commander/tables?' + params.toString(),
+      label: isMealBreak
+        ? `Table ${item.tableNumber} Seat ${item.seatNumber} Meal Break Overdue (${elapsedMinutes} Min)`
+        : `Table ${item.tableNumber} Seat ${item.seatNumber} Hold Overdue (${elapsedMinutes} Min)`,
+      detail: `${item.playerName} · ${isMealBreak ? 'Meal Break' : 'Seat Hold'} Limit ${limitMinutes} Min`,
+      severity: elapsedMinutes >= limitMinutes * 2 ? 'critical' : 'high',
+      rank: 1,
+      since: item.since,
+      tableNumber: item.tableNumber,
+      seatNumber: item.seatNumber,
+      seatId: item.seatId,
+      gameId: item.gameId,
+      sessionId: item.sessionId,
+      playerName: item.playerName,
+      elapsedMinutes,
+      holdType: item.holdType,
+      inlineActions: [
+        {
+          type: 'extend_seat_hold',
+          label: 'Extend 15 Min',
+          extendMinutes: 15,
+          ...actionBase,
+        },
+        {
+          type: 'pickup_seat_hold',
+          label: 'Pick Up Seat',
+          ...actionBase,
+        },
+      ],
+    });
+  }
+
+  return rows.sort(
+    (a, b) => (b.elapsedMinutes - a.elapsedMinutes)
+      || (a.tableNumber - b.tableNumber)
+      || (a.seatNumber - b.seatNumber)
+  );
+}
+
+/**
+ * Overdue chip-fill runner SLA attention rows, deduplicated per callId.
+ * Flags active fills (`requested`, `cage_counting`, `runner_en_route`) past
+ * `runner_sla_alert_minutes` and links directly to the Runner Queue tab.
+ */
+export function overdueChipFillRows(data, now = Date.now(), thresholds = {}) {
+  const rawFills = Array.isArray(data)
+    ? data
+    : (Array.isArray(data?.fills)
+      ? data.fills
+      : (data?.fills && typeof data.fills === 'object'
+        ? Object.entries(data.fills).map(([id, entry]) => ({ call_id: id, ...(entry || {}) }))
+        : (data && typeof data === 'object' && !Array.isArray(data) && !('fills' in data)
+          ? Object.entries(data).map(([id, entry]) => ({ call_id: id, ...(entry || {}) }))
+          : [])));
+
+  const resolved = floorAlertThresholds({ ...(data && typeof data === 'object' ? data : {}), ...thresholds });
+  const runnerSlaMinutes = clampInt(
+    thresholds?.runnerSlaMinutes ?? data?.runnerSlaMinutes ?? resolved.runner_sla_alert_minutes,
+    1,
+    30,
+    DEFAULT_RUNNER_SLA_ALERT_MINUTES
+  );
+
+  const byCallId = new Map();
+  for (const entry of rawFills) {
+    if (!entry || typeof entry !== 'object') continue;
+    const callId = String(entry.call_id || entry.callId || '').trim();
+    if (!callId || byCallId.has(callId)) continue;
+    const stage = String(entry.stage || 'requested').trim().toLowerCase();
+    if (!ACTIVE_CHIP_FILL_STAGES.has(stage)) continue;
+    const sinceMs = Date.parse(entry.created_at || entry.updated_at || '');
+    if (!Number.isFinite(sinceMs)) continue;
+    const elapsedMinutes = Math.floor((now - sinceMs) / 60000);
+    if (!Number.isFinite(elapsedMinutes) || elapsedMinutes < runnerSlaMinutes) continue;
+
+    const tableNumber = entry.table_number ?? entry.tableNumber ?? null;
+    const runnerName = String(entry.runner_name || entry.runnerName || '').trim() || null;
+    const stageLabel = CHIP_FILL_STAGE_LABELS[stage] || titleCaseEnum(stage, 'Requested');
+    const tablePrefix = tableNumber != null ? `Table ${tableNumber}` : 'Floor';
+
+    byCallId.set(callId, {
+      id: `overdue-chip-fill:${callId}`,
+      kind: 'overdue_chip_fill',
+      href: '/commander/floor-calls?tab=runner&callId=' + encodeURIComponent(callId),
+      label: `${tablePrefix} Chip Fill Overdue (${elapsedMinutes} Min)`,
+      detail: `${stageLabel}${runnerName ? ` · Runner ${runnerName}` : ' · Unassigned'}`,
+      severity: elapsedMinutes >= runnerSlaMinutes * 2 ? 'critical' : 'high',
+      rank: 0,
+      since: sinceMs,
+      callId,
+      tableNumber,
+      stage,
+      runnerName,
+      elapsedMinutes,
+    });
+  }
+
+  return [...byCallId.values()].sort(
+    (a, b) => (b.elapsedMinutes - a.elapsedMinutes) || (a.since - b.since)
+  );
+}
+
 // data = { sessions, tables, max_session_hours }. A live timed session is
 // flagged once its clock has run longer than the room's longest sitting.
 function clockRows(feed, data, now) {
@@ -338,6 +655,8 @@ export function floorAttentionRows(feed, data, handoff, now, switches = {}) {
   if (feed.key === 'tablets') return tabletRows(feed, data, now);
   if (feed.key === 'clocks') return clockRows(feed, data, now);
   if (feed.key === 'maintenance') return tableMaintenanceRows(Array.isArray(data) ? data : data?.tables, now);
+  if (feed.key === 'overdue_holds') return overdueSeatHoldRows(data, now, switches);
+  if (feed.key === 'overdue_fills') return overdueChipFillRows(data, now, switches);
   const rows = feed.field ? data?.[feed.field] : data;
   if (!Array.isArray(rows)) throw new Error('Incomplete Floor Response');
   if (feed.key === 'calls') {

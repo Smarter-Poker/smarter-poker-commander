@@ -188,13 +188,13 @@ describe('Per Session rates', () => {
 });
 
 describe('the dealer tablet ends sessions under the same rule', () => {
-  it('dealer session end pays the rate once under its own key', async () => {
+  it('dealer session end pays the rate once under the unified auto-comp key', async () => {
     seed({ rates: ROOM_RATES });
     const res = await call(dealerEnd, { method: 'POST', query: { id: 's1' }, headers: await staffHeader(CASHIER) });
     expect(res.statusCode).toBe(200);
     expect(res.body.data.comp_earned).toBe(5.25);
     expect(log.map((r) => [r.idempotency_key, r.amount, r.reason])).toEqual([
-      ['auto_hourly:s1', 5.25, 'Hourly Rate: NLH 1/2 · 3.5 Hr × $1.00 × 1.5 Weekend'],
+      ['auto-comp:s1', 5.25, 'Hourly Rate: NLH 1/2 · 3.5 Hr × $1.00 × 1.5 Weekend'],
     ]);
     const again = await call(dealerEnd, { method: 'POST', query: { id: 's1' }, headers: await staffHeader(CASHIER) });
     expect(again.statusCode).toBe(404);

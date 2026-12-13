@@ -12,7 +12,13 @@ import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { releaseGameSeatForTableSeat } from '../../../../../src/lib/commander/tableSeatMirror';
 import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
-import { seatRateComps, awardSessionRateComp, chooseSeatAward } from '../../../../../src/lib/commander/compRateEarning';
+import {
+  seatRateComps,
+  awardSessionRateComp,
+  chooseSeatAward,
+  computeSessionBillableDuration,
+  hasLegacySessionAutoComp,
+} from '../../../../../src/lib/commander/compRateEarning';
 
 let _supabase = null;
 function getSupabase() {
@@ -63,11 +69,11 @@ export default async function handler(req, res) {
       const totalAllocatedSeconds = ((session.time_allocated_minutes || 0) + (session.time_added_minutes || 0)) * 60;
       // Billing freezes while paused / on meal break: subtract accumulated paused
       // minutes plus any open paused_at span so players are never overcharged.
-      const pausedSeconds = (session.total_paused_minutes || 0) * 60
-        + (session.paused_at ? Math.max(0, Math.floor((now - new Date(session.paused_at)) / 1000)) : 0);
-      const elapsedSeconds = Math.max(0, Math.floor((now - new Date(session.started_at)) / 1000) - pausedSeconds);
+      const duration = computeSessionBillableDuration(session, now);
+      const elapsedSeconds = duration.billableSeconds;
       const unusedSeconds = Math.max(0, totalAllocatedSeconds - elapsedSeconds);
       const unusedMinutes = Math.floor(unusedSeconds / 60);
+      const nowIso = duration.endedAtIso;
 
       // End the session.
       // 2026-07-28 audit fix: this wrote status='ended' unconditionally, so two
@@ -88,12 +94,37 @@ export default async function handler(req, res) {
         return res.status(404).json({ success: false, error: 'Active Session Not Found' });
       }
 
-      // Return unused time to member's balance.
+      // Verify table mode before paying out cash-only unused-time refunds or auto-comps.
+      // Tournament seats (or tables whose mode cannot be verified due to lookup error)
+      // fail closed so tournament play never receives cash time refunds or hourly comps.
+      let isTournamentSession = false;
+      let tableModeVerified = true;
+      if (session.venue_id && session.table_number != null) {
+        const { data: tableRow, error: tableErr } = await getSupabase()
+          .from('commander_tables')
+          .select('mode, table_purpose, tournament_id')
+          .eq('table_number', session.table_number)
+          .eq('venue_id', session.venue_id)
+          .maybeSingle();
+        if (tableErr) {
+          console.error('[dealer/sessions/end] table lookup failed (failing closed on cash payouts):', tableErr.message || tableErr);
+          tableModeVerified = false;
+        } else if (tableRow) {
+          isTournamentSession =
+            tableRow.mode === 'tournament'
+            || tableRow.table_purpose === 'tournament'
+            || Boolean(tableRow.tournament_id);
+        }
+      }
+      const cashSessionEligible = !isTournamentSession && tableModeVerified;
+
+      // Return unused time to member's balance (cash sessions ONLY - fail closed on tournament/unverified tables).
       // 2026-07-28 audit fix: was select time_balance_minutes -> add in JS ->
       // write the sum back, so a concurrent write between the read and the write
       // was erased. commander_adjust_member_balances applies
       // time_balance_minutes = time_balance_minutes + delta in one statement.
-      if (session.member_id && unusedMinutes > 0) {
+      let unusedMinutesReturned = 0;
+      if (cashSessionEligible && session.member_id && unusedMinutes > 0) {
         const { error: refundError } = await getSupabase()
           .rpc('commander_adjust_member_balances', {
             p_member_id: session.member_id,
@@ -109,13 +140,15 @@ export default async function handler(req, res) {
             unused_minutes: unusedMinutes,
             error: refundError.message || refundError
           });
+        } else {
+          unusedMinutesReturned = unusedMinutes;
         }
       }
 
-      // Auto-comp: award hourly comps based on elapsed play time
+      // Auto-comp: award hourly comps based on elapsed play time (cash sessions ONLY)
       let compEarned = 0;
       let sessionCompEarned = 0;
-      if (session.member_id && session.venue_id) {
+      if (cashSessionEligible && session.member_id && session.venue_id) {
         try {
           const { data: venueSettings, error: venueSettingsErr } = await getSupabase()
             .from('commander_venue_settings')
@@ -125,56 +158,49 @@ export default async function handler(req, res) {
           if (venueSettingsErr) console.error('[dealer/sessions/end] venue settings lookup failed:', venueSettingsErr.message || venueSettingsErr);
 
           const rate = parseFloat(venueSettings?.auto_comp_rate || 0);
-          const elapsedMinutes = Math.floor(elapsedSeconds / 60);
+          const elapsedMinutes = duration.billableMinutes;
+          const endedSessionForComps = { ...session, ended_at: nowIso };
           // 2026-12-11 (comp-rates-applied): a matching Comp Rate decides the
           // award; with none, the Auto Rake-Back Rate pays as before, under
-          // the same key (src/lib/commander/compRateRules.js).
-          const rateComps = await seatRateComps(getSupabase(), session, elapsedMinutes);
+          // the unified auto-comp key (src/lib/commander/compRateRules.js).
+          const rateComps = await seatRateComps(getSupabase(), endedSessionForComps, elapsedMinutes);
           if (rateComps.error) console.error('[dealer/sessions/end] comp rates lookup failed:', rateComps.error.message || rateComps.error);
           const seatAward = chooseSeatAward(rateComps, rate, elapsedMinutes);
           const hourlyRate = seatAward.hourlyRate;
           if (seatAward.amount > 0) {
-            compEarned = seatAward.amount;
+            const alreadyAwardedLegacy = await hasLegacySessionAutoComp(getSupabase(), session);
+            if (!alreadyAwardedLegacy) {
+              compEarned = seatAward.amount;
 
-            if (compEarned > 0) {
-              // Update member comp balance.
-              // 2026-07-28 audit fix: was select comp_balance/comp_lifetime_earned
-              // -> add in JS -> write the sums back, losing any concurrent write.
-              // commander_txn_award_comp writes the comp_log row and applies
-              // comp_balance = comp_balance + delta in one transaction, and
-              // stamps balance_after from the balance the increment actually
-              // produced rather than from the stale read.
-              //
-              // The idempotency key is derived from the session id, so the
-              // auto-comp for a given session can only ever be granted once,
-              // however many times this route runs for it.
-              const { data: compResult, error: compRpcErr } = await getSupabase()
-                .rpc('commander_txn_award_comp', {
-                  p_member_id: session.member_id,
-                  p_venue_id: session.venue_id,
-                  p_log_amount: compEarned,
-                  p_comp_delta: compEarned,
-                  p_time_delta: 0,
-                  p_earned_delta: compEarned,
-                  p_redeemed_delta: 0,
-                  p_type: 'auto_hourly',
-                  p_reason: hourlyRate ? hourlyRate.reason : `Auto comp: ${elapsedMinutes} min × $${rate}/hr`,
-                  p_comp_category: 'auto_hourly',
-                  ...(hourlyRate ? { p_notes: `rate:${hourlyRate.rate.id}` } : {}),
-                  p_idempotency_key: `auto_hourly:${id}`
-                });
+              if (compEarned > 0) {
+                const { data: compResult, error: compRpcErr } = await getSupabase()
+                  .rpc('commander_txn_award_comp', {
+                    p_member_id: session.member_id,
+                    p_venue_id: session.venue_id,
+                    p_log_amount: compEarned,
+                    p_comp_delta: compEarned,
+                    p_time_delta: 0,
+                    p_earned_delta: compEarned,
+                    p_redeemed_delta: 0,
+                    p_type: 'auto_hourly',
+                    p_reason: hourlyRate ? hourlyRate.reason : `Auto comp: ${elapsedMinutes} min × $${rate}/hr`,
+                    p_comp_category: 'auto_hourly',
+                    ...(hourlyRate ? { p_notes: `rate:${hourlyRate.rate.id}` } : {}),
+                    p_idempotency_key: `auto-comp:${id}`
+                  });
 
-              if (compRpcErr) {
-                console.warn('Auto-comp award error (non-fatal):', compRpcErr.message || compRpcErr);
-                compEarned = 0;
-              } else if (compResult?.replayed === true) {
-                // Already comped for this session; do not report it twice.
-                compEarned = 0;
+                if (compRpcErr) {
+                  console.warn('Auto-comp award error (non-fatal):', compRpcErr.message || compRpcErr);
+                  compEarned = 0;
+                } else if (compResult?.replayed === true) {
+                  // Already comped for this session; do not report it twice.
+                  compEarned = 0;
+                }
               }
             }
           }
           if (!rateComps.error && rateComps.session) {
-            sessionCompEarned = await awardSessionRateComp(getSupabase(), session, rateComps.session);
+            sessionCompEarned = await awardSessionRateComp(getSupabase(), endedSessionForComps, rateComps.session);
           }
         } catch (compErr) {
           console.warn('Auto-comp award error (non-fatal):', compErr);
@@ -209,8 +235,8 @@ export default async function handler(req, res) {
         success: true,
         data: {
           session_id: id,
-          elapsed_minutes: Math.floor(elapsedSeconds / 60),
-          unused_minutes_returned: unusedMinutes,
+          elapsed_minutes: duration.billableMinutes,
+          unused_minutes_returned: unusedMinutesReturned,
           comp_earned: compEarned,
           session_comp_earned: sessionCompEarned
         }

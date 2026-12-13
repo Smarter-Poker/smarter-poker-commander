@@ -137,7 +137,7 @@ export default async function handler(req, res) {
     }
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const { member_id, amount, redemption_type, idempotency_key, notes } = body;
+    const { member_id, amount, redemption_type, idempotency_key, notes, skip_print_queue } = body;
 
     if (!member_id || typeof member_id !== 'string' || !member_id.trim()) {
       return res.status(400).json({ success: false, error: 'Member ID Is Required' });
@@ -248,6 +248,15 @@ export default async function handler(req, res) {
     });
 
     if (rpcErr) {
+      if (rpcErr.code === '23505' || /idempotency_key/i.test(String(rpcErr.message || ''))) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'IDEMPOTENCY_KEY_CONFLICT',
+            message: 'Idempotency Key Was Already Used For A Different Redemption',
+          },
+        });
+      }
       if (rpcErr.code === 'P0001') {
         return res.status(400).json({
           success: false,
@@ -259,26 +268,60 @@ export default async function handler(req, res) {
     }
 
     const isReplayed = compResult?.replayed === true;
+    let replayedTx = isReplayed ? (compResult?.transaction || null) : null;
+    if (isReplayed && !replayedTx && idemKey) {
+      const { data: existingLog, error: existingLogErr } = await supabase
+        .from('commander_member_comp_log')
+        .select('id, member_id, venue_id, type, amount, comp_category, notes, created_at')
+        .eq('idempotency_key', idemKey)
+        .maybeSingle();
+      if (existingLogErr) throw existingLogErr;
+      replayedTx = existingLog || null;
+    }
+
+    if (isReplayed) {
+      const replayMatches = Boolean(replayedTx)
+        && String(replayedTx.member_id) === String(member.id)
+        && String(replayedTx.venue_id) === String(member.venue_id)
+        && replayedTx.type === 'redeem'
+        && Math.round(Math.abs(Number(replayedTx.amount)) * 100) === Math.round(parsedAmount * 100)
+        && (!replayedTx.comp_category || replayedTx.comp_category === redemption_type);
+      if (!replayMatches) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'IDEMPOTENCY_KEY_CONFLICT',
+            message: 'Idempotency Key Was Already Used For A Different Redemption',
+          },
+        });
+      }
+    }
+
+    const origVoucherMatch = isReplayed
+      ? String(replayedTx?.notes || '').match(/^Voucher:\s*([^\s|]+)/)
+      : null;
+    const responseVoucherCode = origVoucherMatch?.[1] || voucherCode;
     const newBalance = compResult?.member?.comp_balance !== undefined && compResult?.member?.comp_balance !== null
       ? Math.round(Number(compResult.member.comp_balance) * 100) / 100
-      : Math.max(0, Math.round((currentBalance - parsedAmount) * 100) / 100);
+      : (isReplayed ? currentBalance : Math.max(0, Math.round((currentBalance - parsedAmount) * 100) / 100));
     const newTimeBalance = compResult?.member?.time_balance_minutes !== undefined && compResult?.member?.time_balance_minutes !== null
       ? Number(compResult.member.time_balance_minutes)
       : (Number(member.time_balance_minutes) || 0) + (isReplayed ? 0 : timeDeltaMinutes);
-    const createdAt = new Date().toISOString();
+    const createdAt = (isReplayed && replayedTx?.created_at) ? replayedTx.created_at : new Date().toISOString();
 
-    // Queue 80mm thermal voucher at the print station (only once, never on replay).
+    // Queue 80mm thermal voucher at the print station (only once, never on replay
+    // or when the kiosk is handling direct local silent auto-print).
     // job_type 'custom' matches commander_print_jobs_job_type_check; receiptTemplates
     // dispatches on receipt_kind 'comp_voucher'.
     let printJobId = null;
-    if (!isReplayed) {
+    if (!isReplayed && skip_print_queue !== true) {
       const printJob = await enqueuePrintJob(supabase, {
         venueId: member.venue_id,
         jobType: 'custom',
         receipts: [
           {
             receipt_kind: 'comp_voucher',
-            voucher_code: voucherCode,
+            voucher_code: responseVoucherCode,
             member_id: member.id,
             member_name: memberName,
             member_number: member.member_number || null,
@@ -295,7 +338,7 @@ export default async function handler(req, res) {
         createdBy: staff.id || null,
         meta: {
           voucher_type: 'comp_voucher',
-          voucher_code: voucherCode,
+          voucher_code: responseVoucherCode,
           member_id: member.id,
         },
       });
@@ -305,7 +348,7 @@ export default async function handler(req, res) {
     return res.status(200).json({
       success: true,
       data: {
-        voucher_code: voucherCode,
+        voucher_code: responseVoucherCode,
         print_job_id: printJobId,
         member_id: member.id,
         member_name: memberName,

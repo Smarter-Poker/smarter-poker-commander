@@ -57,6 +57,7 @@ import { insertDedicatedRow, readDedicatedRows, toCents, fromCents, toVenueIdInt
 import { progressivePoolKey, staffActor } from './progressiveJackpotLedger';
 import { DESK_VERSION_COLUMNS, patchDeskKeyIfUnchanged } from './deskCustomizationWrite';
 import { computePromoFundSolvency } from './promotionsLedger';
+import { readAllPages } from './pagedRead';
 
 export { computePromoFundSolvency };
 
@@ -432,14 +433,26 @@ export async function getIneligibleDrawingEntryKeys(supabase, venueId, entries =
     }
   }
 
-  // 2. Check commander_self_exclusions (active, unlifted, unexpired) by member_id OR player_id
-  const { data: exRows, error: exErr } = await supabase
-    .from('commander_self_exclusions')
-    .select('id, venue_id, member_id, player_id, exclusion_type, exclusion_status, scope, expires_at, lifted_at')
-    .is('lifted_at', null)
-    .limit(500);
-  if (exErr && !isMissingTableError(exErr)) {
-    throw exErr;
+  // 2. Check commander_self_exclusions (active, unlifted, unexpired) scoped to venue/network/global, paginated
+  const venueInt = toVenueIdInt(venueId);
+  const venueFilter = Number.isInteger(venueInt)
+    ? `venue_id.eq.${venueInt},scope.eq.network,scope.eq.global,venue_id.is.null`
+    : `venue_id.eq.${String(venueId)},scope.eq.network,scope.eq.global,venue_id.is.null`;
+  let exRows = [];
+  try {
+    const paged = await readAllPages(
+      () => supabase
+        .from('commander_self_exclusions')
+        .select('id, venue_id, member_id, player_id, exclusion_type, exclusion_status, scope, expires_at, lifted_at')
+        .is('lifted_at', null)
+        .or(venueFilter),
+      { maxRows: 50000 }
+    );
+    exRows = paged.rows || [];
+  } catch (exErr) {
+    if (!isMissingTableError(exErr)) {
+      throw exErr;
+    }
   }
 
   const excludedMemberIds = new Set();
@@ -840,6 +853,74 @@ export async function draftPromoW2gTaxEvent(supabase, {
   }
 }
 
+/**
+ * Cleans up auto-drafted W-2G tax events when a paid promotion award is voided.
+ * Deletes ungenerated drafts (`w2g_generated` falsy) and appends `[VOIDED]` to
+ * already-generated W-2G records so IRS audit trails stay accurate.
+ */
+export async function voidPromoW2gTaxEvents(supabase, { venueId, sourceKey } = {}) {
+  const result = { matched: 0, deleted: 0, annotated: 0 };
+  try {
+    const cleanSource = String(sourceKey || '').trim();
+    const venueInt = toVenueIdInt(venueId);
+    if (!supabase || !cleanSource || !Number.isInteger(venueInt)) {
+      return result;
+    }
+    const sourceTag = `[Source: ${cleanSource}]`;
+    let rows = [];
+    try {
+      const paged = await readAllPages(
+        () => supabase
+          .from('commander_tax_events')
+          .select('id, w2g_generated, notes')
+          .eq('venue_id', venueInt),
+        { maxRows: 50000 }
+      );
+      rows = paged.rows || [];
+    } catch (readErr) {
+      if (!isMissingTableError(readErr)) {
+        console.warn('[promotionCompliance] voidPromoW2gTaxEvents read warning:', readErr?.message || readErr);
+      }
+      return result;
+    }
+
+    const matching = rows.filter((row) => String(row.notes || '').includes(sourceTag));
+    result.matched = matching.length;
+    for (const row of matching) {
+      if (!row.w2g_generated) {
+        const { error: delErr } = await supabase
+          .from('commander_tax_events')
+          .delete()
+          .eq('id', row.id)
+          .eq('venue_id', venueInt);
+        if (delErr) {
+          console.warn('[promotionCompliance] voidPromoW2gTaxEvents delete warning:', delErr.message || delErr);
+        } else {
+          result.deleted += 1;
+        }
+      } else {
+        const existingNotes = String(row.notes || '').trim();
+        if (!existingNotes.includes('[VOIDED]')) {
+          const { error: updErr } = await supabase
+            .from('commander_tax_events')
+            .update({ notes: `${existingNotes} [VOIDED]`.trim() })
+            .eq('id', row.id)
+            .eq('venue_id', venueInt);
+          if (updErr) {
+            console.warn('[promotionCompliance] voidPromoW2gTaxEvents annotate warning:', updErr.message || updErr);
+          } else {
+            result.annotated += 1;
+          }
+        }
+      }
+    }
+    return result;
+  } catch (err) {
+    console.warn('[promotionCompliance] voidPromoW2gTaxEvents warning:', err?.message || err);
+    return result;
+  }
+}
+
 // ============================================================================
 // 5. Thermal Payout Slip + Digital Winner Receipt + Opted-In Big-Win Alerts
 // ============================================================================
@@ -1154,6 +1235,7 @@ export async function executeProgressiveBackupAutoSeed(supabase, {
   venueId,
   mainJackpot,
   seedAmount,
+  balanceAfterPayout = null,
   staff,
   nowIso = new Date().toISOString(),
 } = {}) {
@@ -1161,6 +1243,16 @@ export async function executeProgressiveBackupAutoSeed(supabase, {
   if (!supabase || !venueId || !mainJackpot?.id || targetSeed <= 0) {
     return { seeded: false, transfer_amount: 0, backup_pool_id: null, ledger_recorded: true, ledger_warning: null };
   }
+  const hasExplicitPostPayout =
+    balanceAfterPayout !== null &&
+    balanceAfterPayout !== undefined &&
+    Number.isFinite(Number(balanceAfterPayout));
+  const baseAfterPayout = hasExplicitPostPayout ? roundMoney(Math.max(0, Number(balanceAfterPayout))) : null;
+  const resolveSeedInBalance = (transferAmount) => (
+    baseAfterPayout !== null
+      ? roundMoney(baseAfterPayout + transferAmount)
+      : roundMoney(mainJackpot.current_amount ?? transferAmount)
+  );
 
   const { data: settingsRow, error: settingsErr } = await supabase
     .from('commander_venue_settings')
@@ -1242,13 +1334,14 @@ export async function executeProgressiveBackupAutoSeed(supabase, {
       created_by: actor,
       created_at: nowIso,
     });
+    const mainBalanceAfterSeed = resolveSeedInBalance(transferAmount);
     const inRow = await insertDedicatedRow(supabase, 'jackpot_ledger', {
       id: crypto.randomUUID(),
       venue_id: venueInt,
       pool_key: progressivePoolKey(mainJackpot.id),
       entry_type: 'seed_in',
       amount_cents: toCents(transferAmount),
-      balance_after_cents: toCents(mainJackpot.current_amount ?? transferAmount),
+      balance_after_cents: toCents(mainBalanceAfterSeed),
       notes: `Auto-Seeded From Backup Reserve Pool (${backupId})`,
       created_by: actor,
       created_at: nowIso,
@@ -1260,6 +1353,7 @@ export async function executeProgressiveBackupAutoSeed(supabase, {
       backup_pool_type: 'reserve',
       transfer_amount: transferAmount,
       backup_balance_after: backupAfter,
+      main_balance_after: mainBalanceAfterSeed,
       ledger_recorded: recorded,
       ledger_warning: recorded ? null : 'Backup Auto-Seed Saved; Ledger Entry Not Recorded',
     };
@@ -1306,13 +1400,14 @@ export async function executeProgressiveBackupAutoSeed(supabase, {
     created_by: actor,
     created_at: nowIso,
   });
+  const mainBalanceAfterSeed = resolveSeedInBalance(transferAmount);
   const inRow = await insertDedicatedRow(supabase, 'jackpot_ledger', {
     id: crypto.randomUUID(),
     venue_id: venueInt,
     pool_key: progressivePoolKey(mainJackpot.id),
     entry_type: 'seed_in',
     amount_cents: toCents(transferAmount),
-    balance_after_cents: toCents(mainJackpot.current_amount ?? transferAmount),
+    balance_after_cents: toCents(mainBalanceAfterSeed),
     notes: `Auto-Seeded From Backup Pool (${backupRow.name || backupRow.id})`,
     created_by: actor,
     created_at: nowIso,
@@ -1326,6 +1421,7 @@ export async function executeProgressiveBackupAutoSeed(supabase, {
     backup_pool_type: 'progressive',
     transfer_amount: transferAmount,
     backup_balance_after: backupAfter,
+    main_balance_after: mainBalanceAfterSeed,
     ledger_recorded: recorded,
     ledger_warning: recorded ? null : 'Backup Auto-Seed Saved; Ledger Entry Not Recorded',
   };
@@ -1349,6 +1445,7 @@ export default {
   beginPromoIdempotency,
   enforcePromoDualCustody,
   draftPromoW2gTaxEvent,
+  voidPromoW2gTaxEvents,
   enqueuePromoPayoutSlip,
   sendWinnerDigitalReceipt,
   sendOptedInBigWinRoomAlerts,
