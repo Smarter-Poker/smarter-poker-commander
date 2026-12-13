@@ -280,14 +280,29 @@ export default function TabletSeatScanModal({
     });
   };
 
+  const cameraSessionRef = useRef(0);
+  const openRef = useRef(open);
+  openRef.current = open;
+  const wrongTableAlertRef = useRef(wrongTableAlert);
+  wrongTableAlertRef.current = wrongTableAlert;
+  const seatedBannerRef = useRef(seatedBanner);
+  seatedBannerRef.current = seatedBanner;
+  const rapidFlashBannerRef = useRef(rapidFlashBanner);
+  rapidFlashBannerRef.current = rapidFlashBanner;
+  const tableFullBannerRef = useRef(tableFullBanner);
+  tableFullBannerRef.current = tableFullBanner;
+  const transferPromptRef = useRef(transferPrompt);
+  transferPromptRef.current = transferPrompt;
+
   const scheduleDetect = useCallback(() => {
     if (!streamRef.current) return;
     if (scanTimerRef.current) {
       clearTimeout(scanTimerRef.current);
       scanTimerRef.current = null;
     }
+    const activeSession = cameraSessionRef.current;
     scanTimerRef.current = setTimeout(async () => {
-      if (!streamRef.current) return;
+      if (!streamRef.current || !mountedRef.current || !openRef.current || cameraSessionRef.current !== activeSession) return;
       const videoEl = videoRef.current;
       if (!videoEl || videoEl.readyState < 2 || typeof decoderRef.current !== 'function') {
         scheduleDetect();
@@ -295,6 +310,7 @@ export default function TabletSeatScanModal({
       }
       try {
         const decoded = await decoderRef.current(videoEl);
+        if (!streamRef.current || !mountedRef.current || !openRef.current || cameraSessionRef.current !== activeSession) return;
         if (decoded?.ok && decoded.value) {
           const normalized = parseCardPayload(decoded.value) || String(decoded.value).trim();
           if (normalized) {
@@ -305,18 +321,22 @@ export default function TabletSeatScanModal({
       } catch {
         // Keep scanning on transient frame decode errors
       }
-      if (streamRef.current) scheduleDetect();
+      if (streamRef.current && mountedRef.current && openRef.current && cameraSessionRef.current === activeSession) {
+        scheduleDetect();
+      }
     }, 150);
   }, []);
 
   const startCamera = useCallback(async (preferredFacing) => {
     const targetFacing = preferredFacing || facingMode;
+    const sessionId = ++cameraSessionRef.current;
     stopCamera();
     stopNfc();
     setErrorMsg('');
     setSeatedBanner(null);
     setTableFullBanner(false);
     setTransferPrompt(null);
+    setWrongTableAlert(null);
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       setErrorMsg('Camera Is Unavailable On This Device. Use QR Scanner, NFC, Or Enter Card Code Below.');
       return;
@@ -332,7 +352,7 @@ export default function TabletSeatScanModal({
           video: { width: { ideal: 640 }, height: { ideal: 480 } },
         });
       }
-      if (!mountedRef.current) {
+      if (!mountedRef.current || !openRef.current || cameraSessionRef.current !== sessionId) {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
@@ -344,7 +364,7 @@ export default function TabletSeatScanModal({
         import('../../../lib/commander/registerQrFallback'),
         import('../../../lib/commander/qrDecode'),
       ]);
-      if (!mountedRef.current) {
+      if (!mountedRef.current || !openRef.current || cameraSessionRef.current !== sessionId) {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
@@ -353,8 +373,10 @@ export default function TabletSeatScanModal({
       streamRef.current = stream;
       setScanning(true);
     } catch {
-      stopCamera();
-      setErrorMsg('Camera Access Denied. Allow Camera Access Or Enter Card Code Below.');
+      if (cameraSessionRef.current === sessionId) {
+        stopCamera();
+        setErrorMsg('Camera Access Denied. Allow Camera Access Or Enter Card Code Below.');
+      }
     }
   }, [facingMode, stopCamera, stopNfc]);
   startCameraRef.current = startCamera;
@@ -653,7 +675,7 @@ export default function TabletSeatScanModal({
             action: 'add_time',
             minutes: 60,
           };
-      const res = await commanderFetch(endpoint, {
+      const res = await getFetchImpl()(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -700,6 +722,7 @@ export default function TabletSeatScanModal({
 
   // Screen Wake Lock + visibilitychange safe camera reclaim for iOS/Android tablets
   // Uses a monotonic request token so rapid close/unmount never leaks an acquired sentinel.
+  // Isolated on [open] so Wake Lock is never torn down/re-acquired per scan or camera flip.
   useEffect(() => {
     if (!open || typeof document === 'undefined') return undefined;
     let active = true;
@@ -731,10 +754,20 @@ export default function TabletSeatScanModal({
 
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
+        cameraSessionRef.current += 1;
         stopCamera();
-      } else if (document.visibilityState === 'visible' && open && !busyRef.current && !seatedBanner && !rapidFlashBanner && !tableFullBanner && !transferPrompt) {
+      } else if (
+        document.visibilityState === 'visible' &&
+        openRef.current &&
+        !busyRef.current &&
+        !seatedBannerRef.current &&
+        !rapidFlashBannerRef.current &&
+        !tableFullBannerRef.current &&
+        !transferPromptRef.current &&
+        !wrongTableAlertRef.current
+      ) {
         acquireWakeLock();
-        startCamera();
+        startCameraRef.current?.();
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
@@ -744,11 +777,12 @@ export default function TabletSeatScanModal({
       document.removeEventListener('visibilitychange', onVisibility);
       releaseWakeLock();
     };
-  }, [open, stopCamera, startCamera, seatedBanner, rapidFlashBanner, tableFullBanner, transferPrompt]);
+  }, [open, stopCamera]);
 
   // Sync seat selection & auto-start camera (or pre-submit initialCode) on open
   useEffect(() => {
     if (!open) {
+      cameraSessionRef.current += 1;
       clearRapidTimer();
       stopCamera();
       stopNfc();
@@ -756,6 +790,7 @@ export default function TabletSeatScanModal({
       setRapidFlashBanner(null);
       setTableFullBanner(false);
       setTransferPrompt(null);
+      setWrongTableAlert(null);
       setErrorMsg('');
       setNeedsPair(false);
       setManualCode('');
@@ -771,6 +806,7 @@ export default function TabletSeatScanModal({
       setManualCode(trimmedInitial);
       seatByCodeRef.current?.(trimmedInitial);
       return () => {
+        cameraSessionRef.current += 1;
         clearRapidTimer();
         stopCamera();
         stopNfc();
@@ -778,6 +814,7 @@ export default function TabletSeatScanModal({
     }
     startCamera();
     return () => {
+      cameraSessionRef.current += 1;
       clearRapidTimer();
       stopCamera();
       stopNfc();
@@ -785,8 +822,9 @@ export default function TabletSeatScanModal({
   }, [open, initialSeat, initialCode]);
 
   // Keep selectedSeat valid if openSeats refreshes while the modal is open
+  // Guard against rapid-seat banner / table-full banner so just-seated seat is never re-selected
   useEffect(() => {
-    if (!open) return;
+    if (!open || tableFullBanner || rapidFlashBanner) return;
     if (openSeats.length === 0) {
       setSelectedSeat(null);
       return;
@@ -794,11 +832,11 @@ export default function TabletSeatScanModal({
     if (!selectedSeat || !openSeats.some((s) => Number(s) === Number(selectedSeat))) {
       setSelectedSeat(openSeats[0]);
     }
-  }, [open, openSeats, selectedSeat]);
+  }, [open, openSeats, selectedSeat, tableFullBanner, rapidFlashBanner]);
 
   // Auto-seat when a Bluetooth/USB scanner without Enter suffix types a structured QR code
   useEffect(() => {
-    if (!open || submitting || seatedBanner || rapidFlashBanner || transferPrompt) return undefined;
+    if (!open || submitting || seatedBanner || rapidFlashBanner || transferPrompt || wrongTableAlert) return undefined;
     const trimmed = manualCode.trim();
     if (!trimmed) {
       lastAutoSeatRef.current = '';
@@ -812,7 +850,7 @@ export default function TabletSeatScanModal({
       seatByCodeRef.current?.(parsed.code);
     }, 260);
     return () => clearTimeout(t);
-  }, [open, submitting, seatedBanner, rapidFlashBanner, transferPrompt, manualCode]);
+  }, [open, submitting, seatedBanner, rapidFlashBanner, transferPrompt, wrongTableAlert, manualCode]);
 
   // Capture Bluetooth / USB hardware-wedge scans directly on the table tablet
   useEffect(() => {
@@ -828,9 +866,17 @@ export default function TabletSeatScanModal({
       if (handleParsed(event?.detail)) event.preventDefault();
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-    const detach = attachWindowHardwareWedge({ onScan: handleParsed });
+    let detach = window.__commanderPowerHostActive
+      ? () => {}
+      : attachWindowHardwareWedge({ onScan: handleParsed });
+    const onPowerHostReady = () => {
+      detach();
+      detach = () => {};
+    };
+    window.addEventListener('commander-power-host-ready', onPowerHostReady);
     return () => {
       window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+      window.removeEventListener('commander-power-host-ready', onPowerHostReady);
       detach();
     };
   }, [open]);
@@ -1188,7 +1234,7 @@ export default function TabletSeatScanModal({
                 </>
               )}
             </p>
-            {rapidSeat && openSeats.filter((s) => Number(s) !== Number(seatedBanner.seatNumber)).length > 0 && (
+            {rapidSeat && seatedBanner.action !== 'dealer_assigned' && openSeats.filter((s) => Number(s) !== Number(seatedBanner.seatNumber)).length > 0 && (
               <p className="text-[11px] font-semibold text-[#F2F7FF] mt-1">
                 Rapid-Seat Active - Advancing To Next Open Seat...
               </p>
@@ -1226,7 +1272,7 @@ export default function TabletSeatScanModal({
         </div>
       )}
 
-      {!submitting && !seatedBanner && !rapidFlashBanner && !tableFullBanner && !transferPrompt && (
+      {!submitting && !seatedBanner && !rapidFlashBanner && !tableFullBanner && !transferPrompt && !wrongTableAlert && (
         <div className="space-y-3">
           {scanning ? (
             <div className="space-y-2.5">

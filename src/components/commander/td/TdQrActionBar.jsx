@@ -75,7 +75,8 @@ export default function TdQrActionBar({
         const fd = apiData(floorJson);
         const entries = asArray(fd.entries).length > 0 ? asArray(fd.entries) : asArray(fd.players);
         const matches = entries.filter((e) => {
-          if (e.player_id && targetIds.has(String(e.player_id))) return true;
+          const entUserId = e.user_id || e.player_id;
+          if (entUserId && targetIds.has(String(entUserId))) return true;
           if (e.member_id && targetIds.has(String(e.member_id))) return true;
           return normName && String(e.player_name || '').trim().toLowerCase() === normName;
         });
@@ -83,11 +84,11 @@ export default function TdQrActionBar({
         setEntry(activeEntry || matches[0] || null);
         playScanTone('success');
         recordScanTelemetry({
-          venueId,
+          venueId: resolvedVenueId,
           eventType: 'td_qr_scan',
           message: `TD Desk QR Scan: ${fullName}`,
           memberId: member.id,
-          metadata: { tournament_id: tournamentId },
+          metadata: { tournament_id: tournamentId, avg_interkey_ms: parsed.stats?.avgInterKeyMs ?? null },
         });
       } catch {
         playScanTone('error');
@@ -116,27 +117,33 @@ export default function TdQrActionBar({
     setErrorMsg('');
     setStatusMsg('');
     try {
+      const entryId = entry?.entry_id || entry?.id || null;
+      const linkedUserId =
+        scannedMember.user_id && String(scannedMember.user_id) !== String(scannedMember.id || '')
+          ? scannedMember.user_id
+          : null;
       let url = '';
       let body = {};
       if (kind === 'register' || kind === 'reentry') {
         url = `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/register`;
         body = {
           ...(scannedMember.qr_code ? { qr_code: scannedMember.qr_code } : {}),
-          player_id: scannedMember.user_id || scannedMember.id,
+          ...(linkedUserId ? { player_id: linkedUserId } : {}),
+          ...(scannedMember.id ? { member_id: scannedMember.id } : {}),
           player_name: fullName,
           ...(scannedMember.phone ? { player_phone: scannedMember.phone } : {}),
-          ...(kind === 'reentry' && entry?.id ? { reentry_of: entry.id, is_reentry: true } : {}),
+          ...(kind === 'reentry' && entryId ? { reentry_of: entryId, is_reentry: true } : {}),
           payment_method: 'cash',
         };
-      } else if (kind === 'rebuy' && entry?.id) {
-        url = `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/entries/${encodeURIComponent(entry.id)}/rebuy`;
-        body = { idempotency_key: makeIdemKey('td_rebuy', entry.id) };
-      } else if (kind === 'addon' && entry?.id) {
-        url = `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/entries/${encodeURIComponent(entry.id)}/addon`;
-        body = { idempotency_key: makeIdemKey('td_addon', entry.id) };
-      } else if (kind === 'eliminate' && entry?.id) {
+      } else if (kind === 'rebuy' && entryId) {
+        url = `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/entries/${encodeURIComponent(entryId)}/rebuy`;
+        body = { idempotency_key: makeIdemKey('td_rebuy', entryId) };
+      } else if (kind === 'addon' && entryId) {
+        url = `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/entries/${encodeURIComponent(entryId)}/addon`;
+        body = { idempotency_key: makeIdemKey('td_addon', entryId) };
+      } else if (kind === 'eliminate' && entryId) {
         url = `/api/commander/tournaments/${encodeURIComponent(tournamentId)}/eliminate`;
-        body = { entry_id: entry.id };
+        body = { entry_id: entryId };
       }
       if (!url) return;
 

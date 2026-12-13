@@ -14,6 +14,7 @@ import { isDateKey } from '../../../src/lib/commander/businessDate';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { hasRole, CASHIER_VIEW_ROLES, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { memberRowFor, maySeeMemberIdDocuments, MEMBER_ID_DOCUMENT_FIELDS } from '../../../src/lib/commander/memberPrivacy';
+import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
 import {
   formatBirthMonthYear,
   resolveProfileFullName,
@@ -298,6 +299,7 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
   }
 
   const isManagerActor = hasRole(actorStaff, MANAGER_ROLES);
+  const actorStaffId = actorStaff?.id && UUID_RE.test(String(actorStaff.id)) ? String(actorStaff.id) : null;
 
   const allowedFields = [
     'first_name', 'last_name', 'email', 'phone', 'date_of_birth',
@@ -458,29 +460,51 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
 
   if (body.time_balance_delta !== undefined || body.reverse_receipt_id !== undefined) {
     const reverse = body.reverse_receipt_id !== undefined;
-    const manual = body.card_action === 'manual';
-    const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-    if (reverse && !isManagerActor) {
-      return res.status(403).json({ success: false, error: 'Manager Role Required To Reverse Card Time' });
+    const hasCardAction = body.card_action !== undefined && body.card_action !== null;
+    if (hasCardAction && body.card_action !== 'manual' && body.card_action !== 'manual_deduct') {
+      return res.status(400).json({ success: false, error: 'Invalid Time Balance Adjustment' });
     }
+    const manualAdd = body.card_action === 'manual';
+    const manualDeduct = body.card_action === 'manual_deduct';
+    const manual = manualAdd || manualDeduct;
     const delta = Number(body.time_balance_delta);
+    const uuid = UUID_RE;
+    if (reverse && !isManagerActor) {
+      return res.status(403).json({
+        success: false,
+        code: 'FORBIDDEN',
+        error: 'Manager Role Required To Reverse Card Time',
+      });
+    }
+    if ((manualDeduct || (!reverse && Number.isFinite(delta) && delta < 0)) && !isManagerActor) {
+      return res.status(403).json({
+        success: false,
+        code: 'FORBIDDEN',
+        error: 'Manager Role Required To Deduct Card Time',
+      });
+    }
     const hasNonStringReason = body.card_reason !== undefined && body.card_reason !== null && typeof body.card_reason !== 'string';
     const reason = typeof body.card_reason === 'string' ? body.card_reason.trim() : '';
     const op = body.card_operation_id;
-    if ((reverse && (!uuid.test(body.reverse_receipt_id) || body.time_balance_delta !== undefined)) ||
+    if ((reverse && (!uuid.test(body.reverse_receipt_id) || body.time_balance_delta !== undefined || manual)) ||
         (!reverse && (!Number.isInteger(delta) || Math.abs(delta) > 100000)) ||
-        (manual && delta <= 0) || ((manual || reverse) && (!op || Object.keys(updates).length)) ||
+        (manualAdd && delta <= 0) ||
+        (manualDeduct && delta >= 0) ||
+        ((manual || reverse) && (!op || Object.keys(updates).length)) ||
         (op !== undefined && !uuid.test(op)) || hasNonStringReason || reason.length > 240 || updates.time_balance_minutes !== undefined) {
       return res.status(400).json({ success: false, error: 'Invalid Time Balance Adjustment' });
     }
     const defaultReason = reverse
       ? 'Card adjustment reversal'
-      : manual
-        ? 'Manual time addition'
-        : 'Card time adjustment';
+      : manualDeduct
+        ? 'Manual time deduction'
+        : manualAdd
+          ? 'Manual time addition'
+          : 'Card time adjustment';
+    const priorMinutes = Number(existingMember.time_balance_minutes ?? 0);
     const { data, error } = await getSupabase().rpc('commander_adjust_card_minutes', {
       p_member: id, p_venue: existingMember.venue_id, p_delta: reverse ? null : delta,
-      p_actor: actorStaff?.id || null, p_actor_name: actorStaff?.display_name || 'Staff',
+      p_actor: actorStaffId, p_actor_name: actorStaff?.display_name || 'Staff',
       p_kind: reverse ? 'reversal' : manual ? 'manual' : 'adjustment', p_reason: reason || defaultReason,
       p_operation: op || randomUUID(), p_reverses: reverse ? body.reverse_receipt_id : null, p_updates: updates,
     });
@@ -490,6 +514,51 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
       return res.status(500).json({ success: false, error: 'Card Time Adjustment Failed' });
     }
     const adjustedMember = data?.member || null;
+    const returnedReceipt = data?.receipt || null;
+    const hasReceiptBounds = returnedReceipt
+      && typeof returnedReceipt.before_minutes === 'number'
+      && typeof returnedReceipt.after_minutes === 'number';
+    const nextMinutes = typeof adjustedMember?.time_balance_minutes === 'number'
+      ? adjustedMember.time_balance_minutes
+      : null;
+    const replayed = Boolean(
+      data?.replayed === true
+      || (hasReceiptBounds
+        && returnedReceipt.before_minutes !== returnedReceipt.after_minutes
+        && (
+          (returnedReceipt.after_minutes === priorMinutes && returnedReceipt.before_minutes !== priorMinutes)
+          || (nextMinutes !== null && nextMinutes === priorMinutes)
+        ))
+      || (!reverse && delta !== 0 && nextMinutes !== null && nextMinutes === priorMinutes)
+    );
+    if (!replayed) {
+      try {
+        const { data: activeSessions, error: sessErr } = await getSupabase()
+          .from('commander_table_sessions')
+          .select('table_number')
+          .eq('venue_id', existingMember.venue_id)
+          .eq('member_id', id)
+          .in('status', ['active', 'paused', 'meal_break'])
+          .limit(3);
+        if (sessErr) {
+          console.warn('[members/[id]] active table session lookup warning:', sessErr.message || sessErr);
+        } else if (Array.isArray(activeSessions) && activeSessions.length > 0) {
+          const notifiedTables = new Set();
+          for (const s of activeSessions) {
+            if (s?.table_number !== null && s?.table_number !== undefined && !notifiedTables.has(String(s.table_number))) {
+              notifiedTables.add(String(s.table_number));
+              broadcastTableSync({
+                venueId: existingMember.venue_id,
+                tableNumber: s.table_number,
+                reason: 'member_card_time_updated',
+              });
+            }
+          }
+        }
+      } catch (syncErr) {
+        console.warn('[members/[id]] table sync notification warning:', syncErr?.message || syncErr);
+      }
+    }
     if (updates.user_id && String(updates.user_id) !== String(existingMember.user_id || '')) {
       const venueName = await lookupVenueName(existingMember.venue_id);
       await connectUserToClub(getSupabase(), {
@@ -515,6 +584,7 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
         member: safeAdjusted ? { ...safeAdjusted, effective_photo_url: adjustedPhotoUrl } : safeAdjusted,
         ...(adjustedLinkedProfile !== undefined ? { linked_profile: adjustedLinkedProfile } : {}),
         receipt: data.receipt,
+        replayed,
       },
     });
   }
@@ -527,7 +597,7 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
   updates.updated_at = nowIso;
   // Derive editor attribution strictly from verified staff/override session (never raw req.body)
   updates.last_edited_by = actorStaff?.display_name || 'Staff';
-  updates.last_edited_by_staff_id = actorStaff?.id || null;
+  updates.last_edited_by_staff_id = actorStaffId;
   updates.last_edited_at = nowIso;
 
   const { data: member, error } = await getSupabase()

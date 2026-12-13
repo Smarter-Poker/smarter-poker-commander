@@ -44,6 +44,7 @@ import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
+import PinLockoutBanner from '../../src/components/commander/staff/PinLockoutBanner';
 import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
 import { DEFAULT_PERMISSIONS } from '../../src/lib/commander/roleAccess';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../src/lib/commander/apiShape';
@@ -592,6 +593,11 @@ export default function CommanderStaffPage() {
               </p>
             </div>
           )}
+
+          <PinLockoutBanner
+            staffSession={currentStaff}
+            onCleared={(msg) => setToast({ type: 'success', text: msg })}
+          />
 
           {/* Visible Error Banner */}
           {error && (

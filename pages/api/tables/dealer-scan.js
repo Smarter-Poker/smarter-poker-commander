@@ -17,6 +17,7 @@ import {
   parseScanPayload,
   assertCardMatchesVenue,
   escapeIlikeExact,
+  lookupVenueMemberByScan,
 } from '../../../src/lib/commander/memberQrLookup';
 import {
   resolveTableTabletCaller,
@@ -112,39 +113,30 @@ export default async function handler(req, res) {
               staff = staffCi?.[0];
           }
 
-          // Fallback: check commander_members QR code / member_number (exact then case-insensitive, venue-scoped)
+          // Fallback: authoritative member lookup (handles static CMD-, rotating CMDV2.,
+          // member_number, CARD_REVOKED, and CARD_OTHER_VENUE cleanly)
           if (!staff) {
-              const { data: memberList, error: memberListErr } = await getSupabase()
-                  .from('commander_members')
-                  .select('id')
-                  .eq('qr_code', lookupCode)
-                  .eq('venue_id', venue_id)
-                  .limit(1);
-              if (memberListErr) throw memberListErr;
-
-              let matchedMember = memberList?.[0] || null;
-              if (!matchedMember) {
-                  const { data: memberCi, error: memberCiErr } = await getSupabase()
-                      .from('commander_members')
-                      .select('id')
-                      .ilike('qr_code', exactPattern)
-                      .eq('venue_id', venue_id)
-                      .limit(1);
-                  if (memberCiErr) throw memberCiErr;
-                  matchedMember = memberCi?.[0] || null;
+              const memberLookup = await lookupVenueMemberByScan(getSupabase(), {
+                  venueId: venue_id,
+                  rawInput: qr_code,
+                  detectOtherClubQr: true,
+              });
+              if (!memberLookup.ok && (memberLookup.status === 403 || memberLookup.status === 503)) {
+                  return res.status(memberLookup.status).json({
+                      success: false,
+                      ...(memberLookup.code ? { code: memberLookup.code } : {}),
+                      error: memberLookup.error,
+                  });
               }
-              if (!matchedMember) {
-                  const { data: byNum, error: numErr } = await getSupabase()
-                      .from('commander_members')
-                      .select('id')
-                      .ilike('member_number', exactPattern)
-                      .eq('venue_id', venue_id)
-                      .limit(1);
-                  if (numErr) throw numErr;
-                  matchedMember = byNum?.[0] || null;
-              }
-
+              const matchedMember = memberLookup.ok ? memberLookup.member : null;
               if (matchedMember) {
+                  if (matchedMember.membership_status === 'banned' || matchedMember.membership_status === 'suspended') {
+                      return res.status(403).json({
+                          success: false,
+                          code: matchedMember.membership_status === 'banned' ? 'MEMBER_BANNED' : 'MEMBER_SUSPENDED',
+                          error: 'Employee Account Is Suspended Or Banned',
+                      });
+                  }
                   const { data: linkedStaff, error: linkedStaffErr } = await getSupabase()
                       .from('commander_staff')
                       .select('id, user_id, display_name, role, venue_id')

@@ -24,6 +24,7 @@ import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import useClientNow, { formatClientDate } from '../../src/hooks/useClientNow';
 import { apiData, asArray, asObject, asNumber, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
+import { MANAGER_ROLES, hasRole } from '../../src/lib/commander/roleGuard';
 import { formatDateKey } from '../../src/lib/commander/businessDate';
 import {
   DEFAULT_VARIANCE_THRESHOLD_USD,
@@ -400,7 +401,7 @@ export default function CloseDay() {
       const pinStaff = asObject(verifyPayload.staff);
       if (!json?.success || !verifyPayload.valid || !pinStaff.id) { setBlindManagerError(extractErrorMessage(json, 'Invalid PIN. Please Try Again.')); setBlindManagerPin(''); return; }
       const pinRole = String(pinStaff.role || '').toLowerCase();
-      if (!['owner', 'manager'].includes(pinRole)) { setBlindManagerError('Owner Or Manager PIN Required For Variance Co-Sign'); setBlindManagerPin(''); return; }
+      if (!hasRole(pinStaff, MANAGER_ROLES)) { setBlindManagerError('Owner Or Manager PIN Required For Variance Co-Sign'); setBlindManagerPin(''); return; }
       const signerName = pinStaff.display_name || pinStaff.name || 'Manager';
       setBlindManagerCoSign({ name: signerName, role: pinRole }); setBlindManagerPin('');
       setToast({ type: 'success', text: `Variance Co-Signed By ${signerName}` });
@@ -503,7 +504,7 @@ export default function CloseDay() {
         setPinError(msg); setToast({ type: 'error', text: msg }); setPin(''); return;
       }
       const pinRole = String(pinStaff.role || '').toLowerCase();
-      if (!['owner', 'manager'].includes(pinRole)) {
+      if (!hasRole(pinStaff, MANAGER_ROLES)) {
         const msg = 'Owner Or Manager PIN Required To Close The Day';
         setPinError(msg); setToast({ type: 'error', text: msg }); setPin(''); return;
       }

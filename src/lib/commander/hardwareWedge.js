@@ -14,7 +14,18 @@
  *   normalization, duplicate-scan cooldown, and live diagnostic timing stats.
  */
 
-export const HARDWARE_SCAN_EVENT = 'commander-hardware-scan';
+import {
+  HARDWARE_SCAN_EVENT,
+  isHardwareWedgeBurstActive,
+  markHardwareWedgeBurstUntil,
+  resetHardwareWedgeBurstStateForTests,
+} from './hardwareWedgeState';
+
+export {
+  HARDWARE_SCAN_EVENT,
+  isHardwareWedgeBurstActive,
+  resetHardwareWedgeBurstStateForTests,
+};
 export const DEFAULT_MAX_INTERKEY_MS = 180;
 export const DEFAULT_MIN_SCAN_LENGTH = 6;
 export const DEFAULT_MAX_SCAN_LENGTH = 2048;
@@ -22,26 +33,10 @@ export const DEFAULT_IDLE_FLUSH_MS = 220;
 export const DEFAULT_AAMVA_IDLE_FLUSH_MS = 320;
 export const DEFAULT_DUPLICATE_WINDOW_MS = 1500;
 
-let activeBurstUntilTs = 0;
-
-/**
- * True while a capture-phase hardware wedge burst (>= 2 rapid characters) is in flight.
- * Bubble-phase single-key page shortcuts (/, n, c, b, o, t, ?) check this so an incoming
- * Socket Mobile S740 QR or URL scan never triggers unrelated modals or waitlist calls.
- */
-export function isHardwareWedgeBurstActive(now = Date.now()) {
-  const winUntil = typeof window !== 'undefined' ? Number(window.__commanderWedgeBurstUntil || 0) : 0;
-  return now <= Math.max(activeBurstUntilTs, winUntil);
-}
-
-export function resetHardwareWedgeBurstStateForTests() {
-  activeBurstUntilTs = 0;
-  if (typeof window !== 'undefined') window.__commanderWedgeBurstUntil = 0;
-}
-
 const STRUCTURED_SCAN_KINDS = new Set([
   'member_card',
   'staff_badge',
+  'bag_tag',
   'receipt_verify',
   'satellite_voucher',
   'aamva_id',
@@ -53,10 +48,12 @@ const STAFF_BADGE_PREFIX_RE = /^(?:STAFF|DLR|EMP)-[A-Za-z0-9-]{2,}$/i;
 
 /**
  * True when a parsed hardware scan represents a member card / QR / RFID code.
+ * Explicitly excludes staff badges so STAFF-... scans never collide with member listeners.
  * @param {object} parsed
  */
 export function isMemberCardScan(parsed) {
-  return Boolean(parsed && (parsed.kind === 'member_card' || parsed.kind === 'barcode_id'));
+  if (!parsed || isStaffBadgeScan(parsed)) return false;
+  return parsed.kind === 'member_card' || parsed.kind === 'barcode_id';
 }
 
 /**
@@ -69,6 +66,17 @@ export function isStaffBadgeScan(parsed) {
   if (parsed.kind === 'staff_badge') return true;
   const code = String(parsed.code || parsed.raw || '').trim();
   return STAFF_BADGE_PREFIX_RE.test(code);
+}
+
+/**
+ * True when a parsed hardware scan represents a multi-day tournament Bag & Tag QR code.
+ * @param {object} parsed
+ */
+export function isBagTagScan(parsed) {
+  if (!parsed) return false;
+  if (parsed.kind === 'bag_tag') return true;
+  const code = String(parsed.code || parsed.raw || '').trim();
+  return /^BAG-[A-Za-z0-9-]{4,128}$/i.test(code);
 }
 
 /**
@@ -123,7 +131,7 @@ export function normalizeHardwareToken(raw) {
   let value = String(raw || '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/g, '').trim();
   if (!value) return '';
   // Strip stray leading '?' or ']' prefix some scanners inject before structured tokens
-  const strippedNoise = value.replace(/^[?\]~]+(?=(?:https?:\/\/|CMDV2\.|CMD-|STAFF-|DLR-|EMP-|MBR-|SP-|SAT-|v1\.))/i, '');
+  const strippedNoise = value.replace(/^[?\]~]+(?=(?:https?:\/\/|CMDV2\.|CMD-|STAFF-|DLR-|EMP-|MBR-|SP-|SAT-|BAG-|v1\.))/i, '');
   if (strippedNoise !== value) {
     value = strippedNoise.replace(/[?~]+$/, '').trim();
   }
@@ -133,7 +141,7 @@ export function normalizeHardwareToken(raw) {
   }
   // Normalize known structured prefix casing (e.g. "cmd-1996-abc" -> "CMD-1996-abc")
   // while preserving the suffix case so lowercase hex QR codes stay exact.
-  const prefixMatch = value.match(/^(cmd|staff|dlr|emp|mbr|sp|sat)-([A-Za-z0-9-]{2,})$/i);
+  const prefixMatch = value.match(/^(cmd|staff|dlr|emp|mbr|sp|sat|bag)-([A-Za-z0-9-]{2,})$/i);
   if (prefixMatch) {
     value = `${prefixMatch[1].toUpperCase()}-${prefixMatch[2]}`;
   }
@@ -234,7 +242,7 @@ export function classifyHardwareScan(raw) {
   }
 
   // Rotating Signed Mobile Pass QR (`CMDV2.<venueId>.<memberId>.<window>.<sig>`)
-  if (/^CMDV2\.[A-Za-z0-9_-]{1,32}\.[A-Za-z0-9-]{4,64}\.\d{5,14}\.[a-f0-9]{16}$/i.test(value)) {
+  if (/^CMDV2\.[A-Za-z0-9_-]{1,64}\.[A-Za-z0-9-]{4,64}\.\d{5,14}\.[a-f0-9]{16}$/i.test(value)) {
     return { kind: 'member_card', raw: value, code: value, lookupQuery: value };
   }
 
@@ -267,12 +275,17 @@ export function classifyHardwareScan(raw) {
     return { kind: 'satellite_voucher', raw: up, code: up, lookupQuery: up };
   }
 
-  // Staff / dealer QR badges (STAFF-, DLR-, EMP-) preserve original suffix case
+  // Multi-day tournament Bag & Tag QR codes (`BAG-<tournamentId>-<entryId>` or `BAG-<entryId>`)
+  if (/^BAG-[A-Za-z0-9-]{4,128}$/i.test(value)) {
+    return { kind: 'bag_tag', raw: value, code: value, lookupQuery: value };
+  }
+
+  // Staff / dealer QR badges (STAFF-, DLR-, EMP-) preserve original suffix case (classified strictly as 'staff_badge', never 'member_card')
   if (STAFF_BADGE_PREFIX_RE.test(value)) {
     return { kind: 'staff_badge', raw: value, code: value, lookupQuery: value };
   }
 
-  // Preserve original suffix case for CMD-/MBR-/SP- tokens so lowercase hex QR codes stay exact
+  // Preserve original suffix case for CMD-/MBR-/SP- member tokens so lowercase hex QR codes stay exact
   if (/^(CMD-|MBR-|SP-)[A-Za-z0-9-]{3,}$/i.test(value)) {
     return { kind: 'member_card', raw: value, code: value, lookupQuery: value };
   }
@@ -369,7 +382,7 @@ export function createHardwareWedgeDetector({
 
   const flushIfStructured = (now = Date.now()) => {
     const candidate = buffer.trim();
-    const stats = buildStats(false, now);
+    const stats = buildStats(false, lastKeyTs > 0 ? lastKeyTs : now);
     reset();
     if (candidate.length < minLength) return false;
     const parsed = classifyHardwareScan(candidate);
@@ -497,20 +510,90 @@ export function attachWindowHardwareWedge({
     duplicateWindowMs,
   });
 
+  let badgeOverrideActive = false;
+  let badgeOverrideLastTs = 0;
+
+  const isBadgePrefixCandidate = (buf) => {
+    const clean = String(buf || '').replace(/^[?\]~]+/, '').toUpperCase();
+    if (!clean) return true;
+    const target = 'STAFF-';
+    if (clean.length <= target.length) {
+      return target.startsWith(clean);
+    }
+    return clean.startsWith(target);
+  };
+
   const onKeyDown = (e) => {
-    if (typeof shouldIgnoreTarget === 'function' && shouldIgnoreTarget(e.target)) {
+    const now = Date.now();
+    const ignored = typeof shouldIgnoreTarget === 'function' && shouldIgnoreTarget(e.target);
+    if (ignored) {
+      const allowBadge = Boolean(
+        e.target &&
+        typeof e.target.getAttribute === 'function' &&
+        e.target.getAttribute('data-wedge-allow-badge') === 'true'
+      );
+      if (!allowBadge) {
+        badgeOverrideActive = false;
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        badgeOverrideActive = false;
+        return;
+      }
+      const key = String(e.key || '');
+      if (badgeOverrideActive && badgeOverrideLastTs > 0 && now - badgeOverrideLastTs > maxInterKeyMs * 2) {
+        badgeOverrideActive = false;
+        detector.reset();
+      }
+      if (!badgeOverrideActive) {
+        // Only hijack a focused numeric PIN input when a hardware badge scan begins with
+        // 'S' (or scanner prefix noise like '?'/']'/'~') - never interfere with typed digits!
+        if (MODIFIER_BRIDGE_KEYS.has(key)) {
+          return;
+        }
+        if (key === 'S' || key === 's' || key === '?' || key === ']' || key === '~') {
+          badgeOverrideActive = true;
+          badgeOverrideLastTs = now;
+          detector.reset();
+          detector.handleKeyDown(e, now);
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        return;
+      }
+      // Continue capturing an active STAFF-... burst inside a focused PIN input
+      if (MODIFIER_BRIDGE_KEYS.has(key)) {
+        badgeOverrideLastTs = now;
+        detector.handleKeyDown(e, now);
+        return;
+      }
+      const matched = detector.handleKeyDown(e, now);
+      badgeOverrideLastTs = now;
+      const curBuf = detector.getBuffer();
+      if (matched) {
+        badgeOverrideActive = false;
+        markHardwareWedgeBurstUntil(now + 260);
+        e.preventDefault();
+        e.stopPropagation();
+      } else if (curBuf.length > 0 && isBadgePrefixCandidate(curBuf)) {
+        markHardwareWedgeBurstUntil(now + Math.max(maxInterKeyMs + 80, 260));
+        e.preventDefault();
+        e.stopPropagation();
+      } else {
+        badgeOverrideActive = false;
+        detector.reset();
+      }
       return;
     }
-    const matched = detector.handleKeyDown(e);
-    const now = Date.now();
+
+    badgeOverrideActive = false;
+    const matched = detector.handleKeyDown(e, now);
     if (matched) {
-      activeBurstUntilTs = now + 260;
-      if (typeof window !== 'undefined') window.__commanderWedgeBurstUntil = activeBurstUntilTs;
+      markHardwareWedgeBurstUntil(now + 260);
       e.preventDefault();
       e.stopPropagation();
     } else if (detector.getBuffer().length >= 2) {
-      activeBurstUntilTs = now + Math.max(maxInterKeyMs + 80, 260);
-      if (typeof window !== 'undefined') window.__commanderWedgeBurstUntil = activeBurstUntilTs;
+      markHardwareWedgeBurstUntil(now + Math.max(maxInterKeyMs + 80, 260));
     }
   };
 
@@ -531,8 +614,12 @@ export default {
   DEFAULT_DUPLICATE_WINDOW_MS,
   isMemberCardScan,
   isStaffBadgeScan,
+  isBagTagScan,
   isDriverLicenseScan,
+  extractReceiptVerifyToken,
+  isReceiptVerifyScan,
   isHardwareWedgeBurstActive,
+  resetHardwareWedgeBurstStateForTests,
   normalizeHardwareToken,
   classifyHardwareScan,
   createHardwareWedgeDetector,

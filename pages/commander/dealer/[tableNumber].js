@@ -42,6 +42,7 @@ import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffSession, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { floorOperationKey, finishFloorOperation } from '../../../src/lib/commander/floorOperationKey';
 import { resilientWrite } from '../../../src/lib/commander/resilientWrite';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
@@ -1332,9 +1333,20 @@ export default function DealerTablet() {
     );
   };
 
+  const dealerCameraSessionRef = useRef(0);
+  const dealerMountedRef = useRef(true);
+  useEffect(() => {
+    dealerMountedRef.current = true;
+    return () => {
+      dealerMountedRef.current = false;
+      dealerCameraSessionRef.current += 1;
+    };
+  }, []);
+
   const startCamera = async (preferredFacing) => {
     const targetFacing = preferredFacing || cameraFacingMode;
     stopCamera();
+    const sessionId = ++dealerCameraSessionRef.current;
     const gen = ++cameraGenRef.current;
     setScanError(''); setScannedMember(null);
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -1352,7 +1364,7 @@ export default function DealerTablet() {
           video: { width: { ideal: 640 }, height: { ideal: 480 } }
         });
       }
-      if (!mountedRef.current || !scannerOpenRef.current || cameraGenRef.current !== gen) {
+      if (!mountedRef.current || !dealerMountedRef.current || !scannerOpenRef.current || cameraGenRef.current !== gen || dealerCameraSessionRef.current !== sessionId) {
         try { stream.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
         return;
       }
@@ -1361,16 +1373,17 @@ export default function DealerTablet() {
         import('../../../src/lib/commander/registerQrFallback'),
         import('../../../src/lib/commander/qrDecode'),
       ]);
-      if (!mountedRef.current || !scannerOpenRef.current || cameraGenRef.current !== gen) {
+      if (!mountedRef.current || !dealerMountedRef.current || !scannerOpenRef.current || cameraGenRef.current !== gen || dealerCameraSessionRef.current !== sessionId) {
         try { stream.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
         if (streamRef.current === stream) streamRef.current = null;
         return;
       }
       ensureQrFallbackInstalled();
       detectorRef.current = decodeQrFromSource;
+      streamRef.current = stream;
       setScanning(true);
     } catch {
-      if (mountedRef.current && cameraGenRef.current === gen) {
+      if (mountedRef.current && dealerMountedRef.current && cameraGenRef.current === gen && dealerCameraSessionRef.current === sessionId) {
         setScanError('Camera Access Denied. Use Manual Entry Below.');
       }
     }
@@ -1378,8 +1391,10 @@ export default function DealerTablet() {
 
   const stopCamera = () => {
     cameraGenRef.current += 1;
+    dealerCameraSessionRef.current += 1;
     if (animFrameRef.current) { clearTimeout(animFrameRef.current); animFrameRef.current = null; }
     if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
+    if (videoRef.current) { videoRef.current.srcObject = null; }
     setScanning(false);
   };
 
@@ -1389,7 +1404,9 @@ export default function DealerTablet() {
       animFrameRef.current = setTimeout(detectQR, 140);
       return;
     }
+    const activeSession = dealerCameraSessionRef.current;
     detectorRef.current(videoRef.current).then(decoded => {
+      if (!streamRef.current || !dealerMountedRef.current || dealerCameraSessionRef.current !== activeSession) return;
       const rawValue = decoded?.ok ? decoded.value : '';
       if (rawValue) {
         const normalized = parseCardPayload(rawValue) || String(rawValue).trim();
@@ -1400,9 +1417,13 @@ export default function DealerTablet() {
           return;
         }
       }
-      if (streamRef.current) animFrameRef.current = setTimeout(detectQR, 140);
+      if (streamRef.current && dealerCameraSessionRef.current === activeSession) {
+        animFrameRef.current = setTimeout(detectQR, 140);
+      }
     }).catch(() => {
-      if (streamRef.current) animFrameRef.current = setTimeout(detectQR, 180);
+      if (streamRef.current && dealerCameraSessionRef.current === activeSession) {
+        animFrameRef.current = setTimeout(detectQR, 180);
+      }
     });
   };
 
@@ -1418,11 +1439,23 @@ export default function DealerTablet() {
     return () => { cancelled = true; };
   }, [scanning]);
 
-  // Auto-start the tablet camera as soon as the Sit Player scanner opens
+  // Auto-start the tablet camera as soon as the Sit Player scanner opens + recover tracks after iPad sleep
   useEffect(() => {
     if (!scannerOpen || scannedMember || scanLoading) return undefined;
     startCamera();
-    return () => stopCamera();
+    const onVisibility = () => {
+      if (typeof document === 'undefined') return;
+      if (document.visibilityState === 'hidden') {
+        stopCamera();
+      } else if (document.visibilityState === 'visible') {
+        startCamera();
+      }
+    };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
+      stopCamera();
+    };
   }, [scannerOpen]);
 
   // Auto-submit structured QR codes typed into manualCode without Enter suffix
@@ -1463,9 +1496,17 @@ export default function DealerTablet() {
       if (handleParsed(event?.detail)) event.preventDefault();
     };
     window.addEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
-    const detachWedge = attachWindowHardwareWedge({ onScan: handleParsed });
+    let detachWedge = window.__commanderPowerHostActive
+      ? () => {}
+      : attachWindowHardwareWedge({ onScan: handleParsed });
+    const onPowerHostReady = () => {
+      detachWedge();
+      detachWedge = () => {};
+    };
+    window.addEventListener('commander-power-host-ready', onPowerHostReady);
     return () => {
       window.removeEventListener(HARDWARE_SCAN_EVENT, onHardwareScan);
+      window.removeEventListener('commander-power-host-ready', onPowerHostReady);
       detachWedge();
     };
   }, [scannerOpen]);
@@ -1618,6 +1659,18 @@ export default function DealerTablet() {
         }
       );
       if (!wr.ok) {
+        const errPayload = wr.data || {};
+        if (errPayload.code === 'ALREADY_SEATED_OTHER_TABLE' || errPayload?.error?.code === 'ALREADY_SEATED_OTHER_TABLE') {
+          const pName = errPayload.member_name || 'Player';
+          const tbl = errPayload.current_table_number;
+          const st = errPayload.current_seat_number;
+          setScanError(
+            tbl
+              ? `WRONG TABLE: ${pName} Is Assigned To Table ${tbl}${st ? `, Seat ${st}` : ''}. Direct Player To Table ${tbl}.`
+              : apiError(errPayload, wr.error || 'Player Assigned To Another Table')
+          );
+          return;
+        }
         setScanError(apiError(wr.data, wr.error || 'Tournament Scan-In Failed'));
         return;
       }
@@ -2368,6 +2421,40 @@ export default function DealerTablet() {
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
+  const [endGameReview, setEndGameReview] = useState(null);
+  const cashGameId = table?.game?.id || table?.current_game_id;
+  const endCashGame = async () => {
+    if (closingTable || !endGameReview || isPreview) return;
+    const { venue, ...intent } = endGameReview;
+    if (tournamentMode || seatedPlayers.length || table?.id !== intent.table_id || cashGameId !== intent.game_id || String(effectiveVenueId) !== String(venue)) {
+      setEndGameReview(null);
+      setToast({ type: 'error', text: 'The Game Changed. Review The Table Again.' });
+      return;
+    }
+    setClosingTable(true);
+    try {
+      const action = 'tablet-end-cash-game';
+      const res = await createDealerFetch(venue)('/api/commander/dealer/end-game', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...intent, request_id: floorOperationKey(venue, action, intent) }),
+      });
+      const json = await readJson(res);
+      const result = apiData(json);
+      if (!res.ok || json?.success !== true || result.closed !== true || result.game_id !== intent.game_id || result.table_id !== intent.table_id) {
+        setToast({ type: 'error', text: apiMessage(json, 'Could Not Confirm Game Closure. Refresh And Retry.') });
+        return;
+      }
+      finishFloorOperation(venue, action);
+      setEndGameReview(null);
+      broadcastChange('tables');
+      broadcastChange('games');
+      broadcastChange('waitlist');
+      clearKioskPinHandoff();
+      router.push('/commander/poker-room');
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Confirm Game Closure. Check Your Connection And Retry.' });
+    } finally { setClosingTable(false); }
+  };
   const closeTableAction = async () => {
     if (isPreview) return;
     if (tournamentMode && seatedPlayers.length > 0) {
@@ -3957,13 +4044,23 @@ export default function DealerTablet() {
             </SatinButton>
           )}
 
-          {/* Cash game: Close Table when NO players left */}
           {seatedPlayers.length === 0 && !tournamentMode && table?.mode === 'cash' && (
-            <SatinButton variant="secondary" onClick={closeTableAction} disabled={closingTable}
+            <SatinButton variant="secondary" disabled={isPreview || closingTable}
+              onClick={() => cashGameId ? setEndGameReview({ venue: effectiveVenueId, table_id: table.id, table_number: Number(tableNumber), game_id: cashGameId }) : closeTableAction()}
               className="w-full py-3 rounded-xl border border-[#5A7590] text-[#BDD0E2] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753] disabled:opacity-50">
-              {closingTable ? <Loader2 className="w-4 h-4 animate-spin" /> : <Power className="w-4 h-4" />}
-              {closingTable ? 'Closing...' : 'Close Table'}
+              <Power className="w-4 h-4" /> {cashGameId ? 'End Game' : 'Close Table'}
             </SatinButton>
+          )}
+          {endGameReview && (
+            <SatinDialog id="dealer-end-cash-game" open label="End Game" onDismiss={() => !closingTable && setEndGameReview(null)}
+              sheetClassName="w-full max-w-sm rounded-xl p-5 space-y-4">
+              <h2 className="text-xl font-bold">End Game At Table {endGameReview.table_number}?</h2>
+              <p>If This Is The Last Table For This Game And Stakes, Its Waiting List Will Close And Waiting Players Will Be Removed.</p>
+              <div className="flex gap-2">
+                <SatinButton variant="secondary" disabled={closingTable} onClick={() => setEndGameReview(null)}>Cancel</SatinButton>
+                <SatinButton variant="primary" disabled={closingTable} onClick={endCashGame}>{closingTable ? 'Ending…' : 'End Game'}</SatinButton>
+              </div>
+            </SatinDialog>
           )}
 
           <div className="flex gap-2">

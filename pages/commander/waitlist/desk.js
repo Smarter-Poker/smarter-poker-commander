@@ -31,11 +31,11 @@ import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { cashWaitlistProjection } from '../../../src/lib/commander/cashWaitlist';
-import { parseGameLabel, deskGameAvailability, gameLabelFromParts, choiceKey } from '../../../src/lib/commander/waitlistGameChoices';
+import { parseGameLabel, deskGameAvailability, gameLabelFromParts, choiceKey, waitlistGameKey } from '../../../src/lib/commander/waitlistGameChoices';
 import { usePublicWaitlistDetails } from '../../../src/hooks/usePublicWaitlistAccess';
 import { apiData, readJson } from '../../../src/lib/commander/apiShape';
 import { isSamePlayer } from '../../../src/lib/commander/playerIdentity';
-import { groupWaitMinutes } from '../../../src/lib/commander/waitEstimate';
+import { averageWaitMinutes } from '../../../src/lib/commander/waitEstimate';
 
 const DealerTicker = dynamic(() => import('../../../src/components/commander/shared/DealerTicker'), { ssr: false });
 const SkeletonDark = dynamic(() => import('../../../src/components/ui/SkeletonDark'), { ssr: false });
@@ -44,6 +44,7 @@ const AddPlayerModal = dynamic(() => import('../../../src/components/commander/w
 const TableChangeDrawer = dynamic(() => import('../../../src/components/commander/waitlist/TableChangeDrawer'), { ssr: false });
 const TableChangeBoardPanel = dynamic(() => import('../../../src/components/commander/waitlist/TableChangeBoardPanel'), { ssr: false });
 const DeskPowerPanel = dynamic(() => import('../../../src/components/commander/waitlist/DeskPowerPanel'), { ssr: false });
+const CloseGameDialog = dynamic(() => import('../../../src/components/commander/waitlist/CloseGameDialog'), { ssr: false });
 const WaitlistSecondaryModals = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistSecondaryModals'), { ssr: false });
 const TableDemandAdvisorPanel = dynamic(() => import('../../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
 const WaitlistFairnessDrawer = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistFairnessDrawer'), { ssr: false });
@@ -217,6 +218,8 @@ export default function WaitlistDesk() {
   const requestNumber = useRef(0);
   const [nowMs, setNowMs] = useState(0);
   const [addGameType, setAddGameType] = useState('');
+  const [closeGame, setCloseGame] = useState(null);
+  const gameTypesLoaded = useRef(false);
   const [editGame, setEditGame] = useState(null);
   const [showAddGame, setShowAddGame] = useState(false);
   const [newGameType, setNewGameType] = useState('');
@@ -243,7 +246,7 @@ export default function WaitlistDesk() {
   const searchInputRef = useRef(null);
   const initialCustomRef = useRef(null);
   const waitlistsRef = useRef({ desktop: [], mobile: [] });
-  const modalOpen = Boolean(seatModal || showAddWalkIn || showAddGame || editGame || showTableChanges || showSettings || showHistory || showFairnessAudit || showRuleTagsDrawer);
+  const modalOpen = Boolean(seatModal || showAddWalkIn || showAddGame || closeGame || editGame || showTableChanges || showSettings || showHistory || showFairnessAudit || showRuleTagsDrawer);
   const handleCallRef = useRef(null);
 
   useEffect(() => {
@@ -297,7 +300,8 @@ export default function WaitlistDesk() {
             if (controller.signal.aborted) return;
             setCustom(prev => ({
               ...prev,
-              ...normalizeSdColors(apiData(json).desk_customization, DESK_COLOR_KEYS)
+              ...normalizeSdColors(apiData(json).desk_customization, DESK_COLOR_KEYS),
+              ...(gameTypesLoaded.current ? { gameTypes: prev.gameTypes } : {})
             }));
           }
           if (json.success) setVenueProfile(settingsPayload.venue_profile || null);
@@ -465,6 +469,10 @@ export default function WaitlistDesk() {
       }
       if (wlJson.success) {
         const entries = Array.isArray(wlJson.data) ? wlJson.data : [];
+        if (Array.isArray(wlJson.game_types)) {
+          gameTypesLoaded.current = true;
+          setCustom(prev => ({ ...prev, gameTypes: wlJson.game_types }));
+        }
         setWaitlists(entries);
         setNowMs(Date.now());
         setHoldMinutes(Number(wlJson.hold_minutes) > 0 ? Number(wlJson.hold_minutes) : null);
@@ -1083,134 +1091,91 @@ export default function WaitlistDesk() {
   };
 
   // ── ADD GAME (P0-6: opens commander_games on existing table if table already exists) ──
-  const handleAddGame = async () => {
+  const handleAddGame = async (staffPin, requestId) => {
     if (addGameRef.current) return;
-    const gt = (newGameType || '').trim().toUpperCase();
-    const st = (newGameStakes || '').trim();
-    const tn = (newGameTable || '').trim();
+    const gt = newGameType.trim().toUpperCase();
+    const st = newGameStakes.trim();
+    const tn = newGameTable.trim();
     if (!gt || !st) return;
-    const label = gameLabelFromParts(gt, st);
-
     if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
-    const tableNumber = Number(tn);
-    if (tn && (!Number.isSafeInteger(tableNumber) || tableNumber < 1)) {
+    const number = tn ? Number(tn) : null;
+    if (tn && (!Number.isSafeInteger(number) || number < 1)) {
       return setToast({ type: 'error', text: 'Enter A Positive Whole Table Number' });
     }
     addGameRef.current = true;
     try {
-      const gameTypes = custom.gameTypes || [];
-      const key = choiceKey(label);
-      if (!gameTypes.some(existing => choiceKey(existing) === key) && !await saveInterestGames([...gameTypes, label])) return;
-
-      if (tn) {
-        try {
-          if (!club.current()) throw new Error(CLUB_CHANGED);
-          let existingTable = tables.find(t => Number(t.table_number) === tableNumber);
-
-          if (!existingTable) {
-            const tRes = await commanderFetch('/api/commander/tables', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                venue_id: venueId,
-                table_number: tableNumber,
-                table_name: `Table ${tn}`,
-                game_type: gt,
-                stakes: st
-              })
-            });
-            const tJson = await tRes.json().catch(() => ({}));
-            if (tRes.ok && tJson.success) {
-              const tPayload = apiData(tJson);
-              existingTable = tPayload.table || tPayload;
-            } else {
-              throw new Error(extractApiError(tJson, `Could Not Create Table ${tn}`));
-            }
-          }
-
-          if (!existingTable?.id) throw new Error('Table Creation Unconfirmed');
-          if (!club.current()) throw new Error(CLUB_CHANGED);
-          const gRes = await commanderFetch('/api/commander/games', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              venue_id: venueId,
-              table_id: existingTable.id,
-              game_type: gt.toLowerCase(),
-              stakes: st,
-              max_players: existingTable.max_seats || 9
-            })
-          });
-          const gJson = await gRes.json().catch(() => ({}));
-          if (!gRes.ok || !gJson.success) {
-            throw new Error(extractApiError(gJson, `Could Not Start Game On Table ${tn}`));
-          }
-        } catch (err) {
-          setToast({ type: 'error', text: `List Saved · ${err.message || 'Table Setup Unconfirmed'}` });
-          await fetchData();
-          return;
-        }
+      const response = await commanderFetch('/api/commander/waitlist/open-game', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, game_type: gt, stakes: st, table_number: number,
+          staff_pin: staffPin, request_id: requestId }),
+      });
+      const json = await readJson(response);
+      if (!club.current()) return setToast({ type: 'error', text: CLUB_CHANGED });
+      const result = apiData(json);
+      if (!response.ok || !json?.success || !Array.isArray(result.game_types)) {
+        return setToast({ type: 'error', text: extractApiError(json, 'Could Not Confirm Opening The Waitlist Game') });
       }
-
-      await fetchData();
+      setCustom(previous => ({ ...previous, gameTypes: result.game_types }));
       setNewGameType('');
       setNewGameStakes('');
       setNewGameTable('');
       setShowAddGame(false);
-      const displayLabel = label.replace('::', ' ');
-      showBanner('sent', tn ? `${displayLabel} Started At Table ${tn}` : `${displayLabel} Added To Board`);
+      const displayLabel = gt + ' ' + st;
+      showBanner('sent', result.already_open ? displayLabel + ' Is Already Open' :
+        tn ? displayLabel + ' Started At Table ' + tn : displayLabel + ' Added To Board');
       broadcastChange('waitlist');
-      broadcastChange('tables');
+      broadcastChange('settings');
+      if (tn) broadcastChange('tables');
+      await fetchData();
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Confirm Opening The Waitlist Game' });
     } finally {
       addGameRef.current = false;
     }
   };
 
-  // ── REMOVE GAME (callback-safe ConfirmDialog, no native confirm) ──
-  const handleRemoveGame = (gameLabel) => {
+  const handleRemoveGame = (label) => {
     if (removeGameRef.current) return;
-    requestConfirm(
-      `Remove "${gameLabel}" And All Active Waitlist Entries For This Game?`,
-      async () => {
-        if (removeGameRef.current) return;
-        if (!club.current()) return showBanner('none', CLUB_CHANGED);
-        removeGameRef.current = true;
-        try {
-          const { gameType, stakes } = parseGameLabel(gameLabel);
-          const entriesToDelete = waitlists.filter(w =>
-            (w.game_type || '').toUpperCase() === gameType &&
-            normStakes(w.stakes) === normStakes(stakes) &&
-            (w.status === 'waiting' || w.status === 'called')
-          );
-          const removals = await Promise.allSettled(entriesToDelete.map(entry =>
-            commanderFetch(`/api/commander/waitlist/${entry.id}`, { method: 'DELETE' })
-              .then(async r => {
-                const j = await r.json().catch(() => ({}));
-                if (!r.ok || !j.success) throw new Error(extractApiError(j, 'Delete Failed'));
-              })
-          ));
-          const failed = removals.filter(result => result.status === 'rejected');
-          if (failed.length) {
-            setToast({ type: 'error', text: `Could Not Remove ${failed.length} Of ${removals.length} Entries` });
-            await fetchData();
-            return;
-          }
-          const key = choiceKey(gameLabel);
-          const updatedGameTypes = (custom.gameTypes || []).filter(label => choiceKey(label) !== key);
-          if (!await saveInterestGames(updatedGameTypes)) { await fetchData(); return; }
-          setEditGame(null);
-          await fetchData();
-          broadcastChange('waitlist');
-          showBanner('sent', `Removed ${gameLabel}`);
-        } catch (err) {
-          console.warn('Remove game error:', err);
-          setToast({ type: 'error', text: 'Action Failed: Remove Game. Please Try Again.' });
-        } finally {
-          removeGameRef.current = false;
+    const { gameType, stakes } = parseGameLabel(label);
+    const matching = game => choiceKey(gameLabelFromParts(game.game_type, game.stakes)) === choiceKey(label);
+    const running = cashGames.some(game => game.status === 'running' && matching(game) &&
+      (!game.table_id || cashProjection.tables.some(table => table.id === game.table_id)));
+    setEditGame(null);
+    setCloseGame({ label, gameType, stakes, running });
+  };
+
+  const submitCloseGame = async (pin) => {
+    if (removeGameRef.current) return;
+    if (!club.current()) throw new Error(CLUB_CHANGED);
+    removeGameRef.current = true;
+    try {
+      const { floorOperationKey, finishFloorOperation } = await import('../../../src/lib/commander/floorOperationKey');
+      const key = floorOperationKey(venueId, 'waitlist-close', [closeGame.gameType, closeGame.stakes]);
+      const response = await commanderFetch('/api/commander/waitlist/close-game', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, game_type: closeGame.gameType, stakes: closeGame.stakes,
+          staff_pin: pin, request_id: key }),
+      });
+      const json = await readJson(response);
+      if (!response.ok || !json?.success) {
+        if (json?.error?.code === 'GAME_IN_PLAY') {
+          setCloseGame(current => current && { ...current, running: true });
+          return;
         }
-      },
-      { confirmLabel: 'Remove Game', cancelLabel: 'Cancel', variant: 'danger' }
-    );
+        throw new Error(extractApiError(json, 'Could Not Close Game. Please Try Again.'));
+      }
+      finishFloorOperation(venueId, 'waitlist-close');
+      const result = apiData(json);
+      if (Array.isArray(result.game_types)) setCustom(prev => ({ ...prev, gameTypes: result.game_types }));
+      setCloseGame(null);
+      broadcastChange('waitlist');
+      broadcastChange('tables');
+      await fetchData();
+      showBanner('sent', 'Game Closed');
+    } finally {
+      removeGameRef.current = false;
+    }
   };
 
   // ── MOVE MUST-MOVE PLAYER FROM DESK ──
@@ -1294,7 +1259,7 @@ export default function WaitlistDesk() {
     const ensureColumn = (rawLabel) => {
       const { gameType: gt, stakes: st } = parseGameLabel(rawLabel);
       if (!gt) return null;
-      const normKey = `${gt}|${normStakes(st)}`;
+      const normKey = waitlistGameKey(gt, st);
       if (!canonicalLabelByNormKey[normKey]) {
         canonicalLabelByNormKey[normKey] = gameLabelFromParts(gt, st);
       }
@@ -1354,7 +1319,7 @@ export default function WaitlistDesk() {
 
   const getTableNums = (gameLabel) => {
     const { gameType, stakes: rawStakes } = parseGameLabel(gameLabel);
-    const cleanStakes = normStakes(rawStakes);
+    const gameKey = waitlistGameKey(gameType, rawStakes);
     return cashProjection.tables
       .filter(t => {
         if (!t || t.is_active === false || t.status === 'maintenance') return false;
@@ -1362,7 +1327,7 @@ export default function WaitlistDesk() {
         const activeGame = games.find(g => g && g.status !== 'closed') || games[0];
         const tGame = (t.game_type || t.current_game_type || activeGame?.game_type || '').toUpperCase();
         const tStakes = normStakes(t.stakes || t.current_stakes || activeGame?.stakes || '');
-        return tGame === gameType && tStakes === cleanStakes;
+        return waitlistGameKey(tGame, tStakes) === gameKey;
       })
       .map(t => t.table_number)
       .sort((a, b) => a - b);
@@ -1572,7 +1537,7 @@ export default function WaitlistDesk() {
               const tableNums = getTableNums(gameLabel);
               const fullQueue = waitlistByGame[gameLabel];
               const waiting = fullQueue.filter(entry => entry.status === 'waiting');
-              const waitMinutes = groupWaitMinutes(waiting);
+              const waitMinutes = averageWaitMinutes(waiting);
 
               // Find must-move chain for this game using NORMALIZED stakes and multi-word safe parser
               const parsedCol = parseGameLabel(gameLabel);
@@ -1590,12 +1555,15 @@ export default function WaitlistDesk() {
                 <section key={gameLabel} aria-label={cardTitle} className="wl-game" data-selected={Boolean(searchLower) || gameLabel === mobileGame}>
                   <div className="wl-card" style={{ borderColor: c.borderColor }}>
                     <div className="wl-card-heading" style={{ background: headerGradient, borderBottom: headerBorderBottom }}>
+                      <div className="wl-game-identity">
+                      <button type="button" className="wl-game-close" aria-label={`Close ${cardTitle}`} onClick={() => handleRemoveGame(gameLabel)}>×</button>
                       <button type="button" className="wl-game-title" aria-label={`Edit ${cardTitle}`}
                         onClick={() => {
                           const parsed = parseGameLabel(gameLabel);
                           setEditGame({ oldLabel: gameLabel, gameType: parsed.gameType, stakes: parsed.stakes });
                         }}>{cardTitle}</button>
-                      <span className="wl-count">{waiting.length} Waiting{waitMinutes > 0 ? ` · ~${waitMinutes} Min` : ''}</span>
+                      </div>
+                      <span className="wl-count"><span>{waiting.length} Waiting</span>{waitMinutes !== null && <span>{waitMinutes} Min Avg</span>}</span>
                       <button type="button" className="wl-game-add" aria-label={`Add Player To ${cardTitle}`} onClick={() => openAddPlayer(gameLabel)}>
                         <Plus size={17} />
                       </button>
@@ -1901,7 +1869,7 @@ export default function WaitlistDesk() {
               setShowAddWalkIn(false);
               setSearchQuery('');
               setSourceFilter('all');
-              const label = canonicalLabelByNormKey[`${String(entry.game_type || '').toUpperCase()}|${normStakes(entry.stakes)}`];
+              const label = canonicalLabelByNormKey[waitlistGameKey(entry.game_type, entry.stakes)];
               if (label) setSelectedGame(label);
               setSelectedPlayer(entry);
               requestAnimationFrame(() => document.getElementById(`wl-entry-${entry.id}`)?.scrollIntoView({ block: 'center' }));
@@ -1983,6 +1951,8 @@ export default function WaitlistDesk() {
         </div>
 
         {/* ═══ LAZY-LOADED SECONDARY MODALS (Edit Game, Add Game, Desk Customization) ═══ */}
+        {closeGame && <CloseGameDialog game={closeGame} onSubmit={submitCloseGame}
+          onDismiss={() => { if (!removeGameRef.current) setCloseGame(null); }} />}
         {(editGame || showAddGame || showSettings) && (
           <WaitlistSecondaryModals
             custom={custom}
@@ -2060,9 +2030,12 @@ export default function WaitlistDesk() {
         .wl-games { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:start; gap:12px; padding:12px 16px; }
         .wl-card { border:1px solid; border-radius:8px; overflow:hidden; }
         .wl-game { min-width:0; display:grid; gap:6px; }
-        .wl-card-heading { padding:8px 10px; flex-wrap:wrap; }
-        .wl-game-title { margin-right:auto; padding:0; border:0; background:transparent; color:white; font:inherit; font-size:clamp(18px,2vw,24px); font-weight:800; cursor:pointer; }
-        .wl-count { color:white; }
+        .wl-card-heading { padding:8px 10px; display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); font-size:clamp(18px,2vw,24px); }
+        .wl-game-identity { display:flex; align-items:center; gap:5px; min-width:0; }
+        .wl-game-close { flex:none; min-width:32px; min-height:36px; padding:0; color:#fff; font-size:23px; line-height:1; cursor:pointer; }
+        .wl-game-title { justify-self:start; min-width:0; overflow-wrap:anywhere; padding:0; border:0; background:transparent; color:white; font:inherit; font-size:1em; font-weight:800; cursor:pointer; }
+        .wl-count { display:grid; text-align:center; font-size:.75em; line-height:1.15; color:white; }
+        .wl-card-heading > .wl-game-add { justify-self:end; }
         .wl-call-receipt { display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap; width:100%; font-size:12px; color:var(--sd-silver, #c5dcef); }
         .wl-call-receipt button { cursor:pointer; color:var(--sd-text, #eaf6ff); padding:4px 9px; background:var(--sd-surface-elevated, #11283e); border:1px solid var(--sd-line, #49657c); border-radius:5px; }
         .wl-desk-filter { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; }

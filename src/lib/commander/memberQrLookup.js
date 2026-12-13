@@ -30,6 +30,7 @@ import {
 } from './selfExclusionGuard';
 import {
   isMobilePassTokenFormat,
+  parseMobilePassTokenUnverified,
   verifyMobilePassToken,
 } from './mobilePassToken';
 
@@ -112,6 +113,7 @@ export async function lookupVenueMemberByScan(
   {
     venueId,
     rawInput,
+    allowMemberNumber = true,
     allowUuid = false,
     allowPhone = false,
     detectOtherClubQr = true,
@@ -134,14 +136,16 @@ export async function lookupVenueMemberByScan(
   }
 
   // 0. Signed rotating mobile pass QR (`CMDV2.<venueId>.<memberId>.<window>.<sig>`)
+  // Two-step verification binds the signature to the live `member.qr_code` so
+  // lost-card rotation revokes every in-flight mobile pass immediately.
   if (isMobilePassTokenFormat(token)) {
-    const verified = verifyMobilePassToken(token, { expectedVenueId: venueId });
-    if (!verified.ok) {
+    const parsed = parseMobilePassTokenUnverified(token, { expectedVenueId: venueId });
+    if (!parsed.ok) {
       return {
         ok: false,
-        status: verified.status,
-        code: verified.code,
-        error: verified.error,
+        status: parsed.status,
+        code: parsed.code,
+        error: parsed.error,
         token,
       };
     }
@@ -149,11 +153,73 @@ export async function lookupVenueMemberByScan(
       .from('commander_members')
       .select('*')
       .eq('venue_id', venueId)
-      .eq('id', verified.memberId)
+      .eq('id', parsed.memberId)
       .maybeSingle();
     if (mobileErr) throw mobileErr;
     if (!mobileMember) {
+      // Fail closed without leaking whether a memberId exists: still verify signature
+      const fallbackCheck = verifyMobilePassToken(token, { expectedVenueId: venueId });
+      if (!fallbackCheck.ok) {
+        return {
+          ok: false,
+          status: fallbackCheck.status,
+          code: fallbackCheck.code,
+          error: fallbackCheck.error,
+          token,
+        };
+      }
       return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Member Not Found', token };
+    }
+
+    const boundVerify = verifyMobilePassToken(token, {
+      expectedVenueId: venueId,
+      cardQrCode: mobileMember.qr_code || '',
+    });
+    if (!boundVerify.ok) {
+      if (boundVerify.status === 503) {
+        return {
+          ok: false,
+          status: boundVerify.status,
+          code: boundVerify.code,
+          error: boundVerify.error,
+          token,
+        };
+      }
+      // Check whether the pass was minted against a recently revoked/rotated card QR
+      const revokedMatches = [...String(mobileMember.notes || '').matchAll(/\[REVOKED_QR:([^\]]+)\]/gi)];
+      const matchedRevoked = revokedMatches.some((m) =>
+        verifyMobilePassToken(token, {
+          expectedVenueId: venueId,
+          cardQrCode: m[1],
+        }).ok
+      );
+      if (matchedRevoked) {
+        const revName = `${mobileMember.first_name || ''} ${mobileMember.last_name || ''}`.trim();
+        return {
+          ok: false,
+          status: 403,
+          code: 'CARD_REVOKED',
+          error: revName
+            ? `Revoked / Lost Card Pass For ${revName}. Ask Member To Refresh Their Replacement Pass.`
+            : 'This Mobile Pass Was Revoked When The Card Was Replaced. Ask Member To Refresh.',
+          token,
+        };
+      }
+      // Backwards compatibility only when member has never rotated their card and a
+      // pass was minted before cardQrCode binding rolled out
+      if (revokedMatches.length === 0 && mobileMember.qr_code) {
+        const legacyVerify = verifyMobilePassToken(token, { expectedVenueId: venueId, cardQrCode: '' });
+        if (legacyVerify.ok) {
+          return { ok: true, member: mobileMember, token, auth_kind: 'mobile_pass_v2' };
+        }
+      }
+      return {
+        ok: false,
+        status: boundVerify.status,
+        code: boundVerify.code,
+        error: boundVerify.error,
+        token,
+      };
     }
     return { ok: true, member: mobileMember, token, auth_kind: 'mobile_pass_v2' };
   }
@@ -177,7 +243,7 @@ export async function lookupVenueMemberByScan(
   }
 
   // 2. Fallback lookup by member_number (case-insensitive exact match, strictly scoped to venueId)
-  if (!member && !token.includes('*')) {
+  if (!member && allowMemberNumber && !token.includes('*')) {
     const { data: byNum, error: numErr } = await supabase
       .from('commander_members')
       .select('*')

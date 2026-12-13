@@ -39,7 +39,7 @@ export function gameLabelFromParts(gameType, stakes) {
 }
 
 export function waitlistGameKey(gameType, stakes) {
-  return JSON.stringify([String(gameType || '').trim().toUpperCase(), normalizeWaitStakes(stakes)]);
+  return JSON.stringify([String(gameType || '').trim().replace(/[\s_]+/g, ' ').toUpperCase(), normalizeWaitStakes(stakes)]);
 }
 
 export function choiceKey(label) {

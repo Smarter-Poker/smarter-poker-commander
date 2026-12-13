@@ -1287,8 +1287,9 @@ describe('R5-5 — Unified 8-signal Anomaly Radar, comp void exclusion, deep-lin
   });
 
   it('anomaly-radar & floorAttention catch long-running sessions overridden today (started > 24h ago, updated today)', async () => {
+    // Keep both overrides inside the same gaming day, including when CI runs at rollover.
     vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-12-12T18:00:00Z'));
+    vi.setSystemTime(new Date('2026-12-12T20:00:00Z'));
     const nowMs = Date.now();
     const recentAgo = (ms) => new Date(nowMs - ms).toISOString();
     setupDb({

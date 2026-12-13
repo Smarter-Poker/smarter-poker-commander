@@ -2637,6 +2637,17 @@
         "p_updates"
       ]
     },
+    "commander_close_waitlist_interest": {
+      "params": [
+        "p_game_type",
+        "p_keep_if_running",
+        "p_request_id",
+        "p_staff",
+        "p_stakes",
+        "p_venue"
+      ],
+      "sourceMigration": "20261213094001_commander_waitlist_close_game.sql"
+    },
     "commander_commit_day2_seating": {
       "params": [
         "p_tournament_id",
@@ -2901,6 +2912,17 @@
       ],
       "sourceMigration": "20261210233000_commander_waitlist_deadlines.sql"
     },
+    "commander_tablet_end_cash_game": {
+      "params": [
+        "p_game",
+        "p_key",
+        "p_staff",
+        "p_table",
+        "p_table_number",
+        "p_venue"
+      ],
+      "sourceMigration": "20261213094002_commander_tablet_end_cash_game.sql"
+    },
     "commander_test_batch_review": {
       "params": [
         "p_venue",
@@ -3007,6 +3029,19 @@
         "p_original_day"
       ],
       "sourceMigration": "20261211010000_commander_membership_cash_settlement.sql"
+    },
+    "commander_waitlist_open_game": {
+      "params": [
+        "p_floor_key",
+        "p_key",
+        "p_label",
+        "p_signer",
+        "p_stakes",
+        "p_table",
+        "p_type",
+        "p_venue"
+      ],
+      "sourceMigration": "20261213104001_commander_waitlist_open_game.sql"
     },
     "complete_stripe_webhook_event": {
       "params": [
@@ -3261,5 +3296,5 @@
       ]
     }
   },
-  "rpcCount": 84
+  "rpcCount": 87
 }

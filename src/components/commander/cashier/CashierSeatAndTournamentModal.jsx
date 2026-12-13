@@ -139,9 +139,19 @@ export default function CashierSeatAndTournamentModal({
     loadData();
   }, [loadData]);
 
+  // Clear previous seat ticket & alerts only when switching mode or scanning a NEW player
+  // (preserve lastSeatTicket when Rapid Reg clears selectedPlayer to null so cashier can reprint)
+  useEffect(() => {
+    if (selectedPlayer?.id) {
+      setLastSeatTicket(null);
+      setErrorMsg('');
+      setSuccessMsg('');
+    }
+  }, [selectedPlayer?.id]);
+
   useEffect(() => {
     setLastSeatTicket(null);
-  }, [mode, selectedPlayer?.id]);
+  }, [mode]);
 
   // Read venue tablet_ops.auto_print_seat_ticket preference (non-blocking)
   useEffect(() => {
@@ -154,7 +164,7 @@ export default function CashierSeatAndTournamentModal({
         const payload = apiData(json);
         const venueAutoPrint = payload?.desk_customization?.tablet_ops?.auto_print_seat_ticket === true;
         setAutoPrintSeatTicket(venueAutoPrint);
-        if (!userToggledSeatCardRef.current) {
+        if (!userToggledSeatCardRef.current && typeof payload?.desk_customization?.tablet_ops?.auto_print_seat_ticket === 'boolean') {
           setAutoPrintSeatCard(venueAutoPrint);
         }
         const vName = payload?.venue_profile?.name || payload?.venue_name || '';
@@ -246,7 +256,8 @@ export default function CashierSeatAndTournamentModal({
         const d = apiData(json);
         const entries = asArray(d.entries).length > 0 ? asArray(d.entries) : asArray(d.players);
         const matching = entries.filter((ent) => {
-          if (ent.player_id && targetIds.has(String(ent.player_id))) return true;
+          const entUserId = ent.user_id || ent.player_id;
+          if (entUserId && targetIds.has(String(entUserId))) return true;
           if (ent.member_id && targetIds.has(String(ent.member_id))) return true;
           return normName && String(ent.player_name || '').trim().toLowerCase() === normName;
         });
@@ -442,6 +453,14 @@ export default function CashierSeatAndTournamentModal({
         memberId: selectedPlayer.id || null,
         tableNumber: d.table_number || tableNum,
       });
+      onMirrorDisplay?.({
+        title: 'Cash Table Seat Assigned',
+        playerName: d.player_name || playerDisplayName,
+        compBalance: selectedPlayer.comp_balance || 0,
+        timeRemainingMinutes: selectedPlayer.time_balance_minutes ?? null,
+        items: [{ label: `Table ${d.table_number || tableNum}${seatLabel}` }],
+        status: 'completed',
+      });
       setSuccessMsg(text);
       onNotify?.({ type: 'success', text });
       broadcastChange('tables');
@@ -465,12 +484,19 @@ export default function CashierSeatAndTournamentModal({
     setSuccessMsg('');
     setLastSeatTicket(null);
     try {
+      // Only send Supabase auth user_id as player_id (never commander_members.id for walk-ins)
+      const memberId = selectedPlayer.member_id || selectedPlayer.id || null;
+      const linkedUserId =
+        selectedPlayer.user_id && String(selectedPlayer.user_id) !== String(memberId || '')
+          ? selectedPlayer.user_id
+          : null;
       const res = await commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tournament.id)}/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...(qrPayload ? { qr_code: qrPayload } : {}),
-          ...(selectedPlayer.user_id || selectedPlayer.id ? { player_id: selectedPlayer.user_id || selectedPlayer.id } : {}),
+          ...(linkedUserId ? { player_id: linkedUserId } : {}),
+          ...(memberId ? { member_id: memberId } : {}),
           player_name: playerDisplayName,
           ...(selectedPlayer.phone ? { player_phone: selectedPlayer.phone } : {}),
           ...(reentryOf ? { reentry_of: reentryOf, is_reentry: true } : {}),
@@ -572,18 +598,19 @@ export default function CashierSeatAndTournamentModal({
   };
 
   const handleEntryRebuyOrAddon = async (tournament, entry, kind) => {
-    if (!entry?.id || submitting) return;
+    const entryId = entry?.entry_id || entry?.id;
+    if (!entryId || submitting) return;
     setSubmitting(true);
     setErrorMsg('');
     setSuccessMsg('');
     try {
       const endpoint = kind === 'addon'
-        ? `/api/commander/tournaments/${encodeURIComponent(tournament.id)}/entries/${encodeURIComponent(entry.id)}/addon`
-        : `/api/commander/tournaments/${encodeURIComponent(tournament.id)}/entries/${encodeURIComponent(entry.id)}/rebuy`;
+        ? `/api/commander/tournaments/${encodeURIComponent(tournament.id)}/entries/${encodeURIComponent(entryId)}/addon`
+        : `/api/commander/tournaments/${encodeURIComponent(tournament.id)}/entries/${encodeURIComponent(entryId)}/rebuy`;
       const res = await commanderFetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idempotency_key: makeIdemKey(kind, entry.id) }),
+        body: JSON.stringify({ idempotency_key: makeIdemKey(kind, entryId) }),
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
@@ -593,13 +620,23 @@ export default function CashierSeatAndTournamentModal({
       }
       const label = kind === 'addon' ? 'Add-On Recorded' : 'Rebuy Recorded';
       const text = `${label} For ${playerDisplayName} In ${tournament.name || 'Tournament'}`;
+      const amt = kind === 'addon' ? Number(tournament.addon_cost || 0) : Number(tournament.rebuy_cost || 0);
       playScanTone('success');
       recordScanTelemetry({
         venueId,
         eventType: `cashier_qr_${kind}`,
         message: text,
         memberId: selectedPlayer?.id || null,
-        metadata: { tournament_id: tournament.id, entry_id: entry.id },
+        metadata: { tournament_id: tournament.id, entry_id: entryId },
+      });
+      onMirrorDisplay?.({
+        title: kind === 'addon' ? 'Tournament Add-On Confirmed' : 'Tournament Rebuy Confirmed',
+        playerName: playerDisplayName,
+        total: amt > 0 ? amt : undefined,
+        compBalance: selectedPlayer?.comp_balance || 0,
+        timeRemainingMinutes: selectedPlayer?.time_balance_minutes ?? null,
+        items: [{ label: `${tournament.name || 'Tournament'} (${kind === 'addon' ? 'Add-On' : 'Rebuy'})`, amount: amt > 0 ? amt : undefined }],
+        status: 'completed',
       });
       setSuccessMsg(text);
       onNotify?.({ type: 'success', text });
@@ -1021,7 +1058,7 @@ export default function CashierSeatAndTournamentModal({
                           variant="primary"
                           size="sm"
                           disabled={submitting || !selectedPlayer}
-                          onClick={() => handleQuickRegisterTournament(t, { reentryOf: isEliminated ? existingEntry?.id : null })}
+                          onClick={() => handleQuickRegisterTournament(t, { reentryOf: isEliminated ? (existingEntry?.entry_id || existingEntry?.id) : null })}
                           className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs"
                         >
                           {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trophy className="w-3.5 h-3.5" />}
