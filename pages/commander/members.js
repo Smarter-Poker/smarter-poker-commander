@@ -626,11 +626,12 @@ export default function MembersPage() {
   }, [venueId]);
 
   const handleBatchPrintCards = useCallback(async () => {
-    if (batchPrinting || !members.length) return;
+    const memberList = Array.isArray(members) ? members : [];
+    if (batchPrinting || memberList.length === 0) return;
     const targets = quickFilter === 'needs_card'
-      ? members
-      : members.filter((m) => !m.card_printed_at);
-    const list = targets.length > 0 ? targets : members;
+      ? memberList
+      : memberList.filter((m) => !m.card_printed_at);
+    const list = targets.length > 0 ? targets : memberList;
     setBatchPrinting(true);
     try {
       const { autoPrintBatchMemberCards } = await import('../../src/lib/commander/memberCardPrint');
@@ -1243,11 +1244,11 @@ export default function MembersPage() {
                     variant="secondary"
                     size="sm"
                     onClick={handleBatchPrintCards}
-                    disabled={batchPrinting || members.length === 0}
+                    disabled={batchPrinting || !members?.length}
                     className="gap-1.5 px-3 py-2 text-sm font-medium"
                   >
                     {batchPrinting ? <Loader2 className="w-4 h-4 animate-spin" /> : <QrCode className="w-4 h-4" />}
-                    {quickFilter === 'needs_card' ? `Print Batch (${members.length})` : 'Print Unprinted Batch'}
+                    {quickFilter === 'needs_card' ? `Print Batch (${members?.length ?? 0})` : 'Print Unprinted Batch'}
                   </SatinButton>
                   {filterCount > 0 && (
                     <SatinButton
