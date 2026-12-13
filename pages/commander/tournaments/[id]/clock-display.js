@@ -497,6 +497,7 @@ export default function ClockDisplay() {
           setLoadError(rehearsalScene === 'break' ? 'This Tournament Has No Scheduled Break.' : 'This Tournament Has No Blind Levels.');
           return;
         }
+        setVenueId(event.venue_id || null);
         setData(preview);
         setLoadError(null);
         const remaining = preview.clock.clock_state.remaining_seconds;
