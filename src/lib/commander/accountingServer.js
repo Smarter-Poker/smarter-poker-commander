@@ -154,12 +154,17 @@ export async function suggestedPostDate(supabase, venueId) {
  * Same figures as Close Day (dayMoneySummary.js) and the same mapping as the
  * CSV downloads (journalSummaryFromDayMoney).
  */
-export async function buildDayJournal(supabase, venueId, dateKey, { venueName, facts } = {}) {
+export async function buildDayJournal(
+  supabase,
+  venueId,
+  dateKey,
+  { venueName, facts, includePromotions = true } = {}
+) {
   const day = facts || await businessDayFacts(supabase, venueId, dateKey);
   const money = await computeDayMoneySummary(supabase, venueId, dateKey, {
     timeZone: day.timeZone,
     rolloverHour: day.rolloverHour,
-    includePromotions: true,
+    includePromotions: Boolean(includePromotions),
   });
   const name = venueName || await readVenueName(supabase, venueId);
   const cashVariance = Number(day.close?.totals?.cash_variance) || 0;
@@ -178,6 +183,7 @@ export async function buildDayJournal(supabase, venueId, dateKey, { venueName, f
   );
   const summary = {
     ...baseSummary,
+    ...(includePromotions && money.promotions ? { promotions: money.promotions } : {}),
     adjustments_net_delta: adjustmentsNetDelta,
     adjusted_total_revenue: roundMoney(baseRevenue + adjustmentsNetDelta),
   };
@@ -186,6 +192,7 @@ export async function buildDayJournal(supabase, venueId, dateKey, { venueName, f
   return {
     lines,
     summary,
+    promotions: money.promotions || null,
     adjustments_net_delta: adjustmentsNetDelta,
     manager_adjustments: managerAdjustments,
     debitCents,

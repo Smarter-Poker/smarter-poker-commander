@@ -658,10 +658,16 @@ export default function DisplayManagement() {
       } else {
         setToast({ type: 'success', text: successText });
         broadcastChange('displays');
+        const matchedDev = devices.find((d) => d.device_id === deviceId);
         broadcastTvSignal(
           venueId,
           updates.force_reload ? 'force_reload' : (updates.identify ? 'identify' : 'config'),
-          { device_id: deviceId, ...(updates.identify ? { duration_ms: 10000 } : {}) }
+          {
+            device_id: deviceId,
+            ...(updates.identify
+              ? { duration_ms: 10000, device_name: matchedDev?.device_name || deviceId }
+              : {}),
+          }
         );
         await fetchData();
       }

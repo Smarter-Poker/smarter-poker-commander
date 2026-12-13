@@ -1,48 +1,26 @@
-/**
- * True when the browser is currently running fullscreen or standalone kiosk PWA.
- */
+export { shouldPreserveTvDocument, markTvUpdatePending } from './versionSkew';
+
+/** Native UA is available before the injected bridge flag on the first frame. */
+export function isNativeTvKiosk(win) {
+  if (!win) return false;
+  try {
+    return win.__COMMANDER_NATIVE_TV_KIOSK__ === true || /CommanderTvKiosk\//i.test(String(win.navigator?.userAgent || ''));
+  } catch { return false; }
+}
+
+export function hasBrowserFullscreenElement(doc) {
+  return Boolean(doc && (doc.fullscreenElement || doc.webkitFullscreenElement || doc.mozFullScreenElement || doc.msFullscreenElement));
+}
+
+/** Actual browser, installed standalone, or native window fullscreen state. */
 export function isFullscreenActive(doc, win) {
-  if (doc) {
-    if (
-      doc.fullscreenElement ||
-      doc.webkitFullscreenElement ||
-      doc.mozFullScreenElement ||
-      doc.msFullscreenElement
-    ) {
-      return true;
-    }
-  }
+  if (hasBrowserFullscreenElement(doc) || isNativeTvKiosk(win)) return true;
   if (win) {
     try {
       if (win.matchMedia?.('(display-mode: fullscreen)')?.matches) return true;
       if (win.matchMedia?.('(display-mode: standalone)')?.matches) return true;
       if (win.navigator?.standalone) return true;
-      if (win.__COMMANDER_NATIVE_TV_KIOSK__ === true) return true;
-    } catch {
-      // ignore matchMedia errors on restricted environments
-    }
+    } catch { /* Restricted display-mode API. */ }
   }
   return false;
-}
-
-
-/** A document reload discards Silk's user-granted fullscreen session. */
-export function shouldPreserveTvDocument(doc, win) {
-  if (!doc?.querySelector?.('[data-tv-stage-viewport]') || !win) return false;
-  if (win.__COMMANDER_NATIVE_TV_KIOSK__ === true) return false;
-  try {
-    const browserFullscreen = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement || doc.mozFullScreenElement || doc.msFullscreenElement);
-    if (win.matchMedia?.('(display-mode: standalone)')?.matches || win.navigator?.standalone) return false;
-    if (!browserFullscreen && win.matchMedia?.('(display-mode: fullscreen)')?.matches) return false;
-  } catch { /* Restricted display-mode API: retain the browser checks below. */ }
-  return isFullscreenActive(doc, win) || /Silk\/|\bAFT[A-Z0-9]+\b|FireTV|Fire TV/i.test(win.navigator?.userAgent || '');
-}
-
-export function markTvUpdatePending(win, version = '') {
-  if (!win) return;
-  win.__commanderTvTelemetry = {
-    ...(win.__commanderTvTelemetry || {}),
-    update_pending: true,
-    ...(version ? { pending_version: version } : {}),
-  };
 }

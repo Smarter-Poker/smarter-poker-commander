@@ -657,7 +657,7 @@ function VenueWaitlistDisplay({ venueId, staffRoomName }) {
       </main>
       </TvOrientationFrame>
       <TvStaleNote label={fetchError === ACCESS_LOST ? '' : staleLabel} />
-      <TvDimOverlay config={deviceConfig} />
+      <TvDimOverlay config={deviceConfig} venueName={publicProfile?.name || staffRoomName || ''} />
       <TvTakeoverOverlay venueId={venueId} deviceConfig={deviceConfig} />
       <TvEmergencyOverlay venueId={venueId} venueName={publicProfile?.name || staffRoomName || ''} />
     </>

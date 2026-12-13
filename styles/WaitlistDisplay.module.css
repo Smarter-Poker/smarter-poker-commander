@@ -79,7 +79,7 @@
 }
 :global(.cmd-tv-portrait) .board {
   width: 100%;
-  max-width: 100vw;
+  max-width: 100%;
   overflow-x: hidden;
 }
 :global(.cmd-tv-portrait) .header {

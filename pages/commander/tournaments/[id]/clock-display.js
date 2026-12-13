@@ -864,12 +864,13 @@ export default function ClockDisplay() {
   }, [rotationScreens, payoutPageCount]);
 
   // Auto-follow return: when launched from /commander/displays/live-clock (?auto_follow=1),
-  // hand back cleanly to live-clock once this tournament completes or is cancelled so
-  // the wall TV automatically picks up the next tournament on the schedule.
+  // hand back cleanly to live-clock once this tournament completes, is cancelled,
+  // or becomes unavailable (e.g. deleted) so the TV picks up the next event.
   useEffect(() => {
     if (previewParam || router.query.auto_follow !== '1') return undefined;
     const status = String(data?.tournament?.status || '').toLowerCase();
-    if (status !== 'completed' && status !== 'cancelled') return undefined;
+    const shouldReturn = status === 'completed' || status === 'cancelled' || (Boolean(loadError) && !data?.tournament?.id);
+    if (!shouldReturn) return undefined;
     const timer = setTimeout(() => {
       const params = new URLSearchParams();
       if (router.query.device_id) params.set('device_id', String(router.query.device_id));
@@ -878,7 +879,7 @@ export default function ClockDisplay() {
       router.replace(`/commander/displays/live-clock?${params.toString()}`).catch(() => {});
     }, 15000);
     return () => clearTimeout(timer);
-  }, [previewParam, router, data?.tournament?.status, resolvedVenueId]);
+  }, [previewParam, router, data?.tournament?.status, data?.tournament?.id, loadError, resolvedVenueId]);
 
   // Auto-advance level when timer hits 0 (suppressed in ?preview=1 iframe mode or public read-only TV mode)
   useEffect(() => {
@@ -1215,7 +1216,9 @@ export default function ClockDisplay() {
           ...bgStyle,
           ...buildDisplayContainerStyle(displayPrefs, 0),
           color: theme.text,
-          transform: `translate(${burnInOffset.x}px, ${burnInOffset.y}px)`
+          transform: (burnInOffset.x !== 0 || burnInOffset.y !== 0)
+            ? `translate(${burnInOffset.x}px, ${burnInOffset.y}px) scale(0.995)`
+            : undefined,
         }}
         onClick={goFullscreen}
       >
@@ -1778,7 +1781,7 @@ export default function ClockDisplay() {
           : <FloorStatusStrip venueId={null} deviceConfig={deviceConfig} showPoweredBy={true} />}
       </div>
       </TvOrientationFrame>
-      <TvDimOverlay config={deviceConfig} />
+      <TvDimOverlay config={deviceConfig} venueName={t.venue_name || ''} />
       <TvTakeoverOverlay venueId={resolvedVenueId} deviceConfig={deviceConfig} />
       <TvEmergencyOverlay venueId={resolvedVenueId} />
     </>
@@ -1800,11 +1803,13 @@ function adjustColor(hex, amount) {
 const S = {
   loading: { minHeight: 'var(--commander-public-viewport, 100vh)', background: '#0D192E', display: 'flex', alignItems: 'center', justifyContent: 'center' },
   container: {
+    width: '100%', maxWidth: '100%', boxSizing: 'border-box',
     height: 'var(--commander-public-viewport, 100vh)', maxHeight: 'var(--commander-public-viewport, 100vh)', fontFamily: "var(--font-inter), 'Segoe UI', sans-serif", color: '#FFFFFF',
     display: 'flex', flexDirection: 'column', userSelect: 'none', position: 'relative',
     overflow: 'hidden', transition: 'transform 0.5s ease', fontFeatureSettings: "'zero' 0",
     overscrollBehavior: 'none',
   },
+
   messageBanner: {
     flexShrink: 0, textAlign: 'center', padding: '10px 24px',
     background: 'rgba(16, 84, 174, 0.25)', borderBottom: '2px solid #1054AE',

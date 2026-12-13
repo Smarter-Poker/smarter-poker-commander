@@ -1,4 +1,3 @@
-import { shouldPreserveTvDocument, markTvUpdatePending } from './tvFullscreenPolicy';
 /**
  * Client-side version-skew & stale-chunk recovery for Club Commander floor
  * tablets, kiosks, and TV displays (2026-12-02).
@@ -19,6 +18,34 @@ import {
   extractResponseVersion,
   extractVerifiedHealthVersion,
 } from '@smarter-poker/commander-shared/lib/commander/versionSkew';
+
+/** Keep common staff bundles independent of the full TV geometry module.
+ * Browser fullscreen and windowed Silk TV stages retain their document:
+ * reloading discards the gesture needed to restore browser fullscreen.
+ * Native and installed standalone kiosks own their window and may refresh.
+ */
+function shouldDeferBrowserFullscreenReload(doc, win) {
+  if (!doc || !win) return false;
+  const ua = String(win.navigator?.userAgent || '');
+  if (win.__COMMANDER_NATIVE_TV_KIOSK__ === true || /CommanderTvKiosk\//i.test(ua)) return false;
+  const browserFullscreen = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement || doc.mozFullScreenElement || doc.msFullscreenElement);
+  try {
+    if (win.navigator?.standalone || win.matchMedia?.('(display-mode: standalone)')?.matches) return false;
+    if (!browserFullscreen && win.matchMedia?.('(display-mode: fullscreen)')?.matches) return false;
+  } catch { /* Restricted display-mode API: retain browser checks. */ }
+  return browserFullscreen || Boolean(doc.querySelector?.('[data-tv-stage-viewport]') && /Silk\/|\bAFT[A-Z0-9]+\b|FireTV|Fire TV/i.test(ua));
+}
+
+export { shouldDeferBrowserFullscreenReload as shouldPreserveTvDocument };
+
+export function markTvUpdatePending(win, version = '') {
+  if (!win) return;
+  win.__commanderTvTelemetry = {
+    ...(win.__commanderTvTelemetry || {}),
+    update_pending: true,
+    ...(version ? { pending_version: version } : {}),
+  };
+}
 
 export {
   VERSION_HEADER,
@@ -42,7 +69,7 @@ export function installVersionSkewRecovery({ currentVersion, pollIntervalMs = 5 
   if (typeof window === 'undefined') return () => {};
 
   const attemptReload = () => {
-    if (shouldPreserveTvDocument(document, window)) {
+    if (shouldDeferBrowserFullscreenReload(document, window)) {
       markTvUpdatePending(window);
       return false;
     }
@@ -66,6 +93,9 @@ export function installVersionSkewRecovery({ currentVersion, pollIntervalMs = 5 
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     // Room TVs reload at a quiet moment through useTvAutoReload (tvScreen.js).
     if (window.__commanderTvReloadOwner > 0) return;
+    // Never kick a wall TV actively locked in browser Fullscreen Mode (e.g.
+    // Amazon Silk on Fire TV) back to the URL bar for a routine version poll.
+    if (shouldDeferBrowserFullscreenReload(document, window)) return;
     try {
       // ALWAYS use `/api/commander/health` (NOT bare `/api/health`) so proxied
       // sessions on `smarter.poker/commander/*` hit Commander rather than

@@ -1,5 +1,5 @@
-import { isFullscreenActive } from './tvFullscreenPolicy';
-export { isFullscreenActive } from './tvFullscreenPolicy';
+import { isFullscreenActive, isNativeTvKiosk, hasBrowserFullscreenElement } from './tvFullscreenPolicy';
+export { isFullscreenActive, isNativeTvKiosk, hasBrowserFullscreenElement } from './tvFullscreenPolicy';
 
 /**
  * Real-Time TV Display Viewport Fitter, Rotation, Overscan, Audio Unlock,
@@ -142,6 +142,97 @@ export function isPreviewQuery(query = {}) {
  * - Keeps standard 1920x1080 landscape and 1080x1920 portrait (with 0 rotation
  *   and 0 overscan) in mode === 'native' (scale 1, zero CSS transform).
  */
+export function resolveVisibleViewportSize({
+  rectWidth = 0,
+  rectHeight = 0,
+  visualWidth = 0,
+  visualHeight = 0,
+  innerWidth = 0,
+  innerHeight = 0,
+  clientWidth = 0,
+  clientHeight = 0,
+  isBelowHeader = false,
+} = {}) {
+  const positive = (vals) => vals
+    .map((v) => Number(v))
+    .filter((v) => Number.isFinite(v) && v > 0);
+
+  const visibleWidths = positive([visualWidth, innerWidth, clientWidth]);
+  const visibleHeights = positive([visualHeight, innerHeight, clientHeight]);
+  const rW = Number(rectWidth);
+  const rH = Number(rectHeight);
+
+  if (isBelowHeader) {
+    const baseW = Number.isFinite(rW) && rW > 0 ? rW : (visibleWidths[0] || 0);
+    const clampedW = visibleWidths.length > 0 ? Math.min(baseW, ...visibleWidths) : baseW;
+    const baseH = Number.isFinite(rH) && rH > 0 ? rH : (visibleHeights[0] || 0);
+    const clampedH = visibleHeights.length > 0 ? Math.min(baseH, ...visibleHeights) : baseH;
+    return { width: Math.round(clampedW), height: Math.round(clampedH) };
+  }
+
+  // On full-screen TV stages, prefer the tightest positive visible viewport metric
+  // so stale 100vw/100vh layout boxes during Amazon Silk toolbar transitions can
+  // never compute an oversized scale that cuts off the left/right/bottom edges.
+  const allWidths = positive([visualWidth, innerWidth, clientWidth, rectWidth]);
+  const allHeights = positive([visualHeight, innerHeight, clientHeight, rectHeight]);
+  return {
+    width: allWidths.length > 0 ? Math.round(Math.min(...allWidths)) : 0,
+    height: allHeights.length > 0 ? Math.round(Math.min(...allHeights)) : 0,
+  };
+}
+
+/**
+ * Guard against dynamic content growth (long titles, 125% remote text boost,
+ * or wide tables) pushing content past the stage bounds. Returns null when
+ * no adjustment is needed, or a clamped { scale, transform } that keeps 100%
+ * of rendered width/height inside the visible viewport.
+ */
+export function computeOverflowSafeScale({
+  baseScale = 1,
+  stageWidth = 0,
+  stageHeight = 0,
+  contentWidth = 0,
+  contentHeight = 0,
+  viewportWidth = 0,
+  viewportHeight = 0,
+  overscanPct = 0,
+  safeInsetPx = 0,
+} = {}) {
+  const scale = Number(baseScale) || 1;
+  const sw = Number(stageWidth) || 0;
+  const sh = Number(stageHeight) || 0;
+  const cw = Number(contentWidth) || 0;
+  const ch = Number(contentHeight) || 0;
+  const vw = Number(viewportWidth) || 0;
+  const vh = Number(viewportHeight) || 0;
+  if (sw <= 0 || sh <= 0 || vw <= 0 || vh <= 0) return null;
+
+  const overW = cw > sw + 4;
+  const overH = ch > sh + 4;
+  if (!overW && !overH) return null;
+
+  const overscan = normalizeOverscanPct(overscanPct);
+  const safeInset = Math.max(0, Number(safeInsetPx) || 0);
+  const insetX = Math.max(safeInset, overscan > 0 ? Number(((vw * overscan) / 100).toFixed(2)) : 0);
+  const insetY = Math.max(safeInset, overscan > 0 ? Number(((vh * overscan) / 100).toFixed(2)) : 0);
+  const effW = Math.max(1, vw - insetX * 2);
+  const effH = Math.max(1, vh - insetY * 2);
+
+  const reqW = overW ? cw : sw;
+  const reqH = overH ? ch : sh;
+  const safeScale = Number(Math.max(0.2, Math.min(scale, effW / reqW, effH / reqH)).toFixed(6));
+  if (safeScale >= scale - 0.001) return null;
+
+  const nextOffsetX = Number(Math.max(insetX, (vw - reqW * safeScale) / 2).toFixed(2));
+  const nextOffsetY = Number(Math.max(insetY, (vh - reqH * safeScale) / 2).toFixed(2));
+  return {
+    scale: safeScale,
+    stageWidth: Math.ceil(reqW),
+    stageHeight: Math.ceil(reqH),
+    transform: `translate(${nextOffsetX}px, ${nextOffsetY}px) scale(${safeScale})`,
+  };
+}
+
 export function computeTvViewportFit({
   viewportWidth,
   viewportHeight,
@@ -426,6 +517,17 @@ export function isTvBrowserUserAgent(ua = '') {
 }
 
 /**
+ * True when routine background version-skew / overnight reloads must be
+ * deferred so a live wall TV locked in browser Fullscreen Mode (Amazon Silk)
+ * is never kicked out of fullscreen back to the web address bar.
+ * Native Kiosk APKs and windowed browsers return false and reload normally.
+ */
+export function shouldDeferBrowserFullscreenReload(doc, win) {
+  if (isNativeTvKiosk(win)) return false;
+  return hasBrowserFullscreenElement(doc);
+}
+
+/**
  * True when the browser exposes any fullscreen request API.
  */
 export function supportsFullscreenApi(el) {
@@ -520,11 +622,16 @@ export default {
   normalizeOverscanPct,
   isTvViewportRoute,
   isPreviewQuery,
+  resolveVisibleViewportSize,
+  computeOverflowSafeScale,
   computeTvViewportFit,
   computeBurnInOrbit,
   unlockTvAudio,
   shouldRunQuietOvernightRefresh,
   isTvBrowserUserAgent,
+  isNativeTvKiosk,
+  hasBrowserFullscreenElement,
+  shouldDeferBrowserFullscreenReload,
   isFullscreenActive,
   supportsFullscreenApi,
   requestElementFullscreen,
