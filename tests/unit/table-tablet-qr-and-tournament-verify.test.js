@@ -1844,3 +1844,26 @@ describe('7. Adversarial Security Hardening Regressions (Findings 1-8, 9.2, 9.3)
     expect(capped.body.code).toBe('TABLE_QUEUE_FULL');
   });
 });
+
+describe('Table portraits follow the authorized seat roster', () => {
+  it('resolves tournament and cash profiles but excludes enrollment photos and anonymized viewers', async () => {
+    const db = seedFullRoom({ profiles: [
+      { id: USER_ALICE_UUID, avatar_url: '/avatars/free/fox.webp' },
+      { id: USER_CASH_UUID, avatar_url: 'https://smarter.poker/avatars/free/lion.webp' },
+    ] });
+    db.tables.commander_table_sessions[0].table_number = 1;
+    db.tables.commander_members.forEach(m => { m.photo_url = 'https://example.test/enrollment.webp'; });
+    for (const [table, art] of [[3, 'fox'], [1, 'lion']]) {
+      const query = { table: String(table), venue_id: String(VENUE_A) };
+      const paired = await call(tabletData, { method: 'GET', query,
+        headers: { 'x-device-credential': mintTablet(VENUE_A, table, 1) } });
+      expect(paired.statusCode).toBe(200);
+      expect(paired.body.data.players[0].avatar_url).toBe('https://smarter.poker/avatars/free/' + art + '.webp');
+      expect(JSON.stringify(paired.body.data.players)).not.toMatch(/enrollment|user_id|member_id/);
+      const publicRead = await call(tabletData, { method: 'GET', query, headers: {} });
+      expect(publicRead.statusCode).toBe(200);
+      expect(publicRead.body.data.players.length).toBeGreaterThan(0);
+      expect(JSON.stringify(publicRead.body.data.players)).not.toMatch(/avatar_url|enrollment|user_id|member_id/);
+    }
+  });
+});

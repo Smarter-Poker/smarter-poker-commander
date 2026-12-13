@@ -1,0 +1,218 @@
+/**
+ * Self-Service Public "Check My Rewards" API
+ * GET  /api/commander/memberships/public-rewards?venue_id=...
+ *      Returns venue name and active tier ladder ONLY when Earned Rewards is
+ *      configured and enabled (zero member data, zero PII).
+ * POST /api/commander/memberships/public-rewards  { venue_id, code }
+ *      Looks up a member's own earned rewards ONLY via their card secret
+ *      (`CMD-<venue_id>-<code>`) or a verified linked Smarter.Poker session.
+ *      Never accepts bare member numbers or phone numbers (no enumeration).
+ *      Per-venue wrong-code lockout fails closed via fn_rate_limit_blocked.
+ */
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { getUser } from '../../../src/lib/commander/auth';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { parseScanPayload, escapeIlikeExact } from '../../../src/lib/commander/memberQrLookup';
+import { DEFAULT_REWARD_RULES, getActiveRewardTierFields } from '../../../src/lib/commander/venueRewards';
+import { normalizeSdColor } from '../../../src/lib/commander/sdPaletteRuntime';
+
+const CARD_QR = /^CMD-(\d{1,10})-([A-Za-z0-9]{6,64})$/i;
+const MISS_ENDPOINT = 'public-rewards:fail';
+const MISS_MAX = 20;
+const MISS_WINDOW_MINUTES = 5;
+const MISS_LOCKOUT_MINUTES = 5;
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = requireServiceRoleKey('memberships/public-rewards');
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+function formatPublicLadder(rulesRow) {
+  if (!rulesRow || !rulesRow.enabled) return null;
+  const merged = { ...DEFAULT_REWARD_RULES, ...rulesRow };
+  const fields = getActiveRewardTierFields(merged.tier_count);
+  return {
+    program_name: merged.program_name,
+    points_per_hour: merged.points_per_hour,
+    points_per_tournament: merged.points_per_tournament || 0,
+    promo_multiplier: Number(merged.promo_multiplier || 1),
+    promo_multiplier_label: merged.promo_multiplier_label || '',
+    reset_cadence: merged.reset_cadence || 'lifetime',
+    tier_count: merged.tier_count || 4,
+    tiers: fields.map((f) => ({
+      tier: f.tier,
+      label: merged[f.labelKey] || f.defaultLabel,
+      points: f.pointsKey ? Number(merged[f.pointsKey]) : 0,
+      perk: merged[f.perkKey] || '',
+      color: normalizeSdColor(merged[f.colorKey], '#1054AE'),
+      comp_multiplier: f.compMultKey ? Number(merged[f.compMultKey] || 1) : 1,
+      seat_fee_discount_pct: f.seatDiscKey ? Number(merged[f.seatDiscKey] || 0) : 0,
+      priority_waitlist: f.priorityKey ? Boolean(merged[f.priorityKey]) : false,
+    })),
+  };
+}
+
+async function cardLockoutSeconds(venueId) {
+  try {
+    const { data, error } = await getSupabase().rpc('fn_rate_limit_blocked', {
+      p_identifier: `venue:${venueId}`,
+      p_endpoint: MISS_ENDPOINT,
+      p_identifier_type: 'venue',
+    });
+    if (error) return null;
+    const seconds = Number(data);
+    return Number.isFinite(seconds) ? Math.max(0, seconds) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function recordCardMiss(venueId) {
+  try {
+    const { error } = await getSupabase().rpc('fn_rate_limit_hit', {
+      p_identifier: `venue:${venueId}`,
+      p_endpoint: MISS_ENDPOINT,
+      p_max_requests: MISS_MAX,
+      p_window_minutes: MISS_WINDOW_MINUTES,
+      p_lockout_minutes: MISS_LOCKOUT_MINUTES,
+      p_identifier_type: 'venue',
+    });
+    if (error) console.warn('[public-rewards] miss counter warning:', error.message || error);
+  } catch { /* non-fatal */ }
+}
+
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (!['GET', 'POST'].includes(req.method)) {
+    res.setHeader('Allow', 'GET, POST');
+    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+  }
+  if (!applyRateLimit(req, res, LIMITS.read)) return;
+
+  const fwd = req.headers['x-forwarded-for'];
+  const ip = fwd ? String(fwd).split(',')[0].trim() : req.socket?.remoteAddress || '0';
+  const rl = checkMemoryRateLimit(`pubrew:${ip}`, 20, 60000);
+  if (!rl?.allowed) {
+    return res.status(429).json({ success: false, error: 'Too Many Requests' });
+  }
+
+  try {
+    const venueIdRaw = req.method === 'GET' ? req.query?.venue_id : (req.body?.venue_id ?? req.query?.venue_id);
+    const venueIdStr = String(venueIdRaw ?? '');
+    if (!/^[1-9]\d{0,15}$/.test(venueIdStr) || !Number.isSafeInteger(Number(venueIdStr))) {
+      return res.status(400).json({ success: false, error: 'A Valid Venue ID Is Required' });
+    }
+    const venueId = Number(venueIdStr);
+    const db = getSupabase();
+
+    const [{ data: venueRow, error: venueErr }, { data: rulesRow, error: rulesErr }] = await Promise.all([
+      db.from('poker_venues').select('id, name, city, state, is_active').eq('id', venueId).maybeSingle(),
+      db.from('commander_venue_reward_rules').select('*').eq('venue_id', venueId).maybeSingle(),
+    ]);
+    if (venueErr) throw venueErr;
+    if (rulesErr) throw rulesErr;
+    if (!venueRow || venueRow.is_active === false) {
+      return res.status(404).json({ success: false, error: 'Venue Not Found' });
+    }
+
+    const ladder = formatPublicLadder(rulesRow);
+
+    if (req.method === 'GET') {
+      return res.status(200).json({
+        success: true,
+        data: {
+          venue: { id: venueRow.id, name: venueRow.name, city: venueRow.city || '', state: venueRow.state || '' },
+          configured: Boolean(rulesRow),
+          enabled: Boolean(ladder),
+          ladder,
+        },
+      });
+    }
+
+    // POST - Member lookup via card QR secret OR signed-in linked account.
+    if (!ladder) {
+      return res.status(404).json({ success: false, error: 'Earned Rewards Program Is Not Active At This Venue' });
+    }
+
+    const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    let member = null;
+
+    if (rawCode) {
+      const lookupCode = parseScanPayload(rawCode);
+      const cardMatch = CARD_QR.exec(lookupCode || '');
+      if (!cardMatch || Number(cardMatch[1]) !== venueId) {
+        return res.status(401).json({
+          success: false,
+          error: 'Scan Your Club Member Card QR Code Or Sign In To Check Your Rewards',
+        });
+      }
+      const locked = await cardLockoutSeconds(venueId);
+      if (locked === null) {
+        return res.status(503).json({ success: false, error: 'Rewards Lookup Is Temporarily Unavailable' });
+      }
+      if (locked > 0) {
+        res.setHeader('Retry-After', String(Math.ceil(locked)));
+        return res.status(429).json({ success: false, error: 'Too Many Requests' });
+      }
+      const { data: rows, error: qrErr } = await db
+        .from('commander_members')
+        .select('id, venue_id, first_name')
+        .eq('venue_id', venueId)
+        .ilike('qr_code', escapeIlikeExact(lookupCode))
+        .limit(1);
+      if (qrErr) throw qrErr;
+      member = rows?.[0] || null;
+      if (!member) {
+        await recordCardMiss(venueId);
+        return res.status(404).json({ success: false, error: 'Member Card Not Recognized' });
+      }
+    } else {
+      const user = await getUser(req, res);
+      if (!user?.id) {
+        return res.status(401).json({
+          success: false,
+          error: 'Scan Your Club Member Card QR Code Or Sign In To Check Your Rewards',
+        });
+      }
+      const { data: rows, error: userErr } = await db
+        .from('commander_members')
+        .select('id, venue_id, first_name')
+        .eq('venue_id', venueId)
+        .eq('user_id', user.id)
+        .limit(1);
+      if (userErr) throw userErr;
+      member = rows?.[0] || null;
+      if (!member) {
+        return res.status(404).json({ success: false, error: 'No Linked Membership Found At This Venue' });
+      }
+    }
+
+    const { data: rewardRow, error: rewardErr } = await db.rpc('commander_member_play_rewards', {
+      p_venue: venueId,
+      p_member: member.id,
+    });
+    if (rewardErr) throw rewardErr;
+    const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        venue: { id: venueRow.id, name: venueRow.name, city: venueRow.city || '', state: venueRow.state || '' },
+        member_first_name: member.first_name || 'Member',
+        rewards: earned || null,
+        ladder,
+      },
+    });
+  } catch (error) {
+    reportApiError(error, req);
+    return res.status(500).json({ success: false, error: 'Could Not Look Up Venue Rewards' });
+  }
+}

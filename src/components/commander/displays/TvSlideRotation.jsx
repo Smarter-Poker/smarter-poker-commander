@@ -7,13 +7,14 @@
  * filtering, debounced impression reporting, and zero timer leaks.
  */
 import { useState, useEffect, useMemo } from 'react';
-import { Sparkles, UtensilsCrossed, Megaphone, Calendar } from 'lucide-react';
+import { Award, Sparkles, UtensilsCrossed, Megaphone, Calendar } from 'lucide-react';
 import {
   filterEligibleSponsorSlides,
   slideCategoryLabel,
 } from '../../../lib/commander/tvSlides';
 import { subscribeTvTakeoverStore } from '../../../lib/commander/tvTakeoverStore';
 import { asArray } from '../../../lib/commander/apiShape';
+import { qrSymbol } from '../../../lib/commander/qrSymbol';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
 import { DEVICE_CREDENTIAL_HEADER, tvCredentialHeaders } from '../../../lib/commander/deviceCredentialClient';
@@ -89,6 +90,162 @@ export function useVenueDisplaySlides(venueId, deviceConfig = null, scheduleCont
   }, [eligibleSlides]);
 
   return eligibleSlides;
+}
+
+/**
+ * Subscribe to the venue's active Earned Venue Rewards ladder via the shared
+ * takeover store (returns null whenever Earned Rewards is unconfigured or disabled).
+ */
+export function useVenueRewardsLadder(venueId) {
+  const [ladder, setLadder] = useState(null);
+
+  useEffect(() => {
+    if (!venueId) {
+      setLadder(null);
+      return undefined;
+    }
+    const unsubscribe = subscribeTvTakeoverStore(venueId, (snap) => {
+      setLadder(snap.rewardsLadder || null);
+    });
+    return () => unsubscribe();
+  }, [venueId]);
+
+  return ladder;
+}
+
+const CADENCE_TEXT = {
+  lifetime: 'Lifetime Points',
+  annual: 'Annual Season',
+  quarterly: 'Quarterly Season',
+  monthly: 'Monthly Season',
+};
+
+/**
+ * Full-screen or combined-panel TV slide presenting the venue's Earned Rewards
+ * ladder + live scannable "Check My Rewards" QR code.
+ */
+export function TvRewardsLadderSlide({ ladder, compact = false }) {
+  const lookupUrl = useMemo(() => {
+    if (!ladder?.venue_id) return '';
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://commander.smarter.poker';
+    return `${origin}/commander/rewards/${encodeURIComponent(String(ladder.venue_id))}`;
+  }, [ladder?.venue_id]);
+
+  const qr = useMemo(() => {
+    if (!lookupUrl) return null;
+    try {
+      return qrSymbol(lookupUrl, { quietZone: 2 });
+    } catch {
+      return null;
+    }
+  }, [lookupUrl]);
+
+  if (!ladder || !Array.isArray(ladder.tiers) || ladder.tiers.length === 0) return null;
+
+  const gridCols = compact
+    ? 'grid-cols-2'
+    : ladder.tiers.length >= 5
+      ? 'grid-cols-2 lg:grid-cols-5'
+      : ladder.tiers.length === 3
+        ? 'grid-cols-1 sm:grid-cols-3'
+        : 'grid-cols-2 lg:grid-cols-4';
+
+  return (
+    <div
+      data-tv-rewards-ladder-slide="true"
+      className={`slide-in w-full cmd-tv-panel cmd-tv-panel--hero rounded-3xl text-center flex flex-col items-center justify-center ${
+        compact ? 'p-4' : 'px-8 py-8'
+      }`}
+      style={{ maxWidth: '100%' }}
+    >
+      <div
+        className={`inline-flex items-center gap-2.5 rounded-full ${compact ? 'px-4 py-1 mb-2' : 'px-6 py-2 mb-4'}`}
+        style={{ backgroundColor: '#0A1829', border: '2px solid rgba(16, 84, 174, 0.7)' }}
+      >
+        <Award className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
+        <span className={`${compact ? 'text-sm' : 'text-lg'} font-extrabold tracking-[0.2em] uppercase text-[#F2F7FF]`}>
+          Earned Venue Rewards
+        </span>
+      </div>
+
+      <h2
+        className="font-black text-[#FFFFFF] leading-tight mb-2 max-w-4xl break-words"
+        style={{ fontSize: compact ? 'clamp(22px, 2.6vw, 34px)' : 'clamp(32px, 4.4vw, 60px)' }}
+      >
+        {ladder.program_name || 'Earned Venue Rewards'}
+      </h2>
+
+      <p
+        className={`text-[#BDD0E2] font-semibold ${compact ? 'text-sm mb-3' : 'text-xl mb-6'}`}
+      >
+        Earn {Number(ladder.points_per_hour || 10)} Points Per Hour
+        {Number(ladder.points_per_tournament || 0) > 0
+          ? ` · +${Number(ladder.points_per_tournament)} Pts Per Tournament`
+          : ''}
+        {Number(ladder.promo_multiplier || 1) > 1
+          ? ` · ${Number(ladder.promo_multiplier)}x ${ladder.promo_multiplier_label || 'Bonus Points'}`
+          : ''}
+        {` · ${CADENCE_TEXT[ladder.reset_cadence] || 'Lifetime Points'}`}
+      </p>
+
+      <div className={`grid ${gridCols} gap-3 w-full max-w-6xl ${compact ? 'mb-3' : 'mb-6'}`}>
+        {ladder.tiers.map((tier, idx) => (
+          <div
+            key={tier.tier || idx}
+            className={`rounded-2xl border-2 bg-[#0A1829]/90 flex flex-col justify-between text-left ${
+              compact ? 'p-3' : 'p-4'
+            }`}
+            style={{ borderColor: tier.color || '#1054AE' }}
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span
+                  className={`${compact ? 'text-base' : 'text-2xl'} font-black uppercase tracking-wide text-[#FFFFFF] truncate`}
+                >
+                  {tier.label || tier.tier}
+                </span>
+                <span
+                  className="inline-block w-3 h-3 rounded-full shrink-0"
+                  style={{ backgroundColor: tier.color || '#1054AE' }}
+                  aria-hidden="true"
+                />
+              </div>
+              <p className={`${compact ? 'text-xs' : 'text-lg'} font-bold text-[#BDD0E2]`}>
+                {idx === 0 ? 'Starting Tier' : `${Number(tier.points || 0).toLocaleString()} Points`}
+              </p>
+            </div>
+            {tier.perk && (
+              <p className={`${compact ? 'text-xs mt-1.5' : 'text-lg mt-2'} text-[#DCE8F5] leading-snug line-clamp-2`}>
+                {tier.perk}
+              </p>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {!compact && qr && (
+        <div className="inline-flex items-center gap-4 px-5 py-3 rounded-2xl bg-[#0A1829] border border-[#445E77]">
+          <div className="p-1.5 bg-white rounded-lg shrink-0">
+            <svg
+              width="72"
+              height="72"
+              viewBox={`${-qr.quietZone} ${-qr.quietZone} ${qr.width} ${qr.width}`}
+              shapeRendering="crispEdges"
+              role="img"
+              aria-label="Scan To Check My Rewards"
+            >
+              <rect x={-qr.quietZone} y={-qr.quietZone} width={qr.width} height={qr.width} fill="#FFFFFF" />
+              <path d={qr.path} fill="#040D18" />
+            </svg>
+          </div>
+          <div className="text-left">
+            <p className="text-xl font-bold text-[#FFFFFF]">Scan To Check Your Points &amp; Tier</p>
+            <p className="text-lg text-[#BDD0E2]">Use Your Club Member Card QR Anytime</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 /**

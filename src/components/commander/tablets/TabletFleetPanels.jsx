@@ -855,12 +855,15 @@ export function FullscreenTableChrome({
     || ['bounty', 'pko', 'progressive_knockout'].includes(String(fullscreenTable._tournamentData?.tournament_type || '').toLowerCase());
 
   return (
-    <div data-dark-surface="true" style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#1a1f22', display: 'flex', flexDirection: 'column', animation: 'fullscreenIn 0.2s ease-out', overscrollBehavior: 'none', touchAction: 'manipulation', overflow: 'hidden', height: '100vh', width: '100vw' }}>
+    <div data-dark-surface="true" className="tt-fullscreen" style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#1a1f22', display: 'flex', flexDirection: 'column', animation: 'fullscreenIn 0.2s ease-out', overscrollBehavior: 'none', touchAction: 'manipulation', overflow: 'hidden', height: '100vh', width: '100vw' }}>
+      <header className="tt-header"><strong>Table {String(n).padStart(2, '0')}</strong>
+        <span>{isTournamentTable(fullscreenTable) ? fullscreenTable._tournamentData?.name || fullscreenTable.tournament?.name || 'Tournament' : fullscreenTable.stakes || 'Cash Game'}</span>
+      </header>
       {isNextToBreak && (
         <div
           data-testid="fullscreen-next-to-break-badge"
           style={{
-            position: 'absolute', top: 10, left: 12, zIndex: 70,
+            position: 'absolute', top: 52, left: 12, zIndex: 70,
             display: 'inline-flex', alignItems: 'center', gap: 6,
             padding: '6px 12px', borderRadius: 999,
             background: 'rgba(239, 68, 68, 0.22)', border: '1.5px solid #EF4444',
@@ -910,20 +913,14 @@ export function FullscreenTableChrome({
         </div>
       )}
 
-      <div style={{ flex: 1, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '8px 0 0 0', overflow: 'hidden', position: 'relative', background: '#1a1f22' }}>
-        <div style={{ width: '100%', maxWidth: 1100 }}>
+      <div className="tt-workspace">
+        <div className="tt-viewport">
           {renderTableVisual(fullscreenTable, true)}
         </div>
 
         {/* Dealer Quick-Action Tray */}
-        <div style={{
-          position: 'fixed', bottom: 10, left: 10, right: 10, zIndex: 60,
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          gap: 8, flexWrap: 'wrap',
-          background: 'rgba(4,13,24,0.92)', border: '1px solid #445E77',
-          borderRadius: 16, padding: '8px 10px', backdropFilter: 'blur(10px)',
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div className="tt-tray">
+          <div>
             <SatinButton
               variant={isA ? 'danger' : 'primary'}
               size="md"
@@ -1007,7 +1004,7 @@ export function FullscreenTableChrome({
             </SatinButton>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div>
             {isTournamentTable(fullscreenTable) && fullscreenTable.tournament_id && !showTournamentClock && (
               <SatinButton
                 variant="secondary"
@@ -1105,7 +1102,7 @@ export function FullscreenTableChrome({
                 }, 1000);
               }}
               style={{
-                position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)',
+                position: 'fixed', top: 6, left: '50%', transform: 'translateX(-50%)',
                 zIndex: 60, minWidth: 86, minHeight: 48,
               }}
             >
@@ -1216,7 +1213,7 @@ export function FullscreenTableChrome({
             <div
               onClick={() => { haptic('light'); setShotClockCollapsed(false); }}
               style={{
-                position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)',
+                position: 'fixed', top: 6, left: '50%', transform: 'translateX(-50%)',
                 zIndex: 9999, width: 88, height: 50,
                 background: isUrgent ? 'rgba(239,68,68,0.95)' : 'rgba(10,24,41,0.94)',
                 borderRadius: 14, display: 'flex', alignItems: 'center', justifyContent: 'center',

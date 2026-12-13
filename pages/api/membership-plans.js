@@ -14,9 +14,14 @@ import { fieldsError } from '../../src/lib/commander/inputBounds';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
-import { isEarnedRewardPlan } from '../../src/lib/commander/venueRewards';
+import {
+  isEarnedRewardPlan,
+  buildDefaultMembershipPlans,
+  PRICE_CHANGE_POLICIES,
+} from '../../src/lib/commander/venueRewards';
 import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../src/lib/commander/pagedRead';
+import { recordStaffAction } from '../../src/lib/commander/staffAudit';
 
 let _supabase = null;
 function getSupabase() {
@@ -49,6 +54,7 @@ const PLAN_UPDATE_ALLOWLIST = [
   'custom_perks',
   'max_members',
   'is_active',
+  'price_change_policy',
 ];
 
 const NULLABLE_PRICE_FIELDS = new Set([
@@ -98,6 +104,26 @@ function parseNullableNumber(val, { min = 0, max = null, integer = false } = {})
 function sanitizeCustomPerks(val) {
   if (!Array.isArray(val)) return [];
   return val.map((p) => String(p || '').trim().slice(0, MAX_PERK_LENGTH)).filter(Boolean).slice(0, 20);
+}
+
+async function fetchVenuePlanSettings(venueId) {
+  const defaults = { paid_memberships_enabled: true, publish_membership_plans: false };
+  try {
+    const { data, error } = await getSupabase()
+      .from('commander_venue_settings')
+      .select('desk_customization')
+      .eq('venue_id', venueId)
+      .maybeSingle();
+    if (error || !data || Array.isArray(data)) return defaults;
+    const tc = data?.desk_customization?.tc_config;
+    if (!tc || typeof tc !== 'object') return defaults;
+    return {
+      paid_memberships_enabled: tc.paid_memberships_enabled !== false,
+      publish_membership_plans: tc.publish_membership_plans === true,
+    };
+  } catch {
+    return defaults;
+  }
 }
 
 async function fetchActiveMemberCounts(venueId) {
@@ -166,9 +192,10 @@ export default async function handler(req, res) {
 
       if (!include_inactive) query = query.eq('is_active', true);
 
-      const [{ data, error }, memberCounts] = await Promise.all([
+      const [{ data, error }, memberCounts, planSettings] = await Promise.all([
         query,
         fetchActiveMemberCounts(venue_id),
+        fetchVenuePlanSettings(venue_id),
       ]);
 
       if (error) {
@@ -181,12 +208,34 @@ export default async function handler(req, res) {
         active_member_count: memberCounts[String(plan.tier || '').toLowerCase()] || 0,
       }));
 
+      // When the venue has explicitly opted out of Paid Memberships (e.g. Home Game / Charity),
+      // do not auto-seed paid plans on GET.
+      if ((!data || data.length === 0) && planSettings.paid_memberships_enabled === false) {
+        return res.status(200).json({
+          success: true,
+          data: {
+            plans: [],
+            member_counts: memberCounts,
+            paid_memberships_enabled: false,
+            publish_membership_plans: planSettings.publish_membership_plans,
+          },
+        });
+      }
+
       // A GET is a read. 2026-12-10 (security leftovers): any staff session's
       // read wrote four plans into a room with none. Only owner, manager and
       // admin (who can change plans anyway) seed; everyone else sees the
       // empty list.
       if ((!data || data.length === 0) && !hasRole(_authResult, MANAGER_ROLES)) {
-        return res.status(200).json({ success: true, data: { plans: [], member_counts: memberCounts } });
+        return res.status(200).json({
+          success: true,
+          data: {
+            plans: [],
+            member_counts: memberCounts,
+            paid_memberships_enabled: planSettings.paid_memberships_enabled,
+            publish_membership_plans: planSettings.publish_membership_plans,
+          },
+        });
       }
 
       // Auto-seed default interval plans ONLY for brand-new venues that have zero plans
@@ -207,48 +256,16 @@ export default async function handler(req, res) {
         if (existingAnyCount > 0) {
           return res.status(200).json({
             success: true,
-            data: { plans: [], member_counts: memberCounts },
+            data: {
+              plans: [],
+              member_counts: memberCounts,
+              paid_memberships_enabled: planSettings.paid_memberships_enabled,
+              publish_membership_plans: planSettings.publish_membership_plans,
+            },
           });
         }
 
-        const DEFAULT_PLANS = [
-          {
-            tier: 'daily', name: 'Daily Membership', description: 'One-Day Access Pass',
-            color: '#F2F7FF', sort_order: 0,
-            price_daily: 5, price_weekly: null, price_monthly: null, price_yearly: null,
-            comp_multiplier: 1.0, seat_fee_discount_pct: 0, tournament_discount_pct: 0,
-            priority_waitlist: false, reserved_seating: false,
-            free_food_drinks: false, free_parking: false,
-            guest_passes_per_month: 0, custom_perks: [], max_members: null, is_active: true,
-          },
-          {
-            tier: 'weekly', name: 'Weekly Membership', description: 'Seven-Day Access Pass',
-            color: '#F2F7FF', sort_order: 1,
-            price_daily: null, price_weekly: 10, price_monthly: null, price_yearly: null,
-            comp_multiplier: 1.0, seat_fee_discount_pct: 0, tournament_discount_pct: 0,
-            priority_waitlist: false, reserved_seating: false,
-            free_food_drinks: false, free_parking: false,
-            guest_passes_per_month: 0, custom_perks: [], max_members: null, is_active: true,
-          },
-          {
-            tier: 'monthly', name: 'Monthly Membership', description: '30-Day Access Pass',
-            color: '#F2F7FF', sort_order: 2,
-            price_daily: null, price_weekly: null, price_monthly: 30, price_yearly: null,
-            comp_multiplier: 1.0, seat_fee_discount_pct: 0, tournament_discount_pct: 0,
-            priority_waitlist: false, reserved_seating: false,
-            free_food_drinks: false, free_parking: false,
-            guest_passes_per_month: 0, custom_perks: [], max_members: null, is_active: true,
-          },
-          {
-            tier: 'yearly', name: 'Yearly Membership', description: 'Full-Year Access Pass',
-            color: '#F2F7FF', sort_order: 3,
-            price_daily: null, price_weekly: null, price_monthly: null, price_yearly: 199,
-            comp_multiplier: 1.0, seat_fee_discount_pct: 0, tournament_discount_pct: 0,
-            priority_waitlist: false, reserved_seating: false,
-            free_food_drinks: false, free_parking: false,
-            guest_passes_per_month: 0, custom_perks: [], max_members: null, is_active: true,
-          },
-        ].map((p) => ({ ...p, venue_id: parseInt(venue_id, 10) }));
+        const DEFAULT_PLANS = buildDefaultMembershipPlans(venue_id);
 
         const { data: seeded, error: seedErr } = await getSupabase()
           .from('commander_membership_plans')
@@ -258,17 +275,35 @@ export default async function handler(req, res) {
 
         if (seedErr) {
           console.warn('[Membership] Auto-seed error:', seedErr);
-          return res.status(200).json({ success: true, data: { plans: [], member_counts: memberCounts } });
+          return res.status(200).json({
+            success: true,
+            data: {
+              plans: [],
+              member_counts: memberCounts,
+              paid_memberships_enabled: planSettings.paid_memberships_enabled,
+              publish_membership_plans: planSettings.publish_membership_plans,
+            },
+          });
         }
         return res.status(200).json({
           success: true,
-          data: { plans: attachCounts(seeded), member_counts: memberCounts },
+          data: {
+            plans: attachCounts(seeded),
+            member_counts: memberCounts,
+            paid_memberships_enabled: planSettings.paid_memberships_enabled,
+            publish_membership_plans: planSettings.publish_membership_plans,
+          },
         });
       }
 
       return res.status(200).json({
         success: true,
-        data: { plans: attachCounts(data), member_counts: memberCounts },
+        data: {
+          plans: attachCounts(data),
+          member_counts: memberCounts,
+          paid_memberships_enabled: planSettings.paid_memberships_enabled,
+          publish_membership_plans: planSettings.publish_membership_plans,
+        },
       });
     }
 
@@ -310,6 +345,15 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'Invalid Numeric Plan Value' });
       }
 
+      let priceChangePolicy;
+      if (body.price_change_policy !== undefined && body.price_change_policy !== null && String(body.price_change_policy).trim() !== '') {
+        const candidatePolicy = String(body.price_change_policy).trim().toLowerCase();
+        if (!PRICE_CHANGE_POLICIES.includes(candidatePolicy)) {
+          return res.status(400).json({ success: false, error: 'Invalid Price Change Policy' });
+        }
+        priceChangePolicy = candidatePolicy;
+      }
+
       const { color } = body;
       let operationId;
       try {
@@ -339,6 +383,7 @@ export default async function handler(req, res) {
         custom_perks: sanitizeCustomPerks(body.custom_perks),
         max_members: maxMembers.value ?? null,
         is_active: body.is_active !== false,
+        ...(priceChangePolicy !== undefined ? { price_change_policy: priceChangePolicy } : {}),
       };
       const replay = () => replayCreate(getSupabase(), 'commander_membership_plans', operationId, venue_id, expected, 'plan', res);
       if (operationId && await replay()) return;
@@ -374,6 +419,20 @@ export default async function handler(req, res) {
       if (error || !data) {
         return res.status(500).json({ success: false, error: 'Internal Server Error' });
       }
+      try {
+        await recordStaffAction({
+          staff: { ..._authResult, venue_id: Number(venue_id) },
+          req,
+          category: 'settings',
+          action: 'membership_plan_create',
+          targetType: 'membership_plan',
+          targetId: String(data.id),
+          targetName: data.name || data.tier,
+          changes: { tier: data.tier, name: data.name, price_daily: data.price_daily, price_weekly: data.price_weekly, price_monthly: data.price_monthly, price_yearly: data.price_yearly },
+          message: `Created Membership Plan ${data.name || data.tier}`,
+          detail: `Tier: ${data.tier}`,
+        });
+      } catch { /* best-effort audit */ }
       return res.status(201).json({ success: true, data: { plan: data } });
     }
 
@@ -435,6 +494,12 @@ export default async function handler(req, res) {
           updates[field] = Boolean(body[field]);
         } else if (field === 'custom_perks') {
           updates[field] = sanitizeCustomPerks(body[field]);
+        } else if (field === 'price_change_policy') {
+          const policy = String(body[field] || '').trim().toLowerCase();
+          if (!PRICE_CHANGE_POLICIES.includes(policy)) {
+            return res.status(400).json({ success: false, error: 'Invalid Price Change Policy' });
+          }
+          updates.price_change_policy = policy;
         }
       }
 
@@ -445,6 +510,58 @@ export default async function handler(req, res) {
       if (updates.color !== undefined) updates.color = normalizeSdColor(updates.color, '#1054AE');
       if (isEarnedRewardPlan(updates)) {
         return res.status(400).json({ success: false, error: 'Rewards Tiers Are Earned Through Play' });
+      }
+
+      // Inspect previous plan row to record immutable price_history on price changes.
+      // Fail closed if a price field is being updated and the existing row cannot be read.
+      const touchesPrice = ['price_daily', 'price_weekly', 'price_monthly', 'price_yearly']
+        .some((pf) => updates[pf] !== undefined);
+      let previousPlan = null;
+      try {
+        const { data: prevRow, error: prevErr } = await getSupabase()
+          .from('commander_membership_plans')
+          .select('id, name, tier, price_daily, price_weekly, price_monthly, price_yearly, price_change_policy, price_history, is_active')
+          .eq('id', id)
+          .eq('venue_id', venue_id)
+          .maybeSingle();
+        if (prevErr) {
+          console.warn('[membership-plans] previous plan lookup error:', prevErr.message || prevErr);
+          if (touchesPrice) {
+            return res.status(500).json({ success: false, error: 'Failed To Verify Existing Plan Price History' });
+          }
+        } else if (prevRow && typeof prevRow === 'object' && !Array.isArray(prevRow)) {
+          previousPlan = prevRow;
+        }
+      } catch (prevCatchErr) {
+        if (touchesPrice) {
+          console.warn('[membership-plans] previous plan lookup exception:', prevCatchErr?.message || prevCatchErr);
+          return res.status(500).json({ success: false, error: 'Failed To Verify Existing Plan Price History' });
+        }
+      }
+
+      const priceFieldsChanged = [];
+      if (previousPlan) {
+        for (const pf of ['price_daily', 'price_weekly', 'price_monthly', 'price_yearly']) {
+          if (updates[pf] === undefined) continue;
+          const oldVal = previousPlan[pf] != null ? Number(previousPlan[pf]) : null;
+          const newVal = updates[pf] != null ? Number(updates[pf]) : null;
+          if (oldVal !== newVal) {
+            priceFieldsChanged.push({ field: pf, old_price: oldVal, new_price: newVal });
+          }
+        }
+        if (priceFieldsChanged.length > 0) {
+          const priorHistory = Array.isArray(previousPlan.price_history) ? previousPlan.price_history : [];
+          const effectivePolicy = updates.price_change_policy || previousPlan.price_change_policy || 'apply_at_next_renewal';
+          const changedAt = new Date().toISOString();
+          const changedBy = _authResult?.display_name || _authResult?.name || 'Manager';
+          const appended = priceFieldsChanged.map((c) => ({
+            ...c,
+            policy: effectivePolicy,
+            changed_at: changedAt,
+            changed_by: changedBy,
+          }));
+          updates.price_history = [...priorHistory, ...appended].slice(-25);
+        }
       }
       const expectedRevision = body.expected_updated_at;
       if (expectedRevision != null && (typeof expectedRevision !== 'string' || !Number.isFinite(Date.parse(expectedRevision)))) {
@@ -476,6 +593,25 @@ export default async function handler(req, res) {
       if (!data) {
         return res.status(404).json({ success: false, error: 'Membership Plan Not Found' });
       }
+      try {
+        await recordStaffAction({
+          staff: { ..._authResult, venue_id: Number(venue_id) },
+          req,
+          category: 'settings',
+          action: priceFieldsChanged.length > 0 ? 'membership_plan_price_update' : 'membership_plan_update',
+          targetType: 'membership_plan',
+          targetId: String(data.id),
+          targetName: data.name || data.tier,
+          changes: {
+            updated_fields: Object.keys(updates).filter((k) => k !== 'price_history'),
+            ...(priceFieldsChanged.length > 0 ? { price_changes: priceFieldsChanged, policy: updates.price_change_policy || previousPlan?.price_change_policy || 'apply_at_next_renewal' } : {}),
+          },
+          message: `Updated Membership Plan ${data.name || data.tier}`,
+          detail: priceFieldsChanged.length > 0
+            ? priceFieldsChanged.map((c) => `${c.field}: ${c.old_price ?? 'None'} -> ${c.new_price ?? 'None'}`).join(', ')
+            : `Updated ${Object.keys(updates).join(', ')}`,
+        });
+      } catch { /* best-effort audit */ }
       const updatedPlanResponse = { success: true, data: { plan: data } };
       return res.status(200).json(updatedPlanResponse);
     }
@@ -500,6 +636,20 @@ export default async function handler(req, res) {
       if (!data) {
         return res.status(404).json({ success: false, error: 'Membership Plan Not Found' });
       }
+      try {
+        await recordStaffAction({
+          staff: { ..._authResult, venue_id: Number(venue_id) },
+          req,
+          category: 'settings',
+          action: 'membership_plan_deactivate',
+          targetType: 'membership_plan',
+          targetId: String(data.id),
+          targetName: data.name || data.tier,
+          changes: { is_active: false },
+          message: `Deactivated Membership Plan ${data.name || data.tier}`,
+          detail: `Tier: ${data.tier}`,
+        });
+      } catch { /* best-effort audit */ }
       return res.status(200).json({ success: true, data: { plan: data } });
     }
   } catch (err) {

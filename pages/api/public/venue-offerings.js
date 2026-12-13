@@ -1,0 +1,148 @@
+/**
+ * Public Venue Offerings API (Opt-In Poker Near Me & Public Club Page Feed)
+ * GET /api/commander/public/venue-offerings?venue_id=...
+ *
+ * Strictly zero-PII and opt-in only:
+ * - Membership plans are returned ONLY when `publish_membership_plans === true`
+ *   AND `paid_memberships_enabled !== false`, omitting subscriber counts and
+ *   internal staff metadata.
+ * - Earned Venue Rewards are returned ONLY when `commander_venue_reward_rules`
+ *   exists, `enabled === true`, AND `publish_on_public_page === true`.
+ */
+// Auth: PUBLIC - Opt-in Poker Near Me and public venue offerings feed (zero PII).
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { normalizeSdColor } from '../../../src/lib/commander/sdPalette';
+import {
+  DEFAULT_REWARD_RULES,
+  getActiveRewardTierFields,
+  isEarnedRewardPlan,
+} from '../../../src/lib/commander/venueRewards';
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = requireServiceRoleKey('public/venue-offerings');
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+  if (req.method !== 'GET') {
+    res.setHeader('Allow', 'GET');
+    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+  }
+  if (!applyRateLimit(req, res, LIMITS.read)) return;
+
+  const venueIdStr = String(req.query?.venue_id ?? '');
+  if (!/^[1-9]\d{0,15}$/.test(venueIdStr) || !Number.isSafeInteger(Number(venueIdStr))) {
+    return res.status(400).json({ success: false, error: 'A Valid Venue ID Is Required' });
+  }
+  const venueId = Number(venueIdStr);
+
+  try {
+    const db = getSupabase();
+    const [venueRes, settingsRes, rulesRes, plansRes] = await Promise.all([
+      db.from('poker_venues').select('id, name, city, state, is_active').eq('id', venueId).maybeSingle(),
+      db.from('commander_venue_settings').select('desk_customization').eq('venue_id', venueId).maybeSingle(),
+      db.from('commander_venue_reward_rules').select('*').eq('venue_id', venueId).maybeSingle(),
+      db.from('commander_membership_plans')
+        .select('tier, name, description, color, sort_order, price_daily, price_weekly, price_monthly, price_yearly, comp_multiplier, seat_fee_discount_pct, tournament_discount_pct, priority_waitlist, reserved_seating, free_food_drinks, free_parking, guest_passes_per_month, custom_perks, is_active')
+        .eq('venue_id', venueId)
+        .eq('is_active', true)
+        .order('sort_order', { ascending: true })
+        .limit(50),
+    ]);
+
+    if (venueRes.error) throw venueRes.error;
+    if (settingsRes.error) throw settingsRes.error;
+    if (rulesRes.error) throw rulesRes.error;
+    if (plansRes.error) throw plansRes.error;
+
+    if (!venueRowActive(venueRes.data)) {
+      return res.status(404).json({ success: false, error: 'Venue Not Found' });
+    }
+
+    const tcCfg = settingsRes.data?.desk_customization?.tc_config || {};
+    const paidMembershipsEnabled = tcCfg.paid_memberships_enabled !== false;
+    const publishPlans = tcCfg.publish_membership_plans === true && paidMembershipsEnabled;
+
+    const publicPlans = publishPlans
+      ? (plansRes.data || [])
+          .filter((p) => !isEarnedRewardPlan(p))
+          .map((p) => ({
+            tier: p.tier,
+            name: p.name,
+            description: p.description || '',
+            color: normalizeSdColor(p.color, '#1054AE'),
+            price_daily: p.price_daily ?? null,
+            price_weekly: p.price_weekly ?? null,
+            price_monthly: p.price_monthly ?? null,
+            price_yearly: p.price_yearly ?? null,
+            comp_multiplier: Number(p.comp_multiplier || 1),
+            seat_fee_discount_pct: Number(p.seat_fee_discount_pct || 0),
+            tournament_discount_pct: Number(p.tournament_discount_pct || 0),
+            priority_waitlist: Boolean(p.priority_waitlist),
+            reserved_seating: Boolean(p.reserved_seating),
+            free_food_drinks: Boolean(p.free_food_drinks),
+            free_parking: Boolean(p.free_parking),
+            guest_passes_per_month: Number(p.guest_passes_per_month || 0),
+            custom_perks: Array.isArray(p.custom_perks) ? p.custom_perks : [],
+          }))
+      : null;
+
+    const rulesRow = rulesRes.data;
+    let publicRewards = null;
+    if (rulesRow && rulesRow.enabled === true && rulesRow.publish_on_public_page === true) {
+      const merged = { ...DEFAULT_REWARD_RULES, ...rulesRow };
+      const fields = getActiveRewardTierFields(merged.tier_count);
+      publicRewards = {
+        program_name: merged.program_name,
+        points_per_hour: merged.points_per_hour,
+        points_per_tournament: merged.points_per_tournament || 0,
+        promo_multiplier: Number(merged.promo_multiplier || 1),
+        promo_multiplier_label: merged.promo_multiplier_label || '',
+        reset_cadence: merged.reset_cadence || 'lifetime',
+        tier_count: merged.tier_count || 4,
+        tiers: fields.map((f) => ({
+          tier: f.tier,
+          label: merged[f.labelKey] || f.defaultLabel,
+          points: f.pointsKey ? Number(merged[f.pointsKey]) : 0,
+          perk: merged[f.perkKey] || '',
+          color: normalizeSdColor(merged[f.colorKey], '#1054AE'),
+          comp_multiplier: f.compMultKey ? Number(merged[f.compMultKey] || 1) : 1,
+          seat_fee_discount_pct: f.seatDiscKey ? Number(merged[f.seatDiscKey] || 0) : 0,
+          priority_waitlist: f.priorityKey ? Boolean(merged[f.priorityKey]) : false,
+        })),
+      };
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        venue: {
+          id: venueRes.data.id,
+          name: venueRes.data.name,
+          city: venueRes.data.city || '',
+          state: venueRes.data.state || '',
+        },
+        membership_plans_published: Boolean(publishPlans),
+        membership_plans: publicPlans,
+        earned_rewards_published: Boolean(publicRewards),
+        earned_rewards: publicRewards,
+      },
+    });
+  } catch (error) {
+    reportApiError(error, req);
+    return res.status(500).json({ success: false, error: 'Could Not Load Public Venue Offerings' });
+  }
+}
+
+function venueRowActive(row) {
+  return Boolean(row && row.id && row.is_active !== false);
+}

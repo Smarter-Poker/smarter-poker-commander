@@ -25,7 +25,11 @@ import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { readDisplayHighHand } from '../../../src/lib/commander/displayHighHand';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
-import TvSlideRotation, { useVenueDisplaySlides } from '../../../src/components/commander/displays/TvSlideRotation';
+import TvSlideRotation, {
+  TvRewardsLadderSlide,
+  useVenueDisplaySlides,
+  useVenueRewardsLadder,
+} from '../../../src/components/commander/displays/TvSlideRotation';
 import WaitlistQr from '../../../src/components/commander/displays/WaitlistQr';
 import usePublicWaitlistAccess from '../../../src/hooks/usePublicWaitlistAccess';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
@@ -89,6 +93,7 @@ export default function PromotionsDisplay() {
   const customSlides = useVenueDisplaySlides(venueId, deviceConfig, {
     isIdle: !loading && promotions.length === 0 && !highHand,
   });
+  const rewardsLadder = useVenueRewardsLadder(venueId);
   const lastHighHandIdRef = useRef(undefined);
   const deviceConfigRef = useRef(deviceConfig);
   deviceConfigRef.current = deviceConfig;
@@ -355,8 +360,16 @@ export default function PromotionsDisplay() {
         durationMs: Math.max(5000, Math.min(120000, (Number(slide.duration_seconds) || 10) * 1000)),
       });
     });
+    if (rewardsLadder && Array.isArray(rewardsLadder.tiers) && rewardsLadder.tiers.length > 0) {
+      deck.push({
+        kind: 'rewards_ladder',
+        id: `rewards-ladder-${rewardsLadder.venue_id || 'venue'}`,
+        ladder: rewardsLadder,
+        durationMs: 12000,
+      });
+    }
     return deck;
-  }, [highHand, highHandOnly, recentHighHands, activeJackpot, promotions, customSlides]);
+  }, [highHand, highHandOnly, recentHighHands, activeJackpot, promotions, customSlides, rewardsLadder]);
 
   const badBeatPromo = useMemo(() => {
     if (activeJackpot) {
@@ -691,6 +704,8 @@ export default function PromotionsDisplay() {
             </div>
           ) : currentSlide?.kind === 'custom_slide' && currentSlide?.slide ? (
             <TvSlideRotation key={currentSlide.id} slide={currentSlide.slide} venueId={venueId} isPreview={isPreview} />
+          ) : currentSlide?.kind === 'rewards_ladder' && currentSlide?.ladder ? (
+            <TvRewardsLadderSlide key={currentSlide.id} ladder={currentSlide.ladder} />
           ) : null}
         </div>
 

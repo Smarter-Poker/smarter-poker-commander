@@ -15,7 +15,7 @@ import useDebounce from '../../../hooks/useDebounce';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { getStaffData } from '../../../lib/commander/clientAuth';
 import { hasRole, PRINT_QUEUE_ROLES, MANAGER_ROLES } from '../../../lib/commander/roleGuard';
-import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
+import { apiData, apiError, asArray, readJson } from '../../../lib/commander/apiShape';
 import { qrImageUrl } from '../../../lib/commander/qrSymbol';
 import { resolveEffectiveCardTheme, hydrateMemberCardPrefsFromSettings } from '../../../lib/commander/memberCardPrint';
 import {
@@ -116,10 +116,11 @@ export default function PrintMemberCardModal({
     if (String(selectedMember.id).startsWith('wl-')) return;
     const needsQr = !selectedMember.qr_code;
     const needsPhoto = selectedMember.effective_photo_url === undefined;
-    if (!needsQr && !needsPhoto) return;
+    const needsEarned = selectedMember.earned_tier_label === undefined;
+    if (!needsQr && !needsPhoto && !needsEarned) return;
 
     const cached = hydratedMembersRef.current.get(selectedMember.id);
-    if (cached && (!needsQr || cached.qr_code)) {
+    if (cached && (!needsQr || cached.qr_code) && (!needsEarned || cached.earned_tier_label !== undefined)) {
       setSelectedMember((prev) => (prev && prev.id === selectedMember.id
         ? {
             ...prev,
@@ -147,6 +148,7 @@ export default function PrintMemberCardModal({
               qr_code: full.qr_code || selectedMember.qr_code || null,
               member_number: full.member_number || selectedMember.member_number || null,
               membership_tier: full.membership_tier || selectedMember.membership_tier || null,
+              earned_tier_label: full.earned_tier_label || payload.earned_rewards?.tier_label || null,
               phone: full.phone || selectedMember.phone || null,
               photo_url: full.photo_url ?? selectedMember.photo_url ?? null,
               effective_photo_url: full.effective_photo_url ?? null,
@@ -168,7 +170,7 @@ export default function PrintMemberCardModal({
       }
     })();
     return () => { cancelled = true; };
-  }, [selectedMember?.id, selectedMember?.qr_code, selectedMember?.effective_photo_url, venueId]);
+  }, [selectedMember?.id, selectedMember?.qr_code, selectedMember?.effective_photo_url, selectedMember?.earned_tier_label, venueId]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -252,7 +254,7 @@ export default function PrintMemberCardModal({
       const json = await readJson(res);
       const url = json?.data?.pass_url;
       if (!res.ok || !url) {
-        onNotify?.({ type: 'error', text: json?.error || 'Could Not Generate Digital Member Pass' });
+        onNotify?.({ type: 'error', text: apiError(json, 'Could Not Generate Digital Member Pass') });
         return;
       }
       if (navigator?.clipboard?.writeText) {
@@ -568,7 +570,15 @@ export default function PrintMemberCardModal({
           const stickerBg = isDarkSticker ? '#000000' : '#FFFFFF';
           const stickerFg = isDarkSticker ? '#FFFFFF' : '#000000';
           const clubLines = splitClubLines(venueName || 'Club Commander');
-          const tierText = String(selectedMember.membership_tier || 'Member').replace(/_/g, ' ').toUpperCase();
+          const baseTier = String(selectedMember.membership_tier || 'Member').replace(/_/g, ' ').toUpperCase();
+          const earnedUpper = selectedMember.earned_tier_label
+            ? String(selectedMember.earned_tier_label).trim().toUpperCase()
+            : '';
+          const tierText = earnedUpper
+            ? (selectedMember.membership_tier && String(selectedMember.membership_tier).toLowerCase() !== 'standard' && baseTier !== earnedUpper
+              ? `${baseTier} · ${earnedUpper}`
+              : earnedUpper)
+            : baseTier;
           return (
           <>
             <div className="mb-4 flex flex-col items-center max-w-sm mx-auto">

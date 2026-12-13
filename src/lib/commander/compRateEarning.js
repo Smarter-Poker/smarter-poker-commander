@@ -11,8 +11,21 @@
 import { hourlyRateComp, sessionRateComp, tournamentRateComp } from './compRateRules';
 import { fetchVenueBusinessContext, fetchVenueTimeZone } from './venueTimeZone';
 import { isAutomationPaused } from './automationPause';
+import { isActivePaidMembership, resolveEffectiveMemberPerks } from './rewardTierEvents';
 
 const empty = Object.freeze({ error: null, hourly: null, session: null });
+
+function isStoredMemberTierActive(member) {
+  if (!member || typeof member !== 'object' || !member.membership_tier) return false;
+  if (member.membership_active === false) return false;
+  const status = String(member.membership_status ?? '').trim().toLowerCase();
+  if (status && status !== 'active') return false;
+  if (member.membership_expires) {
+    const expMs = Date.parse(member.membership_expires);
+    if (Number.isFinite(expMs) && expMs <= Date.now()) return false;
+  }
+  return true;
+}
 
 /**
  * What the room's rates pay for `minutes` of play on `session`.
@@ -37,8 +50,10 @@ export function chooseSeatAward(rateComps, autoCompRate, minutes) {
   }
   const auto = Number(autoCompRate);
   const mins = Number(minutes);
+  const tierMult = Number(rateComps?.tierCompMultiplier);
+  const effMult = Number.isFinite(tierMult) && tierMult > 1 ? tierMult : 1;
   const rakeback = Number.isFinite(auto) && auto > 0 && Number.isFinite(mins) && mins > 0
-    ? Math.round((mins / 60) * auto * 100) / 100
+    ? Math.round((mins / 60) * auto * effMult * 100) / 100
     : 0;
   const rate = rateComps && !rateComps.error ? rateComps.hourly : null;
   // A tie goes to the rate, so its reason (which rate, which multiplier) shows.
@@ -108,7 +123,41 @@ export async function seatRateComps(client, session, minutes, { tableMeta = null
     .limit(200);
   if (ratesErr) return { ...empty, error: ratesErr };
   const rows = Array.isArray(rates) ? rates : [];
-  if (rows.length === 0) return empty;
+  if (rows.length === 0) {
+    if (!session.member_id) return empty;
+    // Rooms using Auto Rake-Back (auto_comp_rate) with zero custom comp rates
+    // still apply the member's earned/paid tier comp multiplier when either
+    // Earned Venue Rewards is enabled for the venue or the member holds an
+    // active, unexpired paid membership plan.
+    try {
+      const [{ data: rewardRules, error: rrErr }, { data: memberRow, error: mrErr }] = await Promise.all([
+        client
+          .from('commander_venue_reward_rules')
+          .select('enabled')
+          .eq('venue_id', session.venue_id)
+          .maybeSingle(),
+        client
+          .from('commander_members')
+          .select('id, venue_id, membership_tier, membership_status, membership_active, membership_expires, notes')
+          .eq('id', session.member_id)
+          .eq('venue_id', session.venue_id)
+          .maybeSingle(),
+      ]);
+      if (rrErr) console.warn('[compRateEarning] auto-comp reward rules check warning:', rrErr.message || rrErr);
+      if (mrErr) console.warn('[compRateEarning] auto-comp member lookup warning:', mrErr.message || mrErr);
+      if (rewardRules?.enabled === true || isActivePaidMembership(memberRow)) {
+        const perks = await resolveEffectiveMemberPerks(client, {
+          venueId: session.venue_id,
+          memberId: session.member_id,
+          member: memberRow || null,
+        });
+        if (perks.comp_multiplier > 1) {
+          return { ...empty, tierCompMultiplier: perks.comp_multiplier };
+        }
+      }
+    } catch { /* non-fatal: fall back to 1x auto rake-back */ }
+    return empty;
+  }
 
   let gameType = tableMeta?.game_type || null;
   let stakes = tableMeta?.stakes || null;
@@ -135,32 +184,44 @@ export async function seatRateComps(client, session, minutes, { tableMeta = null
   }
 
   let memberTier = session.membership_tier || null;
+  let tierCompMultiplier = 1;
   if (session.member_id) {
-    const { data: member, error: memberErr } = await client
+    let memberQuery = client
       .from('commander_members')
-      .select('membership_tier')
-      .eq('id', session.member_id)
-      .maybeSingle();
-    if (memberErr) return { ...empty, error: memberErr };
-    if (member?.membership_tier) memberTier = member.membership_tier;
-    // Earned VIP tier from recorded play (venue rewards program) qualifies for
-    // the room's VIP comp multiplier alongside legacy VIP membership rows.
-    if (String(memberTier || '').toLowerCase() !== 'vip' && typeof client.rpc === 'function') {
-      try {
-        const { data: rewardRow, error: rewardErr } = await client.rpc('commander_member_play_rewards', {
-          p_venue: session.venue_id,
-          p_member: session.member_id,
-        });
-        if (rewardErr) {
-          console.warn('[compRateEarning] play rewards tier lookup failed:', rewardErr.message || rewardErr);
-        } else {
-          const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
-          if (earned && earned.enabled !== false && String(earned.tier || '').toLowerCase() === 'vip') {
-            memberTier = 'vip';
-          }
-        }
-      } catch { /* non-fatal: keep stored tier if rewards RPC is unavailable */ }
+      .select('id, venue_id, membership_tier, membership_status, membership_active, membership_expires, notes')
+      .eq('id', session.member_id);
+    if (session.venue_id != null) {
+      memberQuery = memberQuery.eq('venue_id', session.venue_id);
     }
+    const { data: member, error: memberErr } = await memberQuery.maybeSingle();
+    if (memberErr) return { ...empty, error: memberErr };
+    if (isStoredMemberTierActive(member)) {
+      memberTier = member.membership_tier;
+    } else if (member && member.membership_tier) {
+      // Do not carry an expired/inactive stored membership_tier into VIP multipliers.
+      memberTier = null;
+    }
+
+    // Resolve structured comp multiplier from active Earned Venue Rewards tier
+    // or active, unexpired paid membership plan (non-stacking: takes the highest multiplier).
+    // Earned VIP / Tier5 also qualifies for the room's VIP comp rate multiplier.
+    try {
+      const perks = await resolveEffectiveMemberPerks(client, {
+        venueId: session.venue_id,
+        memberId: session.member_id,
+        member: member || null,
+      });
+      if (perks.comp_multiplier > 1) {
+        tierCompMultiplier = perks.comp_multiplier;
+      }
+      const earned = perks.earned_rewards;
+      if (String(memberTier || '').toLowerCase() !== 'vip' && earned && earned.configured !== false && earned.enabled !== false) {
+        const earnedTierKey = String(earned.tier || '').toLowerCase();
+        if (earnedTierKey === 'vip' || earnedTierKey === 'tier5') {
+          memberTier = 'vip';
+        }
+      }
+    } catch { /* non-fatal: keep stored tier if perks lookup is unavailable */ }
   }
 
   const timeZone = await fetchVenueTimeZone(client, session.venue_id);
@@ -172,8 +233,14 @@ export async function seatRateComps(client, session, minutes, { tableMeta = null
     endedAt: session.ended_at || null,
     timeZone,
     memberTier,
+    tierCompMultiplier,
   };
-  return { error: null, hourly: hourlyRateComp(rows, ctx), session: sessionRateComp(rows, ctx) };
+  return {
+    error: null,
+    hourly: hourlyRateComp(rows, ctx),
+    session: sessionRateComp(rows, ctx),
+    ...(tierCompMultiplier > 1 ? { tierCompMultiplier } : {}),
+  };
 }
 
 /**
@@ -256,7 +323,7 @@ export async function awardTournamentEntryComp(
   if (candidateMemberId) {
     const { data: byId, error: byIdErr } = await client
       .from('commander_members')
-      .select('id, venue_id, membership_tier, membership_status')
+      .select('id, venue_id, membership_tier, membership_status, membership_active, membership_expires, notes')
       .eq('id', candidateMemberId)
       .eq('venue_id', tournament.venue_id)
       .maybeSingle();
@@ -270,7 +337,7 @@ export async function awardTournamentEntryComp(
   if (!member && candidatePlayerId) {
     const { data: byUser, error: byUserErr } = await client
       .from('commander_members')
-      .select('id, venue_id, membership_tier, membership_status')
+      .select('id, venue_id, membership_tier, membership_status, membership_active, membership_expires, notes')
       .eq('venue_id', tournament.venue_id)
       .eq('user_id', candidatePlayerId)
       .limit(1)
@@ -288,23 +355,27 @@ export async function awardTournamentEntryComp(
   const mStatus = String(member.membership_status || 'active').toLowerCase();
   if (mStatus === 'banned' || mStatus === 'suspended') return noAward;
 
-  let memberTier = member.membership_tier || null;
-  if (String(memberTier || '').toLowerCase() !== 'vip' && typeof client.rpc === 'function') {
-    try {
-      const { data: rewardRow, error: rewardErr } = await client.rpc('commander_member_play_rewards', {
-        p_venue: tournament.venue_id,
-        p_member: member.id,
-      });
-      if (rewardErr) {
-        console.warn('[compRateEarning] tournament play rewards tier lookup failed:', rewardErr.message || rewardErr);
-      } else {
-        const earned = Array.isArray(rewardRow) ? rewardRow[0] : rewardRow;
-        if (earned && earned.enabled !== false && String(earned.tier || '').toLowerCase() === 'vip') {
-          memberTier = 'vip';
-        }
-      }
-    } catch { /* non-fatal: keep stored tier if rewards RPC is unavailable */ }
-  }
+  let memberTier = isStoredMemberTierActive(member) ? member.membership_tier : null;
+  let tierCompMultiplier = 1;
+  try {
+    const perks = await resolveEffectiveMemberPerks(client, {
+      venueId: tournament.venue_id,
+      memberId: member.id,
+      member,
+    });
+    if (perks.comp_multiplier > 1) {
+      tierCompMultiplier = perks.comp_multiplier;
+    }
+    const earned = perks.earned_rewards;
+    const earnedTierKey = String(earned?.tier || '').toLowerCase();
+    if (
+      String(memberTier || '').toLowerCase() !== 'vip'
+      && earned && earned.configured !== false && earned.enabled !== false
+      && (earnedTierKey === 'vip' || earnedTierKey === 'tier5')
+    ) {
+      memberTier = 'vip';
+    }
+  } catch { /* non-fatal: keep stored tier if perks lookup is unavailable */ }
 
   const { timeZone } = await fetchVenueBusinessContext(client, tournament.venue_id);
   const result = tournamentRateComp(rows, {
@@ -312,6 +383,7 @@ export async function awardTournamentEntryComp(
     startedAt: entry.registered_at || new Date().toISOString(),
     timeZone,
     memberTier,
+    tierCompMultiplier,
   });
   if (!result || !(result.amount > 0)) return noAward;
 
