@@ -35,7 +35,12 @@ import {
   makeIdempotencyKey,
 } from '../../src/lib/commander/promoPayoutSlip';
 import { evaluateFiveCardHandDetails } from '../../src/components/commander/promotions/VisualFiveCardPicker';
-import { enqueuePendingAction, isNetworkWriteError } from '../../src/lib/commander/offlineActionQueue';
+import {
+  enqueuePendingAction,
+  isNetworkWriteError,
+  listPendingActions,
+  removePendingAction,
+} from '../../src/lib/commander/offlineActionQueue';
 import {
   RANK_SCORES,
   evaluatePokerHand,
@@ -351,7 +356,7 @@ export default function HighHands() {
           idempotencyKey,
           label: `Record High Hand: ${form.player_name.trim()} (${descriptionText})`,
         });
-        setMessage({ type: 'error', text: 'Saved Offline. Tap Retry Now In The Banner When Wi-Fi Returns.' });
+        setMessage({ type: 'error', text: 'Connection Failed. Saved Offline. Tap Retry Now Or Try Again.' });
         closeForm();
       } else {
         setMessage({ type: 'error', text: err?.message || 'Network Error' });
@@ -395,14 +400,20 @@ export default function HighHands() {
   };
 
   const executePayHand = async (hand, payoutAmt, { idempotencyKey, approverPin } = {}) => {
-    const key = idempotencyKey || makeIdempotencyKey();
+    const payUrl = `/api/commander/high-hands/${hand.id}`;
+    const existingPending = venueId
+      ? listPendingActions(venueId).find(
+        (item) => item.url === payUrl && item.method === 'PUT' && item.body?.action === 'pay'
+      )
+      : null;
+    const key = idempotencyKey || existingPending?.idempotencyKey || makeIdempotencyKey();
     setBusyId(hand.id);
     if (approverPin) setDualCustodyBusy(true);
     setDualCustodyError('');
     const payload = { action: 'pay', prize_amount: payoutAmt > 0 ? payoutAmt : undefined, promotion_id: hand.promotion_id || activePromo?.id || null };
     if (approverPin) payload.approver_pin = approverPin;
     try {
-      const res = await commanderFetch(`/api/commander/high-hands/${hand.id}`, {
+      const res = await commanderFetch(payUrl, {
         method: 'PUT', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key }, body: JSON.stringify(payload),
       });
       const json = await readJson(res);
@@ -419,19 +430,22 @@ export default function HighHands() {
         if (approverPin) { setDualCustodyError(errMsg); return; }
         setMessage({ type: 'error', text: errMsg }); return;
       }
+      if (venueId && existingPending) {
+        removePendingAction(venueId, existingPending.id);
+      }
       setDualCustodyChallenge(null); setDualCustodyError('');
       setMessage({ type: 'success', text: 'Payout Logged Successfully!' });
       broadcastChange('settings'); fetchData();
     } catch (err) {
       if (venueId && !approverPin && isNetworkWriteError(err)) {
         enqueuePendingAction(venueId, {
-          url: `/api/commander/high-hands/${hand.id}`,
+          url: payUrl,
           method: 'PUT',
           body: payload,
           idempotencyKey: key,
           label: `Pay High Hand: ${hand.player_name || 'Winner'}${payoutAmt > 0 ? ` ($${payoutAmt.toLocaleString()})` : ''}`,
         });
-        setMessage({ type: 'error', text: 'Saved Offline. Tap Retry Now In The Banner When Wi-Fi Returns.' });
+        setMessage({ type: 'error', text: 'Connection Failed. Saved Offline. Tap Retry Now Or Try Again.' });
       } else {
         setMessage({ type: 'error', text: err?.message || 'Payout Failed. Please Try Again.' });
       }
@@ -446,7 +460,7 @@ export default function HighHands() {
       confirmLabel: 'Mark Paid',
     });
     if (!ok) return;
-    await executePayHand(hand, payoutAmt, { idempotencyKey: makeIdempotencyKey() });
+    await executePayHand(hand, payoutAmt);
   };
 
   const handleVoid = async (hand) => {

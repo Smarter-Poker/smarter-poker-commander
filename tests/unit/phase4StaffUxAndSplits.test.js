@@ -750,6 +750,21 @@ describe('Item #5 Page Splits & Phase 4 Integration Slots (#9, #19, #23)', () =>
     expect(read('pages/commander/high-hands.js')).toContain('<PendingSyncBanner');
   });
 
+  it('stacks Comps PIN authorization modal above Rate Editor and keeps High-Hand dropped payout errors clear and retry-safe', () => {
+    const modalsSrc = read('src/components/commander/comps/tabs/CompsModals.jsx');
+    const rateEditorPos = modalsSrc.indexOf('id="comps-rate-editor"');
+    const pinAuthPos = modalsSrc.indexOf('id="comps-pin-authorize"');
+    expect(rateEditorPos).toBeGreaterThan(0);
+    expect(pinAuthPos).toBeGreaterThan(rateEditorPos);
+    expect(modalsSrc).toContain('pauseFocusTrap={Boolean(pinContext && pinModalMeta)}');
+    expect(modalsSrc).toContain('className="z-[100010]"');
+
+    const hhSrc = read('pages/commander/high-hands.js');
+    expect(hhSrc).toContain('Connection Failed. Saved Offline. Tap Retry Now Or Try Again.');
+    expect(hhSrc).toContain('existingPending?.idempotencyKey');
+    expect(hhSrc).toContain('removePendingAction(venueId, existingPending.id)');
+  });
+
   it('contains zero em-dashes, en-dashes, or emojis across all newly created Phase 4 files', () => {
     const newFiles = [
       'pages/api/high-hands/seated-players.js',

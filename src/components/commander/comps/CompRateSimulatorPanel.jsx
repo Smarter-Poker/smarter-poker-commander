@@ -7,7 +7,7 @@
  * inspect the exact audit reason and Auto Rake-Back floor behavior before saving.
  */
 import { useMemo, useState } from 'react';
-import { Calculator, Sparkles, ShieldCheck } from 'lucide-react';
+import { Calculator, Sparkles, ShieldCheck, ChevronDown, ChevronUp } from 'lucide-react';
 import {
   hourlyRateComp,
   isInHappyHourWindow,
@@ -18,7 +18,7 @@ import {
 } from '../../../lib/commander/compRateRules';
 import { chooseSeatAward } from '../../../lib/commander/compRateEarning';
 import { DEFAULT_TIME_ZONE, zonedTimeToDate } from '../../../lib/commander/businessDate';
-import { SatinChip, SatinPanel } from '../shared/Satin';
+import { SatinButton, SatinChip, SatinPanel } from '../shared/Satin';
 
 const REF_DAY_KEYS = Object.freeze([
   '2026-06-07', // Sun (0)
@@ -168,7 +168,13 @@ export function simulateCompPayout({
   };
 }
 
-export default function CompRateSimulatorPanel({ rates = [], autoCompRate = 0, timeZone = DEFAULT_TIME_ZONE }) {
+export default function CompRateSimulatorPanel({
+  rates = [],
+  autoCompRate = 0,
+  timeZone = DEFAULT_TIME_ZONE,
+  defaultOpen = false,
+}) {
+  const [open, setOpen] = useState(Boolean(defaultOpen));
   const [gameType, setGameType] = useState('NLH');
   const [stakes, setStakes] = useState('1/2');
   const [hoursInput, setHoursInput] = useState('3');
@@ -194,18 +200,33 @@ export default function CompRateSimulatorPanel({ rates = [], autoCompRate = 0, t
 
   return (
     <SatinPanel className="rounded-xl p-4 space-y-4" data-testid="comp-rate-simulator">
-      <div className="flex items-center gap-2.5">
-        <div className="w-9 h-9 rounded-lg bg-[#1054AE]/15 flex items-center justify-center shrink-0">
-          <Calculator className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
+      <SatinButton
+        variant="ghost"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        data-testid="comp-rate-simulator-toggle"
+        className="w-full min-h-[44px] px-1 py-1 flex items-center justify-between gap-2.5 text-left"
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-lg bg-[#1054AE]/15 flex items-center justify-center shrink-0">
+            <Calculator className="w-5 h-5 text-[#F2F7FF]" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <h3 className="text-sm font-bold text-white">Comp Rate &amp; Happy Hour Payout Simulator</h3>
+            <p className="text-xs text-[#BDD0E2]">
+              Preview Live Server Comp Earnings And Audit Reason Before Saving Rates
+            </p>
+          </div>
         </div>
-        <div>
-          <h3 className="text-sm font-bold text-white">Comp Rate &amp; Happy Hour Payout Simulator</h3>
-          <p className="text-xs text-[#BDD0E2]">
-            Preview Live Server Comp Earnings And Audit Reason Before Saving Rates
-          </p>
-        </div>
-      </div>
+        {open ? (
+          <ChevronUp className="w-5 h-5 text-[#BDD0E2] shrink-0" aria-hidden="true" />
+        ) : (
+          <ChevronDown className="w-5 h-5 text-[#BDD0E2] shrink-0" aria-hidden="true" />
+        )}
+      </SatinButton>
 
+      {open && (
+      <>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <p className="text-xs text-[#BDD0E2] font-semibold mb-1.5">Game Type</p>
@@ -354,6 +375,8 @@ export default function CompRateSimulatorPanel({ rates = [], autoCompRate = 0, t
           </p>
         </div>
       </SatinPanel>
+      </>
+      )}
     </SatinPanel>
   );
 }

@@ -30,7 +30,7 @@ export default function CompsModals({ ctx }) {
   return (
     <>
       {successOverlay && (
-        <div role="status" className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80">
+        <div role="status" className="fixed inset-0 z-[100020] flex items-center justify-center bg-black/80">
           <div className="text-center px-6">
             <div className="w-24 h-24 rounded-full bg-[#1054AE]/20 flex items-center justify-center mx-auto mb-5">
               <Check className="w-14 h-14 text-[#F2F7FF]" />
@@ -47,68 +47,13 @@ export default function CompsModals({ ctx }) {
         </div>
       )}
 
-      {/* Unified Staff/Manager PIN Modal */}
-      <SatinDialog
-        id="comps-pin-authorize"
-        open={Boolean(pinContext && pinModalMeta)}
-        onDismiss={verifying ? undefined : () => { setPinContext(null); setPinCode(''); setPinError(''); }}
-        disableEscape={verifying}
-        labelledBy="comps-pin-modal-title"
-        sheetClassName="w-full max-w-sm"
-      >
-        {pinModalMeta && (
-          <>
-            <div className="p-5 text-center border-b border-[#445E77]">
-              <div className="w-14 h-14 rounded-full bg-[#1054AE]/10 flex items-center justify-center mx-auto mb-3">
-                <Shield className="w-7 h-7 text-[#F2F7FF]" />
-              </div>
-              <h3 id="comps-pin-modal-title" className="text-lg font-bold text-white">{pinModalMeta.title}</h3>
-              <p className="text-sm text-[#BDD0E2] mt-1">{pinModalMeta.subtitle}</p>
-            </div>
-            <div className="p-5 space-y-4">
-              <input
-                type="password"
-                inputMode="numeric"
-                maxLength={4}
-                value={pinCode}
-                onChange={e => { setPinCode(e.target.value.replace(/\D/g, '')); setPinError(''); }}
-                onKeyDown={e => { if (e.key === 'Enter' && !verifying) handlePinAuthorize(); }}
-                placeholder="Enter 4-Digit PIN"
-                autoFocus
-                className="w-full px-4 py-4 bg-[#040D18] border border-[#5A7590] rounded-xl text-white text-center text-2xl tracking-[0.5em] placeholder:text-[#93A9C0] placeholder:tracking-normal placeholder:text-base focus:outline-none focus:border-[#1054AE]"
-              />
-              {pinError && (
-                <p className="text-sm text-[#EF4444] text-center">{pinError}</p>
-              )}
-              <div className="flex gap-3">
-                <SatinButton
-                  variant="secondary"
-                  onClick={() => { setPinContext(null); setPinCode(''); setPinError(''); }}
-                  className="flex-1 py-3 font-medium justify-center"
-                >
-                  Cancel
-                </SatinButton>
-                <SatinButton
-                  variant={pinModalMeta.accent === '#EF4444' ? 'danger' : 'primary'}
-                  onClick={handlePinAuthorize}
-                  disabled={verifying || pinCode.length !== 4}
-                  className="flex-1 py-3 font-medium flex items-center justify-center gap-2"
-                >
-                  {verifying ? <Loader2 className="w-4 h-4 animate-spin" /> : <Shield className="w-4 h-4" />}
-                  {verifying ? 'Verifying...' : pinModalMeta.cta}
-                </SatinButton>
-              </div>
-            </div>
-          </>
-        )}
-      </SatinDialog>
-
-      {/* Rate Create/Edit Modal */}
+      {/* Rate Create/Edit Modal (rendered beneath PIN authorization dialog) */}
       <SatinDialog
         id="comps-rate-editor"
         open={Boolean(rateModalOpen)}
         onDismiss={rateSaving ? undefined : () => { setRateModalOpen(false); setRateForm(EMPTY_RATE_FORM); }}
-        disableEscape={rateSaving}
+        disableEscape={rateSaving || Boolean(pinContext && pinModalMeta)}
+        pauseFocusTrap={Boolean(pinContext && pinModalMeta)}
         labelledBy="comps-rate-modal-title"
         sheetClassName="w-full max-w-md max-h-[90vh] overflow-y-auto"
       >
@@ -341,6 +286,63 @@ export default function CompsModals({ ctx }) {
             </SatinButton>
           </div>
         </div>
+      </SatinDialog>
+
+      {/* Unified Staff/Manager PIN Modal (rendered AFTER and ABOVE the rate editor) */}
+      <SatinDialog
+        id="comps-pin-authorize"
+        open={Boolean(pinContext && pinModalMeta)}
+        onDismiss={verifying ? undefined : () => { setPinContext(null); setPinCode(''); setPinError(''); }}
+        disableEscape={verifying}
+        labelledBy="comps-pin-modal-title"
+        className="z-[100010]"
+        sheetClassName="w-full max-w-sm"
+      >
+        {pinModalMeta && (
+          <>
+            <div className="p-5 text-center border-b border-[#445E77]">
+              <div className="w-14 h-14 rounded-full bg-[#1054AE]/10 flex items-center justify-center mx-auto mb-3">
+                <Shield className="w-7 h-7 text-[#F2F7FF]" />
+              </div>
+              <h3 id="comps-pin-modal-title" className="text-lg font-bold text-white">{pinModalMeta.title}</h3>
+              <p className="text-sm text-[#BDD0E2] mt-1">{pinModalMeta.subtitle}</p>
+            </div>
+            <div className="p-5 space-y-4">
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                value={pinCode}
+                onChange={e => { setPinCode(e.target.value.replace(/\D/g, '')); setPinError(''); }}
+                onKeyDown={e => { if (e.key === 'Enter' && !verifying) handlePinAuthorize(); }}
+                placeholder="Enter 4-Digit PIN"
+                autoFocus
+                className="w-full px-4 py-4 bg-[#040D18] border border-[#5A7590] rounded-xl text-white text-center text-2xl tracking-[0.5em] placeholder:text-[#93A9C0] placeholder:tracking-normal placeholder:text-base focus:outline-none focus:border-[#1054AE]"
+              />
+              {pinError && (
+                <p className="text-sm text-[#EF4444] text-center">{pinError}</p>
+              )}
+              <div className="flex gap-3">
+                <SatinButton
+                  variant="secondary"
+                  onClick={() => { setPinContext(null); setPinCode(''); setPinError(''); }}
+                  className="flex-1 py-3 font-medium justify-center"
+                >
+                  Cancel
+                </SatinButton>
+                <SatinButton
+                  variant={pinModalMeta.accent === '#EF4444' ? 'danger' : 'primary'}
+                  onClick={handlePinAuthorize}
+                  disabled={verifying || pinCode.length !== 4}
+                  className="flex-1 py-3 font-medium flex items-center justify-center gap-2"
+                >
+                  {verifying ? <Loader2 className="w-4 h-4 animate-spin" /> : <Shield className="w-4 h-4" />}
+                  {verifying ? 'Verifying...' : pinModalMeta.cta}
+                </SatinButton>
+              </div>
+            </div>
+          </>
+        )}
       </SatinDialog>
     </>
   );

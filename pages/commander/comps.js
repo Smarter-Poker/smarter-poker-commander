@@ -500,7 +500,7 @@ export default function CompSystem() {
           idempotencyKey,
           label: `Issue $${numericAmount.toFixed(2)} ${catLabel} To ${selectedMember.first_name || ''} ${selectedMember.last_name || ''}`.trim(),
         });
-        const msg = 'Saved Offline. Tap Retry Now In The Banner When Wi-Fi Returns.';
+        const msg = 'Connection Failed. Saved Offline. Tap Retry Now Or Try Again.';
         setAwardError(msg); setToast({ type: 'error', text: msg });
       } else {
         const msg = 'Network Error. Please Try Again.';
@@ -563,7 +563,7 @@ export default function CompSystem() {
           idempotencyKey,
           label: `Redeem $${Number.isFinite(parsedAmount) ? parsedAmount.toFixed(2) : '0.00'} For ${selectedMember.first_name || ''} ${selectedMember.last_name || ''}`.trim(),
         });
-        const msg = 'Saved Offline. Tap Retry Now In The Banner When Wi-Fi Returns.';
+        const msg = 'Connection Failed. Saved Offline. Tap Retry Now Or Try Again.';
         setRedeemError(msg); setToast({ type: 'error', text: msg });
       } else {
         const msg = 'Network Error. Please Try Again.';
