@@ -13,6 +13,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { seatConflictResponse } from '../../../../src/lib/commander/dbErrors';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
+import { createSeatSlipReference } from '../../../../src/lib/commander/seatSlipReference';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 import { seatHasChanged, matchEntrySnapshot, rejectChangedEntry } from '../../../../src/lib/commander/tournamentTicket';
@@ -263,7 +264,15 @@ export default async function handler(req, res) {
             from_seat: fromSeat,
             to_table: to_table,
             to_seat: to_seat,
-            moved_at: nowIso
+            moved_at: nowIso,
+            seat_slip_reference: createSeatSlipReference({
+              venueId: tournament.venue_id,
+              tournamentId,
+              entryId: entry.id,
+              toTable: to_table,
+              toSeat: to_seat,
+              movedAt: nowIso,
+            }),
           }
         }
       });

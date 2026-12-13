@@ -9,6 +9,7 @@
  * popup, or an action taken on a table tablet, meant players were moved with no
  * seat-change card printed and no record that one was owed.
  */
+import { PRINT_CLAIM_TIMEOUT_MS } from '../../../src/lib/commander/printDeliveryReview';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, mayQueuePrintJob, PRINT_STATION_ROLES } from '../../../src/lib/commander/roleGuard';
@@ -147,7 +148,10 @@ async function listJobs(req, res, staff) {
     .order('created_at', { ascending: false })
     .limit(limit);
 
-  if (status) query = query.eq('status', status);
+  if (req.query.needs_review === '1') {
+    const cutoff = new Date(Date.now() - PRINT_CLAIM_TIMEOUT_MS).toISOString();
+    query = query.eq('status', 'printing').or(`error.not.is.null,claimed_at.lt.${cutoff},and(claimed_at.is.null,created_at.lt.${cutoff})`);
+  } else if (status) query = query.eq('status', status);
   if (req.query.tournament_id) query = query.eq('tournament_id', req.query.tournament_id);
   if (tableNumbers.length > 0) {
     query = includeUnrouted

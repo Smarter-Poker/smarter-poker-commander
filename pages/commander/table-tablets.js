@@ -2238,6 +2238,7 @@ const headers = { 'Content-Type': 'application/json' };
                     toTable: resolvedToTable,
                     toSeat: resolvedToSeat,
                     movedAt: moveOrder.moved_at || moveOrder.created_at || new Date().toISOString(),
+                    seat_slip_reference: moveOrder.seat_slip_reference,
                 } : null;
                 setToast({
                     type: 'success',

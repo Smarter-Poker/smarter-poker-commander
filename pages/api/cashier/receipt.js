@@ -12,6 +12,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { readCashierTenderDetails } from '../../../src/lib/commander/cashierReceiptDetails.server';
 
 let _supabase = null;
 function getSupabase() {
@@ -80,6 +81,9 @@ export default async function handler(req, res) {
       if (venue?.name) venueName = venue.name;
 
       const effectiveType = resolveTxType(tx);
+      const tender = effectiveType === 'membership'
+        ? (await readCashierTenderDetails(getSupabase(), tx.venue_id, [tx])).get(tx.id)
+        : undefined;
       const labelInfo = RECEIPT_LABELS[effectiveType] || { upper: 'TRANSACTION', title: 'Transaction' };
 
       return res.status(200).json({
@@ -96,6 +100,7 @@ export default async function handler(req, res) {
             seat_number: tx.seat_number,
             amount: parseFloat(tx.amount) || 0,
             payment_method: tx.payment_method || 'cash',
+            ...tender,
             notes: tx.notes || null,
             voided_at: tx.voided_at || null,
             void_reason: tx.void_reason || null,

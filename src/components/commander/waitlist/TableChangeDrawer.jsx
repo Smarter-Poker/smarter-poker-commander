@@ -1,3 +1,4 @@
+import { cleanDisplayNotes } from '../../../lib/commander/waitlistDisplayNotes';
 import { waitlistGameKey } from '../../../lib/commander/waitlistGameChoices';
 /**
  * TableChangeDrawer - Lazy-loaded Table Change / Seat Transfer Queue Panel
@@ -13,11 +14,7 @@ function parseTransferOrigin(notes) {
   const origin = tcMatch
     ? tcMatch[1].trim()
     : (legacyMatch ? `T${legacyMatch[1]} S${legacyMatch[2]}` : null);
-  const cleanNote = notes
-    .replace(/\[SOURCE:[^\]]+\]/gi, '')
-    .replace(/\[TC:[^\]]+\]/gi, '')
-    .replace(/Table\s+Change\s+From\s+Table\s+\d+\s+Seat\s+\d+/gi, '')
-    .trim();
+  const cleanNote = cleanDisplayNotes(notes.replace(/Table\s+Change\s+From\s+Table\s+\d+\s+Seat\s+\d+/gi, ''));
   return { origin, cleanNote };
 }
 
