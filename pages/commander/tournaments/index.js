@@ -25,7 +25,7 @@ import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import { SatinButton, SatinDialog } from '../../../src/components/commander/shared/Satin';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, apiFailed, readJson } from '../../../src/lib/commander/apiShape';
-import { ACTIVE_STATUSES, UPCOMING_STATUSES, tournamentGroups, filterSchedule } from '../../../src/lib/commander/tournamentManager';
+import { ACTIVE_STATUSES, UPCOMING_STATUSES, tournamentGroups, filterSchedule, zoneLabel } from '../../../src/lib/commander/tournamentManager';
 import { useBusinessDate } from '../../../src/hooks/useVenueTimeZone';
 import dynamic from 'next/dynamic';
 import { isTournamentDirector } from '../../../src/lib/commander/tournamentRoles';
@@ -39,35 +39,30 @@ const UnfinishedEventsBanner = dynamic(() => import('../../../src/components/com
 const CopyDayModal = dynamic(() => import('../../../src/components/commander/tournaments/CopyDayModal'), { ssr: false });
 
 const STATUS = {
-  scheduled: 'Scheduled', registration: 'Registration open', registering: 'Registration open',
-  running: 'Running', paused: 'Paused', break: 'On break', hand_for_hand: 'Hand for hand',
-  final_table: 'Final table', completed: 'Completed', cancelled: 'Cancelled',
+  scheduled: 'Scheduled', registration: 'Registration Open', registering: 'Registration Open',
+  running: 'Running', paused: 'Paused', break: 'On Break', hand_for_hand: 'Hand For Hand',
+  final_table: 'Final Table', completed: 'Completed', cancelled: 'Cancelled',
 };
 
 const VIEWS = {
-  today: 'Later today', active: 'Active', future: 'Future events', upcoming: 'All upcoming',
-  completed: 'Completed (last 30 days)', current_future: 'Current & future',
-  waiting: 'Awaiting start', cancelled: 'Cancelled', all: 'All tournaments',
+  today: 'Later Today', active: 'Active', future: 'Future Events', upcoming: 'All Upcoming',
+  completed: 'Completed (Last 30 Days)', current_future: 'Current & Future',
+  waiting: 'Awaiting Start', cancelled: 'Cancelled', all: 'All Tournaments',
 };
 
 const METRICS = [
-  ['active', 'Active', 'In progress'],
-  ['upcoming', 'Upcoming', 'Today and beyond'],
-  ['completed', 'Completed', 'Last 30 days'],
+  ['active', 'Active', 'In Progress'],
+  ['upcoming', 'Upcoming', 'Today And Beyond'],
+  ['completed', 'Completed', 'Last 30 Days'],
 ];
 const CATEGORIES = [
-  ['active', 'Active', 'In progress', 'commander-chip-counts'],
-  ['today', 'Upcoming', 'Later today', 'tournament-calendar'],
-  ['future', 'Future Events', 'Tomorrow onward', 'commander-tables'],
+  ['active', 'Active', 'In Progress', 'commander-chip-counts'],
+  ['today', 'Upcoming', 'Later Today', 'tournament-calendar'],
+  ['future', 'Future Events', 'Tomorrow Onward', 'commander-tables'],
 ];
 
 const scene = art => (process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '') + '/images/smarterdesign/headers/' + art + '-scene.webp';
 const ITEMS_PER_PAGE = 25;
-
-function zoneLabel(zone) {
-  return new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'shortGeneric' })
-    .formatToParts(new Date()).find(part => part.type === 'timeZoneName')?.value || zone;
-}
 
 function poolText(t) {
   const prize = t.prize_pool != null ? Number(t.prize_pool) : NaN;
@@ -91,10 +86,10 @@ function EventDetails({ t, start, date, venueTz, canDirect, onOpen, onReady, onS
   const { isBba, startingBB } = getStructureBadges(t);
   const format = t.tournament_type === 'pko' ? 'PKO' : t.tournament_type?.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
   const facts = [
-    ['Buy-in + fee', formatBuyinSummary(t) || 'Unavailable'],
+    ['Buy-In + Fee', formatBuyinSummary(t) || 'Unavailable'],
     ['Entries', String(t.current_entries ?? 0) + (t.max_entries > 0 ? ' / ' + t.max_entries : '')],
-    ['Prize pool', poolText(t)],
-    ['Starting stack', stackText(t.starting_chips)],
+    ['Prize Pool', poolText(t)],
+    ['Starting Stack', stackText(t.starting_chips)],
   ];
   if (t.bounty_amount > 0 && isBountyFormat(t.tournament_type)) facts.push(['Bounty', '$' + t.bounty_amount]);
   if (live) facts.push(['Clock', levelLabel(t)], ['Remaining', t.players_remaining ?? t.current_entries ?? 'Unavailable']);
@@ -103,15 +98,15 @@ function EventDetails({ t, start, date, venueTz, canDirect, onOpen, onReady, onS
     <>
       <div className={styles.hero}>
         <img src={scene('commander-td-control')} alt="" />
-        {onClose && <SatinButton className={styles.close} aria-label="Close details" onClick={onClose}><X size={18} /></SatinButton>}
+        {onClose && <SatinButton className={styles.close} aria-label="Close Details" onClick={onClose}><X size={18} /></SatinButton>}
         <time dateTime={t.scheduled_start || undefined}>{date && date + ' · '}{start}</time>
         <h3>{t.name}</h3>
         <p>{[flight(t), format, startingBB && startingBB + ' BB', isBba && 'BBA'].filter(Boolean).join('  ·  ')}</p>
       </div>
       <div className={styles.body}>
         <div className={styles.statusRow}>
-          <span className={styles.badge} data-live={live || status === 'Registration open'}>{status === 'Registration open' ? 'Reg. open' : status}</span>
-          <SatinButton size="sm" aria-label="More tournament actions" aria-expanded={more} onClick={() => setMore(!more)}>
+          <span className={styles.badge} data-live={live || status === 'Registration Open'}>{status === 'Registration Open' ? 'Reg. Open' : status}</span>
+          <SatinButton size="sm" aria-label="More Tournament Actions" aria-expanded={more} onClick={() => setMore(!more)}>
             <MoreHorizontal size={17} />
           </SatinButton>
         </div>
@@ -123,8 +118,8 @@ function EventDetails({ t, start, date, venueTz, canDirect, onOpen, onReady, onS
           <SatinButton disabled={saving} onClick={onSave}>Save As Venue Template</SatinButton>
         </div>}
         <dl>{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-        <SatinButton variant="primary" aria-label={'Open ' + t.name + ' In Director'} onClick={onOpen}>Open in Director</SatinButton>
-        {canDirect && (live || upcoming) && <SatinButton aria-label="Event Readiness" onClick={onReady}>Event readiness</SatinButton>}
+        <SatinButton variant="primary" aria-label={'Open ' + t.name + ' In Director'} onClick={onOpen}>Open In Director</SatinButton>
+        {canDirect && (live || upcoming) && <SatinButton aria-label="Event Readiness" onClick={onReady}>Event Readiness</SatinButton>}
       </div>
     </>
   );
@@ -340,7 +335,7 @@ export default function CommanderTournamentsPage() {
         rows.push(...data.tournaments.filter(t => t?.id));
         if (!data.next_cursor) break;
         if (typeof data.next_cursor !== 'string' || data.next_cursor <= (params.get('after') || '')) {
-          throw new Error('Invalid tournament cursor');
+          throw new Error('Invalid Tournament Cursor');
         }
         params.set('after', data.next_cursor);
       }
@@ -526,13 +521,13 @@ export default function CommanderTournamentsPage() {
       <SEOHead title="Commander - Tournaments" description="Club Commander Tournament Management" noindex={true} />
       <div className={styles.manager}>
         <PageHelp title="Tournaments"
-          summary="Choose Active, Upcoming for later today, or Future Events. Select a tournament to see details and open Director. Use Filters for formats, test data and history. The Upcoming total includes every future start." />
+          summary="Select A Tournament To See Details And Open Director. The Upcoming Total Includes All Future Starts. Use Filters For Formats, Test Data And History." />
         <div data-page-bar="" className={styles.actions}>
           <SatinButton onClick={() => fetchTournaments(true)} disabled={refreshing} aria-label="Refresh Tournaments">
             <RefreshCw size={17} style={{ animation: refreshing ? 'spin 1s linear infinite' : 'none' }} /> Refresh
           </SatinButton>
           <SatinButton onClick={() => router.push('/commander/tournament-settings')}><LayoutGrid size={17} /> From Template</SatinButton>
-          <SatinButton onClick={() => setCopyDayOpen(true)}><Copy size={16} /> Copy a Day</SatinButton>
+          <SatinButton onClick={() => setCopyDayOpen(true)}><Copy size={16} /> Copy A Day</SatinButton>
           <SatinButton variant="primary" onClick={() => setShowCreate(true)}><Plus size={19} /> Create</SatinButton>
           <SatinButton onClick={() => router.push('/commander/tournament-controls')}
             aria-label="Tournament Director, Open Director" className={styles.director}>
@@ -552,7 +547,7 @@ export default function CommanderTournamentsPage() {
           ))}
         </div>
 
-        <div className={styles.categories} role="group" aria-label="Tournament groups">
+        <div className={styles.categories} role="group" aria-label="Tournament Groups">
           {CATEGORIES.map(([key, label, hint, art]) => (
             <SatinButton className={styles.category} key={key} pressed={view === key} onClick={() => choose(key)}>
               <img src={scene(art)} alt="" draggable={false} />
@@ -564,8 +559,8 @@ export default function CommanderTournamentsPage() {
         <div className={styles.find}>
           <div className={styles.search}>
             <Search size={20} aria-hidden="true" />
-            <input data-bare-input="" type="search" value={searchQuery} placeholder="Search tournaments"
-              aria-label="Search tournaments by name, flight or format"
+            <input data-bare-input="" type="search" value={searchQuery} placeholder="Search Tournaments"
+              aria-label="Search Tournaments By Name, Flight Or Format"
               onChange={e => { setSearchQuery(e.target.value); setPage(1); setSelectedId(null); }} />
           </div>
           <SatinButton aria-expanded={filtersOpen} pressed={filtersOpen || activeFilters > 0} onClick={() => setFiltersOpen(!filtersOpen)}>
@@ -574,10 +569,10 @@ export default function CommanderTournamentsPage() {
         </div>
         {filtersOpen && (
           <div className={styles.filters}>
-            <select aria-label="Tournament group" value={view} onChange={e => choose(e.target.value)}>
+            <select aria-label="Tournament Group" value={view} onChange={e => choose(e.target.value)}>
               {Object.entries(VIEWS).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
             </select>
-            <select aria-label="Tournament format" value={formatFilter} onChange={e => { setFormatFilter(e.target.value); setPage(1); setSelectedId(null); }}>
+            <select aria-label="Tournament Format" value={formatFilter} onChange={e => { setFormatFilter(e.target.value); setPage(1); setSelectedId(null); }}>
               {FORMAT_FILTERS.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}
             </select>
             <TestDataFilter value={testData} onChange={value => { setTestData(value); setPage(1); setSelectedId(null); }} />
@@ -591,9 +586,9 @@ export default function CommanderTournamentsPage() {
             {view === 'today' && <span>{formatDate(now, venueTz)}</span>}
           </div>
           <label className={styles.zone}>
-            <select aria-label="Display time zone" value={localTime ? 'local' : 'venue'} onChange={e => setLocalTime(e.target.value === 'local')}>
-              <option value="venue">Venue time ({zoneLabel(venueTz || 'UTC')})</option>
-              <option value="local">Local time ({zoneLabel(Intl.DateTimeFormat().resolvedOptions().timeZone)})</option>
+            <select aria-label="Display Time Zone" value={localTime ? 'local' : 'venue'} onChange={e => setLocalTime(e.target.value === 'local')}>
+              <option value="venue">Venue Time ({zoneLabel(venueTz || 'UTC')})</option>
+              <option value="local">Local Time ({zoneLabel(Intl.DateTimeFormat().resolvedOptions().timeZone)})</option>
             </select>
             <ChevronDown size={17} aria-hidden="true" />
           </label>
@@ -602,7 +597,7 @@ export default function CommanderTournamentsPage() {
           <div className={styles.split}>
             <div className={styles.left}>
               <div className={styles.schedule}>
-                <div className={styles.columns}><span>Start</span><span>Tournament</span><span>Prize pool</span></div>
+                <div className={styles.columns}><span>Start</span><span>Tournament</span><span>Prize Pool</span></div>
                 {paginated.map(t => (
                   <SatinButton key={t.id} data-tournament-card="" className={styles.row}
                     pressed={selected.id === t.id} aria-haspopup={compact ? 'dialog' : undefined}
@@ -622,11 +617,11 @@ export default function CommanderTournamentsPage() {
                 onPageChange={n => { setPage(n); setSelectedId(null); setDetailsOpen(false); }} />
             </div>
             {compact ? (
-              <SatinDialog id="tournament-manager-details" open={detailsOpen && selectedId === selected.id} label="Tournament details"
+              <SatinDialog id="tournament-manager-details" open={detailsOpen && selectedId === selected.id} label="Tournament Details"
                 sheetClassName={styles.sheet} onDismiss={() => setDetailsOpen(false)}>
                 {details}
               </SatinDialog>
-            ) : <aside className={styles.inspector} aria-label="Tournament details">{details}</aside>}
+            ) : <aside className={styles.inspector} aria-label="Tournament Details">{details}</aside>}
           </div>
         ) : (
           <div className={styles.empty}>

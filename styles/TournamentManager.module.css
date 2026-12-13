@@ -93,8 +93,8 @@
   left: 21.5%;
   height: 2px;
   width: 57%;
-  background: linear-gradient(90deg, transparent, #008aff 35%, #d7faff 50%, #008aff 65%, transparent);
-  filter: drop-shadow(0 0 3px #008dff);
+  background: linear-gradient(90deg, transparent, var(--sd-blue) 35%, var(--sd-ice) 50%, var(--sd-blue) 65%, transparent);
+  filter: drop-shadow(0 0 3px var(--sd-blue));
 }
 @media (prefers-reduced-motion: no-preference) {
   .category:hover img { transform: scale(1.04); filter: brightness(1.1); }

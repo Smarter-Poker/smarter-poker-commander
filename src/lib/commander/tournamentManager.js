@@ -55,3 +55,8 @@ export function filterSchedule(rows, format, search) {
     && (!q || [t.name, t.flight_label, t.tournament_type].some(v => String(v || '').toLowerCase().includes(q)))
   );
 }
+
+export function zoneLabel(zone) {
+  return new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'shortGeneric' })
+    .formatToParts(new Date()).find(part => part.type === 'timeZoneName')?.value || zone;
+}

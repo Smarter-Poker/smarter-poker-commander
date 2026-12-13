@@ -240,7 +240,7 @@ for (const width of [390, 1440]) {
     await expect(metric).toBeVisible();
     const size = await metric.locator('.cmd-metric-value').evaluate(el => parseFloat(getComputedStyle(el).fontSize));
     const caption = metric.locator('.cmd-metric-label');
-    await expect(caption).toContainText('Today and beyond');
+    await expect(caption).toContainText('Today And Beyond');
     expect(size).toBeGreaterThan(await caption.evaluate(el => parseFloat(getComputedStyle(el).fontSize)));
     await expect(metric.locator('svg')).toHaveCount(0);
     const actionBar = page.locator('[data-page-bar]').filter({ has: page.getByRole('button', { name: 'Refresh Tournaments' }) });

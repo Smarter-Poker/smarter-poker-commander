@@ -92,7 +92,7 @@ test('director previews a recurring venue-time change and confirms it before the
   await expect(readiness).toBeVisible();
   await readiness.getByRole('button',{name:'Close'}).click();
   await row.click();
-  await page.getByRole('button', { name: 'More tournament actions' }).click();
+  await page.getByRole('button', { name: 'More Tournament Actions' }).click();
   await expect(page.getByText('6:00 PM EST venue · 5:00 PM CST local')).toBeVisible();
   await page.getByRole('button', { name: /^Edit Schedule$/i }).click();
   const dialog = page.getByRole('dialog', { name: /^Edit Schedule$/i });
@@ -114,7 +114,7 @@ test('Manager, Maintenance and Free Rolls save venue wall times across DST on a 
 
   await page.goto('/commander/tournaments');
   await page.locator('[data-tournament-card]').filter({ hasText: 'Schedule Qualification' }).click();
-  await page.getByRole('button', { name: 'More tournament actions' }).click();
+  await page.getByRole('button', { name: 'More Tournament Actions' }).click();
   await page.getByRole('button', { name: 'Clone Tournament', exact: true }).click();
   const managerClone = page.getByLabel('New Start Date And Time (America/New_York)', { exact: true });
   await expect(managerClone).toHaveValue('2026-03-14T19:00');
@@ -281,12 +281,12 @@ test('manager separates venue days, keeps all upcoming starts and shows the sele
   await expect(rows.first()).toContainText('Noon Turbo');
   await expect(page.getByLabel('Filter Test Data')).toHaveCount(0);
   await rows.last().click();
-  const details = page.getByLabel('Tournament details', { exact: true });
+  const details = page.getByLabel('Tournament Details', { exact: true });
   await expect(details.getByRole('heading', { name: 'Last Flight' })).toBeVisible();
   await expect(details.getByText('$2,400')).toBeVisible();
   await expect(details.getByText('$60 + $10')).toBeVisible();
-  if (await details.getAttribute('role') === 'dialog') await details.getByRole('button', { name: 'Close details' }).click();
-  const groups = page.getByRole('group', { name: 'Tournament groups' });
+  if (await details.getAttribute('role') === 'dialog') await details.getByRole('button', { name: 'Close Details' }).click();
+  const groups = page.getByRole('group', { name: 'Tournament Groups' });
   await groups.getByRole('button', { name: /Future Events/ }).click();
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText('Midnight Special');
