@@ -230,7 +230,12 @@ function readRawThemeCookie() {
     if (idx < 0) continue;
     const key = rawPart.slice(0, idx).trim();
     if (key === THEME_COOKIE_NAME) {
-      const val = decodeURIComponent(rawPart.slice(idx + 1).trim()).toLowerCase();
+      let val = '';
+      try {
+        val = decodeURIComponent(rawPart.slice(idx + 1).trim()).toLowerCase();
+      } catch {
+        continue;
+      }
       if (val === 'dark' || val === 'light' || val === 'auto' || val === THEME_COOKIE_RESET_VALUE) {
         found = val;
         if (val !== THEME_COOKIE_RESET_VALUE) return val;
