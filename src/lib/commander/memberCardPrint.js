@@ -26,9 +26,14 @@ import { escapeHtml, autoPrintReceipt } from './receiptTemplates';
 
 export const CARD_PRINT_PREFS_KEY = 'commander_card_print_prefs';
 
+export function normalizeCardTheme(theme) {
+  return String(theme || '').trim().toLowerCase() === 'dark' ? 'dark' : 'light';
+}
+
 const DEFAULT_PREFS = {
   format: '80mm',
   mode: 'auto',
+  theme: 'light',
 };
 
 export function getMemberCardPrintPrefs() {
@@ -41,7 +46,8 @@ export function getMemberCardPrintPrefs() {
     const parsed = JSON.parse(raw);
     const format = parsed?.format === 'cr80' ? 'cr80' : '80mm';
     const mode = parsed?.mode === 'print_station' || parsed?.mode === 'browser' ? parsed.mode : 'auto';
-    return { format, mode };
+    const theme = normalizeCardTheme(parsed?.theme);
+    return { format, mode, theme };
   } catch {
     return { ...DEFAULT_PREFS };
   }
@@ -55,6 +61,10 @@ export function setMemberCardPrintPrefs(patch = {}) {
       patch.mode === 'print_station' || patch.mode === 'browser' || patch.mode === 'auto'
         ? patch.mode
         : current.mode,
+    theme:
+      patch.theme === 'dark' || patch.theme === 'light'
+        ? patch.theme
+        : current.theme,
   };
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
@@ -107,16 +117,17 @@ function pickIdFontVw(id) {
 
 /**
  * Build inline `<svg>` QR markup directly (synchronous paint with zero Safari/WebKit
- * async `<img>` decode race) with a tight 1-module quiet zone for white sticker stock,
- * while preserving the safe `data:image/svg+xml` URI.
+ * async `<img>` decode race) with tight quiet zone (`1` on white sticker stock,
+ * `2` inside the white QR tile on dark black-background stickers) while preserving
+ * the safe `data:image/svg+xml` URI.
  */
-function buildInlineQrBlock(qrPayload) {
-  const dataUri = qrImageUrl(qrPayload, { quietZone: 1 });
+function buildInlineQrBlock(qrPayload, { quietZone = 1 } = {}) {
+  const dataUri = qrImageUrl(qrPayload, { quietZone });
   try {
     if (typeof qrSymbol === 'function') {
-      const sym = qrSymbol(qrPayload, { quietZone: 1 });
+      const sym = qrSymbol(qrPayload, { quietZone });
       if (sym && Number.isFinite(sym.width) && typeof sym.path === 'string' && sym.path) {
-        const qz = Number.isInteger(sym.quietZone) ? sym.quietZone : 1;
+        const qz = Number.isInteger(sym.quietZone) ? sym.quietZone : quietZone;
         const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-qz} ${-qz} ${sym.width} ${sym.width}" shape-rendering="crispEdges" role="img" aria-label="Member QR Code"><rect x="${-qz}" y="${-qz}" width="${sym.width}" height="${sym.width}" fill="#ffffff"/><path d="${sym.path}" fill="#000000"/></svg>`;
         return `<div class="qr" data-qr-uri="${escapeHtml(dataUri)}">${svg}</div>`;
       }
@@ -134,12 +145,17 @@ function buildInlineQrBlock(qrPayload) {
  *   - 100vw x 100vh landscape page locked to `62mm 48mm` (matches Brother
  *     QL-820NWB 62mm continuous DK-2205 tape width x 48mm auto-cut height with
  *     3.2mm/2mm hardware-safe margins so zero ink clips at 100% scale).
+ *   - Per-account `theme`:
+ *       'light' (default): White background, black letters/dividers, black QR.
+ *       'dark': Solid black background, crisp white letters/dividers, with a
+ *         crisp white QR tile (`quietZone: 2`, `print-color-adjust: exact`)
+ *         so optical/camera scanners read instantaneously.
  *   - Giant full-width member name across the top.
- *   - Middle row: bold stacked club name (left) | large centered QR with tight
- *     quietZone: 1 (center) | heavy bordered tier badge (right).
+ *   - Middle row: bold stacked club name (left) | large centered QR (center)
+ *     | heavy bordered tier badge (right).
  *   - Giant full-width monospace member ID across the bottom.
  *   - Zero filler lines (no "Valid At...", "Scan At...", "Member Since...",
- *     or "CLUB COMMANDER") and pure black-on-white thermal CSS.
+ *     or "CLUB COMMANDER").
  *
  * @param {object} member
  * @param {object|string} [optionsOrVenue]
@@ -155,6 +171,8 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
   if (!qrPayload) return null;
 
   const format = options.format === 'cr80' ? 'cr80' : '80mm';
+  const theme = normalizeCardTheme(options.theme || member.card_theme);
+  const isDark = theme === 'dark';
   const pageSize = format === 'cr80' ? '86mm 54mm' : '62mm 48mm';
   const venueName = options.venueName || member.venue_name || member.venue?.name || 'Club Commander';
   const rawName =
@@ -171,28 +189,33 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
   const safeTier = escapeHtml(tierLabel);
   const safeDisplayId = escapeHtml(displayId);
   const clubMarkup = clubLines.map((word) => `<div class="club-word">${escapeHtml(word)}</div>`).join('');
-  const qrBlock = buildInlineQrBlock(qrPayload);
+  const qrBlock = buildInlineQrBlock(qrPayload, { quietZone: isDark ? 2 : 1 });
 
   const nameSize = pickNameFontVw(rawName);
   const clubSize = pickClubFontVw(clubLines);
   const tierSize = pickTierFontVw(tierLabel);
   const idSize = pickIdFontVw(displayId);
 
+  const bg = isDark ? '#000' : '#fff';
+  const fg = isDark ? '#fff' : '#000';
+  const qrPaddingCss = isDark ? 'padding: 0.8mm; border-radius: 1.5mm;' : '';
+  const colorAdjustCss = isDark ? '-webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;' : '';
+
   return `<!DOCTYPE html><html><head><meta charset="utf-8" /><title>Member Card - ${safeName}</title>
 <style>
   @page { margin: 0; size: ${pageSize}; }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { width: 100%; height: 100%; margin: 0; padding: 0; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; overflow: hidden; }
-  .card { width: 100vw; height: 100vh; padding: 3.2mm 2mm; display: flex; flex-direction: column; justify-content: space-between; text-align: center; background: #fff; color: #000; overflow: hidden; }
-  .top-name { font-size: ${nameSize}; font-weight: 900; text-transform: uppercase; line-height: 0.96; letter-spacing: 0.2px; border-bottom: 2px solid #000; padding-bottom: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  * { box-sizing: border-box; margin: 0; padding: 0; ${colorAdjustCss} }
+  html, body { width: 100%; height: 100%; margin: 0; padding: 0; background: ${bg}; color: ${fg}; font-family: Arial, Helvetica, sans-serif; overflow: hidden; }
+  .card { width: 100vw; height: 100vh; padding: 3.2mm 2mm; display: flex; flex-direction: column; justify-content: space-between; text-align: center; background: ${bg}; color: ${fg}; overflow: hidden; }
+  .top-name { font-size: ${nameSize}; font-weight: 900; text-transform: uppercase; line-height: 0.96; letter-spacing: 0.2px; color: ${fg}; border-bottom: 2px solid ${fg}; padding-bottom: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mid-row { flex: 1; min-height: 0; width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center; gap: 1.2mm; padding: 0.8mm 0; }
   .flank-left { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
-  .club-word { font-size: ${clubSize}; font-weight: 900; text-transform: uppercase; line-height: 0.98; letter-spacing: -0.2px; }
-  .qr { width: 52vh; height: 52vh; max-width: 46vw; max-height: 100%; background: #fff; display: flex; align-items: center; justify-content: center; }
+  .club-word { font-size: ${clubSize}; font-weight: 900; text-transform: uppercase; line-height: 0.98; letter-spacing: -0.2px; color: ${fg}; }
+  .qr { width: 52vh; height: 52vh; max-width: 46vw; max-height: 100%; background: #fff; ${qrPaddingCss} display: flex; align-items: center; justify-content: center; }
   .qr svg, .qr img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
   .flank-right { width: 100%; display: flex; align-items: center; justify-content: center; }
-  .tier { display: inline-block; width: 100%; font-size: ${tierSize}; font-weight: 900; text-transform: uppercase; letter-spacing: 0.2px; line-height: 1; padding: 1.5mm 0.8mm; border: 2px solid #000; border-radius: 2.5px; background: #fff; color: #000; text-align: center; }
-  .member-number { font-family: 'Courier New', Courier, monospace; font-size: ${idSize}; font-weight: 900; line-height: 1; letter-spacing: 0.4px; border-top: 2px solid #000; padding-top: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tier { display: inline-block; width: 100%; font-size: ${tierSize}; font-weight: 900; text-transform: uppercase; letter-spacing: 0.2px; line-height: 1; padding: 1.5mm 0.8mm; border: 2px solid ${fg}; border-radius: 2.5px; background: ${bg}; color: ${fg}; text-align: center; }
+  .member-number { font-family: 'Courier New', Courier, monospace; font-size: ${idSize}; font-weight: 900; line-height: 1; letter-spacing: 0.4px; color: ${fg}; border-top: 2px solid ${fg}; padding-top: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style></head><body>
 <div class="card">
   <div class="top-name">${safeName}</div>
@@ -259,6 +282,7 @@ export async function autoPrintMemberCard(member, options = {}) {
   const saved = getMemberCardPrintPrefs();
   const format = options.format || saved.format || '80mm';
   const mode = options.mode || saved.mode || 'auto';
+  const theme = normalizeCardTheme(options.theme || member?.card_theme || saved.theme);
   const venueName = options.venueName || member.venue_name || member.venue?.name || 'Club Commander';
 
   if (mode === 'print_station' && typeof options.queueFn === 'function') {
@@ -276,15 +300,16 @@ export async function autoPrintMemberCard(member, options = {}) {
       member_number: member.member_number || '',
       membership_tier: member.membership_tier || 'standard',
       qr_code: member.qr_code || qrPayload,
+      card_theme: theme,
       created_at: member.created_at || null,
       timestamp: new Date().toISOString(),
     });
     if (queued) {
-      return { printed: true, method: 'print_station', format };
+      return { printed: true, method: 'print_station', format, theme };
     }
   }
 
-  const html = buildMemberCardPrintHtml(member, { venueName, format });
+  const html = buildMemberCardPrintHtml(member, { venueName, format, theme });
   if (!html) {
     return { printed: false, method: 'none', error: 'Could Not Build Member Card Printout.' };
   }
@@ -294,8 +319,9 @@ export async function autoPrintMemberCard(member, options = {}) {
       html,
       thermalReceipts: null,
       title: 'Member Club Card',
+      preferLabelPrinter: true,
     });
-    return { ...res, format };
+    return { ...res, format, theme };
   }
 
   const thermalPayload = buildMemberCardThermalPayload(member, { venueName });
@@ -304,8 +330,9 @@ export async function autoPrintMemberCard(member, options = {}) {
     thermalReceipts: thermalPayload ? [thermalPayload] : null,
     title: 'Member Club Card',
     forceDirect: options.forceDirect === true,
+    preferLabelPrinter: true,
   });
-  return { ...res, format };
+  return { ...res, format, theme };
 }
 
 /**
@@ -421,15 +448,17 @@ export async function autoPrintEnrollmentDocs({
   member,
   venueName,
   queueFn,
+  theme: explicitTheme,
 }) {
   const saved = getMemberCardPrintPrefs();
   const format = saved.format || '80mm';
   const mode = saved.mode || 'auto';
+  const theme = normalizeCardTheme(explicitTheme || member?.card_theme || saved.theme);
   const resolvedVenue = venueName || member?.venue_name || member?.venue?.name || 'Club Commander';
   const qrPayload = getMemberCardQrPayload(member);
 
   const qrCardHtml = qrPayload
-    ? buildMemberCardPrintHtml(member, { venueName: resolvedVenue, format })
+    ? buildMemberCardPrintHtml(member, { venueName: resolvedVenue, format, theme })
     : null;
   const qrCardThermal = qrPayload
     ? buildMemberCardThermalPayload(member, { venueName: resolvedVenue })
@@ -459,6 +488,7 @@ export async function autoPrintEnrollmentDocs({
         member_number: member?.member_number || '',
         membership_tier: member?.membership_tier || 'monthly',
         qr_code: member?.qr_code || qrPayload,
+        card_theme: theme,
         created_at: member?.created_at || null,
         timestamp: new Date().toISOString(),
       });

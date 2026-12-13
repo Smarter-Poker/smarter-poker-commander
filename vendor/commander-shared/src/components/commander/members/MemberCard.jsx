@@ -88,19 +88,30 @@ function pickIdFontVw(id) {
     return '5.5vw';
 }
 
+function normalizeCardTheme(theme) {
+    return String(theme || '').trim().toLowerCase() === 'dark' ? 'dark' : 'light';
+}
+
 /**
  * Build the redesigned full-bleed landscape centered-QR member sticker HTML.
  *
  * Uses 100% of the printed sticker width & height (`100vw x 100vh`) locked to
  * `62mm 48mm` (matching Brother QL-820NWB 62mm continuous DK-2205 tape width
  * with 48mm auto-cut height and 3.2mm/2mm hardware-safe margins so zero ink
- * clips on thermal heads), zero filler footer text, pure black-on-white CSS,
- * giant full-width member name & ID, bold flanking club name & tier badge,
- * and a large centered QR code in the middle.
+ * clips on thermal heads), zero filler footer text, giant full-width member
+ * name & ID, bold flanking club name & tier badge, and a large centered QR
+ * code in the middle.
+ *
+ * Supports per-account `theme`:
+ *  - `'light'` (default): White background, black letters/dividers, black QR.
+ *  - `'dark'`: Solid black background, crisp white letters/dividers, with a
+ *    crisp white QR tile so optical & camera scanners read instantaneously.
  */
 export function buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, options = {}) {
     if (!member) return '';
     const format = options.format === 'cr80' ? 'cr80' : '80mm';
+    const theme = normalizeCardTheme(options.theme);
+    const isDark = theme === 'dark';
     const pageSize = format === 'cr80' ? '86mm 54mm' : '62mm 48mm';
     const rawVenue = String(venueName || 'Club Commander').trim();
     const clubLines = splitClubLines(rawVenue);
@@ -119,6 +130,11 @@ export function buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, o
     const tierSize = pickTierFontVw(rawTier);
     const idSize = pickIdFontVw(rawMemberNumber);
 
+    const bg = isDark ? '#000' : '#fff';
+    const fg = isDark ? '#fff' : '#000';
+    const qrPaddingCss = isDark ? 'padding: 0.8mm; border-radius: 1.5mm;' : '';
+    const colorAdjustCss = isDark ? '-webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;' : '';
+
     return `<!DOCTYPE html>
 <html>
   <head>
@@ -126,18 +142,18 @@ export function buildPrintableMemberCardHtml(member, venueName, resolvedQrUrl, o
     <title>Member Card - ${safeFullName}</title>
     <style>
       @page { size: ${pageSize}; margin: 0; }
-      * { box-sizing: border-box; margin: 0; padding: 0; }
-      html, body { width: 100%; height: 100%; margin: 0; padding: 0; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; overflow: hidden; }
-      .card { width: 100vw; height: 100vh; padding: 3.2mm 2mm; display: flex; flex-direction: column; justify-content: space-between; text-align: center; background: #fff; color: #000; overflow: hidden; }
-      .top-name { font-size: ${nameSize}; font-weight: 900; text-transform: uppercase; line-height: 0.96; letter-spacing: 0.2px; border-bottom: 2px solid #000; padding-bottom: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      * { box-sizing: border-box; margin: 0; padding: 0; ${colorAdjustCss} }
+      html, body { width: 100%; height: 100%; margin: 0; padding: 0; background: ${bg}; color: ${fg}; font-family: Arial, Helvetica, sans-serif; overflow: hidden; }
+      .card { width: 100vw; height: 100vh; padding: 3.2mm 2mm; display: flex; flex-direction: column; justify-content: space-between; text-align: center; background: ${bg}; color: ${fg}; overflow: hidden; }
+      .top-name { font-size: ${nameSize}; font-weight: 900; text-transform: uppercase; line-height: 0.96; letter-spacing: 0.2px; color: ${fg}; border-bottom: 2px solid ${fg}; padding-bottom: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .mid-row { flex: 1; min-height: 0; width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center; gap: 1.2mm; padding: 0.8mm 0; }
       .flank-left { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
-      .club-word { font-size: ${clubSize}; font-weight: 900; text-transform: uppercase; line-height: 0.98; letter-spacing: -0.2px; }
-      .qr { width: 52vh; height: 52vh; max-width: 46vw; max-height: 100%; background: #fff; display: flex; align-items: center; justify-content: center; }
+      .club-word { font-size: ${clubSize}; font-weight: 900; text-transform: uppercase; line-height: 0.98; letter-spacing: -0.2px; color: ${fg}; }
+      .qr { width: 52vh; height: 52vh; max-width: 46vw; max-height: 100%; background: #fff; ${qrPaddingCss} display: flex; align-items: center; justify-content: center; }
       .qr img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
       .flank-right { width: 100%; display: flex; align-items: center; justify-content: center; }
-      .tier { display: inline-block; width: 100%; font-size: ${tierSize}; font-weight: 900; text-transform: uppercase; letter-spacing: 0.2px; line-height: 1; padding: 1.5mm 0.8mm; border: 2px solid #000; border-radius: 2.5px; background: #fff; color: #000; text-align: center; }
-      .member-number { font-family: 'Courier New', Courier, monospace; font-size: ${idSize}; font-weight: 900; line-height: 1; letter-spacing: 0.4px; border-top: 2px solid #000; padding-top: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .tier { display: inline-block; width: 100%; font-size: ${tierSize}; font-weight: 900; text-transform: uppercase; letter-spacing: 0.2px; line-height: 1; padding: 1.5mm 0.8mm; border: 2px solid ${fg}; border-radius: 2.5px; background: ${bg}; color: ${fg}; text-align: center; }
+      .member-number { font-family: 'Courier New', Courier, monospace; font-size: ${idSize}; font-weight: 900; line-height: 1; letter-spacing: 0.4px; color: ${fg}; border-top: 2px solid ${fg}; padding-top: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     </style>
   </head>
   <body>
@@ -161,28 +177,30 @@ export default function MemberCard({
     onPrint,
     buttonLabel = 'Reprint Card',
     printFormat = '80mm',
+    cardTheme = 'light',
 }) {
     const cardRef = useRef(null);
     const colors = TIER_COLORS[String(member?.membership_tier || '').toLowerCase()] || TIER_COLORS.standard;
     const token = getMemberCardQrPayload(member);
+    const resolvedTheme = normalizeCardTheme(cardTheme);
     const resolvedQrUrl = useMemo(() => {
         if (!token) return String(qrCodeUrl || '').trim();
         try { return qrImageUrl(token); } catch { return ''; }
     }, [token, qrCodeUrl]);
     const printQrUrl = useMemo(() => {
         if (!token) return String(qrCodeUrl || '').trim();
-        try { return qrImageUrl(token, { quietZone: 1 }); } catch { return resolvedQrUrl; }
-    }, [token, qrCodeUrl, resolvedQrUrl]);
+        try { return qrImageUrl(token, { quietZone: resolvedTheme === 'dark' ? 2 : 1 }); } catch { return resolvedQrUrl; }
+    }, [token, qrCodeUrl, resolvedQrUrl, resolvedTheme]);
     const memberSinceText = formatMemberSince(member?.created_at);
 
     const handlePrint = async () => {
         if (onPrint) {
-            onPrint(printQrUrl || resolvedQrUrl, { member, venueName, token, format: printFormat });
+            onPrint(printQrUrl || resolvedQrUrl, { member, venueName, token, format: printFormat, theme: resolvedTheme });
             return;
         }
         if (!member || typeof window === 'undefined' || typeof document === 'undefined') return;
 
-        const html = buildPrintableMemberCardHtml(member, venueName, printQrUrl || resolvedQrUrl, { format: printFormat });
+        const html = buildPrintableMemberCardHtml(member, venueName, printQrUrl || resolvedQrUrl, { format: printFormat, theme: resolvedTheme });
         if (!html) return;
 
         // Zero-popup hidden iframe print (eliminates tiny 400x300 popup windows and popup-blocker errors)

@@ -322,9 +322,26 @@ describe('1. Member Card Thermal Printer QR Rendering & Print Templates', () => 
     expect(htmlCr80).toContain('width: 100vw; height: 100vh');
     expect(htmlCr80).toContain('width: 52vh; height: 52vh');
     expect(htmlCr80).toContain('data:image/svg+xml');
+
+    const htmlDark = buildMemberCardPrintHtml(
+      {
+        first_name: 'Dan',
+        last_name: 'Bekavac',
+        member_number: 'STAFF-MM7LKZLF',
+        qr_code: 'CMD-101-a1b2c3d4',
+        membership_tier: 'yearly',
+      },
+      { venueName: 'Club JAQK', format: '80mm', theme: 'dark' }
+    );
+    expect(htmlDark).toContain('size: 62mm 48mm');
+    expect(htmlDark).toContain('background: #000; color: #fff');
+    expect(htmlDark).toContain('print-color-adjust: exact !important');
+    expect(htmlDark).toContain('background: #fff; padding: 0.8mm; border-radius: 1.5mm');
+    expect(htmlDark).toContain('viewBox="-2 -2 ');
+    expect(htmlDark).not.toContain('Valid At Club JAQK Only');
   });
 
-  it('persists "Set Once" card print preferences and supports zero-dialog print_station mode', async () => {
+  it('persists "Set Once" card print preferences (including light/dark sticker theme) and supports zero-dialog print_station mode', async () => {
     const store = new Map();
     const origWindow = globalThis.window;
     globalThis.window = {
@@ -334,10 +351,10 @@ describe('1. Member Card Thermal Printer QR Rendering & Print Templates', () => 
       },
     };
     try {
-      expect(getMemberCardPrintPrefs()).toEqual({ format: '80mm', mode: 'auto' });
-      const saved = setMemberCardPrintPrefs({ format: 'cr80', mode: 'print_station' });
-      expect(saved).toEqual({ format: 'cr80', mode: 'print_station' });
-      expect(JSON.parse(store.get(CARD_PRINT_PREFS_KEY))).toEqual({ format: 'cr80', mode: 'print_station' });
+      expect(getMemberCardPrintPrefs()).toEqual({ format: '80mm', mode: 'auto', theme: 'light' });
+      const saved = setMemberCardPrintPrefs({ format: 'cr80', mode: 'print_station', theme: 'dark' });
+      expect(saved).toEqual({ format: 'cr80', mode: 'print_station', theme: 'dark' });
+      expect(JSON.parse(store.get(CARD_PRINT_PREFS_KEY))).toEqual({ format: 'cr80', mode: 'print_station', theme: 'dark' });
 
       const queuedReceipts = [];
       const result = await autoPrintMemberCard(
@@ -356,10 +373,11 @@ describe('1. Member Card Thermal Printer QR Rendering & Print Templates', () => 
           },
         }
       );
-      expect(result).toEqual({ printed: true, method: 'print_station', format: 'cr80' });
+      expect(result).toEqual({ printed: true, method: 'print_station', format: 'cr80', theme: 'dark' });
       expect(queuedReceipts).toHaveLength(1);
       expect(queuedReceipts[0].receipt_kind).toBe('member_card');
       expect(queuedReceipts[0].qr_code).toBe('CMD-101-a1b2c3d4');
+      expect(queuedReceipts[0].card_theme).toBe('dark');
     } finally {
       globalThis.window = origWindow;
     }

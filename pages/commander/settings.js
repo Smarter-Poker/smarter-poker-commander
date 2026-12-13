@@ -86,7 +86,7 @@ export const SETTINGS_TABS = [
   { id: 'alerts', label: 'Notifications', title: 'Notifications', sub: 'Seat-Call Texts, App Alerts, Owner Email Reports And Message Wording',
     keys: ['owner_report_emails_text', 'scheduled_reports', 'sms_cooldown_minutes', 'sms_seat_call_template', 'sms_timeout_template'], profile: [] },
   { id: 'floor', label: 'Waitlist & Floor', title: 'Waitlist & Floor', sub: 'Waitlist Rules, Public Screens, Kiosk Lock, Floor Call Categories And Needs Attention Alerts',
-    keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'theme_config', 'kiosk_exit_pin', 'floor_call_types', 'floor_role_permissions', 'seat_hold_alert_minutes', 'meal_break_alert_minutes', 'runner_sla_alert_minutes'], profile: [] },
+    keys: ['call_timeout_minutes', 'max_waitlist_size', 'default_wait_time_per_player', 'auto_refresh_interval', 'theme_config', 'member_card_theme', 'kiosk_exit_pin', 'floor_call_types', 'floor_role_permissions', 'seat_hold_alert_minutes', 'meal_break_alert_minutes', 'runner_sla_alert_minutes'], profile: [] },
   { id: 'billing', label: 'Time Billing', title: 'Time Billing & Comps', sub: 'Hourly Rates, Comp Earn Rate, Per-Game Overrides And Bulk Time Packages',
     keys: ['venue_type', 'time_billing_rate', 'auto_comp_rate', 'game_rate_overrides', 'bulk_time_packages'], profile: [] },
   { id: 'security', label: 'Security & Approvals', title: 'Security & Approvals', sub: 'Your Two-Factor Sign In, PIN Gate For Sensitive Pages And Dollar Limits That Need A Second Sign-Off',
@@ -286,6 +286,7 @@ const DEFAULT_SETTINGS = {
   urgent_call_owner_delegation: true,
   floor_role_permissions: DEFAULT_FLOOR_ROLE_PERMISSIONS,
   theme_config: DEFAULT_THEME_CONFIG,
+  member_card_theme: 'light',
 };
 
 /**
@@ -510,8 +511,12 @@ export default function CommanderSettingsPage() {
             },
           }
         : DEFAULT_THEME_CONFIG,
+      member_card_theme: d.member_card_theme === 'dark' ? 'dark' : 'light',
     };
     cacheVenueThemeAsync(nextSettings.theme_config);
+    import('../../src/lib/commander/memberCardPrint')
+      .then((mod) => mod.setMemberCardPrintPrefs({ theme: nextSettings.member_card_theme }))
+      .catch(() => {});
 
     const vp = isPlainObject(d.venue_profile) ? d.venue_profile : {};
     const rawHours = vp.hours ?? vp.hours_weekday ?? vp.hours_of_operation ?? '';
@@ -759,6 +764,7 @@ export default function CommanderSettingsPage() {
         game_rate_overrides: settings.game_rate_overrides,
         dual_approval_thresholds: hydrateDualApprovalThresholds(settings.dual_approval_thresholds),
         theme_config: settings.theme_config || DEFAULT_THEME_CONFIG,
+        member_card_theme: settings.member_card_theme === 'dark' ? 'dark' : 'light',
         venue_profile: venueProfile,
       };
       if (staff?.role === 'owner') {
@@ -783,6 +789,9 @@ export default function CommanderSettingsPage() {
       busEmit.celebration('confetti');
       safeWriteSecurityGate(settings.security_gate_enabled);
       cacheVenueThemeAsync(settings.theme_config);
+      import('../../src/lib/commander/memberCardPrint')
+        .then((mod) => mod.setMemberCardPrintPrefs({ theme: settings.member_card_theme === 'dark' ? 'dark' : 'light' }))
+        .catch(() => {});
       // The PIN is write-only: once stored, the field empties and the page
       // says a PIN is set, the same as after a reload.
       const savedSettings = settings.kiosk_exit_pin ? { ...settings, kiosk_exit_pin: '' } : settings;
@@ -1786,6 +1795,40 @@ export default function CommanderSettingsPage() {
                   onChangeThemeConfig={(nextCfg) => handleChange('theme_config', nextCfg)}
                   disabled={controlsDisabled}
                 />
+                <div className="pt-4 border-t border-[#445E77]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="font-medium text-white">Member Card Sticker Style (62x48mm)</div>
+                    <p className="text-sm text-[#BDD0E2]">
+                      Choose White Background With Black Letters Or Solid Black Background With White Letters For All Printed Member Stickers
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={controlsDisabled}
+                      onClick={() => handleChange('member_card_theme', 'light')}
+                      className={`px-3.5 py-2 rounded-lg text-xs font-bold border transition-colors ${
+                        settings.member_card_theme !== 'dark'
+                          ? 'bg-[#0C55C0] text-white border-[#3B82F6]'
+                          : 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]'
+                      }`}
+                    >
+                      White Background
+                    </button>
+                    <button
+                      type="button"
+                      disabled={controlsDisabled}
+                      onClick={() => handleChange('member_card_theme', 'dark')}
+                      className={`px-3.5 py-2 rounded-lg text-xs font-bold border transition-colors ${
+                        settings.member_card_theme === 'dark'
+                          ? 'bg-[#0C55C0] text-white border-[#3B82F6]'
+                          : 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]'
+                      }`}
+                    >
+                      Black Background
+                    </button>
+                  </div>
+                </div>
               </div>
             </section>
 
