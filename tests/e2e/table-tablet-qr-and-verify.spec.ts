@@ -803,3 +803,46 @@ test.describe('Table Tablets QR Scan-In & Tournament Dealer Verification', () =>
     await expect(page.getByRole('button', { name: /Dana Cage/i }).first().getByText(/Pending Verify/i)).toHaveCount(0);
   });
 });
+
+test('a scanned seat slip checks its current assignment without disclosing a player identity', async ({ page, context }) => {
+  const reference = `s1.fixture.${'a'.repeat(43)}`;
+  const requests: { reference: unknown; allowed: boolean }[] = [];
+  let access = false;
+  let moved = false;
+  const origin = new URL(test.info().project.use.baseURL || 'http://127.0.0.1:3001').origin;
+  await context.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort('blockedbyclient');
+    if (url.pathname.endsWith('/tournaments/verify-seat-slip')) {
+      requests.push({ reference: route.request().postDataJSON(), allowed: access });
+      if (!access) return route.fulfill({ status: 401, json: { success: false } });
+      return route.fulfill({
+        json: {
+          success: true,
+          data: {
+            status: moved ? 'superseded' : 'current',
+            printed: { table: 12, seat: 3 },
+            current: moved ? { table: 5, seat: 8 } : { table: 12, seat: 3 },
+          },
+        },
+      });
+    }
+    if (url.pathname.startsWith('/api/')) return route.fulfill({ json: { success: true, data: {} } });
+    return route.continue();
+  });
+
+  await page.goto(`/commander/verify-receipt#seat-slip=${reference}`);
+  await expect(page.getByRole('link', { name: 'Sign In In A New Tab' })).toBeVisible();
+  access = true;
+  await page.getByRole('button', { name: 'Check Again' }).click();
+  await expect(page.getByText('Current Seat Assignment', { exact: true })).toBeVisible();
+  await expect(page.getByText('Current Table 12, Seat 3')).toBeVisible();
+
+  moved = true;
+  await page.getByRole('button', { name: 'Check Again' }).click();
+  await expect(page.getByText('This Slip Has Been Superseded')).toBeVisible();
+  await expect(page.getByText('Current Table 5, Seat 8')).toBeVisible();
+  expect(requests.every((request) => JSON.stringify(request.reference) === JSON.stringify({ reference }))).toBe(true);
+  expect(requests.filter((request) => !request.allowed).length).toBeGreaterThanOrEqual(1);
+  expect(requests.filter((request) => request.allowed)).toHaveLength(2);
+});

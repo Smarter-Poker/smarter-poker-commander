@@ -374,7 +374,11 @@ export default function TabletStatusStrip({
         import('../../../lib/commander/escposPrinter'),
         import('../../../lib/commander/receiptTemplates'),
       ]);
-      const bytes = printerMod.buildEscPosReceipt(receiptConfig);
+      const verifyUrl = templateMod.resolveSeatSlipVerificationUrl(order.seat_slip_reference);
+      const bytes = printerMod.buildEscPosReceipt({
+        ...receiptConfig,
+        ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: 'Staff: Scan To Check Current Seat' } : {}),
+      });
       if (!printerMod.isThermalPrinterConnected()) {
         await printerMod.tryReconnectThermalPrinter?.();
       }
@@ -392,6 +396,7 @@ export default function TabletStatusStrip({
           from_seat: order.from_seat,
           to_table: order.to_table,
           to_seat: order.to_seat,
+          seat_slip_reference: order.seat_slip_reference,
         }]);
         onNotify?.({ type: 'success', text: 'Move Slip Sent To Printer' });
       } else if (typeof window !== 'undefined' && typeof window.print === 'function') {

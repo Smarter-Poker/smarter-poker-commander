@@ -3421,6 +3421,9 @@ async function writeBytesToConnectedPrinter(bytes, options = {}) {
     for (let offset = 0; offset < usbPayload.length; offset += USB_CHUNK_SIZE) {
       const chunk = usbPayload.subarray(offset, Math.min(offset + USB_CHUNK_SIZE, usbPayload.length));
       const res = await device.transferOut(endpointNumber, chunk);
+      if (Number.isInteger(res?.bytesWritten) && res.bytesWritten !== chunk.length) {
+        throw new Error('USB Receipt Transfer Was Incomplete.');
+      }
       if (res && res.status && res.status !== 'ok') {
         throw new Error(`USB Transfer Failed (${res.status}).`);
       }

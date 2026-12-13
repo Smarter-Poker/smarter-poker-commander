@@ -41,6 +41,7 @@ import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } f
 import { addDaysToKey, formatDateKey, isDateKey, zonedParts } from '../../../src/lib/commander/businessDate';
 import useVenueTimeZone from '../../../src/hooks/useVenueTimeZone';
 import { cashTxPaymentMethodLabel } from '../../../src/lib/commander/paymentMethods';
+import { cashierReceiptReference, cashierTenderFields } from '../../../src/lib/commander/cashierReceiptDetails';
 import { buildCageZReport } from '../../../src/lib/commander/cageReport';
 import { displayTxNotes } from '../../../src/components/commander/cashier/cashierUtils';
 import {
@@ -352,15 +353,18 @@ export default function DailySummaryReport() {
       },
       {
         title: 'Cashier Transactions',
-        headers: ['Time', 'Player', 'Type', 'Payment Method', 'Amount', 'Status', 'Notes / Void Reason'],
+        headers: ['Time', 'Receipt #', 'Player', 'Type', 'Payment Method', 'Amount', 'Amount Tendered', 'Change Due', 'Status', 'Notes / Void Reason'],
         rows: cashier.transactions.map((tx) => {
           const voided = isVoidCashTransaction(tx);
           return [
             fmtTxTime(tx.created_at, venueTimeZone),
+            cashierReceiptReference(tx),
             tx.player_name || 'Walk-In',
             tx.type || 'buy_in',
             cashTxPaymentMethodLabel(tx.payment_method || 'cash'),
             fmtMoney(tx.amount),
+            Number.isFinite(tx.amount_collected) ? fmtMoney(tx.amount_collected) : '',
+            Number.isFinite(tx.change_due) ? fmtMoney(tx.change_due) : '',
             voided ? 'Voided' : 'Active',
             tx.void_reason || displayTxNotes(tx.notes) || '',
           ];
@@ -375,6 +379,7 @@ export default function DailySummaryReport() {
     const formattedDate = formatDateKey(date, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
     openPrintReport({
       title: `Shift Z-Report - ${formattedDate}`,
+      orientation: 'landscape',
       subtitle: `Shift Window: ${shiftLabel}`,
       venueName,
       summaryPairs: [
@@ -419,17 +424,19 @@ export default function DailySummaryReport() {
         },
         {
           title: `Transactions (${cashier.transactions.length} Total)`,
-          headers: ['Time', 'Player', 'Type', 'Method', 'Amount', 'Notes'],
+          headers: ['Time', 'Receipt #', 'Player', 'Type', 'Method', 'Amount', 'Tender Details', 'Notes'],
           rows: cashier.transactions.map((tx) => {
             const voided = isVoidCashTransaction(tx);
             return {
               className: voided ? 'void' : '',
               cells: [
                 fmtTxTime(tx.created_at, venueTimeZone),
+                cashierReceiptReference(tx),
                 tx.player_name || 'Walk-In',
                 tx.type || 'buy_in',
                 cashTxPaymentMethodLabel(tx.payment_method || 'cash'),
                 `${voided || tx.type === 'cash_out' ? '-' : ''}${fmtMoney(tx.amount)}`,
+                cashierTenderFields(tx).map(({ label, amount }) => `${label}: ${fmtMoney(amount)}`).join(' / '),
                 tx.void_reason ? `Void: ${tx.void_reason}` : displayTxNotes(tx.notes),
               ],
             };
@@ -738,6 +745,12 @@ export default function DailySummaryReport() {
                             {tx.created_at ? ` - ${fmtTxTime(tx.created_at, venueTimeZone)}` : ''}
                             {tx.void_reason ? ` - Void Reason: ${tx.void_reason}` : (displayTxNotes(tx.notes) ? ` - ${displayTxNotes(tx.notes)}` : '')}
                           </p>
+                          {cashierReceiptReference(tx) && (
+                            <p className="text-xs text-[#93A9C0] mt-0.5 break-all">Receipt # {cashierReceiptReference(tx)}</p>
+                          )}
+                          {cashierTenderFields(tx).map(({ label, amount }) => (
+                            <p className="text-xs text-[#93A9C0] mt-0.5" key={label}>{label}: {fmtMoney(amount)}</p>
+                          ))}
                         </div>
                         <span className={`text-sm font-bold shrink-0 ${voided ? 'text-[#EF4444] line-through' : isOut ? 'text-[#F2F7FF]' : 'text-[#F2F7FF]'}`}>
                           {voided || isOut ? '-' : ''}{fmtMoney(tx.amount)}
