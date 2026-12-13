@@ -1415,7 +1415,6 @@ export default function TabletDisplay() {
                     </SatinButton>
                     <SatinButton variant="secondary"
                         type="button"
-                        disabled={preview}
                         onClick={() => { setServiceType('food'); setServiceSeat(''); setServiceOpen(true); }}
                         style={{ padding: '8px 14px', borderRadius: 10, border: '1px solid #445E77', color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
                     >
