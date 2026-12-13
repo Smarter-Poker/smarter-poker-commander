@@ -1,9 +1,11 @@
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import ContinuousClockTicker from './ContinuousClockTicker';
 import VenueBrandMark from './VenueBrandMark';
 import styles from '../../../../styles/TournamentClockBoard.module.css';
 import { DEFAULT_CLOCK_THEME } from '../../../lib/commander/clockDisplayDefaults';
 
 export { DEFAULT_CLOCK_THEME };
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 export function clockThemeStyle(theme = {}) {
   const accent = theme.accent || DEFAULT_CLOCK_THEME.accent;
@@ -51,6 +53,23 @@ export default function TournamentClockBoard({ countdown, level, status, statusD
   prizePool, payouts = [], nextBreak, colorUp, leaders = [], qr, onTimerClick,
   showPrizePool = true, showPayouts = true, denominations, payoutPage = 0, tr = (s) => s }) {
   const top10 = leaders.slice(0, 10);
+  const qrPanel = useRef(null);
+  const hasQr = Boolean(qr);
+  useIsomorphicLayoutEffect(() => {
+    const panel = qrPanel.current;
+    const frame = panel?.closest(`.${styles.frame}`);
+    if (!frame) return;
+    // The QR snaps to physical pixels and can grow at lower TV resolutions.
+    // Share its fitted layout width with the footer without constraining it.
+    const syncWidth = () => frame.style.setProperty('--clock-qr-width', getComputedStyle(panel).width);
+    const resize = new ResizeObserver(syncWidth);
+    resize.observe(panel);
+    syncWidth();
+    return () => {
+      resize.disconnect();
+      frame.style.removeProperty('--clock-qr-width');
+    };
+  }, [hasQr]);
   const prizeAmount = money(prizePool);
   const timerText = String(countdown);
   // Allocate room for the wide tabular digits and colons in longer times.
@@ -104,7 +123,7 @@ export default function TournamentClockBoard({ countdown, level, status, statusD
           </span>) : <span className={styles.pending}>Awaiting Chip Counts</span>}
         </ContinuousClockTicker>
       </section>
-      {qr && <div className={styles.qr} data-clock-qr-panel>{qr}</div>}
+      {qr && <div className={styles.qr} ref={qrPanel} data-clock-qr-panel>{qr}</div>}
     </div>
   </>;
 }

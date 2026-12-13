@@ -339,6 +339,9 @@ test('Dealer Rotation stays in a locked bottom frame and Waiting List joins sit 
       await expect(attribution.locator('[data-tv-powered-by="1"]')).toHaveText(
         name === 'waitlist' ? 'Powered By Smarter.Poker' : 'Powered By Smarter Poker'
       );
+      if (name === 'clock-display') {
+        await expect(page.locator('[data-clock-qr-panel] svg')).toHaveAttribute('data-qr-grid-ready', 'true');
+      }
 
       const geom = await page.evaluate(() => {
         const bar = document.querySelector('[data-tv-bottom-bar="1"]')!;
@@ -790,6 +793,13 @@ for (const dpr of [1, 2]) {
       expect(bounds.qr.bottom).toBeLessThanOrEqual(bounds.box.bottom + .5);
       expect(bounds.qr.right).toBeLessThanOrEqual(viewport.width);
       expect(bounds.qr.bottom).toBeLessThanOrEqual(viewport.height);
+      await expect.poll(() => svg.evaluate(el => {
+        const panel = el.parentElement!.getBoundingClientRect();
+        const attribution = document.createRange();
+        attribution.selectNodeContents(document.querySelector('[data-tv-powered-by="1"]')!);
+        const text = attribution.getBoundingClientRect();
+        return Math.abs((panel.left + panel.right - text.left - text.right) / 2);
+      }), {message:'Attribution remains centered when the physical QR changes the panel width'}).toBeLessThan(2);
       const clippedStats = await page.getByRole('complementary', { name: 'Tournament Statistics' }).evaluate(aside => Array.from(aside.children).flatMap(frame => {
         const f=frame.getBoundingClientRect();
         return Array.from(frame.children).filter(el=>{const r=el.getBoundingClientRect(); return r.top<f.top-.5||r.bottom>f.bottom+.5||r.left<f.left-.5||r.right>f.right+.5;}).map(el=>el.textContent);
