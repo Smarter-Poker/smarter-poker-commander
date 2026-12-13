@@ -184,42 +184,16 @@ function NumericKeypad({ value, onChange, maxDigits = 10 }) {
     const digits = String(value || '').replace(/\D/g, '').slice(0, -1);
     onChange(liveFormatPhone(digits));
   };
-  const clear = () => onChange('');
 
   return (
-    <div className="grid grid-cols-3 gap-2 pt-1">
-      {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(d => (
-        <SatinButton variant="secondary"
-          key={d}
-          type="button"
-          onClick={() => append(d)}
-          className="py-3.5 rounded-xl border border-[#445E77] text-white text-xl font-bold active:bg-[#132A42]"
-        >
-          {d}
+    <div className="kiosk-telephone-keypad grid grid-cols-3 gap-2">
+      {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Backspace', '0'].map(key => (
+        <SatinButton key={key} type="button" variant="secondary" aria-label={key}
+          onClick={key === 'Backspace' ? backspace : () => append(key)}
+          className={`companion-face kiosk-phone-key phone-key-${key.toLowerCase()}`}>
+          {key === 'Backspace' ? <Delete aria-hidden="true" /> : key}
         </SatinButton>
       ))}
-      <SatinButton variant="danger"
-        type="button"
-        onClick={clear}
-        className="py-3.5 rounded-xl border border-[#445E77] text-[#EF4444] text-sm font-bold active:bg-[#132A42]"
-      >
-        Clear
-      </SatinButton>
-      <SatinButton variant="secondary"
-        type="button"
-        onClick={() => append('0')}
-        className="py-3.5 rounded-xl border border-[#445E77] text-white text-xl font-bold active:bg-[#132A42]"
-      >
-        0
-      </SatinButton>
-      <SatinButton variant="secondary"
-        type="button"
-        onClick={backspace}
-        aria-label="Backspace"
-        className="py-3.5 rounded-xl border border-[#445E77] text-[#F2F7FF] flex items-center justify-center active:bg-[#132A42]"
-      >
-        <Delete className="w-5 h-5" />
-      </SatinButton>
     </div>
   );
 }
@@ -2031,47 +2005,32 @@ export default function MembershipKiosk() {
               </div>
             )}
 
-            {/* ===== SUCCESS ===== */}
+            {/* ===== WAITLIST TICKET ===== */}
             {mode === 'success' && !checkInComplete && (
-              <div className="w-full max-w-md text-center space-y-5">
-                <div className="w-24 h-24 rounded-full bg-[#1054AE]/20 flex items-center justify-center mx-auto">
-                  <CheckCircle2 className="w-12 h-12 text-[#F2F7FF]" />
+              <section className="kiosk-outcome kiosk-waitlist-outcome">
+                <h2 className="reference-title queued-companion">Waiting List Confirmation</h2>
+                <div className="kiosk-outcome-strip kiosk-queue-strip">
+                  {successMeta?.position != null && <div className="kiosk-outcome-item kiosk-position-state">
+                    <span aria-hidden="true" className="kiosk-outcome-icon kiosk-position-icon" />
+                    <div><span>{t(lang, 'yourPosition', 'Your Position')}</span><strong>#{successMeta.position}</strong></div>
+                  </div>}
+                  {statusQrImg && <div className="kiosk-outcome-item kiosk-ticket-code">
+                    <img src={statusQrImg} alt="Track Live Waitlist Position QR Code" />
+                  </div>}
+                  {successMeta?.estimatedWait != null && <div className="kiosk-outcome-item kiosk-estimate-state">
+                    <span>{t(lang, 'estimatedWait', 'Estimated Wait')}</span>
+                    <strong><span aria-hidden="true" className="kiosk-outcome-icon kiosk-hourglass-icon" />{successMeta.estimatedWait} Min</strong>
+                  </div>}
                 </div>
-                {successMeta?.receiptTitle === 'Waitlist Ticket' && <h2 className="reference-title queued-companion">Waiting List Confirmation</h2>}
-
-                <h2 className="kiosk-result-name text-2xl font-bold text-white whitespace-pre-line">{successMsg}</h2>
-
-                {successMeta && <div className="kiosk-queue-result kiosk-readout">
-                  {successMeta.position && <div><span>{t(lang, 'yourPosition', 'Your Position')}</span><strong>#{successMeta.position}</strong></div>}
-                  {statusQrImg && <img src={statusQrImg} alt="Track Live Waitlist Position QR Code" />}
-                  {successMeta.estimatedWait && <div><span>{t(lang, 'estimatedWait', 'Estimated Wait')}</span><strong>{successMeta.estimatedWait} Min</strong></div>}
-                  {successMeta.smsSent && <p>SMS Seat Alerts Enabled</p>}
-                </div>}
-
-                {!checkinIsWaitlisted && (
-                  <div className="bg-[#0A1829] border border-[#1054AE]/40 rounded-2xl p-4">
-                    <div className="flex items-center justify-center gap-2 mb-1">
-                      <AlertTriangle className="w-5 h-5 text-[#F2F7FF]" />
-                      <p className="text-base font-semibold text-[#F2F7FF]">Not A Member Yet?</p>
-                    </div>
-                    <p className="text-[#F2F7FF] text-sm">
-                      Tap New Member On The Home Screen To Register, Or See <span className="text-[#F2F7FF] font-bold">{displayVenueName || 'Venue'}</span> Staff.
-                    </p>
-                  </div>
-                )}
-
-                <p className="text-[#BDD0E2] text-sm">{t(lang, 'autoResetNotice', 'This Screen Will Reset Automatically')}</p>
-                <div className="flex flex-wrap items-center justify-center gap-3">
-                  <p role="status" className="kiosk-print-status">{printingReceipt ? 'Sending Your Receipt To The Printer...' : printStatus}</p>
-                  <SatinButton variant="secondary"
-                    type="button"
-                    onClick={reset}
-                    className="px-10 py-4 rounded-xl border border-[#445E77] text-[#F2F7FF] text-lg font-semibold active:bg-[#1B3753]"
-                  >
-                    {t(lang, 'done', 'Done')}
-                  </SatinButton>
-                </div>
-              </div>
+                <p className="kiosk-outcome-caption">{successMsg.replace(/\s*\n\s*/g, ' · ')}
+                  {successMeta?.smsSent && <small>SMS Seat Alerts Enabled</small>}
+                  {!checkinIsWaitlisted && <small>Tap New Member On The Home Screen To Register, Or See The Desk.</small>}
+                  <small role="status">{printingReceipt ? 'Sending Your Receipt To The Printer...' : printStatus}</small>
+                </p>
+                <SatinButton variant="primary" type="button" onClick={reset} className="kiosk-outcome-done companion-face face-done">
+                  {t(lang, 'done', 'Done')}
+                </SatinButton>
+              </section>
             )}
 
           </section>
