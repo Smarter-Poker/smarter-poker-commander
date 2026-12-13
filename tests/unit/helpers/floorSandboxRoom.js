@@ -25,7 +25,7 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
       last_name: `Seat ${['One', 'Two'][i] || i + 1}`, test_batch: realMember && i === 0 ? null : 'floor-sandbox',
       time_balance_minutes: 0, comp_balance: 0 })),
     games: [], seats: [], tableSeats: [], rotations: [], calls: [], waitlist: [],
-    tableChanges: [], deviceTokens: [], maintenanceIssues: new Map(),
+    tableChanges: [], directives: [], auditEntries: [], lastPushSnapshot: null, deviceTokens: [], maintenanceIssues: new Map(),
     activity: { cash_transactions: 0, comp_transactions: 0, time_purchases: 0, card_time_receipts: 0, jackpot_ledger: 0,
       subscriptions: 0, tournaments: 0, timed_sessions: 0, ...activity },
     writes: [],
@@ -90,19 +90,24 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
     const incoming = s.dealers.find((d) => d.id === body.incoming_dealer_id && d.is_active && d.current_status !== 'off_duty'
       && !openRotation((r) => r.dealer_id === d.id));
     const slots = inUse.map((t) => ({ t, dealer: openRotation((r) => r.table_id === t.id)?.dealer_id || null }));
+    const priorAssignments = slots.filter((x) => x.dealer).map((x) => ({ table_id: x.t.id, table_number: x.t.table_number, dealer_id: x.dealer }));
     const tick = new Date().toISOString();
     for (const slot of slots) { const r = openRotation((x) => x.table_id === slot.t.id); if (r) r.ended_at = tick; }
     let next = incoming?.id || null;
     let rotated = 0;
+    const createdIds = [];
     for (const slot of slots) {
       if (next) {
-        s.rotations.push({ id: randomUUID(), venue_id: venueId, dealer_id: next, table_id: slot.t.id, table_number: slot.t.table_number, started_at: tick, ended_at: null });
+        const rotId = randomUUID();
+        createdIds.push(rotId);
+        s.rotations.push({ id: rotId, venue_id: venueId, dealer_id: next, table_id: slot.t.id, table_number: slot.t.table_number, started_at: tick, ended_at: null });
         s.dealers.find((d) => d.id === next).current_status = 'dealing';
         rotated += 1;
       }
       next = slot.dealer;
     }
     if (next) Object.assign(s.dealers.find((d) => d.id === next), { current_status: 'on_break' });
+    s.lastPushSnapshot = { pushedAt: tick, createdIds, priorAssignments, enteredDealerId: incoming?.id || null };
     return ok(200, { rotated_count: rotated });
   }
 
@@ -172,7 +177,27 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
         unavailable: [],
       });
     }],
-    ['GET', /^\/api\/commander\/dealers\/undo-push$/, () => ok(200, { available: true, preview: [] })],
+    ['GET', /^\/api\/commander\/dealers\/undo-push$/, () => ok(200, { eligible: Boolean(s.lastPushSnapshot), available: Boolean(s.lastPushSnapshot), preview: [] })],
+    ['POST', /^\/api\/commander\/dealers\/undo-push$/, () => {
+      if (!s.lastPushSnapshot) return fail(409, 'No Recent Push Available To Undo');
+      const snap = s.lastPushSnapshot;
+      const tick = new Date().toISOString();
+      for (const r of s.rotations.filter((x) => !x.ended_at && snap.createdIds.includes(x.id))) r.ended_at = tick;
+      const restoredDealers = new Set();
+      for (const pa of snap.priorAssignments) {
+        s.rotations.push({ id: randomUUID(), venue_id: venueId, dealer_id: pa.dealer_id, table_id: pa.table_id, table_number: pa.table_number, started_at: tick, ended_at: null });
+        const dlr = s.dealers.find((d) => d.id === pa.dealer_id);
+        if (dlr) dlr.current_status = 'dealing';
+        restoredDealers.add(pa.dealer_id);
+      }
+      if (snap.enteredDealerId && !restoredDealers.has(snap.enteredDealerId)) {
+        const entered = s.dealers.find((d) => d.id === snap.enteredDealerId);
+        if (entered) entered.current_status = 'available';
+      }
+      s.lastPushSnapshot = null;
+      s.auditEntries.push({ id: randomUUID(), action_type: 'dealer_push_undo', created_at: tick });
+      return ok(200, { restored_count: snap.priorAssignments.length });
+    }],
     ['POST', /^\/api\/commander\/dealers\/swap$/, (b) => {
       const rA = openRotation((r) => r.table_id === b.table_a);
       const rB = openRotation((r) => r.table_id === b.table_b);
@@ -182,10 +207,40 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
       rB.ended_at = tick;
       s.rotations.push({ id: randomUUID(), venue_id: venueId, dealer_id: rB.dealer_id, table_id: rA.table_id, table_number: rA.table_number, started_at: tick, ended_at: null });
       s.rotations.push({ id: randomUUID(), venue_id: venueId, dealer_id: rA.dealer_id, table_id: rB.table_id, table_number: rB.table_number, started_at: tick, ended_at: null });
+      s.auditEntries.push({ id: randomUUID(), action_type: 'dealer_swap', created_at: tick });
       return ok(200, { swapped: true });
     }],
-    ['GET', /^\/api\/commander\/floor\/table-changes$/, () => {
+    ['GET', /^\/api\/commander\/floor\/directives$/, () => {
+      const active = s.directives.filter((d) => !d.dismissed);
+      return ok(200, { active, recent: s.directives.filter((d) => d.dismissed) });
+    }],
+    ['POST', /^\/api\/commander\/floor\/directives$/, (b) => {
+      const dir = { id: randomUUID(), target_tables: b.target_tables, message: b.message, priority: b.priority || 'normal', acks: {}, dismissed: false, created_at: new Date().toISOString() };
+      s.directives.push(dir);
+      return ok(201, { directive: dir });
+    }],
+    ['PATCH', /^\/api\/commander\/floor\/directives$/, (b) => {
+      const dir = s.directives.find((d) => d.id === (b.directive_id || b.id));
+      if (!dir) return fail(404, 'Directive Not Found');
+      if (b.action === 'acknowledge') dir.acks[String(b.table_number)] = { acknowledged_at: new Date().toISOString() };
+      if (b.action === 'dismiss') dir.dismissed = true;
+      return ok(200, { directive: dir });
+    }],
+    ['GET', /^\/api\/commander\/floor\/audit$/, () => ok(200, { venue_id: venueId, total: s.auditEntries.length, entries: s.auditEntries })],
+    ['GET', /^\/api\/commander\/floor\/table-changes$/, (_b, _m, q) => {
       const active = s.tableChanges.filter((x) => x.status === 'waiting');
+      const previewId = q.get('preview_transfer_id');
+      if (previewId) {
+        const item = s.tableChanges.find((x) => x.id === previewId);
+        if (!item) return fail(404, 'Request Not Found');
+        const dstTbl = tableByNum(q.get('target_table_number') || item.to_table);
+        const dstGame = dstTbl ? s.games.find((g) => g.table_id === dstTbl.id && g.status !== 'closed') : null;
+        const openSeats = dstGame ? seatsOf(dstGame.id).filter((x) => !occupied(x)).map((x) => x.seat_number) : [];
+        return ok(200, {
+          venue_id: venueId, requests: active, active_requests: active, total_active: active.length,
+          transfer_preview: { request_id: item.id, target_table_number: dstTbl?.table_number ?? null, open_seats: openSeats, can_execute_seat_move: Boolean(dstGame && openSeats.length) },
+        });
+      }
       return ok(200, { venue_id: venueId, requests: active, active_requests: active, recent_history: s.tableChanges.filter((x) => x.status !== 'waiting'), total_active: active.length });
     }],
     ['POST', /^\/api\/commander\/floor\/table-changes$/, (b) => {
@@ -197,7 +252,24 @@ export function createSandboxRoom({ venueId = 4242, sessionVenueId = venueId, is
     ['PATCH', /^\/api\/commander\/floor\/table-changes$/, (b) => {
       const item = s.tableChanges.find((x) => x.id === b.id);
       if (!item) return fail(404, 'Request Not Found');
-      item.status = b.action === 'complete' ? 'completed' : b.action === 'cancel' ? 'cancelled' : item.status;
+      if (b.action === 'complete') {
+        if (b.execute_seat_move || b.destination_seat_number != null) {
+          const srcTbl = tableByNum(item.from_table);
+          const dstTbl = tableByNum(b.target_table_number ?? item.to_table);
+          const srcGame = srcTbl ? s.games.find((g) => g.table_id === srcTbl.id && g.status !== 'closed') : null;
+          const dstGame = dstTbl ? s.games.find((g) => g.table_id === dstTbl.id && g.status !== 'closed') : null;
+          const srcSeat = srcGame ? seatsOf(srcGame.id).find((x) => occupied(x) && x.player_name === item.player_name) : null;
+          if (!srcGame || !dstGame || !srcSeat) return fail(409, 'Source Seat Or Destination Table Unavailable');
+          const destSeatNum = Number(b.destination_seat_number) || seatsOf(dstGame.id).find((x) => !occupied(x))?.seat_number;
+          if (!destSeatNum || occupied(seatsOf(dstGame.id).find((x) => x.seat_number === destSeatNum) || {})) return fail(409, 'Destination Seat Not Open');
+          occupy(dstGame, destSeatNum, item.player_name);
+          release(srcTbl.table_number, srcSeat.seat_number);
+          item.transfer_receipt = { from_table: srcTbl.table_number, from_seat: srcSeat.seat_number, to_table: dstTbl.table_number, to_seat: destSeatNum };
+        }
+        item.status = 'completed';
+      } else if (b.action === 'cancel') {
+        item.status = 'cancelled';
+      }
       const active = s.tableChanges.filter((x) => x.status === 'waiting');
       return ok(200, { request: item, requests: active, active_requests: active, total_active: active.length });
     }],

@@ -130,6 +130,17 @@ export async function restoreBaseline(api, venueId) {
       }
     }
   }
+  const dirRes = await api('GET', `/api/commander/floor/directives?venue_id=${venueId}`);
+  if (dirRes?.status === 200 && dirRes?.body?.success !== false) {
+    const activeDirs = dirRes.body?.data?.active || [];
+    for (const dir of Array.isArray(activeDirs) ? activeDirs : []) {
+      if (dir?.id) {
+        expectOk(await api('PATCH', '/api/commander/floor/directives', {
+          venue_id: venueId, directive_id: dir.id, action: 'dismiss',
+        }), 'Dismiss a stuck sandbox floor directive');
+      }
+    }
+  }
   const { games, tables } = await listRoom(api, venueId);
   const tableNumber = new Map(tables.map((t) => [String(t.id), t.table_number]));
   // Feeders first: a main game never closes under its feeder.
@@ -247,10 +258,22 @@ export async function runFloorSandbox({ api, venueId, runTag, step = (_n, fn) =>
     if (onT1 !== d2.id || onT2 !== d1.id) {
       throw new Error(`The rotation did not advance (table ${t1.table_number}: ${onT1 ?? 'none'}, table ${t2.table_number}: ${onT2 ?? 'none'}, rotated ${pushed?.rotated_count})`);
     }
-    expectOk(await api('GET', `/api/commander/dealers/undo-push?venue_id=${venueId}`), 'Preview recent dealer push undo');
+    const undoPreview = expectOk(await api('GET', `/api/commander/dealers/undo-push?venue_id=${venueId}`), 'Preview recent dealer push undo');
+    if (undoPreview?.eligible !== false) {
+      expectOk(await api('POST', '/api/commander/dealers/undo-push', {
+        venue_id: venueId, request_id: requestId(),
+      }), 'Atomically undo recent sandbox dealer push');
+      const undone = await listOpenRotations(api, venueId);
+      if (undone.find((r) => r.table_id === t1.id)?.dealer_id !== d1.id || undone.some((r) => r.table_id === t2.id)) {
+        throw new Error('Atomic dealer undo-push did not restore prior sandbox assignments');
+      }
+      expectOk(await api('POST', '/api/commander/dealers/rotations', {
+        venue_id: venueId, action: 'push_string', incoming_dealer_id: d2.id, request_id: requestId(),
+      }), 'Re-advance the dealer string after atomic undo');
+    }
     expectOk(await api('POST', '/api/commander/dealers/swap', {
       venue_id: venueId, table_a: t1.id, table_b: t2.id, override_certification: true, request_id: requestId(),
-    }), 'Swap sandbox dealers between tables');
+    }), 'Atomically swap sandbox dealers between tables');
     const swapped = await listOpenRotations(api, venueId);
     if (swapped.find((r) => r.table_id === t1.id)?.dealer_id !== d1.id || swapped.find((r) => r.table_id === t2.id)?.dealer_id !== d2.id) {
       throw new Error('Dealer swap did not exchange the two active sandbox tables');
@@ -303,6 +326,24 @@ export async function runFloorSandbox({ api, venueId, runTag, step = (_n, fn) =>
     expectOk(await api('PATCH', '/api/commander/floor/table-changes', {
       venue_id: venueId, id: tcId, action: 'cancel',
     }), 'Cancel sandbox table-change request');
+    const sentDir = expectOk(await api('POST', '/api/commander/floor/directives', {
+      venue_id: venueId,
+      target_tables: [t1.table_number],
+      message: `Sandbox Directive ${runTag}`,
+      priority: 'normal',
+    }), 'Send floor-to-table sandbox directive', [200, 201]);
+    const dirId = sentDir?.directive?.id;
+    if (!dirId) throw new Error('Floor directive creation did not return a directive id');
+    expectOk(await api('PATCH', '/api/commander/floor/directives', {
+      venue_id: venueId, directive_id: dirId, table_number: t1.table_number, action: 'acknowledge',
+    }), 'Acknowledge sandbox floor directive');
+    expectOk(await api('PATCH', '/api/commander/floor/directives', {
+      venue_id: venueId, directive_id: dirId, action: 'dismiss',
+    }), 'Dismiss sandbox floor directive');
+    const auditFeed = expectOk(await api('GET', `/api/commander/floor/audit?venue_id=${venueId}`), 'Read unified room-wide floor audit trail');
+    if (!Array.isArray(auditFeed?.entries)) {
+      throw new Error('Floor audit endpoint did not return an entries array');
+    }
   });
 
   const moved = await step(`Must-move ${room.playerName} from the feeder to the main game`, async () => {
@@ -324,14 +365,50 @@ export async function runFloorSandbox({ api, venueId, runTag, step = (_n, fn) =>
     if (!seat || result?.to_table !== t1.table_number) throw new Error('The card did not arrive on the main game');
     const after = expectOk(await api('GET', `/api/commander/games/${feeder.id}`), 'Read the feeder again');
     if (seatOf(after.game, room.playerName)) throw new Error('The card is still on the feeder');
+    // Wave 3: exercise atomic Table-Change seat transfer moving the card back to Table 2 Seat 4.
+    const tcBack = expectOk(await api('POST', '/api/commander/floor/table-changes', {
+      venue_id: venueId, player_name: room.playerName, from_table: t1.table_number,
+      to_table: t2.table_number, game_type: 'NLH', stakes: SANDBOX_GAME.stakes,
+    }), 'Queue atomic sandbox table-change transfer', [200, 201]);
+    const tcBackId = tcBack?.request?.id;
+    if (!tcBackId) throw new Error('Atomic table-change queue did not return an id');
+    const tcPreview = expectOk(
+      await api('GET', `/api/commander/floor/table-changes?venue_id=${venueId}&preview_transfer_id=${tcBackId}`),
+      'Preview atomic sandbox table-change transfer',
+    );
+    if (tcPreview?.transfer_preview?.can_execute_seat_move !== true) {
+      throw new Error('Atomic table-change preview did not confirm an open seat move');
+    }
+    const tcMoveSeat = 4;
+    expectOk(await api('PATCH', '/api/commander/floor/table-changes', {
+      venue_id: venueId,
+      id: tcBackId,
+      action: 'complete',
+      target_table_number: t2.table_number,
+      destination_seat_number: tcMoveSeat,
+      execute_seat_move: true,
+      request_id: requestId(),
+    }), 'Execute atomic sandbox table-change seat transfer');
+    const backOnFeeder = expectOk(await api('GET', `/api/commander/games/${feeder.id}`), 'Read feeder after atomic table-change');
+    const movedBackSeat = seatOf(backOnFeeder.game, room.playerName);
+    if (!movedBackSeat || movedBackSeat.seat_number !== tcMoveSeat) {
+      throw new Error('Atomic table-change transfer did not seat the card on Table 2 Seat 4');
+    }
+    const afterMainClear = expectOk(await api('GET', `/api/commander/games/${main.id}`), 'Read main game after atomic table-change');
+    if (seatOf(afterMainClear.game, room.playerName)) {
+      throw new Error('Atomic table-change transfer left the card on Table 1');
+    }
     await checkpoint('must-move-after-move', { path: '/commander/must-move' });
-    return { table: t1.table_number, seat: seat.seat_number };
+    return {
+      moved: { table: t1.table_number, seat: seat.seat_number },
+      tableChanged: { table: t2.table_number, seat: movedBackSeat.seat_number },
+    };
   });
 
   await step('Unseat the sandbox card', async () => {
-    await unseat(api, venueId, moved.table, moved.seat);
-    const onMain = expectOk(await api('GET', `/api/commander/games/${main.id}`), 'Read the main game');
-    if (seatOf(onMain.game, room.playerName)) throw new Error('The card is still seated');
+    await unseat(api, venueId, moved.tableChanged.table, moved.tableChanged.seat);
+    const onFeederAfter = expectOk(await api('GET', `/api/commander/games/${feeder.id}`), 'Read the feeder after unseat');
+    if (seatOf(onFeederAfter.game, room.playerName)) throw new Error('The card is still seated');
   });
 
   await step('Close both games and release the tables', async () => {
@@ -382,7 +459,7 @@ export async function runFloorSandbox({ api, venueId, runTag, step = (_n, fn) =>
     if (checklist?.blocking_count !== 0 || checklist?.clear !== true) {
       throw new Error(`Closeout checklist was not clear at baseline (blocking_count=${checklist?.blocking_count}, clear=${checklist?.clear})`);
     }
-    return { before, after, main: main.id, feeder: feeder.id, moved };
+    return { before, after, main: main.id, feeder: feeder.id, moved: moved.moved, tableChanged: moved.tableChanged };
   });
 }
 

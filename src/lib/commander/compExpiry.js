@@ -20,12 +20,22 @@ const round2 = (n) => Math.round(n * 100) / 100;
 /** Read sanitized expiry policy from commander_venue_settings.desk_customization. */
 export function readCompExpiryPolicy(deskCustomization) {
   const dc = deskCustomization && typeof deskCustomization === 'object' ? deskCustomization : {};
-  const rawDays = Number(dc.comp_expiry_days);
+  const nested = dc.comp_expiry_policy && typeof dc.comp_expiry_policy === 'object'
+    ? dc.comp_expiry_policy
+    : null;
+  const rawDaysInput = nested && nested.comp_expiry_days !== undefined
+    ? nested.comp_expiry_days
+    : dc.comp_expiry_days;
+  const rawWarnInput = nested && nested.comp_expiry_warning_days !== undefined
+    ? nested.comp_expiry_warning_days
+    : dc.comp_expiry_warning_days;
+
+  const rawDays = Number(rawDaysInput);
   const comp_expiry_days = Number.isInteger(rawDays) && rawDays >= 0 && rawDays <= MAX_COMP_EXPIRY_DAYS
     ? rawDays
     : DEFAULT_COMP_EXPIRY_DAYS;
 
-  const rawWarn = Number(dc.comp_expiry_warning_days);
+  const rawWarn = Number(rawWarnInput);
   const comp_expiry_warning_days = Number.isInteger(rawWarn) && rawWarn >= 1 && rawWarn <= MAX_COMP_EXPIRY_WARNING_DAYS
     ? rawWarn
     : DEFAULT_COMP_EXPIRY_WARNING_DAYS;

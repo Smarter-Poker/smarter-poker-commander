@@ -100,7 +100,7 @@ export function formatEodDigestText(summary = {}, meta = {}) {
 
 async function aggregateVenueDaySummary(supabase, venueId, businessDate, timeZone, rolloverHour = 0) {
   const range = businessDayRange(businessDate, timeZone, rolloverHour);
-  const [cashRead, tablesRes, compsRead, tourneysRes] = await Promise.all([
+  const [cashRead, tablesRes, compsRead, compVoidsRead, tourneysRes] = await Promise.all([
     readAllPages(
       () => supabase
         .from('commander_cash_transactions')
@@ -118,10 +118,19 @@ async function aggregateVenueDaySummary(supabase, venueId, businessDate, timeZon
     readAllPages(
       () => supabase
         .from('commander_member_comp_log')
-        .select('id, type, amount, created_at')
+        .select('id, type, amount, notes, created_at')
         .eq('venue_id', venueId)
         .gte('created_at', range.start)
         .lt('created_at', range.end),
+      { maxRows: 50000 }
+    ),
+    readAllPages(
+      () => supabase
+        .from('commander_member_comp_log')
+        .select('id, type, notes, created_at')
+        .eq('venue_id', venueId)
+        .eq('type', 'void')
+        .gte('created_at', range.start),
       { maxRows: 50000 }
     ),
     supabase
@@ -166,9 +175,15 @@ async function aggregateVenueDaySummary(supabase, venueId, businessDate, timeZon
   ).length;
 
   const compRows = compsRead.rows || [];
+  const voidedCompIds = new Set();
+  for (const row of [...compRows, ...(compVoidsRead.rows || [])]) {
+    if (!row || row.type !== 'void') continue;
+    const match = String(row.notes || '').match(/VOID-REF:([^\s|]+)/);
+    if (match && match[1]) voidedCompIds.add(String(match[1]));
+  }
   const compsRedeemed = roundMoney(
     compRows
-      .filter((c) => c && (c.type === 'redeem' || c.type === 'award' || c.type === 'auto_hourly'))
+      .filter((c) => c && c.type === 'redeem' && (!c.id || !voidedCompIds.has(String(c.id))))
       .reduce((sum, c) => sum + Math.abs(Number(c.amount) || 0), 0)
   );
 

@@ -371,7 +371,14 @@ async function updateRate(req, res, staff) {
       updates.comp_value = Math.round(v * 100) / 100;
     }
     if (b.per_unit !== undefined) updates.per_unit = Number(b.per_unit) || 1;
-    if (b.unit_label !== undefined) updates.unit_label = b.unit_label ? String(b.unit_label).trim() : 'hr';
+    if (b.unit_label !== undefined) {
+      updates.unit_label = b.unit_label
+        ? String(b.unit_label).trim()
+        : unitLabelForRateType(updates.rate_type || existing.rate_type);
+    } else if (updates.rate_type && updates.rate_type !== existing.rate_type
+        && (!existing.unit_label || existing.unit_label === unitLabelForRateType(existing.rate_type))) {
+      updates.unit_label = unitLabelForRateType(updates.rate_type);
+    }
     if (b.min_stakes !== undefined) updates.min_stakes = b.min_stakes ? String(b.min_stakes).trim() : null;
     if (b.game_types !== undefined) updates.game_types = normalizeGameTypes(b.game_types);
     if (b.min_session_hours !== undefined) {

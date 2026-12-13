@@ -219,19 +219,65 @@ async function redeemComps(req, res) {
       });
 
       if (rpcErr) {
+        if (rpcErr.code === '23505' || /idempotency_key/i.test(String(rpcErr.message || ''))) {
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: 'IDEMPOTENCY_KEY_CONFLICT',
+              message: 'Idempotency Key Was Already Used For A Different Redemption',
+            },
+          });
+        }
         if (rpcErr.code === 'P0001') {
           return res.status(400).json({ success: false, error: rpcErr.message || 'Insufficient Comp Balance' });
         }
         throw rpcErr;
       }
 
-      const newBalance = compResult?.member?.comp_balance ?? Math.max(0, Math.round((currentBalance - parsedAmount) * 100) / 100);
-      const newTimeBalance = compResult?.member?.time_balance_minutes ?? ((member.time_balance_minutes || 0) + timeDeltaMinutes);
+      const isReplayed = compResult?.replayed === true;
+      let replayedTx = isReplayed ? (compResult?.transaction || null) : null;
+      if (isReplayed && !replayedTx && idemKey) {
+        const { data: existingLog, error: existingLogErr } = await getSupabase()
+          .from('commander_member_comp_log')
+          .select('id, member_id, venue_id, type, amount, comp_category, notes, created_at')
+          .eq('idempotency_key', idemKey)
+          .maybeSingle();
+        if (existingLogErr) throw existingLogErr;
+        replayedTx = existingLog || null;
+      }
+
+      if (isReplayed) {
+        const replayMatches = Boolean(replayedTx)
+          && String(replayedTx.member_id) === String(member.id)
+          && String(replayedTx.venue_id) === String(member.venue_id)
+          && replayedTx.type === 'redeem'
+          && Math.round(Math.abs(Number(replayedTx.amount)) * 100) === Math.round(parsedAmount * 100)
+          && (!replayedTx.comp_category || replayedTx.comp_category === redemption_type);
+        if (!replayMatches) {
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: 'IDEMPOTENCY_KEY_CONFLICT',
+              message: 'Idempotency Key Was Already Used For A Different Redemption',
+            },
+          });
+        }
+      }
+
+      const origVoucherMatch = isReplayed
+        ? String(replayedTx?.notes || '').match(/^Voucher:\s*([^\s|]+)/)
+        : null;
+      const responseVoucherCode = origVoucherMatch?.[1] || voucherCode;
+      const responseCreatedAt = (isReplayed && replayedTx?.created_at) ? replayedTx.created_at : new Date().toISOString();
+      const newBalance = compResult?.member?.comp_balance
+        ?? (isReplayed ? currentBalance : Math.max(0, Math.round((currentBalance - parsedAmount) * 100) / 100));
+      const newTimeBalance = compResult?.member?.time_balance_minutes
+        ?? ((member.time_balance_minutes || 0) + (isReplayed ? 0 : timeDeltaMinutes));
 
       return res.status(200).json({
         success: true,
         data: {
-          voucher_code: voucherCode,
+          voucher_code: responseVoucherCode,
           member_id: member.id,
           member_name: `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member',
           amount: parsedAmount,
@@ -243,8 +289,8 @@ async function redeemComps(req, res) {
           new_balance: newBalance,
           new_time_balance: newTimeBalance,
           authorized_by: authorizerName,
-          replayed: compResult?.replayed === true,
-          created_at: new Date().toISOString(),
+          replayed: isReplayed,
+          created_at: responseCreatedAt,
         },
         message: `$${parsedAmount.toFixed(2)} Comps Redeemed Successfully`,
       });
