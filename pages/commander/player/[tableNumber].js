@@ -13,7 +13,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
   UtensilsCrossed, Coins, Lock, Loader2, Trophy, Users,
-  Pause, AlertTriangle, X, CheckCircle2, Delete, ArrowLeftRight, Gavel, Sparkles, QrCode, Clock
+  Pause, AlertTriangle, X, CheckCircle2, Delete, ArrowLeftRight, Gavel, Sparkles, QrCode, Clock, ShieldOff
 } from 'lucide-react';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../src/engine/EventBus';
@@ -27,9 +27,17 @@ import {
   estimateConciergeEtaMinutes,
 } from '../../../src/lib/commander/tableConcierge';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
-import { deviceCredentialFetch, getDeviceCredential, pairDevice } from '../../../src/lib/commander/deviceCredentialClient';
-import { createGuardedTabletFetch } from '../../../src/lib/commander/tabletDeviceHooks';
-import { subscribeTableSync } from '../../../src/lib/commander/tabletBroadcastClient';
+import { clearDeviceCredential, deviceCredentialFetch, getDeviceCredential, pairDevice } from '../../../src/lib/commander/deviceCredentialClient';
+import { createGuardedTabletFetch, useTabletOnlineStatus } from '../../../src/lib/commander/tabletDeviceHooks';
+import {
+  extractLocalDeviceId,
+  matchesDeviceRevokePayload,
+  matchesFleetPowerPayload,
+  subscribeTableSync,
+} from '../../../src/lib/commander/tabletBroadcastClient';
+import { clearTabletOfflineQueue } from '../../../src/lib/commander/tabletOfflineQueue';
+import { useTabletKioskGuard } from '../../../src/lib/commander/tabletKioskGuard';
+import TabletStatusStrip, { getTabletCopy, readStoredTabletLang, writeStoredTabletLang } from '../../../src/components/commander/tablets/TabletStatusStrip';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 
 const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
@@ -132,6 +140,17 @@ export default function PlayerTableDisplay() {
   const lastFetchAtRef = useRef(0);
   const wakeLockRef = useRef(null);
 
+  // Wave 4: EN/ES language toggle, connection status, high-hand ticker, remote revoke wipe & kiosk guard
+  const [tabletLang, setTabletLang] = useState('en');
+  const langInitRef = useRef(false);
+  const [syncStatus, setSyncStatus] = useState('polling');
+  const [lastSyncedAtMs, setLastSyncedAtMs] = useState(0);
+  const [highHandTicker, setHighHandTicker] = useState(null);
+  const [tabletOps, setTabletOps] = useState(null);
+  const [nextTournament, setNextTournament] = useState(null);
+  const [remoteRevoked, setRemoteRevoked] = useState(null);
+  const [powerModeCommand, setPowerModeCommand] = useState(null);
+
   // Read-only Player Info modal (shows timer + quick service request for that seat)
   const [selectedPlayer, setSelectedPlayer] = useState(null);
 
@@ -199,15 +218,21 @@ export default function PlayerTableDisplay() {
         return;
       }
       const d = apiData(json);
+      setRemoteRevoked(null);
       setPlayers(asArray(d.players));
       setTable(d.table || null);
       setDealer(d.dealer || null);
       if (d.venue_name) setVenueName(d.venue_name);
       if (d.venue_type) setVenueType(d.venue_type);
       setHighHand(d.high_hand || null);
+      setHighHandTicker(d.high_hand_ticker || d.high_hand || null);
+      if (d.tablet_ops && typeof d.tablet_ops === 'object') setTabletOps(d.tablet_ops);
+      setNextTournament(d.next_tournament || null);
       setWaitlistCount(Number(d.waitlist_count) || 0);
-      lastFetchAtRef.current = Date.now();
-      setNowMs(Date.now());
+      const syncedNow = Date.now();
+      lastFetchAtRef.current = syncedNow;
+      setLastSyncedAtMs(syncedNow);
+      setNowMs(syncedNow);
       setFetchError(null);
     } catch (err) {
       if (err?.name !== 'AbortError') {
@@ -256,6 +281,30 @@ export default function PlayerTableDisplay() {
     }, 1000);
     return () => clearInterval(ticker);
   }, [setNow]);
+
+  const { isOnline } = useTabletOnlineStatus({
+    onReconnect: () => fetchData(),
+  });
+
+  useEffect(() => {
+    if (!langInitRef.current) {
+      langInitRef.current = true;
+      setTabletLang(readStoredTabletLang(tabletOps?.default_tablet_language || 'en'));
+    }
+  }, [tabletOps?.default_tablet_language]);
+
+  const {
+    dimmed: kioskDimmed,
+    wake: wakeKioskDim,
+    driftOffset: dimDriftOffset,
+    kioskRootStyle,
+  } = useTabletKioskGuard({
+    tableStatus: table?.status || '',
+    playerCount: players.length,
+    preview: false,
+    idleDimMinutes: Number(tabletOps?.idle_tablet_dim_minutes) || 15,
+    powerModeCommand,
+  });
 
   useCommanderSync(effectiveVenueId || '', () => fetchData(), { entities: ['tables', 'dealers', 'high_hands', 'tournaments'] });
 
@@ -317,7 +366,63 @@ export default function PlayerTableDisplay() {
 
     connectChannel();
     const unsubBroadcast = effectiveVenueId
-      ? subscribeTableSync(supabase, effectiveVenueId, tableNumber, () => scheduleRefetch())
+      ? subscribeTableSync(supabase, effectiveVenueId, tableNumber, (payload) => {
+            const evt = String(payload?.event_type || payload?.reason || '');
+            if (evt === 'device_revoked') {
+              const localDeviceId = extractLocalDeviceId(getDeviceCredential(effectiveVenueId, tableNumber));
+              if (!matchesDeviceRevokePayload(payload, { tableNumber, localDeviceId })) return;
+              clearDeviceCredential(effectiveVenueId, tableNumber);
+              clearTabletOfflineQueue(effectiveVenueId, tableNumber);
+              clearTabletOfflineQueue();
+              if (typeof window !== 'undefined') {
+                try {
+                  window.localStorage.removeItem('commander_staff');
+                  window.localStorage.removeItem('commander_staff_override');
+                  window.localStorage.removeItem('commander_device_token');
+                  window.sessionStorage.removeItem('commander_kiosk_pin_handoff');
+                  window.sessionStorage.removeItem('commander_staff_override');
+                  const keysToRemove = [];
+                  for (let i = 0; i < window.localStorage.length; i += 1) {
+                    const k = window.localStorage.key(i);
+                    if (k && (k.startsWith('commander_device_credential') || k.startsWith('commander_seat_timers_'))) {
+                      keysToRemove.push(k);
+                    }
+                  }
+                  for (const k of keysToRemove) {
+                    window.localStorage.removeItem(k);
+                  }
+                } catch { /* ignore */ }
+              }
+              setPlayers([]);
+              setTable(null);
+              setDealer(null);
+              setHighHand(null);
+              setHighHandTicker(null);
+              setConciergeRequests([]);
+              setConciergePendingCount(0);
+              setSelectedPlayer(null);
+              setServiceModalOpen(false);
+              setPinModalOpen(false);
+              setPinValue('');
+              setRemoteRevoked({
+                reason: payload?.reason || 'Tablet Unpaired - Scan Or Enter Manager PIN',
+              });
+              return;
+            }
+            if (evt === 'fleet_power_mode') {
+              if (!matchesFleetPowerPayload(payload, tableNumber)) return;
+              const nextMode = String(payload?.mode || '').toLowerCase();
+              if (nextMode === 'dim' || nextMode === 'wake') {
+                setPowerModeCommand({ mode: nextMode, ts: Date.now() });
+              }
+              return;
+            }
+            scheduleRefetch();
+          },
+          {
+            onStatusChange: (nextStatus) => setSyncStatus(nextStatus),
+          }
+        )
       : null;
     return () => {
       if (reconnectTimer) clearTimeout(reconnectTimer);
@@ -564,6 +669,7 @@ export default function PlayerTableDisplay() {
   const isTournamentTable = table?.mode === 'tournament' || players.some((p) => Boolean(p?.is_tournament_player));
   const isTournamentSeat = (p) => Boolean(p?.is_tournament_player || table?.mode === 'tournament');
   const isPendingVerificationSeat = (p) => Boolean(isTournamentSeat(p) && (p?.pending_verification === true || p?.verified === false));
+  const copy = getTabletCopy(tabletLang);
 
   // Immutable sorted player list for bottom bar (NEVER mutate React state array!)
   const sortedPlayers = [...players].sort((a, b) => {
@@ -609,7 +715,23 @@ export default function PlayerTableDisplay() {
             goFullscreen();
           }
         }}
-        className="h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none overflow-hidden flex flex-col">
+        style={kioskRootStyle}
+        className="relative h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none overflow-hidden flex flex-col">
+
+        <div onClick={(e) => e.stopPropagation()} className="flex-shrink-0">
+          <TabletStatusStrip
+            syncStatus={syncStatus}
+            isOnline={isOnline}
+            queuedCount={0}
+            lastSyncedAtMs={lastSyncedAtMs}
+            nowMs={nowMs}
+            highHandTicker={highHandTicker}
+            isTournamentTable={isTournamentTable}
+            lang={tabletLang}
+            onChangeLang={(nextLang) => setTabletLang(writeStoredTabletLang(nextLang))}
+            compact
+          />
+        </div>
 
         {/* Header */}
         <div className="bg-[#0C55C0] px-6 py-3 flex items-center justify-between flex-shrink-0">
@@ -625,7 +747,7 @@ export default function PlayerTableDisplay() {
             )}
             {waitlistCount > 0 && (
               <span className="inline-flex items-center gap-1 text-xs bg-[#040D18]/40 border border-[#1054AE]/40 text-[#F2F7FF] px-2.5 py-0.5 rounded-full font-bold">
-                <Users className="w-3.5 h-3.5" /> {waitlistCount} Waiting
+                <Users className="w-3.5 h-3.5" /> {waitlistCount} {copy.waiting}
               </span>
             )}
           </div>
@@ -640,7 +762,7 @@ export default function PlayerTableDisplay() {
               title="Switch To Dealer Mode (PIN Required)"
               className="px-3 py-1.5 rounded-lg border border-white/25 text-xs font-semibold text-white flex items-center gap-1.5 hover:bg-[#040D18]/60"
             >
-              <Lock className="w-3.5 h-3.5" /> Dealer Mode
+              <Lock className="w-3.5 h-3.5" /> {copy.dealerMode}
             </SatinButton>
           </div>
         </div>
@@ -653,7 +775,7 @@ export default function PlayerTableDisplay() {
                 D
               </div>
               <div>
-                <p className="text-sm font-bold text-white leading-tight">{dealer?.name || 'No Dealer Assigned'}</p>
+                <p className="text-sm font-bold text-white leading-tight">{dealer?.name || copy.noDealerAssigned}</p>
                 {dealer?.started_at && (
                   <p className="text-xs text-[#BDD0E2] leading-tight">Dealer · {formatDealerTime(dealer.started_at, nowMs || Date.now())}</p>
                 )}
@@ -663,9 +785,9 @@ export default function PlayerTableDisplay() {
             {highHand && (
               <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#040D18] border border-[#1054AE]/40">
                 <Trophy className="w-4 h-4 text-[#F2F7FF] flex-shrink-0" />
-                <span className="text-xs font-bold text-[#F2F7FF] uppercase">High Hand:</span>
+                <span className="text-xs font-bold text-[#F2F7FF] uppercase">{copy.highHand}:</span>
                 <span className="text-xs font-semibold text-white truncate max-w-[200px]">
-                  {highHand.notes || highHand.cards || 'Active'}
+                  {highHand.notes || highHand.cards || copy.active}
                   {highHand.prize_amount ? ` ($${Number(highHand.prize_amount).toLocaleString()})` : ''}
                 </span>
               </div>
@@ -678,21 +800,21 @@ export default function PlayerTableDisplay() {
               onClick={(e) => { e.stopPropagation(); setServiceType('food'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
               className="px-3.5 py-2 rounded-lg border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
             >
-              <UtensilsCrossed className="w-4 h-4 text-[#F2F7FF]" /> Food &amp; Drink
+              <UtensilsCrossed className="w-4 h-4 text-[#F2F7FF]" /> {copy.foodAndDrink}
             </SatinButton>
             <SatinButton variant="primary"
               type="button"
               onClick={(e) => { e.stopPropagation(); setServiceType('chips'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
               className="px-3.5 py-2 rounded-lg text-xs font-semibold text-white flex items-center gap-1.5 active:bg-[#0A4AA8]"
             >
-              <Coins className="w-4 h-4" /> Chip Runner
+              <Coins className="w-4 h-4" /> {copy.chipRunner}
             </SatinButton>
             <SatinButton variant="primary"
               type="button"
               onClick={(e) => { e.stopPropagation(); setServiceType('floor'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
               className="px-3.5 py-2 rounded-lg border border-[#1054AE]/50 text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
             >
-              <Gavel className="w-4 h-4" /> Table Service
+              <Gavel className="w-4 h-4" /> {copy.tableService}
             </SatinButton>
           </div>
         </div>
@@ -755,7 +877,7 @@ export default function PlayerTableDisplay() {
                   {!player ? (
                     <div className="w-16 h-16 rounded-full bg-white/5 border border-[#445E77]/60 flex flex-col items-center justify-center" aria-label={`Seat ${pos.seat} Open`}>
                       <span className="text-xs font-bold text-[#BDD0E2]/60">S{pos.seat}</span>
-                      <span className="text-[10px] text-[#BDD0E2]/85">Open</span>
+                      <span className="text-[10px] text-[#BDD0E2]/85">{copy.open}</span>
                     </div>
                   ) : (
                     <>
@@ -834,7 +956,7 @@ export default function PlayerTableDisplay() {
                   <QrCode className="w-4 h-4 text-[#F2F7FF]" />
                 </div>
                 <div className="min-w-0">
-                  <h2 className="text-sm font-bold text-white leading-tight truncate">Table-Side QR Concierge</h2>
+                  <h2 className="text-sm font-bold text-white leading-tight truncate">{copy.tableSideConcierge}</h2>
                   <p className="text-[11px] text-[#BDD0E2] leading-tight">
                     Est. Arrival: {estimateConciergeEtaMinutes(conciergeType, conciergePendingCount)} Min
                   </p>
@@ -938,7 +1060,7 @@ export default function PlayerTableDisplay() {
               className="w-full py-2.5 rounded-xl border border-[#1054AE]/60 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
             >
               {conciergeSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" />}
-              {conciergeSending ? 'Sending Request...' : 'Send Concierge Request'}
+              {conciergeSending ? 'Sending Request...' : copy.sendConciergeRequest}
             </SatinButton>
 
             {/* Live Request Status + Est. Arrival Badge */}
@@ -1019,6 +1141,80 @@ export default function PlayerTableDisplay() {
             </div>
           </div>
         )}
+
+        {/* Instant Remote Revoke Wipe Recovery Screen (Zero PII) */}
+        {remoteRevoked && (
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-label="Tablet Unpaired - Scan Or Enter Manager PIN"
+            data-testid="player-remote-revoked-screen"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 55,
+              background: '#040D18',
+              display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24,
+            }}
+          >
+            <div className="bg-[#0A1829] border-2 border-[#EF4444] rounded-2xl p-7 max-w-md w-full text-center space-y-4">
+              <ShieldOff className="w-12 h-12 text-[#FCA5A5] mx-auto" aria-hidden="true" />
+              <h2 className="text-xl font-black text-[#F2F7FF]">
+                Tablet Unpaired - Scan Or Enter Manager PIN
+              </h2>
+              <p className="text-sm text-[#BDD0E2]">{remoteRevoked.reason}</p>
+              <SatinButton
+                variant="primary"
+                size="lg"
+                onClick={() => {
+                  setPinValue('');
+                  setPinError('');
+                  setPinModalOpen(true);
+                }}
+                className="w-full py-3 rounded-xl font-bold"
+              >
+                Enter Manager PIN
+              </SatinButton>
+            </div>
+          </div>
+        )}
+
+        {/* Overnight Dim / Burn-In Overlay */}
+        {kioskDimmed && !remoteRevoked && (
+          <div
+            role="button"
+            tabIndex={0}
+            aria-label="Wake Dimmed Player Display"
+            data-testid="player-kiosk-dim-overlay"
+            onClick={(e) => { e.stopPropagation(); wakeKioskDim(); }}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); wakeKioskDim(); } }}
+            style={{
+              position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 52,
+              background: 'rgba(4,13,24,0.96)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              cursor: 'pointer',
+            }}
+          >
+            <div style={{
+              transform: `translate(${dimDriftOffset.x}px, ${dimDriftOffset.y}px)`,
+              transition: 'transform 1.2s ease-in-out',
+              textAlign: 'center',
+              padding: 24,
+            }}>
+              <p className="text-xs font-bold uppercase tracking-widest text-[#9FB3C8]">
+                {venueName || 'Poker Room'} · Table {tableNumber}
+              </p>
+              <p className="text-5xl font-mono font-black text-[#BDD0E2] mt-2">
+                {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
+              </p>
+              {nextTournament && (
+                <p className="text-sm font-bold text-[#BDD0E2] mt-4">
+                  Next Event: {nextTournament.name || 'Tournament'}
+                </p>
+              )}
+              <p className="text-xs text-[#93A9C0] mt-4">Tap Anywhere To Wake Display</p>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Read-Only Player Info Modal (with Quick Seat Service Request, NO unguarded Remove Player!) */}
@@ -1082,14 +1278,14 @@ export default function PlayerTableDisplay() {
                   }}
                   className="py-3 rounded-xl text-white text-sm font-semibold flex items-center justify-center gap-1.5"
                 >
-                  <UtensilsCrossed className="w-4 h-4" /> Order Service
+                  <UtensilsCrossed className="w-4 h-4" /> {copy.orderService}
                 </SatinButton>
                 <SatinButton variant="secondary"
                   type="button"
                   onClick={() => setSelectedPlayer(null)}
                   className="py-3 rounded-xl border border-[#445E77] text-[#F2F7FF] text-sm font-semibold"
                 >
-                  Close
+                  {copy.close}
                 </SatinButton>
               </div>
             </div>
@@ -1201,7 +1397,7 @@ export default function PlayerTableDisplay() {
               className="w-full py-3.5 rounded-xl text-white text-base font-bold flex items-center justify-center gap-2 disabled:opacity-50"
             >
               {serviceSending ? <Loader2 className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
-              Send Request
+              {copy.sendRequest}
             </SatinButton>
           </div>
         </div>

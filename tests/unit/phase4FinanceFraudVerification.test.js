@@ -379,11 +379,11 @@ describe('Item #12 - Staff Anomaly Radar Promo, High-Hand & Jackpot Detectors', 
   });
 
   it('GET /api/reports/anomaly-radar surfaces all 4 new promo/jackpot fraud signals end-to-end', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-12-12T18:00:00.000Z'));
-    try {
-    const t = Date.now();
-    const recent = (ms) => new Date(t - ms).toISOString();
+    // Anchor all fixture timestamps around noon Central time yesterday (18:00 UTC),
+    // strictly inside the 7-day 'week' window so 2-3 hour offsets never straddle midnight.
+    const nowDate = new Date();
+    const anchorMs = Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate() - 1, 18, 0, 0);
+    const recent = (ms) => new Date(anchorMs - ms).toISOString();
     harness.reset({
       commander_staff: [MANAGER],
       commander_venue_settings: [{ venue_id: VENUE, desk_customization: {} }],
@@ -423,9 +423,6 @@ describe('Item #12 - Staff Anomaly Radar Promo, High-Hand & Jackpot Detectors', 
       expect(keys, `missing ${sig}`).toContain(sig);
     }
     expect(res.body.data.sources_unavailable).toEqual([]);
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });
 
