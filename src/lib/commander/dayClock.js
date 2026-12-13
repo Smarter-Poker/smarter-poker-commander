@@ -29,8 +29,39 @@ export function frozenDayClockState(prior, nowMs = Date.now()) {
 
 export function resumedDayClockState(prior, nowMs = Date.now()) {
   const p = prior && typeof prior === 'object' ? prior : {};
+  const resumeIso = new Date(nowMs).toISOString();
+  const prevHistory = Array.isArray(p.pause_history) ? p.pause_history.slice() : [];
+  let addedMs = 0;
+  if (prevHistory.length > 0 && prevHistory[prevHistory.length - 1] && !prevHistory[prevHistory.length - 1].resumedAt) {
+    const last = { ...prevHistory[prevHistory.length - 1] };
+    const startMs = last.pausedAt ? new Date(last.pausedAt).getTime() : NaN;
+    addedMs = Number.isFinite(startMs) ? Math.max(0, nowMs - startMs) : 0;
+    last.resumedAt = resumeIso;
+    last.durationSeconds = Math.round(addedMs / 1000);
+    prevHistory[prevHistory.length - 1] = last;
+  } else if (p.pausedAt) {
+    const startMs = new Date(p.pausedAt).getTime();
+    addedMs = Number.isFinite(startMs) ? Math.max(0, nowMs - startMs) : 0;
+  }
+  const nextTotalPausedMs = (Number(p.total_paused_ms) || 0) + addedMs;
+
   if (!p.levelStartedAt) {
-    return { ...p, isRunning: true, levelStartedAt: new Date(nowMs).toISOString(), pausedAt: null, pausedDuration: 0, pre_break_status: null };
+    return {
+      ...p,
+      isRunning: true,
+      levelStartedAt: resumeIso,
+      pausedAt: null,
+      pause_started_at: null,
+      pause_reason: null,
+      pausedDuration: 0,
+      total_paused_ms: nextTotalPausedMs,
+      pause_history: prevHistory,
+      pre_break_status: null,
+      on_break: false,
+      break_started_at: null,
+      break_ends_at: null,
+      break_minutes: null,
+    };
   }
   if (p.isRunning && !p.pausedAt) return p;
   const pausedFor = p.pausedAt ? Math.max(0, nowMs - new Date(p.pausedAt).getTime()) : 0;
@@ -38,9 +69,15 @@ export function resumedDayClockState(prior, nowMs = Date.now()) {
     ...p,
     isRunning: true,
     pausedAt: null,
+    pause_started_at: null,
+    pause_reason: null,
     pausedDuration: (Number(p.pausedDuration) || 0) + pausedFor,
+    total_paused_ms: nextTotalPausedMs,
+    pause_history: prevHistory,
     pre_break_status: null,
     on_break: false,
-    break_started_at: null
+    break_started_at: null,
+    break_ends_at: null,
+    break_minutes: null,
   };
 }

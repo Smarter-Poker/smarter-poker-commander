@@ -28,10 +28,12 @@ import {
   payoutMoney
 } from '../../../lib/commander/payoutPayments';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { getVenueId, getStaffData } from '../../../lib/commander/clientAuth';
+import { getVenueId } from '../../../lib/commander/clientAuth';
 import {
   buildActionReceiptsHtml,
   buildThermalReceiptsForJob,
+  buildVoidReceiptHtml,
+  buildVoidThermalPayload,
   autoPrintReceipt,
 } from '../../../lib/commander/receiptTemplates';
 
@@ -90,11 +92,11 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
   const variance = payoutMoney(entered - owed);
   const isPaid = !!row.paid;
 
-  const printPaidReceipt = async (payment, { reprint = false, staffName, receiptNote } = {}) => {
+  const printPaidReceipt = async (payment, { reprint = false, receiptNote } = {}) => {
     const payoutReceipt = buildTournamentPaidReceipt({
       venueName: receiptClubName, venueLogoUrl: receiptClubLogo, payment,
       fallbackTournamentName: row.tournament_name, fallbackPlayerName: row.player_name,
-      fallbackPosition: row.position, reprint, staffName, receiptNote,
+      fallbackPosition: row.position, reprint, receiptNote,
     });
     const title = reprint ? 'Tournament Payout Reprint' : 'Tournament Payout Receipt';
     const html = buildActionReceiptsHtml([payoutReceipt], { title });
@@ -143,11 +145,8 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
     setBusy(false);
 
     if (result.ok) {
-      let staff = {};
-      try { staff = getStaffData() || {}; } catch { /* ignore */ }
       if (!result.data?.replayed) {
         printPaidReceipt(result.data || {}, {
-          staffName: staff.display_name || staff.name,
           receiptNote: note.trim(),
         }).catch(() => {});
       }
@@ -177,6 +176,21 @@ export default function PayoutPaySheet({ tournamentId, row, onClose, onDone, set
     setBusy(false);
 
     if (result.ok) {
+      const { voided_transaction: reversal, player_name, reason, voided_at, staff_name, voided_by_name } = result.data || {};
+      if (reversal?.id) {
+        const receipt = {
+          venueName: receiptClubName, venueLogoUrl: receiptClubLogo,
+          originalReceiptNumber: reversal.id, transactionNumber: reversal.id,
+          transactionType: 'Tournament Payout', playerName: player_name,
+          amount: reversal.amount, reason, timestamp: voided_at,
+          staffName: staff_name, authorizerName: voided_by_name,
+        };
+        autoPrintReceipt({
+          html: buildVoidReceiptHtml(receipt),
+          thermalReceipts: [buildVoidThermalPayload(receipt)],
+          title: 'Voided Tournament Payout', openDrawer: false,
+        }).catch(() => {});
+      }
       if (setToast) {
         setToast({ type: 'success', text: result.data?.message || `Payment To ${row.player_name} Voided.` });
       }

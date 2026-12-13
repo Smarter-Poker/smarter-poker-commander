@@ -633,11 +633,16 @@ export default async function handler(req, res) {
       if (cleanZone === null) {
         return res.status(400).json({ success: false, error: 'Invalid Target TV Zone' });
       }
+      const rawClipKey = typeof body.clip_key === 'string' ? body.clip_key.trim().slice(0, 64) : '';
+      const rawVoiceId = typeof body.voice_id === 'string' ? body.voice_id.trim().toLowerCase() : '';
+      const cleanVoiceId = ['gideon', 'helena', 'fraser'].includes(rawVoiceId) ? rawVoiceId : null;
       const paCallout = {
         id: crypto.randomUUID(),
         message: cleanMessage,
         target_zone: cleanZone || null,
         chime: body.chime !== false,
+        ...(rawClipKey ? { clip_key: rawClipKey } : {}),
+        ...(cleanVoiceId ? { voice_id: cleanVoiceId } : {}),
         triggered_at: nowIso,
         expires_at: new Date(nowMs + PA_CALLOUT_TTL_SECONDS * 1000).toISOString(),
         created_by: actor,
@@ -879,44 +884,69 @@ export default async function handler(req, res) {
           if (runningEventsErr) {
             console.warn('Emergency tournament lookup warning:', runningEventsErr?.message || runningEventsErr);
           }
-          for (const ev of Array.isArray(runningEvents) ? runningEvents : []) {
-            const evSettings = ev?.settings && typeof ev.settings === 'object' ? ev.settings : {};
+          const buildEmergencyPausePayload = (row) => {
+            const evSettings = row?.settings && typeof row.settings === 'object' ? row.settings : {};
             const prevClock = evSettings.clock_state && typeof evSettings.clock_state === 'object' ? evSettings.clock_state : {};
-            if (prevClock.isRunning === false && prevClock.pausedAt) continue;
+            if (prevClock.isRunning === false && prevClock.pausedAt) return null;
             const prevHistory = Array.isArray(prevClock.pause_history) ? prevClock.pause_history : [];
-            const nextClock = {
-              ...prevClock,
-              isRunning: false,
-              levelStartedAt: prevClock.levelStartedAt || nowIso,
-              pausedAt: nowIso,
-              pausedDuration: Number(prevClock.pausedDuration) || 0,
-              pause_reason: 'Emergency Alert',
-              pre_break_status: ev.status,
-              pause_history: [
-                ...prevHistory.slice(-24),
-                {
-                  pausedAt: nowIso,
-                  resumedAt: null,
-                  reason: 'Emergency Alert',
-                  durationSeconds: null,
-                  actor: actor || 'Emergency Auto-Pause',
-                },
-              ],
-            };
-            const { error: pauseErr } = await supabase.rpc('commander_record_clock_correction', {
-              p_tournament_id: ev.id,
-              p_clock_state: nextClock,
+            return {
+              p_tournament_id: row.id,
+              p_clock_state: {
+                ...prevClock,
+                isRunning: false,
+                levelStartedAt: prevClock.levelStartedAt || nowIso,
+                pausedAt: nowIso,
+                pause_started_at: nowIso,
+                pausedDuration: Number(prevClock.pausedDuration) || 0,
+                pause_reason: 'Emergency Alert',
+                pre_break_status: row.status,
+                pause_history: [
+                  ...prevHistory.slice(-24),
+                  {
+                    pausedAt: nowIso,
+                    resumedAt: null,
+                    reason: 'Emergency Alert',
+                    durationSeconds: null,
+                    actor: actor || 'Emergency Auto-Pause',
+                  },
+                ],
+              },
               p_updates: { status: 'paused' },
               p_expected: {
                 clock_state: evSettings.clock_state ?? null,
-                status: ev.status,
-                current_level: ev.current_level ?? null,
+                status: row.status,
+                current_level: row.current_level ?? null,
               },
               p_actor_id: staff.id ?? null,
               p_actor_name: actor || 'Emergency Auto-Pause',
               p_action: 'pause',
-            });
-            if (!pauseErr) {
+            };
+          };
+
+          for (const ev of Array.isArray(runningEvents) ? runningEvents : []) {
+            const rpcPayload = buildEmergencyPausePayload(ev);
+            if (!rpcPayload) continue;
+            let { error: pauseErr } = await supabase.rpc('commander_record_clock_correction', rpcPayload);
+            if (pauseErr?.code === '40001') {
+              const { data: freshEv, error: freshErr } = await supabase
+                .from('commander_tournaments')
+                .select('id, status, current_level, settings')
+                .eq('id', ev.id)
+                .maybeSingle();
+              if (freshErr) {
+                console.warn('Emergency tournament retry lookup warning:', freshErr.message || freshErr);
+              } else if (freshEv && ['running', 'final_table'].includes(freshEv.status)) {
+                const retryPayload = buildEmergencyPausePayload(freshEv);
+                if (retryPayload) {
+                  ({ error: pauseErr } = await supabase.rpc('commander_record_clock_correction', retryPayload));
+                } else {
+                  pauseErr = null;
+                }
+              }
+            }
+            if (pauseErr) {
+              console.warn('Emergency tournament auto-pause RPC warning:', ev.id, pauseErr.message || pauseErr);
+            } else {
               autoPausedTournaments.push(ev.id);
             }
           }

@@ -46,10 +46,12 @@ import {
   DEFAULT_ANNOUNCER_VOICE,
   ANNOUNCER_VOICE_EVENT,
   AUDIO_LOCK_EVENT,
+  ANNOUNCEMENT_PLAYED_EVENT,
   normalizeAnnouncerVoice,
   getAnnouncerVoiceMeta,
   getNextAnnouncerVoice,
   getSelectedAnnouncerVoice,
+  hasSavedLocalAnnouncerVoice,
   setSelectedAnnouncerVoice,
   getAudioUnlockState,
   getLastAnnouncementPlayedAt,
@@ -321,6 +323,7 @@ export default function ClockDisplay() {
   const [voiceOverride, setVoiceOverride] = useState(null);
   const [announcerVoiceOverride, setAnnouncerVoiceOverride] = useState(null);
   const [localAnnouncerVoice, setLocalAnnouncerVoice] = useState(DEFAULT_ANNOUNCER_VOICE);
+  const [venueDefaultVoice, setVenueDefaultVoice] = useState('');
   const [audioLockState, setAudioLockState] = useState('unknown');
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
   const [showQr, setShowQr] = useState(true);
@@ -379,8 +382,12 @@ export default function ClockDisplay() {
   const mutedRef = useRef(false);
   const voiceEnabledRef = useRef(false);
   const announcerVoiceRef = useRef(DEFAULT_ANNOUNCER_VOICE);
+  const warned60Ref = useRef(null);
   const warned30Ref = useRef(null);
   const warned10Ref = useRef(null);
+  const currentLevelKeyRef = useRef('0:');
+  const isBreakNowRef = useRef(false);
+  const clockActionRef = useRef(null);
   const prevTickSecRef = useRef(null);
   const serverOffsetRef = useRef(0);
   const clockAnchorRef = useRef(null);
@@ -411,23 +418,54 @@ export default function ClockDisplay() {
     const voicePolicy = resolveTvVoicePolicy(deviceConfig);
     voiceEnabledRef.current = Boolean(!effectivelyMuted && wantsVoice && voicePolicy.allowed);
     const voiceFromQuery = typeof router.query.voice_id === 'string' ? router.query.voice_id : null;
+    const inheritedLocalOrVenue = hasSavedLocalAnnouncerVoice()
+      ? localAnnouncerVoice
+      : (venueDefaultVoice || localAnnouncerVoice);
     const resolvedVoice = normalizeAnnouncerVoice(
-      announcerVoiceOverride || voiceFromQuery || preset?.display_options?.announcer_voice || localAnnouncerVoice
+      announcerVoiceOverride || voiceFromQuery || preset?.display_options?.announcer_voice || inheritedLocalOrVenue
     );
     announcerVoiceRef.current = resolvedVoice;
     if (voiceEnabledRef.current) {
       preloadAnnouncerVoice(resolvedVoice).catch(() => {});
     }
     if (typeof window !== 'undefined') {
+      const unlockState = getAudioUnlockState();
       window.__commanderTvTelemetry = {
         ...(window.__commanderTvTelemetry || {}),
         voice_pa_enabled: voiceEnabledRef.current,
         announcer_voice: resolvedVoice,
-        audio_unlocked: getAudioUnlockState() !== 'locked',
+        audio_unlocked: unlockState === 'armed',
         ...(getLastAnnouncementPlayedAt() ? { last_announcement_at: getLastAnnouncementPlayedAt() } : {}),
       };
     }
-  }, [isMuted, mutedParam, previewParam, voiceParam, voiceOverride, preset, announcerVoiceOverride, localAnnouncerVoice, router.query.voice_id, deviceConfig, audioLockState]);
+  }, [isMuted, mutedParam, previewParam, voiceParam, voiceOverride, preset, announcerVoiceOverride, localAnnouncerVoice, venueDefaultVoice, router.query.voice_id, deviceConfig, audioLockState]);
+
+  // Inherit venue default announcer voice when authenticated/paired (non-fatal 401 on public view)
+  useEffect(() => {
+    if (!resolvedVenueId || previewParam) return undefined;
+    let cancelled = false;
+    commanderFetch(`/api/commander/settings?venue_id=${encodeURIComponent(resolvedVenueId)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (cancelled) return;
+        const v = json?.data?.default_announcer_voice;
+        if (typeof v === 'string' && v.trim()) {
+          setVenueDefaultVoice(normalizeAnnouncerVoice(v));
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [resolvedVenueId, previewParam]);
+
+  // Clear clock-display voice telemetry fields on unmount so screen rotation doesn't leak stale PA state
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && window.__commanderTvTelemetry && typeof window.__commanderTvTelemetry === 'object') {
+        delete window.__commanderTvTelemetry.voice_pa_enabled;
+        delete window.__commanderTvTelemetry.announcer_voice;
+      }
+    };
+  }, []);
 
   // Capture browser origin, director authority, audio lock state, and saved announcer voice once mounted
   useEffect(() => {
@@ -446,11 +484,18 @@ export default function ClockDisplay() {
       const onLockChange = (ev) => {
         setAudioLockState(ev?.detail?.state || getAudioUnlockState());
       };
+      const onAnnouncementPlayed = (ev) => {
+        if (ev?.detail?.at && window.__commanderTvTelemetry && typeof window.__commanderTvTelemetry === 'object') {
+          window.__commanderTvTelemetry.last_announcement_at = ev.detail.at;
+        }
+      };
       window.addEventListener(ANNOUNCER_VOICE_EVENT, onVoiceChange);
       window.addEventListener(AUDIO_LOCK_EVENT, onLockChange);
+      window.addEventListener(ANNOUNCEMENT_PLAYED_EVENT, onAnnouncementPlayed);
       return () => {
         window.removeEventListener(ANNOUNCER_VOICE_EVENT, onVoiceChange);
         window.removeEventListener(AUDIO_LOCK_EVENT, onLockChange);
+        window.removeEventListener(ANNOUNCEMENT_PLAYED_EVENT, onAnnouncementPlayed);
       };
     }
   }, []);
@@ -632,6 +677,9 @@ export default function ClockDisplay() {
             ? 'running'
             : (clockInfo.isPaused ? 'paused' : 'not_started');
 
+          if (typeof cData.defaultAnnouncerVoice === 'string' && cData.defaultAnnouncerVoice.trim()) {
+            setVenueDefaultVoice(normalizeAnnouncerVoice(cData.defaultAnnouncerVoice));
+          }
           payload = {
             server_now_ms: cData.server_now_ms ?? clockInfo.server_now_ms ?? null,
             _fallbackStartMs: fallbackStartMs,
@@ -800,12 +848,9 @@ export default function ClockDisplay() {
 
       const levelChanged = prevLevelRef.current !== null && currentLevel !== prevLevelRef.current;
       const enteringBreak = Boolean(breakKey && breakKey !== lastBreakAlertKeyRef.current && prevLevelRef.current !== null);
+      currentLevelKeyRef.current = `${currentLevel ?? 0}:${cs.levelStartedAt || ''}`;
+      isBreakNowRef.current = Boolean(onBreakNow);
 
-      const inQuietHours = isWithinTvQuietHours(
-        deviceConfigRef.current?.config?.audio_profile?.quiet_hours,
-        new Date(),
-        deviceConfigRef.current?.time_zone
-      );
       const voicePolicy = resolveTvVoicePolicy(deviceConfigRef.current, {
         now: new Date(),
         timeZone: deviceConfigRef.current?.time_zone,
@@ -813,7 +858,8 @@ export default function ClockDisplay() {
       const canSpeakNow = voiceEnabledRef.current && !mutedRef.current && voicePolicy.allowed;
 
       if (levelChanged) {
-        if (displayOpts.sound_level_change !== false) {
+        const playedChime = displayOpts.sound_level_change !== false;
+        if (playedChime) {
           playAlert('level', soundPack);
         }
         if (canSpeakNow && !onBreakNow) {
@@ -831,6 +877,7 @@ export default function ClockDisplay() {
           announceCustom(`Level ${dispLevel}.${blindSpeech}`, {
             force: true,
             playChime: false,
+            delayMs: playedChime ? 450 : 0,
             clipKey: 'level_up',
             voiceId: announcerVoiceRef.current,
             volume: voicePolicy.volume,
@@ -841,7 +888,8 @@ export default function ClockDisplay() {
       if (breakKey && breakKey !== lastBreakAlertKeyRef.current) {
         // Fire only when entering a break (after initial load or level transition)
         if (enteringBreak) {
-          if (displayOpts.sound_break !== false) {
+          const playedBreakChime = displayOpts.sound_break !== false;
+          if (playedBreakChime) {
             playAlert('break', soundPack);
           }
           const breakMins = Number(currentRowObj?.duration ?? currentRowObj?.duration_minutes ?? 0);
@@ -852,6 +900,7 @@ export default function ClockDisplay() {
             announceCustom(`Break Time.${durSpeech}${colorSpeech}`, {
               force: true,
               playChime: false,
+              delayMs: playedBreakChime ? 450 : 0,
               clipKey: 'break_started',
               voiceId: announcerVoiceRef.current,
               volume: voicePolicy.volume,
@@ -894,13 +943,15 @@ export default function ClockDisplay() {
         });
       }
       if (isFinalTableNow && !prevFinalTableRef.current && prevLevelRef.current !== null) {
-        if (displayOpts.sound_final_table !== false) {
+        const playedFtChime = displayOpts.sound_final_table !== false;
+        if (playedFtChime) {
           playAlert('final', soundPack);
         }
         if (canSpeakNow) {
           announceCustom('Final Table. Players Please Take Your Assigned Seats.', {
             force: true,
             playChime: false,
+            delayMs: playedFtChime ? 450 : 0,
             clipKey: 'final_table',
             voiceId: announcerVoiceRef.current,
             volume: voicePolicy.volume,
@@ -917,7 +968,16 @@ export default function ClockDisplay() {
       const nextClockStatus = cs.status || tourney.status || null;
       if (prevClockStatusRef.current && nextClockStatus && prevClockStatusRef.current !== nextClockStatus) {
         if (canSpeakNow && !enteringBreak && !levelChanged) {
-          if (nextClockStatus === 'paused' && !onBreakNow) {
+          if (prevClockStatusRef.current === 'not_started' && nextClockStatus === 'running') {
+            announceCustom('Attention Players, Welcome To The Tournament. Shuffle Up And Deal.', {
+              force: true,
+              playChime: false,
+              clipKey: 'tournament_starting',
+              voiceId: announcerVoiceRef.current,
+              volume: voicePolicy.volume,
+              dedupeKey: `clock:${id}:started`,
+            });
+          } else if (nextClockStatus === 'paused' && !onBreakNow) {
             announceCustom('Attention Players, The Tournament Clock Is Now Paused.', {
               force: true,
               playChime: false,
@@ -1016,15 +1076,40 @@ export default function ClockDisplay() {
           const elapsedSec = Math.max(0, Math.floor((estServerNowMs - anchor.syncedServerMs) / 1000));
           const computed = Math.max(0, anchor.remainingSeconds - elapsedSec);
           const prevSec = prevTickSecRef.current;
-          const lvlKey = `${data?.clock?.current_level ?? 0}:${anchor.syncedServerMs}`;
-          if (!mutedRef.current && prevSec !== null) {
+          const lvlKey = currentLevelKeyRef.current;
+          const cfg = deviceConfigRef.current;
+          const inQuiet = isWithinTvQuietHours(cfg?.config?.audio_profile?.quiet_hours, new Date(), cfg?.time_zone);
+          if (computed > 65 && warned60Ref.current === lvlKey) warned60Ref.current = null;
+          if (computed > 35 && warned30Ref.current === lvlKey) warned30Ref.current = null;
+          if (computed > 15 && warned10Ref.current === lvlKey) warned10Ref.current = null;
+          if (!mutedRef.current && !inQuiet && prevSec !== null) {
+            if (prevSec > 60 && computed <= 60 && computed > 30 && warned60Ref.current !== lvlKey) {
+              warned60Ref.current = lvlKey;
+              playTone({ freq: 784, duration: 0.14, gain: 0.14, force: true });
+              const vPolicy = resolveTvVoicePolicy(cfg, { now: new Date(), timeZone: cfg?.time_zone });
+              if (voiceEnabledRef.current && vPolicy.allowed) {
+                const onBrk = isBreakNowRef.current;
+                announceCustom(
+                  onBrk ? 'One Minute Remaining In Break. Players Please Take Your Seats.' : 'One Minute Remaining In The Current Level.',
+                  {
+                    force: true,
+                    playChime: false,
+                    delayMs: 300,
+                    clipKey: onBrk ? 'break_one_minute' : 'one_minute_warning',
+                    voiceId: announcerVoiceRef.current,
+                    volume: vPolicy.volume,
+                    dedupeKey: `clock:${id}:1min:${lvlKey}`,
+                  }
+                );
+              }
+            }
             if (prevSec > 30 && computed <= 30 && computed > 10 && warned30Ref.current !== lvlKey) {
               warned30Ref.current = lvlKey;
-              playTone({ freq: 880, duration: 0.14, gain: 0.16 });
+              playTone({ freq: 880, duration: 0.14, gain: 0.16, force: true });
             }
             if (prevSec > 10 && computed <= 10 && computed > 0 && warned10Ref.current !== lvlKey) {
               warned10Ref.current = lvlKey;
-              playTone({ freq: 1174.66, duration: 0.18, gain: 0.2 });
+              playTone({ freq: 1174.66, duration: 0.18, gain: 0.2, force: true });
             }
           }
           prevTickSecRef.current = computed;
@@ -1090,9 +1175,9 @@ export default function ClockDisplay() {
     const allowShortcut = Boolean(canDirectClock && !previewParam && !isPublicMode && !router.query.device_id);
     if (!allowShortcut) return undefined;
     const onKeyDown = (e) => {
-      if (actionLoading) return;
+      if (e.repeat || actionLoading) return;
       const tag = (e.target?.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || tag === 'button' || tag === 'a' || e.target?.isContentEditable) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.code === 'Space' || e.key === 'MediaPlayPause' || e.key === 'MediaPause' || e.key === 'MediaPlay') {
         e.preventDefault();
@@ -1101,7 +1186,7 @@ export default function ClockDisplay() {
         const running = csObj.status === 'running';
         const notStarted = csObj.status === 'not_started' || (['scheduled', 'registration', 'registering'].includes(tObj.status) && !csObj.levelStartedAt);
         const act = running ? 'pause' : (notStarted ? 'start' : 'resume');
-        clockAction(act);
+        clockActionRef.current?.(act);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1276,6 +1361,8 @@ export default function ClockDisplay() {
         }
       }
       broadcastChange('tournaments');
+      // Run fetchData edge-detection so transition chimes/voice fire immediately without waiting for the next poll.
+      fetchData();
       setActionLoading(false);
       return true;
     } catch (err) {
@@ -1285,6 +1372,7 @@ export default function ClockDisplay() {
       return false;
     }
   };
+  clockActionRef.current = clockAction;
 
   const toggleControls = (e) => {
     e.stopPropagation();
@@ -1493,16 +1581,21 @@ export default function ClockDisplay() {
   const nextColorUpLabel = resolveNextColorUp(clock, clockState, blindStructure, currentLevelIdx, data.next_color_up);
 
   const secondaryAudioMuted = isTvSecondaryAudioMuted(deviceConfig);
+  const currentVoicePolicy = resolveTvVoicePolicy(deviceConfig);
   const effectiveMuted = isMuted || mutedParam || previewParam || secondaryAudioMuted;
   const effectiveVoiceOn = Boolean(
-    !effectiveMuted && (voiceOverride !== null ? voiceOverride : (voiceParam || displayOpts.voice_announcements))
+    !effectiveMuted && currentVoicePolicy.allowed && (voiceOverride !== null ? voiceOverride : (voiceParam || displayOpts.voice_announcements))
   );
   const voiceFromQuery = typeof router.query.voice_id === 'string' ? router.query.voice_id : null;
+  const inheritedVoice = hasSavedLocalAnnouncerVoice()
+    ? localAnnouncerVoice
+    : (venueDefaultVoice || localAnnouncerVoice);
   const effectiveAnnouncerVoice = normalizeAnnouncerVoice(
-    announcerVoiceOverride || voiceFromQuery || displayOpts.announcer_voice || localAnnouncerVoice
+    announcerVoiceOverride || voiceFromQuery || displayOpts.announcer_voice || inheritedVoice
   );
   const activeVoiceMeta = getAnnouncerVoiceMeta(effectiveAnnouncerVoice);
-  const pauseReasonDisplay = clockState.status === 'paused' && !isBreak && !['scheduled', 'registration', 'registering'].includes(t.status)
+  const isClockPausedNow = (clockState.status === 'paused' || t.status === 'paused') && !isBreak && !['scheduled', 'registration', 'registering'].includes(t.status);
+  const pauseReasonDisplay = isClockPausedNow
     ? (clockState.pause_reason || clock.pauseReason || null)
     : null;
 
@@ -1616,7 +1709,7 @@ export default function ClockDisplay() {
         )}
 
         {/* ===== MANAGEMENT & TV KIOSK CONTROLS ===== */}
-        {showControls && !previewParam && !isPublicMode && !router.query.device_id && (
+        {showControls && canDirectClock && !previewParam && !isPublicMode && !router.query.device_id && (
           <div style={S.controlBar} onClick={e => e.stopPropagation()}>
             <SatinButton variant="danger"
               type="button"
@@ -1733,7 +1826,7 @@ export default function ClockDisplay() {
                   onClick={(e) => {
                     e.stopPropagation();
                     armRoomAudio(effectiveAnnouncerVoice);
-                    setAudioLockState('armed');
+                    setAudioLockState(getAudioUnlockState());
                   }}
                   style={{ ...S.controlBtn, padding: '8px 12px', fontSize: 13 }}
                 >
@@ -1770,11 +1863,13 @@ export default function ClockDisplay() {
                 onToggleVoice={() => {
                   const next = !effectiveVoiceOn;
                   setVoiceOverride(next);
-                  if (next && currentRow) {
+                  if (next && currentRow && currentVoicePolicy.allowed) {
                     announceBlindLevelChange(currentRow, {
                       voiceEnabled: true,
                       muted: effectiveMuted,
                       voiceId: effectiveAnnouncerVoice,
+                      volume: currentVoicePolicy.volume,
+                      dedupeKey: `clock:${id}:toggle-voice:${currentLevelIdx}`,
                     });
                   }
                 }}
@@ -1787,7 +1882,7 @@ export default function ClockDisplay() {
         <div style={{ position: 'relative' }}>
           {previewParam && (
             <div style={{ position: 'absolute', left: 16, top: '50%', transform: 'translateY(-50%)', zIndex: 2 }}>
-              <DisplayPreviewBackButton fallbackHref={id ? `/commander/tournaments/${id}/clock` : '/commander/displays'} />
+              <DisplayPreviewBackButton fallbackHref={id ? `/commander/td/${id}/clock` : '/commander/displays'} />
             </div>
           )}
           <ClockDisplayHeader
@@ -1931,7 +2026,7 @@ export default function ClockDisplay() {
               onClick={(e) => {
                 e.stopPropagation();
                 armRoomAudio(effectiveAnnouncerVoice);
-                setAudioLockState('armed');
+                setAudioLockState(getAudioUnlockState());
               }}
               style={{ minHeight: 34, padding: '4px 12px', fontSize: 12 }}
             >
@@ -1944,7 +2039,11 @@ export default function ClockDisplay() {
         {activeScreen === SCREENS.CLOCK && (
           <TournamentClockBoard
             countdown={formatClock(displaySeconds)} level={currentLevel}
-            status={isH4H ? tr('HAND FOR HAND') : (isBreak || currentRow?.is_break) ? breakBannerStatus : clockState.status === 'paused' && !['scheduled', 'registration', 'registering'].includes(t.status) ? tr('PAUSED') : null}
+            status={(isBreak || currentRow?.is_break)
+              ? (manualBreakSeconds != null ? 'BREAK - PLAY RESUMES IN' : breakBannerStatus)
+              : isClockPausedNow
+                ? (isH4H ? `${tr('PAUSED')} · ${tr('HAND FOR HAND')}` : tr('PAUSED'))
+                : isH4H ? tr('HAND FOR HAND') : null}
             statusDetail={pauseReasonDisplay}
             registration={['scheduled', 'registration', 'registering'].includes(t.status) && clockState.status !== 'running'
               ? tr('Registration Open') : t.late_registration_levels > 0 ? (stats.late_reg_open ? tr('Late Reg Open') : tr('Late Reg Closed')) : null}

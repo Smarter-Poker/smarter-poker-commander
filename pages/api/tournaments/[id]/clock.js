@@ -175,10 +175,92 @@ const CARRIED_CLOCK_FIELDS = [
   // a pause, a level change - rebuilds clockState without it, and ending the
   // break then demotes a final table back to 'running'.
   'pre_break_status',
-  // Optional pause reason banner & audit pause history survive time edits.
+  // Optional pause reason banner, audit pause history & tournament-wide pause accumulator survive time/level edits.
   'pause_reason',
-  'pause_history'
+  'pause_history',
+  'pause_started_at',
+  'total_paused_ms',
+  'final_level_completed_pause'
 ];
+
+const VENUE_VOICE_CACHE_TTL_MS = 60 * 1000;
+const _venueDefaultVoiceCache = new Map();
+
+async function getVenueDefaultAnnouncerVoice(venueId) {
+  if (!venueId) return null;
+  const key = String(venueId);
+  const now = Date.now();
+  const cached = _venueDefaultVoiceCache.get(key);
+  if (cached && now - cached.at < VENUE_VOICE_CACHE_TTL_MS) {
+    return cached.voice;
+  }
+  try {
+    const { data: vRow, error: vErr } = await getSupabase()
+      .from('commander_venue_settings')
+      .select('desk_customization')
+      .eq('venue_id', venueId)
+      .maybeSingle();
+    if (vErr) {
+      console.warn('[clock.js] Venue default voice lookup warning:', vErr.message || vErr);
+      return cached?.voice || null;
+    }
+    const raw = String(vRow?.desk_customization?.tc_config?.default_announcer_voice || '').trim().toLowerCase();
+    const voice = ['gideon', 'helena', 'fraser'].includes(raw) ? raw : null;
+    if (_venueDefaultVoiceCache.size > 500) _venueDefaultVoiceCache.clear();
+    _venueDefaultVoiceCache.set(key, { voice, at: now });
+    return voice;
+  } catch {
+    return cached?.voice || null;
+  }
+}
+
+export function closeOpenPauseHistory(clockState, resumeNowMs = Date.now()) {
+  const prev = clockState && typeof clockState === 'object' ? clockState : {};
+  const resumeNowIso = new Date(resumeNowMs).toISOString();
+  const prevHistory = Array.isArray(prev.pause_history) ? [...prev.pause_history] : [];
+  let addedMs = 0;
+  if (prevHistory.length > 0 && prevHistory[prevHistory.length - 1] && !prevHistory[prevHistory.length - 1].resumedAt) {
+    const openEntry = prevHistory[prevHistory.length - 1];
+    const startedMs = openEntry?.pausedAt ? new Date(openEntry.pausedAt).getTime() : NaN;
+    addedMs = Number.isFinite(startedMs) ? Math.max(0, resumeNowMs - startedMs) : 0;
+    prevHistory[prevHistory.length - 1] = {
+      ...openEntry,
+      resumedAt: resumeNowIso,
+      durationSeconds: Number.isFinite(startedMs) ? Math.round(addedMs / 1000) : null,
+    };
+  } else if (prev.pause_started_at || prev.pausedAt) {
+    const startedMs = new Date(prev.pause_started_at || prev.pausedAt).getTime();
+    addedMs = Number.isFinite(startedMs) ? Math.max(0, resumeNowMs - startedMs) : 0;
+  }
+  const baseTotal = Number.isFinite(Number(prev.total_paused_ms))
+    ? Math.max(0, Number(prev.total_paused_ms))
+    : prevHistory.slice(0, -1).reduce((sum, entry) => sum + (Number(entry?.durationSeconds) || 0) * 1000, 0);
+  return {
+    pause_history: prevHistory.slice(-25),
+    total_paused_ms: Math.round(baseTotal + addedMs),
+  };
+}
+
+export function computeTotalPausedMs(clockState, isPaused, nowMs = Date.now()) {
+  const cs = clockState && typeof clockState === 'object' ? clockState : {};
+  const history = Array.isArray(cs.pause_history) ? cs.pause_history : [];
+  const closedHistoryMs = history.reduce((sum, entry) => {
+    if (entry && entry.resumedAt && Number.isFinite(Number(entry.durationSeconds))) {
+      return sum + Math.max(0, Number(entry.durationSeconds) * 1000);
+    }
+    return sum;
+  }, 0);
+  const storedTotalMs = Number.isFinite(Number(cs.total_paused_ms))
+    ? Math.max(0, Number(cs.total_paused_ms))
+    : Math.max(closedHistoryMs, Number(cs.pausedDuration) || 0);
+  const openEntry = history.length > 0 && !history[history.length - 1]?.resumedAt
+    ? history[history.length - 1]
+    : null;
+  const activeStartIso = isPaused ? (openEntry?.pausedAt || cs.pause_started_at || cs.pausedAt || null) : null;
+  const activeStartMs = activeStartIso ? new Date(activeStartIso).getTime() : NaN;
+  const activePauseMs = Number.isFinite(activeStartMs) ? Math.max(0, nowMs - activeStartMs) : 0;
+  return Math.round(storedTotalMs + activePauseMs);
+}
 
 
 let _supabase = null;
@@ -688,10 +770,25 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       }
     }
 
+    const defaultAnnouncerVoice = await getVenueDefaultAnnouncerVoice(tournament.venue_id);
+    const publicPauseHistory = Array.isArray(clockState?.pause_history)
+      ? clockState.pause_history.slice(-25).map((entry) => ({
+          pausedAt: entry?.pausedAt || null,
+          resumedAt: entry?.resumedAt || null,
+          reason: entry?.reason || null,
+          durationSeconds: Number.isFinite(Number(entry?.durationSeconds)) ? Number(entry.durationSeconds) : null,
+        }))
+      : [];
+    const totalPausedMs = computeTotalPausedMs(clockState, tournament.status === 'paused', serverNowMs);
+    const openPauseEntry = Array.isArray(clockState?.pause_history) && clockState.pause_history.length > 0 && !clockState.pause_history[clockState.pause_history.length - 1]?.resumedAt
+      ? clockState.pause_history[clockState.pause_history.length - 1]
+      : null;
+
     return res.status(200).json({
       success: true,
       data: {
         preset: screenPreset,
+        defaultAnnouncerVoice,
         server_now: new Date(serverNowMs).toISOString(),
         server_now_ms: serverNowMs,
         is_bba: isBba,
@@ -716,10 +813,10 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           timeRemaining: remainingSeconds, // in seconds
           levelDuration: (currentBlind?.duration ?? currentBlind?.duration_minutes ?? 0), // in minutes
           levelStartedAt: clockState?.levelStartedAt,
-          pausedAt: tournament.status === 'paused' ? (clockState?.pausedAt || null) : null,
+          pausedAt: tournament.status === 'paused' ? (openPauseEntry?.pausedAt || clockState?.pause_started_at || clockState?.pausedAt || null) : null,
           pauseReason: tournament.status === 'paused' ? (clockState?.pause_reason || null) : null,
-          pauseHistory: Array.isArray(clockState?.pause_history) ? clockState.pause_history.slice(-25) : [],
-          totalPausedMs: Number(clockState?.pausedDuration) || 0,
+          pauseHistory: publicPauseHistory,
+          totalPausedMs,
           // B-30: manual break countdown for the displays.
           onBreak: Boolean(clockState?.on_break),
           breakEndsAt: clockState?.on_break ? (clockState.break_ends_at || null) : null,
@@ -907,11 +1004,18 @@ async function handleClockAction(req, res, tournamentId, staff) {
           isRunning: true,
           levelStartedAt: new Date().toISOString(),
           pausedAt: null,
+          pause_started_at: null,
           pausedDuration: 0,
+          total_paused_ms: 0,
+          pause_reason: null,
+          pause_history: [],
+          final_level_completed_pause: false,
           // Cards are in the air: a stale break flag would leave BREAK burned
           // onto every display while the event runs.
           on_break: false,
           break_started_at: null,
+          break_ends_at: null,
+          break_minutes: null,
           pre_break_status: null
         };
 
@@ -947,6 +1051,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
           isRunning: false,
           levelStartedAt: clockState.levelStartedAt || pauseNow,
           pausedAt: pauseNow,
+          pause_started_at: pauseNow,
           pausedDuration: clockState.pausedDuration || 0,
           pause_reason: pauseReason,
           pause_history: nextHistory,
@@ -991,28 +1096,30 @@ async function handleClockAction(req, res, tournamentId, staff) {
         const resumeTo = RUNNING_STATES.includes(clockState.pre_break_status)
           ? clockState.pre_break_status
           : 'running';
-        const prevHistory = Array.isArray(clockState.pause_history) ? [...clockState.pause_history] : [];
-        if (prevHistory.length > 0 && !prevHistory[prevHistory.length - 1]?.resumedAt) {
-          const openEntry = prevHistory[prevHistory.length - 1];
-          const startedMs = openEntry?.pausedAt ? new Date(openEntry.pausedAt).getTime() : NaN;
-          prevHistory[prevHistory.length - 1] = {
-            ...openEntry,
-            resumedAt: resumeNowIso,
-            durationSeconds: Number.isFinite(startedMs) ? Math.max(0, Math.round((resumeNowMs - startedMs) / 1000)) : null,
-          };
-        }
+        const closedPause = closeOpenPauseHistory(clockState, resumeNowMs);
+        const wasFinalLevelAutoPaused = clockState.final_level_completed_pause === true;
         updates = { status: resumeTo };
         clockState = {
           isRunning: true,
-          levelStartedAt: clockState.levelStartedAt,
+          // When resuming from a final-level-completed auto-pause, start a fresh
+          // extended level timer so auto-advance does not immediately re-pause in a loop.
+          levelStartedAt: wasFinalLevelAutoPaused ? resumeNowIso : clockState.levelStartedAt,
           pausedAt: null,
-          pausedDuration: (clockState.pausedDuration || 0) + (clockState.pausedAt ? resumeNowMs - new Date(clockState.pausedAt).getTime() : 0),
+          pause_started_at: null,
+          pausedDuration: wasFinalLevelAutoPaused
+            ? 0
+            : (clockState.pausedDuration || 0) + (clockState.pausedAt ? resumeNowMs - new Date(clockState.pausedAt).getTime() : 0),
           pause_reason: null,
-          pause_history: prevHistory.slice(-25),
+          pause_history: closedPause.pause_history,
+          total_paused_ms: closedPause.total_paused_ms,
+          final_level_completed_pause: false,
+          ...(wasFinalLevelAutoPaused ? { extended: true } : {}),
           // Resuming play ends any break. Without this the TD could press Play
           // and the displays kept showing BREAK for the rest of the level.
           on_break: false,
           break_started_at: null,
+          break_ends_at: null,
+          break_minutes: null,
           pre_break_status: null
         };
         break;
@@ -1059,8 +1166,10 @@ async function handleClockAction(req, res, tournamentId, staff) {
               isRunning: false,
               levelStartedAt: clockState.levelStartedAt || pauseNow,
               pausedAt: pauseNow,
+              pause_started_at: pauseNow,
               pausedDuration: clockState.pausedDuration || 0,
               pause_reason: 'Final Level Completed',
+              final_level_completed_pause: true,
               pause_history: [
                 ...prevHistory.slice(-24),
                 {
@@ -1337,6 +1446,8 @@ async function handleClockAction(req, res, tournamentId, staff) {
             ...clockState,
             isRunning: false,
             pausedAt: breakNow,
+            pause_started_at: breakNow,
+            pause_reason: null,
             pausedDuration: clockState.pausedDuration || 0,
             on_break: true,
             break_started_at: breakNow,
@@ -1366,6 +1477,8 @@ async function handleClockAction(req, res, tournamentId, staff) {
           });
         }
         if (tournament.status === 'paused') {
+          const endBreakNowMs = Date.now();
+          const closedPause = closeOpenPauseHistory(clockState, endBreakNowMs);
           const resumeTo = RUNNING_STATES.includes(clockState.pre_break_status)
             ? clockState.pre_break_status
             : 'running';
@@ -1374,7 +1487,11 @@ async function handleClockAction(req, res, tournamentId, staff) {
             ...clockState,
             isRunning: true,
             pausedAt: null,
-            pausedDuration: (clockState.pausedDuration || 0) + (clockState.pausedAt ? Date.now() - new Date(clockState.pausedAt).getTime() : 0),
+            pause_started_at: null,
+            pause_reason: null,
+            pause_history: closedPause.pause_history,
+            total_paused_ms: closedPause.total_paused_ms,
+            pausedDuration: (clockState.pausedDuration || 0) + (clockState.pausedAt ? endBreakNowMs - new Date(clockState.pausedAt).getTime() : 0),
             on_break: false,
             break_started_at: null,
             break_ends_at: null,
@@ -1416,15 +1533,20 @@ async function handleClockAction(req, res, tournamentId, staff) {
         // The pre-break status is remembered so resuming returns to
         // 'final_table' rather than demoting the event to 'running'.
         if (!isCurrentlyOnBreak && isCurrentlyRunning) {
+          const breakToggleNow = new Date().toISOString();
           updates = { status: 'paused' };
           clockState = {
             ...clockState,
             isRunning: false,
-            pausedAt: new Date().toISOString(),
+            pausedAt: breakToggleNow,
+            pause_started_at: breakToggleNow,
+            pause_reason: null,
             pausedDuration: clockState.pausedDuration || 0,
             pre_break_status: tournament.status
           };
         } else if (isCurrentlyOnBreak && tournament.status === 'paused') {
+          const resumeNowMs = Date.now();
+          const closedPause = closeOpenPauseHistory(clockState, resumeNowMs);
           const resumeTo = RUNNING_STATES.includes(clockState.pre_break_status)
             ? clockState.pre_break_status
             : 'running';
@@ -1433,7 +1555,11 @@ async function handleClockAction(req, res, tournamentId, staff) {
             ...clockState,
             isRunning: true,
             pausedAt: null,
-            pausedDuration: (clockState.pausedDuration || 0) + (clockState.pausedAt ? Date.now() - new Date(clockState.pausedAt).getTime() : 0),
+            pause_started_at: null,
+            pause_reason: null,
+            pause_history: closedPause.pause_history,
+            total_paused_ms: closedPause.total_paused_ms,
+            pausedDuration: (clockState.pausedDuration || 0) + (clockState.pausedAt ? resumeNowMs - new Date(clockState.pausedAt).getTime() : 0),
             pre_break_status: null
           };
         }
@@ -1441,14 +1567,16 @@ async function handleClockAction(req, res, tournamentId, staff) {
       }
 
       case 'final_table': {
-        if (!['running', 'paused', 'final_table'].includes(tournament.status)) {
+        if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
             error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Running' }
           });
         }
+        const alreadyFinalTable = tournament.status === 'final_table' || clockState.final_table === true;
+        const ftNow = new Date().toISOString();
         let autoPauseFt = req.body?.auto_pause === true;
-        if (!autoPauseFt && tournament.status !== 'paused') {
+        if (!autoPauseFt && tournament.status !== 'paused' && !alreadyFinalTable) {
           try {
             const { data: vRow, error: vErr } = await getSupabase()
               .from('commander_venue_settings')
@@ -1460,22 +1588,29 @@ async function handleClockAction(req, res, tournamentId, staff) {
           } catch { /* fallback */ }
         }
         if (tournament.status === 'paused') {
-          clockState = { ...clockState, pre_break_status: 'final_table' };
-        } else if (autoPauseFt) {
-          const pauseNow = new Date().toISOString();
+          clockState = {
+            ...clockState,
+            final_table: true,
+            final_table_started_at: clockState.final_table_started_at || ftNow,
+            pre_break_status: 'final_table',
+          };
+        } else if (autoPauseFt && !alreadyFinalTable) {
           const prevHistory = Array.isArray(clockState.pause_history) ? clockState.pause_history : [];
           updates = { status: 'paused' };
           clockState = {
             ...clockState,
             isRunning: false,
-            levelStartedAt: clockState.levelStartedAt || pauseNow,
-            pausedAt: pauseNow,
+            levelStartedAt: clockState.levelStartedAt || ftNow,
+            pausedAt: ftNow,
+            pause_started_at: ftNow,
             pausedDuration: clockState.pausedDuration || 0,
             pause_reason: 'Final Table Redraw',
+            final_table: true,
+            final_table_started_at: clockState.final_table_started_at || ftNow,
             pause_history: [
               ...prevHistory.slice(-24),
               {
-                pausedAt: pauseNow,
+                pausedAt: ftNow,
                 resumedAt: null,
                 reason: 'Final Table Redraw',
                 durationSeconds: null,
@@ -1486,23 +1621,52 @@ async function handleClockAction(req, res, tournamentId, staff) {
           };
         } else {
           updates = { status: 'final_table' };
+          clockState = {
+            ...clockState,
+            final_table: true,
+            final_table_started_at: clockState.final_table_started_at || ftNow,
+          };
         }
         break;
       }
 
-      case 'end':
+      case 'end': {
         if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
             error: { code: 'VALIDATION_ERROR', message: 'Tournament Cannot Be Ended' }
           });
         }
+        const endNowMs = Date.now();
+        const closedEndPause = tournament.status === 'paused'
+          ? closeOpenPauseHistory(clockState, endNowMs)
+          : {
+              pause_history: Array.isArray(clockState?.pause_history) ? clockState.pause_history.slice(-25) : [],
+              total_paused_ms: computeTotalPausedMs(clockState, false, endNowMs),
+            };
         updates = {
           status: 'completed',
-          ended_at: new Date().toISOString()
+          ended_at: new Date(endNowMs).toISOString()
         };
-        clockState = null;
+        // Preserve compact completed archive so post-event TD Reports retain full pause audit history.
+        clockState = {
+          isRunning: false,
+          levelStartedAt: null,
+          pausedAt: null,
+          pause_started_at: null,
+          pausedDuration: 0,
+          pause_reason: null,
+          pause_history: closedEndPause.pause_history,
+          total_paused_ms: closedEndPause.total_paused_ms,
+          on_break: false,
+          break_started_at: null,
+          break_ends_at: null,
+          break_minutes: null,
+          pre_break_status: null,
+          final_level_completed_pause: false,
+        };
         break;
+      }
 
       default:
         return res.status(400).json({

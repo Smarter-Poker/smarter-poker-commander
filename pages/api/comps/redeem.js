@@ -9,6 +9,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { cashTimeMinutes } from '../../../src/lib/commander/compRules';
+import { savedDeskRedemptionTimeMinutes } from '../../../src/lib/commander/compRedemptionReceipt';
 import { checkCompRedemptionEligibility } from '../../../src/lib/commander/compRedemptionGuard';
 import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
 import { canDo, denyUnless } from '../../../src/lib/commander/promotionRoles';
@@ -66,13 +67,13 @@ async function resolveStaffWithOverride(req) {
 
   const serialized = typeof rawOverride === 'string' ? rawOverride : JSON.stringify(rawOverride);
   const overrideResult = await verifyStaffSession({ headers: { 'x-staff-session': serialized } });
-  if (!overrideResult?.staff) {
+  if (!overrideResult?.staff || !overrideResult.receiptAuthorization) {
     return { error: { status: 403, message: 'Invalid Or Expired Staff Override Session' } };
   }
   if (String(overrideResult.staff.venue_id) !== String(sessionResult.staff.venue_id)) {
     return { error: { status: 403, message: 'Override Staff Is Not Authorized For This Venue' } };
   }
-  return { staff: overrideResult.staff, overrideUsed: true };
+  return { staff: overrideResult.staff, overrideUsed: overrideResult.receiptAuthorization === 'pin_override' };
 }
 
 async function redeemComps(req, res) {
@@ -86,7 +87,6 @@ async function redeemComps(req, res) {
       description,
       notes,
       location,
-      authorized_by,
       idempotency_key,
       time_minutes,
     } = req.body || {};
@@ -143,8 +143,19 @@ async function redeemComps(req, res) {
         });
       }
 
+      const idemKey = typeof idempotency_key === 'string' && idempotency_key.trim()
+        ? idempotency_key.trim().slice(0, 200)
+        : null;
+      let priorLog = null;
+      if (idemKey) {
+        const { data, error } = await getSupabase().from('commander_member_comp_log')
+          .select('*').eq('venue_id', member.venue_id).eq('member_id', member.id)
+          .eq('idempotency_key', idemKey).maybeSingle();
+        if (error) throw error;
+        priorLog = data;
+      }
       const currentBalance = parseFloat(member.comp_balance || 0);
-      if (currentBalance < parsedAmount) {
+      if (!priorLog && currentBalance < parsedAmount) {
         return res.status(400).json({
           success: false,
           error: `Insufficient Comp Balance. Available: $${currentBalance.toFixed(2)}`,
@@ -157,7 +168,7 @@ async function redeemComps(req, res) {
       // "redeemed" for any number of prepaid minutes. The room's rate is now
       // the ceiling; a request may only ask for fewer minutes than that.
       let timeDeltaMinutes = 0;
-      if (redemption_type === 'cash_time') {
+      if (redemption_type === 'cash_time' && !priorLog) {
         const { data: settings, error: settingsErr } = await getSupabase()
           .from('commander_venue_settings')
           .select('time_billing_rate')
@@ -182,14 +193,8 @@ async function redeemComps(req, res) {
       }
 
       const label = VALID_DESK_TYPES[redemption_type];
-      const idemKey = typeof idempotency_key === 'string' && idempotency_key.trim()
-        ? idempotency_key.trim().slice(0, 200)
-        : null;
       const voucherCode = `VCH-${String(member.venue_id).slice(-4)}-${Date.now().toString(36).toUpperCase().slice(-6)}`;
-      // The authorizer on the ledger is the verified staff member (the PIN
-      // override when there is one); the request's name is only a fallback for
-      // a session with no display name, as in comps/balances.
-      const authorizerName = staff.display_name || authorized_by || 'Staff';
+      const authorizerName = staff.display_name || staff.name || null;
 
       const reasonParts = [
         `Redeemed: ${label}`,
@@ -198,8 +203,8 @@ async function redeemComps(req, res) {
       ].filter(Boolean);
 
       const noteParts = [
+        `Desk Redemption v2: +${timeDeltaMinutes}m Time Credit`,
         `Voucher: ${voucherCode}`,
-        timeDeltaMinutes > 0 ? `+${timeDeltaMinutes}m Time Credit` : null,
         notes ? String(notes).trim() : null,
       ].filter(Boolean);
 
@@ -238,11 +243,12 @@ async function redeemComps(req, res) {
       }
 
       const isReplayed = compResult?.replayed === true;
-      let replayedTx = isReplayed ? (compResult?.transaction || null) : null;
+      let replayedTx = isReplayed ? (compResult?.transaction || priorLog || null) : null;
       if (isReplayed && !replayedTx && idemKey) {
         const { data: existingLog, error: existingLogErr } = await getSupabase()
           .from('commander_member_comp_log')
-          .select('id, member_id, venue_id, type, amount, comp_category, notes, created_at')
+          .select('id, member_id, venue_id, type, amount, comp_category, reason, notes, authorized_by, authorized_pin, balance_after, created_at')
+          .eq('venue_id', member.venue_id).eq('member_id', member.id)
           .eq('idempotency_key', idemKey)
           .maybeSingle();
         if (existingLogErr) throw existingLogErr;
@@ -268,9 +274,12 @@ async function redeemComps(req, res) {
       }
 
       const origVoucherMatch = isReplayed
-        ? String(replayedTx?.notes || '').match(/^Voucher:\s*([^\s|]+)/)
+        ? String(replayedTx?.notes || '').match(/^(?:Desk Redemption v2: \+\d+m Time Credit \| )?Voucher:\s*([^\s|]+)/)
         : null;
-      const responseVoucherCode = origVoucherMatch?.[1] || voucherCode;
+      const original = replayedTx || compResult?.transaction;
+      const responseVoucherCode = origVoucherMatch?.[1] || (isReplayed ? (original?.id || null) : voucherCode);
+      const printedMinutes = redemption_type !== 'cash_time' ? 0
+        : isReplayed ? savedDeskRedemptionTimeMinutes(original?.notes) : timeDeltaMinutes;
       const responseCreatedAt = (isReplayed && replayedTx?.created_at) ? replayedTx.created_at : new Date().toISOString();
       const newBalance = compResult?.member?.comp_balance
         ?? (isReplayed ? currentBalance : Math.max(0, Math.round((currentBalance - parsedAmount) * 100) / 100));
@@ -283,6 +292,7 @@ async function redeemComps(req, res) {
           const { data: logRow, error: logErr } = await getSupabase()
             .from('commander_member_comp_log')
             .select('id')
+            .eq('venue_id', member.venue_id).eq('member_id', member.id)
             .eq('idempotency_key', idemKey)
             .maybeSingle();
           if (logErr) {
@@ -312,12 +322,15 @@ async function redeemComps(req, res) {
           amount: parsedAmount,
           redemption_type,
           redemption_label: label,
-          location: location || null,
-          notes: notes || description || null,
-          time_minutes_added: timeDeltaMinutes,
+          location: isReplayed ? null : location || null,
+          notes: isReplayed ? null : notes || null,
+          reason: original?.reason || (isReplayed ? null : reasonParts.join(' - ')),
+          time_minutes_added: printedMinutes,
           new_balance: newBalance,
           new_time_balance: newTimeBalance,
-          authorized_by: authorizerName,
+          authorized_by: original?.authorized_by || (isReplayed ? null : authorizerName),
+          authorized_pin: original?.authorized_pin ?? (!isReplayed && Boolean(staffRes.overrideUsed)),
+          receipt_balance_after: original?.balance_after ?? null,
           replayed: isReplayed,
           created_at: responseCreatedAt,
           verification_token: verification?.token || null,

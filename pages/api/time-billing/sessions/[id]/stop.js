@@ -52,6 +52,7 @@ export default async function handler(req, res) {
 
     // Honor manager/cashier PIN or badge QR override on lower-role terminals (e.g. floor desk)
     let staff = terminalStaff;
+    let receiptAuthorization;
     const rawOverride = req.headers?.['x-staff-override'] || req.body?.override_staff_session;
     if (rawOverride && typeof commanderAuth.verifyStaffSession === 'function') {
       const serialized = typeof rawOverride === 'string' ? rawOverride : JSON.stringify(rawOverride);
@@ -69,6 +70,7 @@ export default async function handler(req, res) {
         return res.status(403).json({ success: false, error: 'Override Staff Is Not Authorized For This Venue' });
       }
       staff = verified.staff;
+      receiptAuthorization = verified.receiptAuthorization;
     }
 
     // 2026-12-10 (lane CMD-C): stopping a session fixes its charge and awards
@@ -351,6 +353,10 @@ export default async function handler(req, res) {
         success: true,
         data: {
           ...updated,
+          receipt_attribution: {
+            employee_name: terminalStaff?.display_name || staff?.display_name || null,
+            authorized_by: ['pin_override', 'badge_override'].includes(receiptAuthorization) ? staff?.display_name || null : null,
+          },
           auto_comp_awarded: autoCompAwarded,
           session_comp_awarded: sessionCompAwarded,
         },

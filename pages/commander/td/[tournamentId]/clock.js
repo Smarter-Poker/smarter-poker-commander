@@ -309,6 +309,7 @@ export default function TDClock() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [messageText, setMessageText] = useState('');
   const [broadcastOverPa, setBroadcastOverPa] = useState(true);
+  const [customPauseReason, setCustomPauseReason] = useState('');
   const [showMessage, setShowMessage] = useState(false);
   const [showEndConfirm, setShowEndConfirm] = useState(false);
   // Key of the floor announcement currently being sent (banner + push).
@@ -342,6 +343,8 @@ export default function TDClock() {
   const timerRef = useRef(null);
   const shotTimerRef = useRef(null);
   const containerRef = useRef(null);
+  const actionBusyRef = useRef(false);
+  const warnedManualBreakRef = useRef(null);
   // Server-Clock Drift Correction refs: offset = server_now_ms - Date.now()
   const serverOffsetRef = useRef(0);
   const targetEndServerMsRef = useRef(null);
@@ -551,6 +554,11 @@ export default function TDClock() {
         if (nextSecs === prev) return;
         prevClockSecsRef.current = nextSecs;
 
+        // Reset warning latches if TD added time back above threshold
+        if (nextSecs > 65 && warnedLevelRef.current === currentIdx) warnedLevelRef.current = null;
+        if (nextSecs > 35 && warned30LevelRef.current === currentIdx) warned30LevelRef.current = null;
+        if (nextSecs > 15 && warned10LevelRef.current === currentIdx) warned10LevelRef.current = null;
+
         // One-minute warning (fires once per level when crossing 60s)
         if (prev != null && prev > 60 && nextSecs <= 60 && nextSecs > 0 && warnedLevelRef.current !== currentIdx) {
           warnedLevelRef.current = currentIdx;
@@ -562,6 +570,8 @@ export default function TDClock() {
                 : 'One Minute Remaining In The Current Level.',
               {
                 force: true,
+                playChime: false,
+                delayMs: 350,
                 clipKey: isBreakRow ? 'break_one_minute' : 'one_minute_warning',
                 voiceId: announcerVoiceRef.current,
               }
@@ -609,6 +619,8 @@ export default function TDClock() {
     if (currentIdx !== lastAnnouncedLevelRef.current) {
       lastAnnouncedLevelRef.current = currentIdx;
       warnedLevelRef.current = null;
+      warned30LevelRef.current = null;
+      warned10LevelRef.current = null;
       if (paEnabledRef.current) {
         const row = structure[currentIdx];
         let displayNum = 0;
@@ -670,6 +682,8 @@ export default function TDClock() {
   }, [shotClockRunning]);
 
   const clockAction = useCallback(async (action, extra = {}) => {
+    if (actionBusyRef.current) return false;
+    actionBusyRef.current = true;
     setActionLoading(action);
     try {
       const body = { action, ...extra };
@@ -782,6 +796,7 @@ export default function TDClock() {
       setToast({ type: 'error', text: 'Clock Action Failed. Check Console.' });
       return false;
     } finally {
+      actionBusyRef.current = false;
       setActionLoading(null);
     }
   }, [floor?.clock?.current_level, tournamentId, fetchFloor]);
@@ -804,9 +819,9 @@ export default function TDClock() {
   // Space = Play/Pause, ArrowRight = +1 Min, ArrowLeft = -1 Min, N = Next Level, P = Prev Level, B = Break
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (showMessage || showEndConfirm || actionLoading) return;
+      if (e.repeat || showMessage || showEndConfirm || actionLoading) return;
       const tag = (e.target?.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || tag === 'button' || tag === 'a' || e.target?.isContentEditable) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       const cs = floor?.clock?.clock_state || {};
@@ -819,15 +834,19 @@ export default function TDClock() {
         e.preventDefault();
         clockAction(runningNow ? 'pause' : (notStartedNow ? 'start' : 'resume'));
       } else if (e.key === 'ArrowRight') {
+        if (notStartedNow) return;
         e.preventDefault();
         clockAction('adjust_time', { delta_seconds: 60 });
       } else if (e.key === 'ArrowLeft') {
+        if (notStartedNow) return;
         e.preventDefault();
         clockAction('adjust_time', { delta_seconds: -60 });
       } else if (e.key === 'n' || e.key === 'N') {
+        if (notStartedNow) return;
         e.preventDefault();
         clockAction('next_level');
       } else if (e.key === 'p' || e.key === 'P') {
+        if (notStartedNow) return;
         e.preventDefault();
         clockAction('prev_level');
       } else if (e.key === 'b' || e.key === 'B') {
@@ -949,9 +968,21 @@ export default function TDClock() {
       });
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success) {
+        const ftData = apiData(json);
         triggerTvTournamentMoment(floor?.tournament?.venue_id, {
           moment: 'final_table_redraw',
           tournament_name: floor?.tournament?.name || '',
+        });
+        if (paEnabledRef.current) {
+          announceCustom('Final Table. Players Please Take Your Assigned Seats.', {
+            force: true,
+            clipKey: 'final_table',
+            voiceId: announcerVoiceRef.current,
+          });
+        }
+        setToast({
+          type: 'success',
+          text: ftData?.auto_paused ? 'Final Table Set. Clock Auto-Paused.' : 'Final Table Set.',
         });
         await fetchFloor();
         broadcastChange('tournaments');
@@ -981,7 +1012,26 @@ export default function TDClock() {
       }
       const spokenText = messageText.trim();
       if (broadcastOverPa && spokenText) {
-        announceCustom(spokenText, { force: true, voiceId: announcerVoiceRef.current });
+        // Read custom TD text verbatim without hijacking into a canned clip
+        announceCustom(spokenText, {
+          force: true,
+          preferClip: false,
+          voiceId: announcerVoiceRef.current,
+        });
+        // Dispatch to room PA TVs (non-fatal if takeover API unavailable)
+        if (floor?.tournament?.venue_id) {
+          commanderFetch('/api/commander/displays/takeover', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'announce_audio',
+              venue_id: floor.tournament.venue_id,
+              message: spokenText,
+              voice_id: announcerVoiceRef.current,
+              chime: true,
+            }),
+          }).catch(() => {});
+        }
       }
       setMessageText('');
       setShowMessage(false);
@@ -1051,7 +1101,6 @@ export default function TDClock() {
           break: 'break',
           color_up: 'color_up',
           final_table: 'final_table_redraw',
-          bubble: 'bubble',
           hand_for_hand: 'hand_for_hand',
         };
         const mappedMoment = momentByKey[item.key];
@@ -1064,12 +1113,28 @@ export default function TDClock() {
           });
         }
       }
-      if ((bannerOk || pushOk) && paEnabledRef.current && item.clipKey) {
-        announceCustom(item.notifyMessage || item.message, {
-          force: true,
-          clipKey: item.clipKey,
-          voiceId: announcerVoiceRef.current,
-        });
+      if ((bannerOk || pushOk) && item.clipKey) {
+        if (paEnabledRef.current) {
+          announceCustom(item.notifyMessage || item.message, {
+            force: true,
+            clipKey: item.clipKey,
+            voiceId: announcerVoiceRef.current,
+          });
+        }
+        if (floor?.tournament?.venue_id) {
+          commanderFetch('/api/commander/displays/takeover', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'announce_audio',
+              venue_id: floor.tournament.venue_id,
+              message: item.notifyMessage || item.message,
+              clip_key: item.clipKey,
+              voice_id: announcerVoiceRef.current,
+              chime: true,
+            }),
+          }).catch(() => {});
+        }
       }
 
       await fetchFloor();
@@ -1097,6 +1162,37 @@ export default function TDClock() {
     document.addEventListener('fullscreenchange', handler);
     return () => document.removeEventListener('fullscreenchange', handler);
   }, []);
+
+  // Compute manual-break countdown before early returns so the 1-minute warning
+  // hook always runs in the same order on every render (Rules of Hooks).
+  const earlyManualBreak = !!floor?.alerts?.on_break;
+  const earlyBreakEndsAt = floor?.alerts?.break_ends_at || null;
+  const earlySyncedNowMs = nowMs ? nowMs + serverOffsetRef.current : 0;
+  const earlyManualBreakEndsMs = earlyManualBreak && earlyBreakEndsAt
+    ? new Date(earlyBreakEndsAt).getTime()
+    : NaN;
+  const earlyManualBreakSecondsLeft = Number.isFinite(earlyManualBreakEndsMs) && earlySyncedNowMs
+    ? Math.max(0, Math.floor((earlyManualBreakEndsMs - earlySyncedNowMs) / 1000))
+    : null;
+
+  // Fire 1-minute break warning once for manual breaks
+  useEffect(() => {
+    if (!earlyManualBreak || !earlyBreakEndsAt || earlyManualBreakSecondsLeft == null) return;
+    if (earlyManualBreakSecondsLeft > 0 && earlyManualBreakSecondsLeft <= 60 && warnedManualBreakRef.current !== earlyBreakEndsAt) {
+      warnedManualBreakRef.current = earlyBreakEndsAt;
+      playClockWarning();
+      if (paEnabledRef.current) {
+        announceCustom('One Minute Remaining In Break. Players Please Take Your Seats.', {
+          force: true,
+          playChime: false,
+          delayMs: 350,
+          clipKey: 'break_one_minute',
+          voiceId: announcerVoiceRef.current,
+          dedupeKey: `td:${tournamentId}:manual-break-1min:${earlyBreakEndsAt}`,
+        });
+      }
+    }
+  }, [earlyManualBreak, earlyBreakEndsAt, earlyManualBreakSecondsLeft, tournamentId]);
 
   const navigateTo = (path) => router.push(`/commander/td/${tournamentId}${path}`);
 
@@ -1149,11 +1245,9 @@ export default function TDClock() {
   const manualBreak = !!alerts.on_break;
   const onBreak = manualBreak || rowIsBreak;
   // B-30 (2026-12-07): a manual break runs its own countdown (alerts.break_ends_at)
-  // and the server resumes play when it reaches zero.
-  const manualBreakEndsMs = manualBreak && alerts.break_ends_at ? new Date(alerts.break_ends_at).getTime() : NaN;
-  const manualBreakSecondsLeft = Number.isFinite(manualBreakEndsMs) && nowMs
-    ? Math.max(0, Math.floor((manualBreakEndsMs - nowMs) / 1000))
-    : null;
+  // and the server resumes play when it reaches zero. Apply server clock offset to eliminate drift.
+  const syncedNowMs = earlySyncedNowMs;
+  const manualBreakSecondsLeft = earlyManualBreakSecondsLeft;
   const breakSecondsLeft = clockSeconds ?? clockState.remaining_seconds ?? null;
   const isBba = Boolean(
     clockMeta?.is_bba ||
@@ -1300,9 +1394,12 @@ export default function TDClock() {
                     variant="primary"
                     type="button"
                     onClick={() => {
-                      armRoomAudio(announcerVoice);
-                      setAudioLockState('armed');
-                      setToast({ type: 'success', text: 'Room Audio Armed.' });
+                      const ok = armRoomAudio(announcerVoice);
+                      setAudioLockState(getAudioUnlockState());
+                      setToast({
+                        type: ok ? 'success' : 'error',
+                        text: ok ? 'Room Audio Armed.' : 'Browser Blocked Audio Unlock. Tap Again.',
+                      });
                     }}
                     className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-bold text-white"
                   >
@@ -1409,9 +1506,10 @@ export default function TDClock() {
 
             {/* PAUSED state banner when paused outside a break */}
             {isPaused && !onBreak && (() => {
-              const pausedAtMs = clockState.pausedAt ? new Date(clockState.pausedAt).getTime() : NaN;
-              const pausedElapsedSec = Number.isFinite(pausedAtMs) && nowMs
-                ? Math.max(0, Math.floor((nowMs - pausedAtMs) / 1000))
+              const pauseStartIso = clockState.pause_started_at || clockState.pausedAt || null;
+              const pausedAtMs = pauseStartIso ? new Date(pauseStartIso).getTime() : NaN;
+              const pausedElapsedSec = Number.isFinite(pausedAtMs) && syncedNowMs
+                ? Math.max(0, Math.floor((syncedNowMs - pausedAtMs) / 1000))
                 : null;
               const currentReason = clockState.pause_reason || null;
               return (
@@ -1462,7 +1560,50 @@ export default function TDClock() {
                         </SatinButton>
                       );
                     })}
+                    {currentReason && (
+                      <SatinButton
+                        type="button"
+                        variant="ghost"
+                        disabled={!!actionLoading}
+                        onClick={() => {
+                          setCustomPauseReason('');
+                          clockAction('set_pause_reason', { pause_reason: null });
+                        }}
+                        className="min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-bold text-[#BDD0E2]"
+                      >
+                        Clear Reason
+                      </SatinButton>
+                    )}
                   </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const clean = customPauseReason.trim();
+                      if (!clean) return;
+                      clockAction('set_pause_reason', { pause_reason: clean }).then((ok) => {
+                        if (ok) setCustomPauseReason('');
+                      });
+                    }}
+                    className="flex items-center gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={customPauseReason}
+                      onChange={(e) => setCustomPauseReason(e.target.value)}
+                      maxLength={80}
+                      placeholder="Custom Pause Reason For TV Banner..."
+                      aria-label="Custom Pause Reason For TV Banner"
+                      className="flex-1 min-h-[34px] px-3 py-1 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-[#F2F7FF] placeholder-[#9FB3C8]"
+                    />
+                    <SatinButton
+                      type="submit"
+                      variant="secondary"
+                      disabled={!!actionLoading || !customPauseReason.trim()}
+                      className="min-h-[34px] px-3 py-1 rounded-lg text-xs font-bold text-[#F2F7FF]"
+                    >
+                      Set Reason
+                    </SatinButton>
+                  </form>
                 </div>
               );
             })()}
@@ -1884,12 +2025,13 @@ export default function TDClock() {
             <SatinButton
               variant="secondary"
               type="button"
+              disabled={!!actionLoading}
               onClick={() => {
                 const act = toast.undoAction;
                 setToast(null);
                 clockAction(act, { _undo: true });
               }}
-              className="min-h-[28px] px-2.5 py-1 rounded-md text-xs font-bold text-white"
+              className="min-h-[28px] px-2.5 py-1 rounded-md text-xs font-bold text-white disabled:opacity-50"
             >
               {toast.undoLabel || 'Undo'}
             </SatinButton>
