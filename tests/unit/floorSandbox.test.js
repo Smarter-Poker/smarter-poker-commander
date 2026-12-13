@@ -14,6 +14,7 @@ import {
 } from '../../src/lib/probe/floorSandboxGuard.mjs';
 import {
   assertSandbox, restoreBaseline, runFloorSandbox, teardownFloorSandbox, loadSandboxRoom,
+  assertTabletDataNoPiiLeak,
 } from '../../src/lib/probe/floorSandboxWorkflow.mjs';
 import { createSandboxRoom } from './helpers/floorSandboxRoom.js';
 
@@ -113,12 +114,14 @@ describe('floor sandbox workflow (in-memory room)', () => {
       'Bring the sandbox to its baseline', 'Read the sandbox room', 'Open a cash game on Sandbox Table 1',
       'Open a must-move feeder on Sandbox Table 2', 'Assign Sandbox Dealer One to table 1', 'Advance the dealer rotation',
       'Create, claim and resolve a floor call', 'Must-move Sandbox Seat One from the feeder to the main game',
-      'Unseat the sandbox card', 'Close both games and release the tables', 'Return the dealers',
+      'Unseat the sandbox card', 'Verify table tablet QR scan-in and unseat (tablet_qr_and_verify)',
+      'Close both games and release the tables', 'Return the dealers',
       'Verify the sandbox is back at its starting state',
     ]);
     expect(checkpoints).toEqual(['tables-after-open', 'dealer-rotation-after-push', 'must-move-after-move', 'tables-after-close']);
     expect(result.moved).toEqual({ table: 1, seat: 1 });
     expect(result.tableChanged).toEqual({ table: 2, seat: 4 });
+    expect(result.tabletQrAndVerify).toEqual({ table: 1, seat: 1, mode: 'player_scan_in', hasTabletOps: true });
     expect(room.state.directives.length).toBeGreaterThanOrEqual(1);
     expect(room.state.directives.every((d) => d.dismissed)).toBe(true);
     expect(room.state.auditEntries.some((e) => e.action_type === 'dealer_push_undo')).toBe(true);
@@ -130,9 +133,65 @@ describe('floor sandbox workflow (in-memory room)', () => {
     expect(room.state.writes).toContain('POST /api/commander/games/must-move-status');
     expect(room.state.writes).toContain('POST /api/commander/dealers/swap');
     expect(room.state.writes).toContain('POST /api/commander/floor/table-changes');
+    expect(room.state.writes).toContain('POST /api/commander/dealer/player-scan-in');
+    expect(room.state.writes).toContain('POST /api/commander/dealer/player-unseat');
     expect(room.state.writes).toContain('DELETE /api/commander/dealer/device-token');
     expect(room.state.writes).toContain('POST /api/commander/tables/maintenance');
     expect(room.state.writes).toContain('PATCH /api/commander/tables/maintenance');
+  });
+
+  it('completes tablet_qr_and_verify cleanly on Texas zero-balance sandbox rooms without writing timed sessions', async () => {
+    const room = createSandboxRoom({ venueId: VENUE, venueType: 'texas', scanInNoTime: true });
+    await assertSandbox(room.api, guardInput(room));
+    const result = await runFloorSandbox({ api: room.api, venueId: VENUE, runTag: 'unit-texas' });
+    expect(result.tabletQrAndVerify).toEqual({ table: 1, seat: 1, mode: 'texas_no_time_fallback', hasTabletOps: true });
+    expect(room.audit().timed_sessions).toBe(0);
+    expect(baselineDifferences(room.audit())).toEqual([]);
+  });
+
+  it('unseats Seat 1 in finally even when tablet_qr_and_verify fails mid-step after scan-in', async () => {
+    // Call #1 to tablet-data is Step A (initial check); call #2 is right after player-scan-in seats Seat 1.
+    const room = createSandboxRoom({
+      venueId: VENUE,
+      failOn: { method: 'GET', path: /\/dealer\/tablet-data$/, onCall: 2 },
+    });
+    await assertSandbox(room.api, guardInput(room));
+    await expect(runFloorSandbox({ api: room.api, venueId: VENUE, runTag: 'unit-midfail' }))
+      .rejects.toThrow(/Verify scanned player appears in tablet-data: HTTP 500/);
+    // Even before teardownFloorSandbox runs, the step's own finally block immediately cleared Seat 1.
+    expect(room.audit().occupied_table_seats).toBe(0);
+    expect(room.audit().occupied_game_seats).toBe(0);
+    expect(await teardownFloorSandbox(room.api, guardInput(room))).toEqual({ restored: true });
+    expect(baselineDifferences(room.audit())).toEqual([]);
+  });
+
+  it('rejects tablet-data payloads that leak PII on staff or public responses', () => {
+    expect(() => assertTabletDataNoPiiLeak({
+      access: 'public',
+      table: { table_number: 1 },
+      tablet_ops: {},
+      players: [{ seat_number: 1, player_name: 'Sandbox S.', membership_tier: null }],
+      dealer: { name: 'Sandbox D.' },
+    }, { expectedTableNumber: 1 })).not.toThrow();
+
+    expect(() => assertTabletDataNoPiiLeak({
+      access: 'staff',
+      table: { table_number: 1 },
+      players: [{ seat_number: 1, player_name: 'Sandbox Seat One', member_number: 'SBX-1' }],
+    })).toThrow(/leaked forbidden PII field "member_number"/);
+
+    expect(() => assertTabletDataNoPiiLeak({
+      access: 'public',
+      table: { table_number: 1 },
+      players: [{ seat_number: 1, player_name: 'Sandbox S.', member_id: 'secret-uuid', membership_tier: null }],
+    })).toThrow(/Public tablet data leaked restricted field "member_id"/);
+
+    expect(() => assertTabletDataNoPiiLeak({
+      access: 'staff',
+      table: { table_number: 1 },
+      players: [],
+      dealer: { name: 'Sandbox Dealer One', employee_id: 'EMP-99' },
+    })).toThrow(/leaked forbidden dealer field "employee_id"/);
   });
 
   it('restoreBaseline recovers a floor call claimed by another staff member and a stuck reserved table', async () => {

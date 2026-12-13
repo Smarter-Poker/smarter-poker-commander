@@ -1,0 +1,1006 @@
+import { test, expect, type BrowserContext, type Page, type Route } from '@playwright/test';
+
+// Table Tablets Wave 4 Closed-Loop Workflows & Two-Device Concurrency E2E Suite (2026-12-13)
+//
+// Deterministic mock-backed Playwright E2E coverage aligned with Lanes 1-4 contracts:
+//   1. Two-Device Cage vs Dealer Race (409 SEAT_OCCUPIED) + Outgoing Move-Order Banner
+//      on /commander/tablet/4 + Incoming Move badge & one-tap Verify on /commander/tablet/5
+//   2. Batch "Verify Table Roster" (Verify All Present + Absent / Blinded-Off) via
+//      POST /api/commander/tournaments/:id/tables/4/verify-batch + Dual-Operator Idempotent Verify
+//   3. Offline Dealer Verify Queue & Auto-Flush with X-Idempotency-Key + Connection Sync Pill
+//   4. Unified Sit Player (no duplicate Scan QR), High-Hand Pill, EN/ES Toggle,
+//      Rapid-Seat auto-advance, Instant Remote Revoke credential wipe, Break Chip Count keypad
+//      (25.5 + K -> 25,500), and Fleet Pairing QR Wall Sheet + Battery/Sync Telemetry badges
+
+test.use({ serviceWorkers: 'block', video: 'off', trace: 'off' });
+
+const VENUE = 990042;
+const TOURNAMENT_ID = '44444444-4444-4444-8444-444444444404';
+const TABLE_4_ID = '11111111-1111-4111-8111-111111111104';
+const TABLE_5_ID = '11111111-1111-4111-8111-111111111105';
+const TABLE_2_ID = '11111111-1111-4111-8111-111111111102';
+const CASH_GAME_2_ID = '22222222-2222-4222-8222-222222222202';
+
+const ENTRY_1 = '55555555-5555-4555-8555-555555555501';
+const ENTRY_2 = '55555555-5555-4555-8555-555555555502';
+const ENTRY_3 = '55555555-5555-4555-8555-555555555503';
+
+type MockTournamentSeat = {
+  id: string;
+  entry_id: string;
+  session_id: string;
+  tournament_id: string;
+  user_id: string | null;
+  player_name: string;
+  table_number: number;
+  seat_number: number;
+  current_chips: number;
+  is_tournament_player: boolean;
+  status: string;
+  verified: boolean;
+  verified_at: string | null;
+  pending_verification: boolean;
+  incoming_move: boolean;
+  incoming_move_from: number | null;
+  absent_marked: boolean;
+  blinded_off: boolean;
+  bounties_collected: number;
+  metadata: Record<string, unknown>;
+};
+
+type MockCashSeat = {
+  id: string;
+  session_id: string;
+  player_name: string;
+  member_id: string;
+  seat_number: number;
+  table_number: number;
+  status: string;
+  session_status: string;
+  time_remaining: number;
+  time_balance_minutes: number;
+  membership_status: string;
+  membership_tier: string;
+  is_tournament_player: false;
+};
+
+type OutgoingMoveOrder = {
+  entry_id: string;
+  player_name: string;
+  from_seat: number;
+  to_table: number;
+  to_seat: number;
+  moved_at: string;
+};
+
+type Wave4RoomState = {
+  t4Players: MockTournamentSeat[];
+  t5Players: MockTournamentSeat[];
+  t2Players: MockCashSeat[];
+  t4MoveOrders: OutgoingMoveOrder[];
+  failVerifyWithNetworkReset: boolean;
+  revokedTables: Set<number>;
+  verifyCalls: Array<{ entryId: string; body: Record<string, unknown>; idempotencyKey: string }>;
+  batchVerifyCalls: Array<{ tableNumber: number; body: Record<string, unknown>; idempotencyKey: string }>;
+  scanInCalls: Array<{ body: Record<string, unknown>; status: number }>;
+  chipCalls: Array<{ entryId: string; chips: number }>;
+  pairingSheetCalls: Array<Record<string, unknown>>;
+};
+
+function makeTournamentSeat(overrides: Partial<MockTournamentSeat> & { entry_id: string; player_name: string; seat_number: number }): MockTournamentSeat {
+  const verified = overrides.verified ?? false;
+  const verifiedAt = verified ? (overrides.verified_at ?? new Date().toISOString()) : null;
+  const tableNum = overrides.table_number ?? 4;
+  return {
+    id: overrides.entry_id,
+    entry_id: overrides.entry_id,
+    session_id: `tournament-${overrides.entry_id}`,
+    tournament_id: TOURNAMENT_ID,
+    user_id: null,
+    player_name: overrides.player_name,
+    table_number: tableNum,
+    seat_number: overrides.seat_number,
+    current_chips: overrides.current_chips ?? 25000,
+    is_tournament_player: true,
+    status: overrides.status ?? (verified ? 'active' : 'seated'),
+    verified,
+    verified_at: verifiedAt,
+    pending_verification: overrides.pending_verification ?? !verified,
+    incoming_move: overrides.incoming_move ?? false,
+    incoming_move_from: overrides.incoming_move_from ?? null,
+    absent_marked: overrides.absent_marked ?? false,
+    blinded_off: overrides.blinded_off ?? false,
+    bounties_collected: overrides.bounties_collected ?? 0,
+    metadata: overrides.metadata ?? { verified_at: verifiedAt },
+  };
+}
+
+function createWave4RoomState(): Wave4RoomState {
+  return {
+    t4Players: [],
+    t5Players: [],
+    t2Players: [],
+    t4MoveOrders: [],
+    failVerifyWithNetworkReset: false,
+    revokedTables: new Set<number>(),
+    verifyCalls: [],
+    batchVerifyCalls: [],
+    scanInCalls: [],
+    chipCalls: [],
+    pairingSheetCalls: [],
+  };
+}
+
+async function attachWave4Context(
+  context: BrowserContext,
+  baseURL: string | undefined,
+  state: Wave4RoomState,
+  opts: { tableNumber?: number; role?: string } = {},
+) {
+  const origin = new URL(baseURL!).origin;
+  if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin)) {
+    throw new Error('Synthetic Wave 4 tablet workflows require a local server.');
+  }
+
+  const now = new Date().toISOString();
+  const tournament = {
+    id: TOURNAMENT_ID,
+    venue_id: VENUE,
+    name: 'Wave 4 Championship',
+    status: 'running',
+    buyin_amount: 150,
+    buyin_fee: 30,
+    starting_chips: 25000,
+    current_level: 1,
+    blind_structure: [
+      { level: 1, small_blind: 100, big_blind: 200, ante: 200, duration: 20 },
+      { level: 2, small_blind: 200, big_blind: 400, ante: 400, duration: 20 },
+    ],
+    settings: { clock_preset_id: 'navy' },
+  };
+
+  await context.routeWebSocket((url) => !url.pathname.startsWith('/_next/'), (ws) => ws.close());
+
+  await context.addInitScript(({ targetOrigin, venueId, tableNum, role }) => {
+    if (location.origin !== targetOrigin) return;
+    const exp = new Date(Date.now() + 864e5 * 7).toISOString();
+    const venue = { id: venueId, name: 'Commander Wave 4 Club', timezone: 'America/Chicago' };
+    localStorage.setItem('commander_venue', JSON.stringify(venue));
+    localStorage.setItem(
+      'commander_staff',
+      JSON.stringify({
+        id: `wave4-${role}`,
+        user_id: `wave4-${role}`,
+        role,
+        venue_id: venueId,
+        venue_name: venue.name,
+        display_name: role === 'cashier' ? 'Cage Operator' : 'Floor Lead',
+        auth_type: 'pin',
+        pin_verified: true,
+        sig: 'synthetic-wave4',
+        session_ts: Date.now(),
+        expires_at: exp,
+      }),
+    );
+    localStorage.setItem('commander_subscription', JSON.stringify({ venue_id: venueId, status: 'active', tier: 'enterprise' }));
+    localStorage.setItem('commander_td_auto_print_ticket', 'false');
+    localStorage.setItem('commander_tablet_lang', 'en');
+    localStorage.setItem(
+      'commander_device_credentials_v1',
+      JSON.stringify({
+        [`${venueId}:4`]: { token: 'tok-w4-table-4', expires_at: exp },
+        [`${venueId}:5`]: { token: 'tok-w4-table-5', expires_at: exp },
+        [`${venueId}:2`]: { token: 'tok-w4-table-2', expires_at: exp },
+      }),
+    );
+    localStorage.setItem(
+      'commander_device_token',
+      JSON.stringify({ token: `tok-w4-table-${tableNum}`, venue_id: venueId, table_number: tableNum, kind: 'tablet' }),
+    );
+  }, { targetOrigin: origin, venueId: VENUE, tableNum: opts.tableNumber ?? 4, role: opts.role ?? 'owner' });
+
+  await context.route('**/*', async (route: Route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const headers = {
+      'access-control-allow-origin': origin,
+      'access-control-allow-headers': '*',
+      'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+    };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (url.origin !== origin) return route.fulfill({ status: 204, headers, body: '' });
+    if (!url.pathname.startsWith('/api/')) return route.continue();
+
+    const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+    const method = req.method();
+    const ok = (data: unknown, status = 200) =>
+      route.fulfill({
+        status,
+        headers,
+        json: {
+          success: true,
+          data,
+          ...(data && typeof data === 'object' && !Array.isArray(data) ? data : {}),
+        },
+      });
+    const errRes = (status: number, code: string, message: string, extra: Record<string, unknown> = {}) =>
+      route.fulfill({
+        status,
+        headers,
+        json: {
+          success: false,
+          code,
+          error: { code, message },
+          message,
+          ...extra,
+        },
+      });
+
+    // POST /api/commander/tournaments/{tid}/register (Cage registration winning a contested seat)
+    if (method === 'POST' && path === `/tournaments/${TOURNAMENT_ID}/register`) {
+      const body = (req.postDataJSON() || {}) as Record<string, unknown>;
+      const tNum = Number(body.table_number ?? 4);
+      const sNum = Number(body.seat_number ?? 3);
+      const list = tNum === 5 ? state.t5Players : state.t4Players;
+      const existing = list.find((p) => p.seat_number === sNum);
+      if (existing) {
+        return errRes(409, 'SEAT_OCCUPIED', `Seat ${sNum} At Table ${tNum} Is Occupied By ${existing.player_name}`);
+      }
+      const created = makeTournamentSeat({
+        entry_id: String(body.entry_id || ENTRY_3),
+        player_name: String(body.player_name || 'Dana Cage'),
+        table_number: tNum,
+        seat_number: sNum,
+        verified: false,
+      });
+      if (tNum === 5) state.t5Players.push(created);
+      else state.t4Players.push(created);
+      return ok({ entry: created, seat_assignment: { table_number: tNum, seat_number: sNum } }, 201);
+    }
+
+    // POST /api/commander/tournaments/{tid}/tables/{tableNum}/verify-batch
+    const batchMatch = path.match(/^\/tournaments\/([^/]+)\/tables\/(\d+)\/verify-batch$/);
+    if (method === 'POST' && batchMatch) {
+      const tableNum = Number(batchMatch[2]);
+      const body = (req.postDataJSON() || {}) as Record<string, unknown>;
+      const idempKey = req.headers()['x-idempotency-key'] || String(body.idempotency_key || '');
+      state.batchVerifyCalls.push({ tableNumber: tableNum, body, idempotencyKey: idempKey });
+
+      const verifyIds = new Set(Array.isArray(body.verify_entry_ids) ? body.verify_entry_ids.map(String) : []);
+      const absentIds = new Set(Array.isArray(body.absent_entry_ids) ? body.absent_entry_ids.map(String) : []);
+      const stamp = new Date().toISOString();
+      const targetList = tableNum === 5 ? state.t5Players : state.t4Players;
+      const verifiedOut: MockTournamentSeat[] = [];
+      const absentOut: MockTournamentSeat[] = [];
+
+      for (const p of targetList) {
+        if (verifyIds.has(p.entry_id)) {
+          p.status = 'active';
+          p.verified = true;
+          p.verified_at = stamp;
+          p.pending_verification = false;
+          p.incoming_move = false;
+          p.absent_marked = false;
+          p.blinded_off = false;
+          p.metadata = { verified_at: stamp };
+          verifiedOut.push(p);
+        } else if (absentIds.has(p.entry_id)) {
+          p.status = 'seated';
+          p.verified = false;
+          p.verified_at = null;
+          p.pending_verification = true;
+          p.absent_marked = true;
+          p.blinded_off = true;
+          p.metadata = { verified_at: null, absent_marked_at: stamp, blinded_off: true };
+          absentOut.push(p);
+        }
+      }
+      return ok({
+        verified: verifiedOut,
+        absent: absentOut,
+        skipped: [],
+        counts: { verified: verifiedOut.length, absent: absentOut.length, skipped: 0 },
+      });
+    }
+
+    // POST /api/commander/tournaments/{tid}/entries/{eid}/verify
+    const verifyMatch = path.match(/^\/tournaments\/([^/]+)\/entries\/([^/]+)\/verify$/);
+    if (method === 'POST' && verifyMatch) {
+      if (state.failVerifyWithNetworkReset) {
+        return route.abort('connectionreset');
+      }
+      const entryId = decodeURIComponent(verifyMatch[2]);
+      const body = (req.postDataJSON() || {}) as Record<string, unknown>;
+      const idempKey = req.headers()['x-idempotency-key'] || String(body.idempotency_key || '');
+      state.verifyCalls.push({ entryId, body, idempotencyKey: idempKey });
+
+      const stamp = new Date().toISOString();
+      const target = [...state.t4Players, ...state.t5Players].find((p) => p.entry_id === entryId);
+      const alreadyVerified = Boolean(target?.verified && !target?.incoming_move);
+      if (target) {
+        target.status = 'active';
+        target.verified = true;
+        target.verified_at = target.verified_at || stamp;
+        target.pending_verification = false;
+        target.incoming_move = false;
+        target.absent_marked = false;
+        target.blinded_off = false;
+        target.metadata = { verified_at: target.verified_at };
+      }
+      state.t4MoveOrders = state.t4MoveOrders.filter((o) => o.entry_id !== entryId);
+      return ok({
+        entry: target || { id: entryId, entry_id: entryId, status: 'active' },
+        verified: true,
+        already_verified: alreadyVerified,
+        status: 'active',
+        verified_at: target?.verified_at || stamp,
+        pending_verification: false,
+      });
+    }
+
+    // PUT /api/commander/tournaments/{tid}/entries/{eid}/chips
+    const chipsMatch = path.match(/^\/tournaments\/([^/]+)\/entries\/([^/]+)\/chips$/);
+    if (method === 'PUT' && chipsMatch) {
+      const entryId = decodeURIComponent(chipsMatch[2]);
+      const body = (req.postDataJSON() || {}) as Record<string, unknown>;
+      const chips = Number(body.chips ?? 0);
+      state.chipCalls.push({ entryId, chips });
+      const target = [...state.t4Players, ...state.t5Players].find((p) => p.entry_id === entryId);
+      if (target) target.current_chips = chips;
+      return ok({ entry: target || { id: entryId, current_chips: chips }, chips });
+    }
+
+    // POST /api/commander/tournaments/{tid}/move-player
+    if (method === 'POST' && path === `/tournaments/${TOURNAMENT_ID}/move-player`) {
+      const body = (req.postDataJSON() || {}) as Record<string, unknown>;
+      const entryId = String(body.entry_id || '');
+      const toTable = Number(body.to_table ?? 5);
+      const toSeat = Number(body.to_seat ?? 2);
+      const idx = state.t4Players.findIndex((p) => p.entry_id === entryId);
+      if (idx < 0) return errRes(404, 'NOT_FOUND', 'Entry Not Found At Source Table');
+      const [moved] = state.t4Players.splice(idx, 1);
+      const fromTable = moved.table_number;
+      const fromSeat = moved.seat_number;
+      const movedAt = new Date().toISOString();
+      moved.table_number = toTable;
+      moved.seat_number = toSeat;
+      moved.status = 'seated';
+      moved.verified = false;
+      moved.verified_at = null;
+      moved.pending_verification = true;
+      moved.incoming_move = true;
+      moved.incoming_move_from = fromTable;
+      moved.metadata = {
+        verified_at: null,
+        incoming_move: { from_table: fromTable, from_seat: fromSeat, to_table: toTable, to_seat: toSeat, moved_at: movedAt },
+      };
+      if (toTable === 5) state.t5Players.push(moved);
+      else state.t4Players.push(moved);
+      state.t4MoveOrders.push({
+        entry_id: moved.entry_id,
+        player_name: moved.player_name,
+        from_seat: fromSeat,
+        to_table: toTable,
+        to_seat: toSeat,
+        moved_at: movedAt,
+      });
+      return ok({ move: { from_table: fromTable, from_seat: fromSeat, to_table: toTable, to_seat: toSeat }, entry: moved });
+    }
+
+    // POST /api/commander/dealer/player-scan-in
+    if (method === 'POST' && path === '/dealer/player-scan-in') {
+      const body = (req.postDataJSON() || {}) as Record<string, unknown>;
+      const tNum = Number(body.table_number);
+      const sNum = Number(body.seat_number) || 1;
+      const qr = String(body.qr_code || '');
+
+      if (tNum === 4 || tNum === 5) {
+        const list = tNum === 5 ? state.t5Players : state.t4Players;
+        const occupant = list.find((p) => p.seat_number === sNum);
+        if (occupant) {
+          state.scanInCalls.push({ body, status: 409 });
+          return errRes(409, 'SEAT_OCCUPIED', `Seat ${sNum} At Table ${tNum} Is Occupied By ${occupant.player_name}`);
+        }
+        const entry = makeTournamentSeat({
+          entry_id: `55555555-5555-4555-8555-5555555555${String(sNum).padStart(2, '0')}`,
+          player_name: qr.includes('RACE') ? 'Morgan Race' : `Scanned Player ${sNum}`,
+          table_number: tNum,
+          seat_number: sNum,
+          verified: true,
+        });
+        list.push(entry);
+        state.scanInCalls.push({ body, status: 200 });
+        return ok({ mode: 'tournament', entry, player_name: entry.player_name, table_number: tNum, seat_number: sNum, current_chips: 25000, verified: true });
+      }
+
+      // Cash table 2
+      const cashOcc = state.t2Players.find((p) => p.seat_number === sNum);
+      if (cashOcc) {
+        state.scanInCalls.push({ body, status: 409 });
+        return errRes(409, 'SEAT_OCCUPIED', `Seat ${sNum} Is Occupied By ${cashOcc.player_name}`);
+      }
+      const cashPlayer: MockCashSeat = {
+        id: `sess-cash-${sNum}`,
+        session_id: `sess-cash-${sNum}`,
+        player_name: qr.includes('001') ? 'Taylor Rapid One' : `Taylor Rapid ${sNum}`,
+        member_id: `mem-cash-${sNum}`,
+        seat_number: sNum,
+        table_number: 2,
+        status: 'active',
+        session_status: 'active',
+        time_remaining: 7200,
+        time_balance_minutes: 120,
+        membership_status: 'active',
+        membership_tier: 'gold',
+        is_tournament_player: false,
+      };
+      state.t2Players.push(cashPlayer);
+      state.scanInCalls.push({ body, status: 200 });
+      return ok({
+        mode: 'cash',
+        session: cashPlayer,
+        session_id: cashPlayer.session_id,
+        player_name: cashPlayer.player_name,
+        table_number: 2,
+        seat_number: sNum,
+        time_allocated_minutes: 120,
+        time_minutes: 120,
+      });
+    }
+
+    // POST /api/commander/dealer/device-token (fleet_pairing_sheet)
+    if (method === 'POST' && path === '/dealer/device-token') {
+      const body = (req.postDataJSON() || {}) as Record<string, unknown>;
+      if (String(body.action || '').toLowerCase() === 'fleet_pairing_sheet') {
+        state.pairingSheetCalls.push(body);
+        const nums = Array.isArray(body.table_numbers) && body.table_numbers.length > 0
+          ? body.table_numbers.map(Number)
+          : [2, 4, 5];
+        const expiresAt = new Date(Date.now() + 15 * 60_000).toISOString();
+        const items = nums.map((n) => ({
+          table_number: n,
+          table_name: `Table ${n}`,
+          pairing_code: `PAIR-T${n}-W4`,
+          token: `tok-sheet-${n}`,
+          qr_url: `${origin}/commander/tablet/${n}?venue=${VENUE}&pair_token=tok-sheet-${n}`,
+          expires_at: expiresAt,
+        }));
+        return ok({ items, expires_at: expiresAt });
+      }
+      return ok({ token: 'tok-single', table_number: Number(body.table_number || 4) }, 201);
+    }
+
+    // GET /api/commander/dealer/tablet-data
+    if (method === 'GET' && path === '/dealer/tablet-data') {
+      const tNum = Number(url.searchParams.get('table') || '4');
+      if (state.revokedTables.has(tNum)) {
+        return errRes(401, 'DEVICE_CREDENTIAL_REVOKED', 'This Tablet Was Revoked By Floor Staff', {
+          code: 'device_revoked',
+          revoked: true,
+        });
+      }
+      if (tNum === 2) {
+        return ok({
+          venue_name: 'Commander Wave 4 Club',
+          venue_type: 'texas',
+          access: 'device',
+          paired: true,
+          table: {
+            id: TABLE_2_ID,
+            venue_id: VENUE,
+            table_number: 2,
+            table_name: 'Table 2',
+            max_seats: 9,
+            status: 'in_use',
+            mode: 'cash',
+            table_purpose: 'cash',
+            game_type: 'NLH',
+            stakes: '1/3',
+            house_rules: {},
+          },
+          game: { id: CASH_GAME_2_ID, game_type: 'NLH', stakes: '1/3', status: 'running', max_players: 9 },
+          players: state.t2Players,
+          seats: state.t2Players,
+          sessions: state.t2Players,
+          dealer: { id: 'd-2', name: 'Jordan Dealer', started_at: now },
+          promotions: [],
+          announcements: [],
+          high_hand: {
+            id: 'hh-w4',
+            player_name: 'Riley North',
+            hand_rank: 'Quad Aces',
+            hand_description: 'Quad Aces',
+            notes: 'Quad Aces',
+            prize_amount: 500,
+            table_number: 2,
+          },
+          high_hand_ticker: {
+            player_name: 'Riley North',
+            hand_rank: 'Quad Aces',
+            prize_amount: 500,
+            ends_at: null,
+            created_at: now,
+          },
+          waitlist_count: 2,
+          outgoing_move_orders: [],
+          runner_requests: [],
+          incoming_holds: [],
+          next_tournament: null,
+          tablet_ops: {
+            default_tablet_language: 'en',
+            idle_tablet_dim_minutes: 15,
+            allow_freeroll_tablet_walkup_reg: false,
+            auto_print_seat_ticket: false,
+            unverified_alert_minutes: 10,
+          },
+          ping_requested_at: null,
+          active_directives: [],
+        });
+      }
+
+      const players = tNum === 5 ? state.t5Players : state.t4Players;
+      return ok({
+        venue_name: 'Commander Wave 4 Club',
+        venue_type: 'texas',
+        access: 'device',
+        paired: true,
+        table: {
+          id: tNum === 5 ? TABLE_5_ID : TABLE_4_ID,
+          venue_id: VENUE,
+          table_number: tNum,
+          table_name: `Table ${tNum}`,
+          max_seats: 9,
+          status: 'in_use',
+          mode: 'tournament',
+          table_purpose: 'tournament',
+          tournament_id: TOURNAMENT_ID,
+          game_type: 'NLH',
+          house_rules: {},
+        },
+        tournament,
+        players,
+        seats: players,
+        dealer: { id: 'd-1', name: 'Casey Dealer', started_at: now },
+        promotions: [],
+        announcements: [],
+        high_hand: null,
+        high_hand_ticker: null,
+        waitlist_count: 0,
+        outgoing_move_orders: tNum === 4 ? state.t4MoveOrders : [],
+        runner_requests: [],
+        incoming_holds: [],
+        next_tournament: null,
+        tablet_ops: {
+          default_tablet_language: 'en',
+          idle_tablet_dim_minutes: 15,
+          allow_freeroll_tablet_walkup_reg: false,
+          auto_print_seat_ticket: false,
+          unverified_alert_minutes: 10,
+        },
+        ping_requested_at: null,
+        active_directives: [],
+      });
+    }
+
+    if (method === 'GET' && path === '/tables/by-number') {
+      const tNum = Number(url.searchParams.get('tableNumber') || '4');
+      return ok({
+        id: tNum === 5 ? TABLE_5_ID : tNum === 2 ? TABLE_2_ID : TABLE_4_ID,
+        venue_id: VENUE,
+        table_number: tNum,
+        table_name: `Table ${tNum}`,
+        max_seats: 9,
+        status: 'in_use',
+        mode: tNum === 2 ? 'cash' : 'tournament',
+        table_purpose: tNum === 2 ? 'cash' : 'tournament',
+        ...(tNum === 2 ? { stakes: '1/3' } : { tournament_id: TOURNAMENT_ID, tournament }),
+        game_type: 'NLH',
+        hands_dealt: 10,
+      });
+    }
+
+    if (method === 'GET' && path === '/tables') {
+      const cashGame = {
+        id: CASH_GAME_2_ID,
+        venue_id: VENUE,
+        table_id: TABLE_2_ID,
+        game_type: 'NLH',
+        stakes: '1/3',
+        status: 'running',
+        current_players: state.t2Players.length,
+        max_players: 9,
+      };
+      return ok({
+        tables: [
+          { id: TABLE_2_ID, venue_id: VENUE, table_number: 2, table_name: 'Table 2', max_seats: 9, status: 'in_use', mode: 'cash', table_purpose: 'cash', game_type: 'NLH', stakes: '1/3', commander_games: [cashGame] },
+          { id: TABLE_4_ID, venue_id: VENUE, table_number: 4, table_name: 'Table 4', max_seats: 9, status: 'in_use', mode: 'tournament', table_purpose: 'tournament', tournament_id: TOURNAMENT_ID, tournament, game_type: 'NLH' },
+          { id: TABLE_5_ID, venue_id: VENUE, table_number: 5, table_name: 'Table 5', max_seats: 9, status: 'in_use', mode: 'tournament', table_purpose: 'tournament', tournament_id: TOURNAMENT_ID, tournament, game_type: 'NLH' },
+        ],
+        games: [cashGame],
+      });
+    }
+
+    if (method === 'GET' && path === `/tournaments/${TOURNAMENT_ID}/floor-view`) {
+      const entries = [...state.t4Players, ...state.t5Players];
+      return ok({
+        server_now_ms: Date.now(),
+        tournament,
+        clock: {
+          current_level: 1,
+          display_level: 2,
+          current_blinds: { small_blind: 200, big_blind: 400, ante: 400, is_break: false },
+          next_blinds: { small_blind: 300, big_blind: 600, ante: 600 },
+          clock_state: { status: 'running', remaining_seconds: 900 },
+        },
+        stats: { total_entries: entries.length, players_remaining: entries.length, average_stack: 25000, late_reg_open: true },
+        alerts: {},
+        tables: [
+          { table_number: 4, max_seats: 9, player_count: state.t4Players.length, available_seats: 9 - state.t4Players.length, color: 'green', players: state.t4Players },
+          { table_number: 5, max_seats: 9, player_count: state.t5Players.length, available_seats: 9 - state.t5Players.length, color: 'green', players: state.t5Players },
+        ],
+        entries,
+        alternates: [],
+        eliminated: [],
+      });
+    }
+
+    if (method === 'GET' && path === `/tournaments/${TOURNAMENT_ID}/clock`) {
+      return ok({
+        tournament,
+        currentBlind: { level: 2, smallBlind: 200, bigBlind: 400, ante: 400, isBreak: false },
+        clock: { timeRemaining: 900, isRunning: true, isPaused: false },
+      });
+    }
+    if (method === 'GET' && path === `/tournaments/${TOURNAMENT_ID}/hand-for-hand`) return ok({ active: false, completed_tables: [] });
+    if (method === 'GET' && path === `/tournaments/${TOURNAMENT_ID}/auto-break`) return ok({ should_break: false });
+    if (method === 'GET' && path === '/dealer/current') return ok({ dealer: { id: 'd-1', name: 'Casey Dealer', started_at: now } });
+    if (method === 'GET' && path === '/dealer/sessions') return route.fulfill({ headers, json: { success: true, data: state.t2Players } });
+    if (method === 'GET' && path === '/dealer/sessions-batch') return ok({ '2': state.t2Players });
+    if (method === 'GET' && path === '/dealers/rotations') return ok({ rotations: [] });
+    if (method === 'GET' && path === '/displays/status') {
+      return route.fulfill({
+        headers,
+        json: {
+          success: true,
+          data: [
+            {
+              device_id: 'tablet-table-4',
+              device_type: 'tablet',
+              is_online: true,
+              last_heartbeat: now,
+              config: {
+                table_number: 4,
+                telemetry: { battery_pct: 84, battery_charging: true, sync_mode: 'live', camera_permission: 'granted' },
+              },
+            },
+            {
+              device_id: 'tablet-table-2',
+              device_type: 'tablet',
+              is_online: true,
+              last_heartbeat: now,
+              config: {
+                table_number: 2,
+                telemetry: { battery_pct: 12, battery_charging: false, sync_mode: 'polling', camera_permission: 'denied' },
+              },
+            },
+          ],
+        },
+      });
+    }
+    if (method === 'GET' && path === '/floor/directives') return ok({ active: [], recent: [] });
+    if (method === 'GET' && path === '/player/table-concierge') return ok({ requests: [], pending_count: 0 });
+    if (method === 'GET' && path === '/settings') return ok({ venue_id: VENUE, security_gate_enabled: false, venue_profile: { id: VENUE, name: 'Commander Wave 4 Club' } });
+    return ok({});
+  });
+}
+
+async function openEmptySeatScanner(page: Page, seatNumber: number) {
+  const seatLocator = page.locator(`[aria-label^="Seat ${seatNumber} Open"], [data-seat="${seatNumber}"]`).first();
+  await expect(seatLocator, `Open Seat ${seatNumber} should be visible`).toBeVisible({ timeout: 20_000 });
+  await seatLocator.click();
+}
+
+async function fillAndSubmitScanCode(page: Page, qrCode: string) {
+  const input = page
+    .locator('input[placeholder*="QR" i], input[placeholder*="Member" i], input[placeholder*="Card" i], input[placeholder*="Code" i]')
+    .last();
+  await expect(input, 'Sit Player QR code input should be visible').toBeVisible({ timeout: 15_000 });
+  await input.fill(qrCode);
+  const submitBtn = page
+    .getByRole('button', {
+      name: /^(?:Seat|Sit Player|Seat Player|Seat & Verify|Seat & Register|Scan In|Scan & Seat|Register & Seat|Confirm|Check In|Submit)$/i,
+    })
+    .last();
+  if (await submitBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
+    await submitBtn.click();
+  } else {
+    await input.press('Enter');
+  }
+}
+
+test.describe('Table Tablets Wave 4 Workflows & Two-Device Concurrency', () => {
+  test('1. Two-device Cage vs Dealer Seat 3 race (409 SEAT_OCCUPIED) + Move-Order Banner & Incoming Move Verify', async ({
+    browser,
+    baseURL,
+  }) => {
+    const state = createWave4RoomState();
+    const cageContext = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', recordVideo: undefined });
+    const tabletContext = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: 'block', recordVideo: undefined });
+
+    try {
+      await attachWave4Context(cageContext, baseURL, state, { tableNumber: 4, role: 'cashier' });
+      await attachWave4Context(tabletContext, baseURL, state, { tableNumber: 4, role: 'owner' });
+
+      const cagePage = await cageContext.newPage();
+      const tabletPage = await tabletContext.newPage();
+
+      await Promise.all([
+        cagePage.goto(`${baseURL}/commander/td/${TOURNAMENT_ID}/register`),
+        tabletPage.goto(`${baseURL}/commander/tablet/4`),
+      ]);
+      await expect(tabletPage.getByText(/Wave 4 Championship/i).first()).toBeVisible({ timeout: 25_000 });
+
+      // Dealer opens Seat 3 QR scan modal on tabletPage while Cage simultaneously claims Table 4 Seat 3
+      await openEmptySeatScanner(tabletPage, 3);
+      const cageRes = await cagePage.evaluate(async ({ tid }) => {
+        const r = await fetch(`/api/commander/tournaments/${tid}/register`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ player_name: 'Dana Cage', table_number: 4, seat_number: 3 }),
+        });
+        return { status: r.status, json: await r.json() };
+      }, { tid: TOURNAMENT_ID });
+      expect(cageRes.status).toBe(201);
+
+      // Dealer submits conflicting QR scan onto Seat 3 -> server enforces single winner with 409 SEAT_OCCUPIED
+      await fillAndSubmitScanCode(tabletPage, 'CMD-RACE-QR-003');
+      await expect.poll(() => state.scanInCalls.length, { timeout: 10_000 }).toBe(1);
+      expect(state.scanInCalls[0].status).toBe(409);
+      await expect(tabletPage.getByText(/Seat 3 At Table 4 Is Occupied By Dana Cage/i).first()).toBeVisible({ timeout: 10_000 });
+
+      // Close modal & verify winning Cage seat is intact (not corrupted by the failed scan)
+      await tabletPage.keyboard.press('Escape');
+      expect(state.t4Players).toHaveLength(1);
+      expect(state.t4Players[0].player_name).toBe('Dana Cage');
+
+      // Floor / Cage moves Dana Cage from Table 4 Seat 3 -> Table 5 Seat 2
+      const moveRes = await cagePage.evaluate(async ({ tid, eid }) => {
+        const r = await fetch(`/api/commander/tournaments/${tid}/move-player`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ entry_id: eid, to_table: 5, to_seat: 2 }),
+        });
+        return { status: r.status, json: await r.json() };
+      }, { tid: TOURNAMENT_ID, eid: ENTRY_3 });
+      expect(moveRes.status).toBe(200);
+
+      // Source table (/commander/tablet/4) renders Move-Order Banner
+      await tabletPage.reload();
+      const moveBanner = tabletPage.locator('[data-testid="tablet-move-order-banner"]');
+      await expect(moveBanner).toBeVisible({ timeout: 20_000 });
+      await expect(moveBanner).toContainText(/Move Order:\s*Seat 3\s*-\s*Dana Cage\s*->\s*Table 5 Seat 2/i);
+
+      // Destination table (/commander/tablet/5) renders Incoming Move badge + one-tap Verify
+      await tabletPage.goto(`${baseURL}/commander/tablet/5`);
+      await expect(tabletPage.getByText(/Dana Cage/i).first()).toBeVisible({ timeout: 20_000 });
+      await expect(tabletPage.getByText(/Incoming Move/i).first()).toBeVisible({ timeout: 10_000 });
+      const verifyBtn = tabletPage.getByRole('button', { name: /Verify Dana Cage At Seat 2|\bVerify\b/i }).first();
+      await expect(verifyBtn).toBeVisible({ timeout: 10_000 });
+      await verifyBtn.click();
+
+      await expect.poll(() => state.verifyCalls.length, { timeout: 10_000 }).toBe(1);
+      expect(state.verifyCalls[0].entryId).toBe(ENTRY_3);
+      await expect(tabletPage.getByText(/Incoming Move/i)).toHaveCount(0, { timeout: 10_000 });
+      await expect(tabletPage.getByText(/Dana Cage/i).first()).toBeVisible();
+    } finally {
+      await cageContext.close();
+      await tabletContext.close();
+    }
+  });
+
+  test('2. Batch "Verify Table Roster" (Verify All Present + Absent / Blinded-Off) and dual-operator idempotent Verify', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const state = createWave4RoomState();
+    state.t4Players = [
+      makeTournamentSeat({ entry_id: ENTRY_1, player_name: 'Alex Alpha', seat_number: 1, verified: false }),
+      makeTournamentSeat({ entry_id: ENTRY_2, player_name: 'Blake Beta', seat_number: 2, verified: false }),
+      makeTournamentSeat({ entry_id: ENTRY_3, player_name: 'Casey Gamma', seat_number: 3, verified: false }),
+    ];
+
+    await attachWave4Context(context, baseURL, state, { tableNumber: 4 });
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.goto('/commander/tablet/4');
+
+    const rosterBtn = page.locator('[data-testid="tablet-verify-roster-btn"]').or(page.getByRole('button', { name: /Verify Roster/i })).first();
+    await expect(rosterBtn).toBeVisible({ timeout: 25_000 });
+    await rosterBtn.click();
+
+    await expect(page.getByText(/Verify Table 4 Roster/i).first()).toBeVisible({ timeout: 10_000 });
+    // Uncheck Seat 3 (Casey Gamma) -> Absent / Blinded-Off
+    const seat3Toggle = page.getByRole('button', { name: /Seat 3 Casey Gamma Present/i }).first();
+    await expect(seat3Toggle).toBeVisible({ timeout: 10_000 });
+    await seat3Toggle.click();
+
+    const submitBatchBtn = page.getByRole('button', { name: /Verify All Present/i }).first();
+    await expect(submitBatchBtn).toBeVisible({ timeout: 10_000 });
+    await submitBatchBtn.click();
+
+    await expect.poll(() => state.batchVerifyCalls.length, { timeout: 10_000 }).toBe(1);
+    expect(state.batchVerifyCalls[0].tableNumber).toBe(4);
+    expect(state.batchVerifyCalls[0].idempotencyKey).toBeTruthy();
+    expect(state.batchVerifyCalls[0].body).toMatchObject({
+      verify_entry_ids: [ENTRY_1, ENTRY_2],
+      absent_entry_ids: [ENTRY_3],
+    });
+
+    // Verify UI transitions cleanly: 2 verified active seats + 1 Blinded Off seat
+    await expect(page.getByText(/Blinded Off/i).first()).toBeVisible({ timeout: 10_000 });
+    expect(state.t4Players.filter((p) => p.verified)).toHaveLength(2);
+    expect(state.t4Players.filter((p) => p.absent_marked && p.blinded_off)).toHaveLength(1);
+
+    // Dual-operator idempotent Verify on already-verified Seat 1 succeeds cleanly without error
+    const replay = await page.evaluate(async ({ tid, eid }) => {
+      const key = 'dual-op-idemp-key-001';
+      const [a, b] = await Promise.all([
+        fetch(`/api/commander/tournaments/${tid}/entries/${eid}/verify`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': key },
+          body: JSON.stringify({ table_number: 4, seat_number: 1 }),
+        }).then(async (r) => ({ status: r.status, body: await r.json() })),
+        fetch(`/api/commander/tournaments/${tid}/entries/${eid}/verify`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Idempotency-Key': key },
+          body: JSON.stringify({ table_number: 4, seat_number: 1 }),
+        }).then(async (r) => ({ status: r.status, body: await r.json() })),
+      ]);
+      return { a, b };
+    }, { tid: TOURNAMENT_ID, eid: ENTRY_1 });
+    expect(replay.a.status).toBe(200);
+    expect(replay.b.status).toBe(200);
+    expect(replay.b.body?.already_verified ?? replay.b.body?.data?.already_verified).toBe(true);
+  });
+
+  test('3. Offline Dealer Verify queue shows Syncing / 1 Queued pill and auto-flushes with X-Idempotency-Key on reconnect', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const state = createWave4RoomState();
+    state.t4Players = [
+      makeTournamentSeat({ entry_id: ENTRY_3, player_name: 'Dana Cage', seat_number: 3, verified: false }),
+    ];
+
+    await attachWave4Context(context, baseURL, state, { tableNumber: 4 });
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.goto('/commander/tablet/4');
+
+    await expect(page.getByText(/Dana Cage/i).first()).toBeVisible({ timeout: 25_000 });
+    const syncPill = page.locator('[data-testid="tablet-sync-pill"]');
+    await expect(syncPill).toBeVisible({ timeout: 10_000 });
+
+    // Simulate network drop on Verify mutation
+    state.failVerifyWithNetworkReset = true;
+    const verifyBtn = page.getByRole('button', { name: /Verify Dana Cage At Seat 3|\bVerify\b/i }).first();
+    await verifyBtn.click();
+
+    await expect(page.locator('[data-testid="seat-syncing-badge"]').or(page.getByText(/Syncing\.\.\./i)).first()).toBeVisible({ timeout: 10_000 });
+    await expect(syncPill).toContainText(/1 Queued|Offline/i, { timeout: 10_000 });
+    expect(state.verifyCalls).toHaveLength(0);
+
+    // Restore connectivity & trigger browser online event -> queued Verify replays with X-Idempotency-Key
+    state.failVerifyWithNetworkReset = false;
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+
+    await expect.poll(() => state.verifyCalls.length, { timeout: 15_000 }).toBe(1);
+    expect(state.verifyCalls[0].entryId).toBe(ENTRY_3);
+    expect(state.verifyCalls[0].idempotencyKey).toBeTruthy();
+    await expect(page.getByText(/Pending Verify/i)).toHaveCount(0, { timeout: 10_000 });
+    await expect(syncPill).not.toContainText(/1 Queued/i, { timeout: 10_000 });
+  });
+
+  test('4. Unified Sit Player, High-Hand Pill, EN/ES Toggle, Rapid Seat, Remote Revoke Wipe, Break Chip Count, & Fleet Pairing QR Sheet', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const state = createWave4RoomState();
+    state.t4Players = [
+      makeTournamentSeat({ entry_id: ENTRY_3, player_name: 'Dana Cage', seat_number: 3, current_chips: 12000, verified: true }),
+    ];
+
+    await attachWave4Context(context, baseURL, state, { tableNumber: 2 });
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // 4A. /commander/tablet/2: Unified Sit Player (no duplicate Scan QR), High Hand pill, EN/ES toggle, Rapid Seat, Remote Revoke Wipe
+    await page.goto('/commander/tablet/2');
+    await expect(page.getByRole('button', { name: /Sit Player/i }).first()).toBeVisible({ timeout: 25_000 });
+    await expect(page.getByRole('button', { name: /^Scan QR$/i })).toHaveCount(0);
+
+    const highHandPill = page.locator('[data-testid="tablet-high-hand-pill"]');
+    await expect(highHandPill).toBeVisible({ timeout: 10_000 });
+    await expect(highHandPill).toContainText(/High Hand.*Quad Aces/i);
+
+    // Switch EN -> ES -> EN
+    await page.getByRole('button', { name: /Switch Language To Spanish/i }).click();
+    await expect(page.getByText(/Sentar Jugador/i).first()).toBeVisible({ timeout: 10_000 });
+    await expect(highHandPill).toContainText(/Mano Alta/i);
+    await page.getByRole('button', { name: /Switch Language To English/i }).click();
+    await expect(page.getByText(/Sit Player/i).first()).toBeVisible({ timeout: 10_000 });
+
+    // Open Sit Player modal on Seat 1 -> toggle Rapid Seat -> scan Seat 1 -> stays open & auto-advances to Seat 2
+    await openEmptySeatScanner(page, 1);
+    const rapidToggle = page.getByRole('button', { name: /Toggle Rapid Seat Auto-Next Seat/i });
+    await expect(rapidToggle).toBeVisible({ timeout: 10_000 });
+    await rapidToggle.click();
+
+    await fillAndSubmitScanCode(page, 'CMD-RAPID-001');
+    await expect.poll(() => state.scanInCalls.length, { timeout: 10_000 }).toBe(1);
+    expect(state.scanInCalls[0].body).toMatchObject({ table_number: 2, seat_number: 1, qr_code: 'CMD-RAPID-001' });
+    await expect(page.locator('[data-testid="rapid-seat-flash-banner"]')).toBeVisible({ timeout: 10_000 });
+    // Modal stays open and advances to Seat 2
+    await expect(page.getByText(/Sit Player.*Seat 2/i).first()).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press('Escape');
+
+    // Instant Remote Revoke Wipe on Table 2
+    state.revokedTables.add(2);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    const revokedScreen = page.locator('[data-testid="tablet-revoked-screen"], [data-testid="tablet-remote-revoked-screen"]').first();
+    await expect(revokedScreen).toBeVisible({ timeout: 15_000 });
+    const credRemaining = await page.evaluate((venueId) => {
+      const raw = localStorage.getItem('commander_device_credentials_v1');
+      if (!raw) return null;
+      const map = JSON.parse(raw);
+      return map[`${venueId}:2`] ?? null;
+    }, VENUE);
+    expect(credRemaining).toBeNull();
+
+    // 4B. /commander/dealer/4: Break Chip Count keypad (25.5 + K -> 25,500)
+    await page.goto('/commander/dealer/4');
+    await expect(page.getByText(/Dana/i).first()).toBeVisible({ timeout: 25_000 });
+    const chipCountBtn = page
+      .locator('[data-testid="dealer-break-chip-count-btn"]')
+      .or(page.getByRole('button', { name: /Break Chip Count/i }))
+      .first();
+    await expect(chipCountBtn).toBeVisible({ timeout: 10_000 });
+    await chipCountBtn.click();
+
+    await expect(page.getByText(/Break Chip Count.*Table 4/i).first()).toBeVisible({ timeout: 10_000 });
+    await page.getByRole('button', { name: /^Clear$/i }).click();
+    await page.getByRole('button', { name: /^2$/ }).click();
+    await page.getByRole('button', { name: /^5$/ }).click();
+    await page.getByRole('button', { name: /^\.$/ }).click();
+    await page.getByRole('button', { name: /^5$/ }).click();
+    await page.getByRole('button', { name: /^K\b/i }).click();
+    await expect(page.locator('[data-testid="chip-count-draft-value"]')).toHaveText('25,500');
+
+    await page.getByRole('button', { name: /Save & (Next|Finish)/i }).click();
+    await expect.poll(() => state.chipCalls.length, { timeout: 10_000 }).toBe(1);
+    expect(state.chipCalls[0]).toEqual({ entryId: ENTRY_3, chips: 25500 });
+
+    // 4C. /commander/table-tablets: Battery/Sync Telemetry badges + Pairing QR Wall Sheet modal
+    await page.goto('/commander/table-tablets');
+    await expect(
+      page.locator('[data-testid="battery-badge-4"], [data-testid="table-card-telemetry-4"]').or(page.getByText(/84%/)).first(),
+    ).toBeVisible({ timeout: 25_000 });
+    await expect(
+      page.locator('[data-testid="sync-mode-badge-4"]').or(page.getByText(/\bLive\b/)).first(),
+    ).toBeVisible({ timeout: 10_000 });
+
+    const pairingBtn = page
+      .locator('[data-testid="open-pairing-qr-sheet-btn"]')
+      .or(page.getByRole('button', { name: /Pairing QR/i }))
+      .first();
+    await expect(pairingBtn).toBeVisible({ timeout: 10_000 });
+    await pairingBtn.click();
+
+    await expect(page.getByText(/Pairing QR Wall Sheet/i).first()).toBeVisible({ timeout: 10_000 });
+    await page.locator('[data-testid="generate-pairing-qr-sheet-btn"]').click();
+    await expect.poll(() => state.pairingSheetCalls.length, { timeout: 10_000 }).toBe(1);
+    expect(state.pairingSheetCalls[0]).toMatchObject({ action: 'fleet_pairing_sheet' });
+    await expect(page.locator('[data-testid="pairing-qr-tile-4"]')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('[data-testid="print-qr-wall-sheet-btn"]')).toBeVisible({ timeout: 10_000 });
+  });
+});

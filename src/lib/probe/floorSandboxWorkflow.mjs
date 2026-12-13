@@ -29,8 +29,63 @@ import {
 export const SANDBOX_GAME = Object.freeze({ game_type: 'nlh', stakes: '1/2' });
 export const FLOOR_CALL_REASON = 'floor_assistance';
 const SEAT = 3;
+const TABLET_PROBE_SEAT = 1;
 const requestId = () => globalThis.crypto.randomUUID();
 const ACTIVE_CALL = ['pending', 'acknowledged', 'en_route'];
+const FORBIDDEN_TABLET_PII_KEYS = Object.freeze([
+  'member_number', 'email', 'phone', 'ssn', 'id_number', 'date_of_birth', 'address', 'pin',
+]);
+const FORBIDDEN_PUBLIC_TABLET_KEYS = Object.freeze([
+  'member_id', 'entry_id', 'verified_by',
+]);
+const FORBIDDEN_DEALER_PII_KEYS = Object.freeze([
+  'employee_id', 'email', 'phone', 'pin',
+]);
+
+/**
+ * Verifies a `/api/commander/dealer/tablet-data` payload contains the expected
+ * structure and leaks zero PII (especially in public/unpaired mode).
+ */
+export function assertTabletDataNoPiiLeak(tabletData, { expectedTableNumber = null } = {}) {
+  if (!tabletData || typeof tabletData !== 'object' || Array.isArray(tabletData)) {
+    throw new Error('Tablet data response was not an object');
+  }
+  if (expectedTableNumber != null && Number(tabletData?.table?.table_number) !== Number(expectedTableNumber)) {
+    throw new Error(`Tablet data returned table ${tabletData?.table?.table_number ?? 'none'}, expected ${expectedTableNumber}`);
+  }
+  if (!Array.isArray(tabletData.players)) {
+    throw new Error('Tablet data did not include a players array');
+  }
+  if (tabletData.tablet_ops != null && (typeof tabletData.tablet_ops !== 'object' || Array.isArray(tabletData.tablet_ops))) {
+    throw new Error('Tablet data returned an invalid tablet_ops payload');
+  }
+  const isPublic = tabletData.access === 'public';
+  for (const player of tabletData.players) {
+    if (!player || typeof player !== 'object') continue;
+    for (const key of FORBIDDEN_TABLET_PII_KEYS) {
+      if (player[key] !== undefined && player[key] !== null && player[key] !== '') {
+        throw new Error(`Tablet data leaked forbidden PII field "${key}" on player seat ${player.seat_number ?? '?'}`);
+      }
+    }
+    if (isPublic) {
+      for (const key of FORBIDDEN_PUBLIC_TABLET_KEYS) {
+        if (player[key] !== undefined && player[key] !== null && player[key] !== '') {
+          throw new Error(`Public tablet data leaked restricted field "${key}" on player seat ${player.seat_number ?? '?'}`);
+        }
+      }
+      if (player.membership_tier !== undefined && player.membership_tier !== null) {
+        throw new Error(`Public tablet data leaked membership_tier on player seat ${player.seat_number ?? '?'}`);
+      }
+    }
+  }
+  if (tabletData.dealer && typeof tabletData.dealer === 'object') {
+    for (const key of FORBIDDEN_DEALER_PII_KEYS) {
+      if (tabletData.dealer[key] !== undefined && tabletData.dealer[key] !== null && tabletData.dealer[key] !== '') {
+        throw new Error(`Tablet data leaked forbidden dealer field "${key}"`);
+      }
+    }
+  }
+}
 
 function errorText(res) {
   const err = res?.body?.error;
@@ -199,6 +254,8 @@ export async function loadSandboxRoom(api, venueId) {
     tables: freeTables.slice(0, 2),
     dealers: dealers.slice(0, 2),
     playerName: `${card.first_name || ''} ${card.last_name || ''}`.trim(),
+    memberId: card.id || null,
+    memberQrCode: card.qr_code || card.member_number || null,
   };
 }
 
@@ -411,6 +468,98 @@ export async function runFloorSandbox({ api, venueId, runTag, step = (_n, fn) =>
     if (seatOf(onFeederAfter.game, room.playerName)) throw new Error('The card is still seated');
   });
 
+  const tabletQrAndVerify = await step('Verify table tablet QR scan-in and unseat (tablet_qr_and_verify)', async () => {
+    // Step A: Verify GET /api/commander/dealer/tablet-data responds 200 with players/tablet_ops and zero PII leak.
+    const initialTablet = expectOk(
+      await api('GET', `/api/commander/dealer/tablet-data?table=${t1.table_number}&venue_id=${venueId}`),
+      'Read sandbox table tablet data',
+      [200],
+    );
+    assertTabletDataNoPiiLeak(initialTablet, { expectedTableNumber: t1.table_number });
+
+    // Step B: Resolve sandbox member QR code, exercise QR scan-in onto Table 1 Seat 1, verify
+    // player appears in tablet-data, and unconditionally unseat Seat 1 in finally.
+    let qrCode = room.memberQrCode;
+    if (!qrCode) {
+      const fallbackRoster = expectOk(
+        await api('GET', `/api/commander/members?venue_id=${venueId}&limit=1`),
+        'Fetch sandbox member QR code',
+      );
+      const fallbackCard = (fallbackRoster?.members || [])[0];
+      qrCode = fallbackCard?.qr_code || fallbackCard?.member_number || null;
+    }
+    if (!qrCode) throw new Error('The sandbox member card has no QR code or member number');
+
+    let scanMode = 'player_scan_in';
+    let stepErr = null;
+    try {
+      const scanRes = await api('POST', '/api/commander/dealer/player-scan-in', {
+        venue_id: venueId,
+        qr_code: qrCode,
+        table_number: t1.table_number,
+        seat_number: TABLET_PROBE_SEAT,
+      });
+      const errCode = scanRes?.body?.error_code || scanRes?.body?.error?.code;
+      if (scanRes?.status === 400 && errCode === 'NO_TIME') {
+        // Production Texas-mode sandbox cards hold 0 time minutes (zero-money invariant):
+        // player-scan-in verified auth, QR lookup, compliance, and the zero-time guard
+        // without creating a commander_table_sessions row. Complete live tablet-data and
+        // player-unseat verification via the zero-money seat path so timed_sessions stays 0.
+        scanMode = 'texas_no_time_fallback';
+        const wl = expectOk(await api('POST', '/api/commander/waitlist', {
+          venue_id: venueId, ...SANDBOX_GAME, player_name: room.playerName, signup_method: 'staff',
+          notes: `Floor sandbox tablet probe ${runTag}`,
+        }), 'Queue sandbox card for zero-money tablet check', [200, 201]);
+        const wlId = wl?.id ?? wl?.entry?.id;
+        if (!wlId) throw new Error('The waitlist did not return an entry for the tablet probe');
+        expectOk(await api('POST', '/api/commander/waitlist/seat', {
+          waitlist_id: wlId, table_id: t1.id, seat_number: TABLET_PROBE_SEAT,
+        }), 'Seat sandbox card on table 1 seat 1 for tablet check');
+      } else {
+        expectOk(scanRes, 'Scan sandbox member onto table 1 seat 1', [200, 201]);
+      }
+
+      const seatedTablet = expectOk(
+        await api('GET', `/api/commander/dealer/tablet-data?table=${t1.table_number}&venue_id=${venueId}`),
+        'Verify scanned player appears in tablet-data',
+        [200],
+      );
+      assertTabletDataNoPiiLeak(seatedTablet, { expectedTableNumber: t1.table_number });
+      const seatedMatch = (seatedTablet.players || []).find(
+        (p) => Number(p.seat_number) === TABLET_PROBE_SEAT && p.player_name === room.playerName,
+      );
+      if (!seatedMatch) {
+        throw new Error(`Tablet data for table ${t1.table_number} did not list ${room.playerName} at seat ${TABLET_PROBE_SEAT}`);
+      }
+    } catch (err) {
+      stepErr = err;
+      throw err;
+    } finally {
+      try {
+        await unseat(api, venueId, t1.table_number, TABLET_PROBE_SEAT);
+      } catch (cleanupErr) {
+        if (!stepErr) throw cleanupErr;
+      }
+    }
+
+    const clearedTablet = expectOk(
+      await api('GET', `/api/commander/dealer/tablet-data?table=${t1.table_number}&venue_id=${venueId}`),
+      'Verify player-unseat cleared table 1 seat 1 from tablet-data',
+      [200],
+    );
+    assertTabletDataNoPiiLeak(clearedTablet, { expectedTableNumber: t1.table_number });
+    if ((clearedTablet.players || []).some((p) => Number(p.seat_number) === TABLET_PROBE_SEAT)) {
+      throw new Error(`Table ${t1.table_number} seat ${TABLET_PROBE_SEAT} was still present in tablet-data after player-unseat`);
+    }
+
+    return {
+      table: t1.table_number,
+      seat: TABLET_PROBE_SEAT,
+      mode: scanMode,
+      hasTabletOps: Boolean(initialTablet.tablet_ops && typeof initialTablet.tablet_ops === 'object'),
+    };
+  });
+
   await step('Close both games and release the tables', async () => {
     for (const game of [feeder, main]) {
       expectOk(await api('PATCH', `/api/commander/games/${game.id}`, { status: 'closed' }), 'Close a sandbox game');
@@ -459,7 +608,11 @@ export async function runFloorSandbox({ api, venueId, runTag, step = (_n, fn) =>
     if (checklist?.blocking_count !== 0 || checklist?.clear !== true) {
       throw new Error(`Closeout checklist was not clear at baseline (blocking_count=${checklist?.blocking_count}, clear=${checklist?.clear})`);
     }
-    return { before, after, main: main.id, feeder: feeder.id, moved: moved.moved, tableChanged: moved.tableChanged };
+    return {
+      before, after, main: main.id, feeder: feeder.id,
+      moved: moved.moved, tableChanged: moved.tableChanged,
+      tabletQrAndVerify,
+    };
   });
 }
 
