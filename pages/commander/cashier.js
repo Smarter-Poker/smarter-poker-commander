@@ -1067,7 +1067,7 @@ export default function Cashier() {
           staff_name: staff?.display_name || 'Staff',
         }, receiptOptions);
         if (!printed) {
-          setMessage({ type: 'warning', text: 'Buy-In Recorded, Pop-Up Blocked For Receipt Print' });
+          setMessage({ type: 'warning', text: 'Buy-In Recorded, Check Print Station Before Reprinting' });
         }
         playSuccessSound();
         busEmit.celebration('confetti');
@@ -1140,7 +1140,7 @@ export default function Cashier() {
           staff_name: staff?.display_name || 'Staff',
         }, receiptOptions);
         if (!printed) {
-          setMessage({ type: 'warning', text: `${meta.label} Recorded, Pop-Up Blocked For Receipt Print` });
+          setMessage({ type: 'warning', text: `${meta.label} Recorded, Check Print Station Before Reprinting` });
         }
         playSuccessSound();
         showSuccessPopup({ title: `${meta.label} Recorded`, amount: formatCurrency(amt), detail: payload.player_name });
@@ -2089,7 +2089,7 @@ export default function Cashier() {
             transaction={receiptPreviewTx}
             venueLogoUrl={receiptOptions.venueLogoUrl}
             onClose={() => setReceiptPreviewTx(null)}
-            onPrintBlocked={() => setMessage({ type: 'error', text: 'Pop-Up Blocked, Allow Pop-Ups To Print' })}
+            onPrintBlocked={() => setMessage({ type: 'error', text: 'Check Print Station Before Reprinting' })}
           />
         )}
 

@@ -12,6 +12,7 @@
  *  - Auto-Print enabled by default as the Club Commander receipt standard
  */
 
+import { normalizeReceiptCopyCount, POS_PRINT_SETTINGS_KEY } from './receiptCopyPolicy';
 import QRCode from 'qrcode';
 
 export const SILENT_AUTOPRINT_KEY = 'commander_silent_autoprint';
@@ -22,7 +23,7 @@ export const SYSTEM_PRINTER_STORAGE_KEY = 'commander_desktop_system_printer';
 export const LABEL_PRINTER_STORAGE_KEY = 'commander_desktop_label_printer';
 export const BROTHER_QL_LAN_STORAGE_KEY = 'commander_brother_ql_lan_config';
 export const RECEIPT_TEMPLATE_STORAGE_KEY = 'commander_tournament_receipt_template';
-export const POS_PRINT_SETTINGS_KEY = 'commander_pos_print_settings';
+export { POS_PRINT_SETTINGS_KEY };
 export const PRINT_HISTORY_STORAGE_KEY = 'commander_print_history';
 export const FAILED_PRINT_QUEUE_KEY = 'commander_failed_print_queue';
 export const PRINTER_SYNC_CHANNEL_NAME = 'commander_printer_sync';
@@ -78,6 +79,7 @@ export const DEFAULT_POS_PRINT_SETTINGS = Object.freeze({
   paperWidth: '80mm',
   density: 'normal',
   receiptLang: 'auto',
+  receiptCopyCount: Object.freeze({ tournament: null, cashier: null }),
   dualCopyTournament: false,
   dualCopyCashier: false,
   cashDrawerKickCashier: false,
@@ -535,6 +537,10 @@ export function getPosPrintSettings() {
       paperWidth: p.paperWidth === '58mm' ? '58mm' : '80mm',
       density: p.density === 'dark' || p.density === 'extra-dark' ? p.density : 'normal',
       receiptLang: p.receiptLang === 'en' || p.receiptLang === 'es' ? p.receiptLang : 'auto',
+      receiptCopyCount: {
+        tournament: normalizeReceiptCopyCount(p.receiptCopyCount?.tournament),
+        cashier: normalizeReceiptCopyCount(p.receiptCopyCount?.cashier),
+      },
       dualCopyTournament: Boolean(p.dualCopyTournament),
       dualCopyCashier: Boolean(p.dualCopyCashier),
       cashDrawerKickCashier: Boolean(p.cashDrawerKickCashier),
@@ -570,6 +576,10 @@ export function setPosPrintSettings(patch = {}) {
     receiptLang: patch.receiptLang === 'auto' || patch.receiptLang === 'en' || patch.receiptLang === 'es'
       ? patch.receiptLang
       : prev.receiptLang,
+    receiptCopyCount: {
+      tournament: normalizeReceiptCopyCount(patch.receiptCopyCount?.tournament) ?? prev.receiptCopyCount.tournament,
+      cashier: normalizeReceiptCopyCount(patch.receiptCopyCount?.cashier) ?? prev.receiptCopyCount.cashier,
+    },
     dualCopyTournament: typeof patch.dualCopyTournament === 'boolean' ? patch.dualCopyTournament : prev.dualCopyTournament,
     dualCopyCashier: typeof patch.dualCopyCashier === 'boolean' ? patch.dualCopyCashier : prev.dualCopyCashier,
     cashDrawerKickCashier: typeof patch.cashDrawerKickCashier === 'boolean' ? patch.cashDrawerKickCashier : prev.cashDrawerKickCashier,
@@ -672,6 +682,7 @@ export function enqueueFailedPrint(entry = {}) {
     error: String(entry.error || 'Printer Offline Or Paper Out.').slice(0, 180),
     role: entry.role || '',
     receiptPayload: entry.receiptPayload || null,
+    deliveryUnknown: entry.deliveryUnknown === true,
     html: typeof entry.html === 'string' ? entry.html.slice(0, 48000) : '',
   };
   const ls = getSafeLocalStorage();
@@ -1798,12 +1809,6 @@ export function buildEscPosReceipt(receipt = {}, logoRows = []) {
     pushLine(bytes, r.signatureCaption.toUpperCase());
   }
 
-  if (r.copyLabel) {
-    bytes.push(ESC, 0x61, 0x01);
-    bytes.push(ESC, 0x45, 0x01);
-    pushLine(bytes, r.copyLabel.toUpperCase());
-    bytes.push(ESC, 0x45, 0x00);
-  }
 
   // Optional centered footer
   if (r.footer.length > 0) {
@@ -1818,6 +1823,13 @@ export function buildEscPosReceipt(receipt = {}, logoRows = []) {
     bytes.push(ESC, 0x61, 0x01);
     bytes.push(ESC, 0x45, 0x01);
     pushLine(bytes, r.reprintBanner);
+    bytes.push(ESC, 0x45, 0x00);
+  }
+
+  if (r.copyLabel) {
+    bytes.push(ESC, 0x61, 0x01);
+    bytes.push(ESC, 0x45, 0x01);
+    pushLine(bytes, r.copyLabel.toUpperCase());
     bytes.push(ESC, 0x45, 0x00);
   }
 
@@ -2228,10 +2240,6 @@ function rasterizeReceiptWithCanvas(r) {
     pushWrapped(r.signatureCaption.toUpperCase(), `600 ${sz(15)}px ${bodyFamily}`, dim(20), 'center');
   }
 
-  if (r.copyLabel) {
-    y += 6;
-    pushWrapped(r.copyLabel.toUpperCase(), `800 ${sz(20)}px ${bodyFamily}`, dim(26), 'center');
-  }
 
   if (r.footer.length > 0) {
     y += 4;
@@ -2245,6 +2253,11 @@ function rasterizeReceiptWithCanvas(r) {
   if (r.isReprint) {
     y += 6;
     pushWrapped(r.reprintBanner, `900 ${sz(22)}px ${FONT_SANS}`, dim(28), 'center');
+  }
+
+  if (r.copyLabel) {
+    y += 6;
+    pushWrapped(r.copyLabel.toUpperCase(), `800 ${sz(20)}px ${bodyFamily}`, dim(26), 'center');
   }
 
   y += 40;
@@ -2491,9 +2504,6 @@ function rasterizeReceiptPureJs(r) {
     textLines.push({ rule: true });
     textLines.push({ text: r.signatureCaption.toUpperCase(), scale: 1, center: true });
   }
-  if (r.copyLabel) {
-    textLines.push({ text: r.copyLabel.toUpperCase(), scale: 2, center: true });
-  }
   if (r.footer.length > 0) {
     textLines.push({ rule: true });
     for (const fl of r.footer) {
@@ -2502,6 +2512,10 @@ function rasterizeReceiptPureJs(r) {
   }
   if (r.isReprint) {
     textLines.push({ text: r.reprintBanner, scale: 2, center: true });
+  }
+
+  if (r.copyLabel) {
+    textLines.push({ text: r.copyLabel.toUpperCase(), scale: 2, center: true });
   }
 
   const rows = [];
@@ -3350,7 +3364,7 @@ async function writeBytesToConnectedPrinter(bytes, options = {}) {
 
     // Mid-shift DHCP IP auto-heal: if the Star TSP100III got a new router IP
     // mid-shift, run one quick Star discovery and retry this receipt once.
-    if (!options._dhcpRetryAttempted) {
+    if (!options._dhcpRetryAttempted && res?.safeToRetry === true) {
       const scan = await discoverLanPrinters({ fastStarOnly: true }).catch(() => null);
       const relocatedStar = Array.isArray(scan?.printers)
         ? scan.printers.find((p) => p.isStarTsp100 && p.isThermalReceiptPrinter !== false)
@@ -3543,6 +3557,7 @@ export async function printEscPosReceipt(receipt, options = {}) {
     return {
       printed: false,
       fallback: true,
+      deliveryUnknown: true,
       error: err?.message || 'Thermal Printer Write Failed.',
     };
   }
@@ -3595,7 +3610,7 @@ export async function printReceiptsDirect(receipts, options = {}) {
     });
     if (!res.printed) {
       if (options?.dedupeKey) clearPrintDedupeKey(options.dedupeKey);
-      return res;
+      return { ...res, count: idx, bytesWritten: totalBytes };
     }
     totalBytes += Number(res.bytesWritten) || 0;
     lastResult = res;

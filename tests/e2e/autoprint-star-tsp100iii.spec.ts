@@ -350,77 +350,103 @@ test('Tournament Registration auto-prints tournament buy-in receipts immediately
   await expect.poll(async () => page.evaluate(() => ((window as unknown as Record<string, unknown>).__starUsbLog as unknown[]).length)).toBe(3);
 });
 
-test('Tournament Registration falls back to zero-popup hidden-iframe auto-print when no USB printer is paired', async ({ page, context, baseURL }) => {
-  const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
-  const TOURNAMENT_ID = '44444444-4444-4444-8444-444444444444';
-  await installStaffSession(context, { withMockStarPrinter: false });
+for (const copyCount of [1, 2, 3]) {
+  test(`Tournament Registration prints exactly ${copyCount} selected copies in the browser fallback`, async ({ page, context, baseURL }) => {
+    const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
+    const TOURNAMENT_ID = '44444444-4444-4444-8444-444444444444';
+    await installStaffSession(context, { withMockStarPrinter: false });
+    await context.addInitScript((tournament) => {
+      localStorage.setItem('commander_pos_print_settings', JSON.stringify({
+        receiptCopyCount: { tournament },
+        dualCopyTournament: true,
+        receiptLang: 'en',
+      }));
+    }, copyCount);
 
-  await context.route('**/*', async (route) => {
-    const url = new URL(route.request().url());
-    const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
-    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-    if (url.pathname.startsWith('/api/')) {
-      const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
-      if (path.endsWith('/floor-view')) {
-        return route.fulfill({
-          headers,
-          json: {
-            success: true,
-            data: {
-              tournament: {
-                id: TOURNAMENT_ID,
-                venue_id: 990001,
-                name: 'Sunday Freezeout',
-                status: 'registering',
-                buyin_amount: 200,
-                buyin_fee: 30,
-                starting_chips: 25000,
-                settings: { receipts: { player: true, dealer: false, cage: false } },
+    const queuedCopies: { copyLabel: string; isReprint: boolean }[] = [];
+    await context.route('**/*', async (route) => {
+      const url = new URL(route.request().url());
+      const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      if (url.pathname.startsWith('/api/')) {
+        const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+        if (path.endsWith('/floor-view')) {
+          return route.fulfill({
+            headers,
+            json: {
+              success: true,
+              data: {
+                tournament: {
+                  id: TOURNAMENT_ID,
+                  venue_id: 990001,
+                  name: 'Sunday Freezeout',
+                  status: 'registering',
+                  buyin_amount: 200,
+                  buyin_fee: 30,
+                  starting_chips: 25000,
+                  settings: { receipts: { player: true, dealer: false, cage: false } },
+                },
+                stats: { total_entries: 1, late_reg_open: true },
+                clock: { current_level: 0, clock_state: { remaining_seconds: 900 } },
+                entries: [],
               },
-              stats: { total_entries: 1, late_reg_open: true },
-              clock: { current_level: 0, clock_state: { remaining_seconds: 900 } },
-              entries: [],
             },
-          },
-        });
-      }
-      if (path === '/members/search') {
-        return route.fulfill({ headers, json: { success: true, data: { members: [] } } });
-      }
-      if (path.endsWith('/register') && route.request().method() === 'POST') {
-        return route.fulfill({
-          headers,
-          json: {
-            success: true,
-            data: {
-              entry: { id: '55555555-5555-4555-8555-555555555555', table_number: 2, seat_number: 8 },
-              seat_assignment: { table_number: 2, seat_number: 8 },
-              is_alternate: false,
+          });
+        }
+        if (path === '/print-jobs' && route.request().method() === 'POST') {
+          queuedCopies.push(...route.request().postDataJSON().receipts);
+          return route.fulfill({ headers, json: { success: true, data: {} } });
+        }
+        if (path === '/members/search') {
+          return route.fulfill({ headers, json: { success: true, data: { members: [] } } });
+        }
+        if (path.endsWith('/register') && route.request().method() === 'POST') {
+          return route.fulfill({
+            headers,
+            json: {
+              success: true,
+              data: {
+                entry: { id: '55555555-5555-4555-8555-555555555555', table_number: 2, seat_number: 8 },
+                seat_assignment: { table_number: 2, seat_number: 8 },
+                is_alternate: false,
+              },
             },
-          },
-        });
+          });
+        }
+        return route.fulfill({ headers, json: { success: true, data: {} } });
       }
-      return route.fulfill({ headers, json: { success: true, data: {} } });
-    }
-    if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
-    if (url.origin !== origin) return route.abort('blockedbyclient');
-    return route.continue();
+      if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
+      if (url.origin !== origin) return route.abort('blockedbyclient');
+      return route.continue();
+    });
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`/commander/td/${TOURNAMENT_ID}/register`);
+
+    await page.getByPlaceholder(/Scan Member Card/i).fill('Chris FallbackPrint');
+    await page.getByRole('button', { name: /Register "Chris FallbackPrint" As A Walk-In/i }).click();
+    await page.getByRole('button', { name: 'Register Player', exact: true }).click();
+
+    await expect(page.getByText(/Buy-In And Seat Ticket Auto-Printed/i)).toBeVisible();
+    await expect.poll(async () => page.evaluate(() => ((window as unknown as Record<string, unknown>).__commanderPrintFrames as string[]).length)).toBe(1);
+    const printedHtml = await page.evaluate(() => ((window as unknown as Record<string, unknown>).__commanderPrintFrames as string[])[0] || '');
+    expect(printedHtml).toContain('CHRIS FALLBACKPRINT');
+    expect(printedHtml).toContain('TOURNAMENT BUY-IN RECEIPT');
+    const copyLabels = await page.evaluate((html) => Array.from(
+      new DOMParser().parseFromString(html, 'text/html').querySelectorAll('.copy-label'),
+      (label) => label.textContent?.trim(),
+    ), printedHtml);
+    const expectedCopies = ['CUSTOMER COPY', 'DEALER COPY', 'CASINO COPY'].slice(0, copyCount);
+    expect(copyLabels).toEqual(expectedCopies);
+
+    await page.evaluate(() => localStorage.setItem('commander_pos_print_settings', JSON.stringify({
+      receiptCopyCount: { tournament: 1 },
+    })));
+    await page.getByRole('button', { name: 'Reprint Thermal Ticket' }).click();
+    await expect.poll(() => queuedCopies.map(({ copyLabel, isReprint }) => ({ copyLabel, isReprint })))
+      .toEqual(expectedCopies.map((copyLabel) => ({ copyLabel, isReprint: true })));
   });
-
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto(`/commander/td/${TOURNAMENT_ID}/register`);
-
-  await page.getByPlaceholder(/Scan Member Card/i).fill('Chris FallbackPrint');
-  await page.getByRole('button', { name: /Register "Chris FallbackPrint" As A Walk-In/i }).click();
-  await page.getByRole('button', { name: 'Register Player', exact: true }).click();
-
-  await expect(page.getByText(/Buy-In And Seat Ticket Auto-Printed/i)).toBeVisible();
-  await expect.poll(async () => page.evaluate(() => ((window as unknown as Record<string, unknown>).__commanderPrintFrames as string[]).length)).toBe(1);
-  const printedHtml = await page.evaluate(() => ((window as unknown as Record<string, unknown>).__commanderPrintFrames as string[])[0] || '');
-  expect(printedHtml).toContain('CHRIS FALLBACKPRINT');
-  expect(printedHtml).toContain('TOURNAMENT BUY-IN RECEIPT');
-  expect(printedHtml).toContain('CUSTOMER COPY');
-});
+}
 
 test('Print Station in Desktop app auto-discovers router Star TSP100III (TSP143IIILAN) and auto-prints queued tournament receipts over TCP 9100 with zero clicks', async ({ page, context, baseURL }) => {
   const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;

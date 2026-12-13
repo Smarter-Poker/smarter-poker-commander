@@ -21,6 +21,7 @@
  * caller can requeue instead of silently losing the cards.
  */
 
+import { resolveConfiguredReceiptCopies } from './receiptCopyPolicy';
 import { qrSymbol } from './qrSymbol';
 import QRCode from 'qrcode';
 
@@ -370,6 +371,7 @@ export function getReceiptLabels(langArg) {
       copies: {
         'CUSTOMER COPY': 'COPIA DEL CLIENTE',
         'HOUSE COPY': 'COPIA DE LA CASA',
+        'CASINO COPY': 'COPIA DEL CASINO',
         'DEALER COPY': 'COPIA DEL CRUPIER',
         'CAGE COPY': 'COPIA DE CAJA',
         'RE-ENTRY COPY': 'COPIA DE REINGRESO',
@@ -406,6 +408,7 @@ export function getReceiptLabels(langArg) {
     copies: {
       'CUSTOMER COPY': 'CUSTOMER COPY',
       'HOUSE COPY': 'HOUSE COPY',
+      'CASINO COPY': 'CASINO COPY',
       'DEALER COPY': 'DEALER COPY',
       'CAGE COPY': 'CAGE COPY',
       'RE-ENTRY COPY': 'RE-ENTRY COPY',
@@ -481,6 +484,7 @@ const COPY_LABEL_MAP = {
   'DEALER COPY': 'DEALER COPY',
   'CASHIER COPY': 'CAGE COPY',
   'HOUSE COPY': 'HOUSE COPY',
+  'CASINO COPY': 'CASINO COPY',
   'RE-ENTRY COPY': 'RE-ENTRY COPY',
 };
 
@@ -769,18 +773,24 @@ export function buildBuyinReceiptHtml(receipt, copyLabel, options = {}) {
  * Several buy-in receipts (or several copies) in one document. Used by the
  * floor print station, which prints a whole queued job in one shot.
  */
+function tournamentCopiesForReceipt(receipt, options) {
+  const copyLabel = receipt?.copyLabel ?? receipt?.copy_label;
+  if (copyLabel) return [copyLabel];
+  if (Array.isArray(options.copies) && options.copies.length) return options.copies;
+  if (options.isReprint || options.disableDualCopy || receipt?.isReprint || receipt?.is_reprint) {
+    return ['CUSTOMER COPY'];
+  }
+  const legacy = readStoredPosSettings().dualCopyTournament
+    ? ['CUSTOMER COPY', 'HOUSE COPY'] : ['CUSTOMER COPY'];
+  return resolveConfiguredReceiptCopies('tournament', legacy);
+}
+
 export function buildBuyinReceiptsHtml(receipts, options = {}) {
   const list = Array.isArray(receipts) ? receipts : [];
   const pos = readStoredPosSettings();
-  const defaultCopies = pos.dualCopyTournament && !options.isReprint && !options.disableDualCopy
-    ? ['CUSTOMER COPY', 'HOUSE COPY']
-    : ['CUSTOMER COPY'];
-  const copies = Array.isArray(options.copies) && options.copies.length > 0
-    ? options.copies
-    : defaultCopies;
   const paperWidth = options.paperWidth || pos.paperWidth || '80mm';
   const body = list
-    .map(r => copies.map(label => buyinReceiptFragment(r, r?.copyLabel || label, options)).join('\n'))
+    .map(r => tournamentCopiesForReceipt(r, options).map(label => buyinReceiptFragment(r, label, options)).join('\n'))
     .join('\n');
   return htmlDoc(options.title || 'Buy-In Receipts', buildBuyinCss(paperWidth), body);
 }
@@ -1361,6 +1371,7 @@ function cashierReceiptFragment(receipt) {
   ${total ? `<div class="d"></div><div class="total">${escapeHtml(total)}</div>` : ''}
   <div class="d"></div>
   ${footerHtml}
+  ${r.copyLabel || r.copy_label ? `<div class="foot"><strong>${escapeHtml(r.copyLabel || r.copy_label)}</strong></div>` : ''}
 </div>`;
 }
 
@@ -1670,6 +1681,7 @@ export function buildThermalReceiptsForJob(job, options = {}) {
         title: String(r.title || 'PAYMENT RECEIPT'),
         lines: Array.isArray(r.lines) ? r.lines : [],
         total: r.total !== null && r.total !== undefined ? String(r.total) : '',
+        copyLabel: r.copyLabel || r.copy_label,
         footer,
       };
     });
@@ -1865,30 +1877,13 @@ export function buildThermalReceiptsForJob(job, options = {}) {
       }
       return out;
     }
-    case 'buyin': {
-      const pos = readStoredPosSettings();
-      const defaultCopies = pos.dualCopyTournament && !options.isReprint && !options.disableDualCopy
-        ? ['CUSTOMER COPY', 'HOUSE COPY']
-        : ['CUSTOMER COPY'];
-      const copies = Array.isArray(options.copies) && options.copies.length > 0
-        ? options.copies
-        : defaultCopies;
-      const out = [];
-      for (const r of receipts) {
-        const itemOpts = {
+    case 'buyin':
+      return receipts.flatMap((receipt) => tournamentCopiesForReceipt(receipt, options).map((label) =>
+        buildBuyinThermalPayload({ venue_name: fallbackVenue, ...receipt }, label, {
           ...options,
-          isReprint: Boolean(options.isReprint || r?.isReprint || r?.is_reprint),
-        };
-        if (r?.copyLabel) {
-          out.push(buildBuyinThermalPayload({ venue_name: fallbackVenue, ...r }, r.copyLabel, itemOpts));
-        } else {
-          for (const label of copies) {
-            out.push(buildBuyinThermalPayload({ venue_name: fallbackVenue, ...r }, label, itemOpts));
-          }
-        }
-      }
-      return out;
-    }
+          isReprint: Boolean(options.isReprint || receipt?.isReprint || receipt?.is_reprint),
+        })
+      ));
     case 'payout': {
       if (receipts.some(isReconciliationReceipt)) {
         return receipts.filter(isReconciliationReceipt).map((r) => ({
@@ -2312,6 +2307,12 @@ export async function autoPrintReceipt({
   if (dedupeKey && typeof window !== 'undefined') {
     try {
       const mod = await loadEscpos();
+      const inReview = safeOptionalCall(mod, 'getFailedPrintQueue')?.some(
+        (item) => item.id?.startsWith(`review:${dedupeKey}:`)
+      );
+      if (!isReprint && inReview) {
+        return { printed: false, method: 'review', error: 'Check The Printer Before Retrying Any Missing Copy.' };
+      }
       if (safeOptionalCall(mod, 'shouldSuppressDuplicatePrint', dedupeKey, { isReprint })) {
         return { printed: true, method: 'deduplicated', deduplicated: true };
       }
@@ -2362,7 +2363,7 @@ export async function autoPrintReceipt({
   const effectiveOpenDrawer = openDrawer === true || (
     openDrawer !== false &&
     !isReprint &&
-    posSettings.cashDrawerKickCashier === true &&
+    !isReprint && posSettings.cashDrawerKickCashier === true &&
     (role === 'cage' || receiptKind === 'cashier')
   );
 
@@ -2427,14 +2428,33 @@ export async function autoPrintReceipt({
           isReprint,
           openDrawer: effectiveOpenDrawer,
         });
+        if (!direct?.printed && (direct?.deliveryUnknown || direct?.count > 0)) {
+          const sent = direct.count || 0;
+          const error = 'Check The Printer Before Retrying Any Missing Copy.';
+          thermalList.slice(sent).forEach((item, index) => {
+            const deliveryUnknown = Boolean(direct.deliveryUnknown && index === 0);
+            safeOptionalCall(mod, 'enqueueFailedPrint', {
+              id: dedupeKey ? `review:${dedupeKey}:${sent + index}` : undefined,
+              title: item.copyLabel ? `${title} (${item.copyLabel})` : title,
+              playerName,
+              role,
+              receiptPayload: item,
+              deliveryUnknown,
+              error: deliveryUnknown ? 'Delivery Unknown. Check For This Copy Before Reprinting.' : 'This Copy Was Not Sent.',
+            });
+          });
+          return { printed: false, method: 'review', sent, error };
+        }
         if (direct?.printed) {
-          safeOptionalCall(mod, 'recordPrintAudit', {
+          thermalList.forEach((item) => safeOptionalCall(mod, 'recordPrintAudit', {
             ...auditMeta,
+            title: item.copyLabel ? `${title} (${item.copyLabel})` : title,
+            receiptPayload: item,
             printerName: direct.printer?.name || 'Star TSP100III',
             host: direct.printer?.host || '',
             transport: direct.transport || 'lan',
             ok: true,
-          });
+          }));
           return {
             printed: true,
             method: 'direct',

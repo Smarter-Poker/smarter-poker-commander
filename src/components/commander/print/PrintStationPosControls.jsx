@@ -19,10 +19,15 @@ import {
   KeyRound, Trash2, Sparkles, Wifi,
 } from 'lucide-react';
 import { SatinButton, SatinChip } from '../shared/Satin';
+import { useConfirmAction } from '../shared/ConfirmModal';
+import { resolveConfiguredReceiptCopies } from '../../../lib/commander/receiptCopyPolicy';
 import {
   TOURNAMENT_RECEIPT_TEMPLATES,
   STANDARD_TOURNAMENT_RECEIPT,
   buildBuyinReceiptHtml,
+  buildBuyinReceiptsHtml,
+  buildSeatChangeCardsHtml,
+  buildThermalReceiptsForJob,
   buildBuyinThermalPayload,
   buildSampleTournamentReceipt,
   buildThermalPayloadFallbackHtml,
@@ -180,10 +185,12 @@ function ThermalPaperPreview({ templateId, venueName }) {
 
 export default function PrintStationPosControls({
   venueName = 'Club Commander',
+  venueLogoUrl,
   printerInfo = null,
   desktopLanSupported = false,
   onToast,
 }) {
+  const { requestConfirm, ConfirmDialog } = useConfirmAction();
   const [posSettings, setPosSettingsState] = useState(() => getPosPrintSettings());
   const [roleDraft, setRoleDraft] = useState({ cage: '', tournament: '', floor: '' });
   const [printHistory, setPrintHistory] = useState([]);
@@ -315,6 +322,50 @@ export default function PrintStationPosControls({
     }
   };
 
+  const handlePrintAcceptancePack = async () => {
+    setSampleBusyId('acceptance');
+    try {
+      const stamp = new Date().toISOString();
+      const identity = {
+        venue_name: venueName || 'Example Cardroom',
+        venue_logo_url: venueLogoUrl,
+        tournament_name: 'Sample Tournament - Not Valid For Play',
+        player_name: 'Sample Player',
+        timestamp: stamp,
+      };
+      const copies = resolveConfiguredReceiptCopies('tournament', ['CUSTOMER COPY', 'DEALER COPY']);
+      const buyin = copies.flatMap((copyLabel) => [
+        { ...buildSampleTournamentReceipt({ venueName }), ...identity, copyLabel },
+        { ...buildSampleTournamentReceipt({ venueName }), ...identity, copyLabel, is_alternate: true, alternate_number: 17 },
+      ]);
+      const moves = [{ ...identity, from_table: 4, from_seat: 6, to_table: 12, to_seat: 3, chips: 25000 }];
+      const packs = [
+        {
+          html: buildBuyinReceiptsHtml(buyin),
+          thermalReceipts: buildThermalReceiptsForJob({ job_type: 'buyin', payload: { receipts: buyin } }),
+          title: 'Sample Buy-In And Alternate',
+        },
+        {
+          html: buildSeatChangeCardsHtml(moves),
+          thermalReceipts: buildThermalReceiptsForJob({ job_type: 'table_break', payload: { receipts: moves } }),
+          title: 'Sample Table Break',
+        },
+      ];
+      for (const pack of packs) {
+        const result = await autoPrintReceipt({ ...pack, disableDualCopy: true, forceDirect: true, openDrawer: false });
+        if (!result.printed) {
+          onToast?.({ type: 'error', text: result.error || 'Sample Pack Could Not Be Sent.' });
+          return;
+        }
+      }
+      onToast?.({ type: 'success', text: 'Club-Branded Samples Sent To Printer.' });
+    } finally {
+      setSampleBusyId('');
+      setPrintHistory(getPrintHistory());
+      setFailedQueue(getFailedPrintQueue());
+    }
+  };
+
   const handleCheckHealth = useCallback(async () => {
     setHealthBusy(true);
     try {
@@ -424,6 +475,11 @@ export default function PrintStationPosControls({
   };
 
   const handleRetryFailedRow = async (item) => {
+    if (item.deliveryUnknown && !await requestConfirm({
+      title: 'Confirm Missing Copy',
+      message: 'Check The Printer. Reprint Only If This Copy Did Not Come Out.',
+      confirmLabel: 'Reprint Missing Copy',
+    })) return;
     const fallbackHtml = item.html || (item.receiptPayload
       ? buildThermalPayloadFallbackHtml(item.receiptPayload, {
           title: item.title || 'Retry Receipt',
@@ -438,12 +494,13 @@ export default function PrintStationPosControls({
       playerName: item.playerName || '',
       isReprint: true,
       forceDirect: true,
+      openDrawer: false,
     });
     if (res?.printed) {
       dismissFailedPrint(item.id);
       setFailedQueue(getFailedPrintQueue());
       setPrintHistory(getPrintHistory());
-      onToast?.({ type: 'success', text: `Recovered And Printed ${item.title}.` });
+      onToast?.({ type: 'success', text: `Sent ${item.title} To Printer.` });
     } else {
       onToast?.({ type: 'error', text: 'Printer Still Offline. Check Paper Roll And Wi-Fi.' });
     }
@@ -479,6 +536,7 @@ export default function PrintStationPosControls({
 
   return (
     <div className="space-y-4">
+      <ConfirmDialog />
       {/* Failed-Receipt Recovery Banner */}
       {failedQueue.length > 0 && (
         <div
@@ -509,7 +567,7 @@ export default function PrintStationPosControls({
                     data-testid="retry-failed-print-btn"
                     onClick={() => handleRetryFailedRow(item)}
                   >
-                    <RotateCcw className="w-3.5 h-3.5 mr-1 inline" /> Retry Print
+                    <RotateCcw className="w-3.5 h-3.5 mr-1 inline" /> {item.deliveryUnknown ? 'Review And Reprint' : 'Retry Print'}
                   </SatinButton>
                   <SatinButton
                     type="button"
@@ -545,6 +603,9 @@ export default function PrintStationPosControls({
               The Classic Casino Layout Is Standard Across Clubs. Other Layouts Are Available As Print Samples.
             </p>
           </div>
+          <SatinButton type="button" variant="secondary" size="sm" disabled={Boolean(sampleBusyId)} onClick={handlePrintAcceptancePack}>
+            Print Club-Branded Samples
+          </SatinButton>
           <SatinButton
             type="button"
             variant="primary"
@@ -755,47 +816,28 @@ export default function PrintStationPosControls({
           </div>
         </div>
 
-        {/* Dual-Copy Auto-Cut & Cash Drawer Kick */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div className="rounded-lg border border-[#1E3554] bg-[#0E1D30] p-3 flex items-center justify-between gap-2">
-            <div>
-              <div className="text-xs font-bold text-[#F2F7FF]">Tournament Dual-Copy</div>
-              <div className="text-[11px] text-[#BDD0E2]">Customer Copy + Cut + House Copy</div>
-            </div>
-            <SatinButton
-              type="button"
-              variant={posSettings.dualCopyTournament ? 'primary' : 'secondary'}
-              size="sm"
-              data-testid="toggle-dual-copy-tournament"
-              aria-pressed={posSettings.dualCopyTournament}
-              onClick={() => updatePosSetting(
-                { dualCopyTournament: !posSettings.dualCopyTournament },
-                `Tournament Dual-Copy ${!posSettings.dualCopyTournament ? 'Enabled' : 'Disabled'}.`
-              )}
-            >
-              {posSettings.dualCopyTournament ? 'On' : 'Off'}
-            </SatinButton>
-          </div>
-
-          <div className="rounded-lg border border-[#1E3554] bg-[#0E1D30] p-3 flex items-center justify-between gap-2">
-            <div>
-              <div className="text-xs font-bold text-[#F2F7FF]">Cashier Dual-Copy</div>
-              <div className="text-[11px] text-[#BDD0E2]">Auto-Print Two Copies At Cage</div>
-            </div>
-            <SatinButton
-              type="button"
-              variant={posSettings.dualCopyCashier ? 'primary' : 'secondary'}
-              size="sm"
-              data-testid="toggle-dual-copy-cashier"
-              aria-pressed={posSettings.dualCopyCashier}
-              onClick={() => updatePosSetting(
-                { dualCopyCashier: !posSettings.dualCopyCashier },
-                `Cashier Dual-Copy ${!posSettings.dualCopyCashier ? 'Enabled' : 'Disabled'}.`
-              )}
-            >
-              {posSettings.dualCopyCashier ? 'On' : 'Off'}
-            </SatinButton>
-          </div>
+          {[
+            { kind: 'tournament', label: 'Tournament Buy-In Copies', legacyTwo: posSettings.dualCopyTournament },
+            { kind: 'cashier', label: 'Cashier Receipt Copies', legacyTwo: posSettings.dualCopyCashier },
+          ].map(({ kind, label, legacyTwo }) => (
+            <label key={kind} className="rounded-lg border border-[#1E3554] bg-[#0E1D30] p-3 space-y-2">
+              <span className="block text-xs font-bold text-[#F2F7FF]">{label}</span>
+              <select
+                className="w-full rounded border border-[#445E77] bg-[#0A1829] p-2 text-sm text-white"
+                value={posSettings.receiptCopyCount?.[kind] ?? ''}
+                onChange={(event) => updatePosSetting(
+                  { receiptCopyCount: { [kind]: Number(event.target.value) } },
+                  `${label} Updated.`
+                )}
+              >
+                <option value="" disabled>{legacyTwo ? 'Existing Two-Copy Setting' : 'Existing Receipt Defaults'}</option>
+                <option value="1">1 · Customer</option>
+                <option value="2">2 · Customer + Dealer</option>
+                <option value="3">3 · Customer + Dealer + Casino</option>
+              </select>
+            </label>
+          ))}
 
           <div className="rounded-lg border border-[#1E3554] bg-[#0E1D30] p-3 space-y-2">
             <div className="flex items-center justify-between gap-2">

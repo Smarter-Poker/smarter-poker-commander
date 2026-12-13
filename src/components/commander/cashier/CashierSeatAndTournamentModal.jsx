@@ -22,6 +22,7 @@ import { getMemberCardQrPayload } from '../../../lib/commander/memberCardQr';
 import { classifyHardwareScan } from '../../../lib/commander/hardwareWedge';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
+import { resolveConfiguredReceiptCopies } from '../../../lib/commander/receiptCopyPolicy';
 import { formatSeatAssignmentSlip, autoPrintReceipt } from '../../../lib/commander/receiptTemplates';
 import {
   evaluateMemberScanAlerts,
@@ -351,7 +352,7 @@ export default function CashierSeatAndTournamentModal({
     try {
       const {
         autoPrintReceipt: dispatchAutoPrint,
-        buildBuyinReceiptHtml,
+        buildBuyinReceiptsHtml,
         buildBuyinThermalPayload,
       } = await import('../../../lib/commander/receiptTemplates');
       let staffMeta = {};
@@ -361,9 +362,8 @@ export default function CashierSeatAndTournamentModal({
       const seatAssign = entryData?.seat_assignment || entryData?.entry || entryData || {};
       const entryRow = entryData?.entry || {};
       const resolvedVenueName = venueDisplayName || staffMeta.venue_name || venueMeta.name || entryData?.venue_name || selectedPlayer?.venue_name || 'Poker Room';
-      const copyLabel = actionLabel === 'Tournament Re-Entry' ? 'RE-ENTRY COPY' : 'PLAYER COPY';
+      const copies = resolveConfiguredReceiptCopies('tournament', ['CUSTOMER COPY']);
       const receiptData = {
-        copyLabel,
         venue_name: resolvedVenueName,
         venueName: resolvedVenueName,
         venueLogoUrl: venueReceiptLogo || venueMeta.logo_url || staffMeta.venue_logo_url || '',
@@ -394,8 +394,9 @@ export default function CashierSeatAndTournamentModal({
         staffName: staffMeta.name || staffMeta.display_name || '',
         timestamp: new Date().toISOString(),
       };
-      const html = buildBuyinReceiptHtml(receiptData, copyLabel);
-      const thermalReceipts = [buildBuyinThermalPayload(receiptData, copyLabel)];
+      const receipts = copies.map((copyLabel) => ({ ...receiptData, copyLabel }));
+      const html = buildBuyinReceiptsHtml(receipts, { title: actionLabel, disableDualCopy: true });
+      const thermalReceipts = receipts.map((receipt) => buildBuyinThermalPayload(receipt, receipt.copyLabel));
       if (html) {
         return await dispatchAutoPrint({
           html,
@@ -403,6 +404,7 @@ export default function CashierSeatAndTournamentModal({
           title: `${actionLabel} - ${playerDisplayName}`,
           role: 'cage',
           receiptKind: 'buyin',
+          disableDualCopy: true,
           playerName: playerDisplayName,
           dedupeKey: entryRow.id ? `cage-buyin:${entryRow.id}` : '',
         });

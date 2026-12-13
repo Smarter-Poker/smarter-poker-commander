@@ -84,8 +84,7 @@ export async function runThermalToolbarPrint({ transactions, selectedPlayer, ven
     const {
       isThermalPrinterConnected,
       connectThermalPrinter,
-      buildEscPosReceipt,
-      printEscPosReceipt,
+      printReceiptsDirect,
     } = await import('../../../lib/commander/escposPrinter');
 
     if (!isThermalPrinterConnected()) {
@@ -104,18 +103,24 @@ export async function runThermalToolbarPrint({ transactions, selectedPlayer, ven
 
     setThermalConnected(true);
     const latestTx = (transactions || [])[0] || null;
-    const escpos = buildEscPosReceipt({
+    const payload = {
       venueName: venueName || 'Club Commander',
       venueLogoUrl,
       title: latestTx ? 'CASHIER RECEIPT COPY' : 'THERMAL PRINTER TEST SLIP',
       lines: buildToolbarReceiptLines(latestTx, selectedPlayer),
       total: latestTx ? formatCurrency(latestTx.amount || 0) : '',
       footer: ['Club Commander Cage Terminal'],
-    });
-    const res = await printEscPosReceipt(escpos);
+    };
+    let receipts = [payload];
+    if (latestTx) {
+      const { resolveCashierReceiptCopies } = await import('./cashierUtils');
+      receipts = resolveCashierReceiptCopies().map((copyLabel) => ({ ...payload, copyLabel, isReprint: true }));
+    }
+    const res = await printReceiptsDirect(receipts);
+
     if (res.printed) {
       const pName = res.printer?.name || 'Thermal Printer';
-      setMessage({ type: 'success', text: `Receipt Printed On ${pName}` });
+      setMessage({ type: 'success', text: `Receipt Sent To ${pName}` });
     } else {
       setThermalConnected(false);
       setMessage({ type: 'warning', text: res.error || 'Thermal Print Failed - Reconnect Printer' });
