@@ -39,6 +39,7 @@ import {
   COMMANDER_HEALTH_PATH,
   extractVerifiedHealthVersion,
 } from '../lib/commander/versionSkew';
+import { clearTvBoardSnapshots } from '../lib/commander/tvOfflineCache';
 import { useTvRealtime } from '../lib/commander/tvRealtime';
 
 const HEARTBEAT_INTERVAL_MS = 45000;
@@ -352,6 +353,7 @@ export default function useDisplayHeartbeat({
       window.localStorage.removeItem('commander_tv_display_prefs_v1');
       window.localStorage.removeItem('commander_tv_overnight_refresh_date');
       window.sessionStorage.removeItem('commander_tv_remote_scale');
+      clearTvBoardSnapshots();
     } catch { /* ignore */ }
     window.location.reload();
   }, []);
@@ -367,8 +369,12 @@ export default function useDisplayHeartbeat({
       if (cancelled) return;
 
       const resolvedVenue = effectiveVenueId || deviceConfigRef.current?.venue_id;
-      const credHeaders = deviceCredentialHeaders(resolvedVenue, null);
-      const useDirectDeviceFetch = Boolean(credHeaders[DEVICE_CREDENTIAL_HEADER]) && !getStaffSession();
+      const dedicatedTvCred = getTvCredential(deviceId || null) || getTvCredential(null);
+      const shortCredHeaders = !dedicatedTvCred ? deviceCredentialHeaders(resolvedVenue, null) : {};
+      const activeToken = dedicatedTvCred?.token || shortCredHeaders[DEVICE_CREDENTIAL_HEADER] || '';
+      const activeSource = dedicatedTvCred?.token ? 'tv_pair' : 'tv_short';
+      const credHeaders = activeToken ? { [DEVICE_CREDENTIAL_HEADER]: activeToken } : {};
+      const useDirectDeviceFetch = Boolean(activeToken) && !getStaffSession();
       const sendTvReq = (url, init) => (useDirectDeviceFetch ? fetch(url, init) : commanderFetch(url, init));
 
       const clearIfCredentialRevoked = async (response) => {
@@ -382,7 +388,7 @@ export default function useDisplayHeartbeat({
               detail: {
                 device_id: deviceId || '',
                 venue_id: resolvedVenue || '',
-                source: 'tv_short',
+                source: activeSource,
                 code: errJson?.error?.code || 'DEVICE_CREDENTIAL_REVOKED',
               },
             }));
@@ -408,9 +414,21 @@ export default function useDisplayHeartbeat({
           const feedHealth = typeof window !== 'undefined' && window.__commanderTvFeedHealth && typeof window.__commanderTvFeedHealth === 'object'
             ? window.__commanderTvFeedHealth
             : null;
-          const nativeInfo = typeof window !== 'undefined' && window.__commanderNativeInfo && typeof window.__commanderNativeInfo === 'object'
-            ? window.__commanderNativeInfo
-            : null;
+          let nativeInfo = null;
+          if (typeof window !== 'undefined') {
+            if (window.CommanderNativeKiosk && typeof window.CommanderNativeKiosk.getDeviceInfoJson === 'function') {
+              try {
+                const fresh = JSON.parse(window.CommanderNativeKiosk.getDeviceInfoJson() || 'null');
+                if (fresh && typeof fresh === 'object') {
+                  nativeInfo = fresh;
+                  window.__commanderNativeInfo = fresh;
+                }
+              } catch { /* fallback below */ }
+            }
+            if (!nativeInfo && window.__commanderNativeInfo && typeof window.__commanderNativeInfo === 'object') {
+              nativeInfo = window.__commanderNativeInfo;
+            }
+          }
           const pendingImpressions = typeof window !== 'undefined'
             && window.__commanderSlideImpressions
             && typeof window.__commanderSlideImpressions === 'object'

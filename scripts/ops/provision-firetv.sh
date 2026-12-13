@@ -53,14 +53,24 @@ add_ips() {
   done
 }
 
+require_opt_arg() {
+  if [[ "$2" -lt 2 ]]; then
+    echo "Error: Option $1 requires a value." >&2
+    usage >&2
+    exit 1
+  fi
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --ips)
-      add_ips "${2:-}"
+      require_opt_arg "$1" "$#"
+      add_ips "$2"
       shift 2
       ;;
     --venue)
-      VENUE_ID="${2:-}"
+      require_opt_arg "$1" "$#"
+      VENUE_ID="$2"
       shift 2
       ;;
     --install-apk)
@@ -68,12 +78,14 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --apk)
-      APK_PATH="${2:-}"
+      require_opt_arg "$1" "$#"
+      APK_PATH="$2"
       INSTALL_APK=1
       shift 2
       ;;
     --url)
-      TARGET_URL="${2:-}"
+      require_opt_arg "$1" "$#"
+      TARGET_URL="$2"
       CUSTOM_URL=1
       shift 2
       ;;
@@ -111,6 +123,11 @@ if [[ -n "${VENUE_ID}" ]]; then
   if [[ "${CUSTOM_URL}" -eq 0 ]]; then
     TARGET_URL="https://commander.smarter.poker/tv?v=${VENUE_ID}"
   fi
+fi
+
+if [[ ! "${TARGET_URL}" =~ ^https://[^[:space:]\'\"]+$ ]]; then
+  echo "Error: --url must be a valid https:// URL without spaces or quotes." >&2
+  exit 1
 fi
 
 for ip in "${FIRETV_IPS[@]}"; do
@@ -169,13 +186,13 @@ provision_one() {
     run_cmd "${ADB_BIN}" -s "${serial}" install -r "${APK_PATH}" || return 1
     echo "==> Launching Commander TV Kiosk (zero browser chrome, auto-boot enabled)"
     if [[ -n "${VENUE_ID}" || "${CUSTOM_URL}" -eq 1 ]]; then
-      run_cmd "${ADB_BIN}" -s "${serial}" shell am start -n poker.smarter.commandertv/.KioskActivity --es commander_url "${TARGET_URL}" || return 1
+      run_cmd "${ADB_BIN}" -s "${serial}" shell am start -n poker.smarter.commandertv/.KioskActivity --es commander_url "'${TARGET_URL}'" || return 1
     else
       run_cmd "${ADB_BIN}" -s "${serial}" shell am start -n poker.smarter.commandertv/.KioskActivity || return 1
     fi
   else
     echo "==> Launching ${TARGET_URL} in Amazon Silk Browser"
-    run_cmd "${ADB_BIN}" -s "${serial}" shell am start -a android.intent.action.VIEW -d "${TARGET_URL}" || return 1
+    run_cmd "${ADB_BIN}" -s "${serial}" shell am start -a android.intent.action.VIEW -d "'${TARGET_URL}'" || return 1
   fi
 
   echo "==> Provisioning complete for ${serial}."
