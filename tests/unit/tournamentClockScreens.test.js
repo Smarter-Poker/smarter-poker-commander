@@ -58,6 +58,20 @@ it('publishes only rendering fields for the assigned room preset on the public c
   expect((await read()).body.data.preset).toBeNull();
 });
 
+it('names the venue on both public and staff clocks without exposing the joined venue record', async () => {
+  harness.db.tables.commander_tournaments[0].poker_venues = { name: 'Club JAQK', private_note: 'omit' };
+  const reads = [
+    await call(clock, { query: { id: local, include: 'preset' } }),
+    await call(floorView, { headers: await headers(), query: { id: local, include: 'clock,preset' } }),
+  ];
+  for (const res of reads) {
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.tournament.venue_name).toBe('Club JAQK');
+    expect(res.body.data.tournament).not.toHaveProperty('poker_venues');
+    expect(res.body.data.tournament).not.toHaveProperty('private_note');
+  }
+});
+
 it('returns fresh assigned presets from the staff endpoint and preserves opt-in and venue scope', async () => {
   const session = await headers();
   const read = (include, id = local) => call(floorView, { headers: session, query: { id, include } });

@@ -193,7 +193,8 @@ const CLOCK_TOURNAMENT_COLUMNS = [
   // tournament_type + bounty_amount drive the satellite seat schedule and the
   // bounty slice that is held out of the prize pool. Without them the public
   // payouts tab quoted a different pool from the TD screen.
-  'final_payouts', 'tournament_type', 'bounty_amount'
+  'final_payouts', 'tournament_type', 'bounty_amount',
+  'poker_venues(name)'
 ].join(', ');
 
 // See floor-view.js: the same clock_state backfill used to fire from this
@@ -689,6 +690,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         tournament: {
           id: tournament.id,
           venue_id: tournament.venue_id,
+          venue_name: tournament.poker_venues?.name || '',
           name: tournament.name,
           status: tournament.status,
           current_level: currentLevel,

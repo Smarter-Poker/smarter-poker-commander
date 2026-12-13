@@ -66,7 +66,7 @@ async function screens(context: BrowserContext, baseURL?: string, publicScreen =
       if (state.floorUnavailable && path.endsWith('/floor-view')) return route.fulfill({status:503, headers, json:{success:false}});
       if (publicScreen && path.endsWith('/floor-view')) return route.fulfill({status:403,headers,json:{success:false}});
       if (publicScreen && path === '/tournaments/' + b + '/clock' && url.searchParams.get('include')?.includes('preset')) {
-        data = {tournament:events[1],server_now_ms:Date.now(),clock:{isPaused:true,timeRemaining:43},
+        data = {tournament:{...events[1],venue_name:'Screen Test Room'},server_now_ms:Date.now(),clock:{isPaused:true,timeRemaining:43},
           currentBlind:{smallBlind:75,bigBlind:150,ante:150,duration:12},
           preset:{id:'navy',theme:{text:'#86DAFF'},display_options:{}}};
       }
@@ -178,6 +178,7 @@ test('an unauthenticated wall clock renders the assigned public preset from the 
   const { writes } = await screens(context, baseURL, true);
   await page.goto('/commander/tournaments/' + b + '/clock-display');
   await expect(page.getByText('Night Flight',{exact:true})).toBeVisible();
+  await expect(page.getByText('Screen Test Room',{exact:true})).toBeVisible();
   const timer = page.getByRole('timer', {name:'Tournament Countdown'});
   await expect(timer).toHaveText('0:43');
   await expect(timer).toHaveCSS('color','rgb(16, 84, 174)');
