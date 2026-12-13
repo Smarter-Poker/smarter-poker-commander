@@ -2081,6 +2081,8 @@ export async function autoPrintReceipt({
   delayMs,
   forceDirect = false,
   preferLabelPrinter = false,
+  pageSizeMicrons = null,
+  copies = 1,
   role = '',
   receiptKind = '',
   dedupeKey = '',
@@ -2210,7 +2212,11 @@ export async function autoPrintReceipt({
           } catch { /* ignore localhost bridge probe errors or partial test mocks */ }
         }
         if (mod.isDesktopSilentPrintAvailable()) {
-          const desktopRes = await mod.printHtmlSilentlyViaDesktop(hydratedHtml, { preferLabelPrinter });
+          const desktopRes = await mod.printHtmlSilentlyViaDesktop(hydratedHtml, {
+            preferLabelPrinter,
+            ...(pageSizeMicrons ? { pageSizeMicrons } : {}),
+            ...(Number(copies) > 1 ? { copies } : {}),
+          });
           if (desktopRes?.printed) {
             safeOptionalCall(mod, 'recordPrintAudit', {
               ...auditMeta,

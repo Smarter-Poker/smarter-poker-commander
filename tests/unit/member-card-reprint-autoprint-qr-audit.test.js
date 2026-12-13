@@ -351,10 +351,31 @@ describe('1. Member Card Thermal Printer QR Rendering & Print Templates', () => 
       },
     };
     try {
-      expect(getMemberCardPrintPrefs()).toEqual({ format: '80mm', mode: 'auto', theme: 'light' });
+      expect(getMemberCardPrintPrefs()).toEqual({
+        format: '80mm',
+        mode: 'auto',
+        theme: 'light',
+        density: 'crisp',
+        copies: 1,
+        autoPrintOnEnroll: true,
+      });
       const saved = setMemberCardPrintPrefs({ format: 'cr80', mode: 'print_station', theme: 'dark' });
-      expect(saved).toEqual({ format: 'cr80', mode: 'print_station', theme: 'dark' });
-      expect(JSON.parse(store.get(CARD_PRINT_PREFS_KEY))).toEqual({ format: 'cr80', mode: 'print_station', theme: 'dark' });
+      expect(saved).toEqual({
+        format: 'cr80',
+        mode: 'print_station',
+        theme: 'dark',
+        density: 'crisp',
+        copies: 1,
+        autoPrintOnEnroll: true,
+      });
+      expect(JSON.parse(store.get(CARD_PRINT_PREFS_KEY))).toEqual({
+        format: 'cr80',
+        mode: 'print_station',
+        theme: 'dark',
+        density: 'crisp',
+        copies: 1,
+        autoPrintOnEnroll: true,
+      });
 
       const queuedReceipts = [];
       const result = await autoPrintMemberCard(
@@ -373,7 +394,14 @@ describe('1. Member Card Thermal Printer QR Rendering & Print Templates', () => 
           },
         }
       );
-      expect(result).toEqual({ printed: true, method: 'print_station', format: 'cr80', theme: 'dark' });
+      expect(result).toEqual({
+        printed: true,
+        method: 'print_station',
+        format: 'cr80',
+        theme: 'dark',
+        density: 'crisp',
+        copies: 1,
+      });
       expect(queuedReceipts).toHaveLength(1);
       expect(queuedReceipts[0].receipt_kind).toBe('member_card');
       expect(queuedReceipts[0].qr_code).toBe('CMD-101-a1b2c3d4');

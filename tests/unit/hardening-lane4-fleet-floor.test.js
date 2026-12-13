@@ -191,7 +191,7 @@ describe('1. Brother QL-820NWB Label Printer Routing & Async printSeatChangeCard
 
   it('autoPrintMemberCard sets preferLabelPrinter=false for CR80 PVC cards and true only for sticker format', async () => {
     const src = read('src/lib/commander/memberCardPrint.js');
-    expect(src).toContain("const isStickerFormat = format === 'sticker';");
+    expect(src).toContain("const isStickerFormat = format !== 'cr80';");
     expect(src).toContain('preferLabelPrinter: isStickerFormat');
     expect(src).not.toContain('preferLabelPrinter: true');
 
@@ -217,7 +217,7 @@ describe('1. Brother QL-820NWB Label Printer Routing & Async printSeatChangeCard
     const cr80Res = await autoPrintMemberCard(member, { venueName: 'Test Club', format: 'cr80', mode: 'browser' });
     expect(cr80Res.printed).toBe(true);
     // CR80 MUST NOT route to Brother QL label printer!
-    expect(printSilent).toHaveBeenCalledWith(expect.any(String), 'Star_TSP143III');
+    expect(printSilent).toHaveBeenCalledWith(expect.any(String), 'Star_TSP143III', expect.objectContaining({ pageSizeMicrons: { width: 86000, height: 54000 } }));
   });
 
   it('printSeatChangeCards returns a Promise<boolean> reflecting actual print outcome', async () => {
