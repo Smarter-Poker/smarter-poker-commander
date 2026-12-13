@@ -6,21 +6,52 @@
  * or World Hub's signed `commander-sms` relay.
  *
  * Security & Compliance invariants:
- *   - Fails closed on carrier suppression check errors (`fn_sms_number_is_suppressed`).
- *   - Honors player SMS opt-out preferences (`commander_player_preferences`).
- *   - Validates destination country & line type (`checkSmsDestination`) and
- *     enforces platform + durable per-phone (5/hr) + per-venue (60/hr) ceilings.
- *   - Attaches `StatusCallback` -> `/api/webhooks/twilio-status` on every send.
+ *   - Fails closed on carrier suppression check errors (`fn_sms_number_is_suppressed`)
+ *     and requires strict boolean return values.
+ *   - Enforces TCPA opt-out fail-closed across venue kill-switch
+ *     (`commander_venue_settings.sms_notifications_enabled`), inbound STOP records
+ *     (`newsletter_subscribers`), venue + global `commander_player_preferences`,
+ *     and World Hub `notification_preferences`.
+ *   - Validates destination country & line type (`checkSmsDestination`, rejecting
+ *     `FIXED_LINE` landlines), checks transport config BEFORE burning any rate
+ *     limit bucket, and enforces per-venue (30/hr) -> per-phone (5/hr) BEFORE
+ *     consuming the shared platform OTP/MFA ceiling (`globalSendAllowed`).
  *   - Never logs raw phone numbers, invite URLs, or raw invite tokens.
  */
 import crypto from 'crypto';
 import { mintRelayTicket, RELAY_PURPOSE_SMS } from '../relay/relayTicket';
-import { isSmsNumberSuppressed, smsStatusCallbackUrl } from './smsSafety';
+import { smsStatusCallbackUrl } from './smsSafety';
 import { checkSmsDestination, globalSendAllowed } from './smsSendGuard';
 
-const DEFAULT_SMS_RELAY_URL = 'https://smarter.poker/api/internal/commander-sms';
-const PHONE_LIMIT = { endpoint: 'commander/member-invite-sms:phone', max: 5, windowMinutes: 60, lockoutMinutes: 60 };
-const VENUE_LIMIT = { endpoint: 'commander/member-invite-sms:venue', max: 60, windowMinutes: 60, lockoutMinutes: 60 };
+const DEFAULT_HUB_URL = 'https://smarter.poker';
+const PHONE_LIMIT = { endpoint: 'commander/member-invite-sms:phone', identifierType: 'phone', max: 5, windowMinutes: 60, lockoutMinutes: 60 };
+const VENUE_LIMIT = { endpoint: 'commander/member-invite-sms:venue', identifierType: 'venue', max: 30, windowMinutes: 60, lockoutMinutes: 60 };
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]+/g;
+
+function trimEnv(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function resolveSmsRelayUrl(env = process.env) {
+  const safeEnv = env || {};
+  const explicit = trimEnv(safeEnv.COMMANDER_SMS_RELAY_URL);
+  if (explicit) return explicit;
+  const hubBase = (trimEnv(safeEnv.NEXT_PUBLIC_HUB_URL) || DEFAULT_HUB_URL).replace(/\/+$/, '');
+  return `${hubBase}/api/internal/commander-sms`;
+}
+
+function resolveExplicitRelayStatusCallback(env = process.env) {
+  const safeEnv = env || {};
+  const explicit = trimEnv(safeEnv.TWILIO_STATUS_CALLBACK_URL);
+  if (!explicit) return null;
+  try {
+    const parsed = new URL(explicit);
+    if (parsed.protocol === 'https:' && parsed.pathname.replace(/\/+$/, '') === '/api/webhooks/twilio-status') {
+      return parsed.toString();
+    }
+  } catch { /* ignore invalid callback URL */ }
+  return null;
+}
 
 /**
  * Format raw phone input into canonical E.164 (`+<digits>`).
@@ -51,21 +82,21 @@ export function formatInviteSmsPhoneE164(rawPhone) {
 /** 'direct' | 'relay' | null */
 export function smsInviteTransport(env = process.env) {
   const safeEnv = env || {};
-  if (
-    safeEnv.TWILIO_ACCOUNT_SID &&
-    safeEnv.TWILIO_AUTH_TOKEN &&
-    (safeEnv.TWILIO_MESSAGING_SERVICE_SID || safeEnv.TWILIO_PHONE_NUMBER)
-  ) {
+  const sid = trimEnv(safeEnv.TWILIO_ACCOUNT_SID);
+  const authToken = trimEnv(safeEnv.TWILIO_AUTH_TOKEN);
+  const sender = trimEnv(safeEnv.TWILIO_MESSAGING_SERVICE_SID) || trimEnv(safeEnv.TWILIO_PHONE_NUMBER);
+  if (sid && authToken && sender) {
     return 'direct';
   }
-  if (safeEnv.SUPABASE_JWT_SECRET) {
+  if (trimEnv(safeEnv.SUPABASE_JWT_SECRET)) {
     return 'relay';
   }
   return null;
 }
 
 /**
- * Build concise, <= 320-char TCPA-compliant SMS body preserving link & STOP opt-out.
+ * Build concise, <= 320-char TCPA-compliant SMS body stripping ASCII control
+ * characters and guaranteeing `"Reply STOP To Opt Out."` is never truncated.
  */
 export function buildMemberInviteSmsBody({
   venueName,
@@ -74,10 +105,14 @@ export function buildMemberInviteSmsBody({
   clubUrl = '',
 } = {}) {
   const safeMode = mode === 'connected' ? 'connected' : 'invite';
+  const sanitizeUrl = (val) => String(val || '').replace(CONTROL_CHAR_RE, '').trim();
   const targetUrl = safeMode === 'invite'
-    ? String(inviteUrl || 'https://smarter.poker/auth/signup').trim()
-    : String(clubUrl || 'https://smarter.poker/hub/social-pages?tab=following').trim();
-  const cleanClub = String(venueName || 'Your Poker Club').replace(/\s+/g, ' ').trim() || 'Your Poker Club';
+    ? (sanitizeUrl(inviteUrl) || `${DEFAULT_HUB_URL}/auth/signup`)
+    : (sanitizeUrl(clubUrl) || `${DEFAULT_HUB_URL}/hub/social-pages?tab=following`);
+  const cleanClub = String(venueName || 'Your Poker Club')
+    .replace(CONTROL_CHAR_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim() || 'Your Poker Club';
   const suffix = 'Reply STOP To Opt Out.';
 
   const compose = (clubLabel) => (
@@ -94,12 +129,14 @@ export function buildMemberInviteSmsBody({
   body = compose(cleanClub.slice(0, maxClubLen).trim() || 'Club');
   if (body.length <= 320) return body;
 
-  return `${targetUrl} ${suffix}`.slice(0, 320);
+  const maxUrlLen = Math.max(0, 320 - suffix.length - 1);
+  const safeUrl = targetUrl.length <= maxUrlLen ? targetUrl : targetUrl.slice(0, maxUrlLen);
+  return safeUrl ? `${safeUrl} ${suffix}` : suffix;
 }
 
 /**
  * Send a Smarter.Poker onboarding or club-connected SMS link with full safety,
- * suppression, preference, and durable rate-limit enforcement. Never throws.
+ * suppression, TCPA opt-out, and durable rate-limit enforcement. Never throws.
  */
 export async function sendMemberInviteSms({
   supabase,
@@ -122,83 +159,147 @@ export async function sendMemberInviteSms({
   if (!dest.ok) {
     return { sent: false, reason: 'destination_blocked' };
   }
+  if (dest.type === 'FIXED_LINE' || dest.lineType === 'FIXED_LINE') {
+    return { sent: false, reason: 'invalid_phone' };
+  }
 
   if (!supabase || typeof supabase.rpc !== 'function') {
     return { sent: false, reason: 'suppression_check_failed' };
   }
 
-  // Fail closed if fn_sms_number_is_suppressed RPC errors or throws
-  let suppressionRpcErrored = false;
-  const trackedSuppressionClient = {
-    rpc: async (fn, args) => {
-      try {
-        const res = await supabase.rpc(fn, args);
-        if (res?.error) suppressionRpcErrored = true;
-        return res;
-      } catch (err) {
-        suppressionRpcErrored = true;
-        throw err;
-      }
-    },
-  };
-  const suppressed = await isSmsNumberSuppressed(trackedSuppressionClient, e164);
-  if (suppressionRpcErrored) {
+  // Strict fail-closed carrier suppression check (requires boolean true/false)
+  try {
+    const { data, error } = await supabase.rpc('fn_sms_number_is_suppressed', { p_phone: e164 });
+    if (error || typeof data !== 'boolean') {
+      return { sent: false, reason: 'suppression_check_failed' };
+    }
+    if (data === true) {
+      return { sent: false, suppressed: true, reason: 'sms_suppressed' };
+    }
+  } catch {
     return { sent: false, reason: 'suppression_check_failed' };
   }
-  if (suppressed) {
-    return { sent: false, suppressed: true, reason: 'sms_suppressed' };
+
+  if (typeof supabase.from !== 'function') {
+    return { sent: false, reason: 'preferences_check_failed' };
   }
 
-  // Respect linked member's venue notification opt-out preferences
-  if (userId) {
-    if (typeof supabase.from !== 'function') {
-      return { sent: false, reason: 'preferences_check_failed' };
-    }
-    try {
-      const { data: prefsRow, error: prefsErr } = await supabase
-        .from('commander_player_preferences')
-        .select('notification_preferences')
-        .eq('venue_id', Number(venueId))
-        .eq('player_id', userId)
-        .maybeSingle();
+  const venueNum = Number(venueId);
+  const hasValidVenue = Number.isInteger(venueNum) && venueNum > 0;
 
-      if (prefsErr) {
+  // P1-9: Venue-wide SMS kill switch (`commander_venue_settings.sms_notifications_enabled === false`)
+  if (hasValidVenue) {
+    try {
+      const { data: venueSettingsRows, error: venueSettingsErr } = await supabase
+        .from('commander_venue_settings')
+        .select('sms_notifications_enabled')
+        .eq('venue_id', venueNum)
+        .limit(1);
+      if (venueSettingsErr) {
         return { sent: false, reason: 'preferences_check_failed' };
       }
-
-      const np = prefsRow?.notification_preferences && typeof prefsRow.notification_preferences === 'object'
-        ? prefsRow.notification_preferences
-        : null;
-      const smsOptedOut = np
-        ? (typeof np.sms === 'boolean' ? np.sms === false : np.sms_enabled === false)
-        : (prefsRow?.sms === false || prefsRow?.sms_enabled === false);
-
-      if (smsOptedOut) {
-        return { sent: false, reason: 'sms_opted_out' };
+      if (Array.isArray(venueSettingsRows) && venueSettingsRows[0]?.sms_notifications_enabled === false) {
+        return { sent: false, reason: 'venue_sms_disabled' };
       }
     } catch {
       return { sent: false, reason: 'preferences_check_failed' };
     }
   }
 
-  const globalStatus = await globalSendAllowed(supabase);
-  if (globalStatus === 'limited') {
-    return { sent: false, reason: 'sms_rate_limited' };
-  }
-  if (globalStatus !== 'ok') {
-    return { sent: false, reason: 'rate_limit_unavailable' };
+  // P0-1: Inbound carrier STOP opt-out check (`newsletter_subscribers` email='sms:<e164>', is_active=false)
+  try {
+    const { data: stopRows, error: stopErr } = await supabase
+      .from('newsletter_subscribers')
+      .select('id')
+      .eq('email', `sms:${e164}`)
+      .eq('is_active', false)
+      .limit(1);
+    if (stopErr) {
+      return { sent: false, reason: 'preferences_check_failed' };
+    }
+    if (Array.isArray(stopRows) && stopRows.length > 0) {
+      return { sent: false, optedOut: true, reason: 'sms_opted_out' };
+    }
+  } catch {
+    return { sent: false, reason: 'preferences_check_failed' };
   }
 
+  // P0-1: Linked user's venue + global Commander preferences AND World Hub notification_preferences
+  if (userId) {
+    try {
+      let ppQuery = supabase
+        .from('commander_player_preferences')
+        .select('notification_preferences')
+        .eq('player_id', userId);
+      ppQuery = hasValidVenue
+        ? ppQuery.or(`venue_id.eq.${venueNum},venue_id.is.null`)
+        : ppQuery.is('venue_id', null);
+      const { data: prefsRows, error: prefsErr } = await ppQuery.limit(10);
+
+      if (prefsErr) {
+        return { sent: false, reason: 'preferences_check_failed' };
+      }
+
+      for (const row of Array.isArray(prefsRows) ? prefsRows : []) {
+        const np = row?.notification_preferences && typeof row.notification_preferences === 'object'
+          ? row.notification_preferences
+          : null;
+        const optedOut = Boolean(
+          np?.sms === false ||
+          np?.sms_enabled === false ||
+          np?.mute_all === true ||
+          row?.sms === false ||
+          row?.sms_enabled === false ||
+          row?.mute_all === true
+        );
+        if (optedOut) {
+          return { sent: false, optedOut: true, reason: 'sms_opted_out' };
+        }
+      }
+    } catch {
+      return { sent: false, reason: 'preferences_check_failed' };
+    }
+
+    try {
+      const { data: hubPrefsRows, error: hubPrefsErr } = await supabase
+        .from('notification_preferences')
+        .select('sms_enabled, mute_all')
+        .eq('user_id', userId)
+        .limit(5);
+      if (hubPrefsErr) {
+        return { sent: false, reason: 'preferences_check_failed' };
+      }
+      if (
+        Array.isArray(hubPrefsRows) &&
+        hubPrefsRows.some((row) => row?.sms_enabled === false || row?.mute_all === true)
+      ) {
+        return { sent: false, optedOut: true, reason: 'sms_opted_out' };
+      }
+    } catch {
+      return { sent: false, reason: 'preferences_check_failed' };
+    }
+  }
+
+  // P0-2: Check transport configuration BEFORE burning ANY rate-limit counter!
+  const transport = smsInviteTransport(env);
+  if (!transport) {
+    return { sent: false, reason: 'sms_unconfigured' };
+  }
+
+  // P0-2: Enforce per-venue (30/hr) -> per-phone (5/hr) FIRST, and ONLY consume
+  // the shared platform OTP/MFA global ceiling after both pass.
   const phoneHash = crypto.createHash('sha256').update(e164).digest('hex');
+  const venueKey = hasValidVenue ? String(venueNum) : String(venueId ?? 'unknown').trim();
   const limitChecks = [
+    [`member-invite-sms:venue:${venueKey}`, VENUE_LIMIT],
     [`member-invite-sms|${phoneHash}`, PHONE_LIMIT],
-    [`member-invite-sms:venue:${venueId}`, VENUE_LIMIT],
   ];
 
   for (const [identifier, rule] of limitChecks) {
     try {
       const { data, error } = await supabase.rpc('fn_rate_limit_hit', {
         p_identifier: identifier,
+        p_identifier_type: rule.identifierType,
         p_endpoint: rule.endpoint,
         p_max_requests: rule.max,
         p_window_minutes: rule.windowMinutes,
@@ -215,9 +316,12 @@ export async function sendMemberInviteSms({
     }
   }
 
-  const transport = smsInviteTransport(env);
-  if (!transport) {
-    return { sent: false, reason: 'sms_unconfigured' };
+  const globalStatus = await globalSendAllowed(supabase);
+  if (globalStatus === 'limited') {
+    return { sent: false, reason: 'sms_rate_limited' };
+  }
+  if (globalStatus !== 'ok') {
+    return { sent: false, reason: 'rate_limit_unavailable' };
   }
 
   const safeMode = mode === 'connected' ? 'connected' : 'invite';
@@ -225,8 +329,10 @@ export async function sendMemberInviteSms({
 
   try {
     if (transport === 'direct') {
-      const sid = String(env.TWILIO_ACCOUNT_SID).trim();
-      const token = String(env.TWILIO_AUTH_TOKEN).trim();
+      const sid = trimEnv(env?.TWILIO_ACCOUNT_SID);
+      const token = trimEnv(env?.TWILIO_AUTH_TOKEN);
+      const messagingServiceSid = trimEnv(env?.TWILIO_MESSAGING_SERVICE_SID);
+      const fromPhone = trimEnv(env?.TWILIO_PHONE_NUMBER);
       const twilioUrl = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`;
       const auth = Buffer.from(`${sid}:${token}`).toString('base64');
 
@@ -235,10 +341,10 @@ export async function sendMemberInviteSms({
         Body: body,
         StatusCallback: smsStatusCallbackUrl(env),
       });
-      if (env.TWILIO_MESSAGING_SERVICE_SID) {
-        params.set('MessagingServiceSid', String(env.TWILIO_MESSAGING_SERVICE_SID).trim());
+      if (messagingServiceSid) {
+        params.set('MessagingServiceSid', messagingServiceSid);
       } else {
-        params.set('From', String(env.TWILIO_PHONE_NUMBER).trim());
+        params.set('From', fromPhone);
       }
 
       const res = await fetchImpl(twilioUrl, {
@@ -262,32 +368,46 @@ export async function sendMemberInviteSms({
       return { sent: false, reason: 'sms_send_failed', transport: 'direct' };
     }
 
+    const explicitCallback = resolveExplicitRelayStatusCallback(env);
     const payload = JSON.stringify({
       to: e164,
       body,
-      statusCallback: smsStatusCallbackUrl(env),
-      venueId: Number.isFinite(Number(venueId)) ? Number(venueId) : null,
+      ...(explicitCallback ? { statusCallback: explicitCallback } : {}),
+      venueId: hasValidVenue ? venueNum : null,
       mode: safeMode,
     });
-    const relayUrl = env.COMMANDER_SMS_RELAY_URL || DEFAULT_SMS_RELAY_URL;
+    const relayUrl = resolveSmsRelayUrl(env);
+    const relaySecret = trimEnv(env?.SUPABASE_JWT_SECRET);
     const res = await fetchImpl(relayUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-relay-ticket': mintRelayTicket(env.SUPABASE_JWT_SECRET, RELAY_PURPOSE_SMS, payload),
+        'x-relay-ticket': mintRelayTicket(relaySecret, RELAY_PURPOSE_SMS, payload),
       },
       body: JSON.stringify({ payload }),
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(30000),
     });
     const resBody = await res.json().catch(() => ({}));
+    if (res.status === 422 && (resBody?.reason === 'sms_opted_out' || resBody?.optedOut === true)) {
+      return { sent: false, optedOut: true, reason: 'sms_opted_out', transport: 'relay' };
+    }
     if (res.status === 422 && resBody?.suppressed === true) {
       return { sent: false, suppressed: true, reason: 'sms_suppressed', transport: 'relay' };
     }
-    if (res.status === 503 && (resBody?.reason === 'twilio_unconfigured' || resBody?.error === 'twilio_unconfigured')) {
-      return { sent: false, reason: 'sms_unconfigured', transport: 'relay' };
+    if (res.status === 503) {
+      const reason = String(resBody?.reason || resBody?.error || '').trim();
+      if (reason === 'suppression_check_unavailable') {
+        return { sent: false, reason: 'suppression_check_failed', transport: 'relay' };
+      }
+      if (reason === 'opt_out_check_unavailable') {
+        return { sent: false, reason: 'preferences_check_failed', transport: 'relay' };
+      }
+      if (reason === 'twilio_unconfigured' || reason === 'twilio_account_unavailable') {
+        return { sent: false, reason: 'sms_unconfigured', transport: 'relay' };
+      }
     }
     if (res.ok && resBody?.ok) {
-      return { sent: true, id: resBody.sid || resBody.id || null, transport: 'relay' };
+      return { sent: true, id: resBody.messageId || resBody.sid || resBody.id || null, transport: 'relay' };
     }
     console.warn('[memberInviteSms] relay delivery failed:', res.status, resBody?.reason || 'unknown');
     return { sent: false, reason: 'sms_send_failed', transport: 'relay' };

@@ -33,6 +33,8 @@ let mockLedgerBounds = [];
 let mockSingleTxRow = null;
 let mockSessionRow = null;
 let mockActiveSessions = [];
+let mockTenderAuditRows = [];
+let mockTenderAuditChain;
 let mockVenueRow = { name: 'Bellagio Poker Room' };
 let mockInsertCalls = [];
 let mockUpdateCalls = [];
@@ -46,6 +48,7 @@ function makeQueryChain(resolveFn) {
     select: vi.fn(() => chain),
     eq: vi.fn((col, val) => { chain._eqs.push([col, val]); return chain; }),
     in: vi.fn(() => chain),
+    contains: vi.fn(() => chain),
     gte: vi.fn((col, val) => { mockLedgerBounds.push(['gte', col, val]); return chain; }),
     lt: vi.fn((col, val) => { mockLedgerBounds.push(['lt', col, val]); return chain; }),
     is: vi.fn((col, val) => { chain._isNulls.push([col, val]); return chain; }),
@@ -96,6 +99,11 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
           if (mode === 'maybeSingle') return { data: mockSessionRow, error: null };
           return { data: mockActiveSessions, error: null };
         });
+      }
+
+      if (tableName === 'commander_audit_logs') {
+        mockTenderAuditChain = makeQueryChain(() => ({ data: mockTenderAuditRows, error: null }));
+        return mockTenderAuditChain;
       }
 
       if (tableName === 'poker_venues') {
@@ -489,6 +497,8 @@ describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic doub
 
 describe('pages/api/cashier/receipt.js: PIN-terminal compatible & venue-scoped', () => {
   beforeEach(() => {
+    mockTenderAuditRows = [];
+    mockTenderAuditChain = undefined;
     mockStaff = { id: 'pin-staff-1', venue_id: 101, role: 'cashier' };
     mockSingleTxRow = null;
     mockSessionRow = null;
@@ -511,6 +521,58 @@ describe('pages/api/cashier/receipt.js: PIN-terminal compatible & venue-scoped',
     expect(res.statusCode).toBe(200);
     expect(res.headers['cache-control']).toBe('private, no-store');
     expect(res.body?.data?.transaction?.type_label).toBe('TIME PURCHASE');
+  });
+
+  it('returns original enrollment tender details on a reprint and daily ledger without changing totals', async () => {
+    mockSingleTxRow = {
+      id: 'ded98043-b882-4a36-9d06-910b46b1aa10',
+      venue_id: 101,
+      type: 'membership',
+      amount: 25,
+      payment_method: 'cash',
+    };
+    mockTxRows = [mockSingleTxRow];
+    mockTenderAuditRows = [{
+      target_id: mockSingleTxRow.id,
+      metadata: { enrollment: true, amount: 25, method: 'cash', amountCollected: 40, changeDue: 15, ip_address: 'redact' },
+    }];
+    const { default: receipt } = await import('../../pages/api/cashier/receipt.js');
+    const { default: ledger } = await import('../../pages/api/cashier.js');
+    const receiptRes = makeRes();
+    await receipt({ method: 'GET', headers: {}, query: { transaction_id: mockSingleTxRow.id } }, receiptRes);
+    expect(receiptRes.statusCode).toBe(200);
+    expect(receiptRes.body.data.transaction).toMatchObject({
+      id: mockSingleTxRow.id, amount: 25, amount_collected: 40, change_due: 15,
+    });
+    expect(receiptRes.body.data.transaction).not.toHaveProperty('metadata');
+    expect(mockTenderAuditChain._eqs).toEqual([
+      ['venue_id', 101],
+      ['action', 'cashier_membership'],
+      ['target_type', 'commander_cash_transactions'],
+    ]);
+    expect(mockTenderAuditChain.in).toHaveBeenCalledWith('target_id', [mockSingleTxRow.id]);
+
+    const ledgerRes = makeRes();
+    await ledger({ method: 'GET', headers: {}, query: { date: '2026-12-01', report: 'daily' } }, ledgerRes);
+    expect(ledgerRes.statusCode).toBe(200);
+    expect(ledgerRes.body.data[0]).toMatchObject({
+      id: mockSingleTxRow.id, amount: 25, amount_collected: 40, change_due: 15,
+    });
+    expect(ledgerRes.body.summary.total_memberships).toBe(25);
+  });
+
+  it('leaves tender and change absent on a historical receipt without a matching audit event', async () => {
+    const { default: handler } = await import('../../pages/api/cashier/receipt.js');
+    mockSingleTxRow = { id: 'legacy-membership', venue_id: 101, type: 'membership', amount: 25, payment_method: 'cash' };
+    mockTenderAuditRows = [{
+      target_id: mockSingleTxRow.id,
+      metadata: { enrollment: true, amount: 50, method: 'cash', amountCollected: 60, changeDue: 10 },
+    }];
+    const res = makeRes();
+    await handler({ method: 'GET', headers: {}, query: { transaction_id: mockSingleTxRow.id } }, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.transaction).not.toHaveProperty('amount_collected');
+    expect(res.body.data.transaction).not.toHaveProperty('change_due');
   });
 
   it('blocks cross-venue transaction receipt access with 403', async () => {

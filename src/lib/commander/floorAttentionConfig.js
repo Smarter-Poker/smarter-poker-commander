@@ -38,7 +38,6 @@ export function floorAlertThresholds(source) {
     runner_sla_alert_minutes: clampInt(src.runner_sla_alert_minutes, 1, 30, DEFAULT_RUNNER_SLA_ALERT_MINUTES),
   };
 }
-
 export function extractTabletOps(source) {
   if (!source || typeof source !== 'object') return {};
   const raw = source.tablet_ops ?? source.desk_customization?.tablet_ops;
@@ -52,7 +51,6 @@ export function resolveUnverifiedAlertMinutes(source) {
     ?? source.unverified_alert_minutes;
   return clampInt(raw, 3, 60, DEFAULT_UNVERIFIED_TOURNAMENT_MINUTES);
 }
-
 // Per-room switches (Settings, Waitlist & Floor). A switch that was never
 // saved is ON. Floor Calls, Dealer Coverage and Must-Move are always on.
 export const FLOOR_ALERT_SWITCHES = [

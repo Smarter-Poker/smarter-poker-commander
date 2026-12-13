@@ -2,6 +2,7 @@
  * Close Day Step 2: Full Z-Report, Cage Reconciliation, Blind Count Mode,
  * Promotions & Jackpot Tie-Out, Room Activity & Accounting Digest (lazy-loaded).
  */
+import dynamic from 'next/dynamic';
 import {
   ChevronLeft,
   ChevronRight,
@@ -16,6 +17,11 @@ import { formatDateKey } from '../../../lib/commander/businessDate';
 import { formatMoney } from './closeDayShared';
 import { AccountingDigestBar, StatCard } from './CloseDayWidgets';
 import { CloseDayBlindCountPanel } from './CloseDayStep3BlindCount';
+
+const ShiftHardwareScanSummaryCard = dynamic(
+  () => import('../shared/ShiftHardwareScanSummaryCard'),
+  { ssr: false }
+);
 
 export default function CloseDayStep2ZReport({ ctx }) {
   const {
@@ -272,6 +278,9 @@ export default function CloseDayStep2ZReport({ ctx }) {
           </div>
         </div>
       )}
+
+      {/* Hardware & QR Scan Shift Summary */}
+      <ShiftHardwareScanSummaryCard venueId={ctx?.venueId || ''} />
 
       {/* Room Activity */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">

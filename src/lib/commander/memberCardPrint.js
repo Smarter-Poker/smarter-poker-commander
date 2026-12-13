@@ -27,6 +27,7 @@ import {
   resolveEffectiveMemberPhoto,
   isDefaultHubAvatar,
   validateMemberPhotoUrl,
+  normalizeHubAvatarUrl,
 } from './clubAccountLink';
 
 export const CARD_PRINT_PREFS_KEY = 'commander_card_print_prefs';
@@ -39,6 +40,11 @@ const DARK_TIER_NAMES = new Set([
 
 export function normalizeCardTheme(theme) {
   return String(theme || '').trim().toLowerCase() === 'dark' ? 'dark' : 'light';
+}
+
+function normalizeCardFormat(format, fallback = '80mm') {
+  if (format === undefined || format === null || format === '') return fallback;
+  return String(format).trim().toLowerCase() === 'cr80' ? 'cr80' : '80mm';
 }
 
 export function normalizeCardThemePref(theme) {
@@ -83,14 +89,14 @@ const DEFAULT_PREFS = {
 };
 
 export function getMemberCardPrintPrefs() {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return { ...DEFAULT_PREFS };
-  }
   try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return { ...DEFAULT_PREFS };
+    }
     const raw = window.localStorage.getItem(CARD_PRINT_PREFS_KEY);
     if (!raw) return { ...DEFAULT_PREFS };
     const parsed = JSON.parse(raw);
-    const format = parsed?.format === 'cr80' ? 'cr80' : '80mm';
+    const format = normalizeCardFormat(parsed?.format, '80mm');
     const mode = parsed?.mode === 'print_station' || parsed?.mode === 'browser' ? parsed.mode : 'auto';
     const theme = normalizeCardThemePref(parsed?.theme);
     const density = normalizeCardDensity(parsed?.density);
@@ -104,15 +110,21 @@ export function getMemberCardPrintPrefs() {
 
 export function setMemberCardPrintPrefs(patch = {}) {
   const current = getMemberCardPrintPrefs();
+  const patchFormatRaw = patch?.format !== undefined && patch?.format !== null
+    ? String(patch.format).trim().toLowerCase()
+    : '';
+  const patchThemeRaw = patch?.theme !== undefined && patch?.theme !== null
+    ? String(patch.theme).trim().toLowerCase()
+    : '';
   const next = {
-    format: patch.format === 'cr80' ? 'cr80' : (patch.format === '80mm' ? '80mm' : current.format),
+    format: patchFormatRaw === 'cr80' ? 'cr80' : (patchFormatRaw === '80mm' ? '80mm' : current.format),
     mode:
       patch.mode === 'print_station' || patch.mode === 'browser' || patch.mode === 'auto'
         ? patch.mode
         : current.mode,
     theme:
-      patch.theme === 'dark' || patch.theme === 'light' || patch.theme === 'by_tier'
-        ? patch.theme
+      patchThemeRaw === 'dark' || patchThemeRaw === 'light' || patchThemeRaw === 'by_tier'
+        ? patchThemeRaw
         : current.theme,
     density:
       patch.density === 'normal' || patch.density === 'crisp' || patch.density === 'bold'
@@ -124,19 +136,19 @@ export function setMemberCardPrintPrefs(patch = {}) {
         ? patch.autoPrintOnEnroll
         : current.autoPrintOnEnroll,
   };
-  if (typeof window !== 'undefined' && window.localStorage) {
-    try {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(CARD_PRINT_PREFS_KEY, JSON.stringify(next));
-    } catch { /* ignore storage quota/privacy errors */ }
-  }
+    }
+  } catch { /* ignore storage quota/privacy errors */ }
   return next;
 }
 
 export function getCardCr80PhotoPref() {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return true;
-  }
   try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return true;
+    }
     return window.localStorage.getItem(CARD_CR80_PHOTO_KEY) !== 'false';
   } catch {
     return true;
@@ -145,37 +157,41 @@ export function getCardCr80PhotoPref() {
 
 export function setCardCr80PhotoPref(enabled) {
   const next = enabled !== false;
-  if (typeof window !== 'undefined' && window.localStorage) {
-    try {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(CARD_CR80_PHOTO_KEY, next ? 'true' : 'false');
-    } catch { /* ignore storage quota/privacy errors */ }
-  }
+    }
+  } catch { /* ignore storage quota/privacy errors */ }
   return next;
+}
+
+function validateNormalizedPortrait(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
+  const trimmed = rawUrl.trim();
+  const normalized = trimmed.startsWith('/') ? normalizeHubAvatarUrl(trimmed) : trimmed;
+  if (!normalized || isDefaultHubAvatar(normalized)) return null;
+  const check = validateMemberPhotoUrl(normalized);
+  return check.ok && check.value ? check.value : null;
 }
 
 /**
  * Resolve a safe, non-default member portrait URL for CR80 card printing.
- * Follows `resolveEffectiveMemberPhoto` precedence (`effective_photo_url`,
- * non-default `linked_profile.avatar_url`, `photo_url` - skipping default
- * Shadow Ninja / monogram placeholders) and rejects any URL failing
- * `validateMemberPhotoUrl` (`javascript:`, `http:`, `data:image/svg+xml`, etc.).
+ * Prefers a fresh non-default `linked_profile.avatar_url` over potentially stale
+ * `effective_photo_url`, then falls back to `effective_photo_url` and `photo_url`.
+ * Normalizes relative `/avatars/...` paths, skips default Shadow Ninja / monogram
+ * placeholders, and rejects any URL failing `validateMemberPhotoUrl`.
  */
 export function resolvePrintableCardPhotoUrl(member) {
   if (!member || typeof member !== 'object') return null;
 
-  if (typeof member.effective_photo_url === 'string' && member.effective_photo_url.trim()) {
-    const check = validateMemberPhotoUrl(member.effective_photo_url);
-    if (check.ok && check.value && !isDefaultHubAvatar(check.value)) {
-      return check.value;
-    }
-  }
+  const freshLinked = validateNormalizedPortrait(member.linked_profile?.avatar_url);
+  if (freshLinked) return freshLinked;
 
-  const linkedAvatar = member.linked_profile?.avatar_url || null;
-  const resolved = resolveEffectiveMemberPhoto(linkedAvatar, member.photo_url);
-  if (typeof resolved !== 'string' || !resolved.trim()) return null;
-  if (isDefaultHubAvatar(resolved)) return null;
-  const check = validateMemberPhotoUrl(resolved);
-  return check.ok && check.value ? check.value : null;
+  const effective = validateNormalizedPortrait(member.effective_photo_url);
+  if (effective) return effective;
+
+  const resolved = resolveEffectiveMemberPhoto(member.linked_profile?.avatar_url || null, member.photo_url);
+  return validateNormalizedPortrait(resolved);
 }
 function formatTierLabel(tier) {
   const raw = String(tier || '').trim();
@@ -288,7 +304,7 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
   const qrPayload = getMemberCardQrPayload(member);
   if (!qrPayload) return null;
 
-  const format = options.format === 'cr80' ? 'cr80' : '80mm';
+  const format = normalizeCardFormat(options.format, '80mm');
   const theme = resolveEffectiveCardTheme(member, options.theme || member.card_theme || 'light');
   const density = normalizeCardDensity(options.density);
   const copies = clampCardCopies(options.copies);
@@ -332,7 +348,7 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
     ? '-webkit-text-stroke: 0.45px #fff;'
     : (isDark && density === 'crisp' ? '-webkit-text-stroke: 0.2px #fff;' : '');
   const portraitCss = portraitUrl
-    ? `\n  .member-portrait { width: 100%; max-width: 22mm; height: 52vh; max-height: 100%; object-fit: cover; border: 1.5px solid ${fg}; border-radius: 2px; background: ${bg}; display: block; }\n  .flank-right-stack { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.2mm; }\n  .flank-right-stack .club-word { font-size: 3.4vw; }`
+    ? `\n  .member-portrait { width: 100%; max-width: 22mm; height: 44vh; max-height: 24mm; object-fit: cover; border: 1.5px solid ${fg}; border-radius: 2px; background: ${bg}; display: block; }\n  .flank-right-stack { width: 100%; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1mm; }\n  .flank-right-stack .club-word { font-size: 3.4vw; }\n  .flank-right-stack .tier { font-size: 3.1vw; padding: 1mm 0.6mm; }`
     : '';
   const leftFlankMarkup = portraitUrl
     ? `<img class="member-portrait" src="${escapeHtml(portraitUrl)}" alt="" />`
@@ -361,11 +377,11 @@ export function buildMemberCardPrintHtml(member, optionsOrVenue = {}) {
   .card:last-child { page-break-after: auto; break-after: auto; }
   .top-name { font-size: ${nameSize}; font-weight: 900; text-transform: uppercase; line-height: 0.96; letter-spacing: 0.2px; color: ${fg}; border-bottom: 2px solid ${fg}; padding-bottom: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; ${darkStrokeCss} }
   .mid-row { flex: 1; min-height: 0; width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center; gap: 1.2mm; padding: 0.8mm 0; }
-  .flank-left { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+  .flank-left { width: 100%; height: 100%; min-width: 0; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
   .club-word { font-size: ${clubSize}; font-weight: 900; text-transform: uppercase; line-height: 0.98; letter-spacing: -0.2px; color: ${fg}; ${darkStrokeCss} }
   .qr { width: 52vh; height: 52vh; max-width: 46vw; max-height: 100%; background: #fff; ${qrPaddingCss} display: flex; align-items: center; justify-content: center; }
   .qr svg, .qr img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
-  .flank-right { width: 100%; display: flex; align-items: center; justify-content: center; }
+  .flank-right { width: 100%; min-width: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; }
   .tier { display: inline-block; width: 100%; font-size: ${tierSize}; font-weight: 900; text-transform: uppercase; letter-spacing: 0.2px; line-height: 1; padding: 1.5mm 0.8mm; border: 2px solid ${fg}; border-radius: 2.5px; background: ${bg}; color: ${fg}; text-align: center; ${darkStrokeCss} }
   .member-number { font-family: 'Courier New', Courier, monospace; font-size: ${idSize}; font-weight: 900; line-height: 1; letter-spacing: 0.4px; color: ${fg}; border-top: 2px solid ${fg}; padding-top: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; ${darkIdStrokeCss} }${portraitCss}
 </style></head><body>
@@ -424,7 +440,7 @@ export async function autoPrintMemberCard(member, options = {}) {
   }
 
   const saved = getMemberCardPrintPrefs();
-  const format = options.format || saved.format || '80mm';
+  const format = normalizeCardFormat(options.format, saved.format || '80mm');
   const mode = options.mode || saved.mode || 'auto';
   const themePref = normalizeCardThemePref(options.theme || member?.card_theme || saved.theme);
   const theme = resolveEffectiveCardTheme(member, themePref);
@@ -434,6 +450,7 @@ export async function autoPrintMemberCard(member, options = {}) {
     ? options.includePhoto !== false
     : getCardCr80PhotoPref();
   const venueName = options.venueName || member.venue_name || member.venue?.name || 'Club Commander';
+  const queuedPhotoUrl = format === 'cr80' && includePhoto ? resolvePrintableCardPhotoUrl(member) : null;
   const pageSizeMicrons = getCardPageSizeMicrons(format);
 
   const resolvedTierLabel = resolvePrintableTierLabel(member, options);
@@ -446,6 +463,7 @@ export async function autoPrintMemberCard(member, options = {}) {
     const queued = await options.queueFn({
       receipt_kind: 'member_card',
       venue_name: venueName,
+      member_id: member.id || null,
       member_name:
         member.member_name ||
         member.player_name ||
@@ -458,6 +476,9 @@ export async function autoPrintMemberCard(member, options = {}) {
       member_number: member.member_number || '',
       membership_tier: resolvedTierLabel,
       qr_code: member.qr_code || qrPayload,
+      card_format: format,
+      include_photo: includePhoto,
+      photo_url: queuedPhotoUrl,
       card_theme: theme,
       card_density: density,
       copies,
@@ -530,6 +551,7 @@ export async function autoPrintMemberCard(member, options = {}) {
       thermalReceipts: null,
       title: options.title || 'Member Club Card',
       preferLabelPrinter: isStickerFormat,
+      avoidThermalReceipt: !isStickerFormat,
       pageSizeMicrons,
       copies,
     });
@@ -546,6 +568,7 @@ export async function autoPrintMemberCard(member, options = {}) {
     title: options.title || 'Member Club Card',
     forceDirect: options.forceDirect === true,
     preferLabelPrinter: isStickerFormat,
+    avoidThermalReceipt: !isStickerFormat,
     pageSizeMicrons,
     copies,
   });
@@ -560,7 +583,7 @@ export function buildTestStickerHtml(options = {}) {
   const venueName = options.venueName || 'Club Commander';
   const theme = resolveEffectiveCardTheme({ membership_tier: 'yearly' }, options.theme || 'dark');
   const density = normalizeCardDensity(options.density);
-  const format = options.format === 'cr80' ? 'cr80' : '80mm';
+  const format = normalizeCardFormat(options.format, '80mm');
   return buildMemberCardPrintHtml(
     {
       name: 'TEST STICKER',
@@ -577,7 +600,7 @@ export function buildTestStickerHtml(options = {}) {
  */
 export async function autoPrintTestSticker(options = {}) {
   const saved = getMemberCardPrintPrefs();
-  const format = options.format || saved.format || '80mm';
+  const format = normalizeCardFormat(options.format, saved.format || '80mm');
   const themePref = normalizeCardThemePref(options.theme || saved.theme);
   const theme = resolveEffectiveCardTheme({ membership_tier: 'yearly' }, themePref);
   const density = normalizeCardDensity(options.density || saved.density);
@@ -593,6 +616,7 @@ export async function autoPrintTestSticker(options = {}) {
     thermalReceipts: null,
     title: 'Brother QL Test Sticker',
     preferLabelPrinter: format !== 'cr80',
+    avoidThermalReceipt: format === 'cr80',
     pageSizeMicrons: getCardPageSizeMicrons(format),
     copies: 1,
   });
@@ -607,7 +631,7 @@ export function buildBatchMemberCardsHtml(members = [], options = {}) {
   const list = Array.isArray(members) ? members.filter((m) => Boolean(getMemberCardQrPayload(m))) : [];
   if (list.length === 0) return null;
 
-  const format = options.format === 'cr80' ? 'cr80' : '80mm';
+  const format = normalizeCardFormat(options.format, '80mm');
   const pageSize = format === 'cr80' ? '86mm 54mm' : '62mm 48mm';
   const themePref = normalizeCardThemePref(options.theme || 'light');
   const density = normalizeCardDensity(options.density);
@@ -620,6 +644,7 @@ export function buildBatchMemberCardsHtml(members = [], options = {}) {
       theme: resolveEffectiveCardTheme(member, themePref),
       density,
       copies: 1,
+      ...(options.includePhoto !== undefined ? { includePhoto: options.includePhoto } : {}),
     });
     if (!singleHtml) return null;
     const scope = `.batch-card-${idx}`;
@@ -653,7 +678,7 @@ export async function autoPrintBatchMemberCards(members = [], options = {}) {
     return { printed: false, count: 0, method: 'none', error: 'No Members With Scannable QR Codes Selected.' };
   }
   const saved = getMemberCardPrintPrefs();
-  const format = options.format || saved.format || '80mm';
+  const format = normalizeCardFormat(options.format, saved.format || '80mm');
   const themePref = normalizeCardThemePref(options.theme || saved.theme);
   const density = normalizeCardDensity(options.density || saved.density);
   const html = buildBatchMemberCardsHtml(list, {
@@ -661,6 +686,7 @@ export async function autoPrintBatchMemberCards(members = [], options = {}) {
     format,
     theme: themePref,
     density,
+    ...(options.includePhoto !== undefined ? { includePhoto: options.includePhoto } : {}),
   });
   if (!html) {
     return { printed: false, count: 0, method: 'none', error: 'Could Not Build Batch Printout.' };
@@ -670,6 +696,7 @@ export async function autoPrintBatchMemberCards(members = [], options = {}) {
     thermalReceipts: null,
     title: `Batch Member Cards (${list.length})`,
     preferLabelPrinter: format !== 'cr80',
+    avoidThermalReceipt: format === 'cr80',
     pageSizeMicrons: getCardPageSizeMicrons(format),
     copies: 1,
   });
@@ -779,7 +806,13 @@ function scopeCssToContainer(css, scopeSelector) {
 export function buildEnrollmentCombinedPrintHtml(receiptHtml, qrCardHtml, memberName = 'Member') {
   const safeTitle = escapeHtml(`Receipt & QR Sticker - ${memberName}`);
   const receiptStyles = scopeCssToContainer(extractStyleInner(receiptHtml), '.enroll-receipt-page');
-  const cardStyles = scopeCssToContainer(extractStyleInner(qrCardHtml), '.enroll-card-page');
+  const rawCardStyles = scopeCssToContainer(extractStyleInner(qrCardHtml), '.enroll-card-page');
+  const cardStyles = rawCardStyles
+    .replace(/\bwidth\s*:\s*100vw\b/gi, 'width: 62mm')
+    .replace(/\bheight\s*:\s*100vh\b/gi, 'height: 48mm')
+    .replace(/\bwidth\s*:\s*52vh\b/gi, 'width: 25mm')
+    .replace(/\bheight\s*:\s*52vh\b/gi, 'height: 25mm')
+    .replace(/\bheight\s*:\s*44vh\b/gi, 'height: 22mm');
   const receiptBody = extractBodyInner(receiptHtml);
   const cardBody = extractBodyInner(qrCardHtml);
 
@@ -789,8 +822,12 @@ export function buildEnrollmentCombinedPrintHtml(receiptHtml, qrCardHtml, member
   html, body { margin: 0; padding: 0; background: #fff; color: #000; }
   .enroll-print-page { page-break-after: always; break-after: page; }
   .enroll-print-page:last-child { page-break-after: auto; break-after: auto; }
+  .enroll-card-page { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   ${receiptStyles}
   ${cardStyles}
+  .enroll-card-page .card { width: 62mm; height: 48mm; }
+  .enroll-card-page .qr { width: 25mm; height: 25mm; max-width: 25mm; }
+  .enroll-card-page .member-portrait { height: 22mm; max-height: 22mm; }
 </style></head><body>
   <div class="enroll-print-page enroll-receipt-page">${receiptBody}</div>
   <div class="enroll-print-page enroll-card-page">${cardBody}</div>
@@ -802,6 +839,9 @@ export function buildEnrollmentCombinedPrintHtml(receiptHtml, qrCardHtml, member
  * Sticker (second) immediately upon paid enrollment:
  *   - Print Station mode: enqueues Receipt + QR Sticker jobs back-to-back (when
  *     caller has queue permissions).
+ *   - CR80 mode: prints the 80mm Payment Receipt and the 86x54mm CR80 Member
+ *     Card as two separate print calls so CR80 portrait cards never get smashed
+ *     onto an `80mm auto` receipt page or sent to a 62mm label printer.
  *   - Direct Star TSP100III / ESC-POS printer: prints Receipt (#1) then QR
  *     Sticker (#2) sequentially. If Receipt #1 already printed thermally and QR
  *     Sticker #2 fails, fallback prints ONLY QR Sticker #2 (never a duplicate
@@ -816,11 +856,12 @@ export async function autoPrintEnrollmentDocs({
   member,
   venueName,
   queueFn,
+  format: explicitFormat,
   theme: explicitTheme,
   includePhoto,
 }) {
   const saved = getMemberCardPrintPrefs();
-  const format = saved.format || '80mm';
+  const format = normalizeCardFormat(explicitFormat, saved.format || '80mm');
   const mode = saved.mode || 'auto';
   const themePref = normalizeCardThemePref(explicitTheme || member?.card_theme || saved.theme);
   const theme = resolveEffectiveCardTheme(member, themePref);
@@ -830,6 +871,7 @@ export async function autoPrintEnrollmentDocs({
   const resolvedIncludePhoto = includePhoto !== undefined ? includePhoto !== false : getCardCr80PhotoPref();
   const resolvedVenue = venueName || member?.venue_name || member?.venue?.name || 'Club Commander';
   const qrPayload = autoPrintCardEnabled ? getMemberCardQrPayload(member) : '';
+  const queuedPhotoUrl = format === 'cr80' && resolvedIncludePhoto ? resolvePrintableCardPhotoUrl(member) : null;
 
   const qrCardHtml = qrPayload
     ? buildMemberCardPrintHtml(member, { venueName: resolvedVenue, format, theme, density, copies, includePhoto: resolvedIncludePhoto })
@@ -853,6 +895,7 @@ export async function autoPrintEnrollmentDocs({
       queuedCard = await queueFn({
         receipt_kind: 'member_card',
         venue_name: resolvedVenue,
+        member_id: member?.id || null,
         member_name:
           member?.member_name ||
           `${member?.first_name || ''} ${member?.last_name || ''}`.trim() ||
@@ -862,7 +905,12 @@ export async function autoPrintEnrollmentDocs({
         member_number: member?.member_number || '',
         membership_tier: member?.membership_tier || 'monthly',
         qr_code: member?.qr_code || qrPayload,
+        card_format: format,
+        include_photo: resolvedIncludePhoto,
+        photo_url: queuedPhotoUrl,
         card_theme: theme,
+        card_density: density,
+        copies,
         created_at: member?.created_at || null,
         timestamp: new Date().toISOString(),
       });
@@ -878,11 +926,42 @@ export async function autoPrintEnrollmentDocs({
   }
 
   const memberName = `${member?.first_name || ''} ${member?.last_name || ''}`.trim() || 'Member';
+
+  // When printing an 86x54mm CR80 plastic card, NEVER combine it into an `80mm auto`
+  // receipt document: dispatch the 80mm payment receipt and the CR80 card separately
+  // so each routes to its own physical media / printer.
+  if (format === 'cr80') {
+    const receiptRes = (receiptHtml || receiptThermal)
+      ? await autoPrintReceipt({
+          html: receiptHtml || '',
+          thermalReceipts: mode === 'browser' ? null : (receiptThermal ? [receiptThermal] : null),
+          title: `Payment Receipt - ${memberName}`,
+          preferLabelPrinter: false,
+          avoidThermalReceipt: false,
+        })
+      : { printed: false, method: 'none' };
+    const cardRes = qrPayload
+      ? await autoPrintMemberCard(member, {
+          venueName: resolvedVenue,
+          format: 'cr80',
+          mode: mode === 'browser' ? 'browser' : 'auto',
+          theme,
+          includePhoto: resolvedIncludePhoto,
+        })
+      : { printed: false, method: 'none' };
+    return {
+      receiptPrinted: Boolean(receiptRes?.printed),
+      qrStickerPrinted: Boolean(cardRes?.printed),
+      method: cardRes?.printed ? (cardRes.method || receiptRes?.method || 'none') : (receiptRes?.method || 'none'),
+      format,
+    };
+  }
+
   const combinedHtml = receiptHtml && qrCardHtml
     ? buildEnrollmentCombinedPrintHtml(receiptHtml, qrCardHtml, memberName)
     : (receiptHtml || qrCardHtml || '');
 
-  if (mode === 'browser' || format === 'cr80') {
+  if (mode === 'browser') {
     const res = combinedHtml
       ? await autoPrintReceipt({
           html: combinedHtml,
@@ -988,6 +1067,8 @@ export async function autoPrintEnrollmentDocs({
       html: qrCardHtml,
       thermalReceipts: null,
       title: `Member QR Sticker - ${memberName}`,
+      preferLabelPrinter: format !== 'cr80',
+      avoidThermalReceipt: format === 'cr80',
     });
     return {
       receiptPrinted: true,

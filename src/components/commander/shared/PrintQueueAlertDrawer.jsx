@@ -110,13 +110,10 @@ export default function PrintQueueAlertDrawer({ venueId, onNotify }) {
     setBusyAction({ id: job.id, action });
     setDrawerError('');
     try {
-      const payload = action === 'reprint'
-        ? { action, void_original: true }
-        : { action };
       const res = await commanderFetch(`/api/commander/print-jobs/${encodeURIComponent(job.id)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ action }),
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
@@ -125,10 +122,7 @@ export default function PrintQueueAlertDrawer({ venueId, onNotify }) {
         onNotify?.({ type: 'error', text: msg });
         return;
       }
-      const successText = action === 'reprint'
-        ? 'Slip Queued For Reprint'
-        : 'Print Job Voided';
-      onNotify?.({ type: 'success', text: successText });
+      onNotify?.({ type: 'success', text: 'Print Job Voided' });
       await loadJobs();
     } catch (err) {
       const msg = err?.message || 'Could Not Update Print Job';
@@ -202,7 +196,6 @@ export default function PrintQueueAlertDrawer({ venueId, onNotify }) {
           )}
 
           {alertJobs.map((job) => {
-            const isReprinting = busyAction?.id === job.id && busyAction?.action === 'reprint';
             const isVoiding = busyAction?.id === job.id && busyAction?.action === 'void';
             return (
               <div
@@ -233,28 +226,23 @@ export default function PrintQueueAlertDrawer({ venueId, onNotify }) {
                 )}
 
                 <div className="flex flex-wrap gap-2">
-                  <SatinButton
-                    variant="primary"
-                    size="sm"
-                    disabled={busyAction !== null}
-                    onClick={() => handleJobAction(job, 'reprint')}
-                    data-testid="print-queue-reprint-btn"
-                    className="flex-1 min-h-[44px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
-                  >
-                    {isReprinting ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Printer className="w-3.5 h-3.5" aria-hidden="true" />}
-                    Reprint Slip
-                  </SatinButton>
-                  <SatinButton
-                    variant="secondary"
-                    size="sm"
-                    disabled={busyAction !== null}
-                    onClick={() => handleJobAction(job, 'void')}
-                    data-testid="print-queue-void-btn"
-                    className="flex-1 min-h-[44px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
-                  >
-                    {isVoiding ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
-                    Dismiss / Void Job
-                  </SatinButton>
+                  <a href="/commander/print-station" className="flex-1 min-h-[44px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5">
+                    <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                    Open Print Station
+                  </a>
+                  {job.status === 'queued' && job.source !== 'print_recovery' && (
+                    <SatinButton
+                      variant="secondary"
+                      size="sm"
+                      disabled={busyAction !== null}
+                      onClick={() => handleJobAction(job, 'void')}
+                      data-testid="print-queue-void-btn"
+                      className="flex-1 min-h-[44px] px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                    >
+                      {isVoiding ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                      Dismiss / Void Job
+                    </SatinButton>
+                  )}
                 </div>
               </div>
             );

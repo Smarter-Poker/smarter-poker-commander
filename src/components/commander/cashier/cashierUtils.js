@@ -20,7 +20,9 @@ import { normalizeSdColor } from '../../../lib/commander/sdPaletteRuntime';
  * - Daily Cage Drawer reconciliation calculator
  */
 import { cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
+import { cashierReceiptReference, cashierTenderFields } from '../../../lib/commander/cashierReceiptDetails';
 import { autoPrintReceipt, printHtml, receiptLogoHtml } from '../../../lib/commander/receiptTemplates';
+import { resolveConfiguredReceiptCopies } from '../../../lib/commander/receiptCopyPolicy';
 
 /**
  * Safely extract a displayable string from any API error payload.
@@ -294,6 +296,17 @@ function readCashierPosSettingsSafe() {
   }
 }
 
+export function resolveCashierReceiptCopies(options = {}) {
+  if (Array.isArray(options.copies) && options.copies.length > 0) return options.copies;
+  if (options.copyLabel) return [options.copyLabel];
+  const customerCopy = ['CUSTOMER COPY'];
+  if (options.disableDualCopy) return customerCopy;
+  const legacyCopies = readCashierPosSettingsSafe().dualCopyCashier && !options.isReprint
+    ? [...customerCopy, 'HOUSE COPY']
+    : customerCopy;
+  return resolveConfiguredReceiptCopies('cashier', legacyCopies);
+}
+
 /**
  * Build 80mm or 58mm thermal receipt HTML for ANY transaction type.
  * Every dynamic value is HTML-escaped to prevent injection.
@@ -314,7 +327,8 @@ export function buildThermalReceiptHtml(tx, options = {}) {
   const amountNum = parseFloat(tx?.amount) || 0;
   const amountFormatted = escapeHtml(formatCurrency(amountNum));
   const timestamp = escapeHtml(new Date(tx?.created_at || tx?.timestamp || Date.now()).toLocaleString());
-  const txIdShort = tx?.id ? escapeHtml(String(tx.id).slice(0, 8).toUpperCase()) : '';
+  const receiptRef = escapeHtml(cashierReceiptReference(tx));
+  const tender = cashierTenderFields(tx);
 
   const extraRows = [];
   if (tx?.table_number) {
@@ -363,14 +377,15 @@ export function buildThermalReceiptHtml(tx, options = {}) {
   <div class="row sm"><span>${type === 'chip_fill' || type === 'table_credit' ? 'Table / Runner:' : 'Player:'}</span><span class="bold">${playerName}</span></div>
   ${extraRows.join('\n  ')}
   ${staffName ? `<div class="row sm"><span>Processed By:</span><span class="bold">${staffName}</span></div>` : ''}
-  ${txIdShort ? `<div class="row sm"><span>Receipt #:</span><span class="bold">${txIdShort}</span></div>` : ''}
+  ${receiptRef ? `<div class="sm receipt-reference"><span>Receipt #:</span> <strong>${receiptRef}</strong></div>` : ''}
+  ${tender.map(({ label, amount }) => `<div class="row sm"><span>${label}:</span><span class="bold">${escapeHtml(formatCurrency(amount))}</span></div>`).join('\n  ')}
   <div class="divider"></div>
   <div class="center bold big">${amountFormatted}</div>
   <div class="center sm">${paymentLabel}</div>
   <div class="divider"></div>
   <div class="sm center" style="opacity:0.65">${timestamp}</div>
-  ${copyLabel ? `<div class="sm center bold copy-label">${escapeHtml(copyLabel)}</div>` : ''}
   <div class="sm center" style="opacity:0.45;margin-top:1mm">Smarter.Poker</div>
+  ${copyLabel ? `<div class="sm center bold copy-label">${escapeHtml(copyLabel)}</div>` : ''}
 </div>`;
 
   return `<!DOCTYPE html><html><head><title>${escapeHtml(meta.title)}</title>
@@ -387,6 +402,7 @@ export function buildThermalReceiptHtml(tx, options = {}) {
   .sm { font-size: ${isNarrow ? '10px' : '11px'}; }
   .divider { border-top: 1px dashed #000; margin: 3mm 0; }
   .row { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 1mm; }
+  .receipt-reference { overflow-wrap: anywhere; margin-bottom: 1mm; }
   .copy-label { margin-top: 2mm; letter-spacing: 1.5px; text-transform: uppercase; }
 </style></head><body>
 ${copyList.map(renderCopy).join('\n')}
@@ -400,7 +416,8 @@ ${copyList.map(renderCopy).join('\n')}
 export function printThermalReceipt(tx, options = {}) {
   if (typeof window === 'undefined') return false;
   const meta = getTxDisplayMeta(tx);
-  const html = buildThermalReceiptHtml(tx, options);
+  const copies = resolveCashierReceiptCopies(options);
+  const html = buildThermalReceiptHtml(tx, { ...options, copies });
   return printHtml(html, { title: meta.title });
 }
 
@@ -415,7 +432,7 @@ export function buildCashierThermalPayload(tx, options = {}) {
   const paymentLabel = cashTxPaymentMethodLabel(tx?.payment_method || 'cash').toUpperCase();
   const amountNum = parseFloat(tx?.amount) || 0;
   const timestamp = new Date(tx?.created_at || tx?.timestamp || Date.now()).toLocaleString();
-  const txIdShort = tx?.id ? String(tx.id).slice(0, 8).toUpperCase() : '';
+  const receiptRef = cashierReceiptReference(tx);
 
   const lines = [
     { label: type === 'chip_fill' || type === 'table_credit' ? 'Table / Runner' : 'Player', value: playerName },
@@ -436,7 +453,8 @@ export function buildCashierThermalPayload(tx, options = {}) {
   }
   if (displayTxNotes(tx?.notes)) lines.push({ label: 'Notes', value: displayTxNotes(tx.notes) });
   if (tx?.staff_name) lines.push({ label: 'Processed By', value: tx.staff_name });
-  if (txIdShort) lines.push({ label: 'Receipt #', value: txIdShort });
+  if (receiptRef) lines.push({ label: 'Receipt #', value: receiptRef });
+  for (const { label, amount } of cashierTenderFields(tx)) lines.push({ label, value: formatCurrency(amount) });
   lines.push({ label: 'Method', value: paymentLabel });
   lines.push({ label: 'Time', value: timestamp });
 
@@ -460,14 +478,10 @@ export function buildCashierThermalPayload(tx, options = {}) {
  */
 export async function autoPrintThermalReceipt(tx, options = {}) {
   const meta = getTxDisplayMeta(tx);
-  const pos = readCashierPosSettingsSafe();
   const isReprint = Boolean(options.isReprint);
-  const disableDualCopy = Boolean(options.disableDualCopy);
-  const htmlOptions = (pos.dualCopyCashier && !isReprint && !disableDualCopy && !options.copies && !options.copyLabel)
-    ? { ...options, copies: ['CUSTOMER COPY', 'HOUSE COPY'] }
-    : options;
-  const html = buildThermalReceiptHtml(tx, htmlOptions);
-  const thermalReceipts = [buildCashierThermalPayload(tx, options)];
+  const copies = resolveCashierReceiptCopies(options);
+  const html = buildThermalReceiptHtml(tx, { ...options, copies });
+  const thermalReceipts = copies.map((copyLabel) => buildCashierThermalPayload(tx, { ...options, copyLabel }));
   const amountNum = parseFloat(tx?.amount) || 0;
   const res = await autoPrintReceipt({
     html,
@@ -478,7 +492,7 @@ export async function autoPrintThermalReceipt(tx, options = {}) {
     dedupeKey: options.dedupeKey !== undefined ? options.dedupeKey : (tx?.id ? `cashier:${tx.id}` : ''),
     isReprint,
     openDrawer: options.openDrawer,
-    disableDualCopy,
+    disableDualCopy: true,
     playerName: tx?.player_name || 'Walk-Up',
     amount: formatCurrency(amountNum),
   });

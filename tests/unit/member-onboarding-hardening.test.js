@@ -570,7 +570,16 @@ describe('4. Print Station, CR80 CSS Isolation, Inline QR SVG, Desktop Silent OS
         venueName: 'Club JAQK',
       });
       expect(enrollRes).toMatchObject({ receiptPrinted: true, qrStickerPrinted: true, method: 'desktop-silent' });
-      expect(escposMock.printHtmlSilentlyViaDesktop).toHaveBeenCalledTimes(1);
+      // CR80 enrollment splits the 80mm receipt and 86x54mm CR80 card into two separate print calls
+      expect(escposMock.printHtmlSilentlyViaDesktop).toHaveBeenCalledTimes(2);
+      expect(escposMock.printHtmlSilentlyViaDesktop.mock.calls[0][1]).toMatchObject({
+        preferLabelPrinter: false,
+        avoidThermalReceipt: false,
+      });
+      expect(escposMock.printHtmlSilentlyViaDesktop.mock.calls[1][1]).toMatchObject({
+        preferLabelPrinter: false,
+        avoidThermalReceipt: true,
+      });
     } finally {
       globalThis.window = prevWindow;
     }

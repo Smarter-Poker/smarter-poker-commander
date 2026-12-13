@@ -28,6 +28,7 @@ import {
     autoPrintReceipt,
     formatSeatAssignmentSlip,
 } from '../../../../src/lib/commander/receiptTemplates';
+import { resolveConfiguredReceiptCopies } from '../../../../src/lib/commander/receiptCopyPolicy';
 import { extractTabletOps } from '../../../../src/lib/commander/floorAttention';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
@@ -548,12 +549,14 @@ export default function TDRegisterPlayer() {
         isAlternate = false,
         alternateNumber = '',
         buyinMethod = '',
+        registeredAt,
     }) => {
         const cfg = tournament?.settings?.receipts || { player: true, dealer: true, cage: true };
-        const copies = [];
-        if (cfg.player !== false) copies.push('PLAYER COPY');
-        if (cfg.dealer !== false) copies.push('DEALER COPY');
-        if (cfg.cage !== false) copies.push('CASHIER COPY');
+        const copies = resolveConfiguredReceiptCopies('tournament', [
+            ...(cfg.player !== false ? ['CUSTOMER COPY'] : []),
+            ...(cfg.dealer !== false ? ['DEALER COPY'] : []),
+            ...(cfg.cage !== false ? ['CASINO COPY'] : []),
+        ]);
         if (copies.length === 0) return [];
 
         let staff = {};
@@ -562,7 +565,7 @@ export default function TDRegisterPlayer() {
         try { venue = JSON.parse(localStorage.getItem('commander_venue') || '{}') || {}; }
         catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
         const receiptNum = ticketNumber(entryId);
-        const timestamp = new Date().toISOString();
+        const timestamp = registeredAt || new Date().toISOString();
 
         return copies.map(copyLabel => ({
             copyLabel,
@@ -592,8 +595,7 @@ export default function TDRegisterPlayer() {
         }));
     };
 
-    const queueBuyinReceipt = async ({ playerName, playerId, tableNumber, seatNumber, entryId }) => {
-        const receipts = buildBuyinReceiptList({ playerName, playerId, tableNumber, seatNumber, entryId });
+    const queueBuyinReceipt = async ({ playerName, receipts }) => {
         if (receipts.length === 0) return false;
 
         try {
@@ -626,9 +628,11 @@ export default function TDRegisterPlayer() {
      * (zero clicks, zero dialog), then falls back to a single combined 80mm
      * hidden-iframe auto-print document (never popup-blocked after async fetch).
      */
-    const printBuyinReceiptsHere = async (result, { fallbackToQueue = false } = {}) => {
+    const printBuyinReceiptsHere = async (result, { fallbackToQueue = false, isReprint = false } = {}) => {
         if (!result) return { printed: false, method: 'none' };
-        const receipts = buildBuyinReceiptList(result);
+        const receipts = isReprint
+            ? result.receipts.map((receipt) => ({ ...receipt, isReprint: true }))
+            : result.receipts;
         if (receipts.length === 0) {
             setMessage({ type: 'error', text: 'No Receipt Copies Are Enabled For This Tournament.' });
             return { printed: false, method: 'none' };
@@ -648,11 +652,17 @@ export default function TDRegisterPlayer() {
             title: `Buy-In Receipt, ${result.playerName || 'Player'}`,
             role: 'tournament',
             receiptKind: 'buyin',
+            disableDualCopy: true,
+            isReprint,
             playerName: result.playerName || '',
             dedupeKey: result.entryId ? `buyin:${result.entryId}` : '',
         });
+        if (res.method === 'review') {
+            setMessage({ type: 'error', text: res.error });
+            return res;
+        }
         if (!res.printed && fallbackToQueue) {
-            const queued = await queueBuyinReceipt(result);
+            const queued = await queueBuyinReceipt({ playerName: result.playerName, receipts });
             return { printed: queued, method: queued ? 'queued' : 'none' };
         }
         if (!res.printed) {
@@ -776,6 +786,7 @@ export default function TDRegisterPlayer() {
                 seatTicketPrinted: false,
             };
 
+            nextResult.receipts = buildBuyinReceiptList(nextResult);
             setLastResult(nextResult);
             setMessage({
                 type: 'success',
@@ -788,20 +799,7 @@ export default function TDRegisterPlayer() {
 
             let buyinPrintRes = null;
             if (autoPrintTicket) {
-                buyinPrintRes = await printBuyinReceiptsHere(
-                    {
-                        playerName,
-                        playerId,
-                        memberNumber,
-                        isAlternate,
-                        alternateNumber,
-                        tableNumber,
-                        seatNumber,
-                        entryId: entry.id,
-                        buyinMethod: paymentMethod,
-                    },
-                    { fallbackToQueue: true }
-                );
+                buyinPrintRes = await printBuyinReceiptsHere(nextResult, { fallbackToQueue: true });
                 setLastResult(prev => (prev ? { ...prev, printed: !!buyinPrintRes?.printed, printMethod: buyinPrintRes?.method || 'none' } : prev));
             }
 
@@ -838,21 +836,34 @@ export default function TDRegisterPlayer() {
     };
 
     const handleQueueTicketAgain = async () => {
-        if (!lastResult || printingTicket) return;
+        if (!lastResult || printingTicket || lastResult.printMethod === 'review') return;
         setPrintingTicket(true);
         try {
-            const ok = await queueBuyinReceipt({
-                entryId: lastResult.entryId,
-                playerName: lastResult.playerName,
-                playerId: lastResult.playerId,
-                tableNumber: lastResult.tableNumber,
-                seatNumber: lastResult.seatNumber
-            });
+            const receipts = lastResult.receipts.map((receipt) => ({
+                ...receipt,
+                isReprint: lastResult.printed,
+            }));
+            const ok = await queueBuyinReceipt({ playerName: lastResult.playerName, receipts });
             setLastResult(prev => (prev ? { ...prev, printed: !!ok } : prev));
             setMessage({
                 type: ok ? 'success' : 'error',
                 text: ok ? 'Thermal Buy-In And Seat Ticket Queued.' : 'Could Not Queue Thermal Ticket.'
             });
+        } finally {
+            setPrintingTicket(false);
+        }
+    };
+
+    const handlePrintReceiptsHere = async () => {
+        if (!lastResult || printingTicket || lastResult.printMethod === 'review') return;
+        setPrintingTicket(true);
+        try {
+            const result = await printBuyinReceiptsHere(lastResult, { isReprint: lastResult.printed });
+            if (result.printed || result.method === 'review') {
+                setLastResult((prev) => prev?.entryId === lastResult.entryId
+                    ? { ...prev, printed: result.printed, printMethod: result.method }
+                    : prev);
+            }
         } finally {
             setPrintingTicket(false);
         }
@@ -933,6 +944,7 @@ export default function TDRegisterPlayer() {
                         title: `Buy-In Receipts (${resData.converted.length})`,
                         role: 'tournament',
                         receiptKind: 'buyin',
+                        disableDualCopy: true,
                     });
                 }
             }
@@ -1148,7 +1160,9 @@ export default function TDRegisterPlayer() {
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 12 }}>
                             <Printer size={13} color={lastResult.printed ? '#1054AE' : '#1054AE'} />
                             <span style={{ fontSize: 12, color: lastResult.printed ? '#F2F7FF' : '#F2F7FF' }}>
-                                {lastResult.printed
+                                {lastResult.printMethod === 'review'
+                                    ? 'Check The Printer Before Reprinting Any Missing Copy.'
+                                    : lastResult.printed
                                     ? (lastResult.printMethod === 'queued'
                                         ? 'Buy-In And Seat Ticket Queued At The Print Station'
                                         : 'Buy-In And Seat Ticket Auto-Printed')
@@ -1171,7 +1185,7 @@ export default function TDRegisterPlayer() {
                             )}
                             <SatinButton variant="primary"
                                 onClick={handleQueueTicketAgain}
-                                disabled={printingTicket}
+                                disabled={printingTicket || lastResult.printMethod === 'review'}
                                 style={{ flex: 1, minWidth: 150, minHeight: 44, borderRadius: 10, border: '1px solid #1054AE', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                                 {printingTicket
                                     ? <Loader2 size={15} style={{ animation: 'spin 1s linear infinite' }} />
@@ -1179,7 +1193,8 @@ export default function TDRegisterPlayer() {
                                 {lastResult.printed ? 'Reprint Thermal Ticket' : 'Queue Thermal Ticket'}
                             </SatinButton>
                             <SatinButton variant="secondary"
-                                onClick={() => printBuyinReceiptsHere(lastResult)}
+                                onClick={handlePrintReceiptsHere}
+                                disabled={printingTicket || lastResult.printMethod === 'review'}
                                 style={{ flex: 1, minWidth: 150, minHeight: 44, borderRadius: 10, border: '1px solid #3A5873', color: '#F2F7FF', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                                 <Printer size={15} color="#F2F7FF" />
                                 Print Receipts Here

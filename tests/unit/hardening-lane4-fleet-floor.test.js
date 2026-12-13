@@ -196,8 +196,9 @@ describe('1. Brother QL-820NWB Label Printer Routing & Async printSeatChangeCard
     expect(src).not.toContain('preferLabelPrinter: true');
 
     const printSilent = vi.fn(async (_html, deviceName) => ({ ok: true, printed: true, deviceName }));
+    const storage = makeMemoryStorage();
     globalThis.window = {
-      localStorage: makeMemoryStorage(),
+      localStorage: storage,
       clubCommanderLanPrinter: {
         discover: vi.fn(async () => ({ ok: true, printers: [] })),
         probe: vi.fn(async () => ({ ok: false })),
@@ -207,17 +208,19 @@ describe('1. Brother QL-820NWB Label Printer Routing & Async printSeatChangeCard
           printers: [
             { name: 'Star_TSP143III', displayName: 'Star TSP100III', isStarTsp100: true, isThermalReceiptPrinter: true },
             { name: 'Brother_QL_820NWB', displayName: 'Brother QL-820NWB', isStarTsp100: false, isThermalReceiptPrinter: false },
+            { name: 'Evolis_Primacy_CR80', displayName: 'Evolis Primacy CR80 Card Printer', isStarTsp100: false, isThermalReceiptPrinter: false },
           ],
         })),
         printSilent,
       },
     };
+    setSavedSystemPrinter('Evolis_Primacy_CR80');
 
     const member = { first_name: 'Jane', last_name: 'Doe', member_number: 'M-101', qr_code: 'CMD-1-101' };
     const cr80Res = await autoPrintMemberCard(member, { venueName: 'Test Club', format: 'cr80', mode: 'browser' });
     expect(cr80Res.printed).toBe(true);
-    // CR80 MUST NOT route to Brother QL label printer!
-    expect(printSilent).toHaveBeenCalledWith(expect.any(String), 'Star_TSP143III', expect.objectContaining({ pageSizeMicrons: { width: 86000, height: 54000 } }));
+    // CR80 MUST NOT route to Brother QL label printer or Star TSP100III receipt roll!
+    expect(printSilent).toHaveBeenCalledWith(expect.any(String), 'Evolis_Primacy_CR80', expect.objectContaining({ pageSizeMicrons: { width: 86000, height: 54000 } }));
   });
 
   it('printSeatChangeCards returns a Promise<boolean> reflecting actual print outcome', async () => {

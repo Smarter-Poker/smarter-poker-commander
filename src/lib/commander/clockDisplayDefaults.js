@@ -9,4 +9,5 @@ export const DEFAULT_CLOCK_DISPLAY_OPTIONS = Object.freeze({
   show_prize_pool: true, show_payouts: true, show_next_round: true,
   show_icm: false, show_chip_chop: false, show_chip_colors: false,
   show_schedule_preview: false, show_seating: false,
+  announcer_voice: 'gideon',
 });

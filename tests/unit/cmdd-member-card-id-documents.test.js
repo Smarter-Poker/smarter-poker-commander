@@ -33,14 +33,16 @@ const FLOOR = staffRow('floor-a', 12, 'floor');
 const MANAGER = staffRow('mgr-a', 12, 'manager');
 const OTHER_ROOM = staffRow('mgr-b', 99, 'manager');
 
+const MEMBER_ID = '11111111-1111-4111-8111-111111111111';
+
 beforeEach(() => {
   resetWithExtras({
     commander_staff: [BRUSH, DEALER, SECURITY, CASHIER, FLOOR, MANAGER, OTHER_ROOM],
-    commander_members: [{ id: 'm-1', venue_id: 12, first_name: 'Pat', last_name: 'Player', member_number: 'TEST-00001', qr_code: 'CMD-12-abc', membership_tier: 'gold', photo_url: null, ...ID_FIELDS }],
+    commander_members: [{ id: MEMBER_ID, venue_id: 12, first_name: 'Pat', last_name: 'Player', member_number: 'TEST-00001', qr_code: 'CMD-12-abc', membership_tier: 'gold', photo_url: null, ...ID_FIELDS }],
   });
 });
 
-const read = async (row) => call(card, { method: 'GET', query: { memberId: 'm-1' }, headers: await staffHeader(row) });
+const read = async (row) => call(card, { method: 'GET', query: { memberId: MEMBER_ID }, headers: await staffHeader(row) });
 
 describe('GET /api/members/card', () => {
   for (const [label, row] of [['brush', BRUSH], ['dealer', DEALER], ['security', SECURITY]]) {
@@ -56,7 +58,7 @@ describe('GET /api/members/card', () => {
 
     it(`allowed: a ${label} session still gets everything the card prints`, async () => {
       const res = await read(row);
-      expect(res.body.data.member).toMatchObject({ id: 'm-1', first_name: 'Pat', last_name: 'Player', member_number: 'TEST-00001', qr_code: 'CMD-12-abc', membership_tier: 'gold' });
+      expect(res.body.data.member).toMatchObject({ id: MEMBER_ID, first_name: 'Pat', last_name: 'Player', member_number: 'TEST-00001', qr_code: 'CMD-12-abc', membership_tier: 'gold' });
       expect(res.body.data.qrCodeUrl).toMatch(/^data:image\/svg\+xml/);
     });
   }

@@ -9,6 +9,11 @@
  */
 import { playToneSequence } from './soundEngine';
 import { CHIME_PROFILE_EVENTS, sanitizeTvChimeProfiles } from './displayPrefs';
+import {
+  getSelectedAnnouncerVoice,
+  matchAnnouncementClip,
+  playAnnouncementClip,
+} from './announcementVoices';
 
 export { CHIME_PROFILE_EVENTS };
 
@@ -44,6 +49,18 @@ const TV_CHIME_NOTES = Object.freeze({
   announcement: [
     { freq: 659.25, delay: 0, duration: 0.14, type: 'sine', gain: 0.14 },
     { freq: 880, delay: 0.14, duration: 0.2, type: 'sine', gain: 0.15 },
+  ],
+  seat_call: [
+    { freq: 783.99, delay: 0, duration: 0.12, type: 'sine', gain: 0.14 },
+    { freq: 987.77, delay: 0.12, duration: 0.18, type: 'sine', gain: 0.15 },
+  ],
+  must_move_call: [
+    { freq: 659.25, delay: 0, duration: 0.12, type: 'sine', gain: 0.14 },
+    { freq: 783.99, delay: 0.13, duration: 0.18, type: 'sine', gain: 0.15 },
+  ],
+  tournament_moment: [
+    { freq: 587.33, delay: 0, duration: 0.14, type: 'triangle', gain: 0.15 },
+    { freq: 880, delay: 0.15, duration: 0.24, type: 'triangle', gain: 0.16 },
   ],
 });
 
@@ -104,6 +121,25 @@ export function getTvAudioPrefs(deviceConfig) {
   };
 }
 
+/** True when a room designated a Primary Audio TV and this TV is a secondary screen. */
+export function isTvSecondaryAudioMuted(deviceConfig) {
+  const cfg = deviceConfig?.config && typeof deviceConfig.config === 'object'
+    ? deviceConfig.config
+    : (deviceConfig && typeof deviceConfig === 'object' ? deviceConfig : {});
+  return cfg.primary_audio_only === true && cfg.primary_audio !== true;
+}
+
+function isUrlMuted() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const params = new URLSearchParams(window.location.search || '');
+    const m = params.get('muted');
+    return m === '1' || m === 'true';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Resolve effective per-event chime enablement, volume (0..1), and quiet-hours
  * mute status for a TV device config.
@@ -115,7 +151,10 @@ export function resolveTvChimeProfile(
 ) {
   const cfg = extractConfigObject(deviceConfig);
   const masterChimes = cfg.audio_chimes === true;
-  const kind = String(eventType || 'announcement').toLowerCase();
+  const rawKind = String(eventType || 'announcement').toLowerCase();
+  const kind = rawKind === 'jackpot_hit'
+    ? 'bbj'
+    : (rawKind === 'high_hand_celebration' ? 'high_hand' : rawKind);
   const hasCustomProfile = Boolean(cfg.audio_profile && typeof cfg.audio_profile === 'object');
   const profile = sanitizeTvChimeProfiles(cfg.audio_profile);
   const perEvent = profile.chimes[kind] || null;
@@ -147,7 +186,11 @@ export function playTvChime(eventType = 'announcement', { enabled = false, volum
   if (typeof window === 'undefined') return false;
   const safeVol = Number.isFinite(Number(volume)) ? Math.max(0, Math.min(1, Number(volume))) : 1;
   if (safeVol <= 0) return false;
-  const baseNotes = TV_CHIME_NOTES[String(eventType || 'announcement').toLowerCase()] || TV_CHIME_NOTES.announcement;
+  const rawKind = String(eventType || 'announcement').toLowerCase();
+  const mappedKind = rawKind === 'jackpot_hit'
+    ? 'bbj'
+    : (rawKind === 'high_hand_celebration' ? 'high_hand' : rawKind);
+  const baseNotes = TV_CHIME_NOTES[mappedKind] || TV_CHIME_NOTES.announcement;
   const scaledNotes = safeVol === 1
     ? baseNotes
     : baseNotes.map((n) => ({
@@ -165,27 +208,44 @@ export function playTvChime(eventType = 'announcement', { enabled = false, volum
  * Speak a short room callout via window.speechSynthesis when enabled.
  * Never throws when speechSynthesis is unavailable or blocked.
  */
-export function speakTvCallout(text, { enabled = false, rate = 0.98, pitch = 1.0, volume = 1 } = {}) {
+export function speakTvCallout(text, { enabled = false, rate = 0.98, pitch = 1.0, volume = 1, clipKey, voiceId } = {}) {
   if (!enabled) return false;
   const clean = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim().slice(0, 220) : '';
-  if (!clean) return false;
+  const matchedClip = clipKey ? matchAnnouncementClip(clipKey) : matchAnnouncementClip(clean);
+  if (!clean && !matchedClip) return false;
   if (typeof window === 'undefined') return false;
-  const synth = window.speechSynthesis;
-  const UtteranceCtor = window.SpeechSynthesisUtterance;
-  if (!synth || typeof synth.speak !== 'function' || typeof UtteranceCtor !== 'function') {
-    return false;
+  const safeVolume = Number.isFinite(Number(volume)) ? Math.min(1, Math.max(0, Number(volume))) : 1;
+
+  const speakSynth = () => {
+    if (!clean) return false;
+    const synth = window.speechSynthesis;
+    const UtteranceCtor = window.SpeechSynthesisUtterance;
+    if (!synth || typeof synth.speak !== 'function' || typeof UtteranceCtor !== 'function') {
+      return false;
+    }
+    try {
+      if (typeof synth.cancel === 'function') synth.cancel();
+      const utterance = new UtteranceCtor(clean);
+      utterance.rate = Number.isFinite(Number(rate)) ? Math.min(1.4, Math.max(0.7, Number(rate))) : 0.98;
+      utterance.pitch = Number.isFinite(Number(pitch)) ? Math.min(1.4, Math.max(0.7, Number(pitch))) : 1.0;
+      utterance.volume = safeVolume;
+      synth.speak(utterance);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  if (matchedClip) {
+    const played = playAnnouncementClip(matchedClip, {
+      voiceId: voiceId || getSelectedAnnouncerVoice(),
+      volume: safeVolume,
+      onError: clean ? speakSynth : undefined,
+    });
+    if (played) return true;
   }
-  try {
-    if (typeof synth.cancel === 'function') synth.cancel();
-    const utterance = new UtteranceCtor(clean);
-    utterance.rate = Number.isFinite(Number(rate)) ? Math.min(1.4, Math.max(0.7, Number(rate))) : 0.98;
-    utterance.pitch = Number.isFinite(Number(pitch)) ? Math.min(1.4, Math.max(0.7, Number(pitch))) : 1.0;
-    utterance.volume = Number.isFinite(Number(volume)) ? Math.min(1, Math.max(0, Number(volume))) : 1;
-    synth.speak(utterance);
-    return true;
-  } catch {
-    return false;
-  }
+
+  return speakSynth();
 }
 
 /** Pure formatter for room TV voice callouts. */
@@ -225,6 +285,32 @@ export function buildTvCalloutText(eventType, details = {}) {
     const tablePart = d.tableNumber ? ` At Table ${d.tableNumber}` : '';
     return `Dealer Rotation Push Is Due${tablePart}.`;
   }
+  if (kind === 'seat_call') {
+    const who = String(d.playerName || d.player_name || 'Next Player').trim();
+    const tbl = d.tableNumber ?? d.table_number;
+    const game = String(d.gameLabel || d.game_label || '').trim();
+    const tblPart = tbl ? ` To Table ${tbl}` : '';
+    const gamePart = game ? ` For ${game}` : '';
+    return `Now Calling ${who}${tblPart}${gamePart}.`;
+  }
+  if (kind === 'must_move_call') {
+    const fromTbl = d.fromTable ?? d.from_table;
+    const toTbl = d.toTable ?? d.to_table;
+    const who = String(d.playerName || d.player_name || '').trim();
+    const whoPart = who ? ` ${who},` : '';
+    return `Must-Move:${whoPart} Table ${fromTbl || ''} To Table ${toTbl || ''}.`.replace(/\s+/g, ' ').trim();
+  }
+  if (kind === 'tournament_moment') {
+    const head = String(d.headline || d.title || 'Tournament Update').trim();
+    const msg = String(d.message || d.detail || '').trim();
+    return msg ? `${head}. ${msg}` : `${head}.`;
+  }
+  if (kind === 'high_hand_celebration') {
+    return buildTvCalloutText('high_hand', d);
+  }
+  if (kind === 'jackpot_hit') {
+    return buildTvCalloutText('bbj', d);
+  }
   if (kind === 'waitlist_call') {
     const player = String(d.playerName || 'Player').trim();
     const gamePart = d.gameLabel ? ` For ${String(d.gameLabel).trim()}` : '';
@@ -239,6 +325,8 @@ export function buildTvCalloutText(eventType, details = {}) {
  * honoring per-event chime profile enable/volume and quiet-hours mute.
  */
 export function triggerTvAudioAlert(eventType, details, deviceConfig, { now = new Date(), timeZone = null } = {}) {
+  if (isUrlMuted()) return { chimed: false, spoken: false };
+  if (isTvSecondaryAudioMuted(deviceConfig)) return { chimed: false, spoken: false };
   const { voiceCallouts } = getTvAudioPrefs(deviceConfig);
   const effectiveTimeZone = timeZone || deviceConfig?.time_zone || deviceConfig?.config?.time_zone || null;
   const chimeProfile = resolveTvChimeProfile(deviceConfig, eventType, { now, timeZone: effectiveTimeZone });
@@ -256,6 +344,7 @@ export default {
   CHIME_PROFILE_EVENTS,
   isWithinTvQuietHours,
   getTvAudioPrefs,
+  isTvSecondaryAudioMuted,
   resolveTvChimeProfile,
   playTvChime,
   speakTvCallout,

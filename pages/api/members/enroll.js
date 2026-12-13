@@ -15,6 +15,7 @@
  *      or creates a hashed single-use invite token and emails a Smarter.Poker signup link
  *      so new players auto-connect to the club and can update their profile photo.
  */
+import { readCashierTenderDetails } from '../../../src/lib/commander/cashierReceiptDetails.server';
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, verifyPin, guardCageSecondFactor } from '../../../src/lib/commander/auth';
@@ -45,6 +46,11 @@ import {
   sendMemberClubEmail,
 } from '../../../src/lib/commander/memberInviteEmail';
 import { sendMemberInviteSms } from '../../../src/lib/commander/memberInviteSms';
+import {
+  evaluateMemberExclusionRecord,
+  checkPlayerSelfExclusion,
+  EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+} from '../../../src/lib/commander/selfExclusionGuard';
 
 export const config = {
   api: {
@@ -58,6 +64,20 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const HUB_BASE_URL = (process.env.NEXT_PUBLIC_HUB_URL || 'https://smarter.poker').replace(/\/+$/, '');
 const ALLOWED_ID_TYPES = new Set(['drivers_license', 'state_id', 'passport', 'military_id', 'tribal_id', 'other']);
+const SAFE_EMAIL_REASONS = new Set([
+  'missing_email',
+  'email_unconfigured',
+  'email_send_failed',
+  'email_network_error',
+  'email_rate_limited',
+  'rate_limit_unavailable',
+]);
+
+function sanitizeEmailReason(reason) {
+  if (!reason) return null;
+  const normalized = String(reason).trim();
+  return SAFE_EMAIL_REASONS.has(normalized) ? normalized : 'email_send_failed';
+}
 
 function buildLinkedProfileDto(prof, fallbackDob = null) {
   if (!prof?.id) return null;
@@ -113,6 +133,28 @@ function roundMoney(v) {
 
 function phoneDigits(val) {
   return String(val || '').replace(/\D/g, '');
+}
+
+function parseBooleanFlag(raw, defaultValue = true) {
+  if (raw === undefined || raw === null || raw === '') return defaultValue;
+  if (typeof raw === 'boolean') return raw;
+  if (typeof raw === 'number') return raw !== 0;
+  if (typeof raw === 'string') {
+    const norm = raw.trim().toLowerCase();
+    if (['false', '0', 'no', 'off'].includes(norm)) return false;
+    if (['true', '1', 'yes', 'on'].includes(norm)) return true;
+  }
+  return defaultValue;
+}
+
+function resolveClubUrlFromConnection(clubConn) {
+  if (clubConn?.socialPagePath) {
+    return `${HUB_BASE_URL}${clubConn.socialPagePath}`;
+  }
+  if (clubConn?.socialPageSlug) {
+    return `${HUB_BASE_URL}/hub/social-pages/${encodeURIComponent(clubConn.socialPageSlug)}`;
+  }
+  return `${HUB_BASE_URL}/hub/social-pages?tab=following`;
 }
 
 function resolveAuthoritativePlanPrice(plan) {
@@ -174,7 +216,7 @@ export default async function handler(req, res) {
       operation_id,
       send_sms,
     } = body;
-    const shouldSendSms = send_sms !== false && send_sms !== 'false';
+    const shouldSendSms = parseBooleanFlag(send_sms, true);
 
     const venueId = rawVenueId !== undefined && rawVenueId !== null && rawVenueId !== ''
       ? rawVenueId
@@ -422,25 +464,35 @@ export default async function handler(req, res) {
       linkedProfile = buildLinkedProfileDto(profData, dobResult.value ?? null);
     } else {
       const foundByEmail = await findExistingSmarterPokerUserByEmail(sb, trimmedEmail);
-      if (foundByEmail.profile?.id) {
+      if (!isExistingOperationReplay && foundByEmail?.error) {
+        console.warn('[members/enroll] email account lookup failed:', foundByEmail.error?.message || 'unknown');
+        return res.status(503).json({
+          success: false,
+          code: 'ACCOUNT_LOOKUP_UNAVAILABLE',
+          error: 'Could Not Verify Smarter.Poker Account Right Now. Please Try Again.',
+        });
+      }
+      if (foundByEmail?.profile?.id) {
         targetUserId = foundByEmail.profile.id;
         linkedProfile = buildLinkedProfileDto(foundByEmail.profile, dobResult.value ?? null);
       }
     }
 
-    if (targetUserId && !isExistingOperationReplay) {
+    let dupLinksForTarget = [];
+    if (targetUserId) {
       const { data: dupLinks, error: dupLinkErr } = await sb
         .from('commander_members')
         .select('id')
         .eq('venue_id', venueId)
         .eq('user_id', targetUserId)
-        .limit(1);
+        .limit(5);
 
       if (dupLinkErr) {
         console.warn('[members/enroll] duplicate link check failed:', dupLinkErr.message || dupLinkErr);
         return res.status(500).json({ success: false, error: 'Could Not Verify Player Account Link' });
       }
-      if (Array.isArray(dupLinks) && dupLinks.length > 0) {
+      dupLinksForTarget = Array.isArray(dupLinks) ? dupLinks : [];
+      if (!isExistingOperationReplay && dupLinksForTarget.length > 0) {
         if (explicitUserId) {
           return res.status(409).json({
             success: false,
@@ -455,6 +507,39 @@ export default async function handler(req, res) {
         existingUnlinkableUserId = targetUserId;
         targetUserId = null;
         linkedProfile = null;
+      }
+    }
+
+    // 4b. Responsible Gaming / self-exclusion enforcement BEFORE creating any
+    //     paid member or cash ledger entry (fail closed 503 on DB lookup error).
+    if (!isExistingOperationReplay) {
+      const noteExcl = evaluateMemberExclusionRecord({ member: { notes: trimmedNotes } });
+      if (noteExcl?.excluded) {
+        return res.status(403).json({
+          success: false,
+          code: 'MEMBER_RESTRICTED',
+          error: 'Cannot Enroll A Self-Excluded Player',
+        });
+      }
+      const rgCheck = await checkPlayerSelfExclusion(sb, {
+        venueId: Number(venueId),
+        playerId: targetUserId || existingUnlinkableUserId || null,
+        playerPhone: trimmedPhone || null,
+        playerEmail: trimmedEmail || null,
+      });
+      if (rgCheck?.unavailable) {
+        return res.status(503).json({
+          success: false,
+          code: 'EXCLUSION_CHECK_UNAVAILABLE',
+          error: EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
+        });
+      }
+      if (rgCheck?.excluded) {
+        return res.status(403).json({
+          success: false,
+          code: 'MEMBER_RESTRICTED',
+          error: 'Cannot Enroll A Self-Excluded Player',
+        });
       }
     }
 
@@ -575,65 +660,121 @@ export default async function handler(req, res) {
       return res.status(500).json({ success: false, error: 'Enrollment Returned Incomplete Result' });
     }
 
-    // 7. Post-commit audit + Smarter.Poker club auto-connect / signup invite email.
-    const connectUserId = targetUserId || existingUnlinkableUserId;
+    // P1-6: On replay, verify dupLinks against createdMember.id so a replay of an
+    // unlinkable existing user never exposes stale linked_profile or bogus invite_pending.
+    if (replayed && targetUserId && String(createdMember.user_id || '') !== String(targetUserId)) {
+      const linkedToAnother = dupLinksForTarget.some((row) => String(row.id) !== String(createdMember.id));
+      if (linkedToAnother) {
+        existingUnlinkableUserId = targetUserId;
+      }
+      targetUserId = null;
+      linkedProfile = null;
+    }
+
+    // Best-effort read venue's saved member_card_theme for instant enrollment printing
+    let memberCardTheme = 'light';
+    try {
+      const { data: venueSettingsRow, error: venueSettingsErr } = await sb
+        .from('commander_venue_settings')
+        .select('desk_customization')
+        .eq('venue_id', Number(venueId))
+        .maybeSingle();
+      if (venueSettingsErr) {
+        console.warn('[members/enroll] venue card theme lookup warning:', venueSettingsErr.message || 'unknown');
+      } else {
+        const rawCardTheme = venueSettingsRow?.desk_customization?.tc_config?.member_card_theme
+          ?? venueSettingsRow?.desk_customization?.member_card_theme;
+        if (String(rawCardTheme || '').trim().toLowerCase() === 'dark') {
+          memberCardTheme = 'dark';
+        }
+      }
+    } catch (_themeErr) {
+      console.warn('[members/enroll] venue card theme lookup warning:', _themeErr?.message || 'unknown');
+    }
+
+    // 7. Post-commit audit + Smarter.Poker club auto-connect / signup invite email & SMS.
+    //    All post-commit side effects run inside try/catch so a downstream outage
+    //    NEVER turns a committed paid enrollment into HTTP 500.
+    const connectUserId = createdMember.user_id || targetUserId || existingUnlinkableUserId;
     let accountLink = {
       status: connectUserId ? 'linked_existing' : 'invite_pending',
       email_sent: false,
       reason: null,
+      sms_sent: false,
+      sms_reason: null,
+      sms_suppressed: false,
     };
 
     if (!replayed) {
-      await logAction({ action: 'cashier_membership', category: 'cashier' }, {
-        venueId: Number(venueId),
-        staffId: pinStaff.id,
-        targetId: transaction.id,
-        targetType: 'commander_cash_transactions',
-        targetName: `${createdMember.first_name} ${createdMember.last_name}`.trim(),
-        metadata: {
-          amount: planPrice,
-          amountCollected: roundedCollected,
-          changeDue,
-          method: normalizedMethod,
-          memberId: createdMember.id,
-          planId: plan.id,
-          enrollment: true,
-        },
-        req,
-      });
+      try {
+        await logAction({ action: 'cashier_membership', category: 'cashier' }, {
+          venueId: Number(venueId),
+          staffId: pinStaff.id,
+          targetId: transaction.id,
+          targetType: 'commander_cash_transactions',
+          targetName: `${createdMember.first_name} ${createdMember.last_name}`.trim(),
+          metadata: {
+            amount: planPrice,
+            amountCollected: roundedCollected,
+            changeDue,
+            method: normalizedMethod,
+            memberId: createdMember.id,
+            planId: plan.id,
+            enrollment: true,
+          },
+          req,
+        });
+      } catch (auditErr) {
+        console.warn('[members/enroll] cashier audit log warning:', auditErr?.message || 'unknown');
+      }
 
       if (connectUserId) {
-        const clubConn = await connectUserToClub(sb, {
-          userId: connectUserId,
-          venueId: Number(venueId),
-          venueName,
-          dateOfBirth: dobResult.value ?? null,
-        });
-        const clubUrl = clubConn.socialPageSlug
-          ? `${HUB_BASE_URL}/hub/social-pages/${encodeURIComponent(clubConn.socialPageSlug)}`
-          : `${HUB_BASE_URL}/hub/social-pages?tab=following`;
+        let clubConn = {
+          venueFollower: false,
+          pageFollower: false,
+          socialPageFollower: false,
+          nearMeFavorite: false,
+          socialPageSlug: null,
+          socialPagePath: null,
+          warnings: [],
+        };
+        try {
+          clubConn = await connectUserToClub(sb, {
+            userId: connectUserId,
+            venueId: Number(venueId),
+            venueName,
+            dateOfBirth: dobResult.value ?? null,
+          });
+        } catch (connErr) {
+          console.warn('[members/enroll] connectUserToClub warning:', connErr?.message || 'unknown');
+        }
+        const clubUrl = resolveClubUrlFromConnection(clubConn);
 
         const [emailRes, smsRes] = await Promise.all([
-          sendMemberClubEmail({
-            email: trimmedEmail,
-            firstName: trimmedFirst,
-            venueName,
-            venueCity: venue?.city || '',
-            venueState: venue?.state || '',
-            mode: 'connected',
-            clubUrl,
-            profileEditUrl: `${HUB_BASE_URL}/hub/profile-edit`,
-          }),
+          Promise.resolve()
+            .then(() => sendMemberClubEmail({
+              email: trimmedEmail,
+              firstName: trimmedFirst,
+              venueName,
+              venueCity: venue?.city || '',
+              venueState: venue?.state || '',
+              mode: 'connected',
+              clubUrl,
+              profileEditUrl: `${HUB_BASE_URL}/hub/profile-edit`,
+            }))
+            .catch(() => ({ sent: false, reason: 'email_send_failed' })),
           shouldSendSms && trimmedPhone
-            ? sendMemberInviteSms({
-                supabase: sb,
-                venueId: Number(venueId),
-                phone: trimmedPhone,
-                userId: connectUserId,
-                venueName,
-                mode: 'connected',
-                clubUrl,
-              })
+            ? Promise.resolve()
+                .then(() => sendMemberInviteSms({
+                  supabase: sb,
+                  venueId: Number(venueId),
+                  phone: trimmedPhone,
+                  userId: connectUserId,
+                  venueName,
+                  mode: 'connected',
+                  clubUrl,
+                }))
+                .catch(() => ({ sent: false, reason: 'sms_send_failed' }))
             : Promise.resolve({
                 sent: false,
                 reason: shouldSendSms ? 'missing_phone' : 'skipped_by_staff',
@@ -643,55 +784,81 @@ export default async function handler(req, res) {
         accountLink = {
           status: 'linked_existing',
           email_sent: Boolean(emailRes.sent),
-          reason: emailRes.reason || null,
+          reason: sanitizeEmailReason(emailRes.reason),
           sms_sent: Boolean(smsRes.sent),
           sms_reason: smsRes.reason || null,
           sms_suppressed: Boolean(smsRes.suppressed),
-          club_connected: clubConn.venueFollower || clubConn.pageFollower || clubConn.socialPageFollower || clubConn.nearMeFavorite,
+          club_connected: Boolean(
+            clubConn.venueFollower || clubConn.pageFollower || clubConn.socialPageFollower || clubConn.nearMeFavorite
+          ),
         };
       } else {
-        const invite = await createMemberInviteToken(sb, {
-          venueId: Number(venueId),
-          memberId: createdMember.id,
-          email: trimmedEmail,
-          invitedByStaffId: pinStaff.id || staff?.id || null,
-        });
+        let invite = { ok: false };
+        try {
+          invite = await createMemberInviteToken(sb, {
+            venueId: Number(venueId),
+            memberId: createdMember.id,
+            email: trimmedEmail,
+            invitedByStaffId: pinStaff.id || staff?.id || null,
+          });
+        } catch (invErr) {
+          console.warn('[members/enroll] createMemberInviteToken warning:', invErr?.message || 'unknown');
+          invite = { ok: false };
+        }
 
         if (invite.ok) {
           const [emailRes, smsRes] = await Promise.all([
-            sendMemberClubEmail({
-              email: trimmedEmail,
-              firstName: trimmedFirst,
-              venueName,
-              venueCity: venue?.city || '',
-              venueState: venue?.state || '',
-              mode: 'invite',
-              inviteUrl: invite.inviteUrl,
-              profileEditUrl: `${HUB_BASE_URL}/hub/profile-edit`,
-            }),
+            Promise.resolve()
+              .then(() => sendMemberClubEmail({
+                email: trimmedEmail,
+                firstName: trimmedFirst,
+                venueName,
+                venueCity: venue?.city || '',
+                venueState: venue?.state || '',
+                mode: 'invite',
+                inviteUrl: invite.inviteUrl,
+                profileEditUrl: `${HUB_BASE_URL}/hub/profile-edit`,
+              }))
+              .catch(() => ({ sent: false, reason: 'email_send_failed' })),
             shouldSendSms && trimmedPhone
-              ? sendMemberInviteSms({
-                  supabase: sb,
-                  venueId: Number(venueId),
-                  phone: trimmedPhone,
-                  userId: null,
-                  venueName,
-                  mode: 'invite',
-                  inviteUrl: invite.inviteUrl,
-                })
+              ? Promise.resolve()
+                  .then(() => sendMemberInviteSms({
+                    supabase: sb,
+                    venueId: Number(venueId),
+                    phone: trimmedPhone,
+                    userId: null,
+                    venueName,
+                    mode: 'invite',
+                    inviteUrl: invite.inviteUrl,
+                  }))
+                  .catch(() => ({ sent: false, reason: 'sms_send_failed' }))
               : Promise.resolve({
                   sent: false,
                   reason: shouldSendSms ? 'missing_phone' : 'skipped_by_staff',
                 }),
           ]);
+          const delivered = Boolean(emailRes.sent || smsRes.sent);
+          if (!delivered && invite.inviteId) {
+            try {
+              const { error: expireErr } = await sb
+                .from('commander_member_invites')
+                .update({ expires_at: new Date().toISOString() })
+                .eq('id', invite.inviteId);
+              if (expireErr) {
+                console.warn('[members/enroll] undelivered invite cleanup warning:', expireErr.message || 'unknown');
+              }
+            } catch (cleanupErr) {
+              console.warn('[members/enroll] undelivered invite cleanup warning:', cleanupErr?.message || 'unknown');
+            }
+          }
           accountLink = {
-            status: (emailRes.sent || smsRes.sent) ? 'invite_sent' : 'invite_created',
+            status: delivered ? 'invite_sent' : 'invite_created',
             email_sent: Boolean(emailRes.sent),
-            reason: emailRes.reason || null,
+            reason: sanitizeEmailReason(emailRes.reason),
             sms_sent: Boolean(smsRes.sent),
             sms_reason: smsRes.reason || null,
             sms_suppressed: Boolean(smsRes.suppressed),
-            invite_expires_at: invite.expiresAt,
+            invite_expires_at: delivered ? invite.expiresAt : null,
           };
         } else {
           accountLink = {
@@ -704,7 +871,45 @@ export default async function handler(req, res) {
           };
         }
       }
+
+      // P2-11: Audit invite / SMS delivery outcome with zero raw tokens or PII
+      try {
+        await logAction({ action: 'member_enrollment_invite', category: 'members' }, {
+          venueId: Number(venueId),
+          staffId: pinStaff.id || staff?.id || null,
+          targetId: createdMember.id,
+          targetType: 'commander_members',
+          targetName: `${createdMember.first_name} ${createdMember.last_name}`.trim(),
+          metadata: {
+            status: accountLink.status,
+            email_sent: Boolean(accountLink.email_sent),
+            email_reason: accountLink.reason || null,
+            sms_sent: Boolean(accountLink.sms_sent),
+            sms_reason: accountLink.sms_reason || null,
+            sms_suppressed: Boolean(accountLink.sms_suppressed),
+            ...(accountLink.club_connected !== undefined ? { club_connected: Boolean(accountLink.club_connected) } : {}),
+          },
+          req,
+        });
+      } catch (inviteAuditErr) {
+        console.warn('[members/enroll] invite audit log warning:', inviteAuditErr?.message || 'unknown');
+      }
     } else if (createdMember.user_id || existingUnlinkableUserId) {
+      const replayUserId = createdMember.user_id || existingUnlinkableUserId;
+      let clubConnected = false;
+      try {
+        const clubConn = await connectUserToClub(sb, {
+          userId: replayUserId,
+          venueId: Number(venueId),
+          venueName,
+          dateOfBirth: dobResult.value ?? null,
+        });
+        clubConnected = Boolean(
+          clubConn.venueFollower || clubConn.pageFollower || clubConn.socialPageFollower || clubConn.nearMeFavorite
+        );
+      } catch (connErr) {
+        console.warn('[members/enroll] replay connectUserToClub warning:', connErr?.message || 'unknown');
+      }
       accountLink = {
         status: 'linked_existing',
         email_sent: false,
@@ -712,20 +917,25 @@ export default async function handler(req, res) {
         sms_sent: false,
         sms_reason: null,
         sms_suppressed: false,
-        club_connected: true,
+        club_connected: clubConnected,
         replayed: true,
       };
     } else {
-      const { data: existingInvites, error: invLookupErr } = await sb
-        .from('commander_member_invites')
-        .select('id, expires_at')
-        .eq('member_id', createdMember.id)
-        .order('created_at', { ascending: false })
-        .limit(1);
-      if (invLookupErr) {
-        console.warn('[members/enroll] replay invite lookup warning:', invLookupErr.message || invLookupErr);
+      let latestInvite = null;
+      try {
+        const { data: existingInvites, error: invLookupErr } = await sb
+          .from('commander_member_invites')
+          .select('id, expires_at')
+          .eq('member_id', createdMember.id)
+          .order('created_at', { ascending: false })
+          .limit(1);
+        if (invLookupErr) {
+          console.warn('[members/enroll] replay invite lookup warning:', invLookupErr.message || invLookupErr);
+        }
+        latestInvite = Array.isArray(existingInvites) ? existingInvites[0] : null;
+      } catch (invErr) {
+        console.warn('[members/enroll] replay invite lookup warning:', invErr?.message || 'unknown');
       }
-      const latestInvite = Array.isArray(existingInvites) ? existingInvites[0] : null;
       accountLink = latestInvite
         ? {
             status: 'invite_created',
@@ -750,6 +960,10 @@ export default async function handler(req, res) {
 
     const effectivePhotoUrl = resolveEffectiveMemberPhoto(linkedProfile?.avatar_url, createdMember.photo_url);
 
+    const tender = replayed
+      ? (await readCashierTenderDetails(sb, Number(venueId), [transaction])).get(transaction.id)
+      : { amount_collected: roundedCollected, change_due: changeDue };
+
     return res.status(replayed ? 200 : 201).json({
       success: true,
       replayed,
@@ -763,11 +977,12 @@ export default async function handler(req, res) {
         plan_name: payload.plan_name || plan.name || plan.tier,
         expires_at: payload.expires_at || createdMember.membership_expires,
         amount_due: planPrice,
-        amount_collected: roundedCollected,
-        change_due: changeDue,
+        amount_collected: tender?.amount_collected ?? null,
+        change_due: tender?.change_due ?? null,
         payment_method: normalizedMethod,
         cashier_name: cashierName,
         venue_name: venueName,
+        member_card_theme: memberCardTheme,
         account_link: accountLink,
       },
     });

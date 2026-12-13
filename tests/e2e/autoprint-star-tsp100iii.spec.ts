@@ -350,77 +350,103 @@ test('Tournament Registration auto-prints tournament buy-in receipts immediately
   await expect.poll(async () => page.evaluate(() => ((window as unknown as Record<string, unknown>).__starUsbLog as unknown[]).length)).toBe(3);
 });
 
-test('Tournament Registration falls back to zero-popup hidden-iframe auto-print when no USB printer is paired', async ({ page, context, baseURL }) => {
-  const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
-  const TOURNAMENT_ID = '44444444-4444-4444-8444-444444444444';
-  await installStaffSession(context, { withMockStarPrinter: false });
+for (const copyCount of [1, 2, 3]) {
+  test(`Tournament Registration prints exactly ${copyCount} selected copies in the browser fallback`, async ({ page, context, baseURL }) => {
+    const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
+    const TOURNAMENT_ID = '44444444-4444-4444-8444-444444444444';
+    await installStaffSession(context, { withMockStarPrinter: false });
+    await context.addInitScript((tournament) => {
+      localStorage.setItem('commander_pos_print_settings', JSON.stringify({
+        receiptCopyCount: { tournament },
+        dualCopyTournament: true,
+        receiptLang: 'en',
+      }));
+    }, copyCount);
 
-  await context.route('**/*', async (route) => {
-    const url = new URL(route.request().url());
-    const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
-    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-    if (url.pathname.startsWith('/api/')) {
-      const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
-      if (path.endsWith('/floor-view')) {
-        return route.fulfill({
-          headers,
-          json: {
-            success: true,
-            data: {
-              tournament: {
-                id: TOURNAMENT_ID,
-                venue_id: 990001,
-                name: 'Sunday Freezeout',
-                status: 'registering',
-                buyin_amount: 200,
-                buyin_fee: 30,
-                starting_chips: 25000,
-                settings: { receipts: { player: true, dealer: false, cage: false } },
+    const queuedCopies: { copyLabel: string; isReprint: boolean }[] = [];
+    await context.route('**/*', async (route) => {
+      const url = new URL(route.request().url());
+      const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      if (url.pathname.startsWith('/api/')) {
+        const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+        if (path.endsWith('/floor-view')) {
+          return route.fulfill({
+            headers,
+            json: {
+              success: true,
+              data: {
+                tournament: {
+                  id: TOURNAMENT_ID,
+                  venue_id: 990001,
+                  name: 'Sunday Freezeout',
+                  status: 'registering',
+                  buyin_amount: 200,
+                  buyin_fee: 30,
+                  starting_chips: 25000,
+                  settings: { receipts: { player: true, dealer: false, cage: false } },
+                },
+                stats: { total_entries: 1, late_reg_open: true },
+                clock: { current_level: 0, clock_state: { remaining_seconds: 900 } },
+                entries: [],
               },
-              stats: { total_entries: 1, late_reg_open: true },
-              clock: { current_level: 0, clock_state: { remaining_seconds: 900 } },
-              entries: [],
             },
-          },
-        });
-      }
-      if (path === '/members/search') {
-        return route.fulfill({ headers, json: { success: true, data: { members: [] } } });
-      }
-      if (path.endsWith('/register') && route.request().method() === 'POST') {
-        return route.fulfill({
-          headers,
-          json: {
-            success: true,
-            data: {
-              entry: { id: '55555555-5555-4555-8555-555555555555', table_number: 2, seat_number: 8 },
-              seat_assignment: { table_number: 2, seat_number: 8 },
-              is_alternate: false,
+          });
+        }
+        if (path === '/print-jobs' && route.request().method() === 'POST') {
+          queuedCopies.push(...route.request().postDataJSON().receipts);
+          return route.fulfill({ headers, json: { success: true, data: {} } });
+        }
+        if (path === '/members/search') {
+          return route.fulfill({ headers, json: { success: true, data: { members: [] } } });
+        }
+        if (path.endsWith('/register') && route.request().method() === 'POST') {
+          return route.fulfill({
+            headers,
+            json: {
+              success: true,
+              data: {
+                entry: { id: '55555555-5555-4555-8555-555555555555', table_number: 2, seat_number: 8 },
+                seat_assignment: { table_number: 2, seat_number: 8 },
+                is_alternate: false,
+              },
             },
-          },
-        });
+          });
+        }
+        return route.fulfill({ headers, json: { success: true, data: {} } });
       }
-      return route.fulfill({ headers, json: { success: true, data: {} } });
-    }
-    if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
-    if (url.origin !== origin) return route.abort('blockedbyclient');
-    return route.continue();
+      if (url.pathname.startsWith('/rest/v1/')) return route.fulfill({ headers, json: [] });
+      if (url.origin !== origin) return route.abort('blockedbyclient');
+      return route.continue();
+    });
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`/commander/td/${TOURNAMENT_ID}/register`);
+
+    await page.getByPlaceholder(/Scan Member Card/i).fill('Chris FallbackPrint');
+    await page.getByRole('button', { name: /Register "Chris FallbackPrint" As A Walk-In/i }).click();
+    await page.getByRole('button', { name: 'Register Player', exact: true }).click();
+
+    await expect(page.getByText(/Buy-In And Seat Ticket Auto-Printed/i)).toBeVisible();
+    await expect.poll(async () => page.evaluate(() => ((window as unknown as Record<string, unknown>).__commanderPrintFrames as string[]).length)).toBe(1);
+    const printedHtml = await page.evaluate(() => ((window as unknown as Record<string, unknown>).__commanderPrintFrames as string[])[0] || '');
+    expect(printedHtml).toContain('CHRIS FALLBACKPRINT');
+    expect(printedHtml).toContain('TOURNAMENT BUY-IN RECEIPT');
+    const copyLabels = await page.evaluate((html) => Array.from(
+      new DOMParser().parseFromString(html, 'text/html').querySelectorAll('.copy-label'),
+      (label) => label.textContent?.trim(),
+    ), printedHtml);
+    const expectedCopies = ['CUSTOMER COPY', 'DEALER COPY', 'CASINO COPY'].slice(0, copyCount);
+    expect(copyLabels).toEqual(expectedCopies);
+
+    await page.evaluate(() => localStorage.setItem('commander_pos_print_settings', JSON.stringify({
+      receiptCopyCount: { tournament: 1 },
+    })));
+    await page.getByRole('button', { name: 'Reprint Thermal Ticket' }).click();
+    await expect.poll(() => queuedCopies.map(({ copyLabel, isReprint }) => ({ copyLabel, isReprint })))
+      .toEqual(expectedCopies.map((copyLabel) => ({ copyLabel, isReprint: true })));
   });
-
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto(`/commander/td/${TOURNAMENT_ID}/register`);
-
-  await page.getByPlaceholder(/Scan Member Card/i).fill('Chris FallbackPrint');
-  await page.getByRole('button', { name: /Register "Chris FallbackPrint" As A Walk-In/i }).click();
-  await page.getByRole('button', { name: 'Register Player', exact: true }).click();
-
-  await expect(page.getByText(/Buy-In And Seat Ticket Auto-Printed/i)).toBeVisible();
-  await expect.poll(async () => page.evaluate(() => ((window as unknown as Record<string, unknown>).__commanderPrintFrames as string[]).length)).toBe(1);
-  const printedHtml = await page.evaluate(() => ((window as unknown as Record<string, unknown>).__commanderPrintFrames as string[])[0] || '');
-  expect(printedHtml).toContain('CHRIS FALLBACKPRINT');
-  expect(printedHtml).toContain('TOURNAMENT BUY-IN RECEIPT');
-  expect(printedHtml).toContain('CUSTOMER COPY');
-});
+}
 
 test('Print Station in Desktop app auto-discovers router Star TSP100III (TSP143IIILAN) and auto-prints queued tournament receipts over TCP 9100 with zero clicks', async ({ page, context, baseURL }) => {
   const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
@@ -783,4 +809,107 @@ test('Phase 6 Hardening: rejects invalid Desk Routing IP, reprints Audit Log on 
   // 3. Downloads page reads window.clubCommanderDesktop.appVersion -> displays Up To Date (1.1.7)
   await page.goto('/commander/downloads');
   await expect(page.locator('[data-desktop-runtime]')).toContainText('Up To Date (1.1.7)');
+});
+
+test('Print Station holds an uncertain batch and queues only the selected missing copy', async ({ page, context, baseURL }) => {
+  const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
+  await installStaffSession(context, { withMockStarPrinter: true });
+  const actions: string[] = [];
+  let suppliedCopies: Array<Record<string, unknown>> = [];
+  type Job = {
+    id: string, venue_id: number, job_type: string, status: string, title: string,
+    receipt_count: number, created_at: string, payload: Record<string, unknown>,
+    source?: string, error?: string,
+  };
+  const issued = new Date().toISOString();
+  const parent: Job = {
+    id: 'job-review-original', venue_id: 990001, job_type: 'buyin', status: 'queued',
+    title: 'QA Tournament Receipt', receipt_count: 3, created_at: issued,
+    payload: { receipts: ['CUSTOMER COPY', 'DEALER COPY', 'CASINO COPY'].map((copyLabel) => ({
+      copyLabel, venue_name: 'Fixture Poker Club', tournament_name: 'QA Tournament',
+      player_name: 'Sample Player', buyin_amount: 100, table_number: 12, seat_number: 4, timestamp: issued,
+    })) },
+  };
+  let child: Job | null = null;
+  let copyIndex: number | null = null;
+
+  // The first copy is sent. Every transfer for the second copy fails until staff
+  // selects the third copy for recovery. Fixture APIs are kept off the network.
+  await context.addInitScript(() => {
+    document.addEventListener('DOMContentLoaded', async () => {
+      const fixture = window as unknown as Record<string, any>;
+      const usb = (navigator as unknown as Record<string, any>).usb;
+      if (!usb) return;
+      const devices = await usb.getDevices();
+      const device = devices[0];
+      if (!device) return;
+      const send = device.transferOut.bind(device);
+      device.transferOut = async (...args: unknown[]) => {
+        if (!fixture.__allowRecovery && fixture.__starUsbLog?.length === 1) {
+          throw new Error('Synthetic write timed out');
+        }
+        return send(...args);
+      };
+    }, { once: true });
+  });
+
+  await context.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort('blockedbyclient');
+    if (!url.pathname.startsWith('/api/')) return route.continue();
+    const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
+    if (path === '/print-jobs') {
+      const jobs = child ? [parent, child] : [parent];
+      return route.fulfill({ json: { success: true, data: { jobs: jobs.filter((job) =>
+        (url.searchParams.get('status') || 'queued').split(',').includes(job.status)
+      ) } } });
+    }
+    if (path.startsWith('/print-jobs/')) {
+      const job = path.endsWith(parent.id) ? parent : child;
+      if (!job) return route.fulfill({ status: 404, json: { success: false } });
+      if (route.request().method() === 'POST') {
+        const request = route.request().postDataJSON();
+        actions.push(`${job.id}:${request.action}`);
+        if (request.action === 'claim') job.status = 'printing';
+        if (request.action === 'printed') job.status = 'printed';
+        if (request.action === 'review') {
+          expect(request.copies).toBeUndefined();
+          expect(request.copy_count).toBe(3);
+          suppliedCopies = (parent.payload.receipts as Array<Record<string, unknown>>).map((receipt) => ({
+            ...receipt, title: parent.title, lines: [{ label: 'Player', value: receipt.player_name }],
+          }));
+          expect(request.sent).toBe(1);
+          expect(request.uncertain).toBe(true);
+          job.error = 'Printer Delivery Needs Review';
+          job.payload.print_delivery_review = { copies: suppliedCopies.map((receipt, index) => ({
+            receipt, state: index === 0 ? 'sent' : index === 1 ? 'unknown' : 'unsent',
+          })) };
+        }
+        if (request.action === 'recover_copy') {
+          copyIndex = request.copy_index;
+          child = {
+            ...parent, id: 'job-review-child', status: 'queued', error: undefined,
+            receipt_count: 1, source: 'print_recovery',
+            payload: { receipts: [{ ...suppliedCopies[copyIndex!], receipt_kind: 'prepared_print_copy' }], print_role: 'tournament' },
+          };
+          return route.fulfill({ json: { success: true, data: { job: child } } });
+        }
+      }
+      return route.fulfill({ json: { success: true, data: { job } } });
+    }
+    return route.fulfill({ json: { success: true, data: {} } });
+  });
+
+  await page.goto('/commander/print-station');
+  const review = page.getByRole('region', { name: 'Receipt Copy Review' });
+  await expect(review).toBeVisible();
+  await expect(review.getByText('Delivery Unknown', { exact: true })).toBeVisible();
+  await expect(review.getByText('Not Sent', { exact: true })).toBeVisible();
+  expect(actions).toEqual(['job-review-original:claim', 'job-review-original:review']);
+  await page.evaluate(() => { (window as unknown as Record<string, unknown>).__allowRecovery = true; });
+  await review.getByRole('button', { name: 'Queue Missing Copy' }).click();
+  await expect.poll(() => copyIndex).toBe(2);
+  await expect.poll(() => actions).toContain('job-review-child:printed');
+  expect(actions).not.toContain('job-review-original:printed');
+  expect(actions).not.toContain('job-review-original:requeue');
 });

@@ -16,6 +16,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
+import DigitalCustomerReceipts from '../../src/components/commander/player/DigitalCustomerReceipts';
 import {
   Trophy, DollarSign, Gift, Bell, Sparkles, Clock, RefreshCw,
   LogIn, Link2, Award, MapPin, Loader2, AlertCircle, ShieldCheck,
@@ -674,6 +675,13 @@ export default function MyPromosPage() {
                 <p className="text-xl font-bold text-[#F2F7FF] mt-1">{stats.awardCount}</p>
               </SatinPanel>
             </div>
+
+            <DigitalCustomerReceipts
+              key={payload?.user_id}
+              venues={venues}
+              userId={payload?.user_id}
+              resolvePlayerToken={resolvePlayerToken}
+            />
 
             {/* Room Filter Chips (when linked to 2+ rooms) */}
             {venues.length > 1 && (

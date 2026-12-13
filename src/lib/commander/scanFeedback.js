@@ -10,6 +10,8 @@ import { commanderFetch } from './commanderFetch';
 import { isAudioMuted } from './soundEngine';
 
 export const SCAN_SOUND_PREF_KEY = 'commander_scan_sound_enabled';
+export const SCAN_AUDIO_PREFS_KEY = 'commander_scan_audio_prefs_v1';
+export const SCAN_LAST_TEST_KEY = 'commander_scanner_last_test_v1';
 export const SCAN_SOUND_CHANGE_EVENT = 'commander-scan-sound-change';
 export const TABLET_CAMERA_FACING_KEY = 'commander_tablet_camera_facing';
 export const PENDING_AAMVA_HANDOFF_KEY = 'commander_pending_aamva_member_v1';
@@ -17,7 +19,7 @@ const PENDING_AAMVA_TTL_MS = 30_000;
 
 /**
  * Single authoritative set of every hardware/camera QR & ID scan telemetry event_type
- * emitted across Club Commander so ScannerHardwarePanel never drops active telemetry.
+ * emitted across Club Commander so ScannerHardwarePanel & Shift Handoff never drop active telemetry.
  */
 export const SCAN_TELEMETRY_EVENT_TYPES = Object.freeze([
   'qr_scan',
@@ -34,16 +36,30 @@ export const SCAN_TELEMETRY_EVENT_TYPES = Object.freeze([
   'cashier_qr_register',
   'cashier_qr_rebuy',
   'cashier_qr_addon',
+  'cashier_qr_reentry',
+  'cashier_preorder_qr_dispense',
+  'player_box_qr_custody',
   'td_qr_scan',
   'td_qr_register',
   'td_qr_rebuy',
   'td_qr_addon',
   'td_qr_eliminate',
+  'bag_unbag_verify',
+  'payout_qr_scan',
   'comp_quick_redeem',
   'tablet_qr_seat',
+  'tablet_qr_transfer',
   'dealer_qr_seat',
+  'dealer_qr_action',
   'staff_badge_override',
   'time_clock_qr_punch',
+  'high_hand_qr_scan',
+  'incident_qr_scan',
+  'rg_qr_scan',
+  'floor_call_qr_scan',
+  'runner_qr_deliver',
+  'card_pickup_verify',
+  'promo_voucher_claim',
 ]);
 
 let sharedAudioCtx = null;
@@ -104,23 +120,109 @@ function getAudioContext() {
   }
 }
 
+export function getScanAudioPrefs() {
+  const defaults = { volume: 1, quietEnabled: false, quietStartHour: 23, quietEndHour: 7 };
+  if (typeof window === 'undefined') return defaults;
+  try {
+    const raw = window.localStorage.getItem(SCAN_AUDIO_PREFS_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    const vol = Number(parsed?.volume);
+    const startH = Number(parsed?.quietStartHour);
+    const endH = Number(parsed?.quietEndHour);
+    return {
+      volume: Number.isFinite(vol) ? Math.min(1, Math.max(0.1, vol)) : defaults.volume,
+      quietEnabled: Boolean(parsed?.quietEnabled),
+      quietStartHour: Number.isInteger(startH) && startH >= 0 && startH <= 23 ? startH : defaults.quietStartHour,
+      quietEndHour: Number.isInteger(endH) && endH >= 0 && endH <= 23 ? endH : defaults.quietEndHour,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function setScanAudioPrefs(next) {
+  const current = getScanAudioPrefs();
+  const merged = {
+    volume: Number.isFinite(Number(next?.volume))
+      ? Math.min(1, Math.max(0.1, Number(next.volume)))
+      : current.volume,
+    quietEnabled: next?.quietEnabled !== undefined ? Boolean(next.quietEnabled) : current.quietEnabled,
+    quietStartHour: Number.isInteger(Number(next?.quietStartHour))
+      ? Math.min(23, Math.max(0, Number(next.quietStartHour)))
+      : current.quietStartHour,
+    quietEndHour: Number.isInteger(Number(next?.quietEndHour))
+      ? Math.min(23, Math.max(0, Number(next.quietEndHour)))
+      : current.quietEndHour,
+  };
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(SCAN_AUDIO_PREFS_KEY, JSON.stringify(merged));
+      window.dispatchEvent(new CustomEvent(SCAN_SOUND_CHANGE_EVENT, { detail: { enabled: isScanSoundEnabled(), prefs: merged } }));
+    } catch { /* ignore */ }
+  }
+  return merged;
+}
+
+export function isInQuietHours(prefs = getScanAudioPrefs(), now = new Date()) {
+  if (!prefs?.quietEnabled) return false;
+  const hour = now instanceof Date ? now.getHours() : new Date(now).getHours();
+  const start = Number(prefs.quietStartHour ?? 23);
+  const end = Number(prefs.quietEndHour ?? 7);
+  if (start === end) return true;
+  if (start < end) return hour >= start && hour < end;
+  return hour >= start || hour < end;
+}
+
+export function recordLocalScannerTestResult({ avgInterKeyMs = null, charCount = 0, source = 's740_wedge', ok = true } = {}) {
+  if (typeof window === 'undefined') return null;
+  const record = {
+    verifiedAt: new Date().toISOString(),
+    avgInterKeyMs: Number.isFinite(Number(avgInterKeyMs)) ? Math.round(Number(avgInterKeyMs)) : null,
+    charCount: Number(charCount) || 0,
+    source: String(source || 's740_wedge'),
+    ok: Boolean(ok),
+  };
+  try {
+    window.localStorage.setItem(SCAN_LAST_TEST_KEY, JSON.stringify(record));
+  } catch { /* ignore */ }
+  return record;
+}
+
+export function getLocalScannerTestResult() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(SCAN_LAST_TEST_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Play a crisp, low-latency synthesized tone for hardware/camera QR scans.
- * @param {'success'|'alert'|'error'|'duplicate'} kind
+ * Distinct chime profiles let cage and front-desk staff recognize outcome by ear.
+ * @param {'success'|'vip'|'mtl_warning'|'alert'|'error'|'staff_override'|'duplicate'} kind
  */
 export function playScanTone(kind = 'success') {
   if (!isScanSoundEnabled()) return false;
   const ctx = getAudioContext();
   if (!ctx) return false;
   try {
+    const prefs = getScanAudioPrefs();
+    const quiet = isInQuietHours(prefs);
+    const scale = prefs.volume * (quiet ? 0.35 : 1);
     const now = ctx.currentTime;
     const playBeep = (freq, startOffset, duration, type = 'sine', peakGain = 0.14) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
+      const adjustedGain = Math.max(0.015, peakGain * scale);
       osc.type = type;
       osc.frequency.setValueAtTime(freq, now + startOffset);
       gain.gain.setValueAtTime(0.0001, now + startOffset);
-      gain.gain.exponentialRampToValueAtTime(peakGain, now + startOffset + 0.012);
+      gain.gain.exponentialRampToValueAtTime(adjustedGain, now + startOffset + 0.012);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + duration);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -132,6 +234,20 @@ export function playScanTone(kind = 'success') {
       // Pleasant ascending poker-desk chime (C6 -> E6)
       playBeep(1046.5, 0, 0.09, 'sine', 0.14);
       playBeep(1318.5, 0.075, 0.13, 'sine', 0.14);
+    } else if (kind === 'vip') {
+      // Rich 3-note ascending VIP arpeggio (C6 -> E6 -> G6)
+      playBeep(1046.5, 0, 0.08, 'sine', 0.14);
+      playBeep(1318.5, 0.07, 0.08, 'sine', 0.14);
+      playBeep(1567.98, 0.14, 0.16, 'sine', 0.15);
+    } else if (kind === 'mtl_warning') {
+      // Urgent 3-pulse Title 31 / compliance cadence (B5 -> G5 -> B5)
+      playBeep(987.77, 0, 0.09, 'triangle', 0.16);
+      playBeep(783.99, 0.11, 0.09, 'triangle', 0.16);
+      playBeep(987.77, 0.22, 0.14, 'triangle', 0.16);
+    } else if (kind === 'staff_override') {
+      // Crisp double confirmation chirp (G5 -> D6)
+      playBeep(783.99, 0, 0.07, 'triangle', 0.13);
+      playBeep(1174.66, 0.08, 0.12, 'sine', 0.14);
     } else if (kind === 'alert') {
       // Two crisp mid-high attention pings (A5 -> A5)
       playBeep(880, 0, 0.09, 'triangle', 0.15);
@@ -280,12 +396,19 @@ export function recordScanTelemetry({
 
 export default {
   SCAN_SOUND_PREF_KEY,
+  SCAN_AUDIO_PREFS_KEY,
+  SCAN_LAST_TEST_KEY,
   SCAN_SOUND_CHANGE_EVENT,
   SCAN_TELEMETRY_EVENT_TYPES,
   TABLET_CAMERA_FACING_KEY,
   PENDING_AAMVA_HANDOFF_KEY,
   isScanSoundEnabled,
   setScanSoundEnabled,
+  getScanAudioPrefs,
+  setScanAudioPrefs,
+  isInQuietHours,
+  recordLocalScannerTestResult,
+  getLocalScannerTestResult,
   getPreferredTabletCameraFacing,
   setPreferredTabletCameraFacing,
   playScanTone,

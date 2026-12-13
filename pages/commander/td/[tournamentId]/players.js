@@ -24,6 +24,7 @@ import {
   autoPrintReceipt,
   autoPrintSeatChangeCards,
 } from '../../../../src/lib/commander/receiptTemplates';
+import { resolveConfiguredReceiptCopies } from '../../../../src/lib/commander/receiptCopyPolicy';
 import { pickNextAlternateToSeat } from '../../../../src/lib/commander/tournamentMath';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import { useDirectorFloorSafety } from '../../../../src/hooks/useDirectorFloorSafety';
@@ -595,7 +596,6 @@ export default function TDPlayers() {
         const recNum = ticketNumber(entry.id);
         const resolvedVenueName = staffMeta.venue_name || venueMeta.name || floor?.tournament?.venue_name || floor?.venue?.name || club?.name || 'Poker Room';
         const reentryReceipt = {
-          copyLabel: 'PLAYER COPY',
           venue_name: receiptClubName || resolvedVenueName,
           venueName: receiptClubName || resolvedVenueName,
           venue_logo_url: receiptClubLogo || venueMeta.logo_url || staffMeta.venue_logo_url || '',
@@ -621,10 +621,11 @@ export default function TDPlayers() {
           timestamp: new Date().toISOString()
         };
         const cfg = floor?.tournament?.settings?.receipts || { player: true, dealer: true, cage: true };
-        const copyLabels = [];
-        if (cfg.player !== false) copyLabels.push('PLAYER COPY');
-        if (cfg.dealer !== false) copyLabels.push('DEALER COPY');
-        if (cfg.cage !== false) copyLabels.push('CASHIER COPY');
+        const copyLabels = resolveConfiguredReceiptCopies('tournament', [
+          ...(cfg.player !== false ? ['CUSTOMER COPY'] : []),
+          ...(cfg.dealer !== false ? ['DEALER COPY'] : []),
+          ...(cfg.cage !== false ? ['CASINO COPY'] : []),
+        ]);
         if (copyLabels.length > 0) {
           const receipts = copyLabels.map(copyLabel => ({ ...reentryReceipt, copyLabel }));
           const html = buildBuyinReceiptsHtml(receipts, {
@@ -638,6 +639,7 @@ export default function TDPlayers() {
             title: `Re-Entry Receipt, ${player.player_name}`,
             role: 'tournament',
             receiptKind: 'buyin',
+            disableDualCopy: true,
             playerName: player.player_name || '',
             dedupeKey: entry.id ? `reentry:${entry.id}` : '',
           }).catch(() => {});

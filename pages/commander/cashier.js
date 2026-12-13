@@ -777,10 +777,108 @@ export default function Cashier() {
       && !cageOpMode
       && !seatOrTournMode
     ) {
-      // QR scan on Cashier pulls the player's account and opens Tournament Registration immediately
-      setSeatOrTournMode('register_tournament');
+      // QR scan on Cashier routes according to per-station default scan action (defaults to Tournament Registration)
+      if (defaultScanMode === 'seat_cash') setSeatOrTournMode('seat_cash');
+      else if (defaultScanMode === 'buy_in') setShowBuyIn(true);
+      else if (defaultScanMode === 'cash_out') setCageOpMode('cash_out');
+      else if (defaultScanMode === 'profile_only') { /* keep player account focused on cage strip */ }
+      else setSeatOrTournMode('register_tournament');
     }
     pendingModalRef.current = null;
+  };
+
+  const [defaultScanMode, setDefaultScanMode] = useState(() => {
+    if (typeof window === 'undefined') return 'register_tournament';
+    try {
+      const saved = window.localStorage.getItem('commander_cashier_scan_mode_v1');
+      if (['register_tournament', 'seat_cash', 'buy_in', 'cash_out', 'profile_only'].includes(saved)) return saved;
+    } catch { /* ignore */ }
+    return 'register_tournament';
+  });
+  const [matchedPreorder, setMatchedPreorder] = useState(null);
+  const [dispensingPreorder, setDispensingPreorder] = useState(false);
+
+  const handleChangeScanMode = (nextMode) => {
+    setDefaultScanMode(nextMode);
+    try { window.localStorage.setItem('commander_cashier_scan_mode_v1', nextMode); } catch { /* ignore */ }
+  };
+
+  useEffect(() => {
+    if (!venueId || !selectedPlayer?.player_name) {
+      setMatchedPreorder(null);
+      return undefined;
+    }
+    let active = true;
+    const norm = String(selectedPlayer.player_name || '').trim().toLowerCase();
+    commanderFetch(`/api/commander/cashier/chip-preorder?venue_id=${encodeURIComponent(venueId)}`)
+      .then((res) => readJson(res).then((json) => ({ res, json })))
+      .then(({ res, json }) => {
+        if (!active || !res.ok || !json?.success) return;
+        const orders = asArray(apiData(json).orders);
+        const match = orders.find((o) =>
+          ['requested', 'racked'].includes(String(o?.stage || '').toLowerCase()) &&
+          String(o?.player_name || '').trim().toLowerCase() === norm,
+        );
+        setMatchedPreorder(match || null);
+      })
+      .catch(() => { if (active) setMatchedPreorder(null); });
+    return () => { active = false; };
+  }, [venueId, selectedPlayer?.player_name]);
+
+  const handleDispensePreorder = async () => {
+    if (!matchedPreorder || dispensingPreorder || !venueId) return;
+    setDispensingPreorder(true);
+    try {
+      const res = await commanderFetch('/api/commander/cashier/chip-preorder', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          id: matchedPreorder.id,
+          stage: 'delivered',
+          resolution: `Dispensed Via Cashier QR Scan (${selectedPlayer?.player_name || matchedPreorder.player_name})`,
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setMessage({ type: 'error', text: extractErrorMessage(json, 'Could Not Dispense Pre-Order') });
+        return;
+      }
+      const orderAmt = Number(matchedPreorder.total_amount || 0);
+      setMatchedPreorder(null);
+      setMessage({ type: 'success', text: `Dispensed $${orderAmt.toLocaleString()} Chip Pre-Order For ${selectedPlayer?.player_name || matchedPreorder.player_name}` });
+      broadcastChange('floor_calls');
+      broadcastChange('cashier');
+      import('../../src/lib/commander/scanFeedback').then(({ recordScanTelemetry }) => {
+        recordScanTelemetry({
+          venueId,
+          eventType: 'cashier_preorder_qr_dispense',
+          message: `Dispensed $${orderAmt} Chip Pre-Order: ${selectedPlayer?.player_name || matchedPreorder.player_name}`,
+          memberId: selectedPlayer?.member_id || null,
+        });
+      }).catch(() => {});
+      import('../../src/lib/commander/receiptTemplates').then(async ({ buildActionReceiptsHtml, buildThermalReceiptsForJob, autoPrintReceipt }) => {
+        const receipt = {
+          action_type: 'chip_preorder',
+          venue_name: venueName || 'Club Commander',
+          player_name: selectedPlayer?.player_name || matchedPreorder.player_name,
+          amount: orderAmt,
+          table_number: matchedPreorder.table_number || null,
+          seat_number: matchedPreorder.seat_number || null,
+          timestamp: new Date().toISOString(),
+        };
+        const thermal = buildThermalReceiptsForJob({ job_type: 'custom', payload: { receipts: [receipt] } });
+        await autoPrintReceipt({
+          html: buildActionReceiptsHtml([receipt]),
+          thermalReceipts: thermal,
+          title: `Chip Pre-Order - ${receipt.player_name}`,
+        });
+      }).catch(() => {});
+    } catch {
+      setMessage({ type: 'error', text: 'Could Not Dispense Pre-Order' });
+    } finally {
+      setDispensingPreorder(false);
+    }
   };
 
   // Manual player search
@@ -969,7 +1067,7 @@ export default function Cashier() {
           staff_name: staff?.display_name || 'Staff',
         }, receiptOptions);
         if (!printed) {
-          setMessage({ type: 'warning', text: 'Buy-In Recorded, Pop-Up Blocked For Receipt Print' });
+          setMessage({ type: 'warning', text: 'Buy-In Recorded, Check Print Station Before Reprinting' });
         }
         playSuccessSound();
         busEmit.celebration('confetti');
@@ -1042,7 +1140,7 @@ export default function Cashier() {
           staff_name: staff?.display_name || 'Staff',
         }, receiptOptions);
         if (!printed) {
-          setMessage({ type: 'warning', text: `${meta.label} Recorded, Pop-Up Blocked For Receipt Print` });
+          setMessage({ type: 'warning', text: `${meta.label} Recorded, Check Print Station Before Reprinting` });
         }
         playSuccessSound();
         showSuccessPopup({ title: `${meta.label} Recorded`, amount: formatCurrency(amt), detail: payload.player_name });
@@ -1535,6 +1633,55 @@ export default function Cashier() {
               onNavigateCloseDay={() => router.push('/commander/close-day')}
             />
 
+            {/* === PER-STATION DEFAULT QR SCAN ACTION + PRE-ORDER PICKUP === */}
+            <div className="mx-2 mb-2 flex flex-wrap items-center justify-between gap-2 bg-[#0A1829] border border-[#2A4560] rounded-xl px-3 py-2">
+              <label htmlFor="cashier-station-scan-mode" className="text-xs font-semibold text-[#BDD0E2]">
+                Station QR Scan Default
+              </label>
+              <select
+                id="cashier-station-scan-mode"
+                data-testid="cashier-station-scan-mode"
+                value={defaultScanMode}
+                onChange={(e) => handleChangeScanMode(e.target.value)}
+                className="bg-[#132A42] border border-[#445E77] rounded-lg px-2.5 py-1 text-xs font-bold text-[#F2F7FF] outline-none focus:border-[#1054AE]"
+              >
+                <option value="register_tournament">Tournament Registration</option>
+                <option value="seat_cash">Cash Game Seating</option>
+                <option value="buy_in">Cash Game Buy-In</option>
+                <option value="cash_out">Chip Cash-Out</option>
+                <option value="profile_only">Pull Account Only</option>
+              </select>
+            </div>
+
+            {matchedPreorder && (
+              <div
+                data-testid="cashier-preorder-pickup-banner"
+                role="status"
+                className="mx-2 mb-2 p-3 rounded-xl bg-[#1054AE]/20 border border-[#1054AE] flex flex-wrap items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-[#F2F7FF]">
+                    Pending Chip Pre-Order: ${Number(matchedPreorder.total_amount || 0).toLocaleString()}
+                  </p>
+                  <p className="text-[11px] text-[#BDD0E2]">
+                    {matchedPreorder.player_name}
+                    {matchedPreorder.table_number ? ` · Table ${matchedPreorder.table_number}` : ''}
+                    {matchedPreorder.seat_number ? ` Seat ${matchedPreorder.seat_number}` : ''}
+                  </p>
+                </div>
+                <SatinButton
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  disabled={dispensingPreorder}
+                  onClick={handleDispensePreorder}
+                  className="text-xs font-bold"
+                >
+                  {dispensingPreorder ? 'Dispensing...' : 'Dispense Pre-Order & Print Receipt'}
+                </SatinButton>
+              </div>
+            )}
+
             {/* === PRE-ORDER CHIPS / DIGITAL REBUY QUEUE (Lazy-Loaded) === */}
             <div className="mx-2 mb-2">
               <ChipPreorderQueuePanel />
@@ -1942,7 +2089,7 @@ export default function Cashier() {
             transaction={receiptPreviewTx}
             venueLogoUrl={receiptOptions.venueLogoUrl}
             onClose={() => setReceiptPreviewTx(null)}
-            onPrintBlocked={() => setMessage({ type: 'error', text: 'Pop-Up Blocked, Allow Pop-Ups To Print' })}
+            onPrintBlocked={() => setMessage({ type: 'error', text: 'Check Print Station Before Reprinting' })}
           />
         )}
 

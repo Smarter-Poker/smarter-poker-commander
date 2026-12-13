@@ -289,10 +289,13 @@ describe('2. Fire TV Fullscreen Lock Protection & Zero Side-Clipping Geometry', 
     expect(ctrl).not.toMatch(/\bsetInterval\b/);
 
     const css = read('styles/commander-smarterdesign.css');
+    const fitLib = read('src/lib/commander/tvViewportFit.js');
     // The geometry suite proves every orbit extreme at 960p through 4K and
-    // both rotations. A physical inset replaces percentage shrinking.
+    // both rotations. A physical inset replaces percentage shrinking, applied
+    // via shared applyTvStageFitToElements for both pre-paint and live fitting.
     expect(ctrl).toContain('safeInsetPx');
-    expect(ctrl).toContain('4 * Math.max(1, width / 1920, height / 1080)');
+    expect(ctrl).toContain('applyTvStageFitToElements');
+    expect(fitLib).toContain('4 * Math.max(1, width / 1920, height / 1080)');
     const orbit = css.match(/@keyframes cmd-tv-burnin-orbit[\s\S]*?^}/m)?.[0] || '';
     expect(orbit).toContain('translate: 4px 3px');
     expect(orbit).not.toContain('scale(0.996)');
@@ -347,6 +350,9 @@ describe('3. Operational Hardening: Status, Printable Guide, Dim Overlay, Settin
     expect(dimOverlay).toContain('cmd-tv-dim__club');
     expect(dimOverlay).not.toContain('cmd-tv-dim__label');
 
+    const shellSrc = read('src/components/commander/displays/TvDisplayShell.jsx');
+    expect(shellSrc).toMatch(/<TvDimOverlay[^>]*venueName=/);
+
     for (const file of [
       'pages/commander/displays/waitlist.js',
       'pages/commander/displays/live-clock.js',
@@ -359,7 +365,10 @@ describe('3. Operational Hardening: Status, Printable Guide, Dim Overlay, Settin
       'pages/commander/displays/floor-wallboard.js',
       'pages/commander/tournaments/[id]/clock-display.js',
     ]) {
-      expect(read(file), `${file} must pass venueName to TvDimOverlay`).toMatch(/<TvDimOverlay[^>]*venueName=/);
+      const pageSrc = read(file);
+      const passesVenueToDim = /<TvDimOverlay[^>]*venueName=/.test(pageSrc)
+        || /<TvDisplayShell[\s\S]{0,600}venueName=/.test(pageSrc);
+      expect(passesVenueToDim, `${file} must pass venueName to TvDimOverlay or TvDisplayShell`).toBe(true);
     }
 
     const hub = read('pages/commander/displays/index.js');

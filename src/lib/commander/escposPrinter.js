@@ -12,6 +12,7 @@
  *  - Auto-Print enabled by default as the Club Commander receipt standard
  */
 
+import { normalizeReceiptCopyCount, POS_PRINT_SETTINGS_KEY } from './receiptCopyPolicy';
 import QRCode from 'qrcode';
 
 export const SILENT_AUTOPRINT_KEY = 'commander_silent_autoprint';
@@ -22,7 +23,7 @@ export const SYSTEM_PRINTER_STORAGE_KEY = 'commander_desktop_system_printer';
 export const LABEL_PRINTER_STORAGE_KEY = 'commander_desktop_label_printer';
 export const BROTHER_QL_LAN_STORAGE_KEY = 'commander_brother_ql_lan_config';
 export const RECEIPT_TEMPLATE_STORAGE_KEY = 'commander_tournament_receipt_template';
-export const POS_PRINT_SETTINGS_KEY = 'commander_pos_print_settings';
+export { POS_PRINT_SETTINGS_KEY };
 export const PRINT_HISTORY_STORAGE_KEY = 'commander_print_history';
 export const FAILED_PRINT_QUEUE_KEY = 'commander_failed_print_queue';
 export const PRINTER_SYNC_CHANNEL_NAME = 'commander_printer_sync';
@@ -78,6 +79,7 @@ export const DEFAULT_POS_PRINT_SETTINGS = Object.freeze({
   paperWidth: '80mm',
   density: 'normal',
   receiptLang: 'auto',
+  receiptCopyCount: Object.freeze({ tournament: null, cashier: null }),
   dualCopyTournament: false,
   dualCopyCashier: false,
   cashDrawerKickCashier: false,
@@ -535,6 +537,10 @@ export function getPosPrintSettings() {
       paperWidth: p.paperWidth === '58mm' ? '58mm' : '80mm',
       density: p.density === 'dark' || p.density === 'extra-dark' ? p.density : 'normal',
       receiptLang: p.receiptLang === 'en' || p.receiptLang === 'es' ? p.receiptLang : 'auto',
+      receiptCopyCount: {
+        tournament: normalizeReceiptCopyCount(p.receiptCopyCount?.tournament),
+        cashier: normalizeReceiptCopyCount(p.receiptCopyCount?.cashier),
+      },
       dualCopyTournament: Boolean(p.dualCopyTournament),
       dualCopyCashier: Boolean(p.dualCopyCashier),
       cashDrawerKickCashier: Boolean(p.cashDrawerKickCashier),
@@ -570,6 +576,10 @@ export function setPosPrintSettings(patch = {}) {
     receiptLang: patch.receiptLang === 'auto' || patch.receiptLang === 'en' || patch.receiptLang === 'es'
       ? patch.receiptLang
       : prev.receiptLang,
+    receiptCopyCount: {
+      tournament: normalizeReceiptCopyCount(patch.receiptCopyCount?.tournament) ?? prev.receiptCopyCount.tournament,
+      cashier: normalizeReceiptCopyCount(patch.receiptCopyCount?.cashier) ?? prev.receiptCopyCount.cashier,
+    },
     dualCopyTournament: typeof patch.dualCopyTournament === 'boolean' ? patch.dualCopyTournament : prev.dualCopyTournament,
     dualCopyCashier: typeof patch.dualCopyCashier === 'boolean' ? patch.dualCopyCashier : prev.dualCopyCashier,
     cashDrawerKickCashier: typeof patch.cashDrawerKickCashier === 'boolean' ? patch.cashDrawerKickCashier : prev.cashDrawerKickCashier,
@@ -672,6 +682,7 @@ export function enqueueFailedPrint(entry = {}) {
     error: String(entry.error || 'Printer Offline Or Paper Out.').slice(0, 180),
     role: entry.role || '',
     receiptPayload: entry.receiptPayload || null,
+    deliveryUnknown: entry.deliveryUnknown === true,
     html: typeof entry.html === 'string' ? entry.html.slice(0, 48000) : '',
   };
   const ls = getSafeLocalStorage();
@@ -1015,6 +1026,7 @@ export async function listDesktopSystemPrinters() {
 }
 
 const LABEL_STICKER_PRINTER_RE = /\b(brother(?:\s*ql)?|ql-?(?:820|810|800|700)[a-z0-9-]*|dymo|rollo|zebra|niimbot|label)\b/i;
+const THERMAL_RECEIPT_PRINTER_RE = /\b(star\s*tsp|tsp\s*100|tsp\s*143|epson\s*tm|tm-?t88|bixolon|munbyn|thermal\s*receipt|pos-?80|rp-?80)\b/i;
 
 /**
  * Print an HTML receipt document silently via Club Commander Desktop (v1.1.4+)
@@ -1023,6 +1035,11 @@ const LABEL_STICKER_PRINTER_RE = /\b(brother(?:\s*ql)?|ql-?(?:820|810|800|700)[a
  * When `options.preferLabelPrinter === true` (member card stickers), strictly
  * selects an installed Brother QL / label sticker printer and refuses to fall
  * back to a Star TSP100III receipt printer when none is installed.
+ * When `options.requireLabelPrinter === true`, prints ONLY if a label sticker
+ * printer is installed (otherwise returns `{ printed: false, fallback: true, noLabelPrinter: true, reason: 'no_label_printer' }`).
+ * When `options.avoidThermalReceipt === true` (CR80 plastic cards), skips
+ * Star/thermal receipt and label printers so 86x54mm CR80 cards never hijack
+ * 62mm tape or 80mm receipt paper.
  */
 export async function printHtmlSilentlyViaDesktop(html, options = {}) {
   const bridge = getDesktopLanBridge();
@@ -1032,11 +1049,54 @@ export async function printHtmlSilentlyViaDesktop(html, options = {}) {
   try {
     let deviceName = typeof options?.deviceName === 'string' ? options.deviceName.trim() : '';
     const preferLabelPrinter = options?.preferLabelPrinter === true;
+    const requireLabelPrinter = options?.requireLabelPrinter === true;
+    const avoidThermalReceipt = options?.avoidThermalReceipt === true;
+
+    if (requireLabelPrinter) {
+      if (!deviceName) {
+        deviceName = getSavedLabelPrinter();
+      }
+      if (!deviceName) {
+        if (typeof bridge.listSystemPrinters !== 'function') {
+          return { printed: false, fallback: true, noLabelPrinter: true, reason: 'no_label_printer' };
+        }
+        const listed = await listDesktopSystemPrinters();
+        if (!listed.ok) {
+          return { printed: false, fallback: true, noLabelPrinter: true, reason: 'no_label_printer' };
+        }
+        const labelOs = listed.printers.find((p) => {
+          const label = `${p?.name || ''} ${p?.displayName || ''}`;
+          return LABEL_STICKER_PRINTER_RE.test(label);
+        });
+        if (!labelOs?.name) {
+          return { printed: false, fallback: true, noLabelPrinter: true, reason: 'no_label_printer' };
+        }
+        deviceName = labelOs.name;
+      }
+      const hasRichLabelOpts = Boolean(options?.pageSizeMicrons || (Number(options?.copies) > 1));
+      const res = hasRichLabelOpts
+        ? await bridge.printSilent(html, deviceName, {
+            ...(options?.pageSizeMicrons ? { pageSizeMicrons: options.pageSizeMicrons } : {}),
+            ...(Number(options?.copies) > 1 ? { copies: Math.min(5, Math.round(Number(options.copies))) } : {}),
+          })
+        : await bridge.printSilent(html, deviceName);
+      if (res?.ok && res?.printed) {
+        return { printed: true, fallback: false, deviceName: res.deviceName || deviceName };
+      }
+      return { printed: false, fallback: true, error: res?.error };
+    }
+
     if (!deviceName && preferLabelPrinter) {
       deviceName = getSavedLabelPrinter();
     }
     if (!deviceName && !preferLabelPrinter) {
-      deviceName = getSavedSystemPrinter();
+      const savedOs = getSavedSystemPrinter();
+      const savedIsThermalOrLabel = Boolean(
+        savedOs && (LABEL_STICKER_PRINTER_RE.test(savedOs) || THERMAL_RECEIPT_PRINTER_RE.test(savedOs))
+      );
+      if (savedOs && !(avoidThermalReceipt && savedIsThermalOrLabel)) {
+        deviceName = savedOs;
+      }
     }
     if (!deviceName && typeof bridge.listSystemPrinters === 'function') {
       const listed = await listDesktopSystemPrinters();
@@ -1060,10 +1120,25 @@ export async function printHtmlSilentlyViaDesktop(html, options = {}) {
         if (!deviceName) {
           const savedOs = getSavedSystemPrinter();
           if (savedOs) {
-            deviceName = savedOs;
+            const savedMeta = listed.printers.find((p) => p?.name === savedOs);
+            const isSavedThermalOrLabel =
+              LABEL_STICKER_PRINTER_RE.test(savedOs) ||
+              THERMAL_RECEIPT_PRINTER_RE.test(savedOs) ||
+              Boolean(savedMeta?.isStarTsp100 || savedMeta?.isThermalReceiptPrinter);
+            if (!avoidThermalReceipt || !isSavedThermalOrLabel) {
+              deviceName = savedOs;
+            }
           }
         }
         if (!deviceName) {
+          if (avoidThermalReceipt) {
+            return {
+              printed: false,
+              fallback: true,
+              skippedThermalReceipt: true,
+              error: 'Skipped Thermal Receipt Printer For CR80 Card.',
+            };
+          }
           const thermalOs =
             listed.printers.find((p) => p?.isStarTsp100) ||
             listed.printers.find((p) => p?.isThermalReceiptPrinter === true);
@@ -1734,12 +1809,6 @@ export function buildEscPosReceipt(receipt = {}, logoRows = []) {
     pushLine(bytes, r.signatureCaption.toUpperCase());
   }
 
-  if (r.copyLabel) {
-    bytes.push(ESC, 0x61, 0x01);
-    bytes.push(ESC, 0x45, 0x01);
-    pushLine(bytes, r.copyLabel.toUpperCase());
-    bytes.push(ESC, 0x45, 0x00);
-  }
 
   // Optional centered footer
   if (r.footer.length > 0) {
@@ -1754,6 +1823,13 @@ export function buildEscPosReceipt(receipt = {}, logoRows = []) {
     bytes.push(ESC, 0x61, 0x01);
     bytes.push(ESC, 0x45, 0x01);
     pushLine(bytes, r.reprintBanner);
+    bytes.push(ESC, 0x45, 0x00);
+  }
+
+  if (r.copyLabel) {
+    bytes.push(ESC, 0x61, 0x01);
+    bytes.push(ESC, 0x45, 0x01);
+    pushLine(bytes, r.copyLabel.toUpperCase());
     bytes.push(ESC, 0x45, 0x00);
   }
 
@@ -2164,10 +2240,6 @@ function rasterizeReceiptWithCanvas(r) {
     pushWrapped(r.signatureCaption.toUpperCase(), `600 ${sz(15)}px ${bodyFamily}`, dim(20), 'center');
   }
 
-  if (r.copyLabel) {
-    y += 6;
-    pushWrapped(r.copyLabel.toUpperCase(), `800 ${sz(20)}px ${bodyFamily}`, dim(26), 'center');
-  }
 
   if (r.footer.length > 0) {
     y += 4;
@@ -2181,6 +2253,11 @@ function rasterizeReceiptWithCanvas(r) {
   if (r.isReprint) {
     y += 6;
     pushWrapped(r.reprintBanner, `900 ${sz(22)}px ${FONT_SANS}`, dim(28), 'center');
+  }
+
+  if (r.copyLabel) {
+    y += 6;
+    pushWrapped(r.copyLabel.toUpperCase(), `800 ${sz(20)}px ${bodyFamily}`, dim(26), 'center');
   }
 
   y += 40;
@@ -2427,9 +2504,6 @@ function rasterizeReceiptPureJs(r) {
     textLines.push({ rule: true });
     textLines.push({ text: r.signatureCaption.toUpperCase(), scale: 1, center: true });
   }
-  if (r.copyLabel) {
-    textLines.push({ text: r.copyLabel.toUpperCase(), scale: 2, center: true });
-  }
   if (r.footer.length > 0) {
     textLines.push({ rule: true });
     for (const fl of r.footer) {
@@ -2438,6 +2512,10 @@ function rasterizeReceiptPureJs(r) {
   }
   if (r.isReprint) {
     textLines.push({ text: r.reprintBanner, scale: 2, center: true });
+  }
+
+  if (r.copyLabel) {
+    textLines.push({ text: r.copyLabel.toUpperCase(), scale: 2, center: true });
   }
 
   const rows = [];
@@ -3286,7 +3364,7 @@ async function writeBytesToConnectedPrinter(bytes, options = {}) {
 
     // Mid-shift DHCP IP auto-heal: if the Star TSP100III got a new router IP
     // mid-shift, run one quick Star discovery and retry this receipt once.
-    if (!options._dhcpRetryAttempted) {
+    if (!options._dhcpRetryAttempted && res?.safeToRetry === true) {
       const scan = await discoverLanPrinters({ fastStarOnly: true }).catch(() => null);
       const relocatedStar = Array.isArray(scan?.printers)
         ? scan.printers.find((p) => p.isStarTsp100 && p.isThermalReceiptPrinter !== false)
@@ -3315,6 +3393,9 @@ async function writeBytesToConnectedPrinter(bytes, options = {}) {
     for (let offset = 0; offset < usbPayload.length; offset += USB_CHUNK_SIZE) {
       const chunk = usbPayload.subarray(offset, Math.min(offset + USB_CHUNK_SIZE, usbPayload.length));
       const res = await device.transferOut(endpointNumber, chunk);
+      if (Number.isInteger(res?.bytesWritten) && res.bytesWritten !== chunk.length) {
+        throw new Error('USB Receipt Transfer Was Incomplete.');
+      }
       if (res && res.status && res.status !== 'ok') {
         throw new Error(`USB Transfer Failed (${res.status}).`);
       }
@@ -3479,6 +3560,7 @@ export async function printEscPosReceipt(receipt, options = {}) {
     return {
       printed: false,
       fallback: true,
+      deliveryUnknown: true,
       error: err?.message || 'Thermal Printer Write Failed.',
     };
   }
@@ -3531,7 +3613,7 @@ export async function printReceiptsDirect(receipts, options = {}) {
     });
     if (!res.printed) {
       if (options?.dedupeKey) clearPrintDedupeKey(options.dedupeKey);
-      return res;
+      return { ...res, count: idx, bytesWritten: totalBytes };
     }
     totalBytes += Number(res.bytesWritten) || 0;
     lastResult = res;

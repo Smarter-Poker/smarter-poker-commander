@@ -21,6 +21,9 @@
  * caller can requeue instead of silently losing the cards.
  */
 
+import { PREPARED_PRINT_COPY } from './printDeliveryReview';
+import { resolveConfiguredReceiptCopies } from './receiptCopyPolicy';
+import { SEAT_SLIP_HASH_KEY, SEAT_SLIP_REFERENCE_PATTERN } from './seatSlipLink';
 import { qrSymbol } from './qrSymbol';
 import QRCode from 'qrcode';
 
@@ -68,6 +71,13 @@ function resolveClientReceiptOrigin() {
   if (/^https?:\/\/[^/\s]+$/i.test(envOrigin)) return envOrigin;
   return DEFAULT_RECEIPT_PUBLIC_ORIGIN;
 }
+
+export function resolveSeatSlipVerificationUrl(reference) {
+  if (typeof reference !== 'string' || !SEAT_SLIP_REFERENCE_PATTERN.test(reference)) return '';
+  return `${resolveClientReceiptOrigin()}/commander/verify-receipt${SEAT_SLIP_HASH_KEY}${reference}`;
+}
+
+const SEAT_SLIP_VERIFY_CAPTION = 'Staff: Scan To Check Current Seat';
 
 /**
  * Pure client-safe verification URL resolver for printed receipts and thermal
@@ -194,9 +204,25 @@ body { font-family: Arial, Helvetica, sans-serif; background: #fff; color: #000;
 .customer-copy { text-align: center; font-size: 13px; font-weight: bold; letter-spacing: 1px; margin-top: 4mm; }
 `.trim();
 
+const NARROW_SEAT_CHANGE_CSS = `
+@page { margin: 0; size: 58mm auto; }
+.card { width: 52mm; padding: 4mm 2.5mm 5mm; }
+.venue-name { font-size: 18px; letter-spacing: 0.5px; overflow-wrap: anywhere; }
+.venue-location, .receipt-type { font-size: 11px; }
+.tourn-name { font-size: 15px; overflow-wrap: anywhere; }
+.field-label { min-width: 13mm; font-size: 12px; }
+.field-val { font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
+.boxes { gap: 5mm; margin: 4mm 0; }
+.box-wrap, .box-num { width: 18mm; }
+.box-title, .moved-from, .footer-line, .customer-copy { font-size: 11px; }
+.box-num { font-size: 24px; padding: 2mm 0; }
+.info-row { font-size: 12px; }
+`.trim();
+
 /** One physical card for one move. */
 function seatChangeCardFragment(r, copyLabel) {
   const receipt = r || {};
+  const verifyUrl = resolveSeatSlipVerificationUrl(receipt.seat_slip_reference);
   const logo = receipt.venueLogoUrl || receipt.venue_logo_url;
   const location = [receipt.venue_city, receipt.venue_state].filter(Boolean).join(', ');
   const buyin = Number(receipt.buyin_amount);
@@ -220,6 +246,7 @@ function seatChangeCardFragment(r, copyLabel) {
   ${chips ? `<div class="divider"></div><div class="info-row"><span>Chip Count:</span><span><b>${chips}</b></span></div>` : ''}
   <div class="divider"></div>
   <div class="footer-line">${escapeHtml(fmtDate(receipt.timestamp))}&nbsp;&nbsp;${escapeHtml(fmtTime(receipt.timestamp))}</div>
+  ${verifyUrl ? `<div class="logo-wrap">${buildQrSvgMarkup(verifyUrl, 32)}<div>${SEAT_SLIP_VERIFY_CAPTION}</div></div>` : ''}
   <div class="customer-copy">${escapeHtml(copyLabel)}</div>
 </div>`;
 }
@@ -245,7 +272,9 @@ export function buildSeatChangeCardsHtml(receipts, options = {}) {
     .map(r => copies.map(label => seatChangeCardFragment(r, label)).join('\n'))
     .join('\n');
 
-  return htmlDoc(options.title || 'Seat Change Cards', SEAT_CHANGE_CSS, body);
+  const paperWidth = options.paperWidth || readStoredPosSettings().paperWidth;
+  const css = paperWidth === '58mm' ? `${SEAT_CHANGE_CSS}\n${NARROW_SEAT_CHANGE_CSS}` : SEAT_CHANGE_CSS;
+  return htmlDoc(options.title || 'Seat Change Cards', css, body);
 }
 
 /* ── Tournament Buy-In Receipt (3 Standard Casino Templates) ──── */
@@ -370,6 +399,7 @@ export function getReceiptLabels(langArg) {
       copies: {
         'CUSTOMER COPY': 'COPIA DEL CLIENTE',
         'HOUSE COPY': 'COPIA DE LA CASA',
+        'CASINO COPY': 'COPIA DEL CASINO',
         'DEALER COPY': 'COPIA DEL CRUPIER',
         'CAGE COPY': 'COPIA DE CAJA',
         'RE-ENTRY COPY': 'COPIA DE REINGRESO',
@@ -406,6 +436,7 @@ export function getReceiptLabels(langArg) {
     copies: {
       'CUSTOMER COPY': 'CUSTOMER COPY',
       'HOUSE COPY': 'HOUSE COPY',
+      'CASINO COPY': 'CASINO COPY',
       'DEALER COPY': 'DEALER COPY',
       'CAGE COPY': 'CAGE COPY',
       'RE-ENTRY COPY': 'RE-ENTRY COPY',
@@ -481,6 +512,7 @@ const COPY_LABEL_MAP = {
   'DEALER COPY': 'DEALER COPY',
   'CASHIER COPY': 'CAGE COPY',
   'HOUSE COPY': 'HOUSE COPY',
+  'CASINO COPY': 'CASINO COPY',
   'RE-ENTRY COPY': 'RE-ENTRY COPY',
 };
 
@@ -769,18 +801,24 @@ export function buildBuyinReceiptHtml(receipt, copyLabel, options = {}) {
  * Several buy-in receipts (or several copies) in one document. Used by the
  * floor print station, which prints a whole queued job in one shot.
  */
+function tournamentCopiesForReceipt(receipt, options) {
+  const copyLabel = receipt?.copyLabel ?? receipt?.copy_label;
+  if (copyLabel) return [copyLabel];
+  if (Array.isArray(options.copies) && options.copies.length) return options.copies;
+  if (options.isReprint || options.disableDualCopy || receipt?.isReprint || receipt?.is_reprint) {
+    return ['CUSTOMER COPY'];
+  }
+  const legacy = readStoredPosSettings().dualCopyTournament
+    ? ['CUSTOMER COPY', 'HOUSE COPY'] : ['CUSTOMER COPY'];
+  return resolveConfiguredReceiptCopies('tournament', legacy);
+}
+
 export function buildBuyinReceiptsHtml(receipts, options = {}) {
   const list = Array.isArray(receipts) ? receipts : [];
   const pos = readStoredPosSettings();
-  const defaultCopies = pos.dualCopyTournament && !options.isReprint && !options.disableDualCopy
-    ? ['CUSTOMER COPY', 'HOUSE COPY']
-    : ['CUSTOMER COPY'];
-  const copies = Array.isArray(options.copies) && options.copies.length > 0
-    ? options.copies
-    : defaultCopies;
   const paperWidth = options.paperWidth || pos.paperWidth || '80mm';
   const body = list
-    .map(r => copies.map(label => buyinReceiptFragment(r, r?.copyLabel || label, options)).join('\n'))
+    .map(r => tournamentCopiesForReceipt(r, options).map(label => buyinReceiptFragment(r, label, options)).join('\n'))
     .join('\n');
   return htmlDoc(options.title || 'Buy-In Receipts', buildBuyinCss(paperWidth), body);
 }
@@ -1361,6 +1399,7 @@ function cashierReceiptFragment(receipt) {
   ${total ? `<div class="d"></div><div class="total">${escapeHtml(total)}</div>` : ''}
   <div class="d"></div>
   ${footerHtml}
+  ${r.copyLabel || r.copy_label ? `<div class="foot"><strong>${escapeHtml(r.copyLabel || r.copy_label)}</strong></div>` : ''}
 </div>`;
 }
 
@@ -1441,12 +1480,20 @@ export function buildJobHtml(job) {
   if (receipts.length === 0) return '';
   const title = job?.title || JOB_TYPE_LABELS[job?.job_type] || 'Receipts';
 
+  if (receipts[0]?.receipt_kind === PREPARED_PRINT_COPY) {
+    return buildThermalPayloadFallbackHtml(receipts, { title });
+  }
+
+  if (receipts.length > 0 && receipts[0]?.receipt_kind === 'seat_transfer') {
+    return buildActionReceiptsHtml(receipts, { title });
+  }
+
   switch (job?.job_type) {
     case 'seat_change':
     case 'table_break':
       return buildSeatChangeCardsHtml(receipts, { title });
     case 'buyin':
-      return buildBuyinReceiptsHtml(receipts, { title });
+      return buildBuyinReceiptsHtml(receipts, { title, disableDualCopy: true });
     case 'payout':
       // A payout job is one of three things: the end-of-event cash drawer
       // reconciliation sheet, the end-of-event results sheet, or a stack of
@@ -1578,6 +1625,7 @@ export function buildBuyinThermalPayload(receipt, copyLabel, options = {}) {
 
 function buildSeatChangeThermalPayload(r, copyLabel) {
   const receipt = r || {};
+  const verifyUrl = resolveSeatSlipVerificationUrl(receipt.seat_slip_reference);
   const location = [receipt.venue_city, receipt.venue_state].filter(Boolean).join(', ');
   const buyin = Number(receipt.buyin_amount);
   const hasFrom = receipt.from_table !== null && receipt.from_table !== undefined && receipt.from_table !== '';
@@ -1600,6 +1648,7 @@ function buildSeatChangeThermalPayload(r, copyLabel) {
       { label: 'Seat', value: receipt.to_seat ?? '--' },
     ],
     lines,
+    ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: SEAT_SLIP_VERIFY_CAPTION } : {}),
     footer: [copyLabel, 'Smarter.Poker'],
   };
 }
@@ -1654,6 +1703,10 @@ export function buildThermalReceiptsForJob(job, options = {}) {
   const fallbackVenue = options.venueName || 'Club Commander Poker Room';
   const firstKind = receipts[0]?.receipt_kind;
 
+  if (firstKind === PREPARED_PRINT_COPY) {
+    return receipts.filter((receipt) => receipt?.receipt_kind === PREPARED_PRINT_COPY);
+  }
+
   if (firstKind === 'cashier_receipt' || receipts.some(isCashierReceipt)) {
     return receipts.filter(isCashierReceipt).map((r) => {
       const footer = Array.isArray(r.footer)
@@ -1666,6 +1719,7 @@ export function buildThermalReceiptsForJob(job, options = {}) {
         title: String(r.title || 'PAYMENT RECEIPT'),
         lines: Array.isArray(r.lines) ? r.lines : [],
         total: r.total !== null && r.total !== undefined ? String(r.total) : '',
+        copyLabel: r.copyLabel || r.copy_label,
         footer,
       };
     });
@@ -1720,6 +1774,15 @@ export function buildThermalReceiptsForJob(job, options = {}) {
   }
 
   if (firstKind === 'member_card') {
+    const requiresHtmlPrint = receipts.some((d) => {
+      const rec = d || {};
+      const fmt = String(rec.card_format || rec.format || '').trim().toLowerCase();
+      const theme = String(rec.card_theme || rec.cardTheme || '').trim().toLowerCase();
+      return fmt === 'cr80' || theme === 'dark';
+    });
+    if (requiresHtmlPrint) {
+      return [];
+    }
     return receipts
       .map((d) => {
         const rec = d || {};
@@ -1732,23 +1795,17 @@ export function buildThermalReceiptsForJob(job, options = {}) {
           rec.name ||
           `${rec.first_name || ''} ${rec.last_name || ''}`.trim() ||
           'Member';
-        const tier = String(rec.membership_tier || 'Member').replace(/_/g, ' ').toUpperCase();
-        const since = rec.created_at && !Number.isNaN(new Date(rec.created_at).getTime())
-          ? new Date(rec.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
-          : '--';
+        const tierRaw = String(rec.membership_tier || '').trim();
+        const tierLabel = tierRaw ? tierRaw.replace(/_/g, ' ').toUpperCase() : 'MEMBER';
         return {
           venueName: venue,
-          subtitle: `${tier} MEMBER`,
-          title: 'MEMBER CLUB CARD',
+          subtitle: tierLabel,
+          title: '',
           centeredName: name,
           qrCode: qr,
           qrCaption: rec.member_number || qr,
           lines: [],
-          footer: [
-            `Valid At ${venue} Only`,
-            'Scan At Desk - Cashier - Tables - Tournaments',
-            `Member Since ${since} | CLUB COMMANDER`,
-          ],
+          footer: [],
         };
       })
       .filter(Boolean);
@@ -1822,6 +1879,28 @@ export function buildThermalReceiptsForJob(job, options = {}) {
     return out;
   }
 
+  if (receipts.length > 0 && receipts[0]?.receipt_kind === 'seat_transfer') {
+    const out = [];
+    for (const r of receipts) {
+      out.push({
+        venueName: r.venue_name || fallbackVenue,
+        title: 'SEAT TRANSFER TICKET',
+        highlightBoxes: [
+          { label: 'Destination', value: `T${r.to_table || '?'}${r.to_seat ? ` S${r.to_seat}` : ''}` },
+        ],
+        lines: [
+          { label: 'Player', value: String(r.player_name || 'Player').toUpperCase() },
+          ...(r.from_table ? [{ label: 'From Table', value: `Table ${r.from_table}` }] : []),
+          ...(r.game_label ? [{ label: 'Game', value: r.game_label }] : []),
+          'Present At Destination Table Tablet To Complete Move',
+        ],
+        ...(r.qr_payload ? { qrCode: String(r.qr_payload), qrCaption: String(r.qr_payload).slice(0, 42) } : {}),
+        footer: [`${fmtDate(r.timestamp)} ${fmtTime(r.timestamp)}`.trim()],
+      });
+    }
+    return out;
+  }
+
   switch (job?.job_type) {
     case 'seat_change':
     case 'table_break': {
@@ -1836,30 +1915,13 @@ export function buildThermalReceiptsForJob(job, options = {}) {
       }
       return out;
     }
-    case 'buyin': {
-      const pos = readStoredPosSettings();
-      const defaultCopies = pos.dualCopyTournament && !options.isReprint && !options.disableDualCopy
-        ? ['CUSTOMER COPY', 'HOUSE COPY']
-        : ['CUSTOMER COPY'];
-      const copies = Array.isArray(options.copies) && options.copies.length > 0
-        ? options.copies
-        : defaultCopies;
-      const out = [];
-      for (const r of receipts) {
-        const itemOpts = {
+    case 'buyin':
+      return receipts.flatMap((receipt) => tournamentCopiesForReceipt(receipt, options).map((label) =>
+        buildBuyinThermalPayload({ venue_name: fallbackVenue, ...receipt }, label, {
           ...options,
-          isReprint: Boolean(options.isReprint || r?.isReprint || r?.is_reprint),
-        };
-        if (r?.copyLabel) {
-          out.push(buildBuyinThermalPayload({ venue_name: fallbackVenue, ...r }, r.copyLabel, itemOpts));
-        } else {
-          for (const label of copies) {
-            out.push(buildBuyinThermalPayload({ venue_name: fallbackVenue, ...r }, label, itemOpts));
-          }
-        }
-      }
-      return out;
-    }
+          isReprint: Boolean(options.isReprint || receipt?.isReprint || receipt?.is_reprint),
+        })
+      ));
     case 'payout': {
       if (receipts.some(isReconciliationReceipt)) {
         return receipts.filter(isReconciliationReceipt).map((r) => ({
@@ -1976,7 +2038,8 @@ function printHtmlViaIframe(html, opts = {}) {
           fired = true;
           triggerPrint();
         };
-        const safetyTimer = setTimeout(once, Math.max(delay, 900));
+        const hasPendingImg = imgs.some((img) => img.complete === false);
+        const safetyTimer = setTimeout(once, Math.max(delay, hasPendingImg ? 2500 : 900));
         Promise.allSettled(imgs.map((img) => img.decode())).then(() => {
           clearTimeout(safetyTimer);
           once();
@@ -2162,6 +2225,7 @@ body { font-family: Arial, Helvetica, sans-serif; background: #fff; color: #000;
     const qrSvg = p.qrCode ? buildQrSvgMarkup(p.qrCode, isNarrow ? 24 : 28) : '';
 
     return `<div class="slip" data-fallback-receipt="1">
+  ${receiptLogoHtml(p.venueLogoUrl || p.venue_logo_url)}
   ${isReprint ? `<div class="reprint-banner">${escapeHtml(reprintText)}</div>` : ''}
   <div class="c venue">${escapeHtml(p.venueName || 'SMARTER.POKER')}</div>
   ${p.subtitle ? `<div class="c sub">${escapeHtml(p.subtitle)}</div>` : ''}
@@ -2233,6 +2297,7 @@ export async function autoPrintReceipt({
   delayMs,
   forceDirect = false,
   preferLabelPrinter = false,
+  avoidThermalReceipt = false,
   pageSizeMicrons = null,
   copies = 1,
   role = '',
@@ -2241,6 +2306,7 @@ export async function autoPrintReceipt({
   isReprint = false,
   openDrawer = null,
   disableDualCopy = false,
+  deferCopyReview = false,
   playerName = '',
   amount = '',
 } = {}) {
@@ -2256,6 +2322,18 @@ export async function autoPrintReceipt({
     return escposMod;
   };
 
+  let hydratedHtmlCache = null;
+  const getHydratedHtml = async () => {
+    if (hydratedHtmlCache === null) {
+      let srcHtml = effectiveHtml;
+      if (isReprint && srcHtml) {
+        srcHtml = ensureReprintBannerInHtml(srcHtml, firstThermal?.reprintBanner || '*** REPRINT ***');
+      }
+      hydratedHtmlCache = srcHtml ? await hydrateHtmlReceiptQrSlots(srcHtml) : '';
+    }
+    return hydratedHtmlCache;
+  };
+
   const safeOptionalCall = (mod, fnName, ...args) => {
     try {
       if (mod && Object.prototype.hasOwnProperty.call(mod, fnName) && typeof mod[fnName] === 'function') {
@@ -2269,6 +2347,12 @@ export async function autoPrintReceipt({
   if (dedupeKey && typeof window !== 'undefined') {
     try {
       const mod = await loadEscpos();
+      const inReview = safeOptionalCall(mod, 'getFailedPrintQueue')?.some(
+        (item) => item.id?.startsWith(`review:${dedupeKey}:`)
+      );
+      if (!isReprint && inReview) {
+        return { printed: false, method: 'review', error: 'Check The Printer Before Retrying Any Missing Copy.' };
+      }
       if (safeOptionalCall(mod, 'shouldSuppressDuplicatePrint', dedupeKey, { isReprint })) {
         return { printed: true, method: 'deduplicated', deduplicated: true };
       }
@@ -2319,7 +2403,7 @@ export async function autoPrintReceipt({
   const effectiveOpenDrawer = openDrawer === true || (
     openDrawer !== false &&
     !isReprint &&
-    posSettings.cashDrawerKickCashier === true &&
+    !isReprint && posSettings.cashDrawerKickCashier === true &&
     (role === 'cage' || receiptKind === 'cashier')
   );
 
@@ -2334,6 +2418,45 @@ export async function autoPrintReceipt({
     receiptPayload: firstThermal,
   };
 
+  // For 62x48mm stickers with an installed Brother QL / label printer via Club Commander Desktop,
+  // route directly to the label printer BEFORE Star TSP100III thermal receipt fallback.
+  if (preferLabelPrinter && !forceDirect && effectiveHtml && typeof window !== 'undefined') {
+    try {
+      const mod = await loadEscpos();
+      if (mod.isSilentAutoPrintEnabled()) {
+        if (!mod.isDesktopSilentPrintAvailable()) {
+          await safeOptionalCall(mod, 'probeLocalPrintBridge');
+        }
+        if (mod.isDesktopSilentPrintAvailable()) {
+          const labelHtml = await getHydratedHtml();
+          if (labelHtml) {
+            const labelRes = await mod.printHtmlSilentlyViaDesktop(labelHtml, {
+              preferLabelPrinter: true,
+              requireLabelPrinter: true,
+              ...(pageSizeMicrons ? { pageSizeMicrons } : {}),
+              ...(Number(copies) > 1 ? { copies } : {}),
+            });
+            if (labelRes?.printed) {
+              safeOptionalCall(mod, 'recordPrintAudit', {
+                ...auditMeta,
+                printerName: labelRes.deviceName || 'Label Sticker Printer',
+                transport: 'desktop-silent',
+                ok: true,
+              });
+              return {
+                printed: true,
+                method: 'desktop-silent',
+                deviceName: labelRes.deviceName || '',
+              };
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[receiptTemplates] desktop label printer check fallback:', err?.message || err);
+    }
+  }
+
   // Never let a Star TSP100III / ESC-POS receipt printer hijack a Brother QL /
   // label-sticker print job (`preferLabelPrinter === true`).
   if (!preferLabelPrinter && thermalList.length > 0 && typeof navigator !== 'undefined') {
@@ -2345,14 +2468,33 @@ export async function autoPrintReceipt({
           isReprint,
           openDrawer: effectiveOpenDrawer,
         });
+        if (!direct?.printed && (direct?.deliveryUnknown || direct?.count > 0)) {
+          const sent = direct.count || 0;
+          const error = 'Check The Printer Before Retrying Any Missing Copy.';
+          if (!deferCopyReview) thermalList.slice(sent).forEach((item, index) => {
+            const deliveryUnknown = Boolean(direct.deliveryUnknown && index === 0);
+            safeOptionalCall(mod, 'enqueueFailedPrint', {
+              id: dedupeKey ? `review:${dedupeKey}:${sent + index}` : undefined,
+              title: item.copyLabel ? `${title} (${item.copyLabel})` : title,
+              playerName,
+              role,
+              receiptPayload: item,
+              deliveryUnknown,
+              error: deliveryUnknown ? 'Delivery Unknown. Check For This Copy Before Reprinting.' : 'This Copy Was Not Sent.',
+            });
+          });
+          return { printed: false, method: 'review', sent, error, uncertain: Boolean(direct.deliveryUnknown), copies: thermalList };
+        }
         if (direct?.printed) {
-          safeOptionalCall(mod, 'recordPrintAudit', {
+          thermalList.forEach((item) => safeOptionalCall(mod, 'recordPrintAudit', {
             ...auditMeta,
+            title: item.copyLabel ? `${title} (${item.copyLabel})` : title,
+            receiptPayload: item,
             printerName: direct.printer?.name || 'Star TSP100III',
             host: direct.printer?.host || '',
             transport: direct.transport || 'lan',
             ok: true,
-          });
+          }));
           return {
             printed: true,
             method: 'direct',
@@ -2369,10 +2511,7 @@ export async function autoPrintReceipt({
     }
   }
 
-  if (isReprint && effectiveHtml) {
-    effectiveHtml = ensureReprintBannerInHtml(effectiveHtml, firstThermal?.reprintBanner || '*** REPRINT ***');
-  }
-  const hydratedHtml = effectiveHtml ? await hydrateHtmlReceiptQrSlots(effectiveHtml) : '';
+  const hydratedHtml = await getHydratedHtml();
 
   if (hydratedHtml && typeof window !== 'undefined') {
     try {
@@ -2388,6 +2527,7 @@ export async function autoPrintReceipt({
         if (mod.isDesktopSilentPrintAvailable()) {
           const desktopRes = await mod.printHtmlSilentlyViaDesktop(hydratedHtml, {
             preferLabelPrinter,
+            avoidThermalReceipt,
             ...(pageSizeMicrons ? { pageSizeMicrons } : {}),
             ...(Number(copies) > 1 ? { copies } : {}),
           });
@@ -2677,6 +2817,7 @@ export function formatTableMoveSlip({
   to_seat,
   movedAt,
   moved_at,
+  seat_slip_reference,
 } = {}) {
   const venue = String(venueName ?? venue_name ?? 'Poker Room').trim() || 'Poker Room';
   const tournament = String(tournamentName ?? tournament_name ?? 'Tournament').trim() || 'Tournament';
@@ -2691,6 +2832,7 @@ export function formatTableMoveSlip({
   const toS = rawToS !== null && rawToS !== undefined && rawToS !== '' ? String(rawToS) : '--';
   const routeLine = `Table ${fromT} Seat ${fromS} -> Table ${toT} Seat ${toS}`;
   const stampTs = movedAt ?? moved_at ?? new Date().toISOString();
+  const verifyUrl = resolveSeatSlipVerificationUrl(seat_slip_reference);
   const stampText = `${fmtDate(stampTs)} ${fmtTime(stampTs)}`.trim();
 
   const htmlBody = `<div class="slip" data-slip-kind="table_move">
@@ -2709,6 +2851,7 @@ export function formatTableMoveSlip({
   <div class="info-row"><span>Moved From:</span><span class="info-val">Table ${escapeHtml(fromT)} Seat ${escapeHtml(fromS)}</span></div>
   <div class="info-row"><span>Moved To:</span><span class="info-val">Table ${escapeHtml(toT)} Seat ${escapeHtml(toS)}</span></div>
   ${stampText ? `<div class="info-row"><span>Issued:</span><span class="info-val">${escapeHtml(stampText)}</span></div>` : ''}
+  ${verifyUrl ? `<div class="qr-wrap">${buildQrSvgMarkup(verifyUrl, 32)}<div>${SEAT_SLIP_VERIFY_CAPTION}</div></div>` : ''}
   <div class="verify-note">Present To Destination Dealer For Verification</div>
   <div class="foot">Smarter.Poker Club Commander</div>
 </div>`;
@@ -2732,6 +2875,7 @@ export function formatTableMoveSlip({
       { label: 'Seat', value: toS },
     ],
     centeredName: player,
+    ...(verifyUrl ? { qrCode: verifyUrl, qrCaption: SEAT_SLIP_VERIFY_CAPTION } : {}),
     lines,
     footer: ['Present To Destination Dealer For Verification', 'Smarter.Poker Club Commander'],
   };

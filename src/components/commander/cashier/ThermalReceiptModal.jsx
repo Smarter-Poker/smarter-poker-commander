@@ -4,26 +4,41 @@
  * Fetches authoritative receipt details from GET /api/commander/cashier/receipt
  * when a persisted transaction ID is present, falling back cleanly to local tx data.
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Printer, Receipt, Loader2 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, readJson } from '../../../lib/commander/apiShape';
 import { cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
+import { cashierReceiptReference, cashierTenderFields } from '../../../lib/commander/cashierReceiptDetails';
+import { FINANCIAL_RECEIPT_COPIES } from '../../../lib/commander/receiptCopyPolicy';
 import {
   getTxDisplayMeta,
   resolveTxType,
+  resolveCashierReceiptCopies,
   formatCurrency,
   autoPrintThermalReceipt,
   displayTxNotes,
 } from './cashierUtils';
 
+function initialCopies() {
+  return resolveCashierReceiptCopies({ isReprint: true });
+}
+
 export default function ThermalReceiptModal({ transaction, onClose, onPrintBlocked, venueLogoUrl }) {
   const [serverReceipt, setServerReceipt] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(Boolean(transaction?.id));
+  const [selectedCopies, setSelectedCopies] = useState(initialCopies);
+  const [printing, setPrinting] = useState(false);
+  const printPending = useRef(false);
+
+  useEffect(() => {
+    setSelectedCopies(initialCopies());
+  }, [transaction?.id]);
 
   useEffect(() => {
     if (!transaction?.id) {
       setServerReceipt(null);
+      setLoading(false);
       return;
     }
     let cancelled = false;
@@ -57,26 +72,36 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
 
   if (!transaction) return null;
 
-  const merged = serverReceipt || transaction;
+  const merged = serverReceipt && serverReceipt.id === transaction.id ? serverReceipt : transaction;
   const type = resolveTxType(merged);
   const meta = getTxDisplayMeta(merged);
   const venueName = merged.venue_name || 'SMARTER.POKER';
   const amount = parseFloat(merged.amount) || 0;
   const paymentLabel = cashTxPaymentMethodLabel(merged.payment_method || 'cash');
   const timestamp = new Date(merged.created_at || merged.timestamp || Date.now()).toLocaleString();
-  const receiptRef = merged.id ? String(merged.id).slice(0, 8).toUpperCase() : null;
+  const receiptRef = cashierReceiptReference(merged);
 
   const handlePrint = async () => {
-    const ok = await autoPrintThermalReceipt(merged, { venueName, venueLogoUrl, isReprint: true });
-    if (!ok && onPrintBlocked) {
-      onPrintBlocked();
+    if (loading || printPending.current || !selectedCopies.length) return;
+    printPending.current = true;
+    setPrinting(true);
+    try {
+      const ok = await autoPrintThermalReceipt(merged, {
+        venueName, venueLogoUrl, isReprint: true, copies: selectedCopies,
+      });
+      if (!ok) onPrintBlocked?.();
+    } catch {
+      onPrintBlocked?.();
+    } finally {
+      printPending.current = false;
+      setPrinting(false);
     }
   };
 
   return (
     <div className="fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4" onClick={onClose}>
       <div
-        className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-sm overflow-hidden"
+        className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-sm max-h-[90vh] overflow-y-auto"
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
@@ -148,9 +173,15 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
                 {receiptRef && (
                   <div className="flex justify-between gap-2">
                     <span>Receipt #:</span>
-                    <span className="font-bold">{receiptRef}</span>
+                    <span className="max-w-[72%] break-all text-right font-bold">{receiptRef}</span>
                   </div>
                 )}
+                {cashierTenderFields(merged).map(({ label, amount: tenderAmount }) => (
+                  <div className="flex justify-between gap-2" key={label}>
+                    <span>{label}</span>
+                    <span className="font-bold">{formatCurrency(tenderAmount)}</span>
+                  </div>
+                ))}
                 {merged.voided_at && (
                   <div className="flex justify-between gap-2 text-[#EF4444]">
                     <span>Void Reason:</span>
@@ -167,14 +198,35 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
             </div>
           )}
 
+          <fieldset disabled={loading || printing} className="mt-4 space-y-2 text-[#F2F7FF]">
+            <legend className="mb-2 text-sm font-semibold">Receipt Copies</legend>
+            {FINANCIAL_RECEIPT_COPIES.map((copy) => (
+              <label className="flex items-center gap-2 text-sm" key={copy}>
+                <input
+                  type="checkbox"
+                  checked={selectedCopies.includes(copy)}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setSelectedCopies((current) => FINANCIAL_RECEIPT_COPIES.filter(
+                      (candidate) => candidate === copy ? checked : current.includes(candidate)
+                    ));
+                  }}
+                />
+                {copy}
+              </label>
+            ))}
+          </fieldset>
+
           {/* Actions */}
           <div className="mt-4 flex gap-2">
             <button
               type="button"
               onClick={handlePrint}
-              className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-80"
+              disabled={loading || printing || !selectedCopies.length}
+              className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-80 disabled:opacity-50"
             >
-              <Printer className="w-4 h-4" aria-hidden="true" /> Print Receipt
+              <Printer className="w-4 h-4" aria-hidden="true" />
+              {printing ? 'Sending To Printer' : 'Reprint Receipt'}
             </button>
             <button
               type="button"

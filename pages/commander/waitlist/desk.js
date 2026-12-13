@@ -16,7 +16,7 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import {
   Loader2, Users, ArrowRight, ArrowRightLeft,
-  MessageSquare, Phone, Plus, CheckCircle,
+  MessageSquare, Phone, Plus, X, CheckCircle,
   Search, Clock, AlertTriangle, RefreshCw,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
@@ -31,6 +31,7 @@ import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
 import { cashWaitlistProjection } from '../../../src/lib/commander/cashWaitlist';
+import { cleanDisplayNotes } from '../../../src/lib/commander/waitlistDisplayNotes';
 import { parseGameLabel, deskGameAvailability, gameLabelFromParts, choiceKey, waitlistGameKey } from '../../../src/lib/commander/waitlistGameChoices';
 import { usePublicWaitlistDetails } from '../../../src/hooks/usePublicWaitlistAccess';
 import { apiData, readJson } from '../../../src/lib/commander/apiShape';
@@ -63,6 +64,23 @@ const triggerAnnounceSeatReady = (payload, opts) => (
     .then((m) => Boolean(m.announceSeatReady?.(payload, opts)))
     .catch(() => false)
 );
+const triggerTvSeatCallBroadcast = (vid, payload) => {
+  if (!vid) return;
+  Promise.all([
+    import('../../../src/lib/commander/tvRealtime'),
+    import('../../../src/lib/commander/displayPrivacy'),
+  ])
+    .then(([rt, priv]) => {
+      const maskedName = priv.displayPlayerName
+        ? priv.displayPlayerName(payload?.player_name || '', false)
+        : '';
+      rt.broadcastTvSignal?.(vid, 'seat_call', {
+        ...payload,
+        player_name: maskedName,
+      });
+    })
+    .catch(() => {});
+};
 
 
 // Default customization (shared with displays/waitlist.js, #SmarterDesign Standard swatches).
@@ -131,18 +149,6 @@ function getSourceBadgeMeta(source) {
     default:
       return { label: 'Walk-In', bg: 'rgba(68,94,119,0.25)', border: '#445E77', color: '#BDD0E2' };
   }
-}
-
-function cleanDisplayNotes(notes) {
-  if (!notes || typeof notes !== 'string') return '';
-  // Machine tags ([SOURCE:..], [TC:..], arrival-hold and self-action markers)
-  // drive badges; the operator sees only the human part of the note.
-  return notes
-    .replace(/\[(SOURCE|TC):[^\]]+\]/gi, '')
-    .replace(/\[Table Break\]\s*/gi, 'Table Break: ')
-    .replace(/\[(Arrival Hold Expired|Player Self-Pass|On My Way[^\]]*)\]/gi, '')
-    .replace(/\s+/g, ' ')
-    .trim();
 }
 
 function formatCountdownMMSS(remainingMs) {
@@ -537,10 +543,18 @@ export default function WaitlistDesk() {
 
   // Keyboard shortcuts: '/' Focus Search, 'Escape' Close Modals (reverting live settings preview)
   useEffect(() => {
+    let pendingShortcutTimer = null;
+    const cancelPendingShortcut = () => {
+      if (pendingShortcutTimer !== null) {
+        clearTimeout(pendingShortcutTimer);
+        pendingShortcutTimer = null;
+      }
+    };
     const onKeyDown = (e) => {
       const tag = (e.target?.tagName || '').toLowerCase();
       if (priorityMove) return;
       if (e.key === 'Escape') {
+        cancelPendingShortcut();
         if (addPlayerBusyRef.current || addGameRef.current) return;
         setSeatModal(null);
         setShowAddWalkIn(false);
@@ -561,6 +575,10 @@ export default function WaitlistDesk() {
       }
       if (accessDenied || modalOpen || e.target?.closest?.('[role="dialog"], [aria-modal="true"]')) return;
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
+      if (pendingShortcutTimer !== null) {
+        cancelPendingShortcut();
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey || (typeof window !== 'undefined' && Date.now() <= Number(window.__commanderWedgeBurstUntil || 0))) return;
       if (e.key === '/') {
         e.preventDefault();
@@ -569,21 +587,32 @@ export default function WaitlistDesk() {
         return;
       } else if (String(e.key || '').toLowerCase() === 'n') {
         e.preventDefault();
-        setAddDefaultSource('walk_in');
-        setAddGameType('');
-        setShowAddWalkIn(true);
+        pendingShortcutTimer = setTimeout(() => {
+          pendingShortcutTimer = null;
+          if (typeof window !== 'undefined' && Date.now() <= Number(window.__commanderWedgeBurstUntil || 0)) return;
+          setAddDefaultSource('walk_in');
+          setAddGameType('');
+          setShowAddWalkIn(true);
+        }, 90);
       } else if (String(e.key || '').toLowerCase() === 'c') {
         const queue = window.matchMedia('(max-width: 700px)').matches
           ? waitlistsRef.current.mobile : waitlistsRef.current.desktop;
         const nextWaiting = queue?.find((w) => w.status === 'waiting');
         if (nextWaiting && handleCallRef.current) {
           e.preventDefault();
-          handleCallRef.current(nextWaiting);
+          pendingShortcutTimer = setTimeout(() => {
+            pendingShortcutTimer = null;
+            if (typeof window !== 'undefined' && Date.now() <= Number(window.__commanderWedgeBurstUntil || 0)) return;
+            handleCallRef.current?.(nextWaiting);
+          }, 90);
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      cancelPendingShortcut();
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [modalOpen, accessDenied, priorityMove]);
 
   // ── ACTION HANDLERS (All parse JSON BEFORE checking !res.ok) ─────
@@ -621,6 +650,11 @@ export default function WaitlistDesk() {
         },
         { playChime: false }
       );
+      triggerTvSeatCallBroadcast(venueId, {
+        player_name: entry.player_name,
+        table_number: callPayload.entry?.called_table_number ?? entry.called_table_number ?? null,
+        game_label: `${String(entry.game_type || '').toUpperCase()} ${entry.stakes || ''}`.trim(),
+      });
       busEmit.waitlistPlayerCalled(entry.player_name, entry.game_type);
       await fetchData();
       broadcastChange('waitlist');
@@ -1225,7 +1259,7 @@ export default function WaitlistDesk() {
       const nameMatch = String(w.player_name || '').toLowerCase().includes(searchLower);
       const phone = String(w.player_phone || '');
       const phoneMatch = phone.includes(searchLower) || (searchDigits && phone.replace(/\D/g, '').includes(searchDigits));
-      const noteMatch = String(w.notes || '').toLowerCase().includes(searchLower);
+      const noteMatch = cleanDisplayNotes(w.notes).toLowerCase().includes(searchLower);
       if (!nameMatch && !phoneMatch && !noteMatch) return false;
     }
     return true;
@@ -1534,17 +1568,17 @@ export default function WaitlistDesk() {
                 <section key={gameLabel} aria-label={cardTitle} className="wl-game" data-selected={Boolean(searchLower) || gameLabel === mobileGame}>
                   <div className="wl-card" style={{ borderColor: c.borderColor }}>
                     <div className="wl-card-heading" style={{ background: headerGradient, borderBottom: headerBorderBottom }}>
+                      <button type="button" className="wl-game-control wl-game-close" aria-label={`Close ${cardTitle}`} onClick={() => handleRemoveGame(gameLabel)}><X size={18} strokeWidth={2.4} /></button>
                       <div className="wl-game-identity">
-                      <button type="button" className="wl-game-close" aria-label={`Close ${cardTitle}`} onClick={() => handleRemoveGame(gameLabel)}>×</button>
-                      <button type="button" className="wl-game-title" aria-label={`Edit ${cardTitle}`}
-                        onClick={() => {
-                          const parsed = parseGameLabel(gameLabel);
-                          setEditGame({ oldLabel: gameLabel, gameType: parsed.gameType, stakes: parsed.stakes });
-                        }}>{cardTitle}</button>
+                        <button type="button" className="wl-game-title" aria-label={`Edit ${cardTitle}`}
+                          onClick={() => {
+                            const parsed = parseGameLabel(gameLabel);
+                            setEditGame({ oldLabel: gameLabel, gameType: parsed.gameType, stakes: parsed.stakes });
+                          }}>{cardTitle}</button>
+                        <span className="wl-count"><span>{waiting.length} Waiting</span>{waitMinutes !== null && <span>{waitMinutes} Min Avg</span>}</span>
                       </div>
-                      <span className="wl-count"><span>{waiting.length} Waiting</span>{waitMinutes !== null && <span>{waitMinutes} Min Avg</span>}</span>
-                      <button type="button" className="wl-game-add" aria-label={`Add Player To ${cardTitle}`} onClick={() => openAddPlayer(gameLabel)}>
-                        <Plus size={17} />
+                      <button type="button" className="wl-game-control wl-game-add" aria-label={`Add Player To ${cardTitle}`} onClick={() => openAddPlayer(gameLabel)}>
+                        <Plus size={18} strokeWidth={2.4} />
                       </button>
                     </div>
 
@@ -2005,7 +2039,7 @@ export default function WaitlistDesk() {
         .wl-toolbar,.wl-tools,.wl-game-selector,.wl-row-actions,.wl-card-heading { display:flex; align-items:center; gap:8px; }
         .wl-toolbar,.wl-tools { padding:10px 16px; background:var(--sd-surface, #091827); flex-wrap:wrap; }
         .wl-tools { border-top:1px solid var(--sd-border, #324a61); }
-        .wl-toolbar button,.wl-tools button,.wl-toolbar select,.wl-game-selector select,.wl-row-actions button,.wl-game-add,.wl-close {
+        .wl-toolbar button,.wl-tools button,.wl-toolbar select,.wl-game-selector select,.wl-row-actions button,.wl-game-control,.wl-close {
           display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:40px; padding:7px 12px;
           color:var(--sd-text, #eaf6ff); background:var(--sd-surface-elevated, #11283e); border:1px solid var(--sd-line, #49657c); border-radius:6px; font:inherit; font-size:14px; font-weight:650; cursor:pointer;
         }
@@ -2017,12 +2051,11 @@ export default function WaitlistDesk() {
         .wl-games { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:start; gap:12px; padding:12px 16px; }
         .wl-card { border:1px solid; border-radius:8px; overflow:hidden; }
         .wl-game { min-width:0; display:grid; gap:6px; }
-        .wl-card-heading { padding:8px 10px; display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); font-size:clamp(18px,2vw,24px); }
-        .wl-game-identity { display:flex; align-items:center; gap:5px; min-width:0; }
-        .wl-game-close { flex:none; min-width:32px; min-height:36px; padding:0; color:#fff; font-size:23px; line-height:1; cursor:pointer; }
-        .wl-game-title { justify-self:start; min-width:0; overflow-wrap:anywhere; padding:0; border:0; background:transparent; color:white; font:inherit; font-size:1em; font-weight:800; cursor:pointer; }
+        .wl-card-heading { padding:8px 10px; display:grid; grid-template-columns:32px minmax(0,1fr) 32px; font-size:clamp(18px,2vw,24px); }
+        .wl-game-identity { display:flex; align-items:center; justify-content:center; gap:clamp(10px,2vw,28px); min-width:0; }
+        .wl-game-identity .wl-count { flex:none; }
+        .wl-game-title { min-width:0; overflow-wrap:anywhere; padding:0; border:0; background:transparent; color:white; font:inherit; font-size:1em; font-weight:800; cursor:pointer; }
         .wl-count { display:grid; text-align:center; font-size:.75em; line-height:1.15; color:white; }
-        .wl-card-heading > .wl-game-add { justify-self:end; }
         .wl-call-receipt { display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap; width:100%; font-size:12px; color:var(--sd-silver, #c5dcef); }
         .wl-call-receipt button { cursor:pointer; color:var(--sd-text, #eaf6ff); padding:4px 9px; background:var(--sd-surface-elevated, #11283e); border:1px solid var(--sd-line, #49657c); border-radius:5px; }
         .wl-desk-filter { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; }
@@ -2030,7 +2063,7 @@ export default function WaitlistDesk() {
         .wl-signup-result { display:grid; gap:8px; margin-top:14px; border-top:1px solid var(--sd-border, #49657c); padding-top:12px; }
         .wl-signup-result button,.wl-signup-submit { border:1px solid var(--sd-line, #6e93b8); color:var(--sd-text, #f1f7ff); background:var(--sd-surface-elevated, #173451); padding:9px 12px; border-radius:6px; cursor:pointer; }
         .wl-signup-submit { width:100%; display:flex; align-items:center; justify-content:center; gap:8px; margin-top:14px; font-weight:700; min-height:44px; background:#1054ae; color:white; }
-        .wl-game-add { min-width:38px; padding:5px; background:var(--sd-surface-elevated, #113859); }
+        .wl-game-control { box-sizing:border-box; width:32px; height:36px; min-height:36px; padding:0; background:var(--sd-surface-elevated, #113859); }
         .wl-row-actions { gap:4px; }
         .wl-row-actions button { min-height:36px; padding:5px 9px; }
         .wl-game-selector { display:none; }

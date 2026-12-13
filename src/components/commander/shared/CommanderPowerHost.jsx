@@ -63,10 +63,19 @@ import {
   HARDWARE_SCAN_EVENT,
   isDriverLicenseScan,
   isHardwareWedgeBurstActive,
+  isHardwareWedgeIgnoredTarget,
   isMemberCardScan,
   isReceiptVerifyScan,
   isStaffBadgeScan,
 } from '../../../lib/commander/hardwareWedge';
+import {
+  clearMemoryScanCache,
+  getCachedMemberScan,
+  invalidateMemberScanCache,
+  lookupOfflineMemberSnapshot,
+  putCachedMemberScan,
+  syncScanCacheScope,
+} from '../../../lib/commander/scanCache';
 import {
   evaluateMemberScanAlerts,
   playScanTone,
@@ -653,6 +662,28 @@ export default function CommanderPowerHost() {
     return () => clearTimeout(t);
   }, [undoToast]);
 
+  // Keep shift-scoped LRU scan cache & offline emergency snapshot partitioned by (venueId, staffId)
+  useEffect(() => {
+    const staffId = staff?.id || staff?.user_id || '';
+    syncScanCacheScope(venueId, staffId);
+  }, [venueId, staff?.id, staff?.user_id]);
+
+  // Invalidate in-memory LRU member scan cache whenever any tab modifies members
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return undefined;
+    let ch = null;
+    try {
+      ch = new BroadcastChannel('commander_sync');
+      ch.onmessage = (ev) => {
+        const entity = ev?.data?.entity || ev?.data?.type || '';
+        if (entity === 'members' || entity === 'all') {
+          clearMemoryScanCache();
+        }
+      };
+    } catch { /* ignore */ }
+    return () => { try { ch?.close(); } catch { /* ignore */ } };
+  }, []);
+
   // Global Scan-Anywhere Hardware Wedge Listener (Bluetooth HID / Socket Mobile S740 / USB / MagStripe / AAMVA)
   const routerRef = useRef(router);
   routerRef.current = router;
@@ -660,18 +691,25 @@ export default function CommanderPowerHost() {
     if (!venueId) return undefined;
     let active = true;
 
-    const showMemberHud = (scannedMember, actionText) => {
+    const showMemberHud = (scannedMember, actionText, extraHud = {}) => {
       const fullName = `${scannedMember.first_name || ''} ${scannedMember.last_name || ''}`.trim() || 'Member';
-      const alerts = evaluateMemberScanAlerts(scannedMember);
+      const baseAlerts = evaluateMemberScanAlerts(scannedMember);
+      const alerts = Array.isArray(extraHud.extraAlerts)
+        ? [...extraHud.extraAlerts, ...baseAlerts]
+        : baseAlerts;
       const hasDanger = alerts.some((a) => a.severity === 'danger');
+      const hasMtl = alerts.some((a) => a.code === 'MTL_WARNING' || a.code === 'ID_EXPIRED');
       const hasWarn = alerts.some((a) => a.severity === 'warn');
-      playScanTone(hasDanger ? 'error' : hasWarn ? 'alert' : 'success');
+      const hasVip = alerts.some((a) => a.code === 'VIP');
+      playScanTone(hasDanger ? 'error' : hasMtl ? 'mtl_warning' : hasWarn ? 'alert' : hasVip ? 'vip' : 'success');
       setScanHud({
         tone: hasDanger ? 'error' : 'success',
         title: fullName,
         subtitle: actionText,
         member: scannedMember,
         alerts,
+        ...(extraHud.offlineSnapshot ? { offlineSnapshot: true } : {}),
+        ...(extraHud.cachedAt ? { cachedAt: extraHud.cachedAt } : {}),
       });
       return { fullName, alerts };
     };
@@ -731,6 +769,18 @@ export default function CommanderPowerHost() {
     const resolveAndSnapToMember = async (parsed) => {
       const code = parsed.code || parsed.raw;
       if (!code) return;
+      // Instant warm-cache HUD preview when scanning a recently seen active member on shift
+      const warmMember = getCachedMemberScan(venueId, code);
+      if (warmMember && !warmMember.is_banned && !warmMember.self_excluded && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+        setScanHud({
+          tone: 'success',
+          title: `${warmMember.first_name || ''} ${warmMember.last_name || ''}`.trim() || 'Member',
+          subtitle: 'Verifying Live Status...',
+          member: warmMember,
+          alerts: evaluateMemberScanAlerts(warmMember),
+          cachedAt: warmMember.cached_at,
+        });
+      }
       try {
         const res = await commanderFetch('/api/commander/members/scan', {
           method: 'POST',
@@ -741,6 +791,7 @@ export default function CommanderPowerHost() {
         if (!active) return;
         const scannedMember = apiData(json).member;
         if (res.ok && json?.success && scannedMember?.id) {
+          putCachedMemberScan(venueId, code, scannedMember);
           setPaletteOpen(false);
           setShortcutsOpen(false);
           setRulebookOpen(false);
@@ -766,6 +817,7 @@ export default function CommanderPowerHost() {
           (typeof json?.message === 'string' && json.message.trim()) ||
           '';
         if (res.status === 403) {
+          invalidateMemberScanCache(venueId, { rawCode: code, memberId: scannedMember?.id });
           playScanTone('error');
           const errCode = String(json?.code || '').toUpperCase();
           const isRevoked = errCode === 'CARD_REVOKED';
@@ -868,6 +920,26 @@ export default function CommanderPowerHost() {
         }
       } catch {
         if (!active) return;
+        // Offline / ISP-outage emergency fallback: inspect shift-scoped short-TTL snapshot
+        const snap = await lookupOfflineMemberSnapshot(venueId, code);
+        if (active && snap?.member) {
+          const minsAgo = Math.max(0, Math.round((Date.now() - (snap.cached_at || Date.now())) / 60000));
+          const ageLabel = minsAgo < 1 ? 'Just Now' : `${minsAgo}m Ago`;
+          showMemberHud(
+            snap.member,
+            `Offline Emergency Snapshot (Synced ${ageLabel}) - Verify Live Status When Online`,
+            {
+              offlineSnapshot: true,
+              cachedAt: snap.cached_at,
+              extraAlerts: [{
+                code: 'OFFLINE_SNAPSHOT',
+                severity: 'warn',
+                label: 'Offline Snapshot',
+              }],
+            },
+          );
+          return;
+        }
       }
       if (parsed.lookupQuery) {
         setQuery(parsed.lookupQuery);
@@ -966,7 +1038,7 @@ export default function CommanderPowerHost() {
       try { window.dispatchEvent(new CustomEvent('commander-power-host-ready')); } catch { /* ignore */ }
     }
     const detach = attachWindowHardwareWedge({
-      shouldIgnoreTarget: isTypingTarget,
+      shouldIgnoreTarget: isHardwareWedgeIgnoredTarget,
       onDuplicate: () => {
         playScanTone('duplicate');
         setScanHud({

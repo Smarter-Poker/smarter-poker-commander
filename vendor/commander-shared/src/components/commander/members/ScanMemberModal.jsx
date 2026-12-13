@@ -95,6 +95,28 @@ function navigateCommanderRoute(url, { router, onNavigate } = {}) {
     return false;
 }
 
+const FACING_STORAGE_KEY = 'commander_scan_modal_facing_v1';
+
+function readSavedFacingMode() {
+    try {
+        const saved = typeof window !== 'undefined' && window.localStorage?.getItem(FACING_STORAGE_KEY);
+        return saved === 'user' || saved === 'environment' ? saved : 'environment';
+    } catch {
+        return 'environment';
+    }
+}
+
+export function isStructuredMemberScanInput(value) {
+    const trimmed = String(value || '').trim();
+    if (!trimmed) return false;
+    return (
+        /^CMDV2\.[A-Za-z0-9_-]{1,64}\.[A-Za-z0-9_-]{1,64}\.\d+\.[0-9a-f]{12,64}$/i.test(trimmed) ||
+        /^(CMD-|STAFF-|MBR-|SP-)[A-Za-z0-9-]{4,}$/i.test(trimmed) ||
+        /\/check-in\/[^/?#]+/i.test(trimmed) ||
+        /[?&](?:code|qr|qr_code|member_number)=[^&]+/i.test(trimmed)
+    );
+}
+
 export default function ScanMemberModal({
     isOpen,
     onClose,
@@ -111,40 +133,62 @@ export default function ScanMemberModal({
 }) {
     const router = useRouter();
     const [scanning, setScanning] = useState(false);
+    const [cameraPaused, setCameraPaused] = useState(false);
     const [loading, setLoading] = useState(false);
     const [actionBusy, setActionBusy] = useState(false);
     const [actionNotice, setActionNotice] = useState('');
     const [error, setError] = useState('');
     const [member, setMember] = useState(null);
     const [manualCode, setManualCode] = useState('');
-    const [facingMode, setFacingMode] = useState('environment');
+    const [facingMode, setFacingMode] = useState(readSavedFacingMode);
     const videoRef = useRef(null);
     const manualInputRef = useRef(null);
     const streamRef = useRef(null);
     const scanTimerRef = useRef(null);
     const scanInFlightRef = useRef(false);
+    const mountedRef = useRef(true);
+    const startReqIdRef = useRef(0);
     const lastAutoLookupRef = useRef('');
+    const lastAttemptRef = useRef({ code: '', at: 0 });
     const lookupMemberRef = useRef(null);
 
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => { mountedRef.current = false; };
+    }, []);
+
     const stopScanning = useCallback(() => {
+        startReqIdRef.current += 1;
         if (scanTimerRef.current) {
             clearTimeout(scanTimerRef.current);
             scanTimerRef.current = null;
         }
         scanInFlightRef.current = false;
         if (streamRef.current) {
-            streamRef.current.getTracks().forEach(t => t.stop());
+            streamRef.current.getTracks().forEach(t => {
+                try { t.onended = null; t.stop(); } catch { /* ignore */ }
+            });
             streamRef.current = null;
         }
+        if (videoRef.current) {
+            try { videoRef.current.srcObject = null; } catch { /* ignore */ }
+        }
         setScanning(false);
+        setCameraPaused(false);
     }, []);
 
-    const lookupMember = useCallback(async (qrCode) => {
+    const lookupMember = useCallback(async (qrCode, { force = false } = {}) => {
         const normalized = normalizeScanCode(qrCode);
         if (!normalized) {
             setError('Enter A QR Code');
             return;
         }
+        const now = Date.now();
+        if (!force && lastAttemptRef.current.code === normalized && now - lastAttemptRef.current.at < 1200) {
+            return;
+        }
+        lastAttemptRef.current = { code: normalized, at: now };
+        lastAutoLookupRef.current = String(qrCode || '').trim();
         setLoading(true);
         setError('');
         setActionNotice('');
@@ -197,7 +241,7 @@ export default function ScanMemberModal({
                 const decoded = await decodeQrFromSource(videoRef.current);
                 if (decoded.ok && decoded.value) {
                     const normalized = normalizeScanCode(decoded.value);
-                    if (normalized && normalized.length >= 3 && normalized.length <= 128) {
+                    if (normalized && normalized.length >= 3 && normalized.length <= 160) {
                         stopScanning();
                         await lookupMemberRef.current?.(normalized);
                         return;
@@ -218,11 +262,15 @@ export default function ScanMemberModal({
 
     const startScanning = useCallback(async (preferredFacing) => {
         const targetFacing = preferredFacing || facingMode;
+        try { window.localStorage?.setItem(FACING_STORAGE_KEY, targetFacing); } catch { /* ignore */ }
         stopScanning();
+        const reqId = startReqIdRef.current;
         setError('');
         setActionNotice('');
+        setCameraPaused(false);
         setMember(null);
         const supported = await isQrDecodingSupported();
+        if (!mountedRef.current || startReqIdRef.current !== reqId) return;
         if (!supported) {
             setError('Camera QR Scanner Is Unsupported On This Browser. Use Bluetooth / USB Scanner Or Manual Entry Below.');
             return;
@@ -238,13 +286,42 @@ export default function ScanMemberModal({
                     video: { width: { ideal: 640 }, height: { ideal: 480 } }
                 });
             }
+            if (!mountedRef.current || startReqIdRef.current !== reqId) {
+                try { stream?.getTracks().forEach(t => t.stop()); } catch { /* ignore */ }
+                return;
+            }
+            const videoTrack = stream?.getVideoTracks?.()?.[0];
+            if (videoTrack) {
+                videoTrack.onended = () => {
+                    if (mountedRef.current && streamRef.current === stream) {
+                        setCameraPaused(true);
+                    }
+                };
+            }
             streamRef.current = stream;
             setScanning(true);
         } catch {
-            stopScanning();
-            setError('Camera Access Denied. Use Bluetooth / USB Scanner Or Manual Entry Below.');
+            if (mountedRef.current && startReqIdRef.current === reqId) {
+                stopScanning();
+                setError('Camera Access Denied. Use Bluetooth / USB Scanner Or Manual Entry Below.');
+            }
         }
     }, [facingMode, stopScanning]);
+
+    // Auto-recover camera after iPad / Safari PWA tab resume when track silently ended
+    useEffect(() => {
+        if (!isOpen || !scanning) return undefined;
+        const onVisibility = () => {
+            if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
+            const track = streamRef.current?.getVideoTracks?.()?.[0];
+            if (!track || track.readyState === 'ended') {
+                setCameraPaused(true);
+                startScanning(facingMode);
+            }
+        };
+        document.addEventListener('visibilitychange', onVisibility);
+        return () => document.removeEventListener('visibilitychange', onVisibility);
+    }, [isOpen, scanning, facingMode, startScanning]);
 
     // Attach camera stream once the <video> element mounts and start decode loop
     useEffect(() => {
@@ -257,6 +334,7 @@ export default function ScanMemberModal({
         });
         return () => {
             cancelled = true;
+            try { videoEl.srcObject = null; } catch { /* ignore */ }
         };
     }, [scanning, scheduleScanTick]);
 
@@ -278,12 +356,9 @@ export default function ScanMemberModal({
             return undefined;
         }
         if (trimmed === lastAutoLookupRef.current) return undefined;
-        const isStructured =
-            /^(CMD-|STAFF-|MBR-|SP-)[A-Za-z0-9-]{4,}$/i.test(trimmed) ||
-            /\/check-in\/[^/?#]+/i.test(trimmed) ||
-            /[?&](?:code|qr_code|member_number)=[^&]+/i.test(trimmed);
-        if (!isStructured) return undefined;
+        if (!isStructuredMemberScanInput(trimmed)) return undefined;
         const t = setTimeout(() => {
+            if (trimmed === lastAutoLookupRef.current) return;
             lastAutoLookupRef.current = trimmed;
             lookupMemberRef.current?.(trimmed);
         }, 260);
@@ -417,7 +492,7 @@ export default function ScanMemberModal({
                         <div className="bg-[#040D18] rounded-xl p-4 space-y-3">
                             <div className="flex items-center gap-3">
                                 <div className="w-14 h-14 bg-[#132A42] rounded-full flex items-center justify-center overflow-hidden">
-                                    {member.photo_url ? <img src={member.photo_url} alt="" className="w-14 h-14 rounded-full object-cover" /> : <User className="w-7 h-7 text-[#BDD0E2]" />}
+                                    {(member.effective_photo_url || member.photo_url) ? <img src={member.effective_photo_url || member.photo_url} alt="" className="w-14 h-14 rounded-full object-cover" /> : <User className="w-7 h-7 text-[#BDD0E2]" />}
                                 </div>
                                 <div className="flex-1">
                                     <h3 className="text-lg font-bold text-[#F2F7FF]">{member.first_name} {member.last_name}</h3>
@@ -456,6 +531,18 @@ export default function ScanMemberModal({
                                     <div className="relative rounded-xl overflow-hidden bg-black">
                                         <video ref={videoRef} autoPlay playsInline muted className="w-full aspect-[4/3] object-cover" />
                                         <div className="absolute inset-0 flex items-center justify-center pointer-events-none"><div className="w-48 h-48 border-2 border-[#1054AE] rounded-xl" /></div>
+                                        {cameraPaused && (
+                                            <div className="absolute inset-0 bg-[#040D18]/85 flex flex-col items-center justify-center gap-2 p-4">
+                                                <p className="text-sm font-semibold text-[#F2F7FF]">Camera Paused</p>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => startScanning(facingMode)}
+                                                    className="px-4 py-2 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-sm font-medium"
+                                                >
+                                                    Resume Camera
+                                                </button>
+                                            </div>
+                                        )}
                                     </div>
                                     <p className="text-center text-sm text-[#BDD0E2]">Hold The Member Card QR Code In View</p>
                                     <div className="grid grid-cols-2 gap-2">
@@ -494,11 +581,11 @@ export default function ScanMemberModal({
                                             if (e.key === 'Enter') {
                                                 e.preventDefault();
                                                 const liveValue = (e.currentTarget?.value ?? manualCode).trim();
-                                                lookupMember(liveValue);
+                                                lookupMember(liveValue, { force: true });
                                             }
                                         }}
                                     />
-                                    <button type="button" onClick={() => lookupMember(manualCode.trim())} className="px-4 py-2.5 bg-[#0C55C0] text-white rounded-lg text-sm font-medium">Look Up</button>
+                                    <button type="button" onClick={() => lookupMember(manualCode.trim(), { force: true })} className="px-4 py-2.5 bg-[#0C55C0] text-white rounded-lg text-sm font-medium">Look Up</button>
                                 </div>
                             </div>
                         </>

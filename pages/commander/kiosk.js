@@ -866,7 +866,8 @@ export default function MembershipKiosk() {
         setScanError(extractErrorMsg(json, 'Card Not Recognized. Please Try Again Or Search By Name.'));
         return;
       }
-      const member = apiData(json).member;
+      const scanData = apiData(json);
+      const member = scanData.member;
       const restrictedErr = checkMemberRestricted(member);
       if (restrictedErr) {
         setScanError(restrictedErr);
@@ -885,6 +886,8 @@ export default function MembershipKiosk() {
       const fullName = member.name || `${member.first_name || ''} ${member.last_name || ''}`.trim();
       const checkedGames = await checkInMatchingWaitlist(fullName, member.phone, member.user_id);
       if (request !== operation.current) return;
+      const activeTable = scanData.active_table_number ?? member.active_table_number ?? null;
+      const activeSeat = scanData.active_seat_number ?? member.active_seat_number ?? null;
 
       setCheckinIsWaitlisted(true);
       setSuccessMeta({
@@ -893,6 +896,11 @@ export default function MembershipKiosk() {
         gamesLabel: checkedGames.join(', '),
         milestonesAwarded: asArray(checkinResult.data?.milestones_awarded),
         winbackRedeemed: checkinResult.data?.winback_redeemed || null,
+        activeTable,
+        activeSeat,
+        timeBalanceMinutes: Number(member.time_balance_minutes ?? 0),
+        compBalance: Number(member.comp_balance ?? 0),
+        rawCode,
       });
       setSuccessMsg(
         checkedGames.length > 0
@@ -1608,6 +1616,44 @@ export default function MembershipKiosk() {
                           {`${m.reason || 'Milestone Bonus'}: +$${Number(m.amount || 0).toFixed(2)} Comps`}
                         </p>
                       ))}
+                    </div>
+                  )}
+                  {successMeta?.activeTable != null && (
+                    <div
+                      data-testid="kiosk-seated-express-actions"
+                      className="my-3 p-3.5 rounded-xl bg-[#0D192E] border border-[#1054AE] text-left space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-sm font-extrabold text-[#F2F7FF]">
+                          Seated At Table {successMeta.activeTable}{successMeta.activeSeat ? ` · Seat ${successMeta.activeSeat}` : ''}
+                        </p>
+                        {Number(successMeta.timeBalanceMinutes) < 15 && (
+                          <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#EF4444]/20 border border-[#EF4444]/50 text-[#F2F7FF]">
+                            Low Time ({Math.max(0, Number(successMeta.timeBalanceMinutes))}m Left)
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <SatinButton
+                          variant="primary"
+                          size="sm"
+                          onClick={() => {
+                            if (successMeta.rawCode) handleAccountCard(successMeta.rawCode);
+                          }}
+                        >
+                          View Session &amp; Add Time
+                        </SatinButton>
+                        <SatinButton
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            if (successMeta.rawCode) setCompScannedCode(successMeta.rawCode);
+                            setMode('comps');
+                          }}
+                        >
+                          Redeem Comps (${Number(successMeta.compBalance || 0).toFixed(2)})
+                        </SatinButton>
+                      </div>
                     </div>
                   )}
                   <p role="status">{printingReceipt ? 'Sending Your Receipt To The Printer...' : printStatus}</p>

@@ -23,6 +23,7 @@ import {
   refuseIneligiblePromoPlayer,
   validateFeltPhotoProof,
 } from '../../../src/lib/commander/promotionCompliance';
+import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
 
 export { normalizeHandRank, comparableHandScore };
 
@@ -442,10 +443,29 @@ async function createHighHand(req, res, staff) {
     if (error) throw error;
 
     const enriched = enrichHighHandRow(highHand);
+    let verification = null;
+    try {
+      if (highHand?.id && highHand?.venue_id) {
+        verification = await createSignedReceiptVerification({
+          kind: 'hh',
+          id: highHand.id,
+          venueId: highHand.venue_id,
+          amount: highHand.prize_amount || 0,
+        });
+      }
+    } catch { /* non-fatal if signing secret unavailable in isolated test */ }
+    const enrichedWithVerify = verification
+      ? {
+          ...enriched,
+          verification_token: verification.token,
+          verification_url: verification.url,
+          verification_qr_data_url: verification.verification_qr_data_url,
+        }
+      : enriched;
     const responsePayload = {
       success: true,
-      high_hand: enriched,
-      data: { high_hand: enriched },
+      high_hand: enrichedWithVerify,
+      data: { high_hand: enrichedWithVerify },
     };
     await idem.commit(201, responsePayload);
     return res.status(201).json(responsePayload);

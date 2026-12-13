@@ -1443,7 +1443,7 @@ for (const width of [390, 1440]) {
     }).toBeLessThanOrEqual(width);
     await templates.click();
     await expect(page.getByRole('dialog')).toBeVisible();
-    await page.goto('/commander/displays/leaderboard');
+    await page.goto('/commander/displays/leaderboard?preview=1');
     const poy = page.getByRole('button', { name: 'POY Standings' });
     await expectRelief(poy);
     await poy.click();
@@ -1576,7 +1576,7 @@ test('ten waiting names use the approved readable type and keep hold and call me
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 for (const palette of ['saved-black','standard-navy']) {
-test('three cash queues fill the chrome board with centered headers and one QR footer band '+palette,async ({page,context,baseURL})=>{
+test('three cash queues retain four equal tracks and one QR footer band '+palette,async ({page,context,baseURL})=>{
   await page.setViewportSize({width:960,height:540});
   const labels=['NLH 1/2','NLH 2/5','PLO 1/2'];
   const names=[['Sophia Z.','Ethan B.','Isabella F.'],['Liam O.'],['Ava S.','Noah P.']];
@@ -1595,9 +1595,15 @@ test('three cash queues fill the chrome board with centered headers and one QR f
   await expect(page.getByLabel('Room Announcement')).toContainText('Live Waitlist - Test Message');
   for(let g=0;g<3;g++)await expect(cards.nth(g).locator('li')).toHaveCount(names[g].length);
   await page.keyboard.press('Enter');
-  const area=await bounds(grid),first=await bounds(cards.first()),last=await bounds(cards.last());
-  expect(last.x+last.width).toBeGreaterThan(area.x+area.width-8);
-  expect(first.width/area.width).toBeGreaterThan(.31);
+  const vacant = grid.locator(':scope > [aria-hidden="true"]');
+  await expect(vacant).toHaveCount(1);
+  await expect(vacant).toBeEmpty();
+  const area = await bounds(grid), first = await bounds(cards.first()), last = await bounds(cards.last());
+  const remaining = await bounds(vacant);
+  expect(first.width / area.width).toBeCloseTo(.25, 2);
+  expect(Math.abs(remaining.width - first.width)).toBeLessThan(2);
+  expect(Math.abs(remaining.x - (last.x + last.width))).toBeLessThan(2);
+  expect(Math.abs(remaining.x + remaining.width - (area.x + area.width))).toBeLessThan(2);
   const heading=await bounds(cards.first().getByRole('heading'));
   const count=await bounds(cards.first().getByText('3 Waiting',{exact:true}));
   expect(count.y).toBeGreaterThanOrEqual(heading.y+heading.height-1);
@@ -1858,6 +1864,8 @@ test.describe('approved waiting-list reference geometry', () => {
     const cards=page.getByRole('region',{name:'Game Queues'}).getByRole('article');
     await expect(cards).toHaveCount(4);
     for(let index=0;index<4;index++) await expect(cards.nth(index).locator('li')).toHaveCount(10);
+    const firstRowTops = await cards.evaluateAll(queues => queues.map(queue => queue.querySelector('li')!.getBoundingClientRect().top));
+    expect(Math.max(...firstRowTops) - Math.min(...firstRowTops)).toBeLessThan(1);
     await expect(page.getByText('Welcome To Club JAQK',{exact:true})).toHaveCount(0);
     await expect(page.locator('[data-qr-grid-ready]')).toHaveAttribute('data-qr-grid-ready','true');
     const geometry=await cards.first().evaluate(card=>({
@@ -1879,7 +1887,7 @@ test.describe('approved waiting-list reference geometry', () => {
   });
 });
 
-test('desk centers the waiting count and the mean estimated wait at three quarters of the title size', async ({ page, context, baseURL }) => {
+test('desk centers title and wait metrics between matching controls', async ({ page, context, baseURL }) => {
   const queue = [entry('first', 'Fixture One', games[0], 1), entry('second', 'Fixture Two', games[0], 2)];
   await room(page, context, baseURL, queue);
   await page.route('**/api/commander/waitlist?**', route => route.fulfill({
@@ -1887,19 +1895,35 @@ test('desk centers the waiting count and the mean estimated wait at three quarte
   }));
   await page.goto('/commander/waitlist/desk');
   const header = page.getByRole('region', { name: games[0], exact: true }).locator('.wl-card-heading');
-  for (const width of [1440, 390]) {
+  for (const width of [1457, 1024, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(header.getByText('2 Waiting', { exact: true })).toBeVisible();
     await expect(header.getByText('45 Min Avg', { exact: true })).toBeVisible();
+    await header.screenshot({ path: test.info().outputPath(`desk-heading-${width}.png`) });
     const sizes = await header.evaluate(el => {
       const count = el.querySelector('.wl-count')!;
       const title = el.querySelector('.wl-game-title')!;
-      const card = el.getBoundingClientRect();
+      const left = el.querySelector('.wl-game-close')!;
+      const right = el.querySelector('.wl-game-add')!;
+      const control = (button: Element) => {
+        const style = getComputedStyle(button);
+        const icon = button.querySelector('svg')!.getBoundingClientRect();
+        const { width, height } = button.getBoundingClientRect();
+        return { width, height, background: style.background, color: style.color, icon: [icon.width, icon.height] };
+      };
+      const label = title.getBoundingClientRect();
       const metric = count.getBoundingClientRect();
-      return { offset: Math.abs(metric.x + metric.width / 2 - card.x - card.width / 2),
+      const start = left.getBoundingClientRect().right;
+      const end = right.getBoundingClientRect().left;
+      return { offset: Math.abs((label.left + metric.right - start - end) / 2),
+        clear: label.left > start && label.right < metric.left && metric.right < end,
+        left: control(left), right: control(right),
         ratio: parseFloat(getComputedStyle(count).fontSize) / parseFloat(getComputedStyle(title).fontSize) };
     });
     expect(sizes.offset).toBeLessThan(1);
+    expect(sizes.clear).toBe(true);
+    expect(sizes.left).toEqual(sizes.right);
+    expect(sizes.left).toMatchObject({ width: 32, height: 36, icon: [18, 18] });
     expect(sizes.ratio).toBeCloseTo(0.75, 2);
   }
 });
@@ -2004,4 +2028,26 @@ test('a queue move requires a reason and confirms the reviewed order', async ({ 
   expect(writes).toEqual([{ entry_id: 'two', direction: 'up', reason: 'Correct Queue Position', expected_ids: ['one', 'two'],
     game_type: 'NLH', stakes: '1/2', request_id: expect.any(String) }]);
   await expect(game.getByRole('button', { name: /More Actions For/ }).first()).toHaveAccessibleName('More Actions For Jamie West');
+});
+
+test('desk excludes batch markers from player notes, hover text and search', async ({ page, context, baseURL }) => {
+  await room(page, context, baseURL, [
+    { ...entry('first', 'Fixture One', games[0], 1), notes: 'commander-test-week-20261210' },
+    { ...entry('second', 'Fixture Two', games[0], 2), notes: '[SOURCE:walk_in] COMMANDER-TEST-WEEK-20310101 Ask for Alex' },
+  ]);
+  await page.goto('/commander/waitlist/desk');
+  const board = page.locator('.wl-games');
+  await expect(board).toContainText('Fixture One');
+  await expect(board).toContainText('Fixture Two');
+  await expect(board).not.toContainText(/commander-test-week/i);
+  await expect(board.locator('[title*="commander-test-week" i]')).toHaveCount(0);
+  await expect(board.getByTitle('Ask for Alex', { exact: true })).toBeVisible();
+  await board.locator('.wl-card').first().screenshot({ path: test.info().outputPath('notes.png') });
+  const search = page.getByPlaceholder('Search All Games By Name Or Phone');
+  await search.fill('Alex');
+  await expect(board).toContainText('Fixture Two');
+  await expect(page.getByText(/Fixture One/)).toHaveCount(0);
+  await search.fill('commander-test-week');
+  await expect(page.getByText(/Fixture Two/)).toHaveCount(0);
+  await expect(page.getByText(/Fixture One/)).toHaveCount(0);
 });

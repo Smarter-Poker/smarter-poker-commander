@@ -500,7 +500,7 @@ test.describe('Tables & Floor 44px touch-target guardrail across Phone & Tablet'
         { path: '/commander/must-move', control: /Table-Change Requests/i, label: 'Table-Change Requests' },
         { path: '/commander/floor', control: /Pit Boss Wallboard/i, label: 'Pit Boss Wallboard' },
         { path: '/commander/tables', control: /Filter Maintenance/i, label: 'Filter Maintenance' },
-        { path: '/commander/displays/floor-wallboard', control: /Back To Floor Map|Fullscreen|Compact|Standard/i, label: 'Pit Boss Wallboard Action' },
+        { path: '/commander/displays/floor-wallboard?preview=1', control: /Back To Floor Map|Fullscreen|Compact|Standard/i, label: 'Pit Boss Wallboard Action' },
       ];
 
       for (const rc of routeChecks) {
@@ -541,7 +541,7 @@ test.describe('Tables & Floor Wave 3 controls: Quick Jump, Wallboard TV & Tablet
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto('/commander/displays/floor-wallboard');
+    await page.goto('/commander/displays/floor-wallboard?preview=1');
     const root = page.locator('[data-wallboard-density]').first();
     await expect(root).toHaveAttribute('data-wallboard-density', 'standard', { timeout: 25_000 });
     await expect(page.getByText(/Overdue Floor Alerts/i).first()).toBeVisible({ timeout: 10_000 });

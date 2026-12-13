@@ -11,15 +11,20 @@ import { useRouter } from 'next/router';
 import Link from 'next/link';
 import { Maximize2, Printer, RefreshCw } from 'lucide-react';
 import SEOHead from '../../../../src/components/seo/SEOHead';
+import DisplayPreviewBackButton from '../../../../src/components/commander/displays/DisplayPreviewBackButton';
+import TvDisplayShell from '../../../../src/components/commander/displays/TvDisplayShell';
 import DealerTicker from '../../../../src/components/commander/shared/DealerTicker';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import useWakeLock from '../../../../src/hooks/useWakeLock';
+import useDisplayHeartbeat from '../../../../src/hooks/useDisplayHeartbeat';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../../src/hooks/useClientNow';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
+import { useTvScreen } from '../../../../src/lib/commander/tvScreen';
 import { requestElementFullscreen } from '../../../../src/lib/commander/tvViewportFit';
+import { getVenueId } from '../../../../src/lib/commander/clientAuth';
 import { SatinButton } from '../../../../src/components/commander/shared/Satin';
 
 const parseBlinds = (raw) => {
@@ -78,7 +83,11 @@ export default function StructureDisplay() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [now, setNow] = useClientNow();
+  const isPreview = router.query.preview === '1' || router.query.preview === 'true';
+  const venueId = tournament?.venue_id || router.query.venue_id || router.query.venue || getVenueId() || null;
   useWakeLock();
+  const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'structure', tournamentId: id || null, disabled: isPreview });
+  const { staleLabel } = useTvScreen();
   const currentRef = useRef(null);
 
   const fetchData = useCallback(async (signal) => {
@@ -237,22 +246,34 @@ export default function StructureDisplay() {
         }
       `} />
 
+      <TvDisplayShell
+        screenName="Structure"
+        venueId={venueId}
+        deviceId={deviceId}
+        deviceConfig={deviceConfig}
+        queryOrientation={router.query.orientation}
+        staleLabel={staleLabel}
+        isPreview={isPreview}
+      >
       <div className="structure-root h-screen bg-[#040D18] text-[#F2F7FF] font-sans select-none flex flex-col">
 
         {/* Header */}
-        <div className="cmd-device-band bg-[#0C55C0] px-3 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-3 sm:gap-4 flex-shrink-0">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h1 className="text-2xl font-bold text-white truncate">{tournament?.name || 'Tournament Structure'}</h1>
-              {isBbaStructure && (
-                <span className="px-2.5 py-0.5 rounded-full bg-[#1054AE]/25 border border-[#1054AE]/60 text-[#F2F7FF] text-xs font-extrabold tracking-wide">
-                  BBA
-                </span>
-              )}
+        <div className="cmd-device-band bg-[#0C55C0] px-3 sm:px-6 cmd-tv-desktop-px-8 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-3 sm:gap-4 flex-shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            {isPreview && <DisplayPreviewBackButton fallbackHref={id ? `/commander/tournaments/${id}/clock` : '/commander/displays'} />}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h1 className="text-2xl font-bold text-white truncate">{tournament?.name || 'Tournament Structure'}</h1>
+                {isBbaStructure && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#1054AE]/25 border border-[#1054AE]/60 text-[#F2F7FF] text-xs font-extrabold tracking-wide">
+                    BBA
+                  </span>
+                )}
+              </div>
+              <p className="text-sm text-[#F2F7FF]">
+                ${tournament?.buyin_amount ?? 0}+${tournament?.buyin_fee ?? 0} · {startingChipsText}
+              </p>
             </div>
-            <p className="text-sm text-[#F2F7FF]">
-              ${tournament?.buyin_amount ?? 0}+${tournament?.buyin_fee ?? 0} · {startingChipsText}
-            </p>
           </div>
           <div className="flex items-center gap-2 no-print">
             {id && (
@@ -286,7 +307,7 @@ export default function StructureDisplay() {
             >
               <Maximize2 className="w-4 h-4" />
             </SatinButton>
-            <p className="hidden sm:block text-3xl font-mono font-bold tabular-nums text-white pl-2">
+            <p className="hidden sm:block cmd-tv-desktop-show-block text-3xl font-mono font-bold tabular-nums text-white pl-2">
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
             </p>
           </div>
@@ -315,11 +336,11 @@ export default function StructureDisplay() {
               <p className="text-xl font-semibold text-[#BDD0E2]">No Blind Structure Configured</p>
             </div>
           ) : (
-            <div className={`structure-columns grid gap-x-6 gap-y-2 ${useTwoColScreen ? 'grid-cols-1 md:grid-cols-2 cmd-tv-landscape-cols-2' : 'grid-cols-1'}`}>
+            <div className={`structure-columns grid gap-x-6 gap-y-2 ${useTwoColScreen ? 'grid-cols-1 md:grid-cols-2 cmd-tv-desktop-cols-2' : 'grid-cols-1'}`}>
               {levelColumns.map((colItems, colIdx) => (
                 <div key={colIdx} className="min-w-0">
                   {/* Column headers */}
-                  <div className={`${colIdx > 0 ? 'structure-col-header-secondary ' : ''}grid grid-cols-[36px_1fr_1fr_1fr_52px] sm:grid-cols-[72px_1fr_1fr_1fr_100px] gap-2 sm:gap-4 px-4 py-2 text-sm text-[#BDD0E2] uppercase tracking-wider border-b border-[#445E77] sticky top-0 bg-[#040D18] z-10 font-bold`}>
+                  <div className={`${colIdx > 0 ? 'structure-col-header-secondary ' : ''}grid grid-cols-[36px_1fr_1fr_1fr_52px] sm:grid-cols-[72px_1fr_1fr_1fr_100px] cmd-tv-desktop-structure-row gap-2 sm:gap-4 px-4 py-2 text-sm text-[#BDD0E2] uppercase tracking-wider border-b border-[#445E77] sticky top-0 bg-[#040D18] z-10 font-bold`}>
                     <span>Level</span>
                     <span>Small Blind</span>
                     <span>Big Blind</span>
@@ -334,7 +355,7 @@ export default function StructureDisplay() {
                           <div
                             key={i}
                             ref={isCurrent ? currentRef : null}
-                            className={`grid grid-cols-[36px_1fr_52px] sm:grid-cols-[72px_1fr_100px] gap-2 sm:gap-4 items-center px-4 ${rowPadClass} rounded-lg ${
+                            className={`grid grid-cols-[36px_1fr_52px] sm:grid-cols-[72px_1fr_100px] cmd-tv-desktop-break-row gap-2 sm:gap-4 items-center px-4 ${rowPadClass} rounded-lg ${
                               isCurrent ? 'bg-[#1054AE]/20 border-2 border-[#1054AE] current-level' :
                               isPast ? 'opacity-35 bg-[#1054AE]/5' : 'bg-[#1054AE]/10 border border-[#1054AE]/30'
                             }`}
@@ -358,7 +379,7 @@ export default function StructureDisplay() {
                         <div key={i} className="space-y-1">
                           <div
                             ref={isCurrent ? currentRef : null}
-                            className={`grid grid-cols-[36px_1fr_1fr_1fr_52px] sm:grid-cols-[72px_1fr_1fr_1fr_100px] gap-2 sm:gap-4 items-center px-4 ${rowPadClass} rounded-lg ${
+                            className={`grid grid-cols-[36px_1fr_1fr_1fr_52px] sm:grid-cols-[72px_1fr_1fr_1fr_100px] cmd-tv-desktop-structure-row gap-2 sm:gap-4 items-center px-4 ${rowPadClass} rounded-lg ${
                               isCurrent ? 'bg-[#0C55C0]/25 border-2 border-[#1054AE] current-level text-white' :
                               isPast ? 'opacity-35 bg-[#0A1829]/50' :
                               isLateRegEnd ? 'bg-[#0A1829] border border-[#1054AE]/60' : 'bg-[#0A1829] border border-[#445E77]/40'
@@ -440,6 +461,7 @@ export default function StructureDisplay() {
           <p className="text-[#9FB3C8] text-xs tracking-wider">Powered By Smarter.Poker</p>
         </div>
       </div>
+      </TvDisplayShell>
     </>
   );
 }
