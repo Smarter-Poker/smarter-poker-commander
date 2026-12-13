@@ -13,15 +13,19 @@
  *   on sign-out or staff switch.
  */
 
-const CACHE_NAME = 'commander-shell-v2';
-const PRECACHE_URLS = ['/manifest.json'];
+const CACHE_NAME = 'commander-shell-v3';
+const PRECACHE_URLS = [
+  '/manifest.json',
+  '/media/tv-keepawake.mp4',
+  '/media/tv-keepawake.webm',
+];
 
 const OFFLINE_HTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Club Commander — Connection Lost</title>
+  <title>Club Commander: Connection Lost</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
@@ -104,7 +108,7 @@ const OFFLINE_HTML = `<!DOCTYPE html>
 <body>
   <main class="card" role="alert">
     <div class="badge"><span class="dot" aria-hidden="true"></span><span>Offline Recovery Mode</span></div>
-    <h1>Connection Lost — Retrying Automatically...</h1>
+    <h1>Connection Lost: Retrying Automatically...</h1>
     <p>Poker Room Network Connection Was Interrupted. This Screen Will Reload Automatically As Soon As Connectivity Returns.</p>
     <button type="button" id="retry-connection">Retry Connection Now</button>
     <div class="note">Club Commander Poker Room Operations</div>
@@ -209,8 +213,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for immutable Next.js static bundles (content-hashed, no user data)
-  if (url.pathname.startsWith('/_next/static/')) {
+  // Cache-first for immutable Next.js static bundles and local TV keep-awake media
+  if (url.pathname.startsWith('/_next/static/') || url.pathname.startsWith('/media/')) {
     event.respondWith(
       caches.match(request).then((cached) => {
         if (cached) return cached;
