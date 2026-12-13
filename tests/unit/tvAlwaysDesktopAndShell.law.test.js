@@ -191,11 +191,14 @@ describe('TvDisplayShell Parity, Zero Direct-TV Chrome & Runtime Guards', () => 
 
   it('deduplicates versionSkew 5-minute polling on TV routes, renders desktop viewport meta in TvDisplayShell, and keeps GlobalHeader dynamically loaded', () => {
     const app = read('pages/_app.js');
-    expect(app).toContain('disablePolling: isDisplayRoute');
+    expect(app).toContain('<ThemeSyncBridge');
+    expect(app).toContain('isDisplayRoute={isDisplayRoute}');
     expect(app).toContain('isOutputOnlyScreen');
     expect(app).toContain('TvViewportFitController');
     expect(app).toContain('data-tv-stage-viewport');
     expect(app).toContain('data-tv-stage-canvas');
+    const themeBridge = read('src/components/commander/shared/ThemeSyncBridge.jsx');
+    expect(themeBridge).toContain('disablePolling: isDisplayRoute');
     const shell = read('src/components/commander/displays/TvDisplayShell.jsx');
     expect(shell).toContain('content="width=1920, viewport-fit=cover"');
     expect(shell).toContain('TvErrorBoundary');
