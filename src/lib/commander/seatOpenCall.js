@@ -14,6 +14,7 @@ export function seatVacancyKey() {
 export async function notifySeatOpened(db, { venueId, tableNumber, seatNumber, vacancyKey, staff, req, committedClaim = null }) {
   let claim;
   let delivery = null;
+  let outcomeChanged = false;
   try {
     const result = committedClaim ? {data:committedClaim,error:null} : await db.rpc('commander_claim_seat_open_call', {
       p_venue: venueId, p_table: tableNumber, p_seat: seatNumber, p_vacancy: vacancyKey,
@@ -39,6 +40,7 @@ export async function notifySeatOpened(db, { venueId, tableNumber, seatNumber, v
           staff: { ...staff, venue_id: venueId }, req, resolvedTableNumber: tableNumber, now: row.last_called_at,
           nextCallCount: row.call_count, id: row.id, seatOpenDispatch,
         });
+        outcomeChanged = seatOpenDispatch.claimed;
         const saved = await db.from('commander_seat_open_calls')
           .update({sms_status:delivery?.call_delivery?.sms_status || 'unknown'}).eq('venue_id',venueId).eq('vacancy_key',vacancyKey);
         if(saved?.error) console.error('[seat-open-call] delivery summary persistence failed:',saved.error.message);
@@ -50,9 +52,9 @@ export async function notifySeatOpened(db, { venueId, tableNumber, seatNumber, v
     console.error('[seat-open-call] notification not confirmed:', error?.message || error);
     return { reason: 'notification_unconfirmed', sms_status: 'unknown' };
   } finally {
-    // Authoritative scope comes from the guarded seat/session, including Bearer
-    // callers with no venue hint. Payloads contain entity names, never player data.
-    await sendVenuePush(venueId, ['tables','games',...(claim?.claimed ? ['waitlist'] : [])]);
+    // The committed chair/queue was already published before billing/SMS.
+    // Only delivery history changed here, so do not delay or repeat floor state.
+    if (outcomeChanged) await sendVenuePush(venueId, ['waitlist']);
   }
   return { reason: claim?.reason || 'unconfirmed', sms_status: delivery?.call_delivery?.sms_status || (claim?.claimed ? 'unknown' : 'not_called') };
 }
@@ -68,25 +70,32 @@ export async function readSeatOccupancy(db, venueId, tableNumber, seatNumber, se
 }
 
 export async function releaseSeatAndNotify(db, { expected, ...context }) {
-  if(!expected) {
-    await sendVenuePush(context.venueId,['tables','games']);
-    return { released:false,reason:'occupancy_missing' };
-  }
+  if(!expected) return { released:false,reason:'occupancy_missing' };
   const { data,error } = await db.rpc('commander_release_seat_occupancy', {
     p_venue:context.venueId,p_table:context.tableNumber,p_seat:context.seatNumber,p_vacancy:context.vacancyKey,
     p_expected:{member_id:expected.member_id ?? null,player_name:expected.player_name ?? null,seated_at:expected.seated_at ?? null},
   });
   if(error) throw error;
-  if(data?.released) return finishReleasedSeat(db,data,context);
-  await sendVenuePush(context.venueId,['tables','games']);
+  if(data?.released) {
+    await publishCommittedSeat(context.venueId,data);
+    return finishReleasedSeat(db,data,context);
+  }
   return data || {released:false,reason:'release_unconfirmed'};
 }
 
+async function publishCommittedSeat(venueId, release) {
+  await sendVenuePush(venueId,['tables','games',...(release?.seat_call_claim?.claimed ? ['waitlist'] : [])]);
+}
+
 export async function endSessionWithSeat(db, session, expected, endedBy) {
-  return db.rpc('commander_end_session_with_seat', {
+  const result = await db.rpc('commander_end_session_with_seat', {
     p_session_id:session.id,p_ended_by:endedBy,p_venue:session.venue_id,
     p_expected:expected ? {member_id:expected.member_id ?? null,player_name:expected.player_name ?? null,seated_at:expected.seated_at ?? null} : null,
   });
+  // Await a bounded server broadcast immediately after the transaction commits,
+  // before the caller can start refunds, comps or external SMS work.
+  if (!result.error && result.data?.ended_session) await publishCommittedSeat(session.venue_id,result.data.seat_release);
+  return result;
 }
 
 export async function finishReleasedSeat(db, release, context) {
@@ -94,7 +103,6 @@ export async function finishReleasedSeat(db, release, context) {
     const {seat_call_claim,...summary}=release;
     return {...summary,seat_call:await notifySeatOpened(db,{...context,committedClaim:seat_call_claim})};
   }
-  await sendVenuePush(context.venueId,['tables','games']);
   return release || {released:false,reason:'release_unconfirmed'};
 }
 
