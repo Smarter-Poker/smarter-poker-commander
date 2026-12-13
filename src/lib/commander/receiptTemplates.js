@@ -1493,7 +1493,7 @@ export function buildJobHtml(job) {
     case 'table_break':
       return buildSeatChangeCardsHtml(receipts, { title });
     case 'buyin':
-      return buildBuyinReceiptsHtml(receipts, { title });
+      return buildBuyinReceiptsHtml(receipts, { title, disableDualCopy: true });
     case 'payout':
       // A payout job is one of three things: the end-of-event cash drawer
       // reconciliation sheet, the end-of-event results sheet, or a stack of
@@ -2241,8 +2241,7 @@ body { font-family: Arial, Helvetica, sans-serif; background: #fff; color: #000;
       const value = String(item.value ?? '').trim();
       return `<div class="rw"><span>${escapeHtml(label ? `${label}:` : '')}</span><span class="rw-v">${escapeHtml(value)}</span></div>`;
     }
-    return `<div class="line">${escapeHtml(String(item ?? ''))}  ${p.copyLabel ? `<div class="copy">${escapeHtml(p.copyLabel)}</div>` : ''}
-</div>`;
+    return `<div class="line">${escapeHtml(String(item ?? ''))}</div>`;
   }).join('')}` : ''}
   ${p.total ? (p.totalLabel
     ? `<div class="tot"><span>${escapeHtml(p.totalLabel)}</span><span>${escapeHtml(p.total)}</span></div>`

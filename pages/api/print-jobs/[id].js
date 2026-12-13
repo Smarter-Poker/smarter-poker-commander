@@ -6,12 +6,13 @@
  * claim   -> queued  -> printing   (station took it, stops a second station
  *                                   grabbing the same job)
  * printed -> printing -> printed   (paper is out, floor can collect it)
- * void    -> any      -> voided    (not needed after all)
- * requeue -> any      -> queued    (station failed to print, try again)
+ * void    -> queued   -> voided    (cancel before a station claims it)
+ * requeue -> printing -> queued    (claim owner confirms nothing was sent)
  * reprint -> creates a NEW queued job copying this one's receipts
  */
 import { createHash } from 'node:crypto';
-import { getRecoverablePrintCopy, makePrintDeliveryReview } from '../../../src/lib/commander/printDeliveryReview';
+import { buildThermalReceiptsForJob } from '../../../src/lib/commander/receiptTemplates';
+import { getPrintJobRole, getRecoverablePrintCopy, isExpiredPrintClaim, makePrintDeliveryReview } from '../../../src/lib/commander/printDeliveryReview';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, PRINT_STATION_ROLES } from '../../../src/lib/commander/roleGuard';
@@ -170,13 +171,20 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, data: { job: child } });
     }
 
-    if (job.status === 'printing' && (
-      action === 'reprint' || (action === 'requeue' && (review || job.error || req.body?.no_copies_sent !== true))
-    )) {
-      return res.status(409).json({ success: false, error: 'Review The Missing Copies Before Reprinting The Job.' });
+    const claimed = job.status === 'printing';
+    const claimMatches = claimed && req.body?.claimed_at === job.claimed_at;
+    if (((claimed || job.source === 'print_recovery') && action === 'void') ||
+        ((action === 'printed' || action === 'review') &&
+          (claimed || req.body?.claimed_at != null) && !claimMatches) ||
+        (action === 'requeue' && (!claimMatches || review || job.error ||
+          isExpiredPrintClaim(job) || req.body?.no_copies_sent !== true))) {
+      return res.status(409).json({ success: false, error: 'Check The Current Print Claim And Review Any Missing Copies.' });
     }
 
     if (action === 'reprint') {
+      if (!['printed', 'voided'].includes(job.status)) {
+        return res.status(409).json({ success: false, error: 'Resolve The Original Print Job Before Reprinting.' });
+      }
       const receipts = Array.isArray(job.payload?.receipts) ? job.payload.receipts : [];
       if (receipts.length === 0) {
         return res.status(400).json({
@@ -203,28 +211,10 @@ export default async function handler(req, res) {
         .maybeSingle();
       if (copyErr) throw copyErr;
 
-      let originalVoided = false;
-      const shouldVoidOriginal = Boolean(req.body?.void_original);
-      if (shouldVoidOriginal && ['queued', 'printing'].includes(String(job.status || '').toLowerCase())) {
-        const { data: voidedOrig, error: voidErr } = await getSupabase()
-          .from('commander_print_jobs')
-          .update({ status: 'voided' })
-          .eq('id', job.id)
-          .in('status', ['queued', 'printing'])
-          .select('id, status')
-          .maybeSingle();
-        if (voidErr) {
-          console.warn('[print-jobs/[id]] void original after reprint warning:', voidErr.message || voidErr);
-        } else if (voidedOrig) {
-          originalVoided = true;
-        }
-      }
-
       return res.status(201).json({
         success: true,
         data: {
           job: copy,
-          original_voided: originalVoided,
           message: `${receipts.length} Receipt(s) Queued For Reprint.`,
         }
       });
@@ -255,9 +245,33 @@ export default async function handler(req, res) {
       expectedStatuses = ['queued', 'printing'];
     } else if (action === 'review') {
       if (review && job.status === 'printing') return res.status(200).json({ success: true, data: { job } });
-      const snapshot = makePrintDeliveryReview(req.body?.copies, req.body?.sent, req.body?.uncertain, req.body?.role);
+      const allUnknown = req.body?.claim_expired === true;
+      if (allUnknown && !isExpiredPrintClaim(job)) {
+        return res.status(409).json({ success: false, error: 'The Print Claim Is Still Active.' });
+      }
+      const isReprint = job.source === 'reprint';
+      const [{ data: venue, error: venueError }, { data: settings, error: settingsError }] = await Promise.all([
+        getSupabase().from('poker_venues').select('name').eq('id', job.venue_id).maybeSingle(),
+        getSupabase().from('commander_venue_settings').select('club_logo_url').eq('venue_id', job.venue_id).maybeSingle(),
+      ]);
+      if (venueError || settingsError) throw venueError || settingsError;
+      const receipts = Array.isArray(job.payload?.receipts) ? job.payload.receipts : [];
+      const brandedJob = { ...job, payload: { ...job.payload, receipts: receipts.map((receipt) => ({
+        ...receipt,
+        venue_name: receipt.venue_name || receipt.venueName || venue?.name,
+        venue_logo_url: receipt.venue_logo_url || receipt.venueLogoUrl || settings?.club_logo_url,
+      })) } };
+      const copies = buildThermalReceiptsForJob(brandedJob, { isReprint, disableDualCopy: true }).map((copy) => ({
+        ...copy,
+        isReprint: isReprint || Boolean(copy.isReprint),
+      }));
+      const snapshot = allUnknown
+        ? makePrintDeliveryReview(copies, 0, true, getPrintJobRole(job), true)
+        : copies.length === req.body?.copy_count
+          ? makePrintDeliveryReview(copies, req.body?.sent, req.body?.uncertain, getPrintJobRole(job))
+          : null;
       updates = {
-        error: snapshot || req.body?.copies === undefined
+        error: snapshot || req.body?.copy_count === undefined
           ? 'Printer Delivery Needs Review. Check For Copies Before Reprinting.'
           : 'Printer Delivery Needs Review. This Batch Could Not Be Saved For Copy Recovery.',
       };
@@ -265,14 +279,15 @@ export default async function handler(req, res) {
       expectedStatuses = ['printing'];
     } else if (action === 'requeue') {
       updates = { status: 'queued', claimed_at: null, error: req.body?.error ? String(req.body.error).slice(0, 300) : null };
-      expectedStatuses = ['queued', 'printing', 'printed', 'voided'];
+      expectedStatuses = ['printing'];
     }
 
     let update = getSupabase().from('commander_print_jobs')
-      .update(updates).eq('id', id).in('status', expectedStatuses);
-    if (action === 'review' && updates.payload) {
-      update = update.is('payload->print_delivery_review', null);
-      if (job.claimed_at) update = update.eq('claimed_at', job.claimed_at);
+      .update(updates).eq('id', id).eq('status', job.status).in('status', expectedStatuses);
+    if (job.status === 'printing') {
+      update = job.claimed_at ? update.eq('claimed_at', job.claimed_at) : update.is('claimed_at', null);
+      if (!review) update = update.is('payload->print_delivery_review', null);
+      update = job.error ? update.eq('error', job.error) : update.is('error', null);
     }
     const { data: updated, error } = await update.select().maybeSingle();
 

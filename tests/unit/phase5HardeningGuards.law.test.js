@@ -13,7 +13,7 @@
  *  3. JackpotSolvencyForecastPanel <-> real GET /api/promotions/solvency-forecast
  *     (non-zero reserve balance, runway/recovery days, critical alert rendering).
  *  4. PrintQueueAlertDrawer <-> real POST /api/print-jobs/[id]
- *     (reprint with void_original: true voids the original stuck job cleanly).
+ *     (a pending or claimed job cannot be replaced by a full reprint).
  *  5. Zero-orphan-panel law across src/components/commander/promotions/*Panel.jsx.
  *  6. MilestoneRewardsPanel + front-desk check-in/scan banners + CAS 409 UI wiring.
  *  7. Zero em-dashes, en-dashes, or emojis across all Phase 5 P5-B source files.
@@ -297,10 +297,10 @@ describe('Law 2 - W2gFilingQueuePanel & JackpotSolvencyForecastPanel consume exa
 });
 
 // ============================================================================
-// 3. Print Job Reprint with void_original: true
+// 3. Print Job Reprint of Pending Jobs
 // ============================================================================
-describe('Law 3 - Print job reprint with void_original transitions stuck original job to voided', () => {
-  it('inserts queued reprint copy and marks original queued/printing job voided', async () => {
+describe('Law 3 - Print job reprint preserves an unresolved original', () => {
+  it('refuses to copy or void a queued job in a reprint request', async () => {
     harness.reset({
       commander_staff: [MANAGER],
       commander_print_jobs: [
@@ -321,11 +321,9 @@ describe('Law 3 - Print job reprint with void_original transitions stuck origina
       headers: await staffHeader(MANAGER),
       body: { action: 'reprint', void_original: true },
     });
-    expect(res.statusCode).toBe(201);
-    expect(res.body.data.original_voided).toBe(true);
-    expect(res.body.data.job.status).toBe('queued');
-    expect(res.body.data.job.reprint_of).toBe('pj-stuck-99');
-    expect(harness.db.tables.commander_print_jobs.find((j) => j.id === 'pj-stuck-99').status).toBe('voided');
+    expect(res.statusCode).toBe(409);
+    expect(harness.db.tables.commander_print_jobs).toHaveLength(1);
+    expect(harness.db.tables.commander_print_jobs[0].status).toBe('queued');
   });
 });
 

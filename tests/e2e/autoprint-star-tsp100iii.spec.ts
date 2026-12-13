@@ -873,7 +873,11 @@ test('Print Station holds an uncertain batch and queues only the selected missin
         if (request.action === 'claim') job.status = 'printing';
         if (request.action === 'printed') job.status = 'printed';
         if (request.action === 'review') {
-          suppliedCopies = request.copies;
+          expect(request.copies).toBeUndefined();
+          expect(request.copy_count).toBe(3);
+          suppliedCopies = (parent.payload.receipts as Array<Record<string, unknown>>).map((receipt) => ({
+            ...receipt, title: parent.title, lines: [{ label: 'Player', value: receipt.player_name }],
+          }));
           expect(request.sent).toBe(1);
           expect(request.uncertain).toBe(true);
           job.error = 'Printer Delivery Needs Review';

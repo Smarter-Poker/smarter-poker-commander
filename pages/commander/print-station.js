@@ -27,7 +27,7 @@ import {
   FileText, CreditCard, Armchair, TestTube2, Usb, Monitor, Wifi
 } from 'lucide-react';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
-import { PREPARED_PRINT_COPY } from '../../src/lib/commander/printDeliveryReview';
+import { getPrintJobRole, isExpiredPrintClaim, PREPARED_PRINT_COPY } from '../../src/lib/commander/printDeliveryReview';
 import { SatinButton } from '../../src/components/commander/shared/Satin';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -805,6 +805,7 @@ export default function PrintStation() {
     }
 
     let status = job.status;
+    let claimedAt = null;
     if (status === 'printing') {
       setToast({ type: 'error', text: job.error || 'This Job Is Already Claimed.' });
       return false;
@@ -817,6 +818,7 @@ export default function PrintStation() {
         return false;
       }
       status = 'printing';
+      claimedAt = claim.job?.claimed_at ?? null;
     }
 
     const receipts = asArray(job?.payload?.receipts);
@@ -824,11 +826,7 @@ export default function PrintStation() {
     const firstKind = firstReceipt?.receipt_kind || job?.job_type || 'receipt';
     const prepared = firstKind === PREPARED_PRINT_COPY;
     const effectiveReprint = isReprint || job?.source === 'reprint';
-    const role = prepared ? job.payload.print_role : job?.job_type === 'buyin'
-      ? 'tournament'
-      : (firstKind === 'cashier_receipt' || firstKind === 'w2g'
-        ? 'cage'
-        : (job?.job_type === 'seat_change' || job?.job_type === 'table_break' || firstKind === 'cash_seat' ? 'floor' : ''));
+    const role = getPrintJobRole(job);
     const receiptKind = firstKind === 'cashier_receipt'
       ? 'cashier'
       : (job?.job_type === 'buyin' ? 'buyin' : firstKind);
@@ -836,6 +834,7 @@ export default function PrintStation() {
       ? buildThermalReceiptsForJob(job, {
           venueName: venueName || 'Club Commander Poker Room',
           isReprint: effectiveReprint,
+          disableDualCopy: true,
         })
       : [];
 
@@ -854,7 +853,7 @@ export default function PrintStation() {
       isReprint: effectiveReprint,
       deferCopyReview: true,
       openDrawer: firstKind === 'w2g' || prepared ? false : undefined,
-      disableDualCopy: job?.job_type === 'buyin',
+      disableDualCopy: true,
       dedupeKey: !isReprint && job?.id ? `job:${job.id}` : '',
       ...(isMemberCardJob
         ? {
@@ -872,10 +871,10 @@ export default function PrintStation() {
     if (!printed) {
       if (printRes?.method === 'review') {
         const result = await act(job.id, 'review', {
-          copies: printRes.copies,
+          copy_count: printRes.copies?.length,
+          claimed_at: claimedAt,
           sent: printRes.sent,
           uncertain: printRes.uncertain,
-          role,
         });
         if (result.ok && result.job?.payload?.print_delivery_review) setReviewJob(result.job);
         setToast({ type: 'error', text: result.ok ? printRes.error : `${printRes.error} ${result.message || ''}`.trim() });
@@ -883,14 +882,14 @@ export default function PrintStation() {
         return false;
       }
       setPopupBlocked(true);
-      await act(job.id, 'requeue', { error: 'Popup Blocked On The Print Station', no_copies_sent: true });
+      await act(job.id, 'requeue', { error: 'Popup Blocked On The Print Station', no_copies_sent: true, claimed_at: claimedAt });
       setToast({ type: 'error', text: 'Popup Blocked. The Job Was Put Back In The Queue.' });
       await fetchJobs();
       return false;
     }
 
     if (status === 'printing') {
-      const done = await act(job.id, 'printed');
+      const done = await act(job.id, 'printed', { claimed_at: claimedAt });
       if (!done.ok && !silent) setToast({ type: 'error', text: done.message });
     }
 
@@ -963,7 +962,16 @@ export default function PrintStation() {
   }, [tab, fetchOpenReviews]);
 
   const viewCopyReview = async (job) => {
-    const loaded = await withReceipts(job);
+    let loaded = await withReceipts(job);
+    if (!loaded?.payload?.print_delivery_review && isExpiredPrintClaim(loaded)) {
+      if (!await requestConfirm({
+        title: 'Review Unconfirmed Print Job',
+        message: 'Check That The Original Station Has Stopped Sending This Job. Then Check Which Copies Came Out.',
+        confirmLabel: 'Review Copies',
+      })) return;
+      const result = await act(job.id, 'review', { claim_expired: true, claimed_at: loaded.claimed_at ?? null });
+      if (result.ok) loaded = result.job;
+    }
     if (!loaded?.payload?.print_delivery_review) {
       setToast({ type: 'error', text: 'No Saved Copy Review For This Job.' });
       return;
@@ -1002,7 +1010,7 @@ export default function PrintStation() {
         await printJob(job);
         return;
       }
-      const result = await act(job.id, action);
+      const result = await act(job.id, action, { claimed_at: job.claimed_at ?? null });
       if (result.ok) {
         if (action === 'printed' || action === 'void') {
           setReviewJob((previous) => previous?.id === job.id ? null : previous);
@@ -1610,7 +1618,7 @@ export default function PrintStation() {
             Print
           </SatinButton>
 
-          {(job.status === 'queued' || job.status === 'printing') && (
+          {job.status === 'queued' && (
             <>
               <SatinButton variant="primary"
                 onClick={() => runAction(job, 'printed')}
@@ -1619,24 +1627,26 @@ export default function PrintStation() {
               >
                 <Check className="w-4 h-4" /> Mark Printed
               </SatinButton>
-              <SatinButton variant="danger"
-                onClick={() => runAction(job, 'void')}
-                disabled={busyId === `${job.id}-void`}
-                className="flex-1 min-w-[90px] min-h-[44px] rounded-xl border border-[#EF4444]/40 text-[#EF4444] text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
-              >
-                <X className="w-4 h-4" /> Void
-              </SatinButton>
+              {job.source !== 'print_recovery' && (
+                <SatinButton variant="danger"
+                  onClick={() => runAction(job, 'void')}
+                  disabled={busyId === `${job.id}-void`}
+                  className="flex-1 min-w-[90px] min-h-[44px] rounded-xl border border-[#EF4444]/40 text-[#EF4444] text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
+                >
+                  <X className="w-4 h-4" /> Void
+                </SatinButton>
+              )}
             </>
           )}
 
-          {job.status === 'printing' && job.error && (
+          {job.status === 'printing' && (job.error || isExpiredPrintClaim(job)) && (
             <SatinButton variant="secondary" onClick={() => viewCopyReview(job)}>
               Review Copies
             </SatinButton>
           )}
           <SatinButton variant="secondary"
             onClick={() => runAction(job, 'reprint')}
-            disabled={busyId === `${job.id}-reprint` || job.status === 'printing'}
+            disabled={busyId === `${job.id}-reprint` || !['printed', 'voided'].includes(job.status)}
             className="flex-1 min-w-[100px] min-h-[44px] rounded-xl text-[#F2F7FF] text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
           >
             <RotateCcw className="w-4 h-4" /> Reprint

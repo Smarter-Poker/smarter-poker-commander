@@ -1,7 +1,22 @@
 // Review records freeze the actual rendered copy order after an uncertain send.
 export const PREPARED_PRINT_COPY = 'prepared_print_copy';
 
-export function makePrintDeliveryReview(copies, sent, uncertain, role) {
+export function getPrintJobRole(job) {
+  const kind = job?.payload?.receipts?.[0]?.receipt_kind;
+  if (kind === PREPARED_PRINT_COPY) return job.payload.print_role;
+  if (job?.job_type === 'buyin') return 'tournament';
+  if (kind === 'cashier_receipt' || kind === 'w2g') return 'cage';
+  if (job?.job_type === 'seat_change' || job?.job_type === 'table_break' || kind === 'cash_seat') return 'floor';
+  return '';
+}
+
+export const PRINT_CLAIM_TIMEOUT_MS = 5 * 60 * 1000;
+
+export function isExpiredPrintClaim(job, now = Date.now()) {
+  return job?.status === 'printing' && Date.parse(job.claimed_at || job.created_at) <= now - PRINT_CLAIM_TIMEOUT_MS;
+}
+
+export function makePrintDeliveryReview(copies, sent, uncertain, role, allUnknown = false) {
   if (!Array.isArray(copies) || copies.length === 0 || copies.length > 1500 ||
       !Number.isInteger(sent) || sent < 0 || sent >= copies.length ||
       typeof uncertain !== 'boolean' || (sent === 0 && !uncertain) ||
@@ -13,7 +28,7 @@ export function makePrintDeliveryReview(copies, sent, uncertain, role) {
     role: ['cage', 'tournament', 'floor'].includes(role) ? role : '',
     copies: copies.map((receipt, index) => ({
       receipt,
-      state: index < sent ? 'sent' : (index === sent && uncertain ? 'unknown' : 'unsent'),
+      state: allUnknown ? 'unknown' : (index < sent ? 'sent' : (index === sent && uncertain ? 'unknown' : 'unsent')),
     })),
   };
 }
