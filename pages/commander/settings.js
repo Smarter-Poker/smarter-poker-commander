@@ -13,8 +13,14 @@ import { getEffectivePermissions } from '@smarter-poker/commander-shared/lib/com
 import { hasFeature } from '../../src/lib/commander/tierConfig';
 import { SUBSCRIPTION_UPDATED_EVENT } from '../../src/lib/commander/routeGate';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
-import PageHelp from '../../src/components/commander/shared/PageHelp';
-import LoadError from '../../src/components/commander/shared/LoadError';
+const PageHelp = dynamic(
+  () => import('../../src/components/commander/shared/PageHelp'),
+  { ssr: false }
+);
+const LoadError = dynamic(
+  () => import('../../src/components/commander/shared/LoadError'),
+  { ssr: false }
+);
 import { SatinButton, SatinChip } from '../../src/components/commander/shared/Satin';
 import { broadcastChange, useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
@@ -106,7 +112,8 @@ export const SETTINGS_TABS = [
 /** Links written before the tabs existed (#branding, #waitlist ...) still land. */
 export const SETTINGS_HASH_TO_TAB = {
   branding: 'room', 'room-profile': 'room', 'business-day': 'schedule', notifications: 'alerts',
-  waitlist: 'floor', display: 'floor', 'kiosk-floor': 'floor', 'time-billing': 'billing', 'time-packages': 'billing',
+  waitlist: 'floor', display: 'floor', 'kiosk-floor': 'floor', 'tablet-ops': 'floor',
+  'floor-attention-alerts': 'floor', 'floor-role-permissions': 'floor', 'time-billing': 'billing', 'time-packages': 'billing',
 };
 
 export const GAME_TYPE_CHOICES = [
@@ -603,10 +610,14 @@ export default function CommanderSettingsPage() {
     return () => controller.abort();
   }, [venueId, fetchSettings]);
 
+  const lastLocalSubpanelSaveAtRef = useRef(0);
+  const tabletOpsDirtyRef = useRef(false);
+
   // Cross-tab + cross-device sync — NEVER silently clobber unsaved edits!
   const syncSettings = useCallback(() => {
     if (!venueId) return;
-    if (isDirtyRef.current) {
+    if (Date.now() - lastLocalSubpanelSaveAtRef.current < 3000) return;
+    if (isDirtyRef.current || tabletOpsDirtyRef.current) {
       setRemoteUpdatePending(true);
       return;
     }
@@ -2069,7 +2080,10 @@ export default function CommanderSettingsPage() {
                 controlsDisabled={controlsDisabled}
                 canManageSettings={canManageSettings}
                 settingsLoaded={settingsLoaded}
+                onDirtyChange={(dirty) => { tabletOpsDirtyRef.current = Boolean(dirty); }}
+                onLocalSave={() => { lastLocalSubpanelSaveAtRef.current = Date.now(); }}
                 onSaved={(nextOps) => {
+                  lastLocalSubpanelSaveAtRef.current = Date.now();
                   setTabletOps(nextOps);
                   broadcastChange('settings');
                 }}

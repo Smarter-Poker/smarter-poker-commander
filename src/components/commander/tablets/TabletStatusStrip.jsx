@@ -182,8 +182,9 @@ function TabletKioskOverlays({
           aria-modal="true"
           aria-label="Tablet Unpaired - Scan Or Enter Manager PIN"
           data-testid="tablet-remote-revoked-screen"
+          data-dark-surface="true"
           style={{
-            position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 55,
+            position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 55,
             background: '#040D18',
             display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24,
           }}
@@ -228,10 +229,11 @@ function TabletKioskOverlays({
           tabIndex={0}
           aria-label="Wake Dimmed Tablet Display"
           data-testid="tablet-kiosk-dim-overlay"
+          data-dark-surface="true"
           onClick={wake}
           onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') wake(); }}
           style={{
-            position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 52,
+            position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 52,
             background: 'rgba(4,13,24,0.96)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             cursor: 'pointer',
@@ -490,9 +492,9 @@ export default function TabletStatusStrip({
           <div
             role="group"
             aria-label="Tablet Language"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0, color: '#BDD0E2' }}
           >
-            <Languages size={13} color="#BDD0E2" aria-hidden="true" />
+            <Languages size={13} color="currentColor" aria-hidden="true" />
             <SatinChip
               selected={normalizeTabletLang(lang) === 'en'}
               onClick={(e) => {
@@ -501,7 +503,7 @@ export default function TabletStatusStrip({
                 onChangeLang('en');
               }}
               aria-label="Switch Language To English"
-              style={{ padding: '2px 8px', fontSize: 11, fontWeight: 800 }}
+              style={{ minWidth: 44, minHeight: 44, padding: '2px 10px', fontSize: 11, fontWeight: 800 }}
             >
               EN
             </SatinChip>
@@ -513,7 +515,7 @@ export default function TabletStatusStrip({
                 onChangeLang('es');
               }}
               aria-label="Switch Language To Spanish"
-              style={{ padding: '2px 8px', fontSize: 11, fontWeight: 800 }}
+              style={{ minWidth: 44, minHeight: 44, padding: '2px 10px', fontSize: 11, fontWeight: 800 }}
             >
               ES
             </SatinChip>
@@ -549,7 +551,7 @@ export default function TabletStatusStrip({
             size="sm"
             onClick={onDismissDealerHandoff}
             aria-label="Dismiss Dealer Handoff Banner"
-            style={{ padding: '4px 8px' }}
+            style={{ minWidth: 44, minHeight: 44, padding: '4px 8px' }}
           >
             <X size={14} />
           </SatinButton>
@@ -588,7 +590,7 @@ export default function TabletStatusStrip({
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 800, color: '#F2F7FF' }}>
-                  <ArrowRightLeft size={16} color="#F2F7FF" aria-hidden="true" />
+                  <ArrowRightLeft size={16} color="currentColor" aria-hidden="true" />
                   <span>
                     Move Order: Seat {order.from_seat} - {order.player_name || 'Player'} -&gt; Table {order.to_table} Seat {order.to_seat}
                   </span>
@@ -599,7 +601,7 @@ export default function TabletStatusStrip({
                     size="sm"
                     disabled={printingMoveId === orderKey}
                     onClick={() => handlePrintMoveSlip(order)}
-                    style={{ minHeight: 36, padding: '4px 10px', fontSize: 12, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                    style={{ minHeight: 44, padding: '4px 12px', fontSize: 12, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 5 }}
                   >
                     <Printer size={13} aria-hidden="true" /> Print Move Slip
                   </SatinButton>
@@ -608,7 +610,7 @@ export default function TabletStatusStrip({
                     size="sm"
                     onClick={() => setDismissedMoveIds((prev) => ({ ...prev, [orderKey]: true }))}
                     aria-label="Dismiss Move Order"
-                    style={{ minHeight: 36, padding: '4px 8px' }}
+                    style={{ minWidth: 44, minHeight: 44, padding: '4px 8px' }}
                   >
                     <X size={14} />
                   </SatinButton>

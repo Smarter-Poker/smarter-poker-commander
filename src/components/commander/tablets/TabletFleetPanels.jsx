@@ -5,7 +5,7 @@
  * to keep Table Tablets hydration fast and lightweight.
  *
  * Includes:
- *   - TabletFleetAssignmentBody: heartbeat & low-battery (< 15%) fleet rows,
+ *   - TabletFleetAssignmentBody: heartbeat & low-battery (<= 15%) fleet rows,
  *     per-tablet Revoke Tablet, Ping Tablet, Reassign Table, Copy URL, QR Pair,
  *     Preview In New Tab link, and manager-only Unpair All Devices.
  *   - QrPairingWizardModal: table selector, pure SVG QR code (via qrcode),
@@ -74,7 +74,7 @@ export function extractDeviceTelemetry(device) {
   const lowBattery = Boolean(
     device?.low_battery === true
     || tel.low_battery === true
-    || (pct !== null && pct < 15 && charging !== true)
+    || (pct !== null && pct <= 15 && charging !== true)
   );
   const rawSync = String(tel.sync_mode ?? device?.sync_mode ?? cfg.sync_mode ?? '').trim().toLowerCase();
   const isOnline = Boolean(device?.is_online);
@@ -149,6 +149,16 @@ function buildTabletUrl(tableNum, venueId, preview = false) {
   return `${origin}/commander/tablet/${tableNum}${qs ? `?${qs}` : ''}`;
 }
 
+function formatPairCountdown(expiresAt, nowMs) {
+  if (!expiresAt || !nowMs) return '';
+  const targetMs = Date.parse(String(expiresAt));
+  if (!Number.isFinite(targetMs)) return '';
+  const diffSec = Math.max(0, Math.floor((targetMs - nowMs) / 1000));
+  const mins = Math.floor(diffSec / 60);
+  const secs = diffSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 export function QrPairingWizardModal({
   open,
   initialTable,
@@ -166,6 +176,7 @@ export function QrPairingWizardModal({
   const [selectedTable, setSelectedTable] = useState(initialTable || tableNumbers[0] || 1);
   const [minting, setMinting] = useState(false);
   const [minted, setMinted] = useState(null);
+  const [nowMs, setNowMs] = useState(0);
   const [copiedToken, setCopiedToken] = useState(false);
   const [copiedPairLink, setCopiedPairLink] = useState(false);
   const onCloseRef = useRef(onClose);
@@ -184,10 +195,20 @@ export function QrPairingWizardModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, initialTable]);
 
+  useEffect(() => {
+    if (!open || !minted?.expires_at) return undefined;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [open, minted?.expires_at]);
+
   if (!open) return null;
 
   const kioskUrl = buildTabletUrl(selectedTable, venueId, false);
+  const activeQrUrl = minted?.pairing_url || kioskUrl;
   const previewUrl = `/commander/tablet/${selectedTable}?venue=${encodeURIComponent(venueId || '')}&preview=1`;
+  const countdownText = minted?.expires_at ? formatPairCountdown(minted.expires_at, nowMs || Date.now()) : '';
+  const isExpired = Boolean(minted?.expires_at && nowMs > 0 && Date.parse(String(minted.expires_at)) <= nowMs);
 
   const mintPairingToken = async () => {
     setMinting(true);
@@ -195,18 +216,38 @@ export function QrPairingWizardModal({
       const res = await commanderFetch('/api/commander/dealer/device-token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind: 'tablet', table_number: selectedTable }),
+        body: JSON.stringify({
+          action: 'fleet_pairing_sheet',
+          venue_id: venueId,
+          table_numbers: [selectedTable],
+        }),
       });
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success) {
         const d = apiData(json);
+        const item = asArray(d.items)[0] || asArray(d.tables)[0] || d;
+        const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+        const rawUrl = String(item?.pairing_url || item?.qr_url || '').trim();
+        const pairingCode = String(item?.pairing_code || '').trim();
+        let pairingUrl = rawUrl && rawUrl.startsWith('/') && origin ? `${origin}${rawUrl}` : rawUrl;
+        if (!pairingUrl && pairingCode) {
+          const params = new URLSearchParams();
+          if (venueId !== undefined && venueId !== null && venueId !== '') params.set('venue', String(venueId));
+          params.set('pair', pairingCode);
+          pairingUrl = `${origin}/commander/tablet/${selectedTable}?${params.toString()}`;
+        }
+        const resolvedExpiresAt = item?.expires_at || d.expires_at || new Date(Date.now() + 15 * 60 * 1000).toISOString();
         setMinted({
-          token: d.token,
-          pairing_id: d.pairing_id,
-          table_number: d.table_number || selectedTable,
-          expires_at: d.expires_at,
+          pairing_url: pairingUrl || kioskUrl,
+          pairing_code: pairingCode,
+          pairing_label: item?.pairing_label || `T${String(selectedTable).padStart(2, '0')}`,
+          token: pairingCode || d.token || '',
+          pairing_id: item?.pairing_label || d.pairing_id || '',
+          table_number: item?.table_number || selectedTable,
+          expires_at: resolvedExpiresAt,
         });
-        setToast?.({ type: 'success', text: `Fresh Pairing Token Issued For Table ${selectedTable}` });
+        setNowMs(Date.now());
+        setToast?.({ type: 'success', text: `15-Minute Pairing QR Issued For Table ${selectedTable}` });
         onPairedRef.current?.();
       } else {
         setToast?.({ type: 'error', text: apiError(json, 'Could Not Issue Pairing Token') });
@@ -218,19 +259,20 @@ export function QrPairingWizardModal({
   };
 
   const copyToken = async () => {
-    if (!minted?.token) return;
+    const codeVal = minted?.pairing_code || minted?.token;
+    if (!codeVal) return;
     try {
-      await navigator.clipboard.writeText(minted.token);
+      await navigator.clipboard.writeText(codeVal);
       setCopiedToken(true);
       setTimeout(() => setCopiedToken(false), 2000);
     } catch {
-      setToast?.({ type: 'error', text: 'Could Not Copy Pairing Token' });
+      setToast?.({ type: 'error', text: 'Could Not Copy Pairing Code' });
     }
   };
 
   const copyPairingLink = async () => {
     try {
-      await navigator.clipboard.writeText(kioskUrl);
+      await navigator.clipboard.writeText(minted?.pairing_url || kioskUrl);
       setCopiedPairLink(true);
       setToast?.({ type: 'success', text: `Pairing Link Copied For Table ${selectedTable}` });
       setTimeout(() => setCopiedPairLink(false), 2000);
@@ -293,10 +335,14 @@ export function QrPairingWizardModal({
         </label>
 
         <div style={{ marginTop: 14, padding: 16, borderRadius: 12, background: '#061321', border: '1px solid #2A4560', textAlign: 'center' }}>
-          <TabletQrSvg target={kioskUrl} size={180} />
-          <div style={{ marginTop: 10, fontSize: 12, color: '#BDD0E2', wordBreak: 'break-all' }}>{kioskUrl}</div>
+          <TabletQrSvg target={activeQrUrl} size={180} />
+          <div style={{ marginTop: 10, fontSize: 12, color: '#BDD0E2', wordBreak: 'break-all' }}>
+            {minted?.pairing_url ? `Signed 15-Min Pairing QR · Table ${selectedTable}` : kioskUrl}
+          </div>
           <div style={{ marginTop: 6, fontSize: 11, color: '#9FB3C8' }}>
-            Scan On The Table Tablet Or Open The Link While Signed In To Pair Table {selectedTable}.
+            {minted?.pairing_url
+              ? `Scan On The Table Tablet Camera To Pair Table ${selectedTable} Automatically (No Staff Sign-In Needed).`
+              : `Mint A 15-Minute Pairing Code Below To Scan Directly, Or Open The Kiosk Link While Signed In To Pair Table ${selectedTable}.`}
           </div>
         </div>
 
@@ -335,14 +381,33 @@ export function QrPairingWizardModal({
 
           {minted && (
             <div style={{ marginTop: 10, padding: 10, borderRadius: 8, border: '1px solid rgba(16, 84, 174,0.45)', background: 'rgba(16, 84, 174,0.1)' }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}>
-                Token Ready · Tablet {String(minted.pairing_id || '').slice(-8).toUpperCase()}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: '#F2F7FF' }}>
+                  Pairing QR Ready · {minted.pairing_label || `Table ${selectedTable}`}
+                </div>
+                {countdownText && (
+                  <span
+                    data-testid="qr-wizard-countdown"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      padding: '2px 8px',
+                      borderRadius: 999,
+                      fontSize: 11,
+                      fontWeight: 800,
+                      fontFamily: 'monospace',
+                      background: isExpired ? 'rgba(239, 68, 68, 0.2)' : 'rgba(16, 84, 174, 0.25)',
+                      color: isExpired ? '#FCA5A5' : '#F2F7FF',
+                    }}
+                  >
+                    <Clock size={12} aria-hidden="true" />
+                    {isExpired ? 'Expired' : `Expires In ${countdownText}`}
+                  </span>
+                )}
               </div>
               <div style={{ marginTop: 4, fontSize: 11, color: '#BDD0E2', lineHeight: 1.45 }}>
-                Open The Table Link On The Tablet While Signed In, Or Enter Any Staff PIN On The Tablet To Pair Automatically. Copy The Raw Token Below For Managed Provisioning.
-              </div>
-              <div style={{ marginTop: 6, fontSize: 11, color: '#BDD0E2', fontFamily: 'monospace', wordBreak: 'break-all' }}>
-                {minted.token.slice(0, 48)}...
+                Scan The QR Code Above With The Table Tablet Camera Or Copy The Signed Pairing Link Below. Valid For 15 Minutes.
               </div>
               <div style={{ marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <SatinButton
@@ -354,15 +419,17 @@ export function QrPairingWizardModal({
                   {copiedPairLink ? <CheckCircle size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
                   {copiedPairLink ? 'Pairing Link Copied' : 'Copy Pairing Link'}
                 </SatinButton>
-                <SatinButton
-                  variant="secondary"
-                  size="sm"
-                  onClick={copyToken}
-                  style={{ flex: 1, minHeight: 44 }}
-                >
-                  {copiedToken ? <CheckCircle size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-                  {copiedToken ? 'Token Copied' : 'Copy Pairing Token'}
-                </SatinButton>
+                {(minted.pairing_code || minted.token) && (
+                  <SatinButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={copyToken}
+                    style={{ flex: 1, minHeight: 44 }}
+                  >
+                    {copiedToken ? <CheckCircle size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                    {copiedToken ? 'Code Copied' : 'Copy Pairing Code'}
+                  </SatinButton>
+                )}
               </div>
             </div>
           )}
@@ -443,13 +510,19 @@ export function RevokeConfirmModal({ target, busy, onConfirm, onClose }) {
   );
 }
 
-export function ReassignTabletModal({ target, tables, busy, onConfirm, onClose }) {
+export function ReassignTabletModal({ target, tables, busy, result = null, onConfirm, onClose, setToast }) {
   const tableNumbers = useMemo(
     () => asArray(tables).map((t) => Number(t.table_number || t.number)).filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b),
     [tables]
   );
-  const firstAlternative = tableNumbers.find((n) => n !== Number(target?.from_table)) || tableNumbers[0] || 1;
+  const destinationTables = useMemo(
+    () => tableNumbers.filter((n) => n !== Number(target?.from_table)),
+    [tableNumbers, target?.from_table]
+  );
+  const firstAlternative = destinationTables[0] ?? '';
   const [toTable, setToTable] = useState(firstAlternative);
+  const [nowMs, setNowMs] = useState(0);
+  const [copiedLink, setCopiedLink] = useState(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const busyRef = useRef(busy);
@@ -459,15 +532,38 @@ export function ReassignTabletModal({ target, tables, busy, onConfirm, onClose }
 
   useEffect(() => {
     if (!target) return undefined;
-    const nums = tableNumbersRef.current;
-    const alt = nums.find((n) => n !== Number(target.from_table)) || nums[0] || 1;
-    setToTable(alt);
+    const nums = tableNumbersRef.current.filter((n) => n !== Number(target.from_table));
+    setToTable(nums[0] ?? '');
+    setCopiedLink(false);
     const onKey = (e) => { if (e.key === 'Escape' && !busyRef.current) onCloseRef.current?.(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [target]);
 
+  useEffect(() => {
+    if (!result?.expires_at) return undefined;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [result?.expires_at]);
+
   if (!target) return null;
+
+  const isSameTable = !toTable || Number(toTable) === Number(target.from_table);
+  const countdownText = result?.expires_at ? formatPairCountdown(result.expires_at, nowMs || Date.now()) : '';
+  const isExpired = Boolean(result?.expires_at && nowMs > 0 && Date.parse(String(result.expires_at)) <= nowMs);
+
+  const copyReassignLink = async () => {
+    if (!result?.pairing_url) return;
+    try {
+      await navigator.clipboard.writeText(result.pairing_url);
+      setCopiedLink(true);
+      setToast?.({ type: 'success', text: `Pairing Link Copied For Table ${result.to_table}` });
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      setToast?.({ type: 'error', text: 'Could Not Copy Pairing Link' });
+    }
+  };
 
   return (
     <div
@@ -479,61 +575,133 @@ export function ReassignTabletModal({ target, tables, busy, onConfirm, onClose }
         depth="raised"
         className="cmd-satin-sheet"
         onClick={(e) => e.stopPropagation()}
-        style={{ maxWidth: 420, width: '100%', padding: 20 }}
+        style={{ maxWidth: 440, width: '100%', padding: 20 }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-          <ArrowRightLeft size={18} color="#F2F7FF" aria-hidden="true" />
-          <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#F2F7FF' }}>
-            Reassign Table {target.from_table} Tablet
-          </h3>
-        </div>
-        <p style={{ margin: '0 0 14px', fontSize: 13, color: '#BDD0E2', lineHeight: 1.5 }}>
-          Revokes The Prior Pairing For Tablet {target.pairing_label || ''} And Issues A Fresh Credential For The Destination Table.
-        </p>
-        <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#BDD0E2', marginBottom: 16 }}>
-          Destination Table
-          <select
-            value={toTable}
-            onChange={(e) => setToTable(Number(e.target.value))}
-            style={{
-              display: 'block',
-              width: '100%',
-              marginTop: 6,
-              minHeight: 44,
-              padding: '8px 12px',
-              borderRadius: 8,
-              border: '1px solid #445E77',
-              background: '#061321',
-              color: '#F2F7FF',
-              fontSize: 14,
-              fontWeight: 700,
-            }}
-          >
-            {tableNumbers.map((n) => (
-              <option key={n} value={n}>Table {n}</option>
-            ))}
-          </select>
-        </label>
-        <div style={{ display: 'flex', gap: 10 }}>
-          <SatinButton
-            variant="secondary"
-            size="md"
-            disabled={busy}
-            onClick={onClose}
-            style={{ flex: 1, minHeight: 44 }}
-          >
-            Cancel
-          </SatinButton>
-          <SatinButton
-            variant="primary"
-            size="md"
-            disabled={busy}
-            onClick={() => onConfirm?.({ ...target, to_table: toTable })}
-            style={{ flex: 1, minHeight: 44 }}
-          >
-            {busy ? 'Reassigning...' : `Move To Table ${toTable}`}
-          </SatinButton>
-        </div>
+        {result ? (
+          <>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <QrCode size={18} color="#F2F7FF" aria-hidden="true" />
+                <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#F2F7FF' }}>
+                  Pair Reassigned Tablet To Table {result.to_table}
+                </h3>
+              </div>
+              {countdownText && (
+                <span
+                  data-testid="reassign-pairing-countdown"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    padding: '2px 8px',
+                    borderRadius: 999,
+                    fontSize: 11,
+                    fontWeight: 800,
+                    fontFamily: 'monospace',
+                    background: isExpired ? 'rgba(239, 68, 68, 0.2)' : 'rgba(16, 84, 174, 0.25)',
+                    color: isExpired ? '#FCA5A5' : '#F2F7FF',
+                  }}
+                >
+                  <Clock size={12} aria-hidden="true" />
+                  {isExpired ? 'Expired' : `Expires In ${countdownText}`}
+                </span>
+              )}
+            </div>
+            <p style={{ margin: '0 0 12px', fontSize: 13, color: '#BDD0E2', lineHeight: 1.5 }}>
+              Table {target.from_table} Pairing Was Revoked. Scan This QR Code On The Tablet Camera To Pair It To Table {result.to_table} Within 15 Minutes.
+            </p>
+            {result.pairing_url && (
+              <div style={{ marginBottom: 14, padding: 14, borderRadius: 12, background: '#061321', border: '1px solid #2A4560', textAlign: 'center' }}>
+                <TabletQrSvg target={result.pairing_url} size={180} />
+                <div style={{ marginTop: 8, fontSize: 11, color: '#BDD0E2' }}>
+                  Signed Pairing QR For Table {result.to_table}
+                </div>
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              {result.pairing_url && (
+                <SatinButton
+                  variant="primary"
+                  size="md"
+                  onClick={copyReassignLink}
+                  style={{ flex: 1, minHeight: 44 }}
+                >
+                  {copiedLink ? <CheckCircle size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                  {copiedLink ? 'Pairing Link Copied' : 'Copy Pairing Link'}
+                </SatinButton>
+              )}
+              <SatinButton
+                variant="secondary"
+                size="md"
+                onClick={onClose}
+                style={{ flex: 1, minHeight: 44 }}
+              >
+                Done
+              </SatinButton>
+            </div>
+          </>
+        ) : (
+          <>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+              <ArrowRightLeft size={18} color="#F2F7FF" aria-hidden="true" />
+              <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#F2F7FF' }}>
+                Reassign Table {target.from_table} Tablet
+              </h3>
+            </div>
+            <p style={{ margin: '0 0 14px', fontSize: 13, color: '#BDD0E2', lineHeight: 1.5 }}>
+              Revokes The Prior Pairing For Tablet {target.pairing_label || ''} And Issues A Fresh Pairing QR For The Destination Table.
+            </p>
+            <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#BDD0E2', marginBottom: 16 }}>
+              Destination Table
+              <select
+                value={toTable}
+                onChange={(e) => setToTable(Number(e.target.value))}
+                disabled={destinationTables.length === 0}
+                style={{
+                  display: 'block',
+                  width: '100%',
+                  marginTop: 6,
+                  minHeight: 44,
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  border: '1px solid #445E77',
+                  background: '#061321',
+                  color: '#F2F7FF',
+                  fontSize: 14,
+                  fontWeight: 700,
+                }}
+              >
+                {destinationTables.length === 0 ? (
+                  <option value="">No Other Tables Available</option>
+                ) : (
+                  destinationTables.map((n) => (
+                    <option key={n} value={n}>Table {n}</option>
+                  ))
+                )}
+              </select>
+            </label>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <SatinButton
+                variant="secondary"
+                size="md"
+                disabled={busy}
+                onClick={onClose}
+                style={{ flex: 1, minHeight: 44 }}
+              >
+                Cancel
+              </SatinButton>
+              <SatinButton
+                variant="primary"
+                size="md"
+                disabled={busy || isSameTable || destinationTables.length === 0}
+                onClick={() => onConfirm?.({ ...target, to_table: Number(toTable) })}
+                style={{ flex: 1, minHeight: 44 }}
+              >
+                {busy ? 'Reassigning...' : toTable ? `Move To Table ${toTable}` : 'Move Table'}
+              </SatinButton>
+            </div>
+          </>
+        )}
       </SatinPanel>
     </div>
   );
@@ -1105,9 +1273,13 @@ export default function TabletFleetPanels({
   const [revokeBusy, setRevokeBusy] = useState(false);
   const [reassignTarget, setReassignTarget] = useState(null);
   const [reassignBusy, setReassignBusy] = useState(false);
+  const [reassignResult, setReassignResult] = useState(null);
   const closeQrWizard = useCallback(() => setQrWizardTable(null), []);
   const closeRevokeModal = useCallback(() => setRevokeTarget(null), []);
-  const closeReassignModal = useCallback(() => setReassignTarget(null), []);
+  const closeReassignModal = useCallback(() => {
+    setReassignTarget(null);
+    setReassignResult(null);
+  }, []);
 
   const fleetCounts = useMemo(() => {
     const allDevices = displayStatus ? Object.values(displayStatus).flat() : [];
@@ -1142,8 +1314,13 @@ export default function TabletFleetPanels({
     if (reassignBusy) return;
     setReassignBusy(true);
     try {
-      const ok = await onReassignTablet?.(payload);
-      if (ok) setReassignTarget(null);
+      const res = await onReassignTablet?.(payload);
+      if (res && typeof res === 'object' && (res.pairing_url || res.pairing_code || res.token)) {
+        setReassignResult(res);
+      } else if (res) {
+        setReassignTarget(null);
+        setReassignResult(null);
+      }
     } finally {
       setReassignBusy(false);
     }
@@ -1167,7 +1344,7 @@ export default function TabletFleetPanels({
               </span>
               {fleetCounts.lowBattery > 0 && (
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 9px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: 'rgba(239,68,68,0.2)', border: '1px solid rgba(248,113,113,0.65)', color: '#FCA5A5' }}>
-                  <BatteryLow size={13} aria-hidden="true" /> {fleetCounts.lowBattery} Low Battery (&lt; 15%)
+                  <BatteryLow size={13} aria-hidden="true" /> {fleetCounts.lowBattery} Low Battery (&lt;= 15%)
                 </span>
               )}
               {fleetCounts.syncDegraded > 0 && (
@@ -1216,7 +1393,12 @@ export default function TabletFleetPanels({
           const devices = displayStatus?.[tNum] || [];
           const isOnline = devices.some((d) => d.is_online);
           const isCopied = copiedTable === tNum;
-          const isFocused = Boolean(focusTableId && String(table.id) === focusTableId);
+          const isFocused = Boolean(
+            focusTableId && (
+              (table.id != null && String(table.id) === focusTableId)
+              || focusTableId === `table-num-${tNum}`
+            )
+          );
           const lastPingAt = pingTimestamps?.[tNum] || null;
           const primaryDevice = devices[0] || null;
           const lowBatDevice = devices.map((d) => extractDeviceTelemetry(d)).find((tel) => tel.lowBattery) || null;
@@ -1233,7 +1415,7 @@ export default function TabletFleetPanels({
             <SatinPanel
               key={tNum}
               depth="row"
-              id={table.id ? `tablet-row-${table.id}` : undefined}
+              id={table.id ? `tablet-row-${table.id}` : `tablet-row-table-num-${tNum}`}
               aria-current={isFocused ? 'true' : undefined}
               style={{
                 display: 'flex',
@@ -1513,11 +1695,14 @@ export default function TabletFleetPanels({
                   <SatinButton
                     variant="ghost"
                     size="sm"
-                    onClick={() => setReassignTarget({
-                      device_id: primaryDevice.device_id,
-                      pairing_label: primaryDevice.pairing_label,
-                      from_table: tNum,
-                    })}
+                    onClick={() => {
+                      setReassignResult(null);
+                      setReassignTarget({
+                        device_id: primaryDevice.device_id,
+                        pairing_label: primaryDevice.pairing_label,
+                        from_table: tNum,
+                      });
+                    }}
                     style={{ minHeight: 44 }}
                   >
                     <ArrowRightLeft size={13} aria-hidden="true" /> Reassign
@@ -1565,8 +1750,10 @@ export default function TabletFleetPanels({
         target={reassignTarget}
         tables={tables}
         busy={reassignBusy}
+        result={reassignResult}
         onConfirm={executeReassign}
         onClose={closeReassignModal}
+        setToast={setToast}
       />
     </div>
   );

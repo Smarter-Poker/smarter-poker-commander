@@ -23,6 +23,7 @@ import {
 } from '../../../src/lib/commander/dealerRotation';
 import { dealerRestScore } from '../../../src/lib/commander/dealerString';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { broadcastTableSync } from '../../../src/lib/commander/tableTabletAuth';
 
 const BREAK_GAP_MS = 10 * 60 * 1000;
 const OVERDUE_CONSECUTIVE_DOWNS = 4;
@@ -442,6 +443,13 @@ export default async function handler(req, res) {
         error: { code: 'DATABASE_ERROR', message: 'Failed To Record Dealer Rotation' },
       });
     }
+
+    broadcastTableSync({
+      venueId,
+      tableNumber,
+      reason: 'dealer_rotation_recorded',
+      event_type: 'dealer_rotation',
+    });
 
     timer.flush();
     return res.status(201).json({

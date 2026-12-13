@@ -15,6 +15,20 @@ export const MAX_TABLET_QUEUE_ITEMS = 50;
 export const TABLET_QUEUE_PREFIX = 'commander_tablet_offline_q_';
 export const TABLET_QUEUE_CHANGE_EVENT = 'commander-tablet-offline-queue-change';
 
+// Per-key in-memory flush lock to serialize concurrent flushes and prevent duplicate replay.
+const flushingKeys = new Map();
+// Monotonic per-key clear generation so a revocation wipe mid-flush cannot resurrect cleared items.
+const clearGenerationByKey = new Map();
+
+function bumpClearGeneration(key) {
+  clearGenerationByKey.set(key, (clearGenerationByKey.get(key) || 0) + 1);
+}
+
+function itemKeyId(item) {
+  if (!item || typeof item !== 'object') return '';
+  return String(item.id || item.idempotencyKey || '');
+}
+
 function getStorage() {
   if (typeof window === 'undefined' || !window.localStorage) return null;
   return window.localStorage;
@@ -214,7 +228,11 @@ export function clearTabletOfflineQueue(venueId, tableNumber) {
       if (k && k.startsWith(TABLET_QUEUE_PREFIX)) keys.push(k);
     }
     for (const k of keys) {
+      bumpClearGeneration(k);
       writeQueueByKey(storage, k, []);
+    }
+    for (const k of flushingKeys.keys()) {
+      bumpClearGeneration(k);
     }
     return keys.length;
   }
@@ -225,6 +243,7 @@ export function clearTabletOfflineQueue(venueId, tableNumber) {
 
   const key = tabletOfflineQueueKey(venueId, tableNumber);
   const existing = readQueueByKey(storage, key);
+  bumpClearGeneration(key);
   writeQueueByKey(storage, key, []);
   return existing.length;
 }
@@ -243,18 +262,35 @@ export function isTabletNetworkError(err, res = null) {
   return true;
 }
 
-async function flushKey(storage, key, fetcher) {
-  const queue = readQueueByKey(storage, key);
+async function executeFlushPass(storage, key, fetcher, skipIds = null) {
+  const startClearGen = clearGenerationByKey.get(key) || 0;
+  const snapshot = readQueueByKey(storage, key);
+  const queue = skipIds && skipIds.size > 0
+    ? snapshot.filter((item) => {
+      const iid = itemKeyId(item);
+      return !iid || !skipIds.has(iid);
+    })
+    : snapshot;
+
   if (queue.length === 0) {
-    return { flushed: 0, succeeded: 0, dropped: 0, kept: 0, remaining: 0 };
+    return {
+      flushed: 0,
+      succeeded: 0,
+      dropped: 0,
+      kept: 0,
+      remaining: snapshot.length,
+    };
   }
 
+  const processedIds = new Set();
   const remaining = [];
   let succeeded = 0;
   let dropped = 0;
   let kept = 0;
 
   for (const item of queue) {
+    const iid = itemKeyId(item);
+    if (iid) processedIds.add(iid);
     if (!isAllowedCommanderQueueUrl(item?.url)) {
       dropped += 1;
       continue;
@@ -283,14 +319,94 @@ async function flushKey(storage, key, fetcher) {
     }
   }
 
-  writeQueueByKey(storage, key, remaining);
+  // Re-read the live queue before writing back so items enqueued mid-flush are never lost,
+  // and if the queue was explicitly wiped (e.g. revocation), never resurrect pre-wipe items.
+  const currentClearGen = clearGenerationByKey.get(key) || 0;
+  const liveQueue = readQueueByKey(storage, key);
+  let merged;
+  if (currentClearGen !== startClearGen) {
+    merged = liveQueue;
+  } else {
+    const mergedById = new Set();
+    merged = [];
+    for (const item of remaining) {
+      const iid = itemKeyId(item);
+      if (iid) mergedById.add(iid);
+      merged.push(item);
+    }
+    for (const liveItem of liveQueue) {
+      const iid = itemKeyId(liveItem);
+      if (iid && (processedIds.has(iid) || mergedById.has(iid))) continue;
+      if (iid) mergedById.add(iid);
+      merged.push(liveItem);
+    }
+  }
+
+  const bounded = merged.length > MAX_TABLET_QUEUE_ITEMS
+    ? merged.slice(merged.length - MAX_TABLET_QUEUE_ITEMS)
+    : merged;
+  writeQueueByKey(storage, key, bounded);
   return {
     flushed: succeeded,
     succeeded,
     dropped,
     kept,
-    remaining: remaining.length,
+    remaining: bounded.length,
   };
+}
+
+async function flushKey(storage, key, fetcher) {
+  const existing = flushingKeys.get(key);
+  if (existing) {
+    // Serialize behind the in-flight flush and never replay actions already attempted by it.
+    const seenIds = existing.attemptedIds;
+    const chainedPromise = existing.promise
+      .catch(() => null)
+      .then(() => {
+        const live = readQueueByKey(storage, key);
+        const hasNewItems = live.some((item) => {
+          const iid = itemKeyId(item);
+          return !iid || !seenIds.has(iid);
+        });
+        if (!hasNewItems) {
+          return { flushed: 0, succeeded: 0, dropped: 0, kept: 0, remaining: live.length };
+        }
+        const skipIds = new Set(seenIds);
+        for (const item of live) {
+          const iid = itemKeyId(item);
+          if (iid) seenIds.add(iid);
+        }
+        return executeFlushPass(storage, key, fetcher, skipIds);
+      });
+    const entry = {
+      promise: chainedPromise,
+      attemptedIds: seenIds,
+    };
+    flushingKeys.set(key, entry);
+    try {
+      return await chainedPromise;
+    } finally {
+      if (flushingKeys.get(key) === entry) {
+        flushingKeys.delete(key);
+      }
+    }
+  }
+
+  const initialQueue = readQueueByKey(storage, key);
+  const attemptedIds = new Set(initialQueue.map(itemKeyId).filter(Boolean));
+  const runPromise = executeFlushPass(storage, key, fetcher);
+  const entry = {
+    promise: runPromise,
+    attemptedIds,
+  };
+  flushingKeys.set(key, entry);
+  try {
+    return await runPromise;
+  } finally {
+    if (flushingKeys.get(key) === entry) {
+      flushingKeys.delete(key);
+    }
+  }
 }
 
 /**

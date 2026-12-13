@@ -116,7 +116,42 @@ function seedInteractiveRoom(store, { displays = [], pushTableRows = [] } = {}) 
   db.on('commander_club_announcements', () => ({ data: [], error: null }));
   db.on('commander_waitlist', () => ({ data: [], error: null }));
   db.on('poker_venues', () => ({ data: { name: 'Bellagio Test Room' }, error: null }));
-  db.on('commander_table_displays', (_calls, op) => (op === 'select' ? { data: displays, error: null } : { data: null, error: null }));
+  const displayRows = displays.map((d) => ({ ...d }));
+  db.on('commander_table_displays', (calls, op) => {
+    const devFilter = filterValue(calls, 'eq', 'device_id');
+    const pendingFilter = filterValue(calls, 'eq', 'config->>pairing_pending');
+    const nonceFilter = filterValue(calls, 'eq', 'config->>pairing_nonce');
+    const matchesRow = (r) => {
+      if (devFilter !== undefined && String(r.device_id) !== String(devFilter)) return false;
+      if (pendingFilter !== undefined && String(r.config?.pairing_pending) !== String(pendingFilter)) return false;
+      if (nonceFilter !== undefined && String(r.config?.pairing_nonce) !== String(nonceFilter)) return false;
+      return true;
+    };
+    if (op === 'select') {
+      const matched = displayRows.filter(matchesRow);
+      const isSingle = calls.some((c) => c[0] === 'maybeSingle' || c[0] === 'single');
+      return { data: isSingle ? (matched[0] || null) : matched, error: null };
+    }
+    if (op === 'upsert') {
+      const payload = calls.find((c) => c[0] === 'upsert')?.[1];
+      const items = Array.isArray(payload) ? payload : [payload];
+      for (const item of items) {
+        if (!item) continue;
+        const idx = displayRows.findIndex((r) => r.device_id === item.device_id);
+        if (idx >= 0) displayRows[idx] = { ...displayRows[idx], ...item };
+        else displayRows.push({ ...item });
+      }
+      return { data: items, error: null };
+    }
+    if (op === 'update') {
+      const patch = calls.find((c) => c[0] === 'update')?.[1] || {};
+      const matched = displayRows.filter(matchesRow);
+      for (const row of matched) Object.assign(row, patch);
+      const isSingle = calls.some((c) => c[0] === 'maybeSingle' || c[0] === 'single');
+      return { data: isSingle ? (matched[0] || null) : matched, error: null };
+    }
+    return { data: null, error: null };
+  });
   db.on('commander_push_subscriptions', () => ({ data: pushTableRows, error: null }));
 }
 
@@ -356,7 +391,7 @@ describe('POST / DELETE / PATCH /api/dealer/device-token', () => {
     expect(savedPing.requested_by).toBe('Floor Frankie');
   });
 
-  it('PATCH reassign revokes old pairing and returns a clean fresh token for destination table', async () => {
+  it('PATCH reassign revokes old pairing and returns a single-use pairing code for destination table', async () => {
     const store = createRoomStore({ device_credential_version: 2 });
     seedInteractiveRoom(store);
 
@@ -373,17 +408,27 @@ describe('POST / DELETE / PATCH /api/dealer/device-token', () => {
       revoked_device_id: 'aaaa9999bbbb8888',
       from_table: 3,
       to_table: 7,
+      reassigned_to_table: 7,
       table_number: 7,
       venue_id: ROOM_A,
     });
-    expect(typeof res.body.data.token).toBe('string');
+    expect(typeof res.body.data.pairing_code).toBe('string');
+    expect(res.body.data.pairing_code.startsWith('pair1.')).toBe(true);
+    expect(res.body.data.pairing_url).toContain('/commander/tablet/7');
+    expect(res.body.data.token).toBeUndefined();
 
     // Old token for Table 3 is now revoked
     const oldCheck = await callApi(tabletData, { query: { table: '3' }, headers: { 'x-device-credential': oldTok } });
     expect(oldCheck.statusCode).toBe(401);
 
-    // Fresh token for Table 7 is accepted
-    const newCheck = await callApi(tabletData, { query: { table: '7' }, headers: { 'x-device-credential': res.body.data.token } });
+    // Redeeming the single-use pairing code mints a fresh credential accepted for Table 7
+    const redeemRes = await callApi(deviceToken, {
+      method: 'POST',
+      body: { action: 'redeem_pairing_code', pairing_code: res.body.data.pairing_code, table_number: 7 },
+    });
+    expect(redeemRes.statusCode).toBe(200);
+    expect(typeof redeemRes.body.data.token).toBe('string');
+    const newCheck = await callApi(tabletData, { query: { table: '7' }, headers: { 'x-device-credential': redeemRes.body.data.token } });
     expect(newCheck.statusCode).toBe(200);
     expect(newCheck.body.data.access).toBe('device');
 

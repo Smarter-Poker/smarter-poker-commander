@@ -196,6 +196,11 @@ export async function restoreBaseline(api, venueId) {
       }
     }
   }
+  // Revoke any dangling sandbox device tokens left behind by an interrupted run.
+  const devRevokeRes = await api('DELETE', `/api/commander/dealer/device-token?venue_id=${venueId}`);
+  if (devRevokeRes?.status !== 404) {
+    expectOk(devRevokeRes, 'Revoke dangling sandbox device tokens');
+  }
   const { games, tables } = await listRoom(api, venueId);
   const tableNumber = new Map(tables.map((t) => [String(t.id), t.table_number]));
   // Feeders first: a main game never closes under its feeder.
@@ -267,7 +272,7 @@ const seatOf = (game, name) => (game?.commander_seats || []).find((s) => s.statu
  *   ui.resolveFloorCall({ description }) - claim and resolve on /commander/floor-calls
  *   ui.checkpoint(name, { path, expectText }) - open a screen, assert, screenshot
  */
-export async function runFloorSandbox({ api, venueId, runTag, step = (_n, fn) => fn(), ui = {} }) {
+export async function runFloorSandbox({ api, publicApi = null, venueId, runTag, step = (_n, fn) => fn(), ui = {} }) {
   const checkpoint = ui.checkpoint || (async () => {});
   const before = await step('Bring the sandbox to its baseline', async () => {
     const left = await restoreBaseline(api, venueId);
@@ -316,18 +321,19 @@ export async function runFloorSandbox({ api, venueId, runTag, step = (_n, fn) =>
       throw new Error(`The rotation did not advance (table ${t1.table_number}: ${onT1 ?? 'none'}, table ${t2.table_number}: ${onT2 ?? 'none'}, rotated ${pushed?.rotated_count})`);
     }
     const undoPreview = expectOk(await api('GET', `/api/commander/dealers/undo-push?venue_id=${venueId}`), 'Preview recent dealer push undo');
-    if (undoPreview?.eligible !== false) {
-      expectOk(await api('POST', '/api/commander/dealers/undo-push', {
-        venue_id: venueId, request_id: requestId(),
-      }), 'Atomically undo recent sandbox dealer push');
-      const undone = await listOpenRotations(api, venueId);
-      if (undone.find((r) => r.table_id === t1.id)?.dealer_id !== d1.id || undone.some((r) => r.table_id === t2.id)) {
-        throw new Error('Atomic dealer undo-push did not restore prior sandbox assignments');
-      }
-      expectOk(await api('POST', '/api/commander/dealers/rotations', {
-        venue_id: venueId, action: 'push_string', incoming_dealer_id: d2.id, request_id: requestId(),
-      }), 'Re-advance the dealer string after atomic undo');
+    if (undoPreview?.eligible !== true) {
+      throw new Error(`Expected dealer undo-push preview to be eligible immediately after push_string (got eligible=${String(undoPreview?.eligible)})`);
     }
+    expectOk(await api('POST', '/api/commander/dealers/undo-push', {
+      venue_id: venueId, request_id: requestId(),
+    }), 'Atomically undo recent sandbox dealer push');
+    const undone = await listOpenRotations(api, venueId);
+    if (undone.find((r) => r.table_id === t1.id)?.dealer_id !== d1.id || undone.some((r) => r.table_id === t2.id)) {
+      throw new Error('Atomic dealer undo-push did not restore prior sandbox assignments');
+    }
+    expectOk(await api('POST', '/api/commander/dealers/rotations', {
+      venue_id: venueId, action: 'push_string', incoming_dealer_id: d2.id, request_id: requestId(),
+    }), 'Re-advance the dealer string after atomic undo');
     expectOk(await api('POST', '/api/commander/dealers/swap', {
       venue_id: venueId, table_a: t1.id, table_b: t2.id, override_certification: true, request_id: requestId(),
     }), 'Atomically swap sandbox dealers between tables');
@@ -546,6 +552,17 @@ export async function runFloorSandbox({ api, venueId, runTag, step = (_n, fn) =>
       if (!seatedMatch) {
         throw new Error(`Tablet data for table ${t1.table_number} did not list ${room.playerName} at seat ${TABLET_PROBE_SEAT}`);
       }
+      if (typeof publicApi === 'function') {
+        const publicSeated = expectOk(
+          await publicApi('GET', `/api/commander/dealer/tablet-data?table=${t1.table_number}&venue_id=${venueId}`),
+          'Verify unauthenticated tablet-data stays public with zero PII leak',
+          [200],
+        );
+        if (publicSeated?.access !== 'public') {
+          throw new Error(`Unauthenticated tablet-data returned access="${publicSeated?.access ?? 'none'}", expected "public"`);
+        }
+        assertTabletDataNoPiiLeak(publicSeated, { expectedTableNumber: t1.table_number });
+      }
     } catch (err) {
       stepErr = err;
       throw err;
@@ -599,9 +616,42 @@ export async function runFloorSandbox({ api, venueId, runTag, step = (_n, fn) =>
       kind: 'tablet', table_number: t2.table_number,
     }), 'Mint sandbox table tablet credential', [200, 201]);
     if (!minted?.token) throw new Error('Device token mint did not return a credential');
-    const revoked = expectOk(await api('DELETE', `/api/commander/dealer/device-token?table_number=${t2.table_number}`), 'Revoke single sandbox table tablet');
-    if (revoked?.revoked !== true || revoked?.scope !== 'table') {
-      throw new Error('Single-table device revoke did not confirm table scope');
+    let tokenRevoked = false;
+    try {
+      if (typeof publicApi === 'function') {
+        const deviceBefore = expectOk(
+          await publicApi('GET', `/api/commander/dealer/tablet-data?table=${t2.table_number}&venue_id=${venueId}`, undefined, {
+            headers: { 'x-device-credential': minted.token },
+          }),
+          'Verify minted device credential grants device access before revoke',
+          [200],
+        );
+        if (deviceBefore?.access !== 'device') {
+          throw new Error(`Minted device credential returned access="${deviceBefore?.access ?? 'none'}", expected "device"`);
+        }
+        assertTabletDataNoPiiLeak(deviceBefore, { expectedTableNumber: t2.table_number });
+      }
+      const revoked = expectOk(await api('DELETE', `/api/commander/dealer/device-token?table_number=${t2.table_number}`), 'Revoke single sandbox table tablet');
+      if (revoked?.revoked !== true || revoked?.scope !== 'table') {
+        throw new Error('Single-table device revoke did not confirm table scope');
+      }
+      tokenRevoked = true;
+      if (typeof publicApi === 'function') {
+        const deviceAfter = await publicApi('GET', `/api/commander/dealer/tablet-data?table=${t2.table_number}&venue_id=${venueId}`, undefined, {
+          headers: { 'x-device-credential': minted.token },
+        });
+        const afterData = deviceAfter?.body?.data ?? deviceAfter?.body;
+        const rejectedOrPublic =
+          [401, 403].includes(deviceAfter?.status)
+          || (deviceAfter?.status === 200 && afterData?.access === 'public');
+        if (!rejectedOrPublic) {
+          throw new Error(`Revoked device credential was not rejected or downgraded to public (HTTP ${deviceAfter?.status}, access=${afterData?.access ?? 'none'})`);
+        }
+      }
+    } finally {
+      if (!tokenRevoked) {
+        await api('DELETE', `/api/commander/dealer/device-token?table_number=${t2.table_number}`).catch(() => {});
+      }
     }
     expectOk(await api('POST', '/api/commander/tables/maintenance', {
       venue_id: venueId, table_id: t2.id, category: 'shuffler_jam', note: 'Floor Sandbox Probe Check',

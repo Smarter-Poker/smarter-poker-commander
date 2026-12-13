@@ -322,13 +322,14 @@ describe('Needs Attention low-battery tablets, maintenance issues, and inline ac
   const now = Date.parse('2026-12-12T04:00:00Z');
   const [calls, dealers, moves, tablets] = floorFeeds;
 
-  it('flags unplugged tablets below 15% from tc_config or device config and ignores charging/healthy tablets', () => {
+  it('flags unplugged tablets at or below 15% from tc_config or device config and ignores charging/healthy tablets', () => {
     expect(TABLET_LOW_BATTERY_THRESHOLD).toBe(15);
     const rows = lowBatteryTabletRows(
       [
         { device_id: 'paired-12-table-2-v3-aaaa-1765370000000', config: { battery_level: 8, is_charging: false } },
         { device_id: 'paired-12-table-3-v3-bbbb-1765370000000', config: { battery_level: 9, is_charging: true } },
         { device_id: 'paired-12-table-5-v3-cccc-1765370000000', config: { battery_level: 15, is_charging: false } },
+        { device_id: 'paired-12-table-7-v3-dddd-1765370000000', config: { battery_level: 16, is_charging: false } },
       ],
       {
         tablet_telemetry: {
@@ -346,6 +347,10 @@ describe('Needs Attention low-battery tablets, maintenance issues, and inline ac
       expect.objectContaining({
         label: 'Table 4 Tablet Low Battery (12%)',
         href: '/commander/table-tablets?table=4',
+      }),
+      expect.objectContaining({
+        label: 'Table 5 Tablet Low Battery (15%)',
+        href: '/commander/table-tablets?table=5',
       }),
     ]);
   });

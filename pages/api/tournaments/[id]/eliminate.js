@@ -32,6 +32,7 @@ import { isWithinConfiguredRegistrationWindow } from '../../../../src/lib/parseB
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { readAllPages } from '../../../../src/lib/commander/pagedRead';
 import { broadcastTableSync } from '../../../../src/lib/commander/tableTabletAuth';
+import { resolveAuditActor } from '../../../../src/lib/commander/auditActor';
 
 
 let _supabase = null;
@@ -419,6 +420,14 @@ export default async function handler(req, res) {
         console.error('[eliminate.js] bust payout refused', { tournamentId, entry_id, payoutAmount, refusal: payoutWriteFailure.code });
       }
 
+      const freshBaseMeta =
+        claim.entry?.metadata && typeof claim.entry.metadata === 'object'
+          ? claim.entry.metadata
+          : (entry.metadata && typeof entry.metadata === 'object' ? entry.metadata : {});
+      const bustChips = Number.isFinite(Number(claim.entry?.current_chips))
+        ? Number(claim.entry.current_chips)
+        : (Number.isFinite(Number(entry.current_chips)) ? Number(entry.current_chips) : null);
+
       const { data: eliminated, error: updateError } = await getSupabase()
         .from('commander_tournament_entries')
         .update({
@@ -428,8 +437,8 @@ export default async function handler(req, res) {
           // bust is kept in metadata so Restore can hand it back.
           current_chips: 0,
           metadata: {
-            ...(entry.metadata || {}),
-            chips_at_bust: Number.isFinite(Number(entry.current_chips)) ? Number(entry.current_chips) : null,
+            ...freshBaseMeta,
+            chips_at_bust: bustChips,
             ...(wonSeat ? { won_seat: true, seat_value: payoutAmount } : {}),
             ...(killerEntry ? {
               eliminated_by_entry_id: killerEntry.id,
@@ -527,11 +536,13 @@ export default async function handler(req, res) {
       }
 
       // Non-fatal immutable audit record & Realtime table sync broadcast.
+      const auditActor = await resolveAuditActor(getSupabase(), _g);
       try {
         const { error: auditErr } = await getSupabase().from('commander_audit_logs').insert({
           venue_id: tournament.venue_id,
-          staff_id: _g?.id || null,
-          actor_type: 'staff',
+          staff_id: auditActor.staffId,
+          user_id: auditActor.userId,
+          actor_type: auditActor.actorType,
           actor_name: _g?.display_name || _g?.name || 'Staff',
           action: 'tournament_player_eliminated',
           action_category: 'tournament',
@@ -782,7 +793,9 @@ export default async function handler(req, res) {
 
             await logAction({ action: 'promote_alternate_auto', category: 'tournament' }, {
               venueId: freshTournament.venue_id,
-              staffId: _g?.id,
+              staffId: auditActor.staffId,
+              userId: auditActor.userId,
+              actorType: auditActor.actorType,
               targetId: promotedAlternate.id,
               targetType: 'commander_tournament_entries',
               targetName: promotedAlternate.player_name || 'Player',
@@ -793,6 +806,15 @@ export default async function handler(req, res) {
               },
               req
             });
+
+            if (promotedAlternate.table_number != null) {
+              broadcastTableSync({
+                venueId: freshTournament.venue_id,
+                tournamentId,
+                tableNumber: promotedAlternate.table_number,
+                reason: 'alternate_promoted',
+              });
+            }
           }
         } catch (altErr) {
           console.warn('[eliminate.js] Alternate auto-seat failed:', altErr.message);
@@ -802,6 +824,29 @@ export default async function handler(req, res) {
       const autoBreakResult = freshTournament?.status !== 'completed'
         ? await checkAndExecuteAutoBreak(tournamentId, freshTournament || tournament)
         : null;
+
+      if (autoBreakResult && autoBreakResult.executed !== false) {
+        const breakTables = new Set();
+        if (autoBreakResult.break_table != null) breakTables.add(Number(autoBreakResult.break_table));
+        for (const m of Array.isArray(autoBreakResult.moves) ? autoBreakResult.moves : []) {
+          if (m?.from_table != null) breakTables.add(Number(m.from_table));
+          if (m?.to_table != null) breakTables.add(Number(m.to_table));
+        }
+        for (const r of Array.isArray(autoBreakResult.receipts) ? autoBreakResult.receipts : []) {
+          if (r?.from_table != null) breakTables.add(Number(r.from_table));
+          if (r?.to_table != null) breakTables.add(Number(r.to_table));
+        }
+        for (const tblNum of breakTables) {
+          if (Number.isInteger(tblNum) && tblNum > 0) {
+            broadcastTableSync({
+              venueId: (freshTournament || tournament).venue_id,
+              tournamentId,
+              tableNumber: tblNum,
+              reason: 'auto_table_break',
+            });
+          }
+        }
+      }
 
 
       return res.status(200).json({

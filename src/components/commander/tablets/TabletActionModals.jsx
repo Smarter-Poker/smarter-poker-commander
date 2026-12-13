@@ -112,7 +112,7 @@ export default function TabletActionModals({
                   className="cmd-device-close"
                   onClick={() => setActiveSeatModal(null)}
                   aria-label="Close"
-                  style={{ borderRadius: 8, padding: 6, color: '#BDD0E2', cursor: 'pointer' }}
+                  style={{ minWidth: 44, minHeight: 44, borderRadius: 8, padding: 6, color: '#BDD0E2', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                 >
                   <X size={18} />
                 </button>
@@ -157,7 +157,7 @@ export default function TabletActionModals({
                     disabled={preview}
                     onClick={() => startSeatTimer(activeSeatModal.number, preset, activeSeatModal.player?.player_name)}
                     style={{
-                      padding: '12px 8px', borderRadius: 12, cursor: 'pointer',
+                      minHeight: 44, padding: '12px 8px', borderRadius: 12, cursor: 'pointer',
                       border: `2px solid ${modalTimer?.kind === preset.kind ? '#1054AE' : '#445E77'}`,
                       color: '#F2F7FF', fontSize: 12, fontWeight: 700,
                       display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6,
@@ -179,7 +179,7 @@ export default function TabletActionModals({
                       className="cmd-device-key"
                       data-tone="danger"
                       style={{
-                        flex: 1, padding: '12px', borderRadius: 10, border: 'none', cursor: 'pointer',
+                        flex: 1, minHeight: 44, padding: '12px', borderRadius: 10, border: 'none', cursor: 'pointer',
                         color: '#fff', fontSize: 13, fontWeight: 800,
                         display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
                       }}
@@ -193,7 +193,7 @@ export default function TabletActionModals({
                     disabled={preview}
                     onClick={() => clearSeatTimer(activeSeatModal.number)}
                     style={{
-                      flex: 1, padding: '12px', borderRadius: 10, border: '1px solid #445E77',
+                      flex: 1, minHeight: 44, padding: '12px', borderRadius: 10, border: '1px solid #445E77',
                       color: '#BDD0E2', fontSize: 13, fontWeight: 700, cursor: 'pointer',
                     }}
                   >
@@ -209,7 +209,7 @@ export default function TabletActionModals({
                 className="cmd-device-key"
                 data-tone="primary"
                 style={{
-                  padding: '12px', borderRadius: 12, border: '1px solid #1054AE', cursor: 'pointer',
+                  minHeight: 44, padding: '12px', borderRadius: 12, border: '1px solid #1054AE', cursor: 'pointer',
                   color: '#F2F7FF', fontSize: 14, fontWeight: 700,
                   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
                 }}
@@ -240,7 +240,7 @@ export default function TabletActionModals({
                 className="cmd-device-close"
                 onClick={() => setServiceOpen(false)}
                 aria-label="Close"
-                style={{ borderRadius: 8, padding: 6, color: '#BDD0E2', cursor: 'pointer' }}
+                style={{ minWidth: 44, minHeight: 44, borderRadius: 8, padding: 6, color: '#BDD0E2', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
               >
                 <X size={18} />
               </button>
@@ -271,7 +271,7 @@ export default function TabletActionModals({
                   className="cmd-device-key"
                   aria-pressed={serviceType === key}
                   style={{
-                    padding: '12px 8px', borderRadius: 12, cursor: 'pointer',
+                    minHeight: 44, padding: '12px 8px', borderRadius: 12, cursor: 'pointer',
                     border: `2px solid ${serviceType === key ? '#1054AE' : '#445E77'}`,
                     color: '#F2F7FF', fontSize: 13, fontWeight: 700,
                     display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6,
@@ -290,7 +290,7 @@ export default function TabletActionModals({
                   className="cmd-device-key"
                   aria-pressed={serviceSeat === s}
                   style={{
-                    padding: '8px 0', borderRadius: 8, cursor: 'pointer',
+                    minWidth: 44, minHeight: 44, padding: '8px 0', borderRadius: 8, cursor: 'pointer',
                     border: `1px solid ${serviceSeat === s ? '#1054AE' : '#445E77'}`,
                     color: '#F2F7FF', fontSize: 12, fontWeight: 700,
                   }}
@@ -313,7 +313,7 @@ export default function TabletActionModals({
               data-tone="primary"
               disabled={serviceBusy || preview}
               style={{
-                padding: '14px', borderRadius: 12, border: 'none', cursor: 'pointer',
+                minHeight: 44, padding: '14px', borderRadius: 12, border: 'none', cursor: 'pointer',
                 color: '#fff', fontSize: 15, fontWeight: 700,
                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
               }}
@@ -324,9 +324,12 @@ export default function TabletActionModals({
         </div>
       )}
 
-      {/* ── PIN-Gated Dealer Mode Switch Modal ────────────── */}
+      {/* ── PIN-Gated Dealer Mode Switch / Pair / Audit Modal (zIndex 70: above revoked & Wave 3 overlays) ── */}
       {pinOpen && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 45, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+        <div
+          data-testid="tablet-pin-modal"
+          style={{ position: 'fixed', inset: 0, zIndex: 70, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
+        >
           <div
             role="button"
             tabIndex={0}
@@ -339,7 +342,11 @@ export default function TabletActionModals({
             <div style={{ textAlign: 'center' }}>
               <Lock size={28} color="#1054AE" style={{ margin: '0 auto 8px' }} />
               <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>
-                {pinPurpose === 'pair' ? 'Pair This Tablet' : 'Switch To Dealer Mode'}
+                {pinPurpose === 'pair'
+                  ? 'Pair This Tablet'
+                  : pinPurpose === 'audit'
+                    ? 'Verify Staff PIN For Table Audit'
+                    : 'Switch To Dealer Mode'}
               </h3>
               <p style={{ margin: '4px 0 0', fontSize: 12, color: '#BDD0E2' }}>Enter Staff 4-Digit PIN</p>
             </div>
@@ -367,7 +374,7 @@ export default function TabletActionModals({
                   className="cmd-device-key"
                   onClick={() => { if (pinValue.length < 4) { setPinValue((v) => v + d); setPinError(''); } }}
                   style={{
-                    padding: '12px 0', borderRadius: 10, border: '1px solid #445E77',
+                    minWidth: 44, minHeight: 44, padding: '12px 0', borderRadius: 10, border: '1px solid #445E77',
                     color: '#F2F7FF', fontSize: 20, fontWeight: 700, cursor: 'pointer',
                   }}
                 >
@@ -379,7 +386,7 @@ export default function TabletActionModals({
                 className="cmd-device-key"
                 onClick={() => { setPinValue(''); setPinError(''); }}
                 style={{
-                  padding: '12px 0', borderRadius: 10, border: '1px solid #445E77',
+                  minWidth: 44, minHeight: 44, padding: '12px 0', borderRadius: 10, border: '1px solid #445E77',
                   color: '#EF4444', fontSize: 12, fontWeight: 700, cursor: 'pointer',
                 }}
               >
@@ -390,7 +397,7 @@ export default function TabletActionModals({
                 className="cmd-device-key"
                 onClick={() => { if (pinValue.length < 4) { setPinValue((v) => v + '0'); setPinError(''); } }}
                 style={{
-                  padding: '12px 0', borderRadius: 10, border: '1px solid #445E77',
+                  minWidth: 44, minHeight: 44, padding: '12px 0', borderRadius: 10, border: '1px solid #445E77',
                   color: '#F2F7FF', fontSize: 20, fontWeight: 700, cursor: 'pointer',
                 }}
               >
@@ -402,7 +409,7 @@ export default function TabletActionModals({
                 aria-label="Backspace"
                 onClick={() => { setPinValue((v) => v.slice(0, -1)); setPinError(''); }}
                 style={{
-                  padding: '12px 0', borderRadius: 10, border: '1px solid #445E77',
+                  minWidth: 44, minHeight: 44, padding: '12px 0', borderRadius: 10, border: '1px solid #445E77',
                   color: '#F2F7FF', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
                 }}
               >
@@ -414,7 +421,7 @@ export default function TabletActionModals({
                 type="button"
                 className="cmd-device-key"
                 onClick={() => setPinOpen(false)}
-                style={{ flex: 1, padding: '12px', borderRadius: 10, color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
+                style={{ flex: 1, minHeight: 44, padding: '12px', borderRadius: 10, color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
               >
                 Cancel
               </button>
@@ -425,7 +432,7 @@ export default function TabletActionModals({
                 onClick={verifyPinAndSwitch}
                 disabled={pinBusy || pinValue.length !== 4}
                 style={{
-                  flex: 1, padding: '12px', borderRadius: 10, border: 'none', color: '#fff',
+                  flex: 1, minHeight: 44, padding: '12px', borderRadius: 10, border: 'none', color: '#fff',
                   fontSize: 14, fontWeight: 700, cursor: 'pointer', opacity: pinBusy || pinValue.length !== 4 ? 0.5 : 1,
                 }}
               >
