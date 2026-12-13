@@ -19,6 +19,34 @@ const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]+/g;
 const PREFILL_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const PREFILL_TTL_MS = 15 * 60 * 1000;
 const CONSUMED_RETENTION_MS = 60 * 60 * 1000;
+const PREFILL_SWEEP_BATCH_LIMIT = 200;
+
+function isVenueEligibleForPublicPrefill(venue) {
+  if (!venue || typeof venue !== 'object') return false;
+  if (venue.commander_enabled !== true) return false;
+  if (venue.is_active === false) return false;
+  if (venue.is_suppressed === true) return false;
+  if (venue.canonical_venue_id !== null && venue.canonical_venue_id !== undefined) return false;
+  return true;
+}
+
+function normalizePrefillPhone(rawPhone) {
+  const cleaned = typeof rawPhone === 'string' ? rawPhone.replace(CONTROL_CHAR_RE, '').trim() : '';
+  const digits = cleaned.replace(/\D/g, '');
+  if (!cleaned || cleaned.length > 32 || digits.length < 10 || digits.length > 15) {
+    return null;
+  }
+  if (cleaned.startsWith('+')) {
+    return `+${digits}`;
+  }
+  if (digits.length === 10) {
+    return `+1${digits}`;
+  }
+  if (digits.length === 11 && digits.startsWith('1')) {
+    return `+${digits}`;
+  }
+  return `+${digits}`;
+}
 
 export const PREFILL_VENUE_IP_LIMIT = Object.freeze({
   endpoint: 'public:member-prefill:venue-ip',
@@ -78,13 +106,27 @@ async function purgeStalePrefills(sb, venueId, nowMs) {
   try {
     const nowIso = new Date(nowMs).toISOString();
     const consumedCutoffIso = new Date(nowMs - CONSUMED_RETENTION_MS).toISOString();
-    const { error: expDelErr } = await sb
+    // Sweep expired prefill rows globally (bounded & indexed on expires_at)
+    // so transient PII from quiet venues is purged promptly as well.
+    const { data: expiredRows, error: expSelErr } = await sb
       .from('commander_member_prefills')
-      .delete()
-      .eq('venue_id', venueId)
-      .lt('expires_at', nowIso);
-    if (expDelErr) {
-      console.warn('[public/member-prefill] expired purge warning:', expDelErr.message || expDelErr);
+      .select('id')
+      .lt('expires_at', nowIso)
+      .order('expires_at', { ascending: true })
+      .limit(PREFILL_SWEEP_BATCH_LIMIT);
+    if (expSelErr) {
+      console.warn('[public/member-prefill] expired select warning:', expSelErr.message || expSelErr);
+    } else if (Array.isArray(expiredRows) && expiredRows.length > 0) {
+      const expiredIds = expiredRows.map((r) => r?.id).filter(Boolean);
+      if (expiredIds.length > 0) {
+        const { error: expDelErr } = await sb
+          .from('commander_member_prefills')
+          .delete()
+          .in('id', expiredIds);
+        if (expDelErr) {
+          console.warn('[public/member-prefill] expired purge warning:', expDelErr.message || expDelErr);
+        }
+      }
     }
     const { error: consDelErr } = await sb
       .from('commander_member_prefills')
@@ -151,7 +193,7 @@ export default async function handler(req, res) {
       const sb = getSupabase();
       const { data: venue, error: venueErr } = await sb
         .from('poker_venues')
-        .select('id, name, commander_enabled')
+        .select('id, name, commander_enabled, is_active, is_suppressed, canonical_venue_id')
         .eq('id', venueId)
         .eq('commander_enabled', true)
         .maybeSingle();
@@ -160,7 +202,7 @@ export default async function handler(req, res) {
         console.warn('[public/member-prefill] venue lookup error:', venueErr.message || venueErr);
         return res.status(500).json({ success: false, error: 'Internal Server Error' });
       }
-      if (!venue) {
+      if (!isVenueEligibleForPublicPrefill(venue)) {
         return res.status(404).json({ success: false, error: 'Club Not Found Or Not Enabled' });
       }
 
@@ -206,9 +248,8 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'A Valid Email Address Is Required' });
       }
 
-      const phone = typeof body.phone === 'string' ? body.phone.replace(CONTROL_CHAR_RE, '').trim() : '';
-      const digits = phone.replace(/\D/g, '');
-      if (!phone || phone.length > 32 || digits.length < 10 || digits.length > 15) {
+      const phone = normalizePrefillPhone(body.phone);
+      if (!phone) {
         return res.status(400).json({ success: false, error: 'A Complete Phone Number (10 To 15 Digits) Is Required' });
       }
 
@@ -220,7 +261,7 @@ export default async function handler(req, res) {
 
       const { data: venue, error: venueErr } = await sb
         .from('poker_venues')
-        .select('id, name, commander_enabled')
+        .select('id, name, commander_enabled, is_active, is_suppressed, canonical_venue_id')
         .eq('id', venueId)
         .eq('commander_enabled', true)
         .maybeSingle();
@@ -229,7 +270,7 @@ export default async function handler(req, res) {
         console.warn('[public/member-prefill] venue verify error:', venueErr.message || venueErr);
         return res.status(500).json({ success: false, error: 'Internal Server Error' });
       }
-      if (!venue) {
+      if (!isVenueEligibleForPublicPrefill(venue)) {
         return res.status(404).json({ success: false, error: 'Club Not Found Or Not Enabled' });
       }
 

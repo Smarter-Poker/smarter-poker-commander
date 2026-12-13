@@ -2,7 +2,7 @@
  * AddPlayerModal - Lazy-loaded Multi-Game Waitlist Signup Modal
  * Supports Walk-In, Call-In, Phone, App, and Table Change signups across multiple games/stakes.
  */
-import { useState, useMemo, useId } from 'react';
+import { useState, useMemo, useId, useEffect, useRef } from 'react';
 import { X, Check, UserPlus, PhoneCall, Smartphone, ArrowRightLeft, Footprints, Loader2 } from 'lucide-react';
 
 import { isSamePlayer, normalizePlayerPhone } from '../../../lib/commander/playerIdentity';
@@ -30,10 +30,28 @@ export default function AddPlayerModal({
   holdMinutes,
   defaultGame = '',
   deskFilter,
-  defaultSource = 'walk_in'
+  defaultSource = 'walk_in',
+  initialName = '',
+  initialPhone = '',
 }) {
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
+  const [name, setName] = useState(() => String(initialName || ''));
+  const [phone, setPhone] = useState(() => String(initialPhone || ''));
+  const nameEditedRef = useRef(false);
+  const phoneEditedRef = useRef(false);
+
+  useEffect(() => {
+    const nextName = String(initialName || '').trim();
+    if (!nameEditedRef.current && nextName) {
+      setName((prev) => prev || nextName);
+    }
+  }, [initialName]);
+
+  useEffect(() => {
+    const nextPhone = String(initialPhone || '').trim();
+    if (!phoneEditedRef.current && nextPhone) {
+      setPhone((prev) => prev || nextPhone);
+    }
+  }, [initialPhone]);
   const [signupMethod, setSignupMethod] = useState(defaultSource || 'walk_in');
   const [fromTable, setFromTable] = useState('');
   const [fromSeat, setFromSeat] = useState('');
@@ -188,7 +206,7 @@ export default function AddPlayerModal({
             <input id={fieldId + '-name'}
               type="text"
               value={name}
-              onChange={e => setName(e.target.value)}
+              onChange={e => { nameEditedRef.current = true; setName(e.target.value); }}
               placeholder="Enter Player Name"
               autoFocus
               required
@@ -203,7 +221,7 @@ export default function AddPlayerModal({
             <input id={fieldId + '-phone'}
               type="tel"
               value={phone}
-              onChange={e => setPhone(e.target.value)}
+              onChange={e => { phoneEditedRef.current = true; setPhone(e.target.value); }}
               placeholder="(555) 123-4567"
               style={inputStyle}
             />

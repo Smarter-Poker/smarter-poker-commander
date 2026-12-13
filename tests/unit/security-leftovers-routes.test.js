@@ -231,7 +231,7 @@ describe('player reputation', () => {
 
 describe('member duplicates', () => {
   it('restricted: a duplicate answer names the member without the whole row', async () => {
-    const res = await call(members, { method: 'POST', headers: await as(FLOOR), body: { venue_id: 12, first_name: 'Ann', last_name: 'Lee' } });
+    const res = await call(members, { method: 'POST', headers: await as(FLOOR), body: { venue_id: 12, first_name: 'Ann', last_name: 'Lee', waiver_accepted: true } });
     expect(res.statusCode).toBe(200);
     expect(res.body.duplicate).toBe(true);
     expect(res.body.data.member.id).toBe('mem-12');

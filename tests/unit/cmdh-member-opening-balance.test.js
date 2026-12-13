@@ -34,7 +34,7 @@ describe('POST /api/members starts a member with no balances', () => {
     expect(harness.db.tables.commander_members).toHaveLength(0);
   });
   it('allowed: the Add Member screen body creates the member', async () => {
-    const res = await create({ email: 'pat@example.invalid', membership_tier: 'standard' });
+    const res = await create({ email: 'pat@example.invalid', membership_tier: 'standard', waiver_accepted: true });
     expect(res.statusCode).toBe(201);
     expect(harness.db.tables.commander_members).toHaveLength(1);
     expect(harness.db.tables.commander_members[0].comp_balance).toBeUndefined();

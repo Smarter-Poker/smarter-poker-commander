@@ -104,6 +104,14 @@ export function normalizeIdSecurityConfig(raw) {
   };
 }
 
+export function readIdSecurityFromSettings(settingsRow) {
+  if (!settingsRow || typeof settingsRow !== 'object') return normalizeIdSecurityConfig(null);
+  const nested = settingsRow.desk_customization && typeof settingsRow.desk_customization === 'object'
+    ? settingsRow.desk_customization.id_security
+    : null;
+  return normalizeIdSecurityConfig(nested || settingsRow.id_security);
+}
+
 function defaultTodayDateKey() {
   return businessDateKey(new Date(), browserTimeZone()) || businessDateKey();
 }

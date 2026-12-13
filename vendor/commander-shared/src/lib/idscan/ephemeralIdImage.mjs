@@ -191,14 +191,13 @@ export function encodeIdPortraitPhoto(sourceCanvas, opts = {}) {
     const height = Number(sourceCanvas.height);
     if (!Number.isFinite(width) || !Number.isFinite(height) || width < 16 || height < 16) return null;
 
-    const {
-        xRatio = 0.03,
-        yRatio = 0.16,
-        wRatio = 0.30,
-        hRatio = 0.66,
-        maxDim = 320,
-        quality = 0.84,
-    } = opts || {};
+    const rawOpts = opts || {};
+    const xRatio = Number.isFinite(rawOpts.xRatio) ? rawOpts.xRatio : 0.03;
+    const yRatio = Number.isFinite(rawOpts.yRatio) ? rawOpts.yRatio : 0.16;
+    const wRatio = Number.isFinite(rawOpts.wRatio) ? rawOpts.wRatio : 0.30;
+    const hRatio = Number.isFinite(rawOpts.hRatio) ? rawOpts.hRatio : 0.66;
+    const maxDim = rawOpts.maxDim ?? 320;
+    const quality = rawOpts.quality ?? 0.84;
 
     const sx = Math.max(0, Math.min(width - 1, Math.round(width * xRatio)));
     const sy = Math.max(0, Math.min(height - 1, Math.round(height * yRatio)));
@@ -260,10 +259,16 @@ export function isValidIdImagePayload(img) {
 }
 
 const QUALITY_OK = Object.freeze({ ok: true, reason: null, message: '' });
+const QUALITY_ANALYSIS_MAX_DIM = 64;
+const MIN_WAIVER_INK_PIXELS = 40;
 
 /**
  * Assess portrait headshot pixel quality from either an ImageData-like object
  * (`{ data, width, height }`) or a canvas exposing `getContext('2d')`.
+ *
+ * Stride-samples the inspected crop onto a fixed max 64x64 analysis grid so
+ * sharpness/gradient metrics are scale-invariant across camera and flatbed
+ * resolutions while capping temporary RAM at ~16 KB.
  *
  * Optional `opts` (`{ xRatio, yRatio, wRatio, hRatio }`) allows inspecting a
  * sub-region (such as the US DL portrait box) without allocating a temp canvas.
@@ -283,12 +288,11 @@ export function assessPortraitImageQuality(input, opts = {}) {
         return { ...QUALITY_OK };
     }
 
-    const {
-        xRatio = 0,
-        yRatio = 0,
-        wRatio = 1,
-        hRatio = 1,
-    } = opts || {};
+    const rawOpts = opts || {};
+    const xRatio = Number.isFinite(rawOpts.xRatio) ? rawOpts.xRatio : 0;
+    const yRatio = Number.isFinite(rawOpts.yRatio) ? rawOpts.yRatio : 0;
+    const wRatio = Number.isFinite(rawOpts.wRatio) ? rawOpts.wRatio : 1;
+    const hRatio = Number.isFinite(rawOpts.hRatio) ? rawOpts.hRatio : 1;
 
     const sx = Math.max(0, Math.min(fullW - 1, Math.round(fullW * xRatio)));
     const sy = Math.max(0, Math.min(fullH - 1, Math.round(fullH * yRatio)));
@@ -324,33 +328,51 @@ export function assessPortraitImageQuality(input, opts = {}) {
             return { ...QUALITY_OK };
         }
 
-        const pixelCount = cw * ch;
-        if (pixelCount <= 0) return { ...QUALITY_OK };
+        const gridW = Math.min(cw, QUALITY_ANALYSIS_MAX_DIM);
+        const gridH = Math.min(ch, QUALITY_ANALYSIS_MAX_DIM);
+        const gridCount = gridW * gridH;
+        if (gridCount <= 0) return { ...QUALITY_OK };
 
-        luma = new Float32Array(pixelCount);
+        luma = new Float32Array(gridCount);
+        const cx0 = Math.floor(gridW * 0.25);
+        const cx1 = Math.max(cx0 + 1, Math.ceil(gridW * 0.75));
+        const cy0 = Math.floor(gridH * 0.25);
+        const cy1 = Math.max(cy0 + 1, Math.ceil(gridH * 0.75));
+
         let sumLuma = 0;
         let brightCount = 0;
+        let centerCount = 0;
+        let centerBrightCount = 0;
 
-        for (let y = 0; y < ch; y += 1) {
-            const rowBase = (startY + y) * stride + startX;
-            const outRow = y * cw;
-            for (let x = 0; x < cw; x += 1) {
-                const off = (rowBase + x) * 4;
+        for (let gy = 0; gy < gridH; gy += 1) {
+            const srcY = gridH === ch ? gy : Math.min(ch - 1, Math.floor(((gy + 0.5) * ch) / gridH));
+            const rowBase = (startY + srcY) * stride + startX;
+            const outRow = gy * gridW;
+            const inCenterY = gy >= cy0 && gy < cy1;
+            for (let gx = 0; gx < gridW; gx += 1) {
+                const srcX = gridW === cw ? gx : Math.min(cw - 1, Math.floor(((gx + 0.5) * cw) / gridW));
+                const off = (rowBase + srcX) * 4;
                 const yVal = 0.299 * pixels[off] + 0.587 * pixels[off + 1] + 0.114 * pixels[off + 2];
-                luma[outRow + x] = yVal;
+                luma[outRow + gx] = yVal;
                 sumLuma += yVal;
-                if (yVal >= 245) brightCount += 1;
+                const isBright = yVal >= 245;
+                if (isBright) brightCount += 1;
+                if (inCenterY && gx >= cx0 && gx < cx1) {
+                    centerCount += 1;
+                    if (isBright) centerBrightCount += 1;
+                }
             }
         }
 
-        const meanLuma = sumLuma / pixelCount;
-        const brightRatio = brightCount / pixelCount;
+        const meanLuma = sumLuma / gridCount;
+        const brightRatio = brightCount / gridCount;
+        const centerBrightRatio = centerCount > 0 ? centerBrightCount / centerCount : 0;
 
-        if (meanLuma > 235 || brightRatio > 0.45) {
+        if (meanLuma > 235 || brightRatio > 0.65 || centerBrightRatio > 0.45) {
             return {
                 ok: false,
                 reason: 'glare',
-                message: 'ID Photo Has Heavy Glare — Consider Retaking Live Photo.',
+                message: 'ID Photo Has Heavy Glare - Consider Retaking Live Photo.',
             };
         }
 
@@ -358,29 +380,29 @@ export function assessPortraitImageQuality(input, opts = {}) {
             return {
                 ok: false,
                 reason: 'dark',
-                message: 'ID Photo Appears Too Dark Or Blank — Consider Retaking Live Photo.',
+                message: 'ID Photo Appears Too Dark Or Blank - Consider Retaking Live Photo.',
             };
         }
 
         let sumSqDiff = 0;
-        for (let i = 0; i < pixelCount; i += 1) {
+        for (let i = 0; i < gridCount; i += 1) {
             const d = luma[i] - meanLuma;
             sumSqDiff += d * d;
         }
-        const stdDev = Math.sqrt(sumSqDiff / pixelCount);
+        const stdDev = Math.sqrt(sumSqDiff / gridCount);
 
         let gradSum = 0;
         let gradCount = 0;
-        for (let y = 0; y < ch; y += 1) {
-            const row = y * cw;
-            for (let x = 0; x < cw; x += 1) {
+        for (let y = 0; y < gridH; y += 1) {
+            const row = y * gridW;
+            for (let x = 0; x < gridW; x += 1) {
                 const cur = luma[row + x];
-                if (x + 1 < cw) {
+                if (x + 1 < gridW) {
                     gradSum += Math.abs(luma[row + x + 1] - cur);
                     gradCount += 1;
                 }
-                if (y + 1 < ch) {
-                    gradSum += Math.abs(luma[row + cw + x] - cur);
+                if (y + 1 < gridH) {
+                    gradSum += Math.abs(luma[row + gridW + x] - cur);
                     gradCount += 1;
                 }
             }
@@ -391,7 +413,7 @@ export function assessPortraitImageQuality(input, opts = {}) {
             return {
                 ok: false,
                 reason: 'blurry',
-                message: 'ID Photo Looks Blurry Or Low Contrast — Consider Retaking Live Photo.',
+                message: 'ID Photo Looks Blurry Or Low Contrast - Consider Retaking Live Photo.',
             };
         }
 
@@ -406,8 +428,9 @@ export function assessPortraitImageQuality(input, opts = {}) {
 
 /**
  * Encode a drawn club-waiver signature canvas into a PNG data URL payload,
- * returning `null` if the canvas is blank/empty. Optionally clears or collapses
- * the source canvas cleanly in `finally`.
+ * returning `null` if the canvas is blank/empty or only has a stray tap dot
+ * (< 40 inked pixels). Optionally clears or collapses the source canvas
+ * cleanly in `finally`.
  *
  * @param {HTMLCanvasElement} canvas
  * @param {{ clear?: boolean, collapse?: boolean }} [options]
@@ -439,23 +462,23 @@ export function encodeWaiverSignatureCanvas(canvas, options = {}) {
             const b0 = d[2];
             const a0 = d[3];
             const transparentBg = a0 <= 10;
-            let hasInk = false;
+            let inkCount = 0;
             const total = width * height * 4;
             for (let i = 0; i < total; i += 4) {
                 if (transparentBg) {
                     if (d[i + 3] > 10) {
-                        hasInk = true;
-                        break;
+                        inkCount += 1;
+                        if (inkCount >= MIN_WAIVER_INK_PIXELS) break;
                     }
                 } else {
                     const diff = Math.abs(d[i] - r0) + Math.abs(d[i + 1] - g0) + Math.abs(d[i + 2] - b0);
                     if (diff > 30 || Math.abs(d[i + 3] - a0) > 10) {
-                        hasInk = true;
-                        break;
+                        inkCount += 1;
+                        if (inkCount >= MIN_WAIVER_INK_PIXELS) break;
                     }
                 }
             }
-            if (!hasInk) return null;
+            if (inkCount < MIN_WAIVER_INK_PIXELS) return null;
         }
 
         const rawUrl = canvas.toDataURL('image/png');
