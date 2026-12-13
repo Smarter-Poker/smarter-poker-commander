@@ -39,6 +39,7 @@ import {
   isTvBrowserUserAgent,
   normalizeOverscanPct,
   normalizeTvRotation,
+  normalizeTvTextScale,
   requestElementFullscreen,
   resolveVisibleViewportSize,
   shouldDeferBrowserFullscreenReload,
@@ -143,11 +144,17 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
   const wasFullscreenRef = useRef(false);
   const deviceMetaRef = useRef(deviceMeta);
   const audioUnlockedRef = useRef(false);
+  const remoteScaleIdxRef = useRef(0);
+  const lastRemoteTextScaleRef = useRef(null);
   const keepAwakeUrls = useMemo(() => resolveKeepAwakeMediaUrls(), []);
 
   useEffect(() => {
     deviceMetaRef.current = deviceMeta;
   }, [deviceMeta]);
+
+  useEffect(() => {
+    remoteScaleIdxRef.current = remoteScaleIdx;
+  }, [remoteScaleIdx]);
 
   // Keep query params synchronized when Next.js router updates query after mount.
   useEffect(() => {
@@ -174,6 +181,7 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
       audio_unlocked: audioUnlockedRef.current,
       rotation_deg: deviceMetaRef.current.rotationDeg,
       overscan_pct: deviceMetaRef.current.overscanPct,
+      text_scale: Math.round((TV_REMOTE_FONT_SCALES[remoteScaleIdxRef.current] || 1) * 100),
       updated_at: Date.now(),
       ...partial,
     };
@@ -479,6 +487,27 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
       };
       deviceMetaRef.current = nextMeta;
       setDeviceMeta(nextMeta);
+
+      // Apply remote staff-pushed Text Scale (100% / 112% / 125%) when updated
+      // from the Display Hub while letting local Fire TV remote Up/Down presses
+      // continue working between remote config updates.
+      if (cfg.text_scale !== undefined && cfg.text_scale !== null && cfg.text_scale !== '') {
+        const nextTextScale = normalizeTvTextScale(cfg.text_scale);
+        if (lastRemoteTextScaleRef.current !== nextTextScale) {
+          lastRemoteTextScaleRef.current = nextTextScale;
+          const targetFactor = nextTextScale === 125 ? 1.25 : nextTextScale === 112 ? 1.12 : 1;
+          const targetIdx = TV_REMOTE_FONT_SCALES.indexOf(targetFactor);
+          if (targetIdx >= 0 && typeof document !== 'undefined') {
+            remoteScaleIdxRef.current = targetIdx;
+            setRemoteScaleIdx(targetIdx);
+            const htmlEl = document.documentElement;
+            htmlEl.style.setProperty('--tv-remote-scale', String(targetFactor));
+            htmlEl.dataset.tvRemoteScale = String(targetFactor);
+            try { sessionStorage.setItem(REMOTE_SCALE_STORAGE_KEY, String(targetFactor)); } catch { /* ignore */ }
+          }
+        }
+      }
+
       requestAnimationFrame(applyViewportFit);
 
       // Handle server-persisted Identify TV flash (identify_until epoch ms).
@@ -864,6 +893,7 @@ export default function TvViewportFitController({ query = {}, pathname = '' }) {
             ? Math.min(TV_REMOTE_FONT_SCALES.length - 1, prev + 1)
             : Math.max(0, prev - 1);
           const scaleVal = TV_REMOTE_FONT_SCALES[nextIdx];
+          remoteScaleIdxRef.current = nextIdx;
           html.style.setProperty('--tv-remote-scale', String(scaleVal));
           html.dataset.tvRemoteScale = String(scaleVal);
           try { sessionStorage.setItem(REMOTE_SCALE_STORAGE_KEY, String(scaleVal)); } catch { /* ignore */ }

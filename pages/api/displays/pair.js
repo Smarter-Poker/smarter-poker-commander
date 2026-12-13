@@ -38,11 +38,14 @@ import {
   signDeviceCredential,
   parseDeviceCredential,
   readDeviceCredentialVersion,
+  revokeSingleDeviceCredential,
 } from '../../../src/lib/commander/deviceCredential';
 import {
   TV_ROTATIONS,
+  TV_TEXT_SCALE_PCTS,
   normalizeOverscanPct,
   normalizeTvRotation,
+  normalizeTvTextScale,
 } from '../../../src/lib/commander/tvViewportFit';
 import {
   TV_PAIR_ALPHABET,
@@ -127,6 +130,13 @@ export function buildPairedTargetUrl(display) {
 
 function sha256Hex(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex');
+}
+
+function resolveIssuedAtAfterRevocation(revState, deviceId, nowMs) {
+  const raw = deviceId && revState?.revoked_device_ids ? revState.revoked_device_ids[deviceId] : null;
+  if (raw === null || raw === undefined) return nowMs;
+  const revokedTs = typeof raw === 'number' ? raw : Date.parse(String(raw));
+  return Number.isFinite(revokedTs) && revokedTs >= nowMs ? revokedTs + 1 : nowMs;
 }
 
 function timingSafeHexEqual(a, b) {
@@ -254,6 +264,7 @@ async function upsertPairedTvRow({
   clockTournamentId,
   rotationDeg,
   overscanPct,
+  textScale,
   pairCode,
   pairedAt,
   telemetry,
@@ -286,6 +297,16 @@ async function upsertPairedTvRow({
   const safeOverscanPct = overscanPct !== undefined && overscanPct !== null && overscanPct !== ''
     ? normalizeOverscanPct(overscanPct)
     : undefined;
+  let safeTextScale = undefined;
+  if (textScale !== undefined && textScale !== null && textScale !== '') {
+    const sc = Number(textScale);
+    if (!TV_TEXT_SCALE_PCTS.includes(sc)) {
+      return {
+        error: { status: 400, code: 'VALIDATION_ERROR', message: 'Text Scale Must Be 100, 112, Or 125 Percent' },
+      };
+    }
+    safeTextScale = normalizeTvTextScale(sc);
+  }
 
   let validatedTournamentId = undefined;
   if (clockTournamentId !== undefined) {
@@ -334,6 +355,9 @@ async function upsertPairedTvRow({
     const baseCfg = existing.config && typeof existing.config === 'object' && !Array.isArray(existing.config)
       ? { ...existing.config }
       : {};
+    const previousPairingId = typeof baseCfg.pairing_id === 'string' && baseCfg.pairing_id.trim()
+      ? baseCfg.pairing_id.trim()
+      : null;
     if (pairingId) baseCfg.pairing_id = pairingId;
     if (pairCode) baseCfg.pair_code = pairCode;
     if (pairedAt) baseCfg.paired_at = pairedAt;
@@ -342,6 +366,7 @@ async function upsertPairedTvRow({
       if (safeRotationDeg === 90 || safeRotationDeg === 270) baseCfg.orientation = 'portrait';
     }
     if (safeOverscanPct !== undefined) baseCfg.overscan_pct = safeOverscanPct;
+    if (safeTextScale !== undefined) baseCfg.text_scale = safeTextScale;
     if (telemetry) baseCfg.telemetry = { ...(baseCfg.telemetry || {}), ...telemetry };
 
     const patch = {
@@ -365,6 +390,16 @@ async function upsertPairedTvRow({
     if (!updated) {
       return { error: { status: 500, code: 'SERVER_ERROR', message: 'Failed To Update Display' } };
     }
+    if (previousPairingId && pairingId && previousPairingId !== pairingId && previousPairingId !== targetDeviceId) {
+      try {
+        const rev = await revokeSingleDeviceCredential(supabase, venueId, previousPairingId, { now: Date.now() });
+        if (rev?.error) {
+          console.warn('[displays/pair] re-pair old pairing_id revoke warning:', rev.error?.message || rev.error);
+        }
+      } catch (revErr) {
+        console.warn('[displays/pair] re-pair old pairing_id revoke exception:', revErr?.message || revErr);
+      }
+    }
     return { display: updated, created: false };
   }
 
@@ -377,6 +412,7 @@ async function upsertPairedTvRow({
     if (safeRotationDeg === 90 || safeRotationDeg === 270) nextCfg.orientation = 'portrait';
   }
   if (safeOverscanPct !== undefined) nextCfg.overscan_pct = safeOverscanPct;
+  if (safeTextScale !== undefined) nextCfg.text_scale = safeTextScale;
   if (telemetry) nextCfg.telemetry = telemetry;
 
   const { data: inserted, error: insErr } = await supabase
@@ -949,6 +985,7 @@ async function handleClaim(req, res, body) {
     : (isTvShortBeacon ? `tv-${code.toLowerCase()}` : null);
   const targetDeviceId = customId || preferredShortId || `tv-${venueId}-${crypto.randomBytes(3).toString('hex')}`;
 
+  const issueMs = resolveIssuedAtAfterRevocation(revState, targetDeviceId, nowMs);
   let token;
   let parsed;
   try {
@@ -957,9 +994,9 @@ async function handleClaim(req, res, body) {
       venue_id: venueId,
       device_id: targetDeviceId,
       version: revState.version,
-      issued_at: nowMs,
+      issued_at: issueMs,
     });
-    parsed = parseDeviceCredential(token, nowMs);
+    parsed = parseDeviceCredential(token, issueMs);
   } catch (signErr) {
     console.warn('[displays/pair] sign tv credential failed:', signErr?.message || signErr);
     return res.status(503).json({
@@ -993,6 +1030,7 @@ async function handleClaim(req, res, body) {
     clockTournamentId: body.clock_tournament_id,
     rotationDeg: body.rotation_deg,
     overscanPct: body.overscan_pct,
+    textScale: body.text_scale,
     // For /tv beacons, also arm single-use GET pickup (pair_code + paired_at)
     // so Fire TV Sticks / native Kiosk APKs waiting on /tv launch seamlessly.
     pairCode: isTvShortBeacon ? code : undefined,
@@ -1149,6 +1187,9 @@ async function handleCreateInvite(req, res, body) {
       rotationScreens: body.rotation_screens || ['waitlist', 'high_hand', 'promotions'],
       rotationInterval: body.rotation_interval || 30,
       clockTournamentId: body.clock_tournament_id,
+      rotationDeg: body.rotation_deg,
+      overscanPct: body.overscan_pct,
+      textScale: body.text_scale,
       telemetry: null,
       pairingId: null,
       markOnline: false,
@@ -1307,6 +1348,7 @@ async function handleRedeemInvite(req, res, body) {
     });
   }
 
+  const issueMs = resolveIssuedAtAfterRevocation(revState, display.device_id, nowMs);
   let token;
   let parsed;
   try {
@@ -1315,9 +1357,9 @@ async function handleRedeemInvite(req, res, body) {
       venue_id: venueId,
       device_id: display.device_id,
       version: revState.version,
-      issued_at: nowMs,
+      issued_at: issueMs,
     });
-    parsed = parseDeviceCredential(token, nowMs);
+    parsed = parseDeviceCredential(token, issueMs);
   } catch (signErr) {
     console.warn('[displays/pair] redeem sign error:', signErr?.message || signErr);
     return res.status(503).json({
@@ -1337,6 +1379,9 @@ async function handleRedeemInvite(req, res, body) {
   const baseCfg = display.config && typeof display.config === 'object' && !Array.isArray(display.config)
     ? { ...display.config }
     : {};
+  const previousPairingId = typeof baseCfg.pairing_id === 'string' && baseCfg.pairing_id.trim()
+    ? baseCfg.pairing_id.trim()
+    : null;
   if (pairingId) baseCfg.pairing_id = pairingId;
   baseCfg.telemetry = {
     ...(baseCfg.telemetry || {}),
@@ -1361,6 +1406,18 @@ async function handleRedeemInvite(req, res, body) {
       success: false,
       error: { code: 'SERVER_ERROR', message: 'Could Not Finalize TV Connection' },
     });
+  }
+
+  // Auto-revoke superseded stick credential when re-pairing an existing TV slot.
+  if (previousPairingId && pairingId && previousPairingId !== pairingId && previousPairingId !== display.device_id) {
+    try {
+      const rev = await revokeSingleDeviceCredential(supabase, venueId, previousPairingId, { now: nowMs });
+      if (rev?.error) {
+        console.warn('[displays/pair] redeem old pairing_id revoke warning:', rev.error?.message || rev.error);
+      }
+    } catch (revErr) {
+      console.warn('[displays/pair] redeem old pairing_id revoke exception:', revErr?.message || revErr);
+    }
   }
 
   const venueName = await lookupVenueName(supabase, venueId);
@@ -1491,6 +1548,17 @@ async function handleClaimPost(req, res, staff) {
     });
   }
   const overscanPct = body.overscan_pct !== undefined ? normalizeOverscanPct(body.overscan_pct) : 0;
+  let safeTextScale = undefined;
+  if (body.text_scale !== undefined && body.text_scale !== null && body.text_scale !== '') {
+    const sc = Number(body.text_scale);
+    if (!TV_TEXT_SCALE_PCTS.includes(sc)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Text Scale Must Be 100, 112, Or 125 Percent' },
+      });
+    }
+    safeTextScale = normalizeTvTextScale(sc);
+  }
 
   let clockTournamentId = null;
   if (body.clock_tournament_id) {
@@ -1562,14 +1630,15 @@ async function handleClaimPost(req, res, staff) {
     const revState = await readDeviceCredentialVersion(supabase, venueId);
     if (!revState.error) {
       try {
+        const issueMs = resolveIssuedAtAfterRevocation(revState, rawDeviceId, nowMs);
         beaconTvToken = signDeviceCredential({
           kind: 'tv',
           venue_id: venueId,
           device_id: rawDeviceId,
           version: revState.version,
-          issued_at: nowMs,
+          issued_at: issueMs,
         });
-        const parsedBeacon = parseDeviceCredential(beaconTvToken, nowMs);
+        const parsedBeacon = parseDeviceCredential(beaconTvToken, issueMs);
         beaconPairingId = parsedBeacon?.credential?.pairing_id || null;
         beaconCredExpiresAt = parsedBeacon?.credential?.expires_at
           ? new Date(parsedBeacon.credential.expires_at).toISOString()
@@ -1584,6 +1653,9 @@ async function handleClaimPost(req, res, staff) {
   const baseCfg = existing?.config && typeof existing.config === 'object' && !Array.isArray(existing.config)
     ? existing.config
     : {};
+  const previousPairingId = typeof baseCfg.pairing_id === 'string' && baseCfg.pairing_id.trim()
+    ? baseCfg.pairing_id.trim()
+    : null;
   const nextCfg = {
     ...baseCfg,
     // Only arm GET ?code= pickup when the TV is on /tv (no poll_secret beacon);
@@ -1593,6 +1665,7 @@ async function handleClaimPost(req, res, staff) {
     ...(useBeaconSecretHandoff ? {} : { pair_code: code, paired_at: nowIso }),
     rotation_deg: normalizeTvRotation(rotDeg),
     overscan_pct: overscanPct,
+    ...(safeTextScale !== undefined ? { text_scale: safeTextScale } : {}),
     ...(rotDeg === 90 || rotDeg === 270 ? { orientation: 'portrait' } : {}),
     ...(beaconPairingId ? { pairing_id: beaconPairingId } : {}),
   };
@@ -1620,6 +1693,16 @@ async function handleClaimPost(req, res, staff) {
     if (updErr) throw updErr;
     savedDisplay = updated;
     statusCode = 200;
+    if (previousPairingId && beaconPairingId && previousPairingId !== beaconPairingId && previousPairingId !== rawDeviceId) {
+      try {
+        const rev = await revokeSingleDeviceCredential(supabase, venueId, previousPairingId, { now: nowMs });
+        if (rev?.error) {
+          console.warn('[displays/pair] claim-post old pairing_id revoke warning:', rev.error?.message || rev.error);
+        }
+      } catch (revErr) {
+        console.warn('[displays/pair] claim-post old pairing_id revoke exception:', revErr?.message || revErr);
+      }
+    }
   } else {
     const { data: created, error: insErr } = await supabase
       .from('commander_table_displays')
@@ -1764,7 +1847,7 @@ async function handlePollGet(req, res) {
     });
   }
 
-  const issuedAt = Date.now();
+  const issuedAt = resolveIssuedAtAfterRevocation(verState, row.device_id, Date.now());
   const issuedIso = new Date(issuedAt).toISOString();
 
   // Atomically burn the single-use pair_code with a CAS predicate on
