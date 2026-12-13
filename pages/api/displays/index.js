@@ -120,7 +120,8 @@ async function handlePost(req, res, staff) {
     device_type = 'tv',
     display_mode = 'rotation',
     rotation_screens = ['waitlist', 'high_hand', 'promotions'],
-    rotation_interval = 30
+    rotation_interval = 30,
+    clock_tournament_id,
   } = body;
 
   const staffVenueId = staff && staff !== true ? staff.venue_id : null;
@@ -131,6 +132,12 @@ async function handlePost(req, res, staff) {
     return res.status(400).json({
       success: false,
       error: { code: 'MISSING_FIELDS', message: 'Venue ID And Device ID Are Required' }
+    });
+  }
+  if (isInternalPairingRow({ device_id: cleanDeviceId })) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Reserved Device ID' }
     });
   }
 
@@ -171,6 +178,35 @@ async function handlePost(req, res, staff) {
       if (denyCrossVenue(res, staff, tableRow, 'Table')) return;
     }
 
+    // Validate optional clock_tournament_id belongs to this venue when supplied
+    let validatedTournamentId = undefined;
+    if (clock_tournament_id !== undefined) {
+      if (clock_tournament_id === null || clock_tournament_id === '') {
+        validatedTournamentId = null;
+      } else if (typeof clock_tournament_id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(clock_tournament_id.trim())) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Invalid Tournament' }
+        });
+      } else {
+        const tid = clock_tournament_id.trim();
+        const { data: ev, error: evErr } = await getSupabase()
+          .from('commander_tournaments')
+          .select('id')
+          .eq('id', tid)
+          .eq('venue_id', venue_id)
+          .maybeSingle();
+        if (evErr) throw evErr;
+        if (!ev) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Unavailable In This Venue' }
+          });
+        }
+        validatedTournamentId = tid;
+      }
+    }
+
     // Check if device already registered
     const { data: existing, error: existingErr } = await getSupabase()
       .from('commander_table_displays')
@@ -194,6 +230,7 @@ async function handlePost(req, res, staff) {
           display_mode: safeDisplayMode,
           rotation_screens: safeScreens,
           rotation_interval: safeInterval,
+          ...(validatedTournamentId !== undefined ? { clock_tournament_id: validatedTournamentId } : {}),
           // Existing heartbeat belongs to the physical screen.
         })
         .eq('id', existing.id)
@@ -222,6 +259,7 @@ async function handlePost(req, res, staff) {
         display_mode: safeDisplayMode,
         rotation_screens: safeScreens,
         rotation_interval: safeInterval,
+        ...(validatedTournamentId !== undefined ? { clock_tournament_id: validatedTournamentId } : {}),
         is_online: false,
         last_heartbeat: null
       })

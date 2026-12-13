@@ -14575,5 +14575,9 @@
   "Hardware Wedge Ready": "Lector De Hardware Listo",
   "Bounty Knockout": "Eliminación Con Recompensa",
   "High Hand Winner QR Pre-Fill: {{1}}": "Ganador De Mano Alta Por QR: {{1}}",
-  "Loaded {{1}} For High Hand Entry": "Cargado {{1}} Para Registro De Mano Alta"
+  "Loaded {{1}} For High Hand Entry": "Cargado {{1}} Para Registro De Mano Alta",
+  "Black Background": "Fondo Negro",
+  "Choose White Background With Black Letters Or Solid Black Background With White Letters For All Printed Member Stickers": "Elige Fondo Blanco Con Letras Negras O Fondo Negro Sólido Con Letras Blancas Para Todas Las Etiquetas De Miembro Impresas",
+  "Member Card Sticker Style": "Estilo De Etiqueta De Tarjeta De Miembro",
+  "White Background": "Fondo Blanco"
 }
