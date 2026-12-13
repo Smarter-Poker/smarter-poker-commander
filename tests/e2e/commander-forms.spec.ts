@@ -83,6 +83,9 @@ test('Add Member protects drafts and sends one request from a short phone viewpo
   await modal.getByLabel('Close Add Member').click();
   await discard;
   await expect(modal.getByPlaceholder('John', { exact: true })).toHaveValue('Sample');
+  await modal.getByTestId('supervisor-id-exception-toggle').click();
+  await modal.getByTestId('id-exception-reason-input').fill('Temporary Paper Renewal ID');
+  await modal.getByTestId('id-exception-pin-input').fill('4321');
   await modal.getByRole('button', { name: 'Next' }).click();
   await modal.locator('input[type="email"]').fill('sample.person@example.com');
   await modal.locator('input[type="tel"]').fill('(555) 123-4567');
@@ -92,6 +95,15 @@ test('Add Member protects drafts and sends one request from a short phone viewpo
   await expect(modal.getByRole('button', { name: 'Next' })).toBeInViewport();
   await modal.getByRole('button', { name: 'Next' }).click();
   await modal.getByTestId('membership-plan-option-weekly').click();
+  await modal.getByTestId('waiver-agree-checkbox').check();
+  const waiverCanvas = modal.getByTestId('waiver-signature-canvas');
+  await waiverCanvas.scrollIntoViewIfNeeded();
+  const wBox = await waiverCanvas.boundingBox();
+  if (!wBox) throw new Error('Waiver signature canvas missing bounding box');
+  await page.mouse.move(wBox.x + 24, wBox.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(wBox.x + 150, wBox.y + 64, { steps: 6 });
+  await page.mouse.up();
   await modal.getByRole('button', { name: 'Next' }).click();
   await modal.getByLabel('Employee PIN').fill('4321');
   const save = modal.getByRole('button', { name: /Confirm Payment & Create Account/i });

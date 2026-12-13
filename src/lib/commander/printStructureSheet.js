@@ -1,5 +1,5 @@
 /**
- * Official Printable Structure Sheet Generator (WSOP / WPT / MSPT / RunGood Print Style)
+ * Official Printable Structure Sheet Generator
  * Opens a clean print-ready HTML document for any tournament template or event,
  * complete with buy-in breakdown, starting stack & chipset barrels, max-late-reg BB,
  * TDA 2024 rules, redraw schedule, full blind/color-up/dinner/bag-and-tag ladder,
@@ -14,7 +14,7 @@ import {
   getDefaultTableMax,
   getDefaultRedrawLevels,
 } from './tournamentAnalytics';
-import { getGameVariantLabel, getTourLabel } from '../../components/commander/tournaments/tournamentTemplates';
+import { getGameVariantLabel } from '../../components/commander/tournaments/tournamentTemplates';
 
 function esc(v) {
   return String(v ?? '')
@@ -56,6 +56,12 @@ export function buildPrintableStructureSheetHtml(template = {}, { venueName = 'C
   });
 
   const payoutPreview = computePayoutPreset(payoutPresetId, expectedEntries, 0);
+  // Keep the exact payout curve and percentages. Only its public title changes.
+  const payoutLabel = {
+    wsop_15: 'Top 15%',
+    wpt_prime_12_5: 'Top 12.5%',
+    mspt_11: 'Top 11%',
+  }[payoutPreview.preset] || payoutPreview.label;
   const hasLimits = levels.some((r) => !r?.is_break && Number(r?.big_bet) > 0);
 
   let playNum = 0;
@@ -127,7 +133,7 @@ export function buildPrintableStructureSheetHtml(template = {}, { venueName = 'C
   <div class="header">
     <div>
       <h1>${esc(template.name || 'Tournament Structure')}</h1>
-      <div class="sub">${esc(venueName)} &middot; ${esc(getTourLabel(template.tour))} &middot; ${esc(getGameVariantLabel(gv))} &middot; ${tableMax}-Max${template.flight_label ? ` &middot; ${esc(template.flight_label)}` : ''}</div>
+      <div class="sub">${esc(venueName)} &middot; ${esc(getGameVariantLabel(gv))} &middot; ${tableMax}-Max${template.flight_label ? ` &middot; ${esc(template.flight_label)}` : ''}</div>
     </div>
     <div class="no-print" style="font-size:11px;color:#3d5168;">Press Cmd/Ctrl + P To Print Or Save PDF</div>
   </div>
@@ -153,7 +159,7 @@ export function buildPrintableStructureSheetHtml(template = {}, { venueName = 'C
   <div class="rules">
     <div><strong>Starting Chip Barrels:</strong> ${esc(barrelText || 'Standard Room Set')} (${chipset.totalRacks} Racks For ~${chipset.totalBuyins} Total Buy-Ins)</div>
     <div><strong>Rules &amp; Redraws:</strong> TDA 2024 Rules &middot; ${tableMax}-Max &middot; Redraws At ${esc(redraws.join(' / '))} Players${shotClock?.enabled ? ` &middot; ${shotClock.seconds || 30}s Action Shot Clock (${shotClock.time_bank_chips || 0} Time Banks)` : ''}${dealerBonus?.enabled ? ` &middot; Optional Dealer Bonus ${esc(formatTournamentCurrency(dealerBonus.cost, currency))} For +${Number(dealerBonus.chips).toLocaleString()} Chips` : ''}</div>
-    <div><strong>Payout Schedule (${esc(payoutPreview.label)}):</strong> ${payoutList}</div>
+    <div><strong>Payout Schedule (${esc(payoutLabel)}):</strong> ${payoutList}</div>
     ${template.structure_notes ? `<div><strong>Notes:</strong> ${esc(template.structure_notes)}</div>` : ''}
   </div>
 </body>
@@ -163,8 +169,11 @@ export function buildPrintableStructureSheetHtml(template = {}, { venueName = 'C
 export function openPrintableStructureSheet(template, options = {}) {
   if (typeof window === 'undefined') return false;
   const html = buildPrintableStructureSheetHtml(template, options);
-  const win = window.open('', '_blank', 'noopener,noreferrer,width=900,height=1050');
+  // Open a local blank document and detach the opener before writing to it.
+  // The noopener feature returns null even when the browser opened the window.
+  const win = window.open('about:blank', '_blank', 'width=900,height=1050');
   if (!win) return false;
+  win.opener = null;
   win.document.open();
   win.document.write(html);
   win.document.close();

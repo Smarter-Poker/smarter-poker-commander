@@ -20,7 +20,7 @@ import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, verifyPin, guardCageSecondFactor } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
-import { hasRole, CASHIER_ROLES, CASHIER_VIEW_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
+import { hasRole, CASHIER_ROLES, CASHIER_VIEW_ROLES, ID_DOCUMENT_VIEW_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
@@ -31,6 +31,15 @@ import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { isEarnedRewardPlan } from '../../../src/lib/commander/venueRewards';
 import { logAction } from '../../../src/lib/commander/audit';
+import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
+import { memberRowFor } from '../../../src/lib/commander/memberPrivacy';
+import { buildMemberDigitalPassUrl } from '../../../src/lib/commander/memberPassToken';
+import {
+  normalizeIdSecurityConfig,
+  computeAgeYears,
+  isIsoDateInPast,
+  buildNormalizedIdNumberPattern,
+} from '../../../src/lib/commander/idSecurityConfig';
 import { coerceDateField, DUPLICATE_MEMBER_SELECT } from './index';
 import {
   findExistingSmarterPokerUserByEmail,
@@ -43,7 +52,8 @@ import {
 } from '../../../src/lib/commander/clubAccountLink';
 import {
   createMemberInviteToken,
-  sendMemberClubEmail,
+  sendMemberWelcomeEmail,
+  sendMemberAccountConnectedEmail,
 } from '../../../src/lib/commander/memberInviteEmail';
 import { sendMemberInviteSms } from '../../../src/lib/commander/memberInviteSms';
 import {
@@ -63,7 +73,7 @@ export const config = {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const HUB_BASE_URL = (process.env.NEXT_PUBLIC_HUB_URL || 'https://smarter.poker').replace(/\/+$/, '');
-const ALLOWED_ID_TYPES = new Set(['drivers_license', 'state_id', 'passport', 'military_id', 'tribal_id', 'other']);
+const ALLOWED_ID_TYPES = new Set(['drivers_license', 'state_id', 'passport', 'id_card', 'military_id', 'tribal_id', 'other']);
 const SAFE_EMAIL_REASONS = new Set([
   'missing_email',
   'email_unconfigured',
@@ -215,6 +225,12 @@ export default async function handler(req, res) {
       staff_pin,
       operation_id,
       send_sms,
+      expired_id_override_pin,
+      id_exception_reason,
+      id_exception_pin,
+      waiver_accepted,
+      waiver_version,
+      waiver_signer_name,
     } = body;
     const shouldSendSms = parseBooleanFlag(send_sms, true);
 
@@ -322,6 +338,156 @@ export default async function handler(req, res) {
 
     const sb = getSupabase();
 
+    // 0. Load venue ID security policy & saved member card theme before any DB writes.
+    let idSecurity = normalizeIdSecurityConfig(null);
+    let memberCardTheme = 'light';
+    try {
+      const { data: venueSettingsRow, error: venueSettingsErr } = await sb
+        .from('commander_venue_settings')
+        .select('desk_customization')
+        .eq('venue_id', Number(venueId))
+        .maybeSingle();
+      if (venueSettingsErr) {
+        console.warn('[members/enroll] venue settings lookup warning:', venueSettingsErr.message || 'unknown');
+      } else if (venueSettingsRow?.desk_customization) {
+        idSecurity = normalizeIdSecurityConfig(venueSettingsRow.desk_customization.id_security);
+        const rawCardTheme = venueSettingsRow.desk_customization?.tc_config?.member_card_theme
+          ?? venueSettingsRow.desk_customization?.member_card_theme;
+        if (String(rawCardTheme || '').trim().toLowerCase() === 'dark') {
+          memberCardTheme = 'dark';
+        }
+      }
+    } catch (_settingsErr) {
+      console.warn('[members/enroll] venue settings lookup warning:', _settingsErr?.message || 'unknown');
+    }
+
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(sb, venueId);
+    const venueTodayDateKey = businessDateKey(new Date(), timeZone, 0);
+
+    // 0a. Minimum age gate (enforced server-side against venue id_security.minimum_age in venue local time).
+    if (dobResult.value) {
+      const ageYears = computeAgeYears(dobResult.value, venueTodayDateKey);
+      if (ageYears !== null && ageYears < idSecurity.minimum_age) {
+        return res.status(400).json({
+          success: false,
+          code: 'UNDER_MINIMUM_AGE',
+          error: `Player Must Be At Least ${idSecurity.minimum_age} Years Old To Enroll`,
+        });
+      }
+    }
+
+    // 0b. Club waiver validation (strictly require waiver_accepted === true when enabled).
+    if (idSecurity.require_waiver_on_enroll !== false && waiver_accepted !== true) {
+      return res.status(400).json({
+        success: false,
+        code: 'WAIVER_REQUIRED',
+        error: 'Club Rules & Waiver Acceptance Is Required To Enroll',
+      });
+    }
+    let waiverSignedAt = null;
+    let waiverVersion = null;
+    let waiverSignerName = null;
+    if (waiver_accepted === true) {
+      waiverSignerName = String(waiver_signer_name ?? `${trimmedFirst} ${trimmedLast}`).trim().slice(0, 120);
+      if (!waiverSignerName) {
+        return res.status(400).json({
+          success: false,
+          code: 'WAIVER_SIGNER_REQUIRED',
+          error: 'Signer Name Is Required To Accept The Club Waiver',
+        });
+      }
+      waiverVersion = String(waiver_version || idSecurity.waiver_version || 'v1').trim().slice(0, 32) || 'v1';
+      waiverSignedAt = new Date().toISOString();
+    }
+
+    // 0c. Expired ID requires Owner or Supervisor PIN override (checked in venue local date).
+    let expiredOverrideStaff = null;
+    if (idExpiryResult.value && isIsoDateInPast(idExpiryResult.value, venueTodayDateKey)) {
+      const cleanOverridePin = String(expired_id_override_pin || '').trim();
+      if (!cleanOverridePin) {
+        return res.status(400).json({
+          success: false,
+          code: 'ID_EXPIRED_OVERRIDE_REQUIRED',
+          error: 'This ID Is Expired. Owner Or Supervisor PIN Override Is Required To Enroll.',
+        });
+      }
+      if (!isEnterableStaffPin(cleanOverridePin)) {
+        return res.status(403).json({
+          success: false,
+          code: 'FORBIDDEN_OVERRIDE_PIN',
+          error: 'Valid Owner Or Supervisor PIN Is Required To Override An Expired ID',
+        });
+      }
+      const overrideGate = await openPinGate(sb, {
+        staff,
+        venueId,
+        tag: 'member-enroll-expired-id-override',
+      });
+      if (overrideGate.refusal) return sendPinRefusal(res, overrideGate.refusal);
+      const overrideStaff = await verifyPin(venueId, cleanOverridePin);
+      if (
+        !overrideStaff ||
+        overrideStaff.is_active === false ||
+        String(overrideStaff.venue_id) !== String(venueId) ||
+        !hasRole(overrideStaff, ID_DOCUMENT_VIEW_ROLES)
+      ) {
+        const down = await overrideGate.fail();
+        if (down) return sendPinRefusal(res, down);
+        return res.status(403).json({
+          success: false,
+          code: 'FORBIDDEN_OVERRIDE_PIN',
+          error: 'Valid Owner Or Supervisor PIN Is Required To Override An Expired ID',
+        });
+      }
+      expiredOverrideStaff = overrideStaff;
+    }
+
+    // 0d. Missing-ID / single-side exception requires Owner or Supervisor PIN approval.
+    let idExceptionReason = null;
+    let idExceptionApprovedBy = null;
+    let idExceptionStaff = null;
+    const trimmedExceptionReason = typeof id_exception_reason === 'string' ? id_exception_reason.trim() : '';
+    if (trimmedExceptionReason) {
+      if (trimmedExceptionReason.length > 500) {
+        return res.status(400).json({
+          success: false,
+          error: 'ID Exception Reason Must Be 500 Characters Or Fewer',
+        });
+      }
+      const cleanExceptionPin = String(id_exception_pin || '').trim();
+      if (!isEnterableStaffPin(cleanExceptionPin)) {
+        return res.status(403).json({
+          success: false,
+          code: 'ID_EXCEPTION_PIN_REQUIRED',
+          error: 'Valid Owner Or Supervisor PIN Is Required To Approve An ID Capture Exception',
+        });
+      }
+      const excGate = await openPinGate(sb, {
+        staff,
+        venueId,
+        tag: 'member-enroll-id-exception',
+      });
+      if (excGate.refusal) return sendPinRefusal(res, excGate.refusal);
+      const excStaff = await verifyPin(venueId, cleanExceptionPin);
+      if (
+        !excStaff ||
+        excStaff.is_active === false ||
+        String(excStaff.venue_id) !== String(venueId) ||
+        !hasRole(excStaff, ID_DOCUMENT_VIEW_ROLES)
+      ) {
+        const down = await excGate.fail();
+        if (down) return sendPinRefusal(res, down);
+        return res.status(403).json({
+          success: false,
+          code: 'ID_EXCEPTION_PIN_REQUIRED',
+          error: 'Valid Owner Or Supervisor PIN Is Required To Approve An ID Capture Exception',
+        });
+      }
+      idExceptionReason = trimmedExceptionReason;
+      idExceptionApprovedBy = excStaff.id || null;
+      idExceptionStaff = excStaff;
+    }
+
     // 1. Verify employee PIN server-side BEFORE touching any member or ledger table.
     const pinGate = await openPinGate(sb, { staff, venueId, tag: 'member-enroll-pin' });
     if (pinGate.refusal) {
@@ -399,12 +565,52 @@ export default async function handler(req, res) {
     }
     const isExistingOperationReplay = Boolean(existingOpTx?.id);
 
-    // Check duplicate member (name or email in same venue) before atomic insert
-    // for brand-new operations; replays are verified strictly inside the SQL RPC.
+    // Check duplicate member & banned/excluded status by normalized id_number,
+    // name, or email in same venue before atomic insert for brand-new operations;
+    // replays are verified strictly inside the SQL RPC.
     if (!isExistingOperationReplay) {
+      const checkDuplicateOrRestricted = (match, message) => {
+        const status = String(match?.membership_status || '').trim().toLowerCase();
+        const excl = evaluateMemberExclusionRecord({ member: match });
+        if (excl?.excluded || status === 'banned' || status === 'suspended') {
+          return res.status(403).json({
+            success: false,
+            code: 'MEMBER_RESTRICTED',
+            error: 'Cannot Enroll A Banned, Suspended, Or Self-Excluded Player',
+          });
+        }
+        return res.status(409).json({
+          success: false,
+          code: 'DUPLICATE_MEMBER',
+          error: message,
+          data: { member: memberRowFor(staff, match) },
+        });
+      };
+
+      if (trimmedIdNumber.length >= 4) {
+        const idPattern = buildNormalizedIdNumberPattern(trimmedIdNumber);
+        let idQuery = sb
+          .from('commander_members')
+          .select(`${DUPLICATE_MEMBER_SELECT}, membership_status, notes`)
+          .eq('venue_id', venueId);
+        if (idPattern && typeof idQuery.filter === 'function') {
+          idQuery = idQuery.filter('id_number', 'imatch', idPattern);
+        } else {
+          idQuery = idQuery.ilike('id_number', escapeIlike(trimmedIdNumber));
+        }
+        const { data: idMatches, error: idErr } = await idQuery.limit(5);
+        if (idErr) {
+          console.warn('[members/enroll] duplicate id_number check failed:', idErr.message || idErr);
+          return res.status(500).json({ success: false, error: 'Could Not Check Existing Members' });
+        }
+        if (Array.isArray(idMatches) && idMatches.length > 0) {
+          return checkDuplicateOrRestricted(idMatches[0], 'A Member With This ID Number Already Exists At This Club');
+        }
+      }
+
       const { data: nameMatches, error: nameErr } = await sb
         .from('commander_members')
-        .select(DUPLICATE_MEMBER_SELECT)
+        .select(`${DUPLICATE_MEMBER_SELECT}, membership_status, notes`)
         .eq('venue_id', venueId)
         .ilike('first_name', escapeIlike(trimmedFirst))
         .ilike('last_name', escapeIlike(trimmedLast));
@@ -414,17 +620,12 @@ export default async function handler(req, res) {
         return res.status(500).json({ success: false, error: 'Could Not Check Existing Members' });
       }
       if (Array.isArray(nameMatches) && nameMatches.length > 0) {
-        return res.status(409).json({
-          success: false,
-          code: 'DUPLICATE_MEMBER',
-          error: `Member "${trimmedFirst} ${trimmedLast}" Already Exists At This Club`,
-          data: { member: nameMatches[0] },
-        });
+        return checkDuplicateOrRestricted(nameMatches[0], `Member "${trimmedFirst} ${trimmedLast}" Already Exists At This Club`);
       }
 
       const { data: emailMatches, error: emailErr } = await sb
         .from('commander_members')
-        .select(DUPLICATE_MEMBER_SELECT)
+        .select(`${DUPLICATE_MEMBER_SELECT}, membership_status, notes`)
         .eq('venue_id', venueId)
         .ilike('email', escapeIlike(trimmedEmail));
 
@@ -433,12 +634,7 @@ export default async function handler(req, res) {
         return res.status(500).json({ success: false, error: 'Could Not Check Existing Members' });
       }
       if (Array.isArray(emailMatches) && emailMatches.length > 0) {
-        return res.status(409).json({
-          success: false,
-          code: 'DUPLICATE_MEMBER',
-          error: `Member With Email "${trimmedEmail}" Already Exists At This Club`,
-          data: { member: emailMatches[0] },
-        });
+        return checkDuplicateOrRestricted(emailMatches[0], `Member With Email "${trimmedEmail}" Already Exists At This Club`);
       }
     }
 
@@ -566,7 +762,6 @@ export default async function handler(req, res) {
     }
 
     const baseSeq = (existingCount || 0) + 1;
-    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(sb, venueId);
     const bizDay = businessDateKey(new Date(), timeZone, rolloverHour);
     const cashierName = pinStaff.display_name || pinStaff.name || 'Staff';
 
@@ -652,12 +847,47 @@ export default async function handler(req, res) {
     }
 
     const payload = rpcResult.data || {};
-    const createdMember = payload.member;
+    let createdMember = payload.member;
     const transaction = payload.transaction;
     const replayed = Boolean(payload.replayed);
 
     if (!createdMember || !transaction) {
       return res.status(500).json({ success: false, error: 'Enrollment Returned Incomplete Result' });
+    }
+
+    // Persist waiver & ID-exception columns explicitly onto commander_members
+    // (the atomic payment RPC inserts the core enrollment columns).
+    // L2: Never merge unpersisted fields into the response; surface a warning flag on error.
+    let compliancePatchWarning = false;
+    if (!replayed && (waiverSignedAt || idExceptionReason)) {
+      const compliancePatch = {};
+      if (waiverSignedAt) {
+        compliancePatch.waiver_signed_at = waiverSignedAt;
+        compliancePatch.waiver_version = waiverVersion;
+        compliancePatch.waiver_signer_name = waiverSignerName;
+      }
+      if (idExceptionReason) {
+        compliancePatch.id_exception_reason = idExceptionReason;
+        compliancePatch.id_exception_approved_by = idExceptionApprovedBy;
+      }
+      try {
+        const { data: patchedRow, error: patchErr } = await sb
+          .from('commander_members')
+          .update(compliancePatch)
+          .eq('id', createdMember.id)
+          .eq('venue_id', Number(venueId))
+          .select('waiver_signed_at, waiver_version, waiver_signer_name, id_exception_reason, id_exception_approved_by')
+          .maybeSingle();
+        if (patchErr || !patchedRow) {
+          compliancePatchWarning = true;
+          console.warn('[members/enroll] compliance fields persist warning:', patchErr?.message || 'No Row Updated');
+        } else {
+          createdMember = { ...createdMember, ...patchedRow };
+        }
+      } catch (patchThrown) {
+        compliancePatchWarning = true;
+        console.warn('[members/enroll] compliance fields persist warning:', patchThrown?.message || patchThrown);
+      }
     }
 
     // P1-6: On replay, verify dupLinks against createdMember.id so a replay of an
@@ -671,26 +901,7 @@ export default async function handler(req, res) {
       linkedProfile = null;
     }
 
-    // Best-effort read venue's saved member_card_theme for instant enrollment printing
-    let memberCardTheme = 'light';
-    try {
-      const { data: venueSettingsRow, error: venueSettingsErr } = await sb
-        .from('commander_venue_settings')
-        .select('desk_customization')
-        .eq('venue_id', Number(venueId))
-        .maybeSingle();
-      if (venueSettingsErr) {
-        console.warn('[members/enroll] venue card theme lookup warning:', venueSettingsErr.message || 'unknown');
-      } else {
-        const rawCardTheme = venueSettingsRow?.desk_customization?.tc_config?.member_card_theme
-          ?? venueSettingsRow?.desk_customization?.member_card_theme;
-        if (String(rawCardTheme || '').trim().toLowerCase() === 'dark') {
-          memberCardTheme = 'dark';
-        }
-      }
-    } catch (_themeErr) {
-      console.warn('[members/enroll] venue card theme lookup warning:', _themeErr?.message || 'unknown');
-    }
+    const digitalPassUrl = buildMemberDigitalPassUrl(createdMember);
 
     // 7. Post-commit audit + Smarter.Poker club auto-connect / signup invite email & SMS.
     //    All post-commit side effects run inside try/catch so a downstream outage
@@ -728,6 +939,66 @@ export default async function handler(req, res) {
         console.warn('[members/enroll] cashier audit log warning:', auditErr?.message || 'unknown');
       }
 
+      if (expiredOverrideStaff) {
+        try {
+          const overrideName = expiredOverrideStaff.display_name || expiredOverrideStaff.name || 'Supervisor';
+          await recordStaffAction({
+            staff: staff === true ? pinStaff : staff,
+            req,
+            category: 'compliance',
+            action: 'expired_id_override',
+            targetType: 'member',
+            targetId: createdMember.id,
+            targetName: `${createdMember.first_name} ${createdMember.last_name}`.trim(),
+            changes: {
+              id_expiry: idExpiryResult.value,
+              verifier_id: expiredOverrideStaff.id,
+              verifier_name: overrideName,
+            },
+            metadata: {
+              id_expiry: idExpiryResult.value,
+              verifier_id: expiredOverrideStaff.id,
+              verifier_name: overrideName,
+            },
+            message: 'Expired ID Enrollment Override Approved',
+            detail: `Expired ID (${idExpiryResult.value}) overridden by ${overrideName}`,
+          });
+        } catch (ovErr) {
+          console.warn('[members/enroll] expired override audit warning:', ovErr?.message || 'unknown');
+        }
+      }
+
+      if (idExceptionStaff && idExceptionReason) {
+        try {
+          const excName = idExceptionStaff.display_name || idExceptionStaff.name || 'Supervisor';
+          await recordStaffAction({
+            staff: staff === true ? pinStaff : staff,
+            req,
+            category: 'compliance',
+            action: 'id_capture_exception',
+            targetType: 'member',
+            targetId: createdMember.id,
+            targetName: `${createdMember.first_name} ${createdMember.last_name}`.trim(),
+            changes: {
+              reason: idExceptionReason,
+              approved_by: idExceptionStaff.id,
+              verifier_id: idExceptionStaff.id,
+              verifier_name: excName,
+            },
+            metadata: {
+              reason: idExceptionReason,
+              approved_by: idExceptionStaff.id,
+              verifier_id: idExceptionStaff.id,
+              verifier_name: excName,
+            },
+            message: 'ID Capture Exception Approved',
+            detail: `ID capture exception approved by ${excName}: ${idExceptionReason.slice(0, 200)}`,
+          });
+        } catch (exErr) {
+          console.warn('[members/enroll] id exception audit warning:', exErr?.message || 'unknown');
+        }
+      }
+
       if (connectUserId) {
         let clubConn = {
           venueFollower: false,
@@ -752,14 +1023,14 @@ export default async function handler(req, res) {
 
         const [emailRes, smsRes] = await Promise.all([
           Promise.resolve()
-            .then(() => sendMemberClubEmail({
+            .then(() => sendMemberAccountConnectedEmail({
               email: trimmedEmail,
               firstName: trimmedFirst,
               venueName,
               venueCity: venue?.city || '',
               venueState: venue?.state || '',
-              mode: 'connected',
               clubUrl,
+              digitalPassUrl: digitalPassUrl || '',
               profileEditUrl: `${HUB_BASE_URL}/hub/profile-edit`,
             }))
             .catch(() => ({ sent: false, reason: 'email_send_failed' })),
@@ -773,6 +1044,7 @@ export default async function handler(req, res) {
                   venueName,
                   mode: 'connected',
                   clubUrl,
+                  digitalPassUrl: digitalPassUrl || '',
                 }))
                 .catch(() => ({ sent: false, reason: 'sms_send_failed' }))
             : Promise.resolve({
@@ -809,14 +1081,14 @@ export default async function handler(req, res) {
         if (invite.ok) {
           const [emailRes, smsRes] = await Promise.all([
             Promise.resolve()
-              .then(() => sendMemberClubEmail({
+              .then(() => sendMemberWelcomeEmail({
                 email: trimmedEmail,
                 firstName: trimmedFirst,
                 venueName,
                 venueCity: venue?.city || '',
                 venueState: venue?.state || '',
-                mode: 'invite',
                 inviteUrl: invite.inviteUrl,
+                digitalPassUrl: digitalPassUrl || '',
                 profileEditUrl: `${HUB_BASE_URL}/hub/profile-edit`,
               }))
               .catch(() => ({ sent: false, reason: 'email_send_failed' })),
@@ -830,6 +1102,7 @@ export default async function handler(req, res) {
                     venueName,
                     mode: 'invite',
                     inviteUrl: invite.inviteUrl,
+                    digitalPassUrl: digitalPassUrl || '',
                   }))
                   .catch(() => ({ sent: false, reason: 'sms_send_failed' }))
               : Promise.resolve({
@@ -958,7 +1231,8 @@ export default async function handler(req, res) {
           };
     }
 
-    const effectivePhotoUrl = resolveEffectiveMemberPhoto(linkedProfile?.avatar_url, createdMember.photo_url);
+    const safeCreatedMember = memberRowFor(staff, createdMember);
+    const effectivePhotoUrl = resolveEffectiveMemberPhoto(linkedProfile?.avatar_url, safeCreatedMember?.photo_url);
 
     const tender = replayed
       ? (await readCashierTenderDetails(sb, Number(venueId), [transaction])).get(transaction.id)
@@ -969,7 +1243,7 @@ export default async function handler(req, res) {
       replayed,
       data: {
         member: {
-          ...createdMember,
+          ...safeCreatedMember,
           effective_photo_url: effectivePhotoUrl,
         },
         ...(linkedProfile ? { linked_profile: linkedProfile } : {}),
@@ -983,7 +1257,9 @@ export default async function handler(req, res) {
         cashier_name: cashierName,
         venue_name: venueName,
         member_card_theme: memberCardTheme,
+        digital_pass_url: digitalPassUrl,
         account_link: accountLink,
+        ...(compliancePatchWarning ? { compliance_patch_warning: true } : {}),
       },
     });
   } catch (err) {

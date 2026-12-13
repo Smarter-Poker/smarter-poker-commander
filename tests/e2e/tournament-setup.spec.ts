@@ -7,6 +7,7 @@ test('compare structures and schedule one reviewed event even when its screen ne
     if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin)) throw new Error('Setup rehearsal requires a local app');
     const created: Record<string, any>[] = [];
     const assignments: Record<string, any>[] = [];
+    const saved: Record<string, any>[] = [];
     let announcements = 0;
     const uncaught: string[] = [];
     page.on('pageerror', e => uncaught.push(e.message));
@@ -23,14 +24,19 @@ test('compare structures and schedule one reviewed event even when its screen ne
         const url = new URL(req.url());
         if (url.pathname.startsWith('/api/')) {
             const path = url.pathname.replace(/^\/api(?:\/commander)?/, '');
-            const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, PATCH, GET, OPTIONS' };
+            const headers = { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, PUT, PATCH, GET, OPTIONS' };
             let data: unknown = {};
             let status = 200;
             if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
             if (path === '/sync-tournament-to-club' && req.method() === 'POST') announcements++;
             if (path === '/clock-presets') data = [{ id: 'blue', name: 'Fixture Blue' }];
             if (path === '/displays/status') data = [{ device_type: 'tv', device_id: 'tv1', device_name: 'Main Screen', is_online: true }];
-            if (path === '/tournaments/templates') data = { templates: [] };
+            if (path === '/tournaments/templates' || path === '/tournaments/templates/89001') {
+                if (req.method() === 'POST' || req.method() === 'PUT') {
+                    saved[0] = { ...req.postDataJSON(), id: '89001' };
+                }
+                data = { templates: saved, template: saved[0] };
+            }
             if (path === '/tournaments' && req.method() === 'GET') data = { tournaments: [] };
             if (path === '/tournaments' && req.method() === 'POST') {
                 created.push(req.postDataJSON());
@@ -51,13 +57,65 @@ test('compare structures and schedule one reviewed event even when its screen ne
 
     await page.goto('/commander/tournaments', { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: 'From Template', exact: true }).click();
-    await page.getByText('Compare Two Templates', { exact: true }).click();
+    const cards = page.getByRole('article');
+    await expect(cards).toHaveCount(4);
+    await expect(cards.getByRole('heading')).toHaveText([
+        'Summit Deepstack', 'Midnight Turbo', 'Bullseye Bounty', 'Tidal PLO Deepstack',
+    ]);
+    await expect(cards.first()).toContainText('$150 + $30');
+    const artwork = cards.locator('[data-template-artwork]');
+    await expect(artwork).toHaveCount(4);
+    for (const cover of await artwork.all()) {
+        await expect(cover).not.toContainText(/[$£€¥]|\d+\s*levels?|buy[- ]?in/i);
+    }
+    await expect(artwork.nth(0).getByText('Freezeout', { exact: true })).toBeVisible();
+    await expect(artwork.nth(1).getByText('Re-Entry', { exact: true })).toBeVisible();
+    await expect(artwork.nth(2).getByText('Knockout', { exact: true })).toBeVisible();
+    await expect(artwork.nth(3).getByText('Re-Entry', { exact: true })).toBeVisible();
+    await expect(cards.first().locator('dl')).toContainText('15–20 Min');
+    await expect(cards.nth(1)).toContainText('$80 + $15');
+    await expect(cards.nth(3)).toContainText('$200 + $40');
+    await expect(page.getByRole('region', { name: 'Template Library' })).not.toContainText(/wsop|wpt|mspt|rungood|club standard|all tours/i);
+    await page.getByRole('button', { name: 'Page 13', exact: true }).click();
+    await expect(cards).toHaveCount(2);
+    const search = page.getByRole('searchbox', { name: 'Search Templates' });
+    await search.fill('Vault');
+    await expect(cards).toHaveCount(1);
+    await expect(cards.first()).toContainText('Vault Mystery Bounty');
+    await search.clear();
+
+    // Length is editable on both a starter and the saved venue copy. Breaks never count.
+    const count = page.getByLabel('Playing Levels', { exact: true });
+    await cards.first().getByText('Levels', { exact: true }).click();
+    await count.fill('36');
+    await expect(page.getByRole('button', { name: 'Save Venue Template' })).toBeDisabled();
+    await page.getByRole('button', { name: 'Apply Count' }).click();
+    await page.getByRole('button', { name: 'Save Venue Template' }).click();
+    await expect(cards.first()).toContainText('Summit Deepstack Custom');
+    await expect(artwork.first()).not.toContainText(/[$£€¥]|\d+\s*levels?|buy[- ]?in/i);
+    await expect(cards.first().getByRole('button', { name: 'Pin Favorite' })).toBeVisible();
+    await expect(cards.first().getByRole('button', { name: 'Lock Template' })).toBeVisible();
+    expect(saved[0].blind_structure.filter((row: any) => !row.is_break)).toHaveLength(36);
+    await cards.first().getByText('Levels', { exact: true }).click();
+    await expect(count).toHaveValue('36');
+    await count.fill('32');
+    await page.getByRole('button', { name: 'Trim To 32' }).click();
+    await page.getByRole('button', { name: 'Update Template' }).click();
+    await expect(count).toHaveCount(0);
+    await cards.first().getByText('Launch Event').click();
+    await page.getByText('Edit Blind Structure', { exact: true }).click();
+    await expect(count).toHaveValue('32');
+    await page.getByRole('button', { name: 'Close Launch Modal' }).click();
+    expect(created).toHaveLength(0);
+
+    await page.getByRole('button', { name: 'Compare', exact: true }).click();
+    await expect(page.getByText('Compare Two Templates', { exact: true })).toBeVisible();
     await page.getByRole('combobox', { name: 'Template 1', exact: true }).selectOption('daily-deepstack');
     await page.getByRole('combobox', { name: 'Template 2', exact: true }).selectOption('nightly-turbo');
     const comparison = page.getByRole('table').first();
     await expect(comparison.getByText(/250 BB/)).toBeVisible();
-    await expect(comparison.getByText('10–12 min', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Set Up Daily Deepstack' }).click();
+    await expect(comparison.getByText('10–12 Min', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Set Up Summit Deepstack' }).click();
 
     const dialog = page.getByRole('dialog', { name: 'Set Up Tournament' });
     await dialog.getByLabel('Event Name').fill('Rehearsal');
@@ -87,7 +145,7 @@ test('compare structures and schedule one reviewed event even when its screen ne
     expect(uncaught).toEqual([]);
 });
 
-test('browse 50-template library by tour, open simulator and reverse structure builder with zero errors', async ({ context, page, baseURL }) => {
+test('browse 50-template library by format, open simulator and reverse structure builder with zero errors', async ({ context, page, baseURL }) => {
     const origin = new URL(baseURL || 'http://127.0.0.1:3199').origin;
     if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin)) throw new Error('Setup rehearsal requires a local app');
     const uncaught: string[] = [];
@@ -120,13 +178,23 @@ test('browse 50-template library by tour, open simulator and reverse structure b
     });
 
     await page.goto('/commander/tournament-settings', { waitUntil: 'domcontentloaded' });
-    await expect(page.getByText(/Industry Template Library \(50 Of 50\)/)).toBeVisible();
-    const clockOptions = page.locator('details').filter({has:page.getByText('Clock Options',{exact:true})});
-    await clockOptions.locator('summary').first().click();
-    await expect(clockOptions.getByRole('combobox').first()).toHaveValue('');
-    await expect(clockOptions.locator('select option:checked').first()).toHaveText('Tournament Clock (Default)');
-    await page.getByRole('button', { name: /WSOP/i }).first().click();
-    await expect(page.getByRole('heading', { name: 'WSOP $10K Main Event Championship' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Library 50', exact: true })).toBeVisible();
+    await page.getByRole('combobox', { name: 'Format', exact: true }).selectOption('multiday');
+    await page.getByRole('searchbox', { name: 'Search Templates' }).fill('Endurance');
+    await expect(page.getByRole('heading', { name: 'Endurance Freezeout' })).toBeVisible();
+    await page.getByRole('button', { name: 'Set Up Endurance Freezeout' }).click();
+    const setup = page.getByRole('dialog', { name: 'Set Up Tournament' });
+    await expect(setup.getByLabel('Event Name')).toHaveValue('Endurance Freezeout');
+    const clock = setup.getByRole('combobox', { name: 'Clock Preset' });
+    await expect(clock).toHaveValue('');
+    await expect(clock.locator('option:checked')).toHaveText('Tournament Clock');
+    const popup = page.waitForEvent('popup');
+    await setup.getByRole('button', { name: 'Print Structure Sheet' }).click();
+    const sheet = await popup;
+    await expect(sheet.getByRole('heading', { name: 'Endurance Freezeout' })).toBeVisible();
+    await expect(sheet.locator('body')).not.toContainText(/WSOP|WPT|MSPT|RunGood|Club Standard/i);
+    await sheet.close();
+    await setup.getByRole('button', { name: 'Close Launch Modal' }).click();
     await page.getByRole('button', { name: 'Customize' }).first().click();
     await expect(page.getByRole('button', { name: /Simulator & Chips/i })).toBeVisible();
     await page.getByRole('button', { name: /Simulator & Chips/i }).click();

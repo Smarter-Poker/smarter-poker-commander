@@ -16,6 +16,7 @@ import {
   Users, UserPlus, ScanLine, Search, Filter, ChevronDown, User,
   Clock, Loader2, DollarSign, Upload, Download,
   ExternalLink, ArrowUpDown, ShieldAlert, Check, AlertCircle, X, Usb, ArrowUp, ArrowDown, QrCode,
+  Printer, Copy, Activity, CreditCard, ShieldCheck,
 } from 'lucide-react';
 import { parseAamva, looksLikeAamva } from '@smarter-poker/commander-shared/lib/idscan/aamva.mjs';
 import { decodePdf417FromCandidates } from '@smarter-poker/commander-shared/lib/idscan/pdf417.mjs';
@@ -46,7 +47,7 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
-import { hasRole, PRINT_QUEUE_ROLES, MANAGER_ROLES, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
+import { hasRole, PRINT_QUEUE_ROLES, MANAGER_ROLES, CASHIER_VIEW_ROLES, ID_DOCUMENT_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 import {
   autoPrintMemberCard,
   getMemberCardPrintPrefs,
@@ -61,7 +62,8 @@ import { apiData, apiError, asArray, readJson } from '../../src/lib/commander/ap
 import { collectMemberExport, readMemberPage } from '../../src/lib/commander/memberDirectory';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import LoadError from '../../src/components/commander/shared/LoadError';
-import { SatinButton } from '../../src/components/commander/shared/Satin';
+import { SatinButton, SatinChip, SatinDialog } from '../../src/components/commander/shared/Satin';
+import { qrImageUrl } from '../../src/lib/commander/qrSymbol';
 import { HARDWARE_SCAN_EVENT, classifyHardwareScan, isDriverLicenseScan } from '../../src/lib/commander/hardwareWedge';
 import { consumePendingAamvaMember, playScanTone } from '../../src/lib/commander/scanFeedback';
 
@@ -159,6 +161,7 @@ function formatTierLabel(tier) {
 // Keep the last directory entry in tab memory only. Search terms may contain
 // member contact details, so they never go in a URL or persistent storage.
 let previousDirectoryView;
+let cachedHardwareStatus = null;
 
 export default function MembersPage() {
   const router = useRouter();
@@ -168,6 +171,8 @@ export default function MembersPage() {
 
   // Data
   const canCreateMember = hasRole(staff, CASHIER_VIEW_ROLES);
+  const canViewIdDocuments = hasRole(staff, ID_DOCUMENT_VIEW_ROLES);
+  const canManageMembers = hasRole(staff, MANAGER_ROLES);
   const [page, setPage] = useState(1);
 
   // Filters & Sorting
@@ -175,6 +180,7 @@ export default function MembersPage() {
   const [searchInput, setSearchInput] = useState('');
   const [testData, setTestData] = useState('all');
   const [quickFilter, setQuickFilter] = useState('all');
+  const [complianceFilter, setComplianceFilter] = useState('');
   const [linkedFilter, setLinkedFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('');
   const [tierFilter, setTierFilter] = useState('');
@@ -183,7 +189,27 @@ export default function MembersPage() {
   const [showFilters, setShowFilters] = useState(false);
 
   const [showTools, setShowTools] = useState(false);
-  const filterCount = [quickFilter !== 'all', linkedFilter !== 'all', Boolean(statusFilter), Boolean(tierFilter), testData !== 'all'].filter(Boolean).length;
+  const [showPrefillQrModal, setShowPrefillQrModal] = useState(false);
+  const [copiedPrefillUrl, setCopiedPrefillUrl] = useState(false);
+  const [hardwareStatus, setHardwareStatus] = useState(() => (
+    cachedHardwareStatus || {
+      receiptLabel: 'Browser Print',
+      receiptReady: false,
+      stickerLabel: 'Standby',
+      stickerReady: false,
+      stickerWarning: '',
+      testing: false,
+      lastResult: '',
+    }
+  ));
+  const filterCount = [
+    quickFilter !== 'all',
+    Boolean(complianceFilter),
+    linkedFilter !== 'all',
+    Boolean(statusFilter),
+    Boolean(tierFilter),
+    testData !== 'all',
+  ].filter(Boolean).length;
 
   const entryKey = useRef(null);
   const restoreScroll = useRef(null);
@@ -246,6 +272,7 @@ export default function MembersPage() {
           setSearch(view.searchInput);
           setSearchInput(view.searchInput);
           setQuickFilter(view.quickFilter);
+          setComplianceFilter(view.complianceFilter || '');
           setLinkedFilter(view.linkedFilter || 'all');
           setStatusFilter(view.statusFilter);
           setTierFilter(view.tierFilter);
@@ -270,13 +297,13 @@ export default function MembersPage() {
     const remember = () => {
       previousDirectoryView = {
         key: entryKey.current, staffId: staff.id || staff.user_id, venueId: staff.venue_id,
-        searchInput, quickFilter, linkedFilter, statusFilter, tierFilter, testData,
+        searchInput, quickFilter, complianceFilter, linkedFilter, statusFilter, tierFilter, testData,
         sortBy, sortDir, showFilters, page, scrollY: window.scrollY,
       };
     };
     router.events.on('routeChangeStart', remember);
     return () => router.events.off('routeChangeStart', remember);
-  }, [router.events, staff, searchInput, quickFilter, linkedFilter, statusFilter, tierFilter, testData, sortBy, sortDir, showFilters, page]);
+  }, [router.events, staff, searchInput, quickFilter, complianceFilter, linkedFilter, statusFilter, tierFilter, testData, sortBy, sortDir, showFilters, page]);
 
   const buildMembersParams = useCallback((override = {}) => {
     const params = new URLSearchParams({
@@ -301,6 +328,13 @@ export default function MembersPage() {
     else if (quickFilter === 'has_comps') params.set('has_comps', 'true');
     else if (quickFilter === 'needs_card') params.set('needs_card', 'true');
 
+    // Compliance & invite chips (`filter=missing_id` or `filter=unlinked`)
+    if (complianceFilter === 'missing_id' && canViewIdDocuments) {
+      params.set('filter', 'missing_id');
+    } else if (complianceFilter === 'unlinked') {
+      params.set('filter', 'unlinked');
+    }
+
     // Explicit dropdown overrides
     if (statusFilter) params.set('status', statusFilter);
     if (params.get('status') === 'active') params.set('current_plan', 'true');
@@ -308,7 +342,7 @@ export default function MembersPage() {
     if (linkedFilter === 'linked' || linkedFilter === 'unlinked') params.set('linked', linkedFilter);
 
     return params;
-  }, [venueId, page, sortBy, sortDir, search, testData, quickFilter, linkedFilter, statusFilter, tierFilter]);
+  }, [venueId, page, sortBy, sortDir, search, testData, quickFilter, complianceFilter, canViewIdDocuments, linkedFilter, statusFilter, tierFilter]);
 
   const membersKey = venueId && staff
     ? [`/api/commander/members?${buildMembersParams().toString()}`, staff.id || staff.user_id, staff.role]
@@ -1049,7 +1083,7 @@ export default function MembersPage() {
     commanderFetch('/api/commander/settings')
       .then((r) => (r.ok ? r.json().catch(() => null) : null))
       .then((json) => {
-        const venueTheme = json?.data?.member_card_theme;
+        const venueTheme = apiData(json).member_card_theme;
         if (active && (venueTheme === 'dark' || venueTheme === 'light')) {
           setCardPrintPrefs(setMemberCardPrintPrefs({ theme: venueTheme }));
         }
@@ -1057,6 +1091,217 @@ export default function MembersPage() {
       .catch(() => {});
     return () => { active = false; };
   }, [venueId]);
+
+  // Passive read of desk hardware readiness on mount (receipt printer, sticker printer, desktop bridge)
+  useEffect(() => {
+    if (!staff) return undefined;
+    let active = true;
+    import('../../src/lib/commander/escposPrinter')
+      .then(async (mod) => {
+        const directInfo = mod.getConnectedPrinterInfo?.();
+        const bridgeInfo = await mod.probeLocalPrintBridge?.().catch(() => ({ available: false }));
+        const savedSys = mod.getSavedSystemPrinter?.() || '';
+        const savedLabel = mod.getSavedLabelPrinter?.() || '';
+        const brotherHost = mod.getSavedBrotherQlHost?.() || '';
+        if (!active) return;
+        const receiptReady = Boolean(directInfo?.connected || bridgeInfo?.available || savedSys);
+        const receiptLabel = directInfo?.connected
+          ? (directInfo.name || 'Star TSP100III Direct')
+          : bridgeInfo?.available
+            ? (savedSys ? `Desktop Bridge (${savedSys})` : 'Desktop Bridge Ready')
+            : (savedSys ? `OS Printer (${savedSys})` : 'Browser Print');
+        const stickerReady = Boolean(brotherHost || savedLabel || bridgeInfo?.available);
+        const stickerLabel = brotherHost
+          ? `Brother QL (${brotherHost})`
+          : savedLabel
+            ? `Label (${savedLabel})`
+            : bridgeInfo?.available
+              ? 'Desktop Bridge Ready'
+              : 'Standby';
+        setHardwareStatus((prev) => {
+          const next = {
+            ...prev,
+            receiptReady,
+            receiptLabel,
+            stickerReady,
+            stickerLabel,
+          };
+          cachedHardwareStatus = { ...next, testing: false };
+          return next;
+        });
+      })
+      .catch(() => {
+        if (active) {
+          setHardwareStatus((prev) => ({ ...prev, receiptLabel: 'Browser Print' }));
+        }
+      });
+    return () => { active = false; };
+  }, [staff]);
+
+  const handleTestAllDeskHardware = useCallback(async () => {
+    if (hardwareStatus.testing) return;
+    setHardwareStatus((prev) => ({ ...prev, testing: true, lastResult: '', stickerWarning: '' }));
+    try {
+      const mod = await import('../../src/lib/commander/escposPrinter');
+      const brotherHost = mod.getSavedBrotherQlHost?.() || '';
+      const savedSys = mod.getSavedSystemPrinter?.() || '';
+      const savedLabel = mod.getSavedLabelPrinter?.() || '';
+      const directInfo = mod.getConnectedPrinterInfo?.();
+
+      const [slotRes, bridgeRes, brotherRes] = await Promise.all([
+        serialState.status === 'connected' && serialScannerRef.current?.pingESeek
+          ? serialScannerRef.current.pingESeek().catch(() => ({ ok: false }))
+          : Promise.resolve(null),
+        mod.probeLocalPrintBridge?.({ force: true }).catch(() => ({ available: false })),
+        brotherHost && mod.checkBrotherQlRollStatus
+          ? mod.checkBrotherQlRollStatus({ host: brotherHost }).catch(() => ({ ok: false }))
+          : Promise.resolve(null),
+      ]);
+
+      const parts = [];
+      if (flatbedState.status === 'connected' || flatbedState.status === 'scanning') {
+        parts.push('Scanner: M280v2 Ready');
+      } else if (slotRes) {
+        parts.push(slotRes.ok ? 'Scanner: Slot OK' : 'Scanner: No Reply');
+      } else {
+        parts.push('Scanner: Not Paired');
+      }
+
+      const receiptReady = Boolean(directInfo?.connected || bridgeRes?.available || savedSys);
+      const receiptLabel = directInfo?.connected
+        ? (directInfo.name || 'Star TSP100III Direct')
+        : bridgeRes?.available
+          ? (savedSys ? `Desktop Bridge (${savedSys})` : 'Desktop Bridge Ready')
+          : (savedSys ? `OS Printer (${savedSys})` : 'Browser Print');
+      parts.push(`Receipt: ${receiptReady ? 'Ready' : 'Browser Fallback'}`);
+
+      let stickerReady = Boolean(brotherHost || savedLabel || bridgeRes?.available);
+      let stickerLabel = brotherHost
+        ? `Brother QL (${brotherHost})`
+        : savedLabel
+          ? `Label (${savedLabel})`
+          : bridgeRes?.available
+            ? 'Desktop Bridge Ready'
+            : 'Standby';
+      let stickerWarning = '';
+      if (brotherRes) {
+        if (brotherRes.ok && brotherRes.is62mm === false) {
+          stickerWarning = String(brotherRes.warning || 'Non-62mm Tape Roll Loaded').replace(/[\u2013\u2014]/g, '-');
+          parts.push(`Sticker: ${brotherRes.mediaWidthMm || '?'}mm Roll Warning`);
+        } else if (brotherRes.ok) {
+          stickerReady = true;
+          stickerLabel = `Brother QL 62mm OK (${brotherHost})`;
+          parts.push('Sticker: 62mm Roll OK');
+        } else {
+          parts.push('Sticker: Check Brother QL');
+        }
+      } else {
+        parts.push(`Sticker: ${stickerReady ? 'Ready' : 'Standby'}`);
+      }
+
+      const summary = parts.join(' - ');
+      const nextStatus = {
+        receiptReady,
+        receiptLabel,
+        stickerReady,
+        stickerLabel,
+        stickerWarning,
+        testing: false,
+        lastResult: summary,
+      };
+      cachedHardwareStatus = nextStatus;
+      setHardwareStatus(nextStatus);
+      setToast({
+        type: stickerWarning ? 'error' : 'success',
+        text: stickerWarning ? `${summary} (${stickerWarning})` : summary,
+      });
+    } catch {
+      setHardwareStatus((prev) => ({ ...prev, testing: false }));
+      setToast({ type: 'error', text: 'Desk Hardware Check Could Not Complete' });
+    }
+  }, [hardwareStatus.testing, serialState.status, flatbedState.status]);
+
+  const prefillShareUrl = venueId
+    ? `${typeof window !== 'undefined' ? window.location.origin : 'https://commander.smarter.poker'}/commander/prefill?venue=${encodeURIComponent(venueId)}`
+    : '';
+
+  const prefillQrDataUrl = showPrefillQrModal && prefillShareUrl
+    ? (() => {
+        try { return qrImageUrl(prefillShareUrl, { quietZone: 2 }); } catch { return ''; }
+      })()
+    : '';
+
+  const handleCopyPrefillUrl = useCallback(async () => {
+    if (!prefillShareUrl) return;
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(prefillShareUrl);
+        setCopiedPrefillUrl(true);
+        setTimeout(() => setCopiedPrefillUrl(false), 2500);
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Copy Pre-Fill Link' });
+    }
+  }, [prefillShareUrl]);
+
+  const handlePrintCounterPrefillSign = useCallback(() => {
+    if (
+      !prefillShareUrl
+      || !prefillQrDataUrl
+      || !/^data:image\/(png|svg\+xml|jpeg|webp);base64,/i.test(prefillQrDataUrl)
+      || typeof document === 'undefined'
+    ) {
+      return;
+    }
+    const esc = (s) => String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+    const html = `<!doctype html><html><head><title>New Member Fast Sign-Up</title><style>
+      body{font-family:Arial,Helvetica,sans-serif;background:#fff;color:#040D18;text-align:center;padding:48px 28px;margin:0;}
+      .card{max-width:520px;margin:0 auto;border:3px solid #040D18;border-radius:20px;padding:36px 28px;}
+      h1{font-size:28px;margin:0 0 8px;text-transform:uppercase;letter-spacing:0.04em;}
+      h2{font-size:18px;margin:0 0 22px;color:#1054AE;}
+      img{width:280px;height:280px;image-rendering:pixelated;border:2px solid #040D18;border-radius:12px;padding:12px;background:#fff;}
+      p{font-size:15px;line-height:1.45;margin:18px 0 6px;}
+      .url{font-family:monospace;font-size:12px;color:#445E77;word-break:break-all;}
+    </style></head><body><div class="card">
+      <h1>${esc(venueName || 'Club Commander')}</h1>
+      <h2>New Member Fast Sign-Up</h2>
+      <img src="${esc(prefillQrDataUrl)}" alt="Lobby Pre-Fill QR" />
+      <p><strong>Scan With Your Phone Camera</strong> To Enter Your Email &amp; Phone Before Reaching The Front Desk.</p>
+      <p>Show Your 6-Character Code Or QR At The Desk.</p>
+      <p class="url">${esc(prefillShareUrl)}</p>
+    </div></body></html>`;
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    iframe.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(iframe);
+    const cleanup = () => {
+      try { if (iframe.parentNode) iframe.parentNode.removeChild(iframe); } catch { /* ignore */ }
+    };
+    try {
+      const doc = iframe.contentDocument || iframe.contentWindow?.document;
+      if (doc) {
+        doc.open();
+        doc.write(html);
+        doc.close();
+        setTimeout(() => {
+          try { iframe.contentWindow?.focus(); iframe.contentWindow?.print(); } catch { /* ignore */ }
+          setTimeout(cleanup, 1500);
+        }, 250);
+      } else {
+        cleanup();
+      }
+    } catch {
+      cleanup();
+    }
+  }, [prefillShareUrl, prefillQrDataUrl, venueName]);
 
   const handleMemberUpdated = (updatedMember) => {
     if (!updatedMember?.id) return;
@@ -1074,9 +1319,9 @@ export default function MembersPage() {
     }
   };
 
-  // Export current filtered roster to CSV
+  // Export current filtered roster to CSV (Owners / Managers / Admins ONLY + Compliance Audit)
   const handleExportCSV = async () => {
-    if (!venueId || exporting) return;
+    if (!venueId || exporting || !canManageMembers) return;
     setExporting(true);
     try {
       const list = await collectMemberExport(async (exportPage, limit) => {
@@ -1089,6 +1334,33 @@ export default function MembersPage() {
       });
       if (list.length === 0) {
         setToast({ type: 'error', text: 'No Members To Export' });
+        return;
+      }
+
+      // M8: Await compliance audit log BEFORE downloading CSV; abort export if audit fails.
+      const auditRes = await commanderFetch('/api/commander/members/export-audit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          row_count: list.length,
+          format: 'csv',
+          filters: {
+            quick_filter: quickFilter,
+            compliance_filter: complianceFilter || 'none',
+            linked: linkedFilter,
+            status: statusFilter || 'all',
+            tier: tierFilter || 'all',
+            has_search: Boolean(searchInput.trim()),
+          },
+        }),
+      });
+      const auditJson = await readJson(auditRes);
+      if (!auditRes.ok || auditJson?.success === false) {
+        setToast({
+          type: 'error',
+          text: extractErrText(auditJson, 'Could Not Record Compliance Export Audit. Export Cancelled.'),
+        });
         return;
       }
 
@@ -1183,7 +1455,7 @@ export default function MembersPage() {
               </div>
               {showTools && (
                 <div id="member-tools" role="group" aria-label="Member Tools" className="flex basis-full flex-wrap gap-2 py-2">
-                  {hasRole(staff, MANAGER_ROLES) && (
+                  {canManageMembers && (
                     <SatinButton
                       variant="secondary"
                       onClick={() => router.push('/commander/member-import')}
@@ -1192,13 +1464,24 @@ export default function MembersPage() {
                       <Upload className="w-4 h-4" /> Import CSV
                     </SatinButton>
                   )}
+                  {canManageMembers && (
+                    <SatinButton
+                      variant="secondary"
+                      data-testid="members-export-csv-btn"
+                      onClick={handleExportCSV}
+                      disabled={exporting}
+                      className="gap-1.5 px-3 py-2 text-sm font-medium"
+                    >
+                      {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Export CSV
+                    </SatinButton>
+                  )}
                   <SatinButton
                     variant="secondary"
-                    onClick={handleExportCSV}
-                    disabled={exporting}
+                    data-testid="counter-prefill-qr-button"
+                    onClick={() => setShowPrefillQrModal(true)}
                     className="gap-1.5 px-3 py-2 text-sm font-medium"
                   >
-                    {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Export CSV
+                    <QrCode className="w-4 h-4" /> Counter Pre-Fill QR
                   </SatinButton>
                   <SatinButton
                     variant="secondary"
@@ -1262,6 +1545,107 @@ export default function MembersPage() {
 
             {/* Directory search and filters */}
             <div className="max-w-6xl mx-auto px-4 py-4 space-y-3">
+              {/* Unified Desk Hardware Ready Status Bar */}
+              <div
+                data-testid="desk-hardware-ready-bar"
+                className="p-2.5 rounded-xl bg-[#0A1829] border border-[#445E77] flex flex-wrap items-center justify-between gap-2"
+              >
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-bold text-[#9FB3C8] uppercase tracking-wider px-1">Desk Hardware</span>
+                  <span
+                    data-testid="hw-pill-id-scanner"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-medium ${
+                      anyScannerConnected
+                        ? 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF]'
+                        : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                    }`}
+                  >
+                    <Usb className="w-3.5 h-3.5" aria-hidden="true" />
+                    ID Scanner: {flatbedState.status === 'connected' || flatbedState.status === 'scanning'
+                      ? 'M280v2 Flatbed'
+                      : serialState.status === 'connected'
+                        ? (serialState.deviceLabel || 'USB Serial')
+                        : 'Ready To Pair'}
+                  </span>
+                  <span
+                    data-testid="hw-pill-receipt-printer"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-medium ${
+                      hardwareStatus.receiptReady
+                        ? 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF]'
+                        : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                    }`}
+                  >
+                    <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                    Receipt Printer: {hardwareStatus.receiptLabel}
+                  </span>
+                  <span
+                    data-testid="hw-pill-sticker-printer"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-medium ${
+                      hardwareStatus.stickerWarning
+                        ? 'bg-[#EF4444]/15 border-[#EF4444]/60 text-[#FCA5A5]'
+                        : hardwareStatus.stickerReady
+                          ? 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF]'
+                          : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                    }`}
+                  >
+                    <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
+                    Sticker Printer: {hardwareStatus.stickerLabel}
+                  </span>
+                  <span
+                    data-testid="hw-pill-cr80-printer"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-medium ${
+                      cardPrintPrefs.format === 'cr80'
+                        ? 'bg-[#1054AE]/25 border-[#1054AE] text-[#F2F7FF]'
+                        : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                    }`}
+                  >
+                    <CreditCard className="w-3.5 h-3.5" aria-hidden="true" />
+                    CR80 Printer: {cardPrintPrefs.format === 'cr80' ? 'Active Format' : 'Standby'}
+                  </span>
+                </div>
+                <SatinButton
+                  variant="secondary"
+                  size="sm"
+                  data-testid="test-all-desk-hardware-button"
+                  disabled={hardwareStatus.testing}
+                  onClick={handleTestAllDeskHardware}
+                  className="min-h-[38px] px-3 text-xs font-semibold shrink-0"
+                >
+                  {hardwareStatus.testing
+                    ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                    : <Activity className="w-3.5 h-3.5" aria-hidden="true" />}
+                  {hardwareStatus.testing ? 'Testing Hardware...' : 'Test All Desk Hardware'}
+                </SatinButton>
+              </div>
+
+              {/* Quick Compliance & Account Filter Chips */}
+              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Quick Compliance Filters">
+                {canViewIdDocuments && (
+                  <SatinChip
+                    selected={complianceFilter === 'missing_id'}
+                    data-testid="filter-chip-missing-id"
+                    onClick={() => {
+                      setComplianceFilter((prev) => (prev === 'missing_id' ? '' : 'missing_id'));
+                      setPage(1);
+                    }}
+                    className="min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" /> Missing ID
+                  </SatinChip>
+                )}
+                <SatinChip
+                  selected={complianceFilter === 'unlinked'}
+                  data-testid="filter-chip-pending-invite"
+                  onClick={() => {
+                    setComplianceFilter((prev) => (prev === 'unlinked' ? '' : 'unlinked'));
+                    setPage(1);
+                  }}
+                  className="min-h-[38px] px-3 text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Users className="w-3.5 h-3.5" aria-hidden="true" /> Pending Invite
+                </SatinChip>
+              </div>
+
               {checkinRewardBanner && (
                 <div
                   role="status"
@@ -1411,7 +1795,7 @@ export default function MembersPage() {
                   {filterCount > 0 && (
                     <SatinButton
                       variant="ghost"
-                      onClick={() => { setStatusFilter(''); setTierFilter(''); setQuickFilter('all'); setLinkedFilter('all'); setTestData('all'); setPage(1); }}
+                      onClick={() => { setStatusFilter(''); setTierFilter(''); setQuickFilter('all'); setComplianceFilter(''); setLinkedFilter('all'); setTestData('all'); setPage(1); }}
                       className="px-3 py-2 text-sm font-medium"
                     >
                       Clear Filters
@@ -1731,12 +2115,77 @@ export default function MembersPage() {
             }}
             onSubmit={handleMemberCreated}
             onMemberSynced={handleMemberSynced}
+            onOpenExistingMember={(existing) => {
+              setShowAddModal(false);
+              setPendingScannedId(null);
+              setOpenAddWithScanner(false);
+              if (existing) openMemberDetail(existing);
+            }}
             venueId={venueId}
             venueName={venueName}
             initialIdData={pendingScannedId}
             initialOpenScanner={openAddWithScanner}
           />
         )}
+        <SatinDialog
+          id="members-prefill-qr"
+          open={showPrefillQrModal}
+          onDismiss={() => setShowPrefillQrModal(false)}
+          label="Counter Pre-Fill QR"
+          sheetClassName="!max-w-sm"
+        >
+          <div className="space-y-4 text-center" data-testid="counter-prefill-qr-modal">
+            <div className="flex items-center justify-between gap-2 text-left">
+              <div>
+                <h2 className="text-base font-bold text-[#F2F7FF]">Counter Pre-Fill QR</h2>
+                <p className="text-xs text-[#BDD0E2]">
+                  Players Scan This Code At The Counter To Enter Email &amp; Phone On Their Phone
+                </p>
+              </div>
+              <SatinButton
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowPrefillQrModal(false)}
+                aria-label="Close Counter Pre-Fill QR"
+                className="min-h-[44px] min-w-[44px] p-2 shrink-0"
+              >
+                <X className="w-5 h-5 text-[#BDD0E2]" />
+              </SatinButton>
+            </div>
+            {prefillQrDataUrl && (
+              <div className="w-52 h-52 bg-white rounded-xl p-3 mx-auto border-2 border-[#445E77] flex items-center justify-center">
+                <img
+                  src={prefillQrDataUrl}
+                  alt="Counter Lobby Pre-Fill QR Code"
+                  className="w-full h-full block"
+                  style={{ imageRendering: 'pixelated' }}
+                />
+              </div>
+            )}
+            <p className="text-[11px] font-mono text-[#9FB3C8] break-all px-2">{prefillShareUrl}</p>
+            <div className="grid grid-cols-2 gap-2">
+              <SatinButton
+                variant="primary"
+                size="sm"
+                onClick={handlePrintCounterPrefillSign}
+                data-testid="print-counter-prefill-sign-button"
+                className="min-h-[44px] justify-center text-xs"
+              >
+                <Printer className="w-3.5 h-3.5" /> Print Counter Sign
+              </SatinButton>
+              <SatinButton
+                variant="secondary"
+                size="sm"
+                onClick={handleCopyPrefillUrl}
+                data-testid="copy-counter-prefill-link-button"
+                className="min-h-[44px] justify-center text-xs"
+              >
+                {copiedPrefillUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedPrefillUrl ? 'Link Copied' : 'Copy Link'}
+              </SatinButton>
+            </div>
+          </div>
+        </SatinDialog>
         <ScanMemberModal
           isOpen={showScanModal}
           onClose={() => setShowScanModal(false)}
@@ -1752,6 +2201,9 @@ export default function MembersPage() {
             member={selectedMember}
             venueName={venueName}
             canResendInvite={hasRole(staff, CASHIER_VIEW_ROLES)}
+            canViewIdImages={canViewIdDocuments}
+            canCaptureIdImages={canCreateMember}
+            viewerName={staff?.display_name || staff?.name || ''}
             printFormat={cardPrintPrefs.format}
             cardTheme={cardPrintPrefs.theme}
             onClose={closeMemberDetail}
