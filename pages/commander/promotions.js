@@ -27,7 +27,7 @@ import { businessDateKey } from '../../src/lib/commander/businessDate';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
 import { jackpotPayoutPlan } from '../../src/lib/commander/jackpotPayout';
-import { canDo } from '../../src/lib/commander/promotionRoles';
+import { canDo, reasonFor } from '../../src/lib/commander/promotionRoles';
 import {
   extractDualCustodyThreshold,
   isDualCustodyRequired,
@@ -87,10 +87,10 @@ const RoomEconomicsWinBackPanel = dynamic(
 );
 
 import {
-  isPromoActive, formatHandRankLabel, extractError,
+  isPromoActive, formatHandRankLabel, extractError, sanitizeDuplicatedPromoSettings,
 } from '../../src/components/commander/promotions/tabs/promotionsShared';
 
-export { isPromoActive, formatHandRankLabel };
+export { isPromoActive, formatHandRankLabel, sanitizeDuplicatedPromoSettings };
 
 const PROMO_STEPS = [
   {
@@ -137,7 +137,20 @@ export default function PromotionsPage() {
 
   const [staff, setStaff] = useState(null);
   // The award and high-hand payout routes accept owner and manager only.
-  const canPayPromotions = canDo(staff, 'award.pay');
+  const canRecordAward = canDo(staff, 'award.record');
+  const canApproveAward = canDo(staff, 'award.approve');
+  const canPayAward = canDo(staff, 'award.pay');
+  const canVoidAward = canDo(staff, 'award.void');
+  const canPayHighHand = canDo(staff, 'highhand.pay');
+  const canVerifyHighHand = canDo(staff, 'highhand.verify');
+  const canManagePromos = canDo(staff, 'promotion.create');
+  const canEditPromos = canDo(staff, 'promotion.edit');
+  const canDeletePromos = canDo(staff, 'promotion.delete');
+  const canManageJackpots = canDo(staff, 'jackpot.manage');
+  const canAddJackpotDrop = canDo(staff, 'jackpot.drop');
+  const canPayoutJackpot = canDo(staff, 'jackpot.payout');
+  const canCloseJackpot = canDo(staff, 'jackpot.close');
+  const canPayPromotions = canPayAward;
   const [venueId, setVenueId] = useState(null);
   const [promotions, setPromotions] = useState([]);
   const [highHands, setHighHands] = useState([]);
@@ -1279,7 +1292,7 @@ export default function PromotionsPage() {
         is_featured: false,
         image_url: promo.image_url,
         terms_conditions: promo.terms_conditions,
-        settings: promo.settings,
+        settings: sanitizeDuplicatedPromoSettings(promo.settings),
         status: 'draft',
         is_active: false,
       };
@@ -1390,8 +1403,10 @@ export default function PromotionsPage() {
 
   // Everything the tab components read (src/components/commander/promotions/tabs).
   const tabCtx = {
-    analytics, backupJackpotMap, bulkBusy, bulkDelete, bulkToggle, canPayPromotions, clearSelection,
-    currentHighHand, deletePromoCode, dragOverId, draggedId, dropInputs, fetchHighHands,
+    analytics, backupJackpotMap, bulkBusy, bulkDelete, bulkToggle, canAddJackpotDrop, canApproveAward,
+    canCloseJackpot, canDeletePromos, canEditPromos, canManageJackpots, canManagePromos, canPayAward,
+    canPayHighHand, canPayPromotions, canPayoutJackpot, canRecordAward, canVerifyHighHand, canVoidAward,
+    clearSelection, currentHighHand, deletePromoCode, dragOverId, draggedId, dropInputs, fetchHighHands,
     fetchJackpots, filter, filteredPromos, handleAddJackpotDrop, handleCloseJackpot, handleCreateJackpot,
     handleDelete, handleDragEnd, handleDuplicate, handleEdit, handleMoveOrder, handlePayHighHand,
     handleToggle, handleVerifyHighHand, handleViewAwards, highHandBusyId, highHandPromo, highHands,
@@ -1479,6 +1494,8 @@ export default function PromotionsPage() {
                   <SatinButton
                     variant="secondary"
                     size="sm"
+                    disabled={!canManagePromos}
+                    title={canManagePromos ? undefined : reasonFor('promotion.create')}
                     onClick={() => { setUseWizard(true); setShowCreateModal(true); }}
                     className="flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] text-[13px] font-semibold text-[#F2F7FF]"
                   >
@@ -1488,6 +1505,8 @@ export default function PromotionsPage() {
                   <SatinButton
                     variant="primary"
                     size="sm"
+                    disabled={!canManagePromos}
+                    title={canManagePromos ? undefined : reasonFor('promotion.create')}
                     onClick={() => { setUseWizard(false); setShowCreateModal(true); }}
                     className="flex items-center gap-1.5 px-4 py-2 min-h-[38px] text-[13px] font-semibold"
                   >
@@ -1510,7 +1529,8 @@ export default function PromotionsPage() {
                   variant="primary"
                   size="sm"
                   onClick={seedPremadePromos}
-                  disabled={seedingPromos}
+                  disabled={seedingPromos || !canManagePromos}
+                  title={canManagePromos ? undefined : reasonFor('promotion.create')}
                   className="flex items-center gap-1.5 px-4 py-2 min-h-[38px] text-[13px] font-semibold"
                 >
                   {seedingPromos ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}
@@ -1520,6 +1540,8 @@ export default function PromotionsPage() {
                 <SatinButton
                   variant="primary"
                   size="sm"
+                  disabled={!canManagePromos}
+                  title={canManagePromos ? undefined : reasonFor('promotion.create')}
                   onClick={() => { setUseWizard(false); setShowCreateModal(true); }}
                   className="flex items-center gap-1.5 px-4 py-2 min-h-[38px] text-[13px] font-semibold"
                 >
@@ -1694,6 +1716,7 @@ export default function PromotionsPage() {
           onError={(msg) => setToast({ type: 'error', text: msg })}
           venueId={venueId}
           staff={staff}
+          promotionId={highHandPromo?.id || null}
         />
       )}
 
@@ -1711,6 +1734,10 @@ export default function PromotionsPage() {
           setNewAwardForm={setNewAwardForm}
           awardBusyId={awardBusyId}
           canPayPromotions={canPayPromotions}
+          canRecordAward={canRecordAward}
+          canApproveAward={canApproveAward}
+          canPayAward={canPayAward}
+          canVoidAward={canVoidAward}
           venueName={staff?.venue_name || 'Poker Room'}
           onClose={() => { setShowAwardsModal(false); setSelectedPromoForAwards(null); setPromoAwards([]); }}
           onRetry={() => loadPromoAwards(selectedPromoForAwards.id)}
@@ -1764,7 +1791,7 @@ export default function PromotionsPage() {
       {/* Toast */}
       {toast && (
         <div style={{
-          position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
+          position: 'fixed', bottom: 24, right: 24, zIndex: 100001,
           padding: '12px 20px', borderRadius: 12,
           background: toast.type === 'success' ? '#1054AE' : '#EF4444',
           color: '#fff',

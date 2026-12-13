@@ -374,6 +374,7 @@ export default function HighHands() {
   const [dualCustodyBusy, setDualCustodyBusy] = useState(false);
   const canSupervise = canDo(staffRole, 'highhand.prize');
   const canPayOut = canDo(staffRole, 'highhand.pay');
+  const canPublishTv = canDo(staffRole, 'highhand.tv_publish');
 
   // Filters & reconciliation
   const [selectedDate, setSelectedDate] = useState('');
@@ -701,7 +702,7 @@ export default function HighHands() {
   const handlePublishToAllTvs = () => submitHighHandEntry({ publishToAllTvs: true });
 
   const handleBlastCurrentHighToTvs = async () => {
-    if (!currentHigh || !venueId || publishingTv) return;
+    if (!canPublishTv || !currentHigh || !venueId || publishingTv) return;
     setPublishingTv(true);
     try {
       const handLabel = currentHigh.hand_description || currentHigh.notes || formatRankBadge(currentHigh.hand_rank) || 'High Hand Leader';
@@ -732,7 +733,10 @@ export default function HighHands() {
     try {
       const res = await commanderFetch(`/api/commander/high-hands/${id}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': makeIdempotencyKey(),
+        },
         body: JSON.stringify({ action: 'verify' }),
       });
       const json = await readJson(res);
@@ -829,7 +833,10 @@ export default function HighHands() {
     try {
       const res = await commanderFetch(`/api/commander/high-hands/${hand.id}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': makeIdempotencyKey(),
+        },
         body: JSON.stringify({ action: 'void' }),
       });
       const json = await readJson(res);
@@ -1440,7 +1447,8 @@ export default function HighHands() {
                       variant="primary"
                       size="sm"
                       onClick={handleBlastCurrentHighToTvs}
-                      disabled={publishingTv}
+                      disabled={publishingTv || !canPublishTv}
+                      title={canPublishTv ? undefined : reasonFor('highhand.tv_publish')}
                       className="min-h-[40px] px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5"
                     >
                       {publishingTv ? <Loader2 className="w-4 h-4 animate-spin" /> : <Tv className="w-4 h-4 text-[#F2F7FF]" />}
@@ -1840,8 +1848,8 @@ export default function HighHands() {
                     variant="primary"
                     size="lg"
                     onClick={handlePublishToAllTvs}
-                    disabled={!canSupervise || submitting || !form.player_name.trim() || (!form.hand_rank && !evaluatedHand)}
-                    title={canSupervise ? undefined : 'The Floor Verifies And Publishes'}
+                    disabled={!canPublishTv || submitting || !form.player_name.trim() || (!form.hand_rank && !evaluatedHand)}
+                    title={canPublishTv ? undefined : reasonFor('highhand.tv_publish')}
                     className="w-full min-h-[48px] py-3.5 px-4 font-bold text-sm flex items-center justify-center gap-2"
                   >
                     {publishingTv ? <Loader2 className="w-5 h-5 animate-spin" /> : <Tv className="w-5 h-5" />}

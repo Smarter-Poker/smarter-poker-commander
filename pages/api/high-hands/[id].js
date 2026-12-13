@@ -567,6 +567,7 @@ async function updateHighHand(req, res, id, staff) {
       // clear it. A paid hand is a settled record: it is not edited here.
       const existingNotesText = typeof existing.notes === 'string' ? existing.notes : '';
       if (existing.paid_at || String(existing.status || '') === 'paid' || existingNotesText.includes('[PAID')) {
+        await idem.fail();
         return res.status(409).json({ success: false, error: 'A Paid High Hand Cannot Be Edited' });
       }
       if (player_id !== undefined) updates.player_id = player_id;
@@ -581,7 +582,11 @@ async function updateHighHand(req, res, id, staff) {
       if (board_cards !== undefined) updates.board_cards = board_cards;
       if (hand_rank !== undefined) {
         const normalizedRank = normalizeHandRank(hand_rank);
-        updates.hand_rank = normalizedRank !== null ? String(normalizedRank) : null;
+        if (normalizedRank === null) {
+          await idem.fail();
+          return res.status(400).json({ success: false, error: 'A Recognized Hand Rank Is Required' });
+        }
+        updates.hand_rank = String(normalizedRank);
       }
       if (table_number !== undefined) {
         const parsedTable = table_number !== null && String(table_number).trim() !== ''
@@ -594,6 +599,7 @@ async function updateHighHand(req, res, id, staff) {
           ? (typeof prize_amount === 'boolean' || typeof prize_amount === 'object' ? NaN : Number(prize_amount))
           : null;
         if (parsedPrize !== null && (!Number.isFinite(parsedPrize) || parsedPrize < 0 || parsedPrize > 1000000)) {
+          await idem.fail();
           return res.status(400).json({ success: false, error: 'Prize Must Be Between 0 And 1,000,000' });
         }
         updates.prize_amount = parsedPrize;

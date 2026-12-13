@@ -11,10 +11,11 @@ import HighHandDisplay from '../HighHandDisplay';
 import { broadcastChange } from '../../../../lib/commander/useCommanderSync';
 import { commanderFetch } from '../../../../lib/commander/commanderFetch';
 import { readJson } from '../../../../lib/commander/apiShape';
-import { printPromoPayoutSlip } from '../../../../lib/commander/promoPayoutSlip';
-import { extractError, formatHandRankLabel, PAYOUT_ROLE_REASON } from './promotionsShared';
+import { makeIdempotencyKey, printPromoPayoutSlip } from '../../../../lib/commander/promoPayoutSlip';
+import { reasonFor } from '../../../../lib/commander/promotionRoles';
+import { extractError, formatHandRankLabel } from './promotionsShared';
 
-function HighHandCard({ highHand, onVerify, onPay, onPreviewPhoto, busy = false, canPay = true }) {
+function HighHandCard({ highHand, onVerify, onPay, onPreviewPhoto, busy = false, canPay = true, canVerify = true }) {
   const rankLabel = formatHandRankLabel(highHand.hand_rank);
   const description = highHand.hand_description || highHand.notes || rankLabel;
 
@@ -65,7 +66,7 @@ function HighHandCard({ highHand, onVerify, onPay, onPreviewPhoto, busy = false,
                 <button
                   type="button"
                   disabled={busy || !canPay}
-                  title={canPay ? undefined : PAYOUT_ROLE_REASON}
+                  title={canPay ? undefined : reasonFor('highhand.pay')}
                   onClick={() => onPay(highHand)}
                   className="px-3 min-h-[36px] rounded-full bg-[#0C55C0]/20 border border-[#1054AE]/40 text-[#F2F7FF] text-xs font-semibold disabled:opacity-50"
                 >
@@ -81,7 +82,8 @@ function HighHandCard({ highHand, onVerify, onPay, onPreviewPhoto, busy = false,
           ) : (
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || !canVerify}
+              title={canVerify ? undefined : reasonFor('highhand.verify')}
               onClick={() => onVerify?.(highHand)}
               className="cmd-btn cmd-btn-primary px-3 min-h-[36px] text-xs font-semibold rounded-full disabled:opacity-50"
             >
@@ -138,23 +140,34 @@ function HighHandCard({ highHand, onVerify, onPay, onPreviewPhoto, busy = false,
 
 export default function HighHandsTab({ ctx }) {
   const {
-    canPayPromotions, currentHighHand, fetchHighHands, handlePayHighHand, handleVerifyHighHand, highHandBusyId,
-    highHandPromo, highHands, highHandsError, loading, onPreviewPhoto, setShowHighHandModal, setToast,
-    venueId,
+    canPayHighHand, canPayPromotions, canVerifyHighHand = true, currentHighHand, fetchHighHands,
+    handlePayHighHand, handleVerifyHighHand, highHandBusyId, highHandPromo, highHands, highHandsError,
+    loading, onPreviewPhoto, setShowHighHandModal, setToast, venueId,
   } = ctx;
+  const resolvedCanPayHighHand = canPayHighHand !== undefined ? canPayHighHand : canPayPromotions;
+  // Pass pre-formatted rank labels into shared HighHandDisplay so 7-digit evaluator scores
+  // render human labels (e.g. "Full House") instead of raw "Rank 7141300".
+  const formatDisplayHand = (hh) => (
+    hh ? { ...hh, hand_rank: formatHandRankLabel(hh.hand_rank) } : hh
+  );
+  const displayCurrentHighHand = formatDisplayHand(currentHighHand);
+  const displayRecentHighHands = highHands.slice(0, 5).map(formatDisplayHand);
   return (
       /* Deduplicated High Hands Tab (PR-P1-4) */
       <>
         <HighHandDisplay
           promotion={highHandPromo}
-          currentHighHand={currentHighHand}
-          recentHighHands={highHands.slice(0, 5)}
+          currentHighHand={displayCurrentHighHand}
+          recentHighHands={displayRecentHighHands}
           isStaff={true}
           onSubmitHand={async (handData) => {
             try {
               const res = await commanderFetch('/api/commander/high-hands', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Idempotency-Key': makeIdempotencyKey(),
+                },
                 body: JSON.stringify({
                   venue_id: venueId,
                   promotion_id: highHandPromo?.id || null,
@@ -163,16 +176,18 @@ export default function HighHandsTab({ ctx }) {
               });
               const json = await readJson(res);
               if (!res.ok) {
-                setToast({ type: 'error', text: extractError(json, `Submit Failed (${res.status})`) });
-                return false;
+                const errMsg = extractError(json, `Submit Failed (${res.status})`);
+                setToast({ type: 'error', text: errMsg });
+                throw new Error(errMsg);
               }
               setToast({ type: 'success', text: 'High Hand Recorded!' });
               fetchHighHands();
               broadcastChange('settings');
               return true;
             } catch (error) {
-              setToast({ type: 'error', text: error?.message || 'Failed To Submit High Hand. Please Try Again.' });
-              return false;
+              const errMsg = error?.message || 'Failed To Submit High Hand. Please Try Again.';
+              setToast({ type: 'error', text: errMsg });
+              throw new Error(errMsg);
             }
           }}
         />
@@ -220,7 +235,8 @@ export default function HighHandsTab({ ctx }) {
                 onVerify={handleVerifyHighHand}
                 onPay={handlePayHighHand}
                 onPreviewPhoto={onPreviewPhoto}
-                canPay={canPayPromotions}
+                canPay={resolvedCanPayHighHand}
+                canVerify={canVerifyHighHand}
                 busy={highHandBusyId === hh.id}
               />
             ))}
