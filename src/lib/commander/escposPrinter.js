@@ -313,10 +313,14 @@ export async function listDesktopSystemPrinters() {
   }
 }
 
+const LABEL_STICKER_PRINTER_RE = /\b(brother\s*ql|ql-?820|ql-?810|ql-?800|ql-?700|dymo|rollo|zebra|niimbot)\b/i;
+
 /**
  * Print an HTML receipt document silently via Club Commander Desktop (v1.1.4+)
  * with zero OS print dialogs and zero clicks. Auto-selects a saved OS printer
  * or any installed Star TSP100III OS printer if none was explicitly chosen.
+ * When `options.preferLabelPrinter === true` (member card stickers), prefers
+ * an installed Brother QL / label sticker printer first.
  */
 export async function printHtmlSilentlyViaDesktop(html, options = {}) {
   const bridge = getDesktopLanBridge();
@@ -325,26 +329,44 @@ export async function printHtmlSilentlyViaDesktop(html, options = {}) {
   }
   try {
     let deviceName = typeof options?.deviceName === 'string' ? options.deviceName.trim() : '';
-    if (!deviceName) {
+    const preferLabelPrinter = options?.preferLabelPrinter === true;
+    if (!deviceName && !preferLabelPrinter) {
       deviceName = getSavedSystemPrinter();
     }
     if (!deviceName && typeof bridge.listSystemPrinters === 'function') {
       const listed = await listDesktopSystemPrinters();
       if (listed.ok) {
-        const thermalOs =
-          listed.printers.find((p) => p?.isStarTsp100) ||
-          listed.printers.find((p) => p?.isThermalReceiptPrinter === true);
-        if (thermalOs?.name) {
-          deviceName = thermalOs.name;
-        } else {
-          // Never silently dump receipts onto a Brother label printer or office
-          // inkjet just because it happens to be the OS default printer.
-          return {
-            printed: false,
-            fallback: true,
-            skippedNonThermalDefault: true,
-            error: 'No Star TSP100III Or Thermal Receipt Printer Found In OS Printers.',
-          };
+        if (preferLabelPrinter) {
+          const labelOs = listed.printers.find((p) => {
+            const label = `${p?.name || ''} ${p?.displayName || ''}`;
+            return LABEL_STICKER_PRINTER_RE.test(label);
+          });
+          if (labelOs?.name) {
+            deviceName = labelOs.name;
+          }
+        }
+        if (!deviceName) {
+          const savedOs = getSavedSystemPrinter();
+          if (savedOs) {
+            deviceName = savedOs;
+          }
+        }
+        if (!deviceName) {
+          const thermalOs =
+            listed.printers.find((p) => p?.isStarTsp100) ||
+            listed.printers.find((p) => p?.isThermalReceiptPrinter === true);
+          if (thermalOs?.name) {
+            deviceName = thermalOs.name;
+          } else {
+            // Never silently dump receipts onto a Brother label printer or office
+            // inkjet just because it happens to be the OS default printer.
+            return {
+              printed: false,
+              fallback: true,
+              skippedNonThermalDefault: true,
+              error: 'No Star TSP100III Or Thermal Receipt Printer Found In OS Printers.',
+            };
+          }
         }
       }
     }
