@@ -374,7 +374,7 @@ export default function DashboardPulseBar({
           </div>
         )}
 
-        <div className={styles.search}>
+        <div className={styles.search} data-search-shell="">
           <Search size={17} className={styles.searchIcon} aria-hidden="true" />
           <input
             ref={searchInputRef}
@@ -392,6 +392,7 @@ export default function DashboardPulseBar({
             }}
             placeholder="Quick-Jump Features (Press /)"
             aria-label="Quick-Jump Features"
+            data-bare-input=""
             className={styles.searchInput}
           />
           {searchQuery ? (
