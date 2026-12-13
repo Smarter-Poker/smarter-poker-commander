@@ -6,6 +6,7 @@
  */
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
+import Link from 'next/link';
 
 function outstandingItems(incidents, calls) {
   return [
@@ -69,6 +70,22 @@ function formatMoney(val) {
   return `${sign}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+function formatSignedMoney(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '$0.00';
+  const abs = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (n > 0) return `+$${abs}`;
+  if (n < 0) return `-$${abs}`;
+  return '$0.00';
+}
+
+function formatSignedMinutes(val) {
+  const n = Math.round(Number(val) || 0);
+  if (n > 0) return `+${n}m`;
+  if (n < 0) return `${n}m`;
+  return '0m';
+}
+
 export default function ShiftHandoff() {
   // The handoff timestamp is read in the browser only (SSR and first render must match).
   const [now] = useClientNow({ intervalMs: 30000 });
@@ -97,6 +114,7 @@ export default function ShiftHandoff() {
   const [mode, setMode] = useState('menu'); // menu | create | history
   const [handoffs, setHandoffs] = useState([]);
   const [livePreview, setLivePreview] = useState(null);
+  const [cardTimeAdjustments, setCardTimeAdjustments] = useState(null);
   const [staffRoster, setStaffRoster] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -197,6 +215,8 @@ export default function ShiftHandoff() {
       if (d.live_preview && typeof d.live_preview === 'object') {
         setLivePreview(d.live_preview);
       }
+      const nextCardTime = d.live_preview?.card_time_adjustments || d.card_time_adjustments || null;
+      setCardTimeAdjustments(nextCardTime && typeof nextCardTime === 'object' ? nextCardTime : null);
       if (Array.isArray(d.staff_roster)) {
         setStaffRoster(d.staff_roster);
       }
@@ -221,6 +241,7 @@ export default function ShiftHandoff() {
 
   // Live cage variance calculation in Create mode
   const liveCage = asObject(livePreview?.cage_summary);
+  const liveCardTime = cardTimeAdjustments || livePreview?.card_time_adjustments || null;
   const expectedDrawer = asNumber(liveCage.expected_cash_drawer, 0);
   const parsedCashCount = cashDrawerCount.trim() === '' ? null : Number(cashDrawerCount);
   const hasCashCount = parsedCashCount !== null && Number.isFinite(parsedCashCount);
@@ -416,6 +437,9 @@ export default function ShiftHandoff() {
     ` : ''}
     ${h.tv_fleet_snapshot && Number(h.tv_fleet_snapshot.total) > 0 ? `
     <tr><td>TV Fleet Health (Online / Offline / Degraded / HDMI Off)</td><td class="val">${escapeHtml(h.tv_fleet_snapshot.online)} / ${escapeHtml(h.tv_fleet_snapshot.offline)} / ${escapeHtml(h.tv_fleet_snapshot.degraded)} / ${escapeHtml(h.tv_fleet_snapshot.hdmi_off ?? 0)}</td></tr>
+    ` : ''}
+    ${h.card_time_adjustments_snapshot ? `
+    <tr><td>Manual Card Time Adjustments (Count / Added / Deducted / Reversed / Net)</td><td class="val">${escapeHtml(h.card_time_adjustments_snapshot.count ?? 0)} / +${escapeHtml(h.card_time_adjustments_snapshot.added_minutes ?? 0)}m / -${escapeHtml(h.card_time_adjustments_snapshot.deducted_minutes ?? 0)}m / ${escapeHtml(h.card_time_adjustments_snapshot.reversed_minutes ?? 0)}m / ${escapeHtml(formatSignedMinutes(h.card_time_adjustments_snapshot.net_minutes))}</td></tr>
     ` : ''}
   </table>
   ${tables.length > 0 ? `<h2>Tables (${tables.length})</h2><table>${tables.map((t) => `<tr><td>T${escapeHtml(t.table_number)} - ${escapeHtml(t.game)}</td><td class="val">${escapeHtml(t.players)}/${escapeHtml(t.max_seats)}</td></tr>`).join('')}</table>` : ''}
@@ -732,6 +756,91 @@ export default function ShiftHandoff() {
                 </section>
               )}
               <ShiftHardwareScanSummaryCard venueId={staff?.venue_id || ''} />
+
+              {/* Manual Card Time Adjustments Reconciliation Card */}
+              {liveCardTime && (
+                <section
+                  aria-label="Manual Card Time Adjustments"
+                  data-testid="shift-handoff-card-time-reconciliation"
+                  className={`bg-[#0A1829] rounded-xl p-4 border space-y-3 ${
+                    asNumber(liveCardTime.high_value_count, 0) > 0 || asNumber(liveCardTime.reversal_count, 0) > 0
+                      ? 'border-[#EF4444]/60'
+                      : 'border-[#445E77]'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Clock size={16} className="text-[#F2F7FF]" />
+                      <span className="text-xs font-bold uppercase tracking-wider text-white">
+                        Manual Card Time Adjustments
+                      </span>
+                      <span className="text-xs px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-[#F2F7FF] font-semibold">
+                        {asNumber(liveCardTime.count, 0)}
+                      </span>
+                      {asNumber(liveCardTime.high_value_count, 0) > 0 && (
+                        <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#FCA5A5] font-semibold">
+                          <AlertTriangle size={12} className="text-[#EF4444]" />
+                          {asNumber(liveCardTime.high_value_count, 0)} High Value
+                        </span>
+                      )}
+                    </div>
+                    <Link
+                      href="/commander/reports/daily-summary?section=card-time"
+                      className="text-xs font-semibold text-[#F2F7FF] underline decoration-[#445E77] hover:decoration-[#F2F7FF]"
+                    >
+                      Inspect Full Report
+                    </Link>
+                  </div>
+
+                  {asNumber(liveCardTime.count, 0) === 0 ? (
+                    <p className="text-xs text-[#BDD0E2]">
+                      0 Manual Card Time Adjustments Recorded For This Business Day.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                        <div className="bg-[#040D18] rounded-lg p-2 border border-[#2A4560]">
+                          <div className="text-xs text-[#9FB3C8]">Added</div>
+                          <div className="text-sm font-bold text-[#F2F7FF]">
+                            {asNumber(liveCardTime.added_minutes, 0) > 0 ? `+${asNumber(liveCardTime.added_minutes, 0)}m` : '0m'}
+                          </div>
+                        </div>
+                        <div className="bg-[#040D18] rounded-lg p-2 border border-[#2A4560]">
+                          <div className="text-xs text-[#9FB3C8]">Deducted</div>
+                          <div className={`text-sm font-bold ${asNumber(liveCardTime.deducted_minutes, 0) > 0 ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`}>
+                            {asNumber(liveCardTime.deducted_minutes, 0) > 0 ? `-${asNumber(liveCardTime.deducted_minutes, 0)}m` : '0m'}
+                          </div>
+                        </div>
+                        <div className="bg-[#040D18] rounded-lg p-2 border border-[#2A4560]">
+                          <div className="text-xs text-[#9FB3C8]">Reversals</div>
+                          <div className={`text-sm font-bold ${asNumber(liveCardTime.reversal_count, 0) > 0 ? 'text-[#FCA5A5]' : 'text-[#F2F7FF]'}`}>
+                            {asNumber(liveCardTime.reversal_count, 0)} ({asNumber(liveCardTime.reversed_minutes, 0)}m)
+                          </div>
+                        </div>
+                        <div className="bg-[#040D18] rounded-lg p-2 border border-[#2A4560]">
+                          <div className="text-xs text-[#9FB3C8]">Net Time</div>
+                          <div className={`text-sm font-bold ${asNumber(liveCardTime.net_minutes, 0) < 0 ? 'text-[#EF4444]' : 'text-[#F2F7FF]'}`}>
+                            {formatSignedMinutes(liveCardTime.net_minutes)}
+                          </div>
+                          {Number(liveCardTime.hourly_rate) > 0 && liveCardTime.estimated_value_net !== null && liveCardTime.estimated_value_net !== undefined && (
+                            <div className="text-xs text-[#9FB3C8]">
+                              {formatSignedMoney(liveCardTime.estimated_value_net)}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      {(asNumber(liveCardTime.high_value_count, 0) > 0 || asNumber(liveCardTime.reversal_count, 0) > 0) && (
+                        <div className="px-3 py-2 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/40 text-xs text-[#F2F7FF] flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            Review {asNumber(liveCardTime.reversal_count, 0)} {asNumber(liveCardTime.reversal_count, 0) === 1 ? 'Reversal' : 'Reversals'} And {asNumber(liveCardTime.high_value_count, 0)} High-Value {asNumber(liveCardTime.high_value_count, 0) === 1 ? 'Adjustment' : 'Adjustments'} Before Shift Sign-Off.
+                          </span>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </section>
+              )}
+
               {/* SH-P1-1: Cage Bankroll / Chip Drawer Count & Variance Snapshot */}
               <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1060,6 +1169,35 @@ export default function ShiftHandoff() {
                                   Variance: <strong>{Number(cage.cash_variance) > 0 ? '+' : ''}{formatMoney(cage.cash_variance)}</strong>
                                 </div>
                               )}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Manual Card Time Adjustments snapshot */}
+                        {h.card_time_adjustments_snapshot && (
+                          <div
+                            data-testid="shift-handoff-card-time-saved"
+                            className="bg-[#040D18] border border-[#2A4560] rounded-lg p-3 space-y-1 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-[#F2F7FF]">
+                                <Clock size={13} /> Manual Card Time Snapshot
+                              </div>
+                              <Link
+                                href="/commander/reports/daily-summary?section=card-time"
+                                className="underline text-[#F2F7FF] font-semibold"
+                              >
+                                Inspect Full Report
+                              </Link>
+                            </div>
+                            <div className="text-[#BDD0E2]">
+                              {asNumber(h.card_time_adjustments_snapshot.count, 0)} Entries · Added +{asNumber(h.card_time_adjustments_snapshot.added_minutes, 0)}m · Deducted -{asNumber(h.card_time_adjustments_snapshot.deducted_minutes, 0)}m · Reversed {asNumber(h.card_time_adjustments_snapshot.reversed_minutes, 0)}m ({asNumber(h.card_time_adjustments_snapshot.reversal_count, 0)}) · Net {formatSignedMinutes(h.card_time_adjustments_snapshot.net_minutes)}
+                              {Number(h.card_time_adjustments_snapshot.hourly_rate) > 0 && h.card_time_adjustments_snapshot.estimated_value_net !== null && h.card_time_adjustments_snapshot.estimated_value_net !== undefined
+                                ? ` (${formatSignedMoney(h.card_time_adjustments_snapshot.estimated_value_net)})`
+                                : ''}
+                              {asNumber(h.card_time_adjustments_snapshot.high_value_count, 0) > 0
+                                ? ` · ${asNumber(h.card_time_adjustments_snapshot.high_value_count, 0)} High Value`
+                                : ''}
                             </div>
                           </div>
                         )}

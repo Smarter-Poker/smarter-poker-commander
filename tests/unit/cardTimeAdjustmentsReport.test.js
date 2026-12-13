@@ -351,6 +351,12 @@ describe('GET /api/reports/card-time-adjustments', () => {
       total_added_minutes: 330,
       total_deducted_minutes: 90,
       total_net_minutes: 120,
+      hourly_rate: null,
+      manager_threshold_minutes: 240,
+      estimated_value_added: null,
+      estimated_value_deducted: null,
+      estimated_value_net: null,
+      high_value_count: 0,
     });
 
     // Staff breakdown includes actor_id + manual/system/overall columns sorted by activity desc.
@@ -366,6 +372,8 @@ describe('GET /api/reports/card-time-adjustments', () => {
         deducted_minutes: 0,
         reversed_minutes: 120,
         net_minutes: -30,
+        estimated_value_net: null,
+        high_value_count: 0,
       },
       {
         actor_id: MANAGER_A.id,
@@ -378,6 +386,8 @@ describe('GET /api/reports/card-time-adjustments', () => {
         deducted_minutes: 30,
         reversed_minutes: 0,
         net_minutes: 90,
+        estimated_value_net: null,
+        high_value_count: 0,
       },
       {
         actor_id: CASHIER_A.id,
@@ -390,6 +400,8 @@ describe('GET /api/reports/card-time-adjustments', () => {
         deducted_minutes: 0,
         reversed_minutes: 0,
         net_minutes: 120,
+        estimated_value_net: null,
+        high_value_count: 0,
       },
       {
         actor_id: null,
@@ -402,6 +414,8 @@ describe('GET /api/reports/card-time-adjustments', () => {
         deducted_minutes: 60,
         reversed_minutes: 0,
         net_minutes: -60,
+        estimated_value_net: null,
+        high_value_count: 0,
       },
     ]);
     expect(availableStaff).toEqual(byStaff);
@@ -764,7 +778,7 @@ describe('GET /api/reports/card-time-adjustments', () => {
     expect(csvBody.startsWith('\uFEFF')).toBe(true);
     const csvLines = csvBody.slice(1).split('\n');
     expect(csvLines[0]).toBe(
-      'Timestamp,Member,Card Number,Before Minutes,After Minutes,Delta Minutes,Formatted Change,Kind,Reason,Staff,Status',
+      'Timestamp,Member,Card Number,Before Minutes,After Minutes,Delta Minutes,Formatted Change,Kind,Reason,Staff,Status,Estimated Value ($),High Value Flag',
     );
     expect(csvLines).toHaveLength(517); // header + 516 rows
     expect(csvBody).toContain('"\' =CMD|""/C calc""!A0"');
@@ -818,14 +832,14 @@ describe('CardTimeAdjustmentsSection CSV escaping & UI source contracts', () => 
 
     const lines = csv.split('\n');
     expect(lines[0]).toBe(
-      'Timestamp,Member,Card Number,Before Minutes,After Minutes,Delta Minutes,Formatted Change,Kind,Reason,Staff,Status',
+      'Timestamp,Member,Card Number,Before Minutes,After Minutes,Delta Minutes,Formatted Change,Kind,Reason,Staff,Status,Estimated Value ($),High Value',
     );
     expect(lines[1]).toContain('"\'=HYPERLINK(""http://bad"")"');
     expect(lines[1]).toContain(',60,180,120,"\'+120m",Manual,');
     expect(lines[1]).toContain('"\'+Promo, ""Special"""');
     expect(lines[1]).toContain('"\'@Alice"');
-    expect(lines[1]).toContain('Reversed');
-    expect(lines[2]).toContain(',180,150,"\'-30","\'-30m",Manual,"\' =EVIL()",Alice Manager,Active');
+    expect(lines[1]).toContain('Reversed,,No');
+    expect(lines[2]).toContain(',180,150,"\'-30","\'-30m",Manual,"\' =EVIL()",Alice Manager,Active,,No');
 
     expect(formatSignedMinutes(45)).toBe('+45m');
     expect(formatSignedMinutes(-15)).toBe('-15m');
