@@ -37,6 +37,7 @@ import {
   sendOptedInBigWinRoomAlerts,
   executeProgressiveBackupAutoSeed,
 } from '../../../src/lib/commander/promotionCompliance';
+import { createSignedReceiptVerification } from '../../../src/lib/commander/receiptVerification';
 
 let _supabase = null;
 function getSupabase() {
@@ -647,8 +648,9 @@ async function handleJackpotMutation(req, res, staff) {
         };
 
         // Optionally record award under verified venue bad_beat promotion
+        let createdAwardId = null;
         if (body.promotion_id) {
-          const { error: awardErr } = await getSupabase()
+          const { data: createdAward, error: awardErr } = await getSupabase()
             .from('commander_promotion_awards')
             .insert({
               promotion_id: body.promotion_id,
@@ -665,10 +667,13 @@ async function handleJackpotMutation(req, res, staff) {
               approved_at: nowIso,
               paid_at: nowIso,
               notes: body.notes || `Winner: ${body.winner_name || 'TBD'} | Table ${body.table_number || 'N/A'}`,
-            });
+            })
+            .select('id')
+            .maybeSingle();
           if (awardErr) {
             console.warn('[promotions] BBJ award insert warning:', awardErr.message || awardErr);
           } else {
+            createdAwardId = createdAward?.id || null;
             await recomputePromotionTotals(getSupabase(), body.promotion_id, 'promotions:bbj', resolvedVenueId);
           }
         }
@@ -800,6 +805,15 @@ async function handleJackpotMutation(req, res, staff) {
           if (winnerDraft.event) w2gEvents.push(winnerDraft.event);
         }
 
+        const payoutVerification = createdAwardId
+          ? createSignedReceiptVerification({
+            k: 'award',
+            id: createdAwardId,
+            v: existing.venue_id,
+            amount: totalPayout,
+          })
+          : null;
+
         // Queue thermal payout slip, digital winner receipt, and opted-in big-win alerts
         const [printJob, winnerReceipt, roomAlert] = await Promise.all([
           enqueuePromoPayoutSlip(getSupabase(), {
@@ -816,6 +830,9 @@ async function handleJackpotMutation(req, res, staff) {
             dualCustodyApprover: dualCustody.approver,
             w2gRequired: Boolean(loserDraft.reportable || winnerDraft.reportable || w2gEvents.length > 0),
             referenceId: cageSourceKey,
+            verificationToken: payoutVerification?.token || '',
+            verificationUrl: payoutVerification?.url || '',
+            verificationQrDataUrl: payoutVerification?.verification_qr_data_url || '',
           }),
           sendWinnerDigitalReceipt(getSupabase(), {
             venueId: existing.venue_id,
@@ -859,6 +876,10 @@ async function handleJackpotMutation(req, res, staff) {
           w2g_events: w2gEvents,
           proof_photo_url: photoCheck.url,
           print_job_id: printJob?.id || null,
+          award_id: createdAwardId,
+          verification_token: payoutVerification?.token || null,
+          verification_url: payoutVerification?.url || null,
+          verification_qr_data_url: payoutVerification?.verification_qr_data_url || null,
           winner_receipt: winnerReceipt,
           room_alert: roomAlert,
           ...ledger,
@@ -872,6 +893,10 @@ async function handleJackpotMutation(req, res, staff) {
             w2g_events: w2gEvents,
             proof_photo_url: photoCheck.url,
             print_job_id: printJob?.id || null,
+            award_id: createdAwardId,
+            verification_token: payoutVerification?.token || null,
+            verification_url: payoutVerification?.url || null,
+            verification_qr_data_url: payoutVerification?.verification_qr_data_url || null,
             winner_receipt: winnerReceipt,
             room_alert: roomAlert,
             ...ledger,

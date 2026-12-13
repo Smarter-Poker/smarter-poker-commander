@@ -29,7 +29,8 @@ import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import { playSuccess } from '../../src/lib/commander/soundEngine';
 import { HARDWARE_SCAN_EVENT, isMemberCardScan } from '../../src/lib/commander/hardwareWedge';
 import { canDo } from '../../src/lib/commander/promotionRoles';
-import { enqueuePendingAction, isNetworkWriteError } from '../../src/lib/commander/offlineActionQueue';
+import { enqueuePendingAction, isNetworkWriteError, retryPendingAction } from '../../src/lib/commander/offlineActionQueue';
+import { isConcurrentModificationResponse, concurrentModificationMessage } from '../../src/lib/commander/optimisticConcurrencyClient';
 import {
   COMP_CATEGORIES,
   COMP_ROLES,
@@ -258,8 +259,15 @@ export default function CompSystem() {
     try {
       const res = await commanderFetch(`/api/commander/comps/rates?venue_id=${venueId}&active_only=false`);
       const json = await readJson(res);
-      if (res.ok && json?.success) setCompRates(asArray(apiData(json).rates));
-    } catch (err) { console.warn('Load comp rates error:', err); } finally { setRatesLoading(false); }
+      if (res.ok && json?.success) {
+        setCompRates(asArray(apiData(json).rates));
+      } else {
+        setToast({ type: 'error', text: extractError(json, `Failed To Load Comp Rates (${res.status})`) });
+      }
+    } catch (err) {
+      console.warn('Load comp rates error:', err);
+      setToast({ type: 'error', text: 'Could Not Load Comp Rates. Check Your Connection.' });
+    } finally { setRatesLoading(false); }
   }, []);
 
   useEffect(() => {
@@ -478,6 +486,9 @@ export default function CompSystem() {
           ? asNumber(selectedMember.comp_balance, 0) + (isMembership || isFreeTime ? 0 : numericAmount)
           : asNumber(d.new_balance, asNumber(selectedMember.comp_balance, 0)),
         newExpires: d.membership_expires || null,
+        verification_token: d.verification_token || null,
+        verification_url: d.verification_url || null,
+        verification_qr_data_url: d.verification_qr_data_url || null,
         timestamp: new Date().toLocaleString(),
       };
       setLastAwardData(receiptData); setAwarded(true); playSuccessSound();
@@ -617,6 +628,7 @@ export default function CompSystem() {
         headers: buildOverrideHeaders(authorizer),
         body: JSON.stringify({
           ...cleanForm,
+          ...(isEdit && formPayload.expected_updated_at ? { expected_updated_at: formPayload.expected_updated_at } : {}),
           min_stakes: formPayload.rate_type === 'tournament' ? null : cleanForm.min_stakes,
           comp_value: parseFloat(formPayload.comp_value),
           weekday_multiplier: parseFloat(formPayload.weekday_multiplier) || 1,
@@ -628,6 +640,12 @@ export default function CompSystem() {
         }),
       });
       const json = await readJson(res);
+      if (isConcurrentModificationResponse(res, json)) {
+        setToast({ type: 'error', text: concurrentModificationMessage(json, 'Comp Rate') });
+        setRateModalOpen(false); setRateForm(EMPTY_RATE_FORM);
+        await loadCompRates();
+        return;
+      }
       if (!res.ok || !json?.success) { setToast({ type: 'error', text: extractError(json, `Failed To Save Rate (${res.status})`) }); return; }
       setRateModalOpen(false); setRateForm(EMPTY_RATE_FORM);
       setToast({ type: 'success', text: isEdit ? 'Comp Rate Updated' : 'Comp Rate Created' });
@@ -642,9 +660,19 @@ export default function CompSystem() {
     try {
       const res = await commanderFetch('/api/commander/comps/rates', {
         method: 'PATCH', headers: buildOverrideHeaders(authorizer),
-        body: JSON.stringify({ id: rate.id, is_active: !rate.is_active, override_staff_session: authorizer }),
+        body: JSON.stringify({
+          id: rate.id,
+          is_active: !rate.is_active,
+          ...(rate.updated_at ? { expected_updated_at: rate.updated_at } : {}),
+          override_staff_session: authorizer,
+        }),
       });
       const json = await readJson(res);
+      if (isConcurrentModificationResponse(res, json)) {
+        setToast({ type: 'error', text: concurrentModificationMessage(json, 'Comp Rate') });
+        await loadCompRates();
+        return;
+      }
       if (!res.ok || !json?.success) { setToast({ type: 'error', text: extractError(json, `Failed To Update Rate (${res.status})`) }); return; }
       setToast({ type: 'success', text: `${rate.name}: ${!rate.is_active ? 'Enabled' : 'Disabled'}` });
       await loadCompRates();
@@ -678,7 +706,9 @@ export default function CompSystem() {
       if (!pinRes.ok || !pinJson?.success || !pinData.valid) { setPinError(extractError(pinJson, 'Invalid PIN. Please Try Again.')); return; }
       const authorizer = pinData.staff;
       const authorizerName = authorizer?.display_name || 'Staff';
-      if (['award', 'void', 'rate_save', 'rate_toggle', 'rate_delete'].includes(pinContext.mode)) {
+      const needsCompRole = ['award', 'void', 'rate_save', 'rate_toggle', 'rate_delete'].includes(pinContext.mode)
+        || (pinContext.mode === 'pending_retry' && String(pinContext.payload?.url || '').includes('/comps/balances'));
+      if (needsCompRole) {
         if (!authorizer?.role || !COMP_ROLES.includes(authorizer.role)) {
           setPinError(`Insufficient Permissions. ${authorizer?.role ? authorizer.role.charAt(0).toUpperCase() + authorizer.role.slice(1) : 'Staff'} Role Cannot Perform This Action. Requires Owner, Manager, Or Dual Rate.`);
           return;
@@ -691,6 +721,19 @@ export default function CompSystem() {
       else if (ctx.mode === 'rate_save') await executeSaveRate(ctx.payload, authorizer);
       else if (ctx.mode === 'rate_toggle') await executeToggleRate(ctx.payload, authorizer);
       else if (ctx.mode === 'rate_delete') await executeDeleteRate(ctx.payload, authorizer);
+      else if (ctx.mode === 'pending_retry' && ctx.payload?.id) {
+        const vid = getVenueId();
+        const retryRes = await retryPendingAction(vid, ctx.payload.id, {
+          extraHeaders: buildOverrideHeaders(authorizer),
+          extraBody: { authorized_by: authorizerName, authorized_pin: true, override_staff_session: authorizer },
+        });
+        if (retryRes.ok) {
+          setToast({ type: 'success', text: retryRes.resolvedReplay ? `Already Synced: ${ctx.payload.label}` : `Synced: ${ctx.payload.label}` });
+          await handlePendingActionSynced(retryRes);
+        } else {
+          setToast({ type: 'error', text: retryRes.error || 'Retry Failed' });
+        }
+      }
     } catch (err) {
       console.warn('PIN authorization error:', err);
       setPinError('Network Error. Please Try Again.');
@@ -815,8 +858,26 @@ export default function CompSystem() {
     }
     if (pinContext.mode === 'rate_delete') return { title: 'Manager PIN Required', subtitle: `Delete Comp Rate "${pinContext.payload?.name || ''}"`, accent: '#EF4444', cta: 'Delete Rate' };
     if (pinContext.mode === 'rate_toggle') return { title: 'Manager PIN Required', subtitle: `${pinContext.payload?.is_active === false ? 'Enable' : 'Disable'} Comp Rate "${pinContext.payload?.name || ''}"`, accent: '#0C55C0', cta: pinContext.payload?.is_active === false ? 'Enable Rate' : 'Disable Rate' };
+    if (pinContext.mode === 'pending_retry') return { title: 'Manager PIN Required', subtitle: `Re-Authorize Queued Action: ${pinContext.payload?.label || 'Pending Action'}`, accent: '#1054AE', cta: 'Authorize & Retry' };
     return { title: 'Manager PIN Required', subtitle: 'Authorize Comp Rate Configuration Change', accent: '#0C55C0', cta: 'Authorize' };
   })();
+
+  const handlePendingActionSynced = async (result) => {
+    const syncedData = apiData(result?.json);
+    if (selectedMember?.id) {
+      if (syncedData && String(syncedData.member_id || '') === String(selectedMember.id) && syncedData.new_balance !== undefined && syncedData.new_balance !== null) {
+        setSelectedMember((prev) => prev ? { ...prev, comp_balance: asNumber(syncedData.new_balance, prev.comp_balance), time_balance_minutes: syncedData.new_time_balance ?? prev.time_balance_minutes } : prev);
+      } else {
+        try {
+          const mRes = await commanderFetch(`/api/commander/members/${encodeURIComponent(selectedMember.id)}`);
+          const mJson = await readJson(mRes);
+          const refreshed = apiData(mJson).member || mJson?.member;
+          if (mRes.ok && refreshed?.id) setSelectedMember((prev) => (prev && String(prev.id) === String(refreshed.id) ? { ...prev, ...refreshed } : prev));
+        } catch { /* non-fatal member refresh */ }
+      }
+    }
+    await fetchData();
+  };
 
   const tabCtx = {
     stats, timeBillingRate, autoCompRate, expiryReport, expiryLoading, canManageExpiry, expiryError, loadExpiryReport,
@@ -873,7 +934,14 @@ export default function CompSystem() {
           </div>
 
           <div className="p-4 max-w-3xl mx-auto">
-            {syncVenueId && <PendingSyncBanner venueId={syncVenueId} onSynced={() => fetchData()} onNotify={setToast} />}
+            {syncVenueId && (
+              <PendingSyncBanner
+                venueId={syncVenueId}
+                onSynced={handlePendingActionSynced}
+                onReauthorizeRetry={(item) => openPinModal('pending_retry', item)}
+                onNotify={setToast}
+              />
+            )}
             {loadError && <div className="mb-4"><LoadError message={loadError} onRetry={() => fetchData()} /></div>}
 
             {tab === 'dashboard' && <CompsDashboardTab ctx={tabCtx} />}

@@ -25,6 +25,10 @@ import {
   getExcludedPlayerIdsForVenue,
   EXCLUSION_CHECK_UNAVAILABLE_MESSAGE,
 } from '../../../src/lib/commander/selfExclusionGuard';
+import {
+  loadEffectivePlayerNotificationPrefs,
+  isChannelNotificationOptedOut,
+} from '../../../src/lib/commander/playerNotificationPrefs';
 
 let _supabase = null;
 function getSupabase() {
@@ -156,12 +160,7 @@ export function sanitizeNotificationMetadata(raw) {
 const NO_LINKED_IN_APP_REASON = 'No Player Account Linked For In-App Notification';
 
 function isChannelOptedOut(prefs, channel, notificationType) {
-  if (!prefs || typeof prefs !== 'object') return false;
-  if (prefs[channel] === false || prefs[`${channel}_enabled`] === false) return true;
-  if (notificationType === 'promotion' && (prefs.promotions === false || prefs.promotional === false)) {
-    return true;
-  }
-  return false;
+  return isChannelNotificationOptedOut(prefs, channel, notificationType);
 }
 
 function optOutReasonFor(prefs, channel, notificationType) {
@@ -173,28 +172,8 @@ function optOutReasonFor(prefs, channel, notificationType) {
 }
 
 async function fetchPlayerNotificationPrefsMap(venueId, playerIds) {
-  const uniqueIds = Array.from(new Set((playerIds || []).filter(Boolean).map(String)));
-  const prefsByPlayer = new Map();
-  if (uniqueIds.length === 0 || venueId == null) return prefsByPlayer;
-  try {
-    const { data, error } = await getSupabase()
-      .from('commander_player_preferences')
-      .select('player_id, notification_preferences')
-      .eq('venue_id', venueId)
-      .in('player_id', uniqueIds);
-    if (error) {
-      console.warn('[notifications/send] player preferences lookup warning:', error.message || error);
-      return prefsByPlayer;
-    }
-    for (const row of data || []) {
-      if (row?.player_id && row.notification_preferences && typeof row.notification_preferences === 'object') {
-        prefsByPlayer.set(String(row.player_id), row.notification_preferences);
-      }
-    }
-  } catch (err) {
-    console.warn('[notifications/send] player preferences exception:', err?.message || err);
-  }
-  return prefsByPlayer;
+  if (venueId == null) return new Map();
+  return loadEffectivePlayerNotificationPrefs(getSupabase(), venueId, playerIds);
 }
 
 /**
@@ -1016,17 +995,9 @@ async function sendSmsNotification(notification, phone, preloadedPrefs = null) {
   let toPhone = phone;
   if (!toPhone && notification.player_id) {
     let prefPhone = preloadedPrefs?.phone || null;
-    if (!prefPhone && !preloadedPrefs) {
-      const { data: prefs, error: prefsErr } = await getSupabase()
-        .from('commander_player_preferences')
-        .select('notification_preferences')
-        .eq('player_id', notification.player_id)
-        .eq('venue_id', notification.venue_id)
-        .maybeSingle();
-      if (prefsErr) {
-        console.error('[notifications/send] player preferences lookup error:', prefsErr.message || prefsErr);
-      }
-      prefPhone = prefs?.notification_preferences?.phone || null;
+    if (!prefPhone && !preloadedPrefs && notification.venue_id != null) {
+      const prefsMap = await fetchPlayerNotificationPrefsMap(notification.venue_id, [notification.player_id]);
+      prefPhone = prefsMap.get(String(notification.player_id))?.phone || null;
     }
 
     if (!prefPhone) {

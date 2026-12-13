@@ -442,6 +442,9 @@ export default function DrawingPanel({ promotions = [], venueId, canDraw = false
                               amount: d.prize_value,
                               prizeDescription: state?.promotion?.name || 'Drawing Winner',
                               approverName: award?.metadata?.dual_custody?.display_name || award?.metadata?.dual_custody?.approver_name || '',
+                              verificationToken: d.verification_token || award?.verification_token || award?.metadata?.verification_token || '',
+                              verificationUrl: d.verification_url || award?.verification_url || award?.metadata?.verification_url || '',
+                              verificationQrDataUrl: d.verification_qr_data_url || award?.verification_qr_data_url || '',
                             })}
                             className="min-h-[44px] px-3 text-xs font-semibold inline-flex items-center gap-1"
                           >

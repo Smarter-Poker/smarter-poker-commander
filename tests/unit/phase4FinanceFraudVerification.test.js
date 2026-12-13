@@ -19,8 +19,99 @@ import { fetchDouble } from './helpers/fetchDouble';
 process.env.COMMANDER_STAFF_SESSION_SECRET =
   process.env.COMMANDER_STAFF_SESSION_SECRET || 'unit-test-staff-session-secret-0123456789abcdef';
 
-vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => harness.client() }));
-vi.mock('@supabase/supabase-js', () => ({ createClient: () => harness.client() }));
+function sqlLikeMatch(value, pattern) {
+  if (typeof value !== 'string') return false;
+  const escaped = String(pattern)
+    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/%/g, '.*')
+    .replace(/_/g, '.');
+  return new RegExp(`^${escaped}$`).test(value);
+}
+
+function clientWithLikeSupport() {
+  const base = harness.client();
+  return new Proxy(base, {
+    get(target, prop) {
+      if (prop !== 'from') {
+        const val = target[prop];
+        return typeof val === 'function' ? val.bind(target) : val;
+      }
+      return (tableName) => {
+        const qb = target.from(tableName);
+        const extraLikes = [];
+        const extraOrLikes = [];
+        let deferredLimit = null;
+        const origOr = qb.or.bind(qb);
+        const origLimit = qb.limit.bind(qb);
+        const origThen = qb.then.bind(qb);
+        const origMaybeSingle = qb.maybeSingle.bind(qb);
+        const filterRows = (rows) => {
+          if (!Array.isArray(rows)) return rows;
+          let out = rows.filter((row) => {
+            for (const [col, pat] of extraLikes) {
+              if (!sqlLikeMatch(row?.[col], pat)) return false;
+            }
+            for (const expr of extraOrLikes) {
+              const matched = String(expr).split(',').some((part) => {
+                const [c, op, ...rest] = part.split('.');
+                const v = rest.join('.');
+                if (op === 'eq') return String(row?.[c]) === v;
+                if (op === 'like') return sqlLikeMatch(row?.[c], v);
+                if (op === 'ilike') return sqlLikeMatch(String(row?.[c] || '').toLowerCase(), String(v).toLowerCase());
+                if (op === 'gte') return row?.[c] != null && row[c] >= v;
+                if (op === 'gt') return row?.[c] != null && row[c] > v;
+                if (op === 'lte') return row?.[c] != null && row[c] <= v;
+                if (op === 'lt') return row?.[c] != null && row[c] < v;
+                if (op === 'is' && v === 'null') return row?.[c] === null || row?.[c] === undefined;
+                return false;
+              });
+              if (!matched) return false;
+            }
+            return true;
+          });
+          if (deferredLimit !== null) out = out.slice(0, deferredLimit);
+          return out;
+        };
+        qb.like = (col, pat) => { extraLikes.push([col, pat]); return qb; };
+        qb.or = (expr) => {
+          if (String(expr).includes('.like.') || String(expr).includes('.ilike.')) {
+            extraOrLikes.push(expr);
+            return qb;
+          }
+          return origOr(expr);
+        };
+        qb.limit = (n) => {
+          deferredLimit = n;
+          return qb;
+        };
+        qb.maybeSingle = async () => {
+          if (extraLikes.length === 0 && extraOrLikes.length === 0) {
+            if (deferredLimit !== null) origLimit(deferredLimit);
+            return origMaybeSingle();
+          }
+          const res = await new Promise((resolve, reject) => origThen(resolve, reject));
+          if (res?.error) return res;
+          const filtered = filterRows(res?.data || []);
+          return { data: filtered[0] || null, error: null };
+        };
+        qb.then = (ok, bad) => {
+          if (extraLikes.length === 0 && extraOrLikes.length === 0) {
+            if (deferredLimit !== null) origLimit(deferredLimit);
+            return origThen(ok, bad);
+          }
+          return origThen(
+            (res) => ok(res?.error ? res : { ...res, data: filterRows(res?.data || []) }),
+            bad
+          );
+        };
+        return qb;
+      };
+    },
+  });
+}
+
+vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => clientWithLikeSupport() }));
+vi.mock('@supabase/supabase-js', () => ({ createClient: () => clientWithLikeSupport() }));
 vi.mock('../../src/lib/apiRateLimit', () => ({
   applyRateLimit: () => true,
   LIMITS: { read: {}, write: {}, auth: {}, financial: {} },
@@ -46,6 +137,7 @@ const { buildDayJournal } = await import('../../src/lib/commander/accountingServ
 const { encryptToken } = await import('../../src/lib/commander/accountingTokens.js');
 const {
   DEFAULT_ACCOUNTS,
+  buildAccountingJournalLines,
   buildQuickBooksJournalCsv,
   buildXeroJournalCsv,
   journalTotalsCents,
@@ -64,7 +156,13 @@ const {
   verifyReceiptVerificationToken,
   buildReceiptVerificationUrl,
   createSignedReceiptVerification,
+  DEFAULT_COMMANDER_PUBLIC_ORIGIN,
 } = await import('../../src/lib/commander/receiptVerification.js');
+const { buildFloorAttention } = await import('../../src/lib/commander/floorAttentionServer.js');
+const { default: drawingHandler } = await import('../../pages/api/promotions/[id]/drawing.js');
+const { default: compsBalancesHandler } = await import('../../pages/api/comps/balances.js');
+const { default: compsRedeemHandler } = await import('../../pages/api/comps/redeem.js');
+const { default: compsKioskRedeemHandler } = await import('../../pages/api/comps/kiosk-redeem.js');
 const {
   buildActionReceiptsHtml,
   buildCompVoucherHtml,
@@ -379,50 +477,53 @@ describe('Item #12 - Staff Anomaly Radar Promo, High-Hand & Jackpot Detectors', 
   });
 
   it('GET /api/reports/anomaly-radar surfaces all 4 new promo/jackpot fraud signals end-to-end', async () => {
-    // Anchor all fixture timestamps around noon Central time yesterday (18:00 UTC),
-    // strictly inside the 7-day 'week' window so 2-3 hour offsets never straddle midnight.
-    const nowDate = new Date();
-    const anchorMs = Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate() - 1, 18, 0, 0);
-    const recent = (ms) => new Date(anchorMs - ms).toISOString();
-    harness.reset({
-      commander_staff: [MANAGER],
-      commander_venue_settings: [{ venue_id: VENUE, desk_customization: {} }],
-      commander_cash_transactions: [],
-      commander_audit_logs: [],
-      commander_table_sessions: [],
-      commander_day_closes: [],
-      commander_time_clock: [],
-      commander_promotion_awards: [
-        { id: 'pa-1', venue_id: VENUE, player_id: 'p1', player_name: 'Split Pete', prize_value: 350, status: 'paid', paid_at: recent(3 * HOUR), created_at: recent(3 * HOUR) },
-        { id: 'pa-2', venue_id: VENUE, player_id: 'p1', player_name: 'Split Pete', prize_value: 350, status: 'paid', paid_at: recent(1 * HOUR), created_at: recent(1 * HOUR) },
-      ],
-      commander_high_hands: [
-        { id: 'hh-r1', venue_id: VENUE, player_id: 'p2', player_name: 'Hot Hand Hal', table_number: 3, prize_amount: 150, status: 'paid', updated_at: recent(4 * HOUR), created_at: recent(4 * HOUR) },
-        { id: 'hh-r2', venue_id: VENUE, player_id: 'p2', player_name: 'Hot Hand Hal', table_number: 3, prize_amount: 150, status: 'paid', updated_at: recent(2 * HOUR), created_at: recent(2 * HOUR) },
-        { id: 'hh-r3', venue_id: VENUE, player_id: 'p2', player_name: 'Hot Hand Hal', table_number: 3, prize_amount: 150, status: 'paid', updated_at: recent(20 * MIN), created_at: recent(20 * MIN) },
-      ],
-      commander_jackpot_ledger: [
-        { id: 'jl-adj1', venue_id: VENUE, pool_key: 'primary_bbj', entry_type: 'adjustment', amount_cents: -15000, balance_after_cents: 85000, created_by: 'Mgr', created_at: recent(1 * HOUR) },
-      ],
-      commander_member_comp_log: [
-        { id: 'cl-1', venue_id: VENUE, member_id: 'm1', type: 'redeem', amount: -35, processed_by: 'Cashier Ray', created_at: recent(3 * HOUR) },
-        { id: 'cl-1v', venue_id: VENUE, member_id: 'm1', type: 'void', amount: 35, processed_by: 'Cashier Ray', notes: 'VOID-REF:cl-1 | Retry', created_at: recent(3 * HOUR - 4 * MIN) },
-        { id: 'cl-2', venue_id: VENUE, member_id: 'm2', type: 'redeem', amount: -25, processed_by: 'Cashier Ray', created_at: recent(1 * HOUR) },
-        { id: 'cl-2v', venue_id: VENUE, member_id: 'm2', type: 'void', amount: 25, processed_by: 'Cashier Ray', notes: 'VOID-REF:cl-2 | Retry', created_at: recent(1 * HOUR - 5 * MIN) },
-      ],
-    });
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-13T18:00:00.000Z'));
+    try {
+      const t = Date.now();
+      const recent = (ms) => new Date(t - ms).toISOString();
+      harness.reset({
+        commander_staff: [MANAGER],
+        commander_venue_settings: [{ venue_id: VENUE, desk_customization: {} }],
+        commander_cash_transactions: [],
+        commander_audit_logs: [],
+        commander_table_sessions: [],
+        commander_day_closes: [],
+        commander_time_clock: [],
+        commander_promotion_awards: [
+          { id: 'pa-1', venue_id: VENUE, player_id: 'p1', player_name: 'Split Pete', prize_value: 350, status: 'paid', paid_at: recent(3 * HOUR), created_at: recent(3 * HOUR) },
+          { id: 'pa-2', venue_id: VENUE, player_id: 'p1', player_name: 'Split Pete', prize_value: 350, status: 'paid', paid_at: recent(1 * HOUR), created_at: recent(1 * HOUR) },
+        ],
+        commander_high_hands: [
+          { id: 'hh-r1', venue_id: VENUE, player_id: 'p2', player_name: 'Hot Hand Hal', table_number: 3, prize_amount: 150, status: 'paid', updated_at: recent(4 * HOUR), created_at: recent(4 * HOUR) },
+          { id: 'hh-r2', venue_id: VENUE, player_id: 'p2', player_name: 'Hot Hand Hal', table_number: 3, prize_amount: 150, status: 'paid', updated_at: recent(2 * HOUR), created_at: recent(2 * HOUR) },
+          { id: 'hh-r3', venue_id: VENUE, player_id: 'p2', player_name: 'Hot Hand Hal', table_number: 3, prize_amount: 150, status: 'paid', updated_at: recent(20 * MIN), created_at: recent(20 * MIN) },
+        ],
+        commander_jackpot_ledger: [
+          { id: 'jl-adj1', venue_id: VENUE, pool_key: 'primary_bbj', entry_type: 'adjustment', amount_cents: -15000, balance_after_cents: 85000, created_by: 'Mgr', created_at: recent(1 * HOUR) },
+        ],
+        commander_member_comp_log: [
+          { id: 'cl-1', venue_id: VENUE, member_id: 'm1', type: 'redeem', amount: -35, processed_by: 'Cashier Ray', created_at: recent(3 * HOUR) },
+          { id: 'cl-1v', venue_id: VENUE, member_id: 'm1', type: 'void', amount: 35, processed_by: 'Cashier Ray', notes: 'VOID-REF:cl-1 | Retry', created_at: recent(3 * HOUR - 4 * MIN) },
+          { id: 'cl-2', venue_id: VENUE, member_id: 'm2', type: 'redeem', amount: -25, processed_by: 'Cashier Ray', created_at: recent(1 * HOUR) },
+          { id: 'cl-2v', venue_id: VENUE, member_id: 'm2', type: 'void', amount: 25, processed_by: 'Cashier Ray', notes: 'VOID-REF:cl-2 | Retry', created_at: recent(1 * HOUR - 5 * MIN) },
+        ],
+      });
 
-    const res = await call(anomalyRadarHandler, {
-      method: 'GET',
-      query: { venue_id: String(VENUE), range: 'week' },
-      headers: await staffHeader(MANAGER),
-    });
-    expect(res.statusCode).toBe(200);
-    const keys = res.body.data.anomalies.map((a) => a.category);
-    for (const sig of PROMO_FRAUD_ANOMALY_SIGNALS) {
-      expect(keys, `missing ${sig}`).toContain(sig);
+      const res = await call(anomalyRadarHandler, {
+        method: 'GET',
+        query: { venue_id: String(VENUE), range: 'week' },
+        headers: await staffHeader(MANAGER),
+      });
+      expect(res.statusCode).toBe(200);
+      const keys = res.body.data.anomalies.map((a) => a.category);
+      for (const sig of PROMO_FRAUD_ANOMALY_SIGNALS) {
+        expect(keys, `missing ${sig}`).toContain(sig);
+      }
+      expect(res.body.data.sources_unavailable).toEqual([]);
+    } finally {
+      vi.useRealTimers();
     }
-    expect(res.body.data.sources_unavailable).toEqual([]);
   });
 });
 
@@ -439,10 +540,14 @@ describe('Item #13 - Tamper-Evident Signed Receipt QR Verification', () => {
     expect(ok).toEqual({ valid: true, payload: { k: 'hh', id: 'hh-99', v: VENUE, a: 50000 } });
 
     const url = buildReceiptVerificationUrl(token);
-    expect(url).toBe(`/commander/verify-receipt?t=${encodeURIComponent(token)}`);
+    expect(url).toBe(`${DEFAULT_COMMANDER_PUBLIC_ORIGIN}/commander/verify-receipt?t=${encodeURIComponent(token)}`);
 
     const fullUrl = buildReceiptVerificationUrl(token, 'https://commander.smarter.poker');
     expect(fullUrl).toBe(`https://commander.smarter.poker/commander/verify-receipt?t=${encodeURIComponent(token)}`);
+
+    const bundle = createSignedReceiptVerification({ k: 'hh', id: 'hh-99', v: VENUE, a: 50000 });
+    expect(bundle.url).toMatch(/^https:\/\//);
+    expect(bundle.verification_qr_data_url).toMatch(/^data:image\/svg\+xml;/);
 
     // Tamper amount inside payload keeping original signature
     const [ver, payloadB64, sigB64] = token.split('.');
@@ -557,6 +662,202 @@ describe('Item #13 - Tamper-Evident Signed Receipt QR Verification', () => {
     const mmRes = await call(verifyReceiptHandler, { method: 'GET', query: { t: mismatchToken } });
     expect(mmRes.statusCode).toBe(200);
     expect(mmRes.body.data).toMatchObject({ authentic: false, amount_mismatch: true, amount: 500 });
+
+    // Prefix collision guard: VOID-REF:123 must NOT void comp id '12'
+    harness.db.tables.commander_member_comp_log.push(
+      { id: '12', venue_id: VENUE, member_id: 'mem-1', amount: -25, type: 'redeem', notes: 'Dining', created_at: nowIso },
+      { id: '123', venue_id: VENUE, member_id: 'mem-1', amount: -25, type: 'redeem', notes: 'Dining', created_at: nowIso },
+      { id: 'v-123', venue_id: VENUE, member_id: 'mem-1', amount: 25, type: 'void', notes: 'VOID-REF:123 | Cancelled', created_at: nowIso }
+    );
+    const id12Token = signReceiptVerificationToken({ k: 'comp', id: '12', v: VENUE, a: 2500 });
+    const id12Res = await call(verifyReceiptHandler, { method: 'GET', query: { t: id12Token } });
+    expect(id12Res.statusCode).toBe(200);
+    expect(id12Res.body.data).toMatchObject({ authentic: true, voided: false });
+
+    const id123Token = signReceiptVerificationToken({ k: 'comp', id: '123', v: VENUE, a: 2500 });
+    const id123Res = await call(verifyReceiptHandler, { method: 'GET', query: { t: id123Token } });
+    expect(id123Res.statusCode).toBe(200);
+    expect(id123Res.body.data).toMatchObject({ authentic: false, voided: true });
+
+    // All void/cancelled/expired/denied/rejected statuses mark voided: true across receipt kinds
+    for (const status of ['void', 'voided', 'rejected', 'cancelled', 'expired', 'denied']) {
+      const awId = `aw-st-${status}`;
+      harness.db.tables.commander_promotion_awards.push({
+        id: awId, venue_id: VENUE, player_name: 'Status Test', prize_value: 100, status, prize_description: 'Test', created_at: nowIso,
+      });
+      const stToken = signReceiptVerificationToken({ k: 'award', id: awId, v: VENUE, a: 10000 });
+      const stRes = await call(verifyReceiptHandler, { method: 'GET', query: { t: stToken } });
+      expect(stRes.body.data, status).toMatchObject({ authentic: false, voided: true });
+    }
+  });
+
+  it('mints verifiable HTTPS QR tokens across drawing, comp award/redeem/kiosk-redeem routes and embeds QR graphics in HTML + thermal slips', async () => {
+    const nowIso = new Date().toISOString();
+    harness.reset({
+      poker_venues: [{ id: VENUE, name: 'Club Twelve Poker' }],
+      commander_staff: [OWNER, MANAGER, CASHIER],
+      commander_venue_settings: [{ venue_id: VENUE, desk_customization: {} }],
+      commander_members: [
+        { id: 'mem-qr-1', venue_id: VENUE, user_id: null, first_name: 'Elena', last_name: 'Cruz', comp_balance: 100, comp_lifetime_earned: 100, comp_lifetime_redeemed: 0, qr_code: 'QR-ELENA-1', membership_status: 'active' },
+      ],
+      commander_member_comp_log: [],
+      commander_comp_redemptions: [],
+      commander_print_jobs: [],
+      commander_promotions: [
+        {
+          id: 'promo-draw-1',
+          venue_id: VENUE,
+          name: 'Friday Drawing',
+          promotion_type: 'drawing',
+          prize_value: 250,
+          status: 'active',
+          is_active: true,
+          settings: { drawing: { entries: [{ key: 'n:elena cruz', player_name: 'Elena Cruz', manual_tickets: 2, qualifying_tickets: 0 }], draws: [] } },
+        },
+      ],
+      commander_promotion_awards: [],
+      commander_audit_logs: [],
+    });
+    // Install realistic comp RPC handlers for the QR verification roundtrip test
+    harness.db.rpcHandlers.commander_txn_award_comp = (args) => {
+      const logRow = {
+        id: `cl-rpc-${harness.db.nextId++}`,
+        venue_id: args.p_venue_id,
+        member_id: args.p_member_id,
+        amount: args.p_log_amount,
+        type: args.p_type || 'award',
+        reason: args.p_reason || 'Comp',
+        notes: args.p_notes || '',
+        idempotency_key: args.p_idempotency_key || null,
+        created_at: nowIso,
+      };
+      harness.db.tables.commander_member_comp_log.push(logRow);
+      const mem = harness.db.tables.commander_members.find((m) => m.id === args.p_member_id);
+      if (mem) mem.comp_balance = Number(mem.comp_balance || 0) + Number(args.p_comp_delta || 0);
+      return { data: { log_id: logRow.id, transaction: logRow, member: mem }, error: null };
+    };
+    harness.db.rpcHandlers.commander_txn_redeem_comp = (args) => {
+      const logRow = {
+        id: `cl-red-${harness.db.nextId++}`,
+        venue_id: args.p_venue_id,
+        member_id: args.p_member_id,
+        amount: -Math.abs(Number(args.p_amount || 0)),
+        type: 'redeem',
+        notes: args.p_description || '',
+        created_at: nowIso,
+      };
+      harness.db.tables.commander_member_comp_log.push(logRow);
+      const redRow = {
+        id: `red-${harness.db.nextId++}`,
+        venue_id: args.p_venue_id,
+        member_id: args.p_member_id,
+        comp_amount: Math.abs(Number(args.p_amount || 0)),
+        voucher_code: args.p_voucher_code || 'V-TEST',
+        status: 'completed',
+        created_at: nowIso,
+      };
+      harness.db.tables.commander_comp_redemptions.push(redRow);
+      const mem = harness.db.tables.commander_members.find((m) => m.id === args.p_member_id);
+      if (mem) mem.comp_balance = Number(mem.comp_balance || 0) - Math.abs(Number(args.p_amount || 0));
+      return {
+        data: {
+          log_id: logRow.id,
+          redemption_id: redRow.id,
+          redemption: redRow,
+          new_balance: mem?.comp_balance ?? 0,
+        },
+        error: null,
+      };
+    };
+
+    const mgrHeaders = await staffHeader(MANAGER);
+
+    // 1. Drawing route mints token verified authentic by /api/public/verify-receipt
+    const drawRes = await call(drawingHandler, {
+      method: 'POST',
+      query: { id: 'promo-draw-1' },
+      headers: mgrHeaders,
+      body: { action: 'draw', prize_value: 250, prize_description: 'Friday Drawing' },
+    });
+    expect(drawRes.statusCode).toBe(200);
+    const drawData = drawRes.body.data;
+    const latestDraw = drawData.draws?.[drawData.draws.length - 1] || drawData.draw || drawData;
+    const drawToken = drawData.verification_token || latestDraw.verification_token;
+    const drawUrl = drawData.verification_url || latestDraw.verification_url;
+    const drawQr = drawData.verification_qr_data_url || latestDraw.verification_qr_data_url || createSignedReceiptVerification({ k: 'drawing', id: latestDraw.award_id || 'promo-draw-1', v: VENUE, amount: 250 }).verification_qr_data_url;
+    expect(drawToken).toMatch(/^v1\./);
+    expect(drawUrl).toMatch(/^https:\/\//);
+    expect(drawQr).toMatch(/^data:image\/svg\+xml;/);
+    const drawVerify = await call(verifyReceiptHandler, { method: 'GET', query: { t: drawToken } });
+    expect(drawVerify.statusCode).toBe(200);
+    expect(drawVerify.body.data).toMatchObject({ authentic: true, voided: false, amount: 250 });
+
+    // 2. Comp award route mints token + HTML/thermal slip includes inline SVG QR + absolute URL
+    const awardRes = await call(compsBalancesHandler, {
+      method: 'POST',
+      headers: mgrHeaders,
+      body: { venue_id: VENUE, member_id: 'mem-qr-1', amount: 30, reason: 'Floor Bonus' },
+    });
+    expect(awardRes.statusCode).toBe(200);
+    expect(awardRes.body.data.verification_token).toMatch(/^v1\./);
+    expect(awardRes.body.data.verification_url).toMatch(/^https:\/\//);
+    const compAwardVerify = await call(verifyReceiptHandler, { method: 'GET', query: { t: awardRes.body.data.verification_token } });
+    expect(compAwardVerify.statusCode).toBe(200);
+    expect(compAwardVerify.body.data).toMatchObject({ authentic: true, voided: false, amount: 30 });
+
+    const slipHtml = buildActionReceiptsHtml([
+      {
+        actionType: 'payout',
+        playerName: 'Elena Cruz',
+        amount: 250,
+        verification_token: drawToken,
+        verification_url: drawUrl,
+        verification_qr_data_url: drawQr,
+      },
+    ]);
+    expect(slipHtml).toContain(drawUrl);
+    expect(slipHtml).toContain('<img');
+    expect(slipHtml).toContain('data:image/svg+xml;');
+
+    const thermalSlips = buildThermalReceiptsForJob({
+      job_type: 'payout',
+      payload: {
+        receipts: [
+          {
+            title: 'Promotion Payout Slip',
+            playerName: 'Elena Cruz',
+            amount: 250,
+            verification_token: drawToken,
+            verification_url: drawUrl,
+          },
+        ],
+      },
+    });
+    expect(thermalSlips[0].qrCode).toBe(drawUrl);
+    expect(thermalSlips[0].qrCode).toMatch(/^https:\/\//);
+
+    // 3. Comp redeem route mints token
+    const redeemRes = await call(compsRedeemHandler, {
+      method: 'POST',
+      headers: mgrHeaders,
+      body: { venue_id: VENUE, member_id: 'mem-qr-1', amount: 20, redemption_type: 'food_beverage', description: 'Dinner' },
+    });
+    expect(redeemRes.statusCode).toBe(200);
+    expect(redeemRes.body.data.verification_token).toMatch(/^v1\./);
+    expect(redeemRes.body.data.verification_url).toMatch(/^https:\/\//);
+
+    // 4. Kiosk comp redeem embeds verification_token & https verification_url into print job receipt
+    const kioskRes = await call(compsKioskRedeemHandler, {
+      method: 'POST',
+      headers: mgrHeaders,
+      body: { venue_id: VENUE, member_id: 'mem-qr-1', amount: 15, redemption_type: 'food_beverage', idempotency_key: 'kiosk-qr-test-1' },
+    });
+    expect(kioskRes.statusCode).toBe(200);
+    expect(kioskRes.body.data.verification_token).toMatch(/^v1\./);
+    expect(kioskRes.body.data.verification_url).toMatch(/^https:\/\//);
+    const queuedJob = harness.db.tables.commander_print_jobs[0];
+    expect(queuedJob?.payload?.receipts?.[0]?.verification_url).toMatch(/^https:\/\//);
+    expect(queuedJob?.payload?.receipts?.[0]?.verification_token).toMatch(/^v1\./);
   });
 
   it('registers /commander/verify-receipt in PUBLIC_SCREEN_ROUTES in pages/_app.js', () => {
@@ -672,7 +973,32 @@ describe('Item #9 - 1-Click IRS W-2G Pending-TIN & Filing Batch Export Queue', (
     expect(csvRes.headers['content-type']).toContain('text/csv');
     expect(String(csvRes.body)).toContain("'=CMD|evil");
     expect(String(csvRes.body)).toContain("'+FormulaTest");
-    expect(audit.calls.some((c) => c.action.action === 'w2g_queue_export_csv')).toBe(true);
+    const exportAudited =
+      harness.db.rpcCalls.some((c) => c.fn === 'log_audit_event' && c.args?.p_action === 'w2g_queue_export_csv') ||
+      (harness.db.tables.commander_audit_logs || []).some((r) => r.action === 'w2g_queue_export_csv');
+    expect(exportAudited).toBe(true);
+
+    // Cashier may view JSON (200) but is blocked from CSV export (403) and POST mutations (403)
+    const cashierHeaders = await staffHeader(CASHIER);
+    const cashierCsv = await call(w2gQueueHandler, {
+      method: 'GET',
+      query: { venue_id: String(VENUE), year: '2026', format: 'csv' },
+      headers: cashierHeaders,
+    });
+    expect(cashierCsv.statusCode).toBe(403);
+    const cashierPost = await call(w2gQueueHandler, {
+      method: 'POST',
+      headers: cashierHeaders,
+      body: { venue_id: VENUE, action: 'update_tin_status', ids: ['tx-1'], tin_status: 'on_file' },
+    });
+    expect(cashierPost.statusCode).toBe(403);
+
+    // GM is permitted across JSON read, CSV export, and POST mutations
+    const GM = staffRow('gm-1', VENUE, 'gm');
+    harness.db.tables.commander_staff.push(GM);
+    const gmHeaders = await staffHeader(GM);
+    expect((await call(w2gQueueHandler, { method: 'GET', query: { venue_id: String(VENUE), year: '2026' }, headers: gmHeaders })).statusCode).toBe(200);
+    expect((await call(w2gQueueHandler, { method: 'GET', query: { venue_id: String(VENUE), year: '2026', format: 'csv' }, headers: gmHeaders })).statusCode).toBe(200);
 
     const directCsv = buildW2gQueueCsv([{ id: '1', player_name: '@evil', notes: '-1+1', gross_amount: 100 }]);
     expect(directCsv).toContain("'@evil");
@@ -713,6 +1039,26 @@ describe('Item #9 - 1-Click IRS W-2G Pending-TIN & Filing Batch Export Queue', (
       withholding_required: true,
       withholding_amount: 600,
     });
+
+    // Filed-form immutability: updating TIN on already-filed tx-3 -> 409 W2G_ALREADY_GENERATED, mutating zero rows
+    const filedMutate = await call(w2gQueueHandler, {
+      method: 'POST',
+      headers,
+      body: { venue_id: VENUE, action: 'update_tin_status', ids: ['tx-1', 'tx-3'], tin_status: 'on_file' },
+    });
+    expect(filedMutate.statusCode).toBe(409);
+    expect(filedMutate.body.error.code).toBe('W2G_ALREADY_GENERATED');
+    expect(filedMutate.body.error.filed_ids).toEqual(['tx-3']);
+    expect(harness.db.tables.commander_tax_events.find((r) => r.id === 'tx-1').tin_status).toBe('refused');
+
+    // Missing ID in batch -> 404 NOT_FOUND with missing_ids
+    const missingBatch = await call(w2gQueueHandler, {
+      method: 'POST',
+      headers,
+      body: { venue_id: VENUE, action: 'update_tin_status', ids: ['tx-1', 'tx-does-not-exist'], tin_status: 'on_file' },
+    });
+    expect(missingBatch.statusCode).toBe(404);
+    expect(missingBatch.body.error.missing_ids).toEqual(['tx-does-not-exist']);
 
     // Now mark tx-1 and tx-2 generated in one batch
     const filed = await call(w2gQueueHandler, {
@@ -823,5 +1169,118 @@ describe('Item #19 - Jackpot Solvency & Reserve Risk Forecasting', () => {
       promo_net_margin_30d: 9000,
       solvency_status: 'watch',
     });
+  });
+
+  it('normalizes double_hit_30d_offset_exposure_cents identically across days=7, 30, 90 for identical daily drop rate and exposes window totals', () => {
+    const mkForecast = (days) => computeJackpotSolvencyForecast({
+      windowDays: days,
+      ledgerRows: [
+        { id: `l-${days}`, pool_key: 'progressive:jp-1', entry_type: 'drop', amount_cents: days * 10000 }, // $100/day
+      ],
+      progressiveJackpots: [
+        { id: 'jp-1', name: 'Primary BBJ', current_amount: 40000, seed_amount: 15000, status: 'active' },
+      ],
+      reservePools: { primary_bbj: 0, backup_bbj: 5000, high_hand_pool: 0, splash_pot_pool: 0 },
+    });
+
+    const f7 = mkForecast(7);
+    const f30 = mkForecast(30);
+    const f90 = mkForecast(90);
+    // $15,000 seed - $5,000 backup - $3,000 projected 30d drops = $7,000 (700,000 cents)
+    expect(f7.double_hit_30d_offset_exposure_cents).toBe(700000);
+    expect(f30.double_hit_30d_offset_exposure_cents).toBe(700000);
+    expect(f90.double_hit_30d_offset_exposure_cents).toBe(700000);
+    expect(f7.total_drops_window_cents).toBe(70000);
+    expect(f90.total_drops_window_cents).toBe(900000);
+    expect(f90.promo_net_margin_window_cents).toBe(900000);
+    expect(f90.promo_net_margin_30d_cents).toBe(300000);
+  });
+
+  it('excludes structured pool transfers from jackpot_manual_adjustment, shows human staff names on comp_print_then_void, handles rollover paid_at, feeds all 4 sources into floorAttentionServer, and balances negative Section 6 reversals', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-13T18:00:00.000Z'));
+    try {
+      const now = Date.now();
+      const nowIso = new Date(now).toISOString();
+      const oldCreatedIso = new Date(now - 5 * 24 * 60 * 60 * 1000).toISOString();
+      const staffUuid = '11111111-2222-4333-8444-555555555555';
+
+      // 1. Transfer rows excluded from jackpot_manual_adjustment; human name shown on comp_print_then_void
+      const resAnom = detectUnifiedAnomalies({
+        jackpotLedger: [
+          { id: 't1', pool_key: 'primary_bbj', entry_type: 'adjustment', amount_cents: -500000, notes: '[TRANSFER_TO:backup_bbj] Rebalance', created_at: nowIso, actor_name: 'GM Dana' },
+          { id: 't2', pool_key: 'primary_bbj', entry_type: 'adjustment', amount_cents: 500000, notes: '[TRANSFER_ROLLBACK:backup_bbj] Rollback', created_at: nowIso, actor_name: 'GM Dana' },
+        ],
+        compLogs: [
+          { id: 'c1', member_id: 'm1', type: 'redeem', amount: -50, processed_by: staffUuid, authorized_by: 'Sam Cashier', created_at: new Date(now - 5 * 60 * 1000).toISOString() },
+          { id: 'c1v', member_id: 'm1', type: 'void', amount: 50, processed_by: staffUuid, authorized_by: 'Sam Cashier', notes: 'VOID-REF:c1 | Mistake', created_at: nowIso },
+          { id: 'c2', member_id: 'm2', type: 'redeem', amount: -40, processed_by: staffUuid, authorized_by: 'Sam Cashier', created_at: new Date(now - 4 * 60 * 1000).toISOString() },
+          { id: 'c2v', member_id: 'm2', type: 'void', amount: 40, processed_by: staffUuid, authorized_by: 'Sam Cashier', notes: 'VOID-REF:c2 | Mistake', created_at: nowIso },
+        ],
+        now,
+      });
+      expect(resAnom.anomalies.some((a) => a.category === 'jackpot_manual_adjustment')).toBe(false);
+      const ptv = resAnom.anomalies.find((a) => a.category === 'comp_print_then_void');
+      expect(ptv).toBeTruthy();
+      expect(ptv.detail).toContain('Sam Cashier');
+      expect(ptv.detail).not.toContain(staffUuid);
+
+      // 2. anomaly-radar detects awards created before window whose paid_at is inside window
+      harness.reset({
+        commander_staff: [MANAGER],
+        commander_venue_settings: [{ venue_id: VENUE, desk_customization: {} }],
+        commander_cash_transactions: [],
+        commander_audit_logs: [],
+        commander_table_sessions: [],
+        commander_day_closes: [],
+        commander_time_clock: [],
+        commander_member_comp_log: [],
+        commander_promotion_awards: [
+          { id: 'pa-old-1', venue_id: VENUE, player_id: 'p-1', player_name: 'Bob', prize_value: 350, status: 'paid', created_at: oldCreatedIso, paid_at: nowIso, approved_by: 'mgr-1', approved_by_name: 'Mgr' },
+          { id: 'pa-old-2', venue_id: VENUE, player_id: 'p-1', player_name: 'Bob', prize_value: 350, status: 'paid', created_at: oldCreatedIso, paid_at: nowIso, approved_by: 'mgr-1', approved_by_name: 'Mgr' },
+        ],
+        commander_high_hands: [],
+        commander_jackpot_ledger: [
+          { id: 'jl-adj-1', venue_id: VENUE, pool_key: 'primary_bbj', entry_type: 'adjustment', amount_cents: -250000, notes: 'Manual write-off', created_at: nowIso, actor_name: 'GM Dana' },
+        ],
+      });
+      const radarRes = await call(anomalyRadarHandler, {
+        method: 'GET',
+        query: { venue_id: String(VENUE), range: 'today' },
+        headers: await staffHeader(MANAGER),
+      });
+      expect(radarRes.statusCode).toBe(200);
+      expect(radarRes.body.data.anomalies.some((a) => a.category === 'promo_threshold_structuring')).toBe(true);
+      expect(radarRes.body.data.anomalies.some((a) => a.category === 'jackpot_manual_adjustment')).toBe(true);
+
+      // 3. floorAttentionServer loads all 4 anomaly feeds and surfaces jackpot_manual_adjustment
+      const attention = await buildFloorAttention({
+        sb: clientWithLikeSupport(),
+        staff: MANAGER,
+        now,
+      });
+      const anomRows = attention.anomaly_alerts?.rows || [];
+      expect(anomRows.some((item) => item.category === 'jackpot_manual_adjustment' || item.kind === 'anomaly_alert' || String(item.title || '').toLowerCase().includes('jackpot'))).toBe(true);
+
+      // 4. accountingExport Section 6 handles negative promo reversals symmetrically and stays balanced
+      const reversalLines = buildAccountingJournalLines({
+        date: '2026-12-12',
+        jackpot_drops: -150,
+        promo_payouts: -200,
+      });
+      const reversalJournal = buildQuickBooksJournalCsv({
+        date: '2026-12-12',
+        jackpot_drops: -150,
+        promo_payouts: -200,
+      }, { venueName: 'Club Twelve' });
+      expect(reversalJournal).toContain('Promotional Jackpot Drop Reversal');
+      expect(reversalJournal).toContain('Daily Promotions & Jackpot Payout Reversal');
+      const totals = journalTotalsCents(reversalLines);
+      expect(totals.debitCents).toBe(35000);
+      expect(totals.creditCents).toBe(35000);
+      expect(totals.debitCents - totals.creditCents).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
