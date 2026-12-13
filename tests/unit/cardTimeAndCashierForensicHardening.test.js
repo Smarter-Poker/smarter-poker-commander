@@ -619,9 +619,13 @@ describe('6. Cashier cage PIN hardening, walk-away guard, replay suppression & U
     expect(cashier).toContain('if (pinRes.status >= 500)');
     expect(cashier).toContain('Purchase Already Recorded - Balance Confirmed');
     expect(cashier).toContain('crypto.getRandomValues');
+    expect(cashier).toContain('if (!/^\\d{4}$/.test(clean) || clean.length !== 4)');
+    expect(cashier).toContain("setPinError('Enter 4-Digit PIN')");
     expect(cashier).toContain('onPinSubmit={() => verifyPinAndExecute(pinDigits)}');
 
-    expect(modals).toContain('[0, 1, 2, 3, 4, 5]');
+    expect(modals).toContain('[0, 1, 2, 3]');
+    expect(modals).not.toContain('[0, 1, 2, 3, 4, 5]');
+    expect(modals).toContain('pinDigits.length === 4');
     expect(modals).toContain('Confirm PIN');
     expect(modals).toContain('onSubmit={props.onPinSubmit}');
   });
