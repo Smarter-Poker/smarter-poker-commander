@@ -1,0 +1,631 @@
+/**
+ * Broadcast Telemetry Health & Lobby TV Auto-Switch API
+ * GET  /api/commander/streaming/health?venue_id=...
+ * POST /api/commander/streaming/health { action: 'sync_lobby_tv', ... }
+ *
+ * Inspects configured stream watch URLs for a venue's feature tables.
+ * - Uses official YouTube Data API v3 or Twitch Helix API when credentials are
+ *   configured, with strict 4-second timeouts.
+ * - Falls back to public YouTube oEmbed validation or safe HTTPS reachability
+ *   checks when API keys are absent, honestly reporting
+ *   telemetry_mode: 'api' | 'oembed' | 'manual' and NEVER fabricating viewer counts.
+ * - POST action 'sync_lobby_tv' assigns a paired room TV to stream_overlay when
+ *   a feature table goes live or restores its saved standard board off air.
+ */
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { standardFor } from '../../../src/lib/commander/tvSchedule';
+
+export const STREAM_HEALTH_TIMEOUT_MS = 4000;
+const UUID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = requireServiceRoleKey('streaming/health');
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+function isPrivateOrBlockedHost(hostname) {
+  const host = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return true;
+  if (
+    host === 'localhost'
+    || host === '0.0.0.0'
+    || host === '::1'
+    || host === '::'
+    || host.endsWith('.local')
+    || host.endsWith('.internal')
+    || host.endsWith('.localhost')
+  ) {
+    return true;
+  }
+  // IPv4 literal checks (loopback, RFC1918, link-local / cloud metadata, CGNAT)
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+  }
+  // IPv6 private/link-local prefixes (fc00::/7, fe80::/10)
+  if (host.includes(':')) {
+    if (/^(fc|fd|fe[89ab]|::ffff:127\.|::ffff:10\.|::ffff:192\.168\.|::ffff:169\.254\.)/i.test(host)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Validate that a configured broadcast URL is a safe public HTTPS URL
+ * (SSRF-hardened: blocks private IPs, localhost, credentials, non-HTTPS schemes).
+ */
+export function isSafePublicStreamUrl(rawUrl) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed || trimmed.length > 500) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== '443') return false;
+    if (isPrivateOrBlockedHost(parsed.hostname)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Detect broadcast platform from a public watch URL. */
+export function detectStreamProvider(rawUrl) {
+  if (!isSafePublicStreamUrl(rawUrl)) return 'none';
+  try {
+    const host = new URL(String(rawUrl).trim()).hostname.toLowerCase();
+    if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be') {
+      return 'youtube';
+    }
+    if (host === 'twitch.tv' || host.endsWith('.twitch.tv')) {
+      return 'twitch';
+    }
+    if (host === 'facebook.com' || host.endsWith('.facebook.com') || host === 'fb.watch') {
+      return 'facebook';
+    }
+    return 'custom';
+  } catch {
+    return 'none';
+  }
+}
+
+/** Extract an 11-character YouTube video ID from watch, live, or youtu.be URLs. */
+export function parseYouTubeVideoId(rawUrl) {
+  if (detectStreamProvider(rawUrl) !== 'youtube') return null;
+  try {
+    const parsed = new URL(String(rawUrl).trim());
+    const host = parsed.hostname.toLowerCase();
+    let candidate = '';
+    if (host === 'youtu.be') {
+      candidate = parsed.pathname.split('/').filter(Boolean)[0] || '';
+    } else if (parsed.pathname === '/watch') {
+      candidate = parsed.searchParams.get('v') || '';
+    } else {
+      const m = parsed.pathname.match(/^\/(?:live|embed|shorts)\/([A-Za-z0-9_-]{11})(?:\/|$)/);
+      candidate = m ? m[1] : '';
+    }
+    return /^[A-Za-z0-9_-]{11}$/.test(candidate) ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Extract a Twitch channel login slug from https://twitch.tv/<channel>. */
+export function parseTwitchChannel(rawUrl) {
+  if (detectStreamProvider(rawUrl) !== 'twitch') return null;
+  try {
+    const parsed = new URL(String(rawUrl).trim());
+    const seg = parsed.pathname.split('/').filter(Boolean)[0] || '';
+    if (!seg || ['videos', 'directory', 'settings', 'downloads'].includes(seg.toLowerCase())) {
+      return null;
+    }
+    return /^[A-Za-z0-9_]{2,32}$/.test(seg) ? seg.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchWithTimeout(fetchFn, url, options = {}, timeoutMs = STREAM_HEALTH_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetchFn(url, {
+      ...options,
+      signal: controller.signal,
+      redirect: 'manual',
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Inspect a single feature table's broadcast URL with strict timeout and
+ * truthful telemetry_mode ('api' | 'oembed' | 'manual'). Never fakes viewers.
+ */
+export async function inspectSingleStreamHealth(
+  streamRow,
+  {
+    env = process.env,
+    fetchImpl = globalThis.fetch,
+    timeoutMs = STREAM_HEALTH_TIMEOUT_MS,
+    nowIso = new Date().toISOString(),
+  } = {}
+) {
+  const overlay = streamRow?.overlay_config && typeof streamRow.overlay_config === 'object'
+    ? streamRow.overlay_config
+    : {};
+  const watchUrl = typeof (overlay.watchUrl || overlay.watch_url) === 'string'
+    ? String(overlay.watchUrl || overlay.watch_url).trim()
+    : '';
+  const hasWatchUrl = watchUrl.length > 0;
+  const safeUrl = isSafePublicStreamUrl(watchUrl);
+  const provider = safeUrl ? detectStreamProvider(watchUrl) : 'none';
+  const commanderStatus = streamRow?.status === 'live' ? 'live' : 'offline';
+
+  const base = {
+    table_id: streamRow?.table_id || null,
+    table_number: streamRow?.table_number ?? null,
+    commander_status: commanderStatus,
+    stream_title: typeof overlay.streamTitle === 'string' ? overlay.streamTitle : '',
+    watch_url: safeUrl ? watchUrl : '',
+    provider,
+    telemetry_mode: 'manual',
+    live_status: commanderStatus === 'live' ? 'marked_live' : 'offline',
+    concurrent_viewers: null,
+    reachable: null,
+    oembed_title: null,
+    oembed_author: null,
+    checked_at: nowIso,
+    note: '',
+  };
+
+  if (!hasWatchUrl) {
+    return {
+      ...base,
+      note: 'No Public Watch URL Configured. Using Manual Status Tracking.',
+    };
+  }
+
+  if (!safeUrl) {
+    return {
+      ...base,
+      reachable: false,
+      note: 'Watch URL Must Be A Valid Public HTTPS Link.',
+    };
+  }
+
+  if (typeof fetchImpl !== 'function') {
+    return {
+      ...base,
+      note: 'HTTP Client Unavailable For Stream Health Check.',
+    };
+  }
+
+  const ytKey = typeof env?.YOUTUBE_API_KEY === 'string' ? env.YOUTUBE_API_KEY.trim() : '';
+  const twitchClientId = typeof env?.TWITCH_CLIENT_ID === 'string' ? env.TWITCH_CLIENT_ID.trim() : '';
+  const twitchToken = typeof env?.TWITCH_ACCESS_TOKEN === 'string' ? env.TWITCH_ACCESS_TOKEN.trim() : '';
+
+  // 1. Official YouTube Data API v3 when YOUTUBE_API_KEY is configured and video ID is present
+  if (provider === 'youtube' && ytKey) {
+    const videoId = parseYouTubeVideoId(watchUrl);
+    if (videoId) {
+      try {
+        const apiUrl = `https://www.googleapis.com/youtube/v3/videos?part=liveStreamingDetails,snippet&id=${encodeURIComponent(videoId)}&key=${encodeURIComponent(ytKey)}`;
+        const resp = await fetchWithTimeout(fetchImpl, apiUrl, { method: 'GET' }, timeoutMs);
+        if (resp?.ok) {
+          const payload = await resp.json().catch(() => null);
+          const item = Array.isArray(payload?.items) ? payload.items[0] : null;
+          if (item) {
+            const details = item.liveStreamingDetails || {};
+            const rawConcurrent = details.concurrentViewers;
+            const parsedViewers = rawConcurrent !== undefined && rawConcurrent !== null && /^\d+$/.test(String(rawConcurrent))
+              ? Number(rawConcurrent)
+              : null;
+            const liveContent = String(item.snippet?.liveBroadcastContent || '').toLowerCase();
+            const isLive = liveContent === 'live' || (Boolean(details.actualStartTime) && !details.actualEndTime);
+            const liveStatus = isLive ? 'live' : (liveContent === 'upcoming' ? 'upcoming' : 'offline');
+            return {
+              ...base,
+              telemetry_mode: 'api',
+              live_status: liveStatus,
+              concurrent_viewers: isLive ? parsedViewers : null,
+              reachable: true,
+              oembed_title: item.snippet?.title || null,
+              oembed_author: item.snippet?.channelTitle || null,
+              note: isLive ? 'Verified Live Via YouTube API.' : 'YouTube Broadcast Is Not Currently Live.',
+            };
+          }
+          return {
+            ...base,
+            telemetry_mode: 'api',
+            live_status: 'offline',
+            concurrent_viewers: null,
+            reachable: false,
+            note: 'YouTube Video Not Found.',
+          };
+        }
+      } catch {
+        // Fall through cleanly to oEmbed / manual without leaking API keys
+      }
+    }
+  }
+
+  // 2. Official Twitch Helix API when TWITCH_CLIENT_ID + TWITCH_ACCESS_TOKEN are configured
+  if (provider === 'twitch' && twitchClientId && twitchToken) {
+    const channel = parseTwitchChannel(watchUrl);
+    if (channel) {
+      try {
+        const apiUrl = `https://api.twitch.tv/helix/streams?user_login=${encodeURIComponent(channel)}`;
+        const resp = await fetchWithTimeout(
+          fetchImpl,
+          apiUrl,
+          {
+            method: 'GET',
+            headers: {
+              'Client-Id': twitchClientId,
+              Authorization: `Bearer ${twitchToken}`,
+            },
+          },
+          timeoutMs
+        );
+        if (resp?.ok) {
+          const payload = await resp.json().catch(() => null);
+          const stream = Array.isArray(payload?.data) ? payload.data[0] : null;
+          if (stream && String(stream.type || '').toLowerCase() === 'live') {
+            const vc = Number(stream.viewer_count);
+            return {
+              ...base,
+              telemetry_mode: 'api',
+              live_status: 'live',
+              concurrent_viewers: Number.isFinite(vc) && vc >= 0 ? Math.round(vc) : null,
+              reachable: true,
+              oembed_title: stream.title || null,
+              oembed_author: stream.user_name || channel,
+              note: 'Verified Live Via Twitch API.',
+            };
+          }
+          return {
+            ...base,
+            telemetry_mode: 'api',
+            live_status: 'offline',
+            concurrent_viewers: null,
+            reachable: true,
+            oembed_author: channel,
+            note: 'Twitch Channel Is Currently Offline.',
+          };
+        }
+      } catch {
+        // Fall through cleanly without exposing credentials
+      }
+    }
+  }
+
+  // 3. Public YouTube oEmbed validation (no API key required; never fakes viewers)
+  if (provider === 'youtube') {
+    try {
+      const oembedUrl = `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(watchUrl)}`;
+      const resp = await fetchWithTimeout(fetchImpl, oembedUrl, { method: 'GET' }, timeoutMs);
+      if (resp?.ok) {
+        const meta = await resp.json().catch(() => null);
+        return {
+          ...base,
+          telemetry_mode: 'oembed',
+          live_status: commanderStatus === 'live' ? 'marked_live' : 'offline',
+          concurrent_viewers: null,
+          reachable: true,
+          oembed_title: typeof meta?.title === 'string' ? meta.title : null,
+          oembed_author: typeof meta?.author_name === 'string' ? meta.author_name : null,
+          note: 'Watch URL Verified Via YouTube oEmbed. Add YOUTUBE_API_KEY For Live Viewer Count.',
+        };
+      }
+      return {
+        ...base,
+        telemetry_mode: 'oembed',
+        live_status: commanderStatus === 'live' ? 'marked_live' : 'offline',
+        concurrent_viewers: null,
+        reachable: false,
+        note: 'YouTube Watch URL Could Not Be Verified Via oEmbed.',
+      };
+    } catch {
+      return {
+        ...base,
+        telemetry_mode: 'oembed',
+        live_status: commanderStatus === 'live' ? 'marked_live' : 'offline',
+        concurrent_viewers: null,
+        reachable: false,
+        note: 'YouTube oEmbed Check Timed Out Or Was Unreachable.',
+      };
+    }
+  }
+
+  // 4. Safe public HTTPS HEAD reachability check for non-YouTube URLs when API keys are absent
+  try {
+    const resp = await fetchWithTimeout(fetchImpl, watchUrl, { method: 'HEAD' }, timeoutMs);
+    const ok = Boolean(resp && resp.status >= 200 && resp.status < 400);
+    return {
+      ...base,
+      telemetry_mode: 'manual',
+      reachable: ok,
+      concurrent_viewers: null,
+      note: ok
+        ? 'Watch URL Reachable. Add Platform API Keys For Live Viewer Telemetry.'
+        : 'Watch URL Returned An Error Or Redirected.',
+    };
+  } catch {
+    return {
+      ...base,
+      telemetry_mode: 'manual',
+      reachable: false,
+      concurrent_viewers: null,
+      note: 'Watch URL Reachability Check Timed Out.',
+    };
+  }
+}
+
+/** Choose overall venue telemetry mode across inspected tables. */
+export function resolveOverallTelemetryMode(items) {
+  const list = Array.isArray(items) ? items : [];
+  if (list.some((item) => item.telemetry_mode === 'api')) return 'api';
+  if (list.some((item) => item.telemetry_mode === 'oembed')) return 'oembed';
+  return 'manual';
+}
+
+// Auth: STAFF - requires valid staff session + SUPERVISOR_ROLES + venue isolation
+export default async function handler(req, res) {
+  try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (req.method === 'POST') {
+      if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
+    } else {
+      res.setHeader('Allow', ['GET', 'POST']);
+      return res.status(405).json({
+        success: false,
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' },
+      });
+    }
+
+    const _staff = await guardStaff(req, res);
+    if (!_staff) return;
+    if (denyUnlessRole(res, _staff, SUPERVISOR_ROLES, 'Streaming Health')) return;
+
+    const rawVenueId = req.method === 'GET'
+      ? (req.query?.venue_id ?? _staff.venue_id)
+      : (req.body?.venue_id ?? req.query?.venue_id ?? _staff.venue_id);
+    if (rawVenueId === undefined || rawVenueId === null || rawVenueId === '') {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'MISSING_FIELDS', message: 'Venue ID Required' },
+      });
+    }
+    if (denyCrossVenue(res, _staff, { venue_id: rawVenueId }, 'Streaming Health')) return;
+    const venueId = _staff.venue_id;
+
+    const supabase = getSupabase();
+
+    if (req.method === 'GET') {
+      const [tablesRes, streamsRes] = await Promise.all([
+        supabase
+          .from('commander_tables')
+          .select('id, table_number, status')
+          .eq('venue_id', venueId)
+          .order('table_number')
+          .limit(100),
+        supabase
+          .from('commander_streams')
+          .select('id, table_id, status, platforms, delay_minutes, overlay_config, started_at, ended_at')
+          .eq('venue_id', venueId)
+          .limit(100),
+      ]);
+
+      if (tablesRes.error) {
+        console.warn('[streaming/health] tables query error:', tablesRes.error.message || tablesRes.error);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'SERVER_ERROR', message: 'Failed To Load Streaming Health' },
+        });
+      }
+      if (streamsRes.error) {
+        console.warn('[streaming/health] streams query error:', streamsRes.error.message || streamsRes.error);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'SERVER_ERROR', message: 'Failed To Load Streaming Health' },
+        });
+      }
+
+      const tableById = new Map((tablesRes.data || []).map((t) => [String(t.id), t]));
+      const streamRows = (streamsRes.data || []).map((s) => {
+        const tbl = tableById.get(String(s.table_id));
+        return {
+          ...s,
+          table_number: tbl?.table_number ?? null,
+        };
+      });
+
+      const checkedAt = new Date().toISOString();
+      const targets = streamRows.slice(0, 12);
+      const checks = await Promise.all(
+        targets.map((row) => inspectSingleStreamHealth(row, { nowIso: checkedAt }))
+      );
+
+      const telemetryMode = resolveOverallTelemetryMode(checks);
+      const apiConfigured = {
+        youtube: Boolean(process.env.YOUTUBE_API_KEY && String(process.env.YOUTUBE_API_KEY).trim()),
+        twitch: Boolean(
+          process.env.TWITCH_CLIENT_ID
+          && String(process.env.TWITCH_CLIENT_ID).trim()
+          && process.env.TWITCH_ACCESS_TOKEN
+          && String(process.env.TWITCH_ACCESS_TOKEN).trim()
+        ),
+      };
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          telemetry_mode: telemetryMode,
+          api_configured: apiConfigured,
+          checked_at: checkedAt,
+          streams: checks,
+        },
+      });
+    }
+
+    // POST /api/commander/streaming/health - Lobby TV Auto-Switch Sync
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    if (body.action !== 'sync_lobby_tv') {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Unsupported Streaming Health Action' },
+      });
+    }
+
+    const deviceId = typeof body.device_id === 'string' ? body.device_id.trim().slice(0, 128) : '';
+    if (!deviceId) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'MISSING_FIELDS', message: 'Lobby TV Device ID Required' },
+      });
+    }
+
+    const modeRaw = String(body.mode || (body.go_live === true ? 'live' : body.go_live === false ? 'off_air' : '')).trim().toLowerCase();
+    if (!['live', 'off_air'].includes(modeRaw)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Sync Mode Must Be Live Or Off Air' },
+      });
+    }
+
+    const { data: display, error: dispErr } = await supabase
+      .from('commander_table_displays')
+      .select('id, device_id, device_name, venue_id, display_mode, rotation_screens, rotation_interval, clock_tournament_id, config')
+      .eq('device_id', deviceId)
+      .eq('venue_id', venueId)
+      .maybeSingle();
+
+    if (dispErr) {
+      console.warn('[streaming/health] display read error:', dispErr.message || dispErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SERVER_ERROR', message: 'Failed To Load Lobby TV' },
+      });
+    }
+    if (!display) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Lobby TV Display Not Found' },
+      });
+    }
+    if (denyCrossVenue(res, _staff, display, 'Lobby TV')) return;
+
+    const currentCfg = display.config && typeof display.config === 'object' && !Array.isArray(display.config)
+      ? { ...display.config }
+      : {};
+
+    let updates;
+    let syncedAction;
+
+    if (modeRaw === 'live') {
+      const nextCfg = { ...currentCfg };
+      if (display.display_mode !== 'stream_overlay' && !nextCfg.pre_stream_restore) {
+        nextCfg.pre_stream_restore = {
+          display_mode: display.display_mode || 'rotation',
+          rotation_screens: Array.isArray(display.rotation_screens) ? display.rotation_screens : [],
+          rotation_interval: Number(display.rotation_interval) || 30,
+          clock_tournament_id: display.clock_tournament_id || null,
+        };
+      }
+      const cleanTournamentId = typeof body.tournament_id === 'string' && UUID_RE.test(body.tournament_id.trim())
+        ? body.tournament_id.trim()
+        : null;
+      const tableNum = body.table_number != null && Number.isFinite(Number(body.table_number))
+        ? Math.round(Number(body.table_number))
+        : null;
+      nextCfg.stream_overlay = {
+        ...(cleanTournamentId ? { tournament_id: cleanTournamentId } : {}),
+        ...(tableNum !== null ? { table_number: tableNum } : {}),
+        bg: body.bg === 'chroma' ? 'chroma' : 'transparent',
+        position: body.position === 'top' ? 'top' : 'bottom',
+      };
+      if (JSON.stringify(nextCfg).length > 4000) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Display Configuration Exceeds Size Limit' },
+        });
+      }
+      updates = {
+        display_mode: 'stream_overlay',
+        ...(cleanTournamentId ? { clock_tournament_id: cleanTournamentId } : {}),
+        config: nextCfg,
+      };
+      syncedAction = 'assigned_overlay';
+    } else {
+      const nextCfg = { ...currentCfg };
+      const savedRestore = nextCfg.pre_stream_restore && typeof nextCfg.pre_stream_restore === 'object'
+        ? nextCfg.pre_stream_restore
+        : null;
+      delete nextCfg.pre_stream_restore;
+      const fallback = standardFor(display);
+      updates = {
+        display_mode: savedRestore?.display_mode || fallback.display_mode || 'rotation',
+        rotation_screens: Array.isArray(savedRestore?.rotation_screens)
+          ? savedRestore.rotation_screens
+          : fallback.rotation_screens,
+        rotation_interval: Number(savedRestore?.rotation_interval) || fallback.rotation_interval || 30,
+        clock_tournament_id: savedRestore?.clock_tournament_id ?? display.clock_tournament_id ?? null,
+        config: nextCfg,
+      };
+      syncedAction = 'restored_board';
+    }
+
+    const { data: updated, error: updateErr } = await supabase
+      .from('commander_table_displays')
+      .update(updates)
+      .eq('device_id', deviceId)
+      .eq('venue_id', venueId)
+      .select()
+      .maybeSingle();
+
+    if (updateErr || !updated) {
+      console.warn('[streaming/health] display update error:', updateErr?.message || updateErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SERVER_ERROR', message: 'Failed To Sync Lobby TV' },
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        display: updated,
+        synced_action: syncedAction,
+      },
+    });
+  } catch (err) {
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('[API Error /streaming/health]', err);
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
+  }
+}
