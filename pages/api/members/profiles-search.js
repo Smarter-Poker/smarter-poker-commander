@@ -2,9 +2,13 @@
  * Staff-only Smarter.Poker Player Account Search (for linking a club member)
  * GET /api/commander/members/profiles-search?q=<query>&limit=10
  *
- * Returns public profile identity fields (id, username, display_name, full_name,
- * avatar_url) plus whether the profile is already linked to another member in
- * this room. Never returns profile email or phone. Parameterized queries only.
+ * Returns clean identity fields (id, display_full_name, full_name, display_name,
+ * username, avatar_url, birth_month_year) plus whether the profile is already
+ * linked to another member in this room.
+ *
+ * Privacy rules:
+ *  - NEVER returns profile email, phone, or exact birth day-of-month.
+ *  - `birth_month_year` exposes ONLY Month + Year (e.g. "Feb 1983") or Year ("1983").
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
@@ -13,9 +17,10 @@ import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/r
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import { formatBirthMonthYear, resolveProfileFullName } from '../../../src/lib/commander/clubAccountLink';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PROFILE_SELECT = 'id, username, display_name, full_name, avatar_url';
+const PROFILE_SELECT = 'id, username, display_name, full_name, first_name, last_name, avatar_url, birthday, birth_year';
 
 let _supabase = null;
 function getSupabase() {
@@ -32,7 +37,7 @@ function escapeIlike(val) {
 }
 
 function profileRank(profile, queryLower) {
-  const fields = [profile.username, profile.display_name, profile.full_name]
+  const fields = [profile.full_name, profile.display_name, profile.username]
     .filter(Boolean)
     .map((v) => String(v).toLowerCase());
   if (fields.some((f) => f === queryLower)) return 0;
@@ -123,19 +128,21 @@ export default async function handler(req, res) {
         const ra = profileRank(a, qLower);
         const rb = profileRank(b, qLower);
         if (ra !== rb) return ra - rb;
-        const na = (a.display_name || a.full_name || a.username || '').toLowerCase();
-        const nb = (b.display_name || b.full_name || b.username || '').toLowerCase();
+        const na = resolveProfileFullName(a).toLowerCase();
+        const nb = resolveProfileFullName(b).toLowerCase();
         return na.localeCompare(nb);
       })
       .slice(0, limitNum);
 
     const linkedByUserId = new Map();
+    const memberDobByUserId = new Map();
     if (sorted.length > 0) {
+      const userIds = sorted.map((p) => p.id);
       const { data: existingLinks, error: linkErr } = await sb
         .from('commander_members')
-        .select('id, user_id, first_name, last_name, member_number')
+        .select('id, user_id, first_name, last_name, member_number, date_of_birth')
         .eq('venue_id', venueId)
-        .in('user_id', sorted.map((p) => p.id));
+        .in('user_id', userIds);
 
       if (linkErr) {
         console.warn('[members/profiles-search] existing link lookup failed:', linkErr.message || linkErr);
@@ -149,18 +156,50 @@ export default async function handler(req, res) {
             name: `${row.first_name || ''} ${row.last_name || ''}`.trim() || 'Member',
             member_number: row.member_number || null,
           });
+          if (row.date_of_birth) {
+            memberDobByUserId.set(String(row.user_id), row.date_of_birth);
+          }
+        }
+      }
+
+      // If any matched profiles lack profiles.birthday, check whether a linked
+      // commander_members record in another room holds date_of_birth so staff
+      // see accurate Month & Year (never day of month).
+      const missingDobIds = sorted
+        .filter((p) => !p.birthday && !memberDobByUserId.has(String(p.id)))
+        .map((p) => p.id);
+      if (missingDobIds.length > 0) {
+        const { data: crossDobs, error: crossErr } = await sb
+          .from('commander_members')
+          .select('user_id, date_of_birth')
+          .in('user_id', missingDobIds)
+          .not('date_of_birth', 'is', null)
+          .limit(missingDobIds.length * 2);
+        if (crossErr) {
+          console.warn('[members/profiles-search] fallback dob lookup warning:', crossErr.message || crossErr);
+        } else {
+          for (const row of crossDobs || []) {
+            if (row?.user_id && row?.date_of_birth && !memberDobByUserId.has(String(row.user_id))) {
+              memberDobByUserId.set(String(row.user_id), row.date_of_birth);
+            }
+          }
         }
       }
     }
 
-    const profiles = sorted.map((p) => ({
-      id: p.id,
-      username: p.username || null,
-      display_name: p.display_name || null,
-      full_name: p.full_name || null,
-      avatar_url: p.avatar_url || null,
-      linked_member: linkedByUserId.get(String(p.id)) || null,
-    }));
+    const profiles = sorted.map((p) => {
+      const dobSource = p.birthday || memberDobByUserId.get(String(p.id)) || null;
+      return {
+        id: p.id,
+        username: p.username || null,
+        display_name: p.display_name || null,
+        full_name: p.full_name || null,
+        display_full_name: resolveProfileFullName(p),
+        avatar_url: p.avatar_url || null,
+        birth_month_year: formatBirthMonthYear(dobSource, p.birth_year),
+        linked_member: linkedByUserId.get(String(p.id)) || null,
+      };
+    });
 
     return res.status(200).json({ success: true, data: { profiles } });
   } catch (err) {

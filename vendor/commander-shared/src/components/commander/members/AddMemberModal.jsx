@@ -34,6 +34,7 @@ import {
 } from '../../../lib/idscan/m280Flatbed.mjs';
 import {
     encodeEphemeralIdCanvas,
+    encodeIdPortraitPhoto,
     isValidIdImagePayload,
 } from '../../../lib/idscan/ephemeralIdImage.mjs';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
@@ -104,13 +105,73 @@ const FIELD_DEFAULTS = {
     id_type: 'drivers_license',
 };
 
-const TIERS = [
-    { value: 'standard', label: 'No Plan', desc: 'Sell A Plan At The Cashier', color: '#BDD0E2' },
-    { value: 'daily', label: 'Daily', desc: 'Single-Day Access Pass', color: '#F2F7FF' },
-    { value: 'weekly', label: 'Weekly', desc: '7-Day Membership', color: '#F2F7FF' },
-    { value: 'monthly', label: 'Monthly', desc: '30-Day Membership', color: '#F2F7FF' },
-    { value: 'yearly', label: 'Yearly', desc: 'Full Year Membership', color: '#F2F7FF' },
-];
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function isValidEmail(value) {
+    return EMAIL_RE.test(String(value || '').trim());
+}
+
+function phoneDigits(value) {
+    return String(value || '').replace(/\D/g, '');
+}
+
+function isValidPhone(value) {
+    return phoneDigits(value).length >= 10;
+}
+
+function formatPlanAmount(amount) {
+    const n = Number(amount);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    return Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`;
+}
+
+function getPlanPriceInfo(plan) {
+    if (!plan || typeof plan !== 'object') return null;
+    const tier = String(plan.tier || '').trim().toLowerCase();
+    const intervals = [
+        { key: 'price_daily', tier: 'daily', suffix: '/ Day' },
+        { key: 'price_weekly', tier: 'weekly', suffix: '/ Week' },
+        { key: 'price_monthly', tier: 'monthly', suffix: '/ Month' },
+        { key: 'price_yearly', tier: 'yearly', suffix: '/ Year' },
+    ];
+    const matching = intervals.find((item) => item.tier === tier);
+    if (matching && Number(plan[matching.key]) > 0) {
+        const formatted = formatPlanAmount(plan[matching.key]);
+        if (formatted) return { amount: Number(plan[matching.key]), label: `${formatted} ${matching.suffix}` };
+    }
+    for (const item of intervals) {
+        if (Number(plan[item.key]) > 0) {
+            const formatted = formatPlanAmount(plan[item.key]);
+            if (formatted) return { amount: Number(plan[item.key]), label: `${formatted} ${item.suffix}` };
+        }
+    }
+    return null;
+}
+
+function normalizeActivePricedPlans(rawPlans) {
+    if (!Array.isArray(rawPlans)) return [];
+    return rawPlans
+        .filter((plan) => {
+            if (!plan || typeof plan !== 'object') return false;
+            if (plan.is_active === false) return false;
+            const tier = String(plan.tier || '').trim().toLowerCase();
+            if (!tier || tier === 'standard') return false;
+            return getPlanPriceInfo(plan) !== null;
+        })
+        .sort((a, b) => (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0))
+        .map((plan) => {
+            const tier = String(plan.tier || '').trim().toLowerCase();
+            const price = getPlanPriceInfo(plan);
+            return {
+                id: plan.id || tier,
+                tier,
+                name: String(plan.name || tier).trim(),
+                description: String(plan.description || '').trim(),
+                priceAmount: price.amount,
+                priceLabel: price.label,
+            };
+        });
+}
 
 const EMPTY_FORM = {
     first_name: '',
@@ -126,7 +187,7 @@ const EMPTY_FORM = {
     address_city: '',
     address_state: '',
     address_zip: '',
-    membership_tier: 'standard',
+    membership_tier: '',
     notes: '',
     photo_url: '',
 };
@@ -166,8 +227,13 @@ export default function AddMemberModal({
     const [flatbedDecoding, setFlatbedDecoding] = useState(false);
     const flatbedDecodingRef = useRef(false);
     const [flatbedError, setFlatbedError] = useState('');
+    const [flatbedSidesScanned, setFlatbedSidesScanned] = useState({ front: false, back: false });
     const [pingingSlot, setPingingSlot] = useState(false);
     const [idImagesAttached, setIdImagesAttached] = useState({ front: false, back: false });
+    const [activePlans, setActivePlans] = useState([]);
+    const [plansLoading, setPlansLoading] = useState(false);
+    const [plansError, setPlansError] = useState('');
+    const [plansReloadKey, setPlansReloadKey] = useState(0);
     const videoRef = useRef(null);
     const streamRef = useRef(null);
     const wedgeRef = useRef(null);
@@ -192,6 +258,7 @@ export default function AddMemberModal({
     const clearPendingIdImages = useCallback(() => {
         pendingIdImagesRef.current = null;
         setIdImagesAttached({ front: false, back: false });
+        setFlatbedSidesScanned({ front: false, back: false });
     }, []);
 
     useEffect(() => {
@@ -260,15 +327,19 @@ export default function AddMemberModal({
         return true;
     }, []);
 
-    const applyIdFields = useCallback((fields, meta, source, idImages = null) => {
+    const applyIdFields = useCallback((fields, meta, source, idImages = null, portraitPhotoUrl = null) => {
         const attachedNow = attachPendingIdImages(idImages);
+        const validPortrait = typeof portraitPhotoUrl === 'string' && portraitPhotoUrl.trim() ? portraitPhotoUrl.trim() : '';
         const incomingEntries = fields && typeof fields === 'object'
             ? Object.entries(fields).filter(([key, val]) => (key in EMPTY_FORM) && val !== '' && val !== null && val !== undefined)
             : [];
         if (!incomingEntries.length) {
+            if (validPortrait) {
+                setForm((prev) => (String(prev.photo_url || '').trim() ? prev : { ...prev, photo_url: validPortrait }));
+            }
             setIdSource(source || null);
             setIdNotice({
-                tone: attachedNow ? 'ok' : 'warn',
+                tone: (attachedNow || validPortrait) ? 'ok' : 'warn',
                 text: attachedNow
                     ? 'ID Images Attached For Club Database Only. Enter Member Details Below.'
                     : 'No Details Could Be Read. Enter Them By Hand Below.',
@@ -283,6 +354,9 @@ export default function AddMemberModal({
                 const current = String(next[key] || '').trim();
                 const untouched = !current || current === FIELD_DEFAULTS[key];
                 if (untouched) next[key] = value;
+            }
+            if (validPortrait && !String(next.photo_url || '').trim()) {
+                next.photo_url = validPortrait;
             }
             return next;
         });
@@ -388,9 +462,52 @@ export default function AddMemberModal({
                 initialIdData.meta || {},
                 initialIdData.source || 'scanner',
                 initialIdData.idImages || null,
+                initialIdData.portraitPhotoUrl || null,
             );
         }
     }, [isOpen, initialIdData, initialOpenScanner, applyIdFields, clearPendingIdImages]);
+
+    // Fetch active priced membership plans for this venue whenever the modal opens.
+    useEffect(() => {
+        if (!isOpen || !venueId) return undefined;
+        const controller = new AbortController();
+        let active = true;
+        setPlansLoading(true);
+        setPlansError('');
+
+        commanderFetch(`/api/commander/membership-plans?venue_id=${encodeURIComponent(venueId)}`, {
+            signal: controller.signal,
+        })
+            .then(async (res) => {
+                const json = await res.json().catch(() => null);
+                if (!active) return;
+                if (!res.ok || !json?.success) {
+                    setActivePlans([]);
+                    setPlansError(extractError(json, `Failed To Load Membership Plans (${res.status})`));
+                    return;
+                }
+                const priced = normalizeActivePricedPlans(apiData(json).plans);
+                setActivePlans(priced);
+                setForm((prev) => (
+                    prev.membership_tier && !priced.some((p) => p.tier === prev.membership_tier)
+                        ? { ...prev, membership_tier: '' }
+                        : prev
+                ));
+            })
+            .catch((err) => {
+                if (!active || err?.name === 'AbortError') return;
+                setActivePlans([]);
+                setPlansError(err?.message || 'Failed To Load Membership Plans.');
+            })
+            .finally(() => {
+                if (active) setPlansLoading(false);
+            });
+
+        return () => {
+            active = false;
+            controller.abort();
+        };
+    }, [isOpen, venueId, plansReloadKey]);
 
     // Web Serial lifecycle: subscribe to the tab-wide shared scanner session at
     // high priority (10) while the modal is open, so opening/closing Add Member
@@ -470,6 +587,8 @@ export default function AddMemberModal({
                 return;
             }
             let flatbedImages = null;
+            let flatbedPortraitUrl = null;
+            const sideKey = (decoded.via === 'face' || decoded.mode === 'face') ? 'front' : 'back';
             if (rgbaSnapshot && frame.width > 0 && frame.height > 0) {
                 const rendered = renderM280FrameToCanvases(
                     rgbaSnapshot,
@@ -479,17 +598,23 @@ export default function AddMemberModal({
                 );
                 if (rendered) {
                     try {
-                        const encoded = encodeEphemeralIdCanvas(rendered.croppedCanvas);
+                        const cardCanvas = (sideKey === 'front' && decoded.orientation === 'rotated180')
+                            ? rendered.rotated180Canvas
+                            : rendered.croppedCanvas;
+                        const encoded = encodeEphemeralIdCanvas(cardCanvas);
                         if (encoded) {
-                            const sideKey = (decoded.via === 'face' || decoded.mode === 'face') ? 'front' : 'back';
                             flatbedImages = { [sideKey]: encoded };
+                        }
+                        if (sideKey === 'front') {
+                            flatbedPortraitUrl = encodeIdPortraitPhoto(cardCanvas);
                         }
                     } finally {
                         rendered.dispose();
                     }
                 }
             }
-            applyIdFields(decoded.fields, decoded.meta || {}, 'scanner', flatbedImages);
+            setFlatbedSidesScanned((prev) => ({ ...prev, [sideKey]: true }));
+            applyIdFields(decoded.fields, decoded.meta || {}, 'scanner', flatbedImages, flatbedPortraitUrl);
         } finally {
             flatbedDecodingRef.current = false;
             setFlatbedDecoding(false);
@@ -586,10 +711,31 @@ export default function AddMemberModal({
         }
     }, []);
 
+    const selectedPlan = activePlans.find((p) => p.tier === form.membership_tier) || null;
+    const step2Ready = isValidEmail(form.email) && isValidPhone(form.phone);
+    const step3Ready = Boolean(selectedPlan && form.membership_tier && form.membership_tier !== 'standard');
+    const nextDisabled = (step === 2 && !step2Ready) || (step === 3 && !step3Ready);
+
     const validateStep = (s) => {
         if (s === 1) {
             if (!form.first_name.trim() || !form.last_name.trim()) {
                 setError('First And Last Name Are Required');
+                return false;
+            }
+        }
+        if (s === 2) {
+            if (!isValidEmail(form.email)) {
+                setError('A Valid Email Address Is Required');
+                return false;
+            }
+            if (!isValidPhone(form.phone)) {
+                setError('A Complete Phone Number (10+ Digits) Is Required');
+                return false;
+            }
+        }
+        if (s === 3) {
+            if (!step3Ready) {
+                setError('Please Select An Active Membership Plan To Continue');
                 return false;
             }
         }
@@ -727,6 +873,7 @@ export default function AddMemberModal({
         setIdNotice(null);
         setIdSource(null);
         setSerialError('');
+        setPlansError('');
         if (wedgeRef.current) wedgeRef.current.value = '';
         setStep(1);
         setForm(EMPTY_FORM);
@@ -841,8 +988,42 @@ export default function AddMemberModal({
                                                 ? 'Scanning...'
                                                 : flatbedDecoding
                                                     ? 'Reading ID...'
-                                                    : 'Scan ID On Flatbed'}
+                                                    : flatbedSidesScanned.front && !flatbedSidesScanned.back
+                                                        ? 'Scan Back Of ID'
+                                                        : !flatbedSidesScanned.front && flatbedSidesScanned.back
+                                                            ? 'Scan Front Of ID'
+                                                            : 'Scan ID On Flatbed'}
                                         </button>
+                                    </div>
+                                )}
+
+                                {(flatbedSidesScanned.front !== flatbedSidesScanned.back) && (
+                                    <div className="p-3 rounded-lg bg-[#0C55C0]/15 border border-[#1054AE]/50 flex flex-wrap items-center justify-between gap-2.5">
+                                        <div className="space-y-0.5 min-w-0 flex-1">
+                                            <p className="text-xs font-semibold text-[#F2F7FF]">
+                                                {flatbedSidesScanned.front
+                                                    ? 'Front Scanned - Flip ID Over For Back Barcode'
+                                                    : 'Back Scanned - Flip ID Over For Member Photo'}
+                                            </p>
+                                            <p className="text-xs text-[#BDD0E2]">
+                                                {flatbedSidesScanned.front
+                                                    ? 'Place The Back Of The ID Face-Down On The Glass And Click Scan Back Of ID (Or Press The Scanner Button) To Capture The Barcode & DL Number.'
+                                                    : 'Place The Front Of The ID Face-Down On The Glass And Click Scan Front Of ID (Or Press The Scanner Button) To Capture The Member Photo & Front Image.'}
+                                            </p>
+                                        </div>
+                                        {(flatbedState.status === 'connected' || flatbedState.status === 'scanning') && (
+                                            <button
+                                                type="button"
+                                                disabled={flatbedState.status === 'scanning' || flatbedDecoding}
+                                                onClick={handleScanFlatbed}
+                                                className="px-3 py-1.5 bg-[#0C55C0] hover:bg-[#0A4AA8] text-[#F2F7FF] rounded-lg text-xs font-semibold flex items-center gap-1.5 flex-shrink-0 disabled:opacity-60"
+                                            >
+                                                {(flatbedState.status === 'scanning' || flatbedDecoding)
+                                                    ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                    : <ScanLine className="w-3.5 h-3.5" />}
+                                                {flatbedSidesScanned.front ? 'Scan Back Of ID' : 'Scan Front Of ID'}
+                                            </button>
+                                        )}
                                     </div>
                                 )}
 
@@ -904,7 +1085,11 @@ export default function AddMemberModal({
                                                                 ? 'Scanning Flatbed...'
                                                                 : flatbedDecoding
                                                                     ? 'Reading ID...'
-                                                                    : 'Scan ID On Flatbed'}
+                                                                    : flatbedSidesScanned.front && !flatbedSidesScanned.back
+                                                                        ? 'Scan Back Of ID'
+                                                                        : !flatbedSidesScanned.front && flatbedSidesScanned.back
+                                                                            ? 'Scan Front Of ID'
+                                                                            : 'Scan ID On Flatbed'}
                                                         </button>
                                                         <p className="text-xs text-[#9FB3C8]">
                                                             Place Front Or Back Of ID Face-Down On The Glass, Then Click Scan Or Press The Scanner Button.
@@ -1195,20 +1380,26 @@ export default function AddMemberModal({
 
                             <div>
                                 <label className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
-                                    <Mail className="w-3 h-3" /> Email
+                                    <Mail className="w-3 h-3" /> Email *
                                 </label>
-                                <input type="email" value={form.email} onChange={e => updateForm('email', e.target.value)}
+                                <input type="email" required value={form.email} onChange={e => updateForm('email', e.target.value)}
                                     className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
                                     placeholder="john@example.com" />
+                                {form.email.trim() && !isValidEmail(form.email) && (
+                                    <p className="text-xs text-[#EF4444] mt-1">Enter A Valid Email Address</p>
+                                )}
                             </div>
 
                             <div>
                                 <label className="block text-xs text-[#BDD0E2] mb-1 flex items-center gap-1">
-                                    <Phone className="w-3 h-3" /> Phone
+                                    <Phone className="w-3 h-3" /> Phone *
                                 </label>
-                                <input type="tel" value={form.phone} onChange={e => updateForm('phone', e.target.value)}
+                                <input type="tel" required value={form.phone} onChange={e => updateForm('phone', e.target.value)}
                                     className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1054AE] focus:outline-none"
                                     placeholder="(555) 123-4567" />
+                                {form.phone.trim() && !isValidPhone(form.phone) && (
+                                    <p className="text-xs text-[#EF4444] mt-1">Enter A Complete Phone Number (At Least 10 Digits)</p>
+                                )}
                             </div>
 
                             <p className="text-sm text-[#BDD0E2] font-medium mt-4 flex items-center gap-1">
@@ -1260,32 +1451,64 @@ export default function AddMemberModal({
                     {step === 3 && (
                         <>
                             <p className="text-sm text-[#BDD0E2] font-medium flex items-center gap-1">
-                                <Shield className="w-3 h-3" /> Select Membership Tier
+                                <Shield className="w-3 h-3" /> Select Membership Plan *
                             </p>
 
-                            <div className="space-y-3">
-                                {TIERS.map(tier => (
-                                    <button key={tier.value} onClick={() => updateForm('membership_tier', tier.value)}
-                                        className={`w-full p-4 rounded-xl border-2 text-left transition-all ${form.membership_tier === tier.value
-                                            ? 'border-[#1054AE] bg-[#0C55C0]/5'
-                                            : 'border-[#445E77] bg-[#040D18] hover:border-[#5A7590]'
-                                            }`}>
-                                        <div className="flex items-center justify-between">
-                                            <div className="flex items-center gap-3">
-                                                <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${form.membership_tier === tier.value ? 'border-[#1054AE] bg-[#0C55C0]' : 'border-[#9FB3C8]'
-                                                    }`}>
-                                                    {form.membership_tier === tier.value && <Check className="w-3 h-3 text-white" />}
-                                                </div>
-                                                <div>
-                                                    <div className="font-semibold text-[#F2F7FF]">{tier.label}</div>
-                                                    <div className="text-xs text-[#BDD0E2]">{tier.desc}</div>
-                                                </div>
-                                            </div>
-                                            <div className="w-3 h-3 rounded-full" style={{ backgroundColor: tier.color }} />
-                                        </div>
+                            {plansLoading ? (
+                                <div className="p-6 rounded-xl bg-[#040D18] border border-[#445E77] flex items-center justify-center gap-2 text-sm text-[#BDD0E2]">
+                                    <Loader2 className="w-4 h-4 animate-spin" /> Loading Membership Plans...
+                                </div>
+                            ) : plansError ? (
+                                <div role="alert" className="p-4 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/30 space-y-2.5">
+                                    <p className="text-sm text-[#EF4444]">{plansError}</p>
+                                    <button
+                                        type="button"
+                                        onClick={() => setPlansReloadKey((k) => k + 1)}
+                                        className="px-3 py-1.5 bg-[#132A42] border border-[#445E77] rounded-lg text-xs font-medium text-[#F2F7FF]"
+                                    >
+                                        Retry Loading Plans
                                     </button>
-                                ))}
-                            </div>
+                                </div>
+                            ) : activePlans.length === 0 ? (
+                                <div className="p-4 rounded-xl bg-[#040D18] border border-[#445E77] space-y-1">
+                                    <p className="text-sm font-medium text-[#F2F7FF]">No Active Paid Membership Plans Available</p>
+                                    <p className="text-xs text-[#BDD0E2]">
+                                        Configure At Least One Active Priced Plan In Membership Plans Settings Before Registering A Member.
+                                    </p>
+                                </div>
+                            ) : (
+                                <div className="space-y-3">
+                                    {activePlans.map((plan) => (
+                                        <button
+                                            key={plan.id}
+                                            type="button"
+                                            onClick={() => updateForm('membership_tier', plan.tier)}
+                                            className={`w-full p-4 rounded-xl border-2 text-left transition-all ${form.membership_tier === plan.tier
+                                                ? 'border-[#1054AE] bg-[#0C55C0]/10'
+                                                : 'border-[#445E77] bg-[#040D18] hover:border-[#5A7590]'
+                                                }`}
+                                        >
+                                            <div className="flex items-center justify-between gap-3">
+                                                <div className="flex items-center gap-3 min-w-0">
+                                                    <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${form.membership_tier === plan.tier ? 'border-[#1054AE] bg-[#0C55C0]' : 'border-[#9FB3C8]'
+                                                        }`}>
+                                                        {form.membership_tier === plan.tier && <Check className="w-3 h-3 text-white" />}
+                                                    </div>
+                                                    <div className="min-w-0">
+                                                        <div className="font-semibold text-[#F2F7FF]">{plan.name}</div>
+                                                        {plan.description && (
+                                                            <div className="text-xs text-[#BDD0E2]">{plan.description}</div>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                                <span className="text-sm font-bold text-[#F2F7FF] flex-shrink-0">
+                                                    {plan.priceLabel}
+                                                </span>
+                                            </div>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
                         </>
                     )}
 
@@ -1305,12 +1528,8 @@ export default function AddMemberModal({
                                 {/* Name */}
                                 <div className="text-center">
                                     <h3 className="text-xl font-bold text-[#F2F7FF]">{form.first_name} {form.last_name}</h3>
-                                    <span className="inline-block mt-1 px-3 py-1 rounded-full text-xs font-medium"
-                                        style={{
-                                            backgroundColor: TIERS.find(t => t.value === form.membership_tier)?.color + '20',
-                                            color: TIERS.find(t => t.value === form.membership_tier)?.color
-                                        }}>
-                                        {TIERS.find(t => t.value === form.membership_tier)?.label} Member
+                                    <span className="inline-block mt-1 px-3 py-1 rounded-full text-xs font-medium bg-[#0C55C0]/20 text-[#F2F7FF]">
+                                        {selectedPlan ? `${selectedPlan.name} (${selectedPlan.priceLabel})` : form.membership_tier}
                                     </span>
                                 </div>
 
@@ -1366,7 +1585,11 @@ export default function AddMemberModal({
                     )}
 
                     {step < 4 ? (
-                        <button onClick={nextStep} className="flex items-center gap-1 px-6 py-2.5 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-sm font-medium">
+                        <button
+                            onClick={nextStep}
+                            disabled={nextDisabled}
+                            className="flex items-center gap-1 px-6 py-2.5 bg-[#0C55C0] hover:bg-[#0A4AA8] disabled:bg-[#132A42] disabled:text-[#9FB3C8] disabled:cursor-not-allowed text-white rounded-lg text-sm font-medium"
+                        >
                             Next <ChevronRight className="w-4 h-4" />
                         </button>
                     ) : (
@@ -1385,7 +1608,7 @@ export default function AddMemberModal({
             <IdCaptureModal
                 isOpen={showIdCapture}
                 onClose={() => setShowIdCapture(false)}
-                onComplete={({ fields, meta, source, idImages }) => applyIdFields(fields, meta, source, idImages)}
+                onComplete={({ fields, meta, source, idImages, portraitPhotoUrl }) => applyIdFields(fields, meta, source, idImages, portraitPhotoUrl)}
                 onUseHardwareScanner={() => setWedgeOpen(true)}
             />
         </div>

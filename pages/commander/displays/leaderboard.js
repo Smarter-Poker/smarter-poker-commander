@@ -24,6 +24,7 @@ import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { prizePlaceTitle, prizeTextOf } from '../../../src/lib/commander/leaderboardPrizes';
 import TvDisplayShell from '../../../src/components/commander/displays/TvDisplayShell';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
+import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { SatinChip, SatinButton } from '../../../src/components/commander/shared/Satin';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
@@ -124,6 +125,8 @@ export default function LeaderboardDisplay() {
   useWakeLock();
   const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: 'leaderboard' });
   const { staleLabel, markGood } = useTvScreen();
+  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
+  const tr = bilingual.tr;
   const lastGoodSectionsRef = useRef({ custom: [], leagues: [], hours: [], roster: [] });
 
   useEffect(() => {
@@ -557,7 +560,7 @@ export default function LeaderboardDisplay() {
         deviceId={deviceId}
         deviceConfig={deviceConfig}
         queryOrientation={router.query.orientation}
-        staleLabel={staleLabel}
+        staleLabel={tr(staleLabel)}
         isPreview={isPreview}
       >
       <div
@@ -571,10 +574,15 @@ export default function LeaderboardDisplay() {
             <div className="flex items-center gap-3">
               {isPreview && <DisplayPreviewBackButton />}
               <Trophy className="w-8 h-8 text-[#F2F7FF] shrink-0" />
-              <h1 className="text-3xl font-extrabold truncate">{board?.title || 'Leaderboard'}</h1>
-              {board?.source === 'custom' && <span className="text-lg bg-[#040D18]/60 border border-white/30 px-2.5 py-0.5 rounded-full font-bold">CUSTOM</span>}
-              {board?.source === 'league' && <span className="text-lg bg-[#1054AE]/30 text-[#F2F7FF] px-2.5 py-0.5 rounded-full font-bold">LEAGUE</span>}
-              {board?.source === 'poy' && <span className="text-lg bg-[#040D18]/45 text-[#F2F7FF] border border-[#1054AE]/50 px-2.5 py-0.5 rounded-full font-bold">POY STANDINGS</span>}
+              <h1 className="text-3xl font-extrabold truncate">{board?.title ? tr(board.title) : tr('Leaderboard')}</h1>
+              {bilingual.badgeLabel && (
+                <span data-tv-bilingual-badge={bilingual.mode} className="text-lg bg-[#040D18]/60 border border-white/30 px-2.5 py-0.5 rounded-full font-bold">
+                  {bilingual.badgeLabel}
+                </span>
+              )}
+              {board?.source === 'custom' && <span className="text-lg bg-[#040D18]/60 border border-white/30 px-2.5 py-0.5 rounded-full font-bold">{tr('CUSTOM')}</span>}
+              {board?.source === 'league' && <span className="text-lg bg-[#1054AE]/30 text-[#F2F7FF] px-2.5 py-0.5 rounded-full font-bold">{tr('LEAGUE')}</span>}
+              {board?.source === 'poy' && <span className="text-lg bg-[#040D18]/45 text-[#F2F7FF] border border-[#1054AE]/50 px-2.5 py-0.5 rounded-full font-bold">{tr('POY STANDINGS')}</span>}
             </div>
             <p className="text-lg text-[#DCE8F5] mt-0.5 truncate">
               {venueName ? `${venueName} · ` : ''}{board?.subtitle}
@@ -589,14 +597,14 @@ export default function LeaderboardDisplay() {
                   onClick={() => setDisplayMode('standard')}
                   className="px-3 py-1 text-lg font-bold"
                 >
-                  Room Boards
+                  {tr('Room Boards')}
                 </SatinChip>
                 <SatinChip
                   selected={displayMode === 'poy'}
                   onClick={() => setDisplayMode('poy')}
                   className="px-3 py-1 text-lg font-bold"
                 >
-                  POY Standings
+                  {tr('POY Standings')}
                 </SatinChip>
               </div>
             )}
@@ -645,7 +653,7 @@ export default function LeaderboardDisplay() {
             <div className="flex-1 flex flex-col items-center justify-center gap-6 px-8">
               <Trophy className="w-20 h-20 text-[#9FB3C8]" />
               <div className="text-center max-w-lg">
-                <p className="text-3xl font-bold text-[#9FB3C8] mb-4">No Leaderboard Data Yet</p>
+                <p className="text-3xl font-bold text-[#9FB3C8] mb-4">{tr('No Leaderboard Data Yet')}</p>
                 <div className="cmd-device-sheet text-left rounded-xl p-6 border border-white/10 space-y-3">
                   <p className="text-lg text-[#9FB3C8] font-semibold uppercase tracking-wider mb-3">How To Get Started:</p>
                   <div className="flex items-start gap-3 text-lg text-[#9FB3C8]"><span className="font-bold text-[#F2F7FF]">1.</span><p><strong className="text-white">Add Members</strong> - Register Players In Members</p></div>
@@ -660,9 +668,9 @@ export default function LeaderboardDisplay() {
               {/* Rankings Column — 10ft Readable TV Typography */}
               <div className="flex-1 overflow-y-auto px-8 py-4">
                 <div className="flex items-center px-4 py-2 text-lg text-[#9FB3C8] uppercase tracking-widest font-bold border-b border-white/10 mb-2">
-                  <span className="w-20 text-center">Rank</span>
-                  <span className="flex-1 pl-3">Player</span>
-                  <span className="w-44 text-right">{board.scoreHeader}</span>
+                  <span className="w-20 text-center">{tr('Rank')}</span>
+                  <span className="flex-1 pl-3">{tr('Player')}</span>
+                  <span className="w-44 text-right">{tr(board.scoreHeader)}</span>
                 </div>
 
                 {board.entries.map((entry, i) => {
@@ -759,13 +767,13 @@ export default function LeaderboardDisplay() {
                   <div className="flex items-center gap-2 mb-4">
                     <Award className="w-6 h-6 text-[#F2F7FF]" />
                     <h2 className="text-xl font-extrabold uppercase tracking-wider text-[#F2F7FF]">
-                      Prize Ladder
+                      {tr('Prize Ladder')}
                     </h2>
                   </div>
 
                   {board.prizePoolTotal > 0 && (
                     <div className="bg-[#0A1829] border border-[#1054AE]/40 rounded-xl p-4 mb-4 text-center">
-                      <p className="text-lg uppercase tracking-widest text-[#BDD0E2] font-bold">Total Prize Pool</p>
+                      <p className="text-lg uppercase tracking-widest text-[#BDD0E2] font-bold">{tr('Total Prize Pool')}</p>
                       <p className="text-4xl font-black text-[#F2F7FF] mt-1">
                         ${Number(board.prizePoolTotal).toLocaleString()}
                       </p>
@@ -798,9 +806,9 @@ export default function LeaderboardDisplay() {
           <p className="text-[#9FB3C8] text-lg">
             {boards.length > 1 ? `Board ${activeIdx + 1}/${boards.length} · ` : ''}
             {totalMembers > 0 ? `${totalMembers} Members · ` : ''}
-            Auto-Refreshes
+            {tr('Auto-Refreshes')}
           </p>
-          <p className="text-[#9FB3C8] text-lg tracking-wider">Powered By Smarter.Poker</p>
+          <p className="text-[#9FB3C8] text-lg tracking-wider">{tr('Powered By Smarter.Poker')}</p>
         </div>
       </div>
       </TvDisplayShell>

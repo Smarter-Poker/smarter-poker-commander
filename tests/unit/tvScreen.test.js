@@ -40,12 +40,14 @@ describe('quiet reload after a release', () => {
     expect(claimTvReload(readOnly, 'b2c3d4e5')).toBe(false);
     expect(claimTvReload(memoryStorage(), '')).toBe(false);
   });
-  it('waits for takeovers and finite animations, not for endless ambient ones', () => {
+  it('waits for takeovers and finite animations, not for endless ambient or burn-in orbiter transitions', () => {
     const doc = (takeover, animations) => ({ querySelector: () => (takeover ? {} : null), getAnimations: () => animations });
-    const anim = (endTime, playState = 'running') => ({ playState, effect: { getComputedTiming: () => ({ endTime }) } });
+    const anim = (endTime, playState = 'running', target = null) => ({ playState, effect: { target, getComputedTiming: () => ({ endTime }) } });
+    const orbiterEl = { hasAttribute: (attr) => attr === 'data-tv-orbiter' };
     expect(isTvQuiet(doc(false, []))).toBe(true);
     expect(isTvQuiet(doc(true, []))).toBe(false);
     expect(isTvQuiet(doc(false, [anim(350)]))).toBe(false);
+    expect(isTvQuiet(doc(false, [anim(1200, 'running', orbiterEl)]))).toBe(true);
     expect(isTvQuiet(doc(false, [anim(Infinity)]))).toBe(true);
     expect(isTvQuiet(doc(false, [anim(350, 'finished')]))).toBe(true);
   });

@@ -1,13 +1,16 @@
 /**
- * Opt-In Per-TV Audio Chimes & Voice Callouts
+ * Opt-In Per-TV Audio Chimes, Per-Chime Volume Profiles, Quiet Hours & Voice Callouts
  *
  * Uses Commander's singleton Web Audio synthesizer (zero external MP3 files,
  * handles browser autoplay restrictions gracefully without throwing) and
  * optional window.speechSynthesis callouts when explicitly enabled in
- * commander_table_displays.config (`audio_chimes` / `voice_callouts`,
- * both defaulting to false).
+ * commander_table_displays.config (`audio_chimes` / `voice_callouts` /
+ * `audio_profile`).
  */
 import { playToneSequence } from './soundEngine';
+import { CHIME_PROFILE_EVENTS, sanitizeTvChimeProfiles } from './displayPrefs';
+
+export { CHIME_PROFILE_EVENTS };
 
 const TV_CHIME_NOTES = Object.freeze({
   high_hand: [
@@ -24,6 +27,12 @@ const TV_CHIME_NOTES = Object.freeze({
     { freq: 659.25, delay: 0, duration: 0.15, type: 'sine', gain: 0.14 },
     { freq: 523.25, delay: 0.16, duration: 0.22, type: 'sine', gain: 0.14 },
   ],
+  emergency: [
+    { freq: 1046.5, delay: 0, duration: 0.14, type: 'sawtooth', gain: 0.16 },
+    { freq: 1396.91, delay: 0.16, duration: 0.14, type: 'sawtooth', gain: 0.18 },
+    { freq: 1046.5, delay: 0.34, duration: 0.14, type: 'sawtooth', gain: 0.16 },
+    { freq: 1396.91, delay: 0.5, duration: 0.26, type: 'sawtooth', gain: 0.2 },
+  ],
   dealer_push: [
     { freq: 783.99, delay: 0, duration: 0.12, type: 'sine', gain: 0.13 },
     { freq: 1046.5, delay: 0.14, duration: 0.18, type: 'sine', gain: 0.14 },
@@ -34,11 +43,57 @@ const TV_CHIME_NOTES = Object.freeze({
   ],
 });
 
+function extractConfigObject(deviceConfig) {
+  if (deviceConfig?.config && typeof deviceConfig.config === 'object') {
+    return deviceConfig.config;
+  }
+  return deviceConfig && typeof deviceConfig === 'object' ? deviceConfig : {};
+}
+
+function parseHhMmMinutes(value) {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(value || '').trim());
+  if (!m) return null;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+function localMinutesOfDay(nowDate, timeZone) {
+  const d = nowDate instanceof Date ? nowDate : new Date(nowDate || Date.now());
+  if (Number.isNaN(d.getTime())) return 0;
+  if (timeZone && typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function') {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      }).formatToParts(d);
+      const hr = Number(parts.find((p) => p.type === 'hour')?.value);
+      const min = Number(parts.find((p) => p.type === 'minute')?.value);
+      if (Number.isFinite(hr) && Number.isFinite(min)) return (hr % 24) * 60 + min;
+    } catch { /* fall back to local Date hours */ }
+  }
+  return d.getHours() * 60 + d.getMinutes();
+}
+
+/**
+ * True when `nowDate` falls within a configured quiet-hours window (handles
+ * overnight windows like 22:00 to 08:00 cleanly).
+ */
+export function isWithinTvQuietHours(quietHours, nowDate = new Date(), timeZone = null) {
+  if (!quietHours || quietHours.enabled !== true) return false;
+  const startMin = parseHhMmMinutes(quietHours.start);
+  const endMin = parseHhMmMinutes(quietHours.end);
+  if (startMin === null || endMin === null || startMin === endMin) return false;
+  const cur = localMinutesOfDay(nowDate, timeZone);
+  if (startMin < endMin) {
+    return cur >= startMin && cur < endMin;
+  }
+  return cur >= startMin || cur < endMin;
+}
+
 /** Extracts per-TV opt-in audio flags; both default to false. */
 export function getTvAudioPrefs(deviceConfig) {
-  const cfg = deviceConfig?.config && typeof deviceConfig.config === 'object'
-    ? deviceConfig.config
-    : (deviceConfig && typeof deviceConfig === 'object' ? deviceConfig : {});
+  const cfg = extractConfigObject(deviceConfig);
   return {
     audioChimes: cfg.audio_chimes === true,
     voiceCallouts: cfg.voice_callouts === true,
@@ -65,15 +120,56 @@ function isUrlMuted() {
 }
 
 /**
- * Play a synthesized Web Audio chime when enabled.
+ * Resolve effective per-event chime enablement, volume (0..1), and quiet-hours
+ * mute status for a TV device config.
+ */
+export function resolveTvChimeProfile(
+  deviceConfig,
+  eventType = 'announcement',
+  { now = new Date(), timeZone = null } = {}
+) {
+  const cfg = extractConfigObject(deviceConfig);
+  const masterChimes = cfg.audio_chimes === true;
+  const kind = String(eventType || 'announcement').toLowerCase();
+  const hasCustomProfile = Boolean(cfg.audio_profile && typeof cfg.audio_profile === 'object');
+  const profile = sanitizeTvChimeProfiles(cfg.audio_profile);
+  const perEvent = profile.chimes[kind] || null;
+  const inQuiet = isWithinTvQuietHours(profile.quiet_hours, now, timeZone);
+  const quietMuted = inQuiet && (kind !== 'emergency' || profile.quiet_hours.mute_emergency === true);
+
+  if (!masterChimes) {
+    return { enabled: false, volume: perEvent ? perEvent.volume : 1, quietMuted };
+  }
+  if (!hasCustomProfile) {
+    return { enabled: true, volume: 1, quietMuted: false };
+  }
+  const eventEnabled = perEvent ? perEvent.enabled : true;
+  const volume = perEvent ? perEvent.volume : 1;
+  return {
+    enabled: Boolean(eventEnabled && !quietMuted && volume > 0),
+    volume,
+    quietMuted,
+  };
+}
+
+/**
+ * Play a synthesized Web Audio chime when enabled, scaling note gain by volume.
  * Safe under SSR, missing Web Audio API, or suspended autoplay policies.
  */
-export function playTvChime(eventType = 'announcement', { enabled = false } = {}) {
+export function playTvChime(eventType = 'announcement', { enabled = false, volume = 1 } = {}) {
   if (!enabled) return false;
   if (typeof window === 'undefined') return false;
-  const notes = TV_CHIME_NOTES[String(eventType || 'announcement').toLowerCase()] || TV_CHIME_NOTES.announcement;
+  const safeVol = Number.isFinite(Number(volume)) ? Math.max(0, Math.min(1, Number(volume))) : 1;
+  if (safeVol <= 0) return false;
+  const baseNotes = TV_CHIME_NOTES[String(eventType || 'announcement').toLowerCase()] || TV_CHIME_NOTES.announcement;
+  const scaledNotes = safeVol === 1
+    ? baseNotes
+    : baseNotes.map((n) => ({
+        ...n,
+        gain: Math.max(0.005, Math.round((Number(n.gain ?? 0.14) * safeVol) * 1000) / 1000),
+      }));
   try {
-    return Boolean(playToneSequence(notes, { force: true }));
+    return Boolean(playToneSequence(scaledNotes, { force: true }));
   } catch {
     return false;
   }
@@ -83,7 +179,7 @@ export function playTvChime(eventType = 'announcement', { enabled = false } = {}
  * Speak a short room callout via window.speechSynthesis when enabled.
  * Never throws when speechSynthesis is unavailable or blocked.
  */
-export function speakTvCallout(text, { enabled = false, rate = 0.98, pitch = 1.0 } = {}) {
+export function speakTvCallout(text, { enabled = false, rate = 0.98, pitch = 1.0, volume = 1 } = {}) {
   if (!enabled) return false;
   const clean = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim().slice(0, 220) : '';
   if (!clean) return false;
@@ -98,6 +194,7 @@ export function speakTvCallout(text, { enabled = false, rate = 0.98, pitch = 1.0
     const utterance = new UtteranceCtor(clean);
     utterance.rate = Number.isFinite(Number(rate)) ? Math.min(1.4, Math.max(0.7, Number(rate))) : 0.98;
     utterance.pitch = Number.isFinite(Number(pitch)) ? Math.min(1.4, Math.max(0.7, Number(pitch))) : 1.0;
+    utterance.volume = Number.isFinite(Number(volume)) ? Math.min(1, Math.max(0, Number(volume))) : 1;
     synth.speak(utterance);
     return true;
   } catch {
@@ -109,6 +206,11 @@ export function speakTvCallout(text, { enabled = false, rate = 0.98, pitch = 1.0
 export function buildTvCalloutText(eventType, details = {}) {
   const kind = String(eventType || '').toLowerCase();
   const d = details && typeof details === 'object' ? details : {};
+  if (kind === 'emergency') {
+    const headline = String(d.headline || d.title || 'Emergency Room Notice').trim();
+    const msg = String(d.message || d.subtext || 'Please Follow Floor Staff Instructions.').trim();
+    return `Emergency Alert: ${headline}. ${msg}`;
+  }
   if (kind === 'high_hand') {
     const hand = String(d.hand || d.headline || 'New High Hand').trim();
     const tablePart = d.tableNumber ? ` at Table ${d.tableNumber}` : '';
@@ -141,22 +243,30 @@ export function buildTvCalloutText(eventType, details = {}) {
 }
 
 /**
- * Trigger opt-in TV chime and/or voice callout according to paired TV config.
+ * Trigger opt-in TV chime and/or voice callout according to paired TV config,
+ * honoring per-event chime profile enable/volume and quiet-hours mute.
  */
-export function triggerTvAudioAlert(eventType, details, deviceConfig) {
+export function triggerTvAudioAlert(eventType, details, deviceConfig, { now = new Date(), timeZone = null } = {}) {
   if (isUrlMuted()) return { chimed: false, spoken: false };
   if (isTvSecondaryAudioMuted(deviceConfig)) return { chimed: false, spoken: false };
-  const { audioChimes, voiceCallouts } = getTvAudioPrefs(deviceConfig);
-  const chimed = audioChimes ? playTvChime(eventType, { enabled: true }) : false;
-  const spoken = voiceCallouts
-    ? speakTvCallout(buildTvCalloutText(eventType, details), { enabled: true })
+  const { voiceCallouts } = getTvAudioPrefs(deviceConfig);
+  const chimeProfile = resolveTvChimeProfile(deviceConfig, eventType, { now, timeZone });
+  const chimed = chimeProfile.enabled
+    ? playTvChime(eventType, { enabled: true, volume: chimeProfile.volume })
+    : false;
+  const voiceAllowed = voiceCallouts && !chimeProfile.quietMuted;
+  const spoken = voiceAllowed
+    ? speakTvCallout(buildTvCalloutText(eventType, details), { enabled: true, volume: chimeProfile.volume })
     : false;
   return { chimed, spoken };
 }
 
 export default {
+  CHIME_PROFILE_EVENTS,
+  isWithinTvQuietHours,
   getTvAudioPrefs,
   isTvSecondaryAudioMuted,
+  resolveTvChimeProfile,
   playTvChime,
   speakTvCallout,
   buildTvCalloutText,

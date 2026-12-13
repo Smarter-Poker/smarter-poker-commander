@@ -30,6 +30,7 @@ import WaitlistQr from '../../../src/components/commander/displays/WaitlistQr';
 import usePublicWaitlistAccess from '../../../src/hooks/usePublicWaitlistAccess';
 import { useTvScreen } from '../../../src/lib/commander/tvScreen';
 import { requestElementFullscreen } from '../../../src/lib/commander/tvViewportFit';
+import { useVenueBilingualMode } from '../../../src/lib/commander/tvBilingual';
 import { useTvRealtime } from '../../../src/lib/commander/tvRealtime';
 import { triggerTvAudioAlert } from '../../../src/lib/commander/tvAudio';
 import { SatinButton } from '../../../src/components/commander/shared/Satin';
@@ -67,6 +68,8 @@ export default function PromotionsDisplay() {
   useWakeLock();
   const { deviceId, deviceConfig } = useDisplayHeartbeat({ venueId, currentScreen: highHandOnly ? 'high_hand' : 'promotions' });
   const { loaded: boardLoaded, staleLabel, markGood } = useTvScreen();
+  const bilingual = useVenueBilingualMode(venueId, router.query.bilingual);
+  const tr = bilingual.tr;
   const [publicProfile, setPublicProfile] = useState(null);
   const customSlides = useVenueDisplaySlides(venueId, deviceConfig);
   const lastHighHandIdRef = useRef(undefined);
@@ -357,7 +360,7 @@ export default function PromotionsDisplay() {
         deviceId={deviceId}
         deviceConfig={deviceConfig}
         queryOrientation={router.query.orientation}
-        staleLabel={staleLabel}
+        staleLabel={tr(staleLabel)}
         isPreview={isPreview}
       >
       <div
@@ -396,7 +399,8 @@ export default function PromotionsDisplay() {
                 {clubName || 'Poker Room'}
               </h1>
               <p style={{ fontSize: 18, color: '#F2F7FF', margin: '2px 0 0', fontWeight: 700, letterSpacing: '3px', textTransform: 'uppercase' }}>
-                PROMOTIONS &amp; HIGH HANDS
+                {tr('PROMOTIONS & HIGH HANDS')}
+                {bilingual.badgeLabel ? ` (${bilingual.badgeLabel})` : ''}
               </p>
             </div>
           </div>
@@ -411,7 +415,7 @@ export default function PromotionsDisplay() {
               textAlign: 'center',
             }}>
               <div style={{ fontSize: 18, fontWeight: 800, color: '#F2F7FF', letterSpacing: 2, textTransform: 'uppercase' }}>
-                BAD BEAT JACKPOT
+                {tr('BAD BEAT JACKPOT')}
               </div>
               <div style={{ fontSize: 28, fontWeight: 900, color: '#FFFFFF', lineHeight: 1.1 }}>
                 {formatPrize(badBeatPromo) || 'LIVE'}
@@ -445,8 +449,8 @@ export default function PromotionsDisplay() {
           ) : slides.length === 0 ? (
             <div className="text-center">
               <Sparkles className="w-16 h-16 text-white/20 mx-auto mb-4" />
-              <p className="text-3xl sm:text-5xl cmd-tv-desktop-text-5xl font-bold text-[#BDD0E2] mb-3">{highHandOnly ? 'No Qualifying High Hand' : 'No Active Promotions'}</p>
-              <p className="text-xl text-[#BDD0E2]">Check Back Soon!</p>
+              <p className="text-3xl sm:text-5xl cmd-tv-desktop-text-5xl font-bold text-[#BDD0E2] mb-3">{tr(highHandOnly ? 'No Qualifying High Hand' : 'No Active Promotions')}</p>
+              <p className="text-xl text-[#BDD0E2]">{tr('Check Back Soon!')}</p>
             </div>
           ) : currentSlide?.kind === 'high_hand' ? (
             <div
@@ -457,7 +461,7 @@ export default function PromotionsDisplay() {
               <div className="inline-flex items-center gap-3 px-8 py-3 rounded-full mb-5" style={{ backgroundColor: '#0A1829', border: '2px solid rgba(16, 84, 174, 0.55)' }}>
                 <Trophy size={24} color="#1054AE" />
                 <p className="text-lg font-extrabold tracking-[0.25em] uppercase text-[#F2F7FF] m-0">
-                  CURRENT HIGH HAND LEADER
+                  {tr('CURRENT HIGH HAND LEADER')}
                 </p>
               </div>
 
@@ -475,7 +479,7 @@ export default function PromotionsDisplay() {
                 <span>{currentSlide.highHand.player_name || 'Player'}</span>
                 {currentSlide.highHand.table_number && (
                   <span className="px-4 py-1 rounded-full bg-[#132A42] text-[#F2F7FF] text-lg">
-                    Table {currentSlide.highHand.table_number}
+                    {tr(`Table ${currentSlide.highHand.table_number}`)}
                   </span>
                 )}
                 {(currentSlide.highHand.cards || currentSlide.highHand.hand_cards) && (
@@ -510,7 +514,7 @@ export default function PromotionsDisplay() {
                   className="text-lg font-bold tracking-[0.3em] uppercase m-0"
                   style={{ color: (PROMO_TYPE_STYLES[currentSlide.promo.promotion_type] || PROMO_TYPE_STYLES.default).accent }}
                 >
-                  {(PROMO_TYPE_STYLES[currentSlide.promo.promotion_type] || PROMO_TYPE_STYLES.default).label}
+                  {tr((PROMO_TYPE_STYLES[currentSlide.promo.promotion_type] || PROMO_TYPE_STYLES.default).label)}
                 </p>
               </div>
 
@@ -587,10 +591,10 @@ export default function PromotionsDisplay() {
 
         {/* Branding and the room's public page */}
         <footer aria-label="Promotions Display Footer" className="shrink-0 border-t border-[#445E77] bg-[#040D18] px-4 py-2 flex items-center justify-between gap-6 text-lg text-[#BDD0E2]">
-          <span>Powered By Smarter.Poker</span>
+          <span>{tr('Powered By Smarter.Poker')}</span>
           {promotionsQrTarget && (
             <a href={promotionsQrTarget} onClick={e => e.stopPropagation()} className="inline-flex items-center gap-4 text-2xl font-bold text-[#F2F7FF] no-underline">
-              <span>Scan For Promotions</span>
+              <span>{tr('Scan For Promotions')}</span>
               <WaitlistQr target={promotionsQrTarget} />
             </a>
           )}
