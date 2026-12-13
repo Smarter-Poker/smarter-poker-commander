@@ -13,6 +13,7 @@
  * wiring and role presentation, not destination-page or backend authorization.
  */
 import { test as base, expect, type Page, type Route } from '@playwright/test';
+import { tournamentTools } from './tournamentToolDestinations';
 
 function fulfillExternal(route: Route) {
   const type = route.request().resourceType();
@@ -37,15 +38,7 @@ const EXPECTED_CARDS: readonly Card[] = [
     ],
   },
   {
-    id: 'tournaments', title: 'Tournaments & Events', features: [
-      ['Tournament Manager', '/commander/tournaments'],
-      ['Tournament Templates', '/commander/tournament-settings'],
-      ['Tournament Clocks', '/commander/displays?filter=clock'],
-      ['Leagues', '/commander/leagues'],
-      ['Free Rolls', '/commander/freerolls'],
-      ['Tournament Calendar', '/commander/tournament-maintenance'],
-      ['Tournament Director', '/commander/tournament-controls'],
-    ],
+    id: 'tournaments', title: 'Tournaments & Events', features: tournamentTools,
   },
   {
     id: 'floor', title: 'Tables & Floor', features: [

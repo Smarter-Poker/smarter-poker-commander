@@ -531,7 +531,7 @@ async function resolveStaffForPunch(req, res, venue_id, qr_code, pin_code, authS
     return null;
   }
 
-  if (!memberLookup.ok && (memberLookup.status === 403 || memberLookup.status === 503)) {
+  if (!memberLookup.ok && (memberLookup.status === 403 || memberLookup.status === 503 || (memberLookup.status === 409 && memberLookup.code === 'CARD_REPLACED'))) {
     res.status(memberLookup.status).json({
       success: false,
       ...(memberLookup.code ? { code: memberLookup.code } : {}),
@@ -541,7 +541,17 @@ async function resolveStaffForPunch(req, res, venue_id, qr_code, pin_code, authS
   }
 
   if (memberLookup.ok && memberLookup.member) {
-    const memberList = [memberLookup.member];
+    const matchedMember = memberLookup.member;
+    const mStatus = String(matchedMember.membership_status || '').toLowerCase();
+    if (mStatus === 'banned' || mStatus === 'suspended') {
+      res.status(403).json({
+        success: false,
+        code: mStatus === 'banned' ? 'MEMBER_BANNED' : 'MEMBER_SUSPENDED',
+        error: 'Employee Account Is Suspended Or Banned',
+      });
+      return null;
+    }
+    const memberList = [matchedMember];
     // TC-P0-6: strictly scope member_id lookup to this venue_id
     const { data: linkedStaff, error: linkedStaffErr } = await sb
       .from('commander_staff')

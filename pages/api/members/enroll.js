@@ -346,9 +346,12 @@ export default async function handler(req, res) {
 
     const sb = getSupabase();
 
-    // 0. Load venue ID security policy & saved member card theme before any DB writes (fail closed 503).
+    // 0. Load venue ID security policy & saved member card sticker settings before any DB writes (fail closed 503).
     let idSecurity = normalizeIdSecurityConfig(null);
     let memberCardTheme = 'light';
+    let memberCardDensity = 'crisp';
+    let memberCardDefaultCopies = 1;
+    let memberCardAutoPrintOnEnroll = true;
     let venueSettingsRow = null;
     try {
       const { data, error: venueSettingsErr } = await sb
@@ -375,10 +378,22 @@ export default async function handler(req, res) {
     }
     if (venueSettingsRow?.desk_customization) {
       idSecurity = normalizeIdSecurityConfig(venueSettingsRow.desk_customization.id_security);
-      const rawCardTheme = venueSettingsRow.desk_customization?.tc_config?.member_card_theme
-        ?? venueSettingsRow.desk_customization?.member_card_theme;
-      if (String(rawCardTheme || '').trim().toLowerCase() === 'dark') {
-        memberCardTheme = 'dark';
+      const tc = venueSettingsRow.desk_customization?.tc_config || {};
+      const rawCardTheme = String(
+        tc.member_card_theme ?? venueSettingsRow.desk_customization?.member_card_theme ?? ''
+      ).trim().toLowerCase();
+      if (rawCardTheme === 'dark' || rawCardTheme === 'by_tier') {
+        memberCardTheme = rawCardTheme;
+      }
+      const rawDensity = String(tc.member_card_density ?? '').trim().toLowerCase();
+      if (rawDensity === 'normal' || rawDensity === 'bold') {
+        memberCardDensity = rawDensity;
+      }
+      if (Number(tc.member_card_default_copies) === 2) {
+        memberCardDefaultCopies = 2;
+      }
+      if (tc.member_card_auto_print_on_enroll === false) {
+        memberCardAutoPrintOnEnroll = false;
       }
     }
 
@@ -1338,6 +1353,9 @@ export default async function handler(req, res) {
         cashier_name: cashierName,
         venue_name: venueName,
         member_card_theme: memberCardTheme,
+        member_card_density: memberCardDensity,
+        member_card_default_copies: memberCardDefaultCopies,
+        member_card_auto_print_on_enroll: memberCardAutoPrintOnEnroll,
         digital_pass_url: digitalPassUrl,
         account_link: accountLink,
         ...(compliancePatchWarning ? { compliance_patch_warning: true } : {}),

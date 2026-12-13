@@ -51,8 +51,11 @@ import { hasRole, PRINT_QUEUE_ROLES, MANAGER_ROLES, CASHIER_VIEW_ROLES, ID_DOCUM
 import {
   autoPrintMemberCard,
   getMemberCardPrintPrefs,
-  setMemberCardPrintPrefs,
+  hydrateMemberCardPrefsFromSettings,
+  getCardCr80PhotoPref,
+  resolvePrintableCardPhotoUrl,
 } from '../../src/lib/commander/memberCardPrint';
+import { getMemberCardQrPayload } from '../../src/lib/commander/memberCardQr';
 import TestDataFilter from '../../src/components/commander/shared/TestDataFilter';
 import { identifyScannedMember, ID_LOOKUP_FAILED } from '../../src/lib/commander/identifyScannedMember';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
@@ -718,10 +721,13 @@ export default function MembersPage() {
   const handleBatchPrintCards = useCallback(async () => {
     const memberList = Array.isArray(members) ? members : [];
     if (batchPrinting || memberList.length === 0) return;
-    const targets = quickFilter === 'needs_card'
+    const list = quickFilter === 'needs_card'
       ? memberList
       : memberList.filter((m) => !m.card_printed_at);
-    const list = targets.length > 0 ? targets : memberList;
+    if (list.length === 0) {
+      setToast({ type: 'success', text: 'All Visible Members Already Have Printed Cards' });
+      return;
+    }
     setBatchPrinting(true);
     try {
       const { autoPrintBatchMemberCards } = await import('../../src/lib/commander/memberCardPrint');
@@ -762,7 +768,14 @@ export default function MembersPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ qr_code: raw, venue_id: venueId }),
       });
-      const json = await readJson(res);
+      const json = await readJson(res).catch(() => null);
+      // Only fall back to the local offline cache when the backend is genuinely unreachable
+      // (network error or non-JSON proxy/gateway 502/503/504). A structured JSON error from
+      // /api/commander/members/scan (e.g. 503 "Visit Unconfirmed" or fail-closed RG outage)
+      // is authoritative and must never be masked or bypassed by the client cache.
+      if (res.status >= 502 && !json) {
+        throw new Error(`HTTP ${res.status}`);
+      }
       if (!res.ok || !json?.success) {
         setToast({ type: 'error', text: extractErrText(json, 'Scan Failed') });
         return;
@@ -843,17 +856,39 @@ export default function MembersPage() {
 
   const handleQueueBatchCardPrintJob = async () => {
     if (!venueId || batchPrintingCards) return;
-    const targets = (members || []).filter((m) => m?.id).slice(0, 50);
+    const targets = (members || []).filter((m) => m?.id && Boolean(getMemberCardQrPayload(m))).slice(0, 50);
     if (targets.length === 0) {
-      setToast({ type: 'error', text: 'No Members Visible To Batch Print' });
+      setToast({ type: 'error', text: 'No Members With Scannable QR Codes Visible To Batch Print' });
       return;
     }
     setBatchPrintingCards(true);
     try {
-      const { buildMemberCardThermalPayload } = await import('../../src/lib/commander/memberCardPrint');
-      const receipts = targets.map((m) =>
-        buildMemberCardThermalPayload(m, { venueName: staff?.venue_name || 'Club Commander' }),
-      );
+      const prefs = getMemberCardPrintPrefs();
+      const includePhoto = getCardCr80PhotoPref();
+      const resolvedVenue = venueName || staff?.venue_name || 'Club Commander';
+      const nowIso = new Date().toISOString();
+      const receipts = targets.map((m) => {
+        const qrPayload = getMemberCardQrPayload(m);
+        return {
+          receipt_kind: 'member_card',
+          venue_name: resolvedVenue,
+          member_id: m.id,
+          member_name: m.member_name || `${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Member',
+          first_name: m.first_name || '',
+          last_name: m.last_name || '',
+          member_number: m.member_number || '',
+          membership_tier: m.membership_tier || 'standard',
+          qr_code: m.qr_code || qrPayload,
+          card_format: prefs.format || '80mm',
+          card_theme: cardPrintPrefs.theme || prefs.theme || 'light',
+          card_density: prefs.density || 'crisp',
+          copies: 1,
+          include_photo: includePhoto,
+          photo_url: prefs.format === 'cr80' && includePhoto ? resolvePrintableCardPhotoUrl(m) : null,
+          created_at: m.created_at || null,
+          timestamp: nowIso,
+        };
+      });
       const res = await commanderFetch('/api/commander/print-jobs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -870,6 +905,15 @@ export default function MembersPage() {
         setToast({ type: 'error', text: apiError(json, 'Could Not Queue Batch Card Print Job') });
         return;
       }
+      Promise.all(
+        targets.map((m) =>
+          commanderFetch(`/api/commander/members/${encodeURIComponent(m.id)}/card-actions`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'record_print', copies: 1, format: prefs.format || '80mm', method: 'print_station_batch' }),
+          }).catch(() => {})
+        )
+      ).then(() => fetchMembers()).catch(() => {});
       setToast({ type: 'success', text: `Queued ${receipts.length} Member Cards To Print Station - Ready For Pickup Verification` });
       setPickupVerifyMode(true);
     } catch {
@@ -1094,9 +1138,9 @@ export default function MembersPage() {
     commanderFetch('/api/commander/settings')
       .then((r) => (r.ok ? r.json().catch(() => null) : null))
       .then((json) => {
-        const venueTheme = apiData(json).member_card_theme;
-        if (active && (venueTheme === 'dark' || venueTheme === 'light')) {
-          setCardPrintPrefs(setMemberCardPrintPrefs({ theme: venueTheme }));
+        const settingsData = apiData(json);
+        if (active && settingsData && Object.keys(settingsData).length > 0) {
+          setCardPrintPrefs(hydrateMemberCardPrefsFromSettings(settingsData));
         }
       })
       .catch(() => {});
@@ -2247,6 +2291,10 @@ export default function MembersPage() {
           onAddToWaitlist={handleScanWaitlist}
           onViewProfile={handleScanViewProfile}
           onOpenCashier={handleScanCashier}
+          onOfflineLookup={async (rawCode) => {
+            const { lookupOfflineQr } = await import('../../src/lib/commander/offlineQrCache');
+            return lookupOfflineQr(venueId, rawCode);
+          }}
         />
         {selectedMember && (
           <MemberDetailPanel
@@ -2268,6 +2316,8 @@ export default function MembersPage() {
                   format: prefs.format,
                   mode: prefs.mode,
                   theme: cardPrintPrefs.theme || prefs.theme,
+                  density: prefs.density,
+                  copies: prefs.copies,
                   ...opts,
                   ...(hasRole(staff, PRINT_QUEUE_ROLES) && venueId ? {
                     queueFn: async (receipt) => {
@@ -2289,10 +2339,25 @@ export default function MembersPage() {
                 });
                 if (!res?.printed) {
                   setToast({ type: 'error', text: res?.error || 'Could Not Print Member Card' });
-                } else if (res.method === 'print_station') {
-                  setToast({ type: 'success', text: 'Member Card Sent To Print Station' });
                 } else {
-                  setToast({ type: 'success', text: 'Member Card Sent To Printer' });
+                  if (m?.id) {
+                    commanderFetch(`/api/commander/members/${encodeURIComponent(m.id)}/card-actions`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        action: 'record_print',
+                        copies: res.copies || prefs.copies || 1,
+                        theme: res.theme || cardPrintPrefs.theme || prefs.theme,
+                        format: res.format || prefs.format || '80mm',
+                        method: res.method || 'members_panel',
+                      }),
+                    }).then(() => fetchMembers()).catch(() => {});
+                  }
+                  if (res.method === 'print_station') {
+                    setToast({ type: 'success', text: 'Member Card Sent To Print Station' });
+                  } else {
+                    setToast({ type: 'success', text: 'Member Card Sent To Printer' });
+                  }
                 }
                 return res;
               } catch {

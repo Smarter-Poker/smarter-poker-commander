@@ -96,6 +96,9 @@ export default async function handler(req, res) {
     const effectivePhotoUrl = resolveEffectiveMemberPhoto(linkedAvatarUrl, sanitizedMember?.photo_url);
 
     let memberCardTheme = 'light';
+    let memberCardDensity = 'crisp';
+    let memberCardDefaultCopies = 1;
+    let memberCardAutoPrintOnEnroll = true;
     try {
       const { data: venueSettings, error: venueSettingsErr } = await sb
         .from('commander_venue_settings')
@@ -105,11 +108,20 @@ export default async function handler(req, res) {
       if (venueSettingsErr) {
         console.warn('[members/card] venue theme lookup warning:', venueSettingsErr.message || 'unknown');
       } else {
-        const rawTheme =
-          venueSettings?.desk_customization?.tc_config?.member_card_theme ??
-          venueSettings?.desk_customization?.member_card_theme;
-        if (String(rawTheme || '').trim().toLowerCase() === 'dark') {
-          memberCardTheme = 'dark';
+        const tc = venueSettings?.desk_customization?.tc_config || {};
+        const rawTheme = String(tc.member_card_theme ?? venueSettings?.desk_customization?.member_card_theme ?? '').trim().toLowerCase();
+        if (rawTheme === 'dark' || rawTheme === 'by_tier') {
+          memberCardTheme = rawTheme;
+        }
+        const rawDensity = String(tc.member_card_density ?? '').trim().toLowerCase();
+        if (rawDensity === 'normal' || rawDensity === 'bold') {
+          memberCardDensity = rawDensity;
+        }
+        if (Number(tc.member_card_default_copies) === 2) {
+          memberCardDefaultCopies = 2;
+        }
+        if (tc.member_card_auto_print_on_enroll === false) {
+          memberCardAutoPrintOnEnroll = false;
         }
       }
     } catch (_settingsErr) {
@@ -128,6 +140,9 @@ export default async function handler(req, res) {
         },
         qrCodeUrl,
         member_card_theme: memberCardTheme,
+        member_card_density: memberCardDensity,
+        member_card_default_copies: memberCardDefaultCopies,
+        member_card_auto_print_on_enroll: memberCardAutoPrintOnEnroll,
       },
     });
   } catch (err) {

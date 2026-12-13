@@ -439,6 +439,7 @@ export default async function handler(req, res) {
       photo_url: null,
       qr_code: null,
       previous_qr_codes: [],
+      card_version: Math.max(1, Number(member.card_version) || 1) + 1,
       notes: `[LAWFUL-ERASURE-TOMBSTONE: basis=${normalizedBasis}; sha256=${tombstoneSha256.slice(0, 16)}; at=${nowIso}]`,
       membership_active: false,
       membership_status: 'suspended',
@@ -458,6 +459,7 @@ export default async function handler(req, res) {
     if (redactErr && String(redactErr.code || '') === '42703') {
       const {
         previous_qr_codes: _omitPrev,
+        card_version: _omitVer,
         waiver_signed_at: _omitWaiverAt,
         waiver_version: _omitWaiverVer,
         waiver_signer_name: _omitWaiverSigner,
