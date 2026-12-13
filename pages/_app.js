@@ -11,6 +11,7 @@ import '../styles/commander-smarterdesign.css';
 import '../styles/commander-staff-relief.css';
 import '../styles/commander-device-materials.css';
 import '../styles/commander-satin-primitives.css';
+import '../styles/commander-light-mode.css';
 import '../styles/commander-print.css';
 import { installSingleFieldFocus } from '../src/lib/singleFieldFocus.mjs';
 import { useEffect } from 'react';
@@ -74,6 +75,11 @@ const StaffLanguageBridge = dynamic(
 // staff routes pay zero First-Load JS cost.
 const TvViewportFitController = dynamic(
   () => import('../src/components/commander/displays/TvViewportFitController'),
+  { ssr: false }
+);
+
+const ThemeSyncBridge = dynamic(
+  () => import('../src/components/commander/shared/ThemeSyncBridge'),
   { ssr: false }
 );
 
@@ -222,6 +228,8 @@ export default function CommanderApp({ Component, pageProps }) {
     document.body.classList.add('smarterdesign', 'cmd-sd', rajdhani.variable);
   }, []);
 
+  // Keep Dark / Light / Auto theme synchronized across route changes, tabs,
+  // OS prefers-color-scheme changes, and optional venue daytime/nighttime schedules.
   // Register Commander PWA Service Worker ONLY on Commander's own origin.
   // When accessed through World Hub (`smarter.poker/commander/*`), `/sw.js`
   // belongs to World Hub's Workbox worker — registering it here would collide
@@ -260,6 +268,7 @@ export default function CommanderApp({ Component, pageProps }) {
             <Component {...pageProps} />
           )}
           {shouldMountPowerHost(router.pathname) && <CommanderPowerHost />}
+          <ThemeSyncBridge pathname={router.pathname} asPath={router.asPath} isOutputOnly={isOutputOnlyScreen(router.pathname, router.query)} />
           {shouldMountVenuePush(router.pathname) && <VenuePushBridge />}
           {shouldMountStaffLanguage(router.pathname) && <StaffLanguageBridge />}
         </div>

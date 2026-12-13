@@ -22,8 +22,13 @@ import dynamic from 'next/dynamic';
 import {
   Search, X, ArrowRight, Bell, Volume2, VolumeX, Keyboard,
   Table2, Users, CheckCircle2, Command, AlertTriangle, Sparkles, WifiOff, FlaskConical,
-  BookOpen, Copy, Contrast,
+  BookOpen, Copy, Contrast, Moon, Sun, Monitor,
 } from 'lucide-react';
+import {
+  THEME_CHANGE_EVENT,
+  writeStoredThemeMode,
+  syncCurrentDocumentTheme,
+} from '@smarter-poker/commander-shared/lib/commander/themeMode';
 import { SatinButton } from './Satin';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../lib/commander/commanderFetch';
@@ -276,6 +281,40 @@ export default function CommanderPowerHost() {
   const [activeIndex, setActiveIndex] = useState(0);
   const [muted, setMuted] = useState(false);
   const [highContrast, setHighContrast] = useState(false);
+  const [effectiveTheme, setEffectiveTheme] = useState('dark');
+
+  useEffect(() => {
+    const syncThemeState = () => {
+      try {
+        setEffectiveTheme(document.documentElement.dataset.sdTheme === 'light' ? 'light' : 'dark');
+      } catch { /* ignore */ }
+    };
+    syncThemeState();
+    window.addEventListener(THEME_CHANGE_EVENT, syncThemeState);
+    window.addEventListener('storage', syncThemeState);
+    return () => {
+      window.removeEventListener(THEME_CHANGE_EVENT, syncThemeState);
+      window.removeEventListener('storage', syncThemeState);
+    };
+  }, []);
+
+  const handleSetThemeMode = useCallback((mode) => {
+    writeStoredThemeMode(mode);
+    const applied = syncCurrentDocumentTheme();
+    setEffectiveTheme(applied);
+    setPaletteOpen(false);
+    setBannerToast({
+      type: 'success',
+      text: mode === 'auto' ? `Theme Set To Auto (${applied === 'light' ? 'Light' : 'Dark'})` : `Switched To ${mode === 'light' ? 'Light' : 'Dark'} Mode`,
+    });
+  }, []);
+
+  const handleQuickToggleTheme = useCallback(() => {
+    const next = effectiveTheme === 'light' ? 'dark' : 'light';
+    writeStoredThemeMode(next);
+    const applied = syncCurrentDocumentTheme();
+    setEffectiveTheme(applied);
+  }, [effectiveTheme]);
   const [sandboxActive, setSandboxActive] = useState(false);
 
   // Restore Bright-Room High-Contrast Floor/TV preference on mount.
@@ -829,8 +868,46 @@ export default function CommanderPowerHost() {
     return q.split(/\s+/).every((tok) => hay.includes(tok)) || filteredTdaRules.length > 0;
   }, [query, filteredTdaRules.length]);
 
+  const filteredThemeCommands = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const commands = [
+      {
+        key: 'action-theme-light',
+        kind: 'theme_action',
+        themeMode: 'light',
+        label: 'Switch To Light Mode',
+        sub: effectiveTheme === 'light' ? 'Currently Active · Brushed Silver Surface' : 'Brushed Silver Surface For Bright Rooms',
+        keywords: 'light mode theme appearance bright day silver',
+      },
+      {
+        key: 'action-theme-dark',
+        kind: 'theme_action',
+        themeMode: 'dark',
+        label: 'Switch To Dark Mode',
+        sub: effectiveTheme === 'dark' ? 'Currently Active · Navy Satin Surface' : 'Default Low-Glare Navy Satin Surface',
+        keywords: 'dark mode theme appearance night navy default',
+      },
+      {
+        key: 'action-theme-auto',
+        kind: 'theme_action',
+        themeMode: 'auto',
+        label: 'Use Auto Theme',
+        sub: 'Follow Room Day/Night Schedule Or Device Setting',
+        keywords: 'auto theme appearance schedule system os light dark',
+      },
+    ];
+    if (!q) return [];
+    return commands.filter((cmd) => {
+      const hay = `${cmd.label} ${cmd.sub} ${cmd.keywords}`.toLowerCase();
+      return q.split(/\s+/).every((tok) => hay.includes(tok));
+    });
+  }, [query, effectiveTheme]);
+
   const navItems = useMemo(() => {
     const items = [];
+    for (const cmd of filteredThemeCommands) {
+      items.push(cmd);
+    }
     if (showRulebookAction) {
       items.push({
         key: 'action-tda-rulebook',
@@ -879,7 +956,7 @@ export default function CommanderPowerHost() {
       });
     }
     return items;
-  }, [showRulebookAction, query, filteredTdaRules, memberResults, filteredTables, filteredRoutes]);
+  }, [filteredThemeCommands, showRulebookAction, query, filteredTdaRules, memberResults, filteredTables, filteredRoutes]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -918,6 +995,10 @@ export default function CommanderPowerHost() {
 
   const handleActivateNavItem = useCallback((item) => {
     if (!item) return;
+    if (item.kind === 'theme_action' && item.themeMode) {
+      handleSetThemeMode(item.themeMode);
+      return;
+    }
     if (item.kind === 'rulebook_action') {
       openRulebook(item.initialQuery || '', '');
       return;
@@ -929,7 +1010,7 @@ export default function CommanderPowerHost() {
     if (item.href) {
       navigateTo(item.href);
     }
-  }, [openRulebook, navigateTo]);
+  }, [handleSetThemeMode, openRulebook, navigateTo]);
 
   const handlePaletteKeyDown = (e) => {
     if (e.key === 'ArrowDown') {
@@ -1138,6 +1219,21 @@ export default function CommanderPowerHost() {
             </button>
             <button
               type="button"
+              onClick={handleQuickToggleTheme}
+              aria-pressed={effectiveTheme === 'light'}
+              aria-label={effectiveTheme === 'light' ? 'Switch To Dark Mode' : 'Switch To Light Mode'}
+              title={effectiveTheme === 'light' ? 'Switch To Dark Mode' : 'Switch To Light Mode'}
+              data-dock-theme-toggle=""
+              className="p-2 rounded-xl bg-[#0A1829]/95 border border-[#445E77] text-[#BDD0E2] hover:text-[#F2F7FF] hover:border-[#1054AE] shadow-lg transition-colors"
+            >
+              {effectiveTheme === 'light' ? (
+                <Moon className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <Sun className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
               onClick={handleToggleHighContrast}
               aria-pressed={highContrast}
               aria-label={highContrast ? 'Disable High-Contrast Floor Mode' : 'Enable High-Contrast Floor Mode'}
@@ -1314,7 +1410,15 @@ export default function CommanderPowerHost() {
                         className="flex items-center gap-3 min-w-0 flex-1 text-left"
                       >
                         <div className="w-8 h-8 rounded-lg bg-[#040D18] border border-[#2A4560] flex items-center justify-center shrink-0">
-                          {item.kind === 'rulebook_action' || item.kind === 'tda_rule' ? (
+                          {item.kind === 'theme_action' ? (
+                            item.themeMode === 'light' ? (
+                              <Sun className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
+                            ) : item.themeMode === 'dark' ? (
+                              <Moon className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
+                            ) : (
+                              <Monitor className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
+                            )
+                          ) : item.kind === 'rulebook_action' || item.kind === 'tda_rule' ? (
                             <BookOpen className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />
                           ) : item.kind === 'member' ? (
                             <Users className="w-4 h-4 text-[#F2F7FF]" aria-hidden="true" />

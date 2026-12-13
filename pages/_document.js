@@ -7,6 +7,11 @@
  */
 import { Html, Head, Main, NextScript } from 'next/document';
 
+// Same-origin / commander-origin static boot script (zero inline script so
+// production CSP `script-src 'self' https://commander.smarter.poker` runs it
+// synchronously before first paint with zero theme flash).
+const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
+
 export default function Document() {
   return (
     <Html lang="en">
@@ -20,6 +25,8 @@ export default function Document() {
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+        {/* eslint-disable-next-line @next/next/no-sync-scripts */}
+        <script src={`${ASSET_PREFIX}/scripts/theme-boot.js`} />
       </Head>
       <body>
         <Main />

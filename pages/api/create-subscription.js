@@ -3,6 +3,11 @@ import { createClient } from '../../src/lib/supabaseServerClient';
 import Stripe from 'stripe';
 import { checkMemoryRateLimit } from '../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
+import { normalizeThemeChoice, normalizeVenueThemeConfig } from '@smarter-poker/commander-shared/lib/commander/themeMode';
+
+export function buildInitialVenueThemeConfig(rawTheme) {
+  return normalizeVenueThemeConfig({ default_theme: normalizeThemeChoice(rawTheme) });
+}
 import { COMMANDER_FREE_MODE } from '../../src/lib/commander/tierConfig';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { signupNetworkRefusal } from '../../src/lib/commander/signupNetwork';
@@ -716,6 +721,49 @@ export default async function handler(req, res) {
           }
         } catch (e) {
           console.warn('Table auto-provision error (non-critical):', e.message);
+        }
+      }
+
+      // ─── 5.6 Initial venue appearance / theme preference (best-effort) ──
+      const requestedDefaultTheme = clubInfo?.defaultTheme ? normalizeThemeChoice(clubInfo.defaultTheme) : null;
+      if (requestedDefaultTheme && venueId) {
+        try {
+          const initialThemeConfig = buildInitialVenueThemeConfig(requestedDefaultTheme);
+          const { data: existingSettings, error: existingSettingsErr } = await getSupabase()
+            .from('commander_venue_settings')
+            .select('desk_customization')
+            .eq('venue_id', venueId)
+            .maybeSingle();
+          if (existingSettingsErr) {
+            console.warn('[create-subscription] existing venue settings lookup failed:', existingSettingsErr.message || existingSettingsErr);
+          }
+          const currentDesk =
+            existingSettings?.desk_customization && typeof existingSettings.desk_customization === 'object'
+              ? { ...existingSettings.desk_customization }
+              : {};
+          const currentTc =
+            currentDesk.tc_config && typeof currentDesk.tc_config === 'object'
+              ? { ...currentDesk.tc_config }
+              : {};
+          const themeWriteResult = await getSupabase()
+            .from('commander_venue_settings')
+            .upsert(
+              {
+                venue_id: venueId,
+                desk_customization: {
+                  ...currentDesk,
+                  tc_config: {
+                    ...currentTc,
+                    theme_config: initialThemeConfig,
+                  },
+                },
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: 'venue_id' }
+            );
+          noteWrite(themeWriteResult, 'create-subscription:commander_venue_settings.theme_config');
+        } catch (e) {
+          console.warn('[create-subscription] theme_config init failed (non-critical):', e?.message || e);
         }
       }
 

@@ -35,6 +35,7 @@ import {
   DEFAULT_FLOOR_PERMISSIONS,
   sanitizeFloorRoleOverrides,
 } from '../../src/lib/commander/floorPermissions';
+import { normalizeVenueThemeConfig } from '@smarter-poker/commander-shared/lib/commander/themeMode';
 
 export { ALLOWED_VENUE_PROFILE_FIELDS };
 export const VENUE_PROFILE_SELECT = EDITABLE_PROFILE_SELECT + ', is_active, is_suppressed, canonical_venue_id';
@@ -133,6 +134,8 @@ const EXTENDED_CONFIG_KEYS = [
   'urgent_call_phone_alerts',
   // Floor role permissions matrix (brush, floor, dualrate, manager)
   'floor_role_permissions',
+  // Room appearance & Light/Dark/Auto theme defaults (desk_customization.tc_config.theme_config)
+  'theme_config',
 ];
 
 const FLOOR_ALERT_KEYS = new Set([
@@ -162,6 +165,37 @@ export const DEFAULT_FLOOR_ROLE_PERMISSIONS = Object.freeze({
 
 const HH_MM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const STAFF_KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+export function validateThemeConfig(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return 'Theme Config Must Be An Object';
+  }
+  if (raw.default_theme !== undefined && !['dark', 'light'].includes(String(raw.default_theme).toLowerCase())) {
+    return 'Default Theme Must Be Dark Or Light';
+  }
+  if (raw.kiosk_theme !== undefined && !['follow', 'dark', 'light'].includes(String(raw.kiosk_theme).toLowerCase())) {
+    return 'Kiosk Theme Must Be Follow, Dark, Or Light';
+  }
+  if (raw.display_theme !== undefined && !['follow', 'dark', 'light'].includes(String(raw.display_theme).toLowerCase())) {
+    return 'Display Theme Must Be Follow, Dark, Or Light';
+  }
+  if (raw.auto_schedule !== undefined) {
+    const sched = raw.auto_schedule;
+    if (!sched || typeof sched !== 'object' || Array.isArray(sched)) {
+      return 'Auto Schedule Must Be An Object';
+    }
+    if (sched.enabled !== undefined && typeof sched.enabled !== 'boolean') {
+      return 'Auto Schedule Enabled Must Be True Or False';
+    }
+    if (sched.light_start !== undefined && sched.light_start !== '' && !HH_MM_RE.test(String(sched.light_start))) {
+      return 'Light Mode Start Time Must Be In HH:MM Format';
+    }
+    if (sched.dark_start !== undefined && sched.dark_start !== '' && !HH_MM_RE.test(String(sched.dark_start))) {
+      return 'Dark Mode Start Time Must Be In HH:MM Format';
+    }
+  }
+  return null;
+}
 
 export function validateFloorRolePermissions(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -433,6 +467,11 @@ function validateSettingsPayload(updates) {
     if (permErr) return permErr;
   }
 
+  if (updates.theme_config !== undefined && updates.theme_config !== null) {
+    const themeErr = validateThemeConfig(updates.theme_config);
+    if (themeErr) return themeErr;
+  }
+
   if (updates.staff_quiet_hours !== undefined) {
     const qhErr = validateStaffQuietHours(updates.staff_quiet_hours);
     if (qhErr) return qhErr;
@@ -522,6 +561,7 @@ function hydrateExtendedSettings(row) {
     urgent_call_sms_fallback: floorAlerts.sms_fallback_enabled === true,
     urgent_call_owner_delegation: floorAlerts.owner_delegation_enabled !== false,
     floor_role_permissions: normalizeFloorRolePermissions(ext.floor_role_permissions),
+    theme_config: normalizeVenueThemeConfig(ext.theme_config),
     staff_quiet_hours: normalizeStaffQuietHours(floorAlerts.staff_quiet_hours),
     owner_report_emails: Array.isArray(ext.owner_report_emails) ? ext.owner_report_emails : [],
     scheduled_reports: normalizeScheduledReports(ext.scheduled_reports),
@@ -861,6 +901,10 @@ export default async function handler(req, res) {
             }
             if (extKey === 'floor_role_permissions') {
               nextTcConfig[extKey] = sanitizeFloorRoleOverrides(updates[extKey]);
+              continue;
+            }
+            if (extKey === 'theme_config') {
+              nextTcConfig[extKey] = normalizeVenueThemeConfig(updates[extKey]);
               continue;
             }
             if (FLOOR_ALERT_KEYS.has(extKey)) {
