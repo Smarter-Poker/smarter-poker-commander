@@ -1,3 +1,4 @@
+import { isPendingKioskMembership } from './kioskMembership';
 /**
  * Authoritative Server Member QR Lookup & Club Isolation Guard
  *
@@ -273,6 +274,7 @@ export async function checkMemberScanEligibility(supabase, { member, venueId }) 
     return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Member Not Found' };
   }
 
+  if (isPendingKioskMembership(member)) return { ok: false, status: 403, code: 'MEMBERSHIP_PAYMENT_REQUIRED', error: 'Please Pay For Your Membership At The Desk Before Playing' };
   const status = String(member.membership_status || '').toLowerCase();
   if (status === 'banned') {
     return {

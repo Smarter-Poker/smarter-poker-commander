@@ -4,6 +4,7 @@
  * Records a member check-in with timestamp.
  * Enforces staff auth, venue_id ownership, and refuses banned/suspended members.
  */
+import { isPendingKioskMembership } from '../../../src/lib/commander/kioskMembership';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
@@ -54,7 +55,7 @@ export default async function handler(req, res) {
       const nowIso = new Date().toISOString();
       const { data: currentMember, error: readError } = await getSupabase()
         .from('commander_members')
-        .select('id, venue_id, user_id, total_visits, total_hours_played, date_of_birth, membership_status, notes, first_name, last_name')
+        .select('id, venue_id, user_id, total_visits, total_hours_played, date_of_birth, membership_status, membership_active, notes, first_name, last_name')
         .eq('id', member_id)
         .maybeSingle();
 
@@ -74,6 +75,7 @@ export default async function handler(req, res) {
         return;
       }
 
+      if (isPendingKioskMembership(currentMember)) return res.status(403).json({ success: false, code: 'MEMBERSHIP_PAYMENT_REQUIRED', error: 'Please Pay For Your Membership At The Desk Before Checking In' });
       const status = (currentMember.membership_status || '').toLowerCase();
       if (status === 'banned') {
         return res.status(403).json({ success: false, code: 'MEMBER_BANNED', error: 'Member Is Banned From This Venue' });

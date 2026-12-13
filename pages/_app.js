@@ -11,6 +11,7 @@ import '../styles/commander-smarterdesign.css';
 import '../styles/commander-staff-relief.css';
 import '../styles/commander-device-materials.css';
 import '../styles/commander-satin-primitives.css';
+import '../styles/commander-player-kiosk.css';
 import '../styles/commander-light-mode.css';
 import '../styles/commander-print.css';
 import { installSingleFieldFocus } from '../src/lib/singleFieldFocus.mjs';
@@ -190,7 +191,7 @@ export function isOutputOnlyScreen(pathname, query = {}) {
 }
 export function shouldShowPublicHeader(pathname) {
   if (!isPublicScreenRoute(pathname) || OUTPUT_ONLY_ROUTES.has(pathname)) return false;
-  if (isDisplayOrTvRoute(pathname)) return false;
+  if (isDisplayOrTvRoute(pathname) || pathname === '/commander/kiosk') return false;
   return true;
 }
 
