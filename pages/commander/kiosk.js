@@ -10,7 +10,8 @@
  * - 60-second inactivity PII auto-reset back to the Welcome attract screen
  */
 import { useQrImage } from '../../src/lib/commander/useQrImage';
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 
@@ -237,6 +238,7 @@ export default function MembershipKiosk() {
   const [staffHeader, setStaffHeader] = useState('');
   const announcementHeaders = useMemo(() => (staffHeader ? { 'x-staff-session': staffHeader } : undefined), [staffHeader]);
   const [staffMissing, setStaffMissing] = useState(false);
+  const [sessionChecked, setSessionChecked] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [origin, setOrigin] = useState('');
 
@@ -304,8 +306,11 @@ export default function MembershipKiosk() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Load venue info from staff session
-  useEffect(() => {
+  // Load staff session and language synchronously before browser paint so
+  // unpaired kiosks never flash the interactive home screen and Spanish
+  // kiosks never flash English.
+  useIsomorphicLayoutEffect(() => {
+    setLang(getCommanderLang());
     try {
       const staffStr = getStaffSession();
       if (staffStr) {
@@ -320,6 +325,8 @@ export default function MembershipKiosk() {
     } catch (e) {
       console.warn('[kiosk.js]', e);
       setStaffMissing(true);
+    } finally {
+      setSessionChecked(true);
     }
   }, []);
 
@@ -1192,6 +1199,13 @@ export default function MembershipKiosk() {
     ? `${origin}/commander/waitlist/status/${successMeta.statusId}${successMeta.statusToken ? `?k=${successMeta.statusToken}` : ''}`
     : '';
   const statusQrImg = useQrImage(statusQrUrl);
+
+  if (!sessionChecked) return (
+    <div style={{ minHeight: 'var(--commander-public-viewport, 100vh)', background: '#040D18', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <SEOHead title="Player Kiosk | Club Commander" description="Self-Service Player Check-In, Waitlist Registration, And Time Purchase Kiosk." noindex={true} />
+      <Loader2 className="w-8 h-8 text-[#F2F7FF] animate-spin" aria-label="Loading Kiosk" />
+    </div>
+  );
 
   if (staffMissing) return (
     <div data-player-kiosk="" style={{ minHeight: 'var(--commander-public-viewport, 100vh)', background: '#040D18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, color: '#F2F7FF', padding: 24, textAlign: 'center' }}>

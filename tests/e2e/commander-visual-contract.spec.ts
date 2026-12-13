@@ -667,7 +667,7 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
     await page.goto('/commander/dashboard', { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(400);
 
-    const roomCategories = ['Waitlist', 'Tournaments & Events', 'Tables & Floor', 'Staff & Operations', 'Promotions & Displays', 'Reports & System'];
+    const roomCategories = ['Waiting List & Player Management', 'Tournaments & Events', 'Tables & Floor', 'Staff & Operations', 'Promotions & Displays', 'Reports & System'];
     for (const cat of roomCategories) {
       const cardBtn = page.getByRole('button', { name: `Open ${cat} Tools`, exact: true });
       if (await cardBtn.isVisible().catch(() => false)) {
@@ -678,7 +678,7 @@ test.describe('Club Commander visual contract (every page, sub-page, and pop-up)
         expect(audit.babyBlueViolations, `Room Tools ${cat} baby-blue`).toEqual([]);
         expect(audit.gradientViolations, `Room Tools ${cat} middle-gradient`).toEqual([]);
         expect(audit.compositeInputViolations, `Room Tools ${cat} composite inputs`).toEqual([]);
-        if (AUDIT_SHOTS_DIR && (cat === 'Waitlist' || cat === 'Tournaments & Events')) {
+        if (AUDIT_SHOTS_DIR && (cat === 'Waiting List & Player Management' || cat === 'Tournaments & Events')) {
           await page.screenshot({ path: join(AUDIT_SHOTS_DIR, `popup_room_tools_${cat.toLowerCase().replace(/[^a-z0-9]+/g, '_')}.png`) });
         }
         await dialog.getByRole('button', { name: 'Close Tools' }).click();
